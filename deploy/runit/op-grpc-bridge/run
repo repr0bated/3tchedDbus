@@ -102,6 +102,16 @@ if [ -e "$ingress_listen" ] || [ -L "$ingress_listen" ]; then
     OP_BROWSER_INGRESS_LISTEN=$(cat "$ingress_listen")
     export OP_BROWSER_INGRESS_LISTEN
 fi
+# ZeroClaw config dir. It must equal the directory recorded in the sealed
+# threetched blob (prepare_command compares the paths as text); seals use the
+# capture dir, which /etc/fstab binds to /var/lib/zeroclaw (owner, 2026-12-07).
+threetched_config_dir=/etc/op-dbus/env/THREETCHED_CONFIG_DIR
+if [ -e "$threetched_config_dir" ] || [ -L "$threetched_config_dir" ]; then
+    [ -f "$threetched_config_dir" ] && [ ! -L "$threetched_config_dir" ] &&
+        [ "$(stat -c %u:%g:%a "$threetched_config_dir")" = 0:0:600 ] || exit 78
+    THREETCHED_CONFIG_DIR=$(cat "$threetched_config_dir")
+    export THREETCHED_CONFIG_DIR
+fi
 # Optional plain-port alias (default derived as <ingress-ip>:8085 when unset).
 alias_listen=/etc/op-dbus/env/OP_BROWSER_ALIAS_LISTEN
 if [ -e "$alias_listen" ] || [ -L "$alias_listen" ]; then

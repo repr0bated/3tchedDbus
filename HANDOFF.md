@@ -2,6 +2,17 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-07 10:25Z — OMP — picker "Could not read ZeroClaw" fixed (live); mode picker findings
+
+Every `threetched` native call (picker `config.list` from Jeremy: `d16ff442`, `c1cacb02`, `40bdb879`, `fcc8bc27`) failed after admission. There were two causes.
+
+1. **Config path.** The `threetched` blob resealed at 07:32Z records `config_dir` `/opt/op-build/owner-capture/config`, but the bridge had no `THREETCHED_CONFIG_DIR` and used the default `/var/lib/threetched`. `prepare_command` (`threetched.rs:565`) compares the paths as text, so it failed with "runtime paths changed since seal". Earlier blobs alternate between the two paths, depending on the sealer's environment. Fixed: `/etc/op-dbus/env/THREETCHED_CONFIG_DIR` = `/opt/op-build/owner-capture/config` (root 0600), read by `/etc/sv/op-grpc-bridge/run` (backup `run.pre-threetched-config-dir-20261207T101607Z`) and the repo run script. The fstab bind `/var/lib/zeroclaw → /opt/op-build/owner-capture/config` (picker-native, 2026-12-04) makes it the same directory. The bridge was restarted (pid 25732); the firewall gate loaded at start.
+2. **Permissions.** `identity-gateway-config.sh --apply` rewrote `config.toml` as root at 06:21Z. ZeroClaw writes it with mode 0600, which set the ACL mask to `---`, so `user:jeremy:rwx` was effectively `---` and every dispatch (run as `jeremy`) got "Failed to read config file: Permission denied". Fixed live with `setfacl -m m::rw /var/lib/zeroclaw/config.toml`; the script now restores the mask after its `config patch`.
+
+Verified: as Jeremy, `zcall threetched config.list --filter providers.models` returns the profiles (8 to 16 s).
+
+Mode picker, not changed. The backend offers Jeremy `personal, control_plane, accountability, notebook_lm, ui_render`. `ModelModePicker.svelte` defaults `subsidiary = true` and no parent passes it, so every container labels `control_plane` "Administrative". `listAgents` lists every `subsidiary_*` agent, including Kiroween's, to non-subsidiaries. The `identity_mcp` endpoint `control_plane` resolves to "the single non-subsidiary owner" (`identity_mcp.rs:188`) and admits tool calls only during that identity's running chat turn. So control-plane tools run as the owner, not as 3tchedChatbot. Owner, 2026-12-07: "administrative is only for subsidiary containers, should be control plane but that shouldn't even show; there should be a developer mode that would send commands as control plane through the control plane chatbot". The design is proposed to the owner and not built.
+
 ## 2026-12-07 10:06Z — OMP — container egress goes out through the Xray REALITY VPS (live, OD-129)
 
 Owner, 2026-12-07: the hackathon is over; Xray is the REALITY egress for production. The server is the dedicated VPS `209.74.79.180` (`server1.etchedinschema.com`), this host is the client, it carries the containers' egress (option b), and it runs directly on the host. The host's own traffic is unchanged.

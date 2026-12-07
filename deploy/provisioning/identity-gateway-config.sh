@@ -249,4 +249,9 @@ if [ -n "$agents_nl" ]; then
 fi
 
 "$BIN" config patch --config-dir "$CONFIG_DIR" - <"$T/patch.json" >/dev/null
+# threetched writes config.toml with mode 0600, which on this ACL'd file sets
+# the mask to --- and silences the bridge's service-owner entry (jeremy; see
+# prepare_command in threetched.rs). Every picker read then fails with
+# "Permission denied" (2026-12-07). Restore the mask after the write.
+setfacl -m m::rw "$CONFIG_DIR/config.toml" || die "could not restore the config ACL mask"
 echo "identity-gateway-config: wrote the config file. The gateway was not restarted. Do not PUT /api/config/prop before the next gateway start." >&2
