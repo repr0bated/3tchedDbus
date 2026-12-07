@@ -2,6 +2,28 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-07 10:55Z — OMP — developer mode: picker live in both containers; bridge change waits for the next release
+
+Owner, 2026-12-07: subsidiary containers offer only Administrative (`control_plane`) and Render a view. The owner's container offers Personal, Accountability, Notebook, Render a view and Developer, with no "Control plane". Developer keeps the backend value `control_plane` (no reseal); its commands go as control plane through 3tchedChatbot, and the owner is recorded as the requester. Only the owner identity gets Developer.
+
+**UI (live).** `/srv/git/kiroween` `dev` and the vendored copy `vendor/kiroween-ui/ui` (so the next Golden keeps it): `shell/modes.ts`, `shell/ModelModePicker.svelte`, `app/session.ts`, and their tests.
+- The container kind comes from the backend's offered modes. Personal is never offered to a subsidiary and always offered to other sessions (`chat_mode_policy::admissible`), so its absence marks a subsidiary.
+- The picker shows the intersection of the offered modes with the container kind's list. It binds only the agent that answers: a subsidiary's own `subsidiary_*` agent, or the owner's agent for the selected mode (`control_plane` for Developer, `accountability`, otherwise `dashboard`, the same mapping as `chat_agent_alias`). It reloads that agent on a mode change.
+- The live bridge predates the `agents.@self` rewrite (no `@self` in the binary), so the picker names agents concretely.
+- Deployed to Jeremy (incus) and Kiroween (lxc) `/usr/local/share/op-browser-ui`; the previous trees are kept as `op-browser-ui.pre-developer-mode-20261207T105323Z`, with `compliance/` and `preview.html` carried over. Both doors at `127.0.0.1:8443` serve entry `start.DPBBH2oO.js`.
+- Live `project.get_context`: Jeremy `personal, control_plane, accountability, notebook_lm, ui_render`; Kiroween `control_plane, accountability, notebook_lm, ui_render`.
+- Rollback, in each container: `mv op-browser-ui op-browser-ui.developer-mode && mv op-browser-ui.pre-developer-mode-20261207T105323Z op-browser-ui`.
+
+**Bridge (source only, `identity_mcp.rs`, not committed).** The whole module is uncommitted `zeroclaw-mcp-chat-20261206` work on `dev` (never in HEAD), so my edits stay in the working tree and ship with that task's commit. Each alias resolves to a scope: an actor (the calls run as it, and its grants list the tools) and requesters (a running `chat_sdk.Turn` of one of them admits a call, and becomes the call's parent).
+- `control_plane` acts as 3tchedChatbot (`resolve_container_caller(CONTROL_PLANE_CHATBOT_CONTAINER)`). The requesters are the owner (developer mode) and the chatbot itself. Two running turns at once are refused, because they share the agent.
+- `dashboard` and `accountability` act as the single owner, with the chatbot no longer counted. Before this change, the active non-subsidiary sleds (`2a2d9aa8` chatbot, `fb86888e` Jeremy, plus `414fbc56` if anchored) made "the single owner" ambiguous, so every owner alias returned 401.
+- The parent is recorded only, not principal-checked (`runtime_checkpoint.rs:104`), so the tool call's receipt links to the owner's turn.
+
+**Not done.**
+- The bridge change is not built or deployed. It needs the `dev` bridge: identity MCP on `127.0.0.1:8445` (no listener live), and `chat_sdk.Turn` through the gateway. That is release 410's content (`4b1983e1c723-410` in `releases/`, not active; the live bridge is `83061a32`, Dec 4). The cut belongs to `zeroclaw-mcp-chat-20261206` and waits for the owner.
+- Until then, Developer on the live bridge answers on the `control_plane` agent through the older chat path [INFERENCE, not run: from the deployed UI's `sdk_model_reply` comment and `chat_agent_alias`]: `opencode.go_control_plane`, whose OpenCode Go key returned 403 earlier. Developer's picker can now rebind that agent.
+- No browser click-through, vitest or svelte-check was run (manual policy).
+
 ## 2026-12-07 10:25Z — OMP — picker "Could not read ZeroClaw" fixed (live); mode picker findings
 
 Every `threetched` native call (picker `config.list` from Jeremy: `d16ff442`, `c1cacb02`, `40bdb879`, `fcc8bc27`) failed after admission. There were two causes.
