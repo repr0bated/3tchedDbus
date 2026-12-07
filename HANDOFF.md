@@ -2,6 +2,21 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-07 11:31Z — OMP — Golden release from dev started (owner: "go for it"); Jeremy's host mounts repaired
+
+**Jeremy's chat: "plugin is absent from the container mount" (fixed live, 11:28Z).** Since the bridge restart at 07:11:21Z, both host-side views `/run/mounts/by-container/Jeremy/{3tchedFS,threetched}` answered ENOTCONN. The previous bridge process's FUSE sessions died with it, and its mount entries stayed. The auto-mount ran `create_dir_all` every 15 s, got "File exists", and skipped Jeremy, so the door found no plugins. Repaired with `umount -l` on both. The bridge remounted them at 11:28:38Z (78 plugins), and Jeremy's door `/api/plugins` returns 200.
+- Source fix in this release: `runtime_fuse.rs` `detach_dead_mount` detaches a container mountpoint whose `opendir` fails with ENOTCONN before `create_dir_all`, so a bridge restart heals itself.
+
+**Release.** Run `~/provisioning/runs/golden-dev-developer-mode-20261207T113056Z` (detached; `steps.log`, one log per step, `receipt.json`):
+1. `build --apply --allow-catalog-change`
+2. `seal --apply --reviewed-removals chat_router`
+3. `deploy --apply`
+
+- Source: `dev` working tree at `778ae61f`, plus the uncommitted `zeroclaw-mcp-chat-20261206` work, including `identity_mcp.rs` and developer mode. It replaces candidate 410, which predates this morning's `:88` removal, decoy gate and ZeroClaw fixes. Live is 408; rollback stays 405 until deploy rotates.
+- New `golden.sh --reviewed-removals ID[,ID]`: seal proceeds only when the removals (staged and host persisted, combined) equal that set exactly, and records `reviewed_removals` on `catalog-seal-receipt.json`. Before this, a reviewed removal (410's `chat_router`) needed hand staging.
+- Do not edit the `dev` tree until deploy finishes: cut refuses when the repo digest differs from the build receipt.
+- After activation: copy the release's guest UI (vendored, no `chat_router`) into Jeremy and Kiroween `/usr/local/share/op-browser-ui`. Their copies are container files; the release stages the guest UI only into its OS.
+
 ## 2026-12-07 10:55Z — OMP — developer mode: picker live in both containers; bridge change waits for the next release
 
 Owner, 2026-12-07: subsidiary containers offer only Administrative (`control_plane`) and Render a view. The owner's container offers Personal, Accountability, Notebook, Render a view and Developer, with no "Control plane". Developer keeps the backend value `control_plane` (no reseal); its commands go as control plane through 3tchedChatbot, and the owner is recorded as the requester. Only the owner identity gets Developer.
