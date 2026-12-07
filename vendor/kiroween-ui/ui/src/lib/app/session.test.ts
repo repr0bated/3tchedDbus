@@ -96,13 +96,15 @@ describe('picker through the mount', () => {
     expect(await s.readContext()).toEqual({ allowed: ['control_plane', 'ui_render'], mode: 'ui_render', project_id: undefined });
     expect(calls.map(([c]) => c)).toEqual(['project.get_context']);
   });
-  it('lists ZeroClaw profiles that name a model and the subsidiary agents', async () => {
+  it('lists ZeroClaw profiles that name a model and the agents the picker may bind', async () => {
     const { door, calls } = mountDoor();
     const s = new Session(door, async function* () {});
     expect(await s.listProfiles()).toEqual([{ reference: 'opencode.go_dashboard', model: 'glm-5.3-flash' }]);
-    expect(await s.listAgents()).toEqual([{ alias: 'subsidiary_25b5', reference: undefined }]);
+    expect(await s.listAgents((alias) => alias.startsWith(ZEROCLAW.subsidiaryAgent))).toEqual([{ alias: 'subsidiary_25b5', reference: undefined }]);
+    expect(await s.listAgents((alias) => alias === 'dashboard')).toEqual([{ alias: 'dashboard', reference: 'opencode.go_dashboard' }]);
     expect(calls).toEqual([
       ['threetched.config.list', { '--filter': ['providers.models.'] }],
+      ['threetched.config.list', { '--filter': ['agents.'] }],
       ['threetched.config.list', { '--filter': ['agents.'] }]
     ]);
   });

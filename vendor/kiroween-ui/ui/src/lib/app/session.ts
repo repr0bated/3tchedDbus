@@ -187,12 +187,13 @@ export class Session {
     }
     return profiles;
   }
-  /** Subsidiary agents and the profile each is bound to (`agents.<alias>.model_provider`). */
-  async listAgents(): Promise<ZeroClawAgent[]> {
+  /** ZeroClaw agents whose alias `keep` accepts, and the profile each is bound to
+   * (`agents.<alias>.model_provider`). */
+  async listAgents(keep: (alias: string) => boolean): Promise<ZeroClawAgent[]> {
     const agents: ZeroClawAgent[] = [];
     for (const [name, value] of await this.zeroclawList(ZEROCLAW.agents)) {
       const m = /^agents\.([^.]+)\.model_provider$/.exec(name);
-      if (m && m[1].startsWith(ZEROCLAW.subsidiaryAgent)) agents.push({ alias: m[1], reference: value || undefined });
+      if (m && keep(m[1])) agents.push({ alias: m[1], reference: value || undefined });
     }
     return agents;
   }
