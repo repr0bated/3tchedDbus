@@ -5,6 +5,10 @@
 # op-dbus-consumes: /usr/share/op-dbus/plugin-blobs
 set -eu
 exec 2>&1
+# The identity entries admit only the decoy (owner, 2026-12-07). Never listen
+# without that gate: a load failure stops the start. Installed from
+# deploy/runit/op-grpc-bridge/opdbus-decoy-only.nft.
+/usr/sbin/nft -f /etc/nftables.d/opdbus-decoy-only.nft || exit 78
 
 startup_phase() {
     printf 'op-grpc-bridge startup phase=%s pid=%s\n' "$1" "$$"

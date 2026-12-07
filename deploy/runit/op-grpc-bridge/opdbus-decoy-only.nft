@@ -1,0 +1,24 @@
+# Identity entries admit only the decoy (owner, 2026-12-07: "close anything
+# that doesnt go through decoy"). WireGuard terminates on the decoy, and the
+# decoy reaches this host from its mesh WARP device 100.96.0.7 on
+# CloudflareWARP. New connections to 10.0.0.2 (bridge 8080/8085/8090),
+# 100.96.0.9 (this host's WARP address, socat door) or 100.96.0.5 (incusd,
+# grafana) from anywhere else are dropped: provider-segment neighbours on
+# ovsbr0 and other WARP devices. Host-local traffic (container proxy devices,
+# socat relays) and replies to connections this host opened are unchanged.
+add table inet opdbus_decoy_only
+flush table inet opdbus_decoy_only
+table inet opdbus_decoy_only {
+    chain input {
+        type filter hook input priority filter - 5; policy accept;
+        ip daddr { 10.0.0.2, 100.96.0.5, 100.96.0.9 } meta l4proto { tcp, udp } jump decoy_only
+        iifname "CloudflareWARP" meta nfproto ipv6 meta l4proto { tcp, udp } jump decoy_only
+    }
+    chain decoy_only {
+        ct state established,related accept
+        iif "lo" accept
+        iifname "CloudflareWARP" ip saddr 100.96.0.7 accept
+        limit rate 6/minute log prefix "opdbus-decoy-only drop: " level info
+        counter drop comment "not through the decoy"
+    }
+}
