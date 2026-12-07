@@ -2,6 +2,16 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-07 12:20Z — OMP — release 414 live; chat_response pin accepted the pre-removal contract
+
+**Live.** `c523ecb24c7f-414`, activated 12:15Z. Bridge pid 4670, binary `releases/c523ecb24c7f-414/bin/op-grpc-bridge`, up with no `state schema pin mismatch`. Identity MCP is listening on `127.0.0.1:8445`. `chat_router` is gone from host SHM and from `/var/lib/opdbus/plugin-blobs`. `chat_response` is `9a2356bc6a895787`. Rollback of the 11:32 run (exit 1 at deploy) put the Dec 4 bridge back; this run replaced it.
+
+**Why the first deploy rolled back.** The checkpoint pins `chat_response` at contract `f19db5da…` (the AI SDK contract). Removing `chat_router` changed `generate_pending_turn` off `ChatOutput`, so the contract became `afdba545…`. The state document did not change. `core_persistence.rs` now accepts the 391 pins and `f19db5da…` for that new contract. Run `~/provisioning/runs/golden-dev-chat-response-pin-20261207T121059Z`, receipt `deployed`.
+
+**Jeremy.** The container's catalog disk was still the pre-swap directory (now `/var/lib/opdbus/.opblob-golden.rEYfuK`, Dec 2, with `chat_router`). A read-only bind of the live catalog was attached over it, then `3tchedfs.service` and `threetchedfs.service` were restarted. Both views list 77 operations and no `chat_router`. The host-side `/run/mounts/by-container/Jeremy/` view already had 77. Kiroween was not touched.
+
+**Not done.** No browser Developer turn was sent, so a tool call running as 3tchedChatbot is not shown. The deployed binary contains `more than one running chat turn`, which is the new `control_plane` scope. Jeremy's UI already labeled `control_plane` as Developer (10:55Z copy). The ledger record still has no parent field; the requester link stays in the bridge tracker.
+
 ## 2026-12-07 11:31Z — OMP — Golden release from dev started (owner: "go for it"); Jeremy's host mounts repaired
 
 **Jeremy's chat: "plugin is absent from the container mount" (fixed live, 11:28Z).** Since the bridge restart at 07:11:21Z, both host-side views `/run/mounts/by-container/Jeremy/{3tchedFS,threetched}` answered ENOTCONN. The previous bridge process's FUSE sessions died with it, and its mount entries stayed. The auto-mount ran `create_dir_all` every 15 s, got "File exists", and skipped Jeremy, so the door found no plugins. Repaired with `umount -l` on both. The bridge remounted them at 11:28:38Z (78 plugins), and Jeremy's door `/api/plugins` returns 200.

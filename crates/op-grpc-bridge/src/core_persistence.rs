@@ -605,6 +605,11 @@ impl PersistentCore {
         const CHAT_RESPONSE_R391_BLOB: &str = "506ccd7e41d50a314d104ba43d736b65ad61aff513554704092284bfb567a542";
         const CHAT_RESPONSE_R391_CONTRACT: &str = "af6b70215346fac27c84b48cdf53d897757a59a52605a2516837236167b97c60";
         const CHAT_RESPONSE_AI_SDK_CONTRACT: &str = "f19db5da57549ff49a89d1c10ae24c13e74b11664c667ae8930789c1e74016df";
+        // chat_router removal. generate_pending_turn no longer returns
+        // ChatOutput; the state document is unchanged. The checkpoint pins
+        // chat_response at the AI SDK contract (or, older, release 391).
+        const CHAT_RESPONSE_NO_ROUTER_CONTRACT: &str =
+            "afdba54511521016dca40e4e9ce1f5bc78e3d958d881abd2ddd80ecb8d1af288";
         const CHAT_ROUTER_R391_BLOB: &str = "c9a0fada74558024009627fa6fce4c009d96d2ad0f0d83215f1f6d22f1700ee7";
         const CHAT_ROUTER_R391_CONTRACT: &str = "167eacd691e9f3b741fb809b908a942efab457503e064ecd945cdeb9508dbdcd";
         const CHAT_ROUTER_SURFACES_CONTRACT: &str = "92d561f252cc41460d148f2c79c302a736f6cd85960e88f83112587139d57751";
@@ -672,6 +677,14 @@ impl PersistentCore {
                     && matches!(expected, CHAT_ROUTER_LIVE_A6AACC6E_BLOB | CHAT_ROUTER_PICKER_ALLOWED_CONTRACT
                         | CHAT_ROUTER_R399_BLOB | CHAT_ROUTER_PICKER_CONTRACT
                         | CHAT_ROUTER_R395_BLOB | CHAT_ROUTER_R395_CONTRACT))
+                || (persisted_projection && plugin_id == "chat_response"
+                    && contract == CHAT_RESPONSE_NO_ROUTER_CONTRACT
+                    && matches!(
+                        expected,
+                        CHAT_RESPONSE_R391_BLOB
+                            | CHAT_RESPONSE_R391_CONTRACT
+                            | CHAT_RESPONSE_AI_SDK_CONTRACT
+                    ))
                 || (persisted_projection && plugin_id == "project"
                     && contract == PROJECT_PICKER_CONTRACT
                     && matches!(expected, PROJECT_R395_BLOB | PROJECT_R395_CONTRACT)),
