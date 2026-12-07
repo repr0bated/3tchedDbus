@@ -197,6 +197,11 @@ async fn auto_specs(runtime: &Runtime) -> Vec<FuseMountSpec> {
         let root = PathBuf::from("/run/mounts/by-container").join(&name);
         let mount_3tched = root.join("3tchedFS");
         let mount_threetched = root.join("threetched");
+        // A previous bridge process's FUSE session dies with it. Its mountpoint
+        // then answers ENOTCONN, which create_dir_all reports as "File exists"
+        // on every pass, so the container never mounts again.
+        detach_dead_mount(&mount_3tched);
+        detach_dead_mount(&mount_threetched);
         if let Err(error) = std::fs::create_dir_all(&mount_3tched).and_then(|_| std::fs::create_dir_all(&mount_threetched)) {
             tracing::warn!(%error, container = %name, "FUSE auto-mount: cannot create mountpoints; skipping identity");
             continue;
@@ -204,6 +209,23 @@ async fn auto_specs(runtime: &Runtime) -> Vec<FuseMountSpec> {
         specs.push(FuseMountSpec { container: name, mount_3tched, mount_threetched, call_owner_uid: uid, store_root: PathBuf::from("/dev/shm/3tchedfs-bridge") });
     }
     specs
+}
+
+/// Lazily detach `path` when it is a FUSE endpoint whose daemon is gone
+/// (ENOTCONN). A live mount, a plain directory, or a missing path is left alone.
+fn detach_dead_mount(path: &Path) {
+    let Err(error) = std::fs::read_dir(path) else { return };
+    if error.raw_os_error() != Some(libc::ENOTCONN) {
+        return;
+    }
+    let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else { return };
+    // SAFETY: c_path is a valid NUL-terminated path for the duration of the call.
+    if unsafe { libc::umount2(c_path.as_ptr(), libc::MNT_DETACH) } == 0 {
+        tracing::warn!(path = %path.display(), "FUSE auto-mount: detached a dead mountpoint");
+    } else {
+        tracing::warn!(path = %path.display(), error = %std::io::Error::last_os_error(),
+            "FUSE auto-mount: cannot detach a dead mountpoint");
+    }
 }
 
 /// Create the shared mount root as 0755 (never via the process umask) and
