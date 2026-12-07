@@ -200,7 +200,7 @@ record_catalog_seal() {
     local receipt=$WORK/opt/op-build/execution-receipt.json seal=$WORK/opt/op-build/catalog-seal-receipt.json
     local host_persisted=/var/lib/opdbus/plugin-blobs
     local digest commit opblob_sha catalog publication staged=/usr/share/op-dbus/plugin-blobs manifest_sha tmp
-    local stamp before='' candidate_ids staged_ids='' host_ids='' removed_staged removed_host report
+    local stamp before='' candidate_ids staged_ids='' host_ids='' removed_staged removed_host report removals reviewed
     if [[ -f $seal && ! -L $seal ]] && (verify_release_inputs "$WORK" "$SOURCE_REPO") >/dev/null 2>&1; then
         log 'existing catalog seal receipt and staged catalog verified'
         return
@@ -248,14 +248,19 @@ record_catalog_seal() {
          removed_from_staged:($removed_staged|ids),removed_from_host_persisted:($removed_host|ids),
          added_vs_host_persisted:(($candidate_ids|ids)-($host_ids|ids)),compared_at:$at}' >"$report"
     sync -f "$report"
-    if [[ -n $removed_staged || -n $removed_host ]]; then
-        printf 'golden: removals detected; seal stopped before staging\n' >&2
+    # A removal stops the seal unless the operator reviewed exactly this set.
+    removals=$(printf '%s\n%s\n' "$removed_staged" "$removed_host" | sed '/^$/d' | sort -u)
+    reviewed=$(printf '%s\n' "${REVIEWED_REMOVALS//,/$'\n'}" | sed '/^$/d' | sort -u)
+    if [[ $removals != "$reviewed" ]]; then
+        printf 'golden: removals differ from --reviewed-removals; seal stopped before staging\n' >&2
         printf '  removed from staged build-OS catalog: %s\n' "$(printf '%s' "$removed_staged" | tr '\n' ' ')" >&2
         printf '  removed from host persisted catalog: %s\n' "$(printf '%s' "$removed_host" | tr '\n' ' ')" >&2
+        printf '  reviewed: %s\n' "$(printf '%s' "$reviewed" | tr '\n' ' ')" >&2
         printf '  candidate: %s\n  retained copy: %s\n  report: %s\n' "$WORK$catalog" "${before:+$WORK$before}" "$report" >&2
         exit 3
     fi
-    # 3. No removals: stage into the build OS only, then record the receipt.
+    [[ -z $removals ]] || log "reviewed removals: $(printf '%s' "$removals" | tr '\n' ' ')"
+    # 3. No removals, or exactly the reviewed ones: stage into the build OS only, then record the receipt.
     chroot "$WORK" mkdir -p /usr/share/op-dbus
     chroot "$WORK" mkdir -m 0700 "$publication"
     # persist opens directories via /proc/self/fd, so it needs the build binds.
@@ -266,8 +271,8 @@ record_catalog_seal() {
     tmp=$(mktemp "$WORK/opt/op-build/.catalog-seal-receipt.XXXXXX")
     jq -n --arg commit "$commit" --arg digest "$digest" --arg manifest "$manifest_sha" \
         --arg opblob "$opblob_sha" --arg catalog "$catalog" --arg staged "$staged" \
-        --arg before "$before" --arg report "${report#"$WORK"}" --arg at "$(date -u +%FT%TZ)" \
-        '{version:1,exit:0,source_commit:$commit,source_digest:$digest,catalog_manifest_sha256:$manifest,opblob_sha256:$opblob,catalog_source_dir:$catalog,staged_catalog_dir:$staged,retained_previous_staged_catalog:(if $before=="" then null else $before end),id_comparison:$report,finished_at:$at}' >"$tmp"
+        --arg before "$before" --arg report "${report#"$WORK"}" --arg reviewed "$removals" --arg at "$(date -u +%FT%TZ)" \
+        '{version:1,exit:0,source_commit:$commit,source_digest:$digest,catalog_manifest_sha256:$manifest,opblob_sha256:$opblob,catalog_source_dir:$catalog,staged_catalog_dir:$staged,retained_previous_staged_catalog:(if $before=="" then null else $before end),id_comparison:$report,reviewed_removals:($reviewed|split("\n")|map(select(length>0))),finished_at:$at}' >"$tmp"
     sync -f "$tmp"; mv -T "$tmp" "$seal"; sync -f "$WORK/opt/op-build"
     verify_release_inputs "$WORK" "$SOURCE_REPO"
     log "catalog seal recorded: $seal"

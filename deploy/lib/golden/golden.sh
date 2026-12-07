@@ -11,6 +11,7 @@ export LC_ALL
 umask 022
 SCRIPT_DIR=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
 APPLY=0 WITH_BUILD=0 VERB=plan MOUNT_POINT= STAGE=
+REVIEWED_REMOVALS=
 STAGE_FILE=${GOLDEN_STAGE_FILE:-/etc/op-dbus/env/OP_RELEASE_STAGE}
 JOBS=${GOLDEN_CARGO_JOBS:-}
 die() { printf 'golden: %s\n' "$*" >&2; exit 1; }
@@ -87,7 +88,7 @@ atomic_state() {
 }
 usage() {
     cat <<'EOF'
-Usage: golden.sh [--apply|--dry-run] [--with-build] [--jobs N] [--mount PATH] [--force] [--allow-catalog-change] [--stage development|production] VERB
+Usage: golden.sh [--apply|--dry-run] [--with-build] [--jobs N] [--mount PATH] [--force] [--allow-catalog-change] [--reviewed-removals ID[,ID...]] [--stage development|production] VERB
 Verbs: status plan init build seal cut release rotate rollback catalog-prepare mount-overlay activate activate-fuse deploy project recover
 init verifies the existing writable @opdbus-system-a; it never creates an OS.
 build bind-mounts GOLDEN_SOURCE_REPO (default /srv/git/odbus-verified) at
@@ -98,7 +99,9 @@ records both on execution-receipt.json. A retained source copy at
 /opt/op-build.src is kept.
 build preflight (preflight.sh) refuses a non-default source, a source/sealed-catalog
 plugin version mismatch (--allow-catalog-change) and an already-built commit (--force).
-seal separately reviews plugin removals and seals/stages inside the build OS.
+seal separately reviews plugin removals and seals/stages inside the build OS. It stops on
+any removal unless --reviewed-removals names exactly the removed plugin IDs (staged and
+host persisted, combined); the reviewed set is recorded on catalog-seal-receipt.json.
 cut refuses unless the repo digest equals the execution receipt, then creates a
 unique readonly @upper/<release>/os and retains every old release.
 --stage (activate/deploy) records the release stage the bridge reads from
@@ -123,6 +126,7 @@ parse_args() {
             --jobs) [[ $# -ge 2 ]] || die 'missing jobs'; JOBS=$2; shift ;;
             --mount) [[ $# -ge 2 ]] || die 'missing mount'; MOUNT_POINT=$2; shift ;;
             --stage) [[ $# -ge 2 ]] || die 'missing stage'; STAGE=$2; shift ;;
+            --reviewed-removals) [[ $# -ge 2 ]] || die 'missing reviewed removals'; REVIEWED_REMOVALS=$2; shift ;;
             -h|--help) usage; exit 0 ;;
             --*) die "unsupported flag: $1" ;;
             *) [[ $selected == 0 ]] || die 'only one verb accepted'; VERB=$1; selected=1 ;;
