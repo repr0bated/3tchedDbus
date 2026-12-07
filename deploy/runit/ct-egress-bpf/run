@@ -6,8 +6,10 @@
 # Waits for the container to run, then execs the host loader for its
 # init pid. The loader attaches cgroup/connect4+sockops to the
 # container's cgroup, serves TCP 127.0.0.1:3129 and DNS 127.0.0.2:53
-# inside the container netns, and dials public destinations directly
-# from the host namespace (no Xray, no proxy, no socat). The loader
+# inside the container netns, and dials public destinations from the
+# host namespace: through the host's Xray egress client when
+# /etc/op-dbus/env/CT_EGRESS_SOCKS is set (OD-129; owner, 2026-12-07),
+# otherwise directly. The loader
 # itself does not exit when the container restarts, so this script
 # watches the init pid and exits when it changes or disappears; runit
 # then rebinds the loader to the new init pid.
@@ -15,7 +17,27 @@ exec 2>&1
 set -u
 CT=${PWD##*/ct-egress-bpf-}
 BIN=/usr/local/libexec/op-dbus/bin/ct-egress-bpf
-DNS=${CT_EGRESS_DNS:-1.1.1.1}
+# One setting per file under /etc/op-dbus/env. CT_EGRESS_SOCKS sends every
+# dial through the Xray egress client and then CT_EGRESS_DNS (its DNS
+# forwarder) is required, so lookups never leave outside the proxy.
+# Without either file the loader dials directly and resolves via 1.1.1.1.
+read_setting() {   # sets REPLY; returns 1 when absent; exits 78 when unsafe
+    local f=/etc/op-dbus/env/$1
+    REPLY=
+    [ -e "$f" ] || return 1
+    if [ ! -f "$f" ] || [ -L "$f" ] || [ "$(stat -c %u:%g:%a "$f")" != 0:0:600 ]; then
+        echo "$CT: unsafe setting $f"; exit 78
+    fi
+    REPLY=$(cat "$f")
+}
+SOCKS=
+DNS=1.1.1.1
+if read_setting CT_EGRESS_SOCKS; then SOCKS=$REPLY; fi
+if read_setting CT_EGRESS_DNS; then
+    DNS=$REPLY
+elif [ -n "$SOCKS" ]; then
+    echo "$CT: CT_EGRESS_SOCKS is set without CT_EGRESS_DNS; refusing to resolve outside the proxy"; exit 78
+fi
 
 # Wait inside the service instead of exit/restart cycling through
 # runit: a stopped container is the normal state for long stretches,
@@ -35,7 +57,7 @@ container_pid() {
 echo "$CT: waiting for the container to run"
 while ! pid=$(container_pid); do sleep 30; done
 
-echo "$CT: attaching BPF egress to init pid $pid (upstream DNS $DNS)"
+echo "$CT: attaching BPF egress to init pid $pid (upstream DNS $DNS, dial ${SOCKS:-direct})"
 # The loader forks a guest-netns helper that outlives it, and an orphaned
 # helper keeps 127.0.0.1:3129 bound so the next loader cannot listen.
 # Clear orphans first: helpers re-parented to init whose target pid is
@@ -51,7 +73,7 @@ done
 sleep 1
 # setsid gives the loader its own process group, so stopping it also
 # stops its helper.
-setsid "$BIN" "$pid" "$DNS" &
+setsid "$BIN" "$pid" "$DNS" ${SOCKS:+"$SOCKS"} &
 loader=$!
 stop_loader() { kill -TERM -- "-$loader" 2>/dev/null; wait "$loader" 2>/dev/null; }
 trap 'stop_loader; exit 0' TERM INT HUP

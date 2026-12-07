@@ -1,0 +1,130 @@
+#!/bin/sh
+# xray-egress-client — VLESS/REALITY client to the production egress VPS
+# (OD-129; owner, 2026-12-07: container egress through Xray, the client runs
+# directly on the host). ct-egress-bpf dials container TCP through the SOCKS
+# inbound (CT_EGRESS_SOCKS) and sends container DNS through the forwarder
+# (CT_EGRESS_DNS). The host's own traffic keeps its routes.
+#
+# Settings are one file each under /etc/op-dbus/env, credentials one file
+# each under /etc/op-dbus/secrets. The config is rendered to Xray's stdin and
+# never written to disk; Xray runs as nobody. `run check` validates the
+# rendered config without starting the client.
+set -eu
+exec 2>&1
+env_dir=/etc/op-dbus/env
+secret_dir=/etc/op-dbus/secrets
+
+setting() {
+    [ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %u:%a "$1")" = 0:600 ] || {
+        echo "xray-egress-client: missing or unsafe $1"
+        exit 78
+    }
+    cat "$1"
+}
+listen_of() {
+    case $1 in
+        127.*:[0-9]*) ;;
+        *) echo "xray-egress-client: $2 must be a loopback host:port"; exit 78 ;;
+    esac
+}
+
+server=$(setting "$env_dir/XRAY_EGRESS_SERVER")
+server_name=$(setting "$env_dir/XRAY_EGRESS_SERVER_NAME")
+public_key=$(setting "$env_dir/XRAY_EGRESS_PUBLIC_KEY")
+socks=$(setting "$env_dir/CT_EGRESS_SOCKS")
+dns=$(setting "$env_dir/CT_EGRESS_DNS")
+uuid=$(setting "$secret_dir/xray-egress-uuid")
+short_id=$(setting "$secret_dir/xray-egress-short-id")
+
+# Every value reaches JSON unquoted by the shell; refuse anything that is not
+# its expected shape.
+case $server in *[!0-9.]*|'') echo "xray-egress-client: XRAY_EGRESS_SERVER is not an IPv4 address"; exit 78 ;; esac
+case $server_name in *[!a-z0-9.-]*|'') echo "xray-egress-client: XRAY_EGRESS_SERVER_NAME is not a host name"; exit 78 ;; esac
+case $public_key in *[!A-Za-z0-9_-]*|'') echo "xray-egress-client: XRAY_EGRESS_PUBLIC_KEY is not base64url"; exit 78 ;; esac
+case $uuid in ????????-????-????-????-????????????) ;; *) echo "xray-egress-client: client id is not a UUID"; exit 78 ;; esac
+case $uuid in *[!0-9a-f-]*) echo "xray-egress-client: client id is not a UUID"; exit 78 ;; esac
+case $short_id in *[!0-9a-f]*|'') echo "xray-egress-client: short id is not hex"; exit 78 ;; esac
+listen_of "$socks" CT_EGRESS_SOCKS
+listen_of "$dns" CT_EGRESS_DNS
+
+mode=run
+[ "${1:-}" = check ] && mode=check
+
+render() {
+    cat <<EOF
+{
+  "log": { "loglevel": "warning" },
+  "inbounds": [
+    {
+      "tag": "ct-socks",
+      "listen": "${socks%:*}",
+      "port": ${socks##*:},
+      "protocol": "socks",
+      "settings": { "auth": "noauth", "udp": false }
+    },
+    {
+      "tag": "ct-dns",
+      "listen": "${dns%:*}",
+      "port": ${dns##*:},
+      "protocol": "dokodemo-door",
+      "settings": { "address": "1.1.1.1", "port": 53, "network": "tcp,udp" }
+    }
+  ],
+  "outbounds": [
+    {
+      "tag": "egress-vps",
+      "protocol": "vless",
+      "settings": {
+        "vnext": [
+          {
+            "address": "$server",
+            "port": 443,
+            "users": [ { "id": "$uuid", "encryption": "none", "flow": "xtls-rprx-vision" } ]
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "raw",
+        "security": "reality",
+        "realitySettings": {
+          "serverName": "$server_name",
+          "fingerprint": "chrome",
+          "publicKey": "$public_key",
+          "shortId": "$short_id",
+          "spiderX": "/"
+        }
+      }
+    },
+    { "tag": "blocked", "protocol": "blackhole" }
+  ],
+  "routing": {
+    "domainStrategy": "AsIs",
+    "rules": [
+      {
+        "type": "field",
+        "ip": [
+          "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
+          "172.16.0.0/12", "192.0.0.0/24", "192.168.0.0/16", "198.18.0.0/15", "224.0.0.0/3",
+          "::/128", "::1/128", "fc00::/7", "fe80::/10", "ff00::/8"
+        ],
+        "outboundTag": "blocked"
+      },
+      { "type": "field", "inboundTag": ["ct-socks", "ct-dns"], "outboundTag": "egress-vps" }
+    ]
+  }
+}
+EOF
+}
+
+# Xray must be the process runit supervises, so exec it with the rendered
+# config on a here-document rather than at the end of a pipeline.
+config=$(render)
+if [ "$mode" = check ]; then
+    exec chpst -u nobody /usr/local/bin/xray run -test -config stdin: <<EOF
+$config
+EOF
+fi
+echo "xray-egress-client: socks $socks, dns $dns -> $server:443 (REALITY, $server_name)"
+exec chpst -u nobody /usr/local/bin/xray run -config stdin: <<EOF
+$config
+EOF

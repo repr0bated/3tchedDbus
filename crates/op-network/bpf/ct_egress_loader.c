@@ -1,21 +1,28 @@
 // SPDX-License-Identifier: Apache-2.0
 #define _GNU_SOURCE
 // ct-egress-bpf — transparent, NIC-less egress for one container.
-// No Xray, no HTTP proxy, no socat, no proxy environment.
+// No HTTP proxy, no socat, no proxy environment in the guest.
 //
-//   ct-egress-bpf <container-init-pid> [upstream-dns-ipv4[:port]]
+//   ct-egress-bpf <container-init-pid> [upstream-dns-ipv4[:port]] [socks5-ipv4:port]
 //
 // Loads ct_egress.bpf.o, attaches cgroup/connect4 + sockops to the
 // container's cgroup (discovered from /proc/<pid>/cgroup), then serves
 // inside the container's network namespace:
 //   * TCP 127.0.0.1:3129 — every non-local guest TCP connect() lands here
 //     (BPF-redirected). The original destination is recovered from the
-//     BPF map; a host-netns helper process dials it directly (public
-//     destinations only) and passes the connected fd back over a
-//     socketpair; bytes then move with splice(2), no userspace copy.
+//     BPF map; a host-netns helper process dials it (public destinations
+//     only) and passes the connected fd back over a socketpair; bytes then
+//     move with splice(2), no userspace copy.
 //   * UDP+TCP 127.0.0.2:53 — DNS stub. Queries are framed over a second
 //     socketpair to the host-netns helper, which resolves them against
 //     the upstream resolver from the host namespace.
+//
+// With a SOCKS5 proxy (the host's Xray egress client, OD-129; owner,
+// 2026-12-07), every dial is a SOCKS5 CONNECT to the original IPv4
+// destination through it. An unreachable proxy fails the dial; it never
+// falls back to a direct connection. Point the DNS upstream at the proxy's
+// DNS forwarder so lookups leave the same way. Without a proxy the helper
+// dials directly.
 //
 // The guest needs no NIC, no route, no proxy variables and no in-guest
 // relay service: only /etc/resolv.conf pointing at 127.0.0.2 (directly,
@@ -48,6 +55,9 @@ struct dst { uint32_t ip; uint16_t port; }; /* both network byte order */
 
 static char upstream_dns[64] = "1.1.1.1";
 static int upstream_port = 53;
+/* SOCKS5 proxy for every dial, network byte order; port 0 dials directly. */
+static uint32_t socks_ip;
+static uint16_t socks_port;
 
 /* ---------- small io helpers ---------- */
 static int read_all(int fd, void *buf, size_t n) {
@@ -59,6 +69,25 @@ static int write_all(int fd, const void *buf, size_t n) {
     const char *p = buf;
     while (n) { ssize_t r = write(fd, p, n); if (r <= 0) return -1; p += r; n -= (size_t)r; }
     return 0;
+}
+/* SOCKS5 CONNECT without authentication to one IPv4 destination over a
+ * connected socket. ip/port in network byte order; 0 on success. */
+static int socks5_connect(int s, uint32_t ip, uint16_t port) {
+    unsigned char greet[3] = { 5, 1, 0 }, choice[2];
+    if (write_all(s, greet, sizeof greet) || read_all(s, choice, sizeof choice) ||
+        choice[0] != 5 || choice[1] != 0) return -1;
+    unsigned char req[10] = { 5, 1, 0, 1 };
+    memcpy(req + 4, &ip, 4); memcpy(req + 8, &port, 2);
+    if (write_all(s, req, sizeof req)) return -1;
+    unsigned char rep[4];
+    if (read_all(s, rep, sizeof rep) || rep[0] != 5 || rep[1] != 0) return -1;
+    size_t addr;
+    if (rep[3] == 1) addr = 4;
+    else if (rep[3] == 4) addr = 16;
+    else if (rep[3] == 3) { unsigned char l; if (read_all(s, &l, 1)) return -1; addr = l; }
+    else return -1;
+    unsigned char bound[255 + 2];
+    return read_all(s, bound, addr + 2);
 }
 
 /* ---------- destination policy (same set as the old ct_egress.nft) ---------- */
@@ -142,7 +171,10 @@ static void *dial_run(void *arg) {
         if (out >= 0) {
             int flags = fcntl(out, F_GETFL, 0);
             fcntl(out, F_SETFL, flags | O_NONBLOCK);
-            struct sockaddr_in sa = { .sin_family = AF_INET, .sin_port = req->port, .sin_addr.s_addr = req->ip };
+            /* the proxy when one is configured, else the destination itself */
+            struct sockaddr_in sa = { .sin_family = AF_INET,
+                                      .sin_port = socks_port ? socks_port : req->port,
+                                      .sin_addr.s_addr = socks_port ? socks_ip : req->ip };
             int rc = connect(out, (void *)&sa, sizeof sa);
             if (rc < 0 && errno == EINPROGRESS) {
                 fd_set wf; FD_ZERO(&wf); FD_SET(out, &wf);
@@ -150,8 +182,16 @@ static void *dial_run(void *arg) {
                 rc = select(out + 1, NULL, &wf, NULL, &tv) > 0 ? 0 : -1;
                 if (rc == 0) { int err = 0; socklen_t el = sizeof err; getsockopt(out, SOL_SOCKET, SO_ERROR, &err, &el); if (err) rc = -1; }
             }
+            if (rc == 0) fcntl(out, F_SETFL, flags);
+            if (rc == 0 && socks_port) {
+                struct timeval tv = { .tv_sec = 10 }, none = { 0 };
+                setsockopt(out, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+                setsockopt(out, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+                rc = socks5_connect(out, req->ip, req->port);
+                setsockopt(out, SOL_SOCKET, SO_RCVTIMEO, &none, sizeof none);
+                setsockopt(out, SOL_SOCKET, SO_SNDTIMEO, &none, sizeof none);
+            }
             if (rc < 0) { close(out); out = -1; }
-            else fcntl(out, F_SETFL, flags);
         }
     }
     /* reply: one datagram [id][status], fd attached on success */
@@ -463,15 +503,27 @@ static int guest_cgroup(char *out, size_t outlen, int pid) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 2 || argc > 3) {
-        fprintf(stderr, "usage: %s <container-init-pid> [upstream-dns-ipv4[:port]]\n", argv[0]);
+    if (argc < 2 || argc > 4) {
+        fprintf(stderr, "usage: %s <container-init-pid> [upstream-dns-ipv4[:port]] [socks5-ipv4:port]\n", argv[0]);
         return 2;
     }
     int pid = atoi(argv[1]);
-    if (argc == 3) {
+    if (argc >= 3) {
         char *colon = strchr(argv[2], ':');
         if (colon) { size_t l = (size_t)(colon - argv[2]); if (l >= sizeof upstream_dns) return 2; memcpy(upstream_dns, argv[2], l); upstream_dns[l] = 0; upstream_port = atoi(colon + 1); }
         else { if (strlen(argv[2]) >= sizeof upstream_dns) return 2; strcpy(upstream_dns, argv[2]); }
+    }
+    if (argc == 4) {
+        char host[64]; struct in_addr a;
+        const char *colon = strrchr(argv[3], ':');
+        size_t l = colon ? (size_t)(colon - argv[3]) : 0;
+        int p = colon ? atoi(colon + 1) : 0;
+        if (!colon || l == 0 || l >= sizeof host || p <= 0 || p > 65535) {
+            fprintf(stderr, "ct-egress-bpf: SOCKS5 proxy must be ipv4:port\n"); return 2;
+        }
+        memcpy(host, argv[3], l); host[l] = 0;
+        if (inet_pton(AF_INET, host, &a) != 1) { fprintf(stderr, "ct-egress-bpf: SOCKS5 proxy must be ipv4:port\n"); return 2; }
+        socks_ip = a.s_addr; socks_port = htons((uint16_t)p);
     }
     signal(SIGPIPE, SIG_IGN);
 
@@ -540,8 +592,14 @@ int main(int argc, char **argv) {
     pthread_create(&t, NULL, dns_udp_loop, NULL); pthread_detach(t);
     pthread_create(&t, NULL, dns_tcp_loop, (void *)(intptr_t)dns_tcp); pthread_detach(t);
 
-    fprintf(stderr, "ct-egress-bpf: pid %d cgroup %s, direct egress 127.0.0.1:%d + DNS %s:53 in guest netns (upstream %s:%d, no proxy)\n",
-            pid, cgroup, PROXY_PORT, DNS_ADDR, upstream_dns, upstream_port);
+    char via[48] = "direct";
+    if (socks_port) {
+        char host[INET_ADDRSTRLEN];
+        inet_ntop(AF_INET, &socks_ip, host, sizeof host);
+        snprintf(via, sizeof via, "SOCKS5 %s:%d", host, ntohs(socks_port));
+    }
+    fprintf(stderr, "ct-egress-bpf: pid %d cgroup %s, egress 127.0.0.1:%d + DNS %s:53 in guest netns (upstream %s:%d, dial %s)\n",
+            pid, cgroup, PROXY_PORT, DNS_ADDR, upstream_dns, upstream_port, via);
     for (;;) {
         int client = accept4(lsn, NULL, NULL, SOCK_CLOEXEC);
         if (client < 0) { if (errno == EINTR) continue; break; }
