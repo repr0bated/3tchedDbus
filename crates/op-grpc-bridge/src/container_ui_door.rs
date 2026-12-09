@@ -329,7 +329,7 @@ fn publication_failed(error: anyhow::Error) -> Status {
 }
 
 /// Caller identity metadata is never accepted on the mounted UI door.
-fn identity_header(name: &str) -> bool {
+pub(crate) fn identity_header(name: &str) -> bool {
     name == op_identity::sealed_id::HTTP_HEADER_NAME
         || name == "authorization"
         || name == "x-ghostbridge-genesis"
@@ -1472,8 +1472,9 @@ pub async fn run_guest_ui() -> Result<()> {
         }
         probe.verify().await?;
     }
-    let app = router(service)
-        .merge(assets)
+    // The perspective routes join the guest's own door when this container
+    // holds a perspective key; the mount-identity refusal still wraps them.
+    let app = crate::perspective_door::mount(router(service).merge(assets))?
         .layer(axum::middleware::from_fn(require_mount_identity));
     let listener = tokio::net::TcpListener::bind(addr).await
         .with_context(|| format!("binding container UI door {addr}"))?;

@@ -44,6 +44,7 @@ pub mod cockpit;
 pub mod compliance_http;
 pub(crate) mod container_ui;
 pub(crate) mod container_ui_door;
+pub(crate) mod perspective_door;
 pub mod core;
 #[path = "cron_gateway.rs"]
 pub(crate) mod cron_gateway;
