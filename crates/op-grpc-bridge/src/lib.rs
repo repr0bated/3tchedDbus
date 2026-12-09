@@ -45,6 +45,12 @@ pub mod compliance_http;
 pub(crate) mod container_ui;
 pub(crate) mod container_ui_door;
 pub(crate) mod perspective_door;
+
+/// The `op-perspective` command: hand this container's identity off to another
+/// host, or take it up on arrival. See `perspective_door`.
+pub fn perspective_command(args: &[String]) -> anyhow::Result<()> {
+    perspective_door::command(args)
+}
 pub mod core;
 #[path = "cron_gateway.rs"]
 pub(crate) mod cron_gateway;
