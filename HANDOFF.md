@@ -2,6 +2,12 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-13 — Codex OD-130 — pre-Grok source restored; Golden rollback BLOCKED
+
+On base `69621910`, reversed 24 OMP changes after the `2026-12-13T01:14:15.006Z` cutoff in `crates/_3tched-fs/src/fuse_publication.rs`, `crates/op-grpc-bridge/src/chat_stream.rs`, `deploy/lib/golden/activate.sh` and `deploy/runit/op-grpc-bridge/run`. Private reversible receipt: `/var/tmp/odbus-pre-grok-cJhjYs/receipt.json`. Local annotated tag `archive/od-130-pre-grok-20261213T011415Z` contains only those four recovered files, not a whole checkout. Source only; no tests, build, restart or deployment.
+
+Golden 450 was active at the cutoff, not proof the browser worked. Golden 452 remains live since 03:18:05Z. **Do not follow the earlier “login once” advice.** Jeremy is stopped after the 05:32:20Z post-exchange `start-intent`: LXC reported EROFS creating `/run/mounts/opdbus/lungs`. Host rollback cannot reverse the guest root exchange or its journal. Hold restarts and pin changes pending separate authorization for identity-owner recovery of that same operation, retaining both roots and existing grants.
+
 ## 2026-12-07 12:20Z — OMP — release 414 live; chat_response pin accepted the pre-removal contract
 
 **Live.** `c523ecb24c7f-414`, activated 12:15Z. Bridge pid 4670, binary `releases/c523ecb24c7f-414/bin/op-grpc-bridge`, up with no `state schema pin mismatch`. Identity MCP is listening on `127.0.0.1:8445`. `chat_router` is gone from host SHM and from `/var/lib/opdbus/plugin-blobs`. `chat_response` is `9a2356bc6a895787`. Rollback of the 11:32 run (exit 1 at deploy) put the Dec 4 bridge back; this run replaced it.
