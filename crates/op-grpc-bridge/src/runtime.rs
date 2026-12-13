@@ -444,6 +444,7 @@ backend_error!(
 struct RuntimeInner {
     core: BridgeCore,
     catalog_dir: PathBuf,
+    picker_read_denial_reported: AtomicBool,
     execution: ExecutionAdmission,
     tracker: op_execution_tracker::ExecutionTracker,
     documents: Arc<RuntimeDocuments>,
@@ -533,6 +534,7 @@ impl Runtime {
             inner: Arc::new(RuntimeInner {
                 core,
                 catalog_dir,
+                picker_read_denial_reported: AtomicBool::new(false),
                 execution: ExecutionAdmission::default(),
                 tracker: op_execution_tracker::ExecutionTracker::new(BridgeCore::MAX_ACTIVE_EXECUTION_RECORDS),
                 documents,
@@ -911,13 +913,34 @@ impl Runtime {
         {
             return Ok(false);
         }
-        Ok(pinned.schema.methods.values().any(|method| {
+        let visible = pinned.schema.methods.values().any(|method| {
             method.side_effect == op_state_store::SideEffect::Read
                 && method
                     .required_capability
                     .as_ref()
                     .is_none_or(|cap| grants.contains(cap))
-        }))
+        });
+        // The catalog omits unreadable plugins. Report one denial per outage
+        // without changing disclosure or repeating it on every observation.
+        if plugin == op_plugins::state_plugins::threetched::PLUGIN_NAME {
+            let reported = &self.inner.picker_read_denial_reported;
+            if visible {
+                reported.store(false, Ordering::Relaxed);
+            } else if let Some(capability) = pinned
+                .schema
+                .methods
+                .get(op_plugins::state_plugins::threetched::PICKER_OPTIONS)
+                .filter(|method| method.side_effect == op_state_store::SideEffect::Read)
+                .and_then(|method| method.required_capability.as_deref())
+                && !reported.swap(true, Ordering::Relaxed)
+            {
+                tracing::warn!(
+                    required_capability = capability,
+                    "threetched schema withheld: check the configured chatbot renderer's picker read grant"
+                );
+            }
+        }
+        Ok(visible)
     }
 
     /// Arguments with their declared integers restored (browser door Values carry every number
