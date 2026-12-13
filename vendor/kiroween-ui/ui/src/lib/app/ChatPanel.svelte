@@ -2,22 +2,22 @@
   // The chat: the AI SDK Chat class over this container's door (POST /api/chat, the SDK's own UI
   // message stream). Canvas patches arrive as json-render spec parts and go to the canvas.
   import { Chat } from '@ai-sdk/svelte';
-  import { DefaultChatTransport, convertToModelMessages } from 'ai';
+  import { DefaultChatTransport } from 'ai';
   import { buildSpecFromParts, getTextFromParts, type Spec } from '@json-render/svelte';
   import type { Session } from './session';
 
   let { session, onview }: { session: Session; onview: (spec: Spec | null) => void } = $props();
-  /** The model string sent before the picker has read this container's ZeroClaw binding. */
-  const AGENT_ROUTE = 'zeroclaw-agent';
-
   // svelte-ignore state_referenced_locally
   const chat = new Chat({
+    id: crypto.randomUUID(),
     transport: new DefaultChatTransport({
       api: '/api/chat',
       credentials: 'omit',
-      prepareSendMessagesRequest: async ({ messages }) => ({
-        body: { model: session.model ?? AGENT_ROUTE, messages: await convertToModelMessages(messages) }
-      })
+      prepareSendMessagesRequest: async ({ id, messages }) => {
+        const mode = session.mode ?? (await session.readContext()).mode;
+        if (!mode) throw new Error('Select a chat mode before sending a message.');
+        return { body: { id, mode, messages: messages.slice(-1) } };
+      }
     })
   });
   let text = $state('');

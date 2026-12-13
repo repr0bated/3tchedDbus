@@ -11,7 +11,7 @@ pub use native_policy::{IDENTITY_STORAGE_SYSCALL_DENY, native_root_policy_transi
 mod lxd_subsidiary;
 pub use lxd_subsidiary::LxdSubsidiary;
 mod container_exec;
-pub use container_exec::{ContainerExecRequest, ContainerExecJournal};
+pub use container_exec::{ContainerExecJournal, ContainerExecRequest};
 #[path = "identity_transactions/container_rename.rs"]
 mod container_rename;
 mod native_creation;
@@ -931,10 +931,13 @@ impl CozoGraphShuttle {
                     let tx = self.db.multi_transaction(false);
                     let mut params = sid_params(session_id);
                     params.insert("seq".into(), dv_int(seq));
-                    let rows = query(&tx,
+                    let rows = query(
+                        &tx,
                         "?[session_id,seq,kind,subid,content,created_at] := \
                          *session_events[session_id,seq,kind,subid,content,created_at], \
-                         session_id = $sid, seq = $seq", params)?;
+                         session_id = $sid, seq = $seq",
+                        params,
+                    )?;
                     let [row] = rows.rows.as_slice() else {
                         return Err(err("append ledger has a missing or duplicate sequence"));
                     };
@@ -1446,17 +1449,36 @@ impl CozoGraphShuttle {
                 )
             }
             IdentityIntent::UpgradeNativeRoot { journal, record } => {
-                native_upgrade::validate_commit(&tx, session_id, operation_id, &previous, &journal, &record)?;
+                native_upgrade::validate_commit(
+                    &tx,
+                    session_id,
+                    operation_id,
+                    &previous,
+                    &journal,
+                    &record,
+                )?;
                 let replayed = previous.operation_id == operation_id;
                 if !replayed {
                     native_upgrade::complete(&tx, &journal, &record)?;
                 }
                 let genesis = journal.expected.genesis.clone();
-                (Some(record), genesis, "native-root-upgrade",
-                    i64::try_from(journal.expected.revision).map_err(native)?, replayed)
+                (
+                    Some(record),
+                    genesis,
+                    "native-root-upgrade",
+                    i64::try_from(journal.expected.revision).map_err(native)?,
+                    replayed,
+                )
             }
             IdentityIntent::AttachNativeContainer(provision) => {
-                native_attachment::validate(&tx, session_id, operation_id, &previous, &metadata, &provision)?;
+                native_attachment::validate(
+                    &tx,
+                    session_id,
+                    operation_id,
+                    &previous,
+                    &metadata,
+                    &provision,
+                )?;
                 let replayed = previous.operation_id == operation_id;
                 if !replayed {
                     clean_provision::append(&tx, session_id, operation_id, &provision)?;
@@ -1472,7 +1494,10 @@ impl CozoGraphShuttle {
             IdentityIntent::RetireOwnNativeContainer { expected } => {
                 let operation = format!("retire-native-{session_id}-{}", expected.revision);
                 let value = i64::try_from(expected.revision).map_err(native)?;
-                let mut record = expected.record.clone().ok_or_else(|| err("native retirement identity absent"))?;
+                let mut record = expected
+                    .record
+                    .clone()
+                    .ok_or_else(|| err("native retirement identity absent"))?;
                 if operation_id != operation
                     || expected.session_id != session_id
                     || expected.genesis.is_none()
@@ -1488,15 +1513,23 @@ impl CozoGraphShuttle {
                 record.active = false;
                 let replayed = previous.operation_id == operation_id;
                 if replayed {
-                    if metadata.kind != "native-retirement" || metadata.value != value
-                        || previous.record.as_ref() != Some(&record) || previous.genesis != expected.genesis
+                    if metadata.kind != "native-retirement"
+                        || metadata.value != value
+                        || previous.record.as_ref() != Some(&record)
+                        || previous.genesis != expected.genesis
                     {
                         return Err(err("native retirement replay changed"));
                     }
                 } else if previous != *expected {
                     return Err(err("native retirement compare/exchange conflict"));
                 }
-                (Some(record), expected.genesis, "native-retirement", value, replayed)
+                (
+                    Some(record),
+                    expected.genesis,
+                    "native-retirement",
+                    value,
+                    replayed,
+                )
             }
             IdentityIntent::CleanProvision(provision) => {
                 clean_provision::validate(
@@ -1747,10 +1780,7 @@ fn read_one(
         meta,
     ))
 }
-fn read_org_relation(
-    tx: &MultiTransaction,
-    sid: &str,
-) -> std::result::Result<String, CozoError> {
+fn read_org_relation(tx: &MultiTransaction, sid: &str) -> std::result::Result<String, CozoError> {
     let rows = query(
         tx,
         "?[document] := *identity_org_relations{session_id, document}, session_id = $sid",
@@ -2097,7 +2127,11 @@ fn put_pair(
             sid_params(sid),
         )?;
     }
-    put_org_relation(tx, sid, row.map_or("", |row| row.org_relation_json.as_str()))?;
+    put_org_relation(
+        tx,
+        sid,
+        row.map_or("", |row| row.org_relation_json.as_str()),
+    )?;
     #[cfg(test)]
     tests::fault("after_row")?;
     if let Some(g) = genesis {

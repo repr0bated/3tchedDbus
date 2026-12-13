@@ -101,7 +101,9 @@ fn run() -> Result<()> {
                 return Ok(());
             }
             "--mount" | "--identity-mode" => {
-                let value = (!argv.is_empty()).then(|| argv.remove(0)).with_context(|| format!("{first} needs a value"))?;
+                let value = (!argv.is_empty())
+                    .then(|| argv.remove(0))
+                    .with_context(|| format!("{first} needs a value"))?;
                 match first.as_str() {
                     "--mount" => globals.mount = Some(value),
                     _ => globals.identity_mode = Some(value),
@@ -136,7 +138,10 @@ fn run() -> Result<()> {
         "list" => {
             let plugins = catalog.plugins();
             if plugins.is_empty() {
-                bail!("the 3tchedFS mount {} lists no plugins", catalog.path().display());
+                bail!(
+                    "the 3tchedFS mount {} lists no plugins",
+                    catalog.path().display()
+                );
             }
             for plugin in plugins {
                 println!("{plugin}");
@@ -174,11 +179,18 @@ fn run() -> Result<()> {
         }
         "state" => {
             let plugin = plugin_arg(&catalog, rest.first())?;
-            println!("{}", serde_json::to_string_pretty(&mount::state(catalog.namespace(), &plugin)?)?);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&mount::state(catalog.namespace(), &plugin)?)?
+            );
         }
         "ask" => {
             let show = rest.iter().any(|w| w == "--show-requests");
-            let request: Vec<&str> = rest.iter().filter(|w| *w != "--show-requests").map(String::as_str).collect();
+            let request: Vec<&str> = rest
+                .iter()
+                .filter(|w| *w != "--show-requests")
+                .map(String::as_str)
+                .collect();
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?
@@ -192,9 +204,12 @@ fn run() -> Result<()> {
 
 fn plugin_arg(catalog: &Catalog, typed: Option<&String>) -> Result<String> {
     let typed = typed.context("missing plugin name (zcall list)")?;
-    catalog
-        .resolve_plugin(typed)
-        .with_context(|| format!("no plugin {typed} in the 3tchedFS mount {} (zcall list)", catalog.path().display()))
+    catalog.resolve_plugin(typed).with_context(|| {
+        format!(
+            "no plugin {typed} in the 3tchedFS mount {} (zcall list)",
+            catalog.path().display()
+        )
+    })
 }
 
 fn method_arg(catalog: &Catalog, plugin: &str, typed: Option<&String>) -> Result<catalog::Method> {
@@ -220,7 +235,11 @@ fn print_method_help(catalog: &Catalog, plugin: &str, typed: &String) -> Result<
             flag.flag,
             type_label(&flag.schema),
             if flag.required { ", required" } else { "" },
-            if values.is_empty() { String::new() } else { format!(" [{}]", values.join("|")) },
+            if values.is_empty() {
+                String::new()
+            } else {
+                format!(" [{}]", values.join("|"))
+            },
             flag.schema["description"]
                 .as_str()
                 .map(|d| format!(" — {}", d.split_whitespace().collect::<Vec<_>>().join(" ")))
@@ -240,9 +259,18 @@ fn call(catalog: &Catalog, words: &[String], expand: bool) -> Result<()> {
         return Ok(());
     }
     if method.side_effect == "mutation" && !options.confirm {
-        bail!("{plugin} {} mutates state; add --yes to run it", method.name);
+        bail!(
+            "{plugin} {} mutates state; add --yes to run it",
+            method.name
+        );
     }
-    let receipt = mount::call(catalog.namespace(), &plugin, &method.name, arguments, options.confirm)?;
+    let receipt = mount::call(
+        catalog.namespace(),
+        &plugin,
+        &method.name,
+        arguments,
+        options.confirm,
+    )?;
     println!("{}", serde_json::to_string_pretty(&receipt)?);
     Ok(())
 }

@@ -33,8 +33,15 @@ use crate::AutoPlugin;
 ///   reflected plugin and not a second MCP listener.
 /// - `factory`: the former account/platform plugin is retired; Factory CLI/SSH
 ///   provider vocabulary remains in `op-llm`, while model routing stays in
-///   `chat_router`.
-pub const RETIRED_PLUGIN_IDS: &[&str] = &["compact_mcp", "factory", "mongodb_mcp", "netmaker"];
+///   `threetched`.
+/// - `chat_router`: retired with the move to the threetched gateway.
+pub const RETIRED_PLUGIN_IDS: &[&str] = &[
+    "chat_router",
+    "compact_mcp",
+    "factory",
+    "mongodb_mcp",
+    "netmaker",
+];
 
 pub fn is_retired_plugin(plugin_id: &str) -> bool {
     RETIRED_PLUGIN_IDS.contains(&plugin_id)
@@ -302,7 +309,6 @@ mod tests {
         assert!(!plugins.is_empty());
         assert!(!plugins.iter().any(|plugin| plugin.name() == "factory"));
         assert!(plugins.iter().any(|plugin| plugin.name() == "mail_server"));
-        assert!(plugins.iter().any(|plugin| plugin.name() == "chat_router"));
     }
 
     #[tokio::test]

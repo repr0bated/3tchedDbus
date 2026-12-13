@@ -23,11 +23,14 @@ async fn run() -> Result<()> {
     let session = argv.next().context("guest session is required")?;
     let plugin = argv.next().context("plugin is required")?;
     let method = argv.next().context("method is required")?;
-    let contract: Value = serde_json::from_str(&argv.next().context("sealed method contract is required")?)?;
+    let contract: Value =
+        serde_json::from_str(&argv.next().context("sealed method contract is required")?)?;
     let args: Value = serde_json::from_str(&argv.next().context("method arguments are required")?)?;
     ensure!(argv.next().is_none(), "unexpected guest backend argument");
-    ensure!(std::fs::read_to_string("/agent/user/session_id")?.trim() == session,
-        "guest backend identity differs from the admitted session");
+    ensure!(
+        std::fs::read_to_string("/agent/user/session_id")?.trim() == session,
+        "guest backend identity differs from the admitted session"
+    );
     let schema = match plugin.as_str() {
         "users" => users::UsersPlugin::default().schema(),
         "software" => software::SoftwarePlugin::default().schema(),
@@ -36,16 +39,32 @@ async fn run() -> Result<()> {
         "service" => service::ServicePlugin::default().schema(),
         "btrfs" => btrfs_plugin::BtrfsPlugin::default().schema(),
         _ => anyhow::bail!("unsupported guest backend plugin"),
-    }.context("guest plugin schema is absent")?;
-    ensure!(contract["version"].as_str() == Some(schema.version.as_str()),
-        "guest plugin version differs from the sealed contract");
-    let declaration = schema.methods.get(&method).context("guest method is absent")?;
-    ensure!(serde_json::to_value(declaration)? == contract["declaration"],
-        "guest method differs from the sealed contract");
+    }
+    .context("guest plugin schema is absent")?;
+    ensure!(
+        contract["version"].as_str() == Some(schema.version.as_str()),
+        "guest plugin version differs from the sealed contract"
+    );
+    let declaration = schema
+        .methods
+        .get(&method)
+        .context("guest method is absent")?;
+    ensure!(
+        serde_json::to_value(declaration)? == contract["declaration"],
+        "guest method differs from the sealed contract"
+    );
     let input = serde_json::to_value(&declaration.args)?;
-    jsonschema::validator_for(&input)?.validate(&args)
-        .map_err(|error| anyhow::anyhow!("guest method arguments violate its sealed schema: {error}"))?;
-    let output = serde_json::to_value(declaration.returns.as_ref().context("guest method output schema is absent")?)?;
+    jsonschema::validator_for(&input)?
+        .validate(&args)
+        .map_err(|error| {
+            anyhow::anyhow!("guest method arguments violate its sealed schema: {error}")
+        })?;
+    let output = serde_json::to_value(
+        declaration
+            .returns
+            .as_ref()
+            .context("guest method output schema is absent")?,
+    )?;
     let output_validator = jsonschema::validator_for(&output)?;
     let result = match plugin.as_str() {
         "users" => users::dispatch_users_method(&method, &args).await?,
@@ -56,7 +75,8 @@ async fn run() -> Result<()> {
         "btrfs" => btrfs_plugin::dispatch_btrfs_method(&method, &args).await?,
         _ => unreachable!("plugin schema was selected above"),
     };
-    output_validator.validate(&result)
+    output_validator
+        .validate(&result)
         .map_err(|error| anyhow::anyhow!("guest result violates its sealed schema: {error}"))?;
     let observation = match plugin.as_str() {
         "software" | "packagekit" if declaration.side_effect == SideEffect::Mutation => {
@@ -68,6 +88,9 @@ async fn run() -> Result<()> {
         }),
         _ => Value::Null,
     };
-    serde_json::to_writer(std::io::stdout().lock(), &json!({"result":result,"observation":observation}))?;
+    serde_json::to_writer(
+        std::io::stdout().lock(),
+        &json!({"result":result,"observation":observation}),
+    )?;
     Ok(())
 }

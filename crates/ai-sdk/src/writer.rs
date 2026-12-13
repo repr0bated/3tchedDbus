@@ -15,7 +15,11 @@ pub struct UIMessageStreamWriter {
 
 impl UIMessageStreamWriter {
     pub fn new(id_prefix: impl Into<String>) -> Self {
-        Self { prefix: id_prefix.into(), next: 0, chunks: Vec::new() }
+        Self {
+            prefix: id_prefix.into(),
+            next: 0,
+            chunks: Vec::new(),
+        }
     }
 
     /// A fresh part id.
@@ -36,8 +40,15 @@ impl UIMessageStreamWriter {
         self
     }
 
-    pub fn start(&mut self, message_id: Option<String>, message_metadata: Option<Value>) -> &mut Self {
-        self.write(KnownChunk::Start { message_id, message_metadata })
+    pub fn start(
+        &mut self,
+        message_id: Option<String>,
+        message_metadata: Option<Value>,
+    ) -> &mut Self {
+        self.write(KnownChunk::Start {
+            message_id,
+            message_metadata,
+        })
     }
 
     pub fn start_step(&mut self) -> &mut Self {
@@ -51,25 +62,53 @@ impl UIMessageStreamWriter {
     /// A whole text part, written as start, one delta per piece, end. Returns the part id.
     pub fn text<'a>(&mut self, pieces: impl IntoIterator<Item = &'a str>) -> String {
         let id = self.generate_id();
-        self.write(KnownChunk::TextStart { id: id.clone(), provider_metadata: None });
+        self.write(KnownChunk::TextStart {
+            id: id.clone(),
+            provider_metadata: None,
+        });
         for delta in pieces {
-            self.write(KnownChunk::TextDelta { id: id.clone(), delta: delta.to_owned(), provider_metadata: None });
+            self.write(KnownChunk::TextDelta {
+                id: id.clone(),
+                delta: delta.to_owned(),
+                provider_metadata: None,
+            });
         }
-        self.write(KnownChunk::TextEnd { id: id.clone(), citations: None, provider_metadata: None });
+        self.write(KnownChunk::TextEnd {
+            id: id.clone(),
+            citations: None,
+            provider_metadata: None,
+        });
         id
     }
 
     /// A whole reasoning part. Returns the part id.
     pub fn reasoning(&mut self, text: &str) -> String {
         let id = self.generate_id();
-        self.write(KnownChunk::ReasoningStart { id: id.clone(), provider_metadata: None });
-        self.write(KnownChunk::ReasoningDelta { id: id.clone(), delta: text.to_owned(), provider_metadata: None });
-        self.write(KnownChunk::ReasoningEnd { id: id.clone(), provider_metadata: None });
+        self.write(KnownChunk::ReasoningStart {
+            id: id.clone(),
+            provider_metadata: None,
+        });
+        self.write(KnownChunk::ReasoningDelta {
+            id: id.clone(),
+            delta: text.to_owned(),
+            provider_metadata: None,
+        });
+        self.write(KnownChunk::ReasoningEnd {
+            id: id.clone(),
+            provider_metadata: None,
+        });
         id
     }
 
     /// A tool call whose input is complete.
-    pub fn tool_input(&mut self, tool_call_id: &str, tool_name: &str, input: Value, dynamic: bool, title: Option<String>) -> &mut Self {
+    pub fn tool_input(
+        &mut self,
+        tool_call_id: &str,
+        tool_name: &str,
+        input: Value,
+        dynamic: bool,
+        title: Option<String>,
+    ) -> &mut Self {
         self.write(KnownChunk::ToolInputAvailable {
             tool_call_id: tool_call_id.into(),
             tool_name: tool_name.into(),
@@ -94,7 +133,12 @@ impl UIMessageStreamWriter {
         })
     }
 
-    pub fn tool_error(&mut self, tool_call_id: &str, error_text: impl Into<String>, dynamic: bool) -> &mut Self {
+    pub fn tool_error(
+        &mut self,
+        tool_call_id: &str,
+        error_text: impl Into<String>,
+        dynamic: bool,
+    ) -> &mut Self {
         self.write(KnownChunk::ToolOutputError {
             tool_call_id: tool_call_id.into(),
             error_text: error_text.into(),
@@ -106,20 +150,32 @@ impl UIMessageStreamWriter {
     }
 
     pub fn tool_denied(&mut self, tool_call_id: &str) -> &mut Self {
-        self.write(KnownChunk::ToolOutputDenied { tool_call_id: tool_call_id.into() })
+        self.write(KnownChunk::ToolOutputDenied {
+            tool_call_id: tool_call_id.into(),
+        })
     }
 
     /// A `data-<name>` chunk.
     pub fn data(&mut self, name: impl Into<String>, id: Option<String>, data: Value) -> &mut Self {
-        self.write(UIMessageChunk::Data(DataChunk { name: name.into(), id, data, transient: None }))
+        self.write(UIMessageChunk::Data(DataChunk {
+            name: name.into(),
+            id,
+            data,
+            transient: None,
+        }))
     }
 
     pub fn error(&mut self, error_text: impl Into<String>) -> &mut Self {
-        self.write(KnownChunk::Error { error_text: error_text.into() })
+        self.write(KnownChunk::Error {
+            error_text: error_text.into(),
+        })
     }
 
     pub fn finish(&mut self, finish_reason: Option<FinishReason>) -> &mut Self {
-        self.write(KnownChunk::Finish { finish_reason, message_metadata: None })
+        self.write(KnownChunk::Finish {
+            finish_reason,
+            message_metadata: None,
+        })
     }
 
     pub fn chunks(&self) -> &[UIMessageChunk] {

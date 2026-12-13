@@ -35,20 +35,31 @@ fn host_session() -> Option<String> {
 }
 
 /// Schema-filtered public view of one session's committed sled.
-pub(crate) fn public_identity(store: &CozoGraphShuttle, session: &str) -> Result<Option<PublicIdentity>> {
+pub(crate) fn public_identity(
+    store: &CozoGraphShuttle,
+    session: &str,
+) -> Result<Option<PublicIdentity>> {
     let revision = store.read_identity_revision(session)?;
-    let Some(record) = revision.record.as_ref() else { return Ok(None) };
+    let Some(record) = revision.record.as_ref() else {
+        return Ok(None);
+    };
     let sled = crate::runtime_identity::record_to_sled(record, revision.genesis.as_ref())?;
     Ok(Some(public_view(&sled)?))
 }
 
 fn public_view(sled: &ContainerIdentitySled) -> Result<PublicIdentity> {
     let schema = serde_json::to_value(schemars::schema_for!(ContainerIdentitySled))?;
-    let view = op_state_store::schema_projection::filter_to_schema(&schema, &serde_json::to_value(sled)?);
+    let view =
+        op_state_store::schema_projection::filter_to_schema(&schema, &serde_json::to_value(sled)?);
     let text = |value: Option<&Value>| {
-        value.and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_owned)
+        value
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
     };
-    let digest = |value: Option<&Value>| text(value).map(|s| format!("blake3:{}", blake3::hash(s.as_bytes())));
+    let digest = |value: Option<&Value>| {
+        text(value).map(|s| format!("blake3:{}", blake3::hash(s.as_bytes())))
+    };
     Ok(PublicIdentity {
         principal_id: String::new(),
         session_id: text(view.get("session_id")),
@@ -84,7 +95,9 @@ impl Cache {
                         }
                     }
                     Ok(None) => {}
-                    Err(error) => tracing::warn!(%error, %session, "snowball edge identity lookup failed"),
+                    Err(error) => {
+                        tracing::warn!(%error, %session, "snowball edge identity lookup failed")
+                    }
                 }
                 if let Ok(mut loading) = cache.loading.lock() {
                     loading.remove(&session);
@@ -103,7 +116,9 @@ pub(crate) fn install(core: &BridgeCore, store: Arc<CozoGraphShuttle>) -> Result
         known: RwLock::new(HashMap::new()),
         loading: Mutex::new(HashSet::new()),
     });
-    core.set_identity_source(Arc::new(move |scope: &StateScope, actor: &str| cache.lookup(scope, actor)))
+    core.set_identity_source(Arc::new(move |scope: &StateScope, actor: &str| {
+        cache.lookup(scope, actor)
+    }))
 }
 
 #[cfg(test)]
@@ -118,12 +133,25 @@ mod tests {
             "sealed_id": "SID1.sealed-bytes",
             "principal_kind": "service",
             "genesis": "ab".repeat(32),
-        })).unwrap();
+        }))
+        .unwrap();
         let identity = public_view(&sled).unwrap();
         let encoded = serde_json::to_string(&identity).unwrap();
         assert!(!encoded.contains("PUBKEYBASE64") && !encoded.contains("sealed-bytes"));
-        assert!(identity.wireguard_fingerprint.as_deref().unwrap().starts_with("blake3:"));
-        assert!(identity.sealed_id_ref.as_deref().unwrap().starts_with("blake3:"));
+        assert!(
+            identity
+                .wireguard_fingerprint
+                .as_deref()
+                .unwrap()
+                .starts_with("blake3:")
+        );
+        assert!(
+            identity
+                .sealed_id_ref
+                .as_deref()
+                .unwrap()
+                .starts_with("blake3:")
+        );
         assert_eq!(identity.principal_kind.as_deref(), Some("service"));
     }
 }

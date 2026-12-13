@@ -3,7 +3,7 @@
 //! Publishes the proven native credential, safety policy, provider route and
 //! local response-usage surface through PluginSchema. Gemini model catalog
 //! ownership lives on the delegated `llm_plugin` (default
-//! `chat_router`) — this plugin only holds `llm_plugin` /
+//! `threetched`) — this plugin only holds `llm_plugin` /
 //! `provider_route` / `selected_model` references.
 
 use anyhow::Result;
@@ -636,7 +636,7 @@ pub struct Endpoints {
 }
 
 fn default_llm_plugin() -> String {
-    "chat_router".to_string()
+    "threetched".to_string()
 }
 
 fn default_provider_route() -> String {
@@ -657,11 +657,11 @@ pub struct AntigravityState {
     #[serde(default)]
     #[schemars(extend("x-oscal-subid" = "mut.service.antigravity.auth@v1"))]
     pub auth: AntigravityAuthStatus,
-    /// Plugin that owns the model catalog (default chat_router).
+    /// Plugin that owns the model catalog (default threetched).
     #[serde(default = "default_llm_plugin")]
     #[schemars(
-        description = "Catalog plugin Antigravity delegates to for Gemini models (default chat_router).",
-        example = &"chat_router",
+        description = "Catalog plugin Antigravity delegates to for Gemini models (default threetched).",
+        example = &"threetched",
         extend("x-oscal-subid" = "mut.software.antigravity.llm-plugin@v1")
     )]
     pub llm_plugin: String,
@@ -746,10 +746,7 @@ impl StatePlugin for AntigravityPlugin {
             "antigravity",
         );
         super::common::oscal::ensure_category_metadata_fields(&mut schema);
-        Some(schema.subsidiary(|capability| matches!(
-            capability,
-            "antigravity.read"
-        )))
+        Some(schema.subsidiary(|capability| matches!(capability, "antigravity.read")))
     }
 
     async fn calculate_diff(&self, _current: &Value, _desired: &Value) -> Result<StateDiff> {
@@ -789,7 +786,7 @@ pub(crate) fn antigravity_schema() -> PluginSchema {
     let mut schema = super::schemars_adapter::plugin_schema_from_json(
         "antigravity",
         "3.0.0",
-        "Google Antigravity provider — sanitized native auth, applied safety policy, and local response usage; model catalog delegated to chat_router",
+        "Google Antigravity provider — sanitized native auth, applied safety policy, and local response usage; model catalog delegated to threetched",
         &root,
     );
     if let Ok(state) = simd_json::serde::to_owned_value(AntigravityPlugin::current_state()) {
@@ -812,7 +809,7 @@ pub(crate) fn antigravity_schema() -> PluginSchema {
     }
 
     // NOTE: no `chat` / `list_models` here by design — catalog and chat live on
-    // llm_plugin (default chat_router) via provider_route.
+    // llm_plugin (default threetched) via provider_route.
     schema.methods.insert(
         "get_auth_status".to_string(),
         method_decl_from_schemars_with_output::<

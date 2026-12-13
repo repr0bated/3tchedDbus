@@ -176,7 +176,11 @@ fn schema_children_with_profile<'a>(
     ] {
         if let Some(value) = object.get(key) {
             if legacy_items && key == "items" && value.is_array() {
-                children.extend(value.as_array().ok_or_else(|| error("schema_sequence_invalid"))?);
+                children.extend(
+                    value
+                        .as_array()
+                        .ok_or_else(|| error("schema_sequence_invalid"))?,
+                );
             } else {
                 children.push(value)
             }
@@ -226,17 +230,25 @@ pub fn compile_method_schema(schema: &Json) -> Result<jsonschema::Validator, Exa
 fn method_dialect(schema: &Json) -> Result<(jsonschema::Draft, bool), ExactSchemaError> {
     match schema.get("$schema") {
         None => Ok((jsonschema::Draft::Draft202012, false)),
-        Some(Json::String(dialect)) if dialect == crate::DEFAULT_SCHEMA_DIALECT =>
-            Ok((jsonschema::Draft::Draft202012, false)),
-        Some(Json::String(dialect)) if dialect == "http://json-schema.org/draft-07/schema#" =>
-            Ok((jsonschema::Draft::Draft7, true)),
-        Some(Json::String(dialect)) if dialect == "https://json-schema.org/draft/2019-09/schema" =>
-            Ok((jsonschema::Draft::Draft201909, true)),
+        Some(Json::String(dialect)) if dialect == crate::DEFAULT_SCHEMA_DIALECT => {
+            Ok((jsonschema::Draft::Draft202012, false))
+        }
+        Some(Json::String(dialect)) if dialect == "http://json-schema.org/draft-07/schema#" => {
+            Ok((jsonschema::Draft::Draft7, true))
+        }
+        Some(Json::String(dialect))
+            if dialect == "https://json-schema.org/draft/2019-09/schema" =>
+        {
+            Ok((jsonschema::Draft::Draft201909, true))
+        }
         _ => Err(error("dialect_unsupported")),
     }
 }
 
-fn compile_schema_with_profile(schema: &Json, method: bool) -> Result<jsonschema::Validator, ExactSchemaError> {
+fn compile_schema_with_profile(
+    schema: &Json,
+    method: bool,
+) -> Result<jsonschema::Validator, ExactSchemaError> {
     bound_json(schema)?;
     let (draft, legacy_items) = if method {
         method_dialect(schema)?
@@ -784,7 +796,10 @@ pub fn self_contained_field_schema(
 /// retaining the source dialect and resource identity without rewriting refs.
 /// References outside definition namespaces, nested resources/dialects, cycles,
 /// and external retrieval remain explicitly unsupported.
-pub fn self_contained_method_field_schema(node: &Json, root: &Json) -> Result<Json, ExactSchemaError> {
+pub fn self_contained_method_field_schema(
+    node: &Json,
+    root: &Json,
+) -> Result<Json, ExactSchemaError> {
     bound_json(node)?;
     let (_, legacy_items) = method_dialect(root)?;
     if !std::ptr::eq(node, root) && (node.get("$id").is_some() || node.get("$schema").is_some()) {
@@ -810,7 +825,9 @@ pub fn self_contained_method_field_schema(node: &Json, root: &Json) -> Result<Js
             return Err(error("field_definition_bound"));
         }
         if let Some(reference) = value.get("$ref") {
-            let reference = reference.as_str().ok_or_else(|| error("local_reference_invalid"))?;
+            let reference = reference
+                .as_str()
+                .ok_or_else(|| error("local_reference_invalid"))?;
             let (space, tail) = if let Some(tail) = reference.strip_prefix("#/$defs/") {
                 ("$defs", tail)
             } else if let Some(tail) = reference.strip_prefix("#/definitions/") {
@@ -818,17 +835,26 @@ pub fn self_contained_method_field_schema(node: &Json, root: &Json) -> Result<Js
             } else {
                 return Err(error("field_reference_not_definition"));
             };
-            let component = tail.split('/').next().ok_or_else(|| error("local_reference_invalid"))?;
+            let component = tail
+                .split('/')
+                .next()
+                .ok_or_else(|| error("local_reference_invalid"))?;
             let decoded = crate::state_schema_shape::decode_component(component)
                 .map_err(|_| error("local_reference_escape_invalid"))?;
-            let (name, target) = root.get(space).and_then(Json::as_object)
+            let (name, target) = root
+                .get(space)
+                .and_then(Json::as_object)
                 .and_then(|defs| defs.get_key_value(&decoded))
                 .ok_or_else(|| error("local_reference_unresolved"))?;
             if definitions.insert((space, name.as_str())) {
                 bound_json(target)?;
-                let namespace = output.as_object_mut().ok_or_else(|| error("schema_node_invalid"))?
-                    .entry(space).or_insert_with(|| Json::Object(serde_json::Map::new()))
-                    .as_object_mut().ok_or_else(|| error("schema_map_invalid"))?;
+                let namespace = output
+                    .as_object_mut()
+                    .ok_or_else(|| error("schema_node_invalid"))?
+                    .entry(space)
+                    .or_insert_with(|| Json::Object(serde_json::Map::new()))
+                    .as_object_mut()
+                    .ok_or_else(|| error("schema_map_invalid"))?;
                 if let Some(existing) = namespace.get(name) {
                     if existing != target {
                         return Err(error("field_definition_context_conflict"));
@@ -839,7 +865,12 @@ pub fn self_contained_method_field_schema(node: &Json, root: &Json) -> Result<Js
                 pending.push(target);
             }
         }
-        pending.extend(schema_children_with_profile(root, value, true, legacy_items)?);
+        pending.extend(schema_children_with_profile(
+            root,
+            value,
+            true,
+            legacy_items,
+        )?);
     }
     compile_method_schema(&output)?;
     Ok(output)

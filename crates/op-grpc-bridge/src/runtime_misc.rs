@@ -61,8 +61,11 @@ pub(crate) async fn dispatch(
         "cozo" => cozo::dispatch(ctx, method, args).await,
         "freedesktop" => freedesktop::dispatch(ctx, method, args).await,
         "_3tched_fs" => filesystem(ctx, method, args).await,
-        "fuse" => Ok(private_result(ctx, crate::runtime_catalog::get_catalog(ctx, args).await?,
-            BackendStateUpdate::Unchanged)),
+        "fuse" => Ok(private_result(
+            ctx,
+            crate::runtime_catalog::get_catalog(ctx, args).await?,
+            BackendStateUpdate::Unchanged,
+        )),
         "ghostbridge" => ghostbridge(ctx, method).await,
         "snowball" => snowball::dispatch(ctx, method, args).await,
         _ => unreachable!("supported plugin checked above"),

@@ -1,0 +1,15 @@
+#!/bin/sh
+# op-dbus-release: application
+# A separate host owner publishes the wildcard TLS identity into each exact
+# bridge-attested container runtime. Identities only read their own idmapped
+# runtime view; this service never writes an identity root or enters a guest.
+set -eu
+exec 2>&1
+
+certificate=/etc/op-dbus/secrets/perspective/certificates/_.perspective.3tched.com.crt
+install -d -m 0755 /run/opdbus/runit-ready
+
+openssl verify -purpose sslserver -verify_hostname my.perspective.3tched.com \
+    -CApath /etc/ssl/certs -no-CAfile -no-CAstore \
+    -untrusted "$certificate" "$certificate" >/dev/null
+exec /usr/local/libexec/op-dbus/bin/op-perspective-tls-projector

@@ -7,8 +7,8 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 
 use super::{
-    authoring::UiAuthoring,
     application::{ApplicationProfile, ApplicationValidator},
+    authoring::UiAuthoring,
 };
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -42,9 +42,15 @@ pub fn system_prompt(profile: &ApplicationProfile, authoring: &UiAuthoring) -> R
         authoring.instructions.clone(),
     ];
     for path in &authoring.prompt_document_paths {
-        let document = authoring.documents.iter().find(|document| &document.path == path)
+        let document = authoring
+            .documents
+            .iter()
+            .find(|document| &document.path == path)
             .context("pinned UI authoring prompt reference is absent")?;
-        lines.push(format!("Pinned authoring reference {path}:\n{}", document.content));
+        lines.push(format!(
+            "Pinned authoring reference {path}:\n{}",
+            document.content
+        ));
     }
     lines.push("Only this sealed SvelteKit application catalog may appear:".into());
     lines.push(serde_json::to_string(profile)?);
@@ -53,7 +59,10 @@ pub fn system_prompt(profile: &ApplicationProfile, authoring: &UiAuthoring) -> R
         profile.limits.max_bytes, profile.limits.max_elements, profile.limits.max_depth,
     ));
     let prompt = lines.join("\n\n");
-    ensure!(prompt.len() <= 192 * 1024, "pinned UI generation prompt exceeds its bound");
+    ensure!(
+        prompt.len() <= 192 * 1024,
+        "pinned UI generation prompt exceeds its bound"
+    );
     Ok(prompt)
 }
 
@@ -62,10 +71,15 @@ pub fn decode_generated_canvas(
     validator: &ApplicationValidator,
     target: &impl Fn(&str, &str, &str, &str, &Value) -> Result<()>,
 ) -> Result<GeneratedCanvas> {
-    ensure!(content.len() <= validator.profile().limits.max_bytes, "generated Canvas exceeds its byte bound");
-    let spec: Value = serde_json::from_str(content)
-        .context("model did not return one Canvas JSON object")?;
-    validator.validate_with_targets(&spec, target).context("generated Canvas failed pinned profile validation")?;
+    ensure!(
+        content.len() <= validator.profile().limits.max_bytes,
+        "generated Canvas exceeds its byte bound"
+    );
+    let spec: Value =
+        serde_json::from_str(content).context("model did not return one Canvas JSON object")?;
+    validator
+        .validate_with_targets(&spec, target)
+        .context("generated Canvas failed pinned profile validation")?;
     serde_json::from_value(spec).context("generated Canvas does not match its typed output")
 }
 
@@ -82,23 +96,41 @@ mod tests {
     fn generated_output_requires_a_declared_application() {
         let validator = ApplicationValidator::new(ApplicationProfile::default()).unwrap();
         let valid = canvas();
-        assert!(decode_generated_canvas(&valid.to_string(), &validator, &|_, _, _, _, _| Ok(())).is_ok());
-        for content in ["No interface", "{}", "{\"success\":true}", "```json\n{}\n```", "{\"op\":\"add\",\"path\":\"/root\",\"value\":\"root\"}"] {
+        assert!(
+            decode_generated_canvas(&valid.to_string(), &validator, &|_, _, _, _, _| Ok(()))
+                .is_ok()
+        );
+        for content in [
+            "No interface",
+            "{}",
+            "{\"success\":true}",
+            "```json\n{}\n```",
+            "{\"op\":\"add\",\"path\":\"/root\",\"value\":\"root\"}",
+        ] {
             assert!(decode_generated_canvas(content, &validator, &|_, _, _, _, _| Ok(())).is_err());
         }
         for key in ["state", "bindings", "watch"] {
             let mut invalid = valid.clone();
             invalid["elements"]["root"][key] = json!({});
-            assert!(decode_generated_canvas(&invalid.to_string(), &validator, &|_, _, _, _, _| Ok(())).is_err());
+            assert!(
+                decode_generated_canvas(&invalid.to_string(), &validator, &|_, _, _, _, _| Ok(()))
+                    .is_err()
+            );
         }
         let mut invalid = valid;
         invalid["elements"]["root"]["type"] = json!("antigravityChatContainer");
-        assert!(decode_generated_canvas(&invalid.to_string(), &validator, &|_, _, _, _, _| Ok(())).is_err());
+        assert!(
+            decode_generated_canvas(&invalid.to_string(), &validator, &|_, _, _, _, _| Ok(()))
+                .is_err()
+        );
     }
 
     #[test]
     fn prompt_uses_the_sealed_application_catalog() {
-        assert!(system_prompt(&ApplicationProfile::default(), &UiAuthoring::default()).unwrap()
-            .contains("Only this sealed SvelteKit application catalog"));
+        assert!(
+            system_prompt(&ApplicationProfile::default(), &UiAuthoring::default())
+                .unwrap()
+                .contains("Only this sealed SvelteKit application catalog")
+        );
     }
 }

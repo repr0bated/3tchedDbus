@@ -136,25 +136,6 @@ pub async fn chat_handler(
         None => state.chat_manager.current_model().await,
     };
 
-    if requested_provider.is_none()
-        && let Err(e) = crate::chat_router_routes::ensure_model_available(&selected_model).await
-    {
-        return Json(ChatResponse {
-            success: false,
-            message: String::new(),
-            content: e.to_string(),
-            role: "assistant".to_string(),
-            id: format!("msg-{}", uuid::Uuid::new_v4()),
-            tool_name: None,
-            error: Some(e.to_string()),
-            tools_executed: vec![],
-            session_id,
-            model: selected_model,
-            provider: "chat_router".to_string(),
-            container_id,
-        });
-    }
-
     let result = match (requested_provider, requested_model) {
         (Some(provider), Some(model)) => match ProviderType::from_str(provider) {
             Ok(provider_type) if state.chat_manager.has_provider(&provider_type) => {
@@ -182,28 +163,16 @@ pub async fn chat_handler(
             )),
             Err(_) => Err(anyhow::anyhow!("Unknown provider: {}", provider)),
         },
-        (None, Some(model)) => match crate::chat_router_routes::route_for_model(model).await {
-            Ok(Some(route)) => match ProviderType::from_str(&route.upstream_provider) {
-                Ok(provider_type) if state.chat_manager.has_provider(&provider_type) => {
-                    state
-                        .chat_manager
-                        .chat_with(&provider_type, model, messages)
-                        .await
-                }
-                Ok(provider_type) => Err(anyhow::anyhow!(
-                    "Provider {} is not available",
-                    provider_type
-                )),
-                Err(_) => Err(anyhow::anyhow!(
-                    "Route upstream provider is unknown: {}",
-                    route.upstream_provider
-                )),
-            },
-            Ok(None) => Err(anyhow::anyhow!("Model is not routed by 3tched Router")),
-            Err(error) => Err(anyhow::anyhow!(
-                "committed chat_router state unavailable: {error}"
-            )),
-        },
+        (None, Some(model)) => {
+            state
+                .chat_manager
+                .chat_with(
+                    &state.chat_manager.current_provider().await,
+                    model,
+                    messages,
+                )
+                .await
+        }
         _ => state.chat_manager.chat(messages).await,
     };
 

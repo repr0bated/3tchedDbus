@@ -553,26 +553,42 @@ pub(crate) async fn dispatch(
                     _ => Some("collection_name"),
                 };
                 if let Some(field) = field {
-                    let name = args[field].as_str().context("Qdrant collection name is absent")
+                    let name = args[field]
+                        .as_str()
+                        .context("Qdrant collection name is absent")
                         .map_err(RuntimeError::before_effect)?;
-                    let name = subsidiary.collection(name).map_err(RuntimeError::before_effect)?;
+                    let name = subsidiary
+                        .collection(name)
+                        .map_err(RuntimeError::before_effect)?;
                     bound = args.clone();
                     bound[field] = name.into();
                     &bound
-                } else { args }
-            } else { args };
+                } else {
+                    args
+                }
+            } else {
+                args
+            };
             let mut result = native::qdrant::dispatch_qdrant_method(method, args)
                 .await
                 .map_err(|error| operation_error(ctx, error))?;
-            if let Some(subsidiary) = &subsidiary && method == "list_collections" {
-                result["collections"].as_array_mut()
+            if let Some(subsidiary) = &subsidiary
+                && method == "list_collections"
+            {
+                result["collections"]
+                    .as_array_mut()
                     .context("Qdrant collection listing is not an array")
                     .map_err(|error| operation_error(ctx, error))?
-                    .retain(|name| name.as_str().is_some_and(|name| subsidiary.owns_collection(name)));
+                    .retain(|name| {
+                        name.as_str()
+                            .is_some_and(|name| subsidiary.owns_collection(name))
+                    });
             }
-            let observed = native::qdrant::current_state(subsidiary.as_ref().map(|scope| scope.collection_prefix()))
-                .await
-                .map_err(|error| operation_error(ctx, error))?;
+            let observed = native::qdrant::current_state(
+                subsidiary.as_ref().map(|scope| scope.collection_prefix()),
+            )
+            .await
+            .map_err(|error| operation_error(ctx, error))?;
             let mut fields = serde_json::to_value(observed)
                 .map_err(|error| operation_error(ctx, error.into()))?;
             // The native inventory does not sample these optional surfaces.
@@ -1081,11 +1097,21 @@ pub(crate) fn package_state(
 /// Identity storage is never controlled through a generic native lifecycle
 /// method. Parent-owned identity routes retain their provenance/mount guards.
 fn native_identity_marked(raw: &Value) -> Result<bool> {
-    let config = raw["config"].as_object().context("native configuration is unavailable")?;
-    let expanded = raw["expanded_config"].as_object().context("expanded native configuration is unavailable")?;
-    Ok([config, expanded].into_iter().any(|config| [
-        "user.opdbus.session_id", "user.opdbus.parent_principal_id", "user.opdbus.principal_kind",
-    ].into_iter().any(|key| config.contains_key(key))))
+    let config = raw["config"]
+        .as_object()
+        .context("native configuration is unavailable")?;
+    let expanded = raw["expanded_config"]
+        .as_object()
+        .context("expanded native configuration is unavailable")?;
+    Ok([config, expanded].into_iter().any(|config| {
+        [
+            "user.opdbus.session_id",
+            "user.opdbus.parent_principal_id",
+            "user.opdbus.principal_kind",
+        ]
+        .into_iter()
+        .any(|key| config.contains_key(key))
+    }))
 }
 
 async fn guard_unmanaged_instance(
@@ -1102,11 +1128,14 @@ async fn guard_unmanaged_instance(
     // Native labels fence guests created after startup, before their Cozo
     // import. A missing/invalid read is not permission to mutate an unknown
     // instance. Dedicated identity lifecycle keeps its exact-owner path.
-    let (raw, _) = native::incus::IncusRootRepairBackend::local().instance(&target).await
+    let (raw, _) = native::incus::IncusRootRepairBackend::local()
+        .instance(&target)
+        .await
         .map_err(|error| RuntimeError::denied(format!("native ownership unavailable: {error}")))?;
     if native_identity_marked(&raw).map_err(|error| RuntimeError::denied(error.to_string()))? {
         return Err(RuntimeError::denied(
-            "identity-marked native targets require their identity lifecycle/provenance owner"));
+            "identity-marked native targets require their identity lifecycle/provenance owner",
+        ));
     }
     let store = ctx.runtime.identity_store().clone();
     let protected = tokio::task::spawn_blocking(move || -> Result<bool> {
@@ -1206,17 +1235,26 @@ mod native_ownership_tests {
             serde_json::json!({"user.opdbus.parent_principal_id":"human-parent"}),
             serde_json::json!({"user.opdbus.session_id":""}),
         ] {
-            assert!(native_identity_marked(&serde_json::json!({"config":config,"expanded_config":{}})).unwrap());
+            assert!(
+                native_identity_marked(&serde_json::json!({"config":config,"expanded_config":{}}))
+                    .unwrap()
+            );
         }
-        assert!(native_identity_marked(&serde_json::json!({"config":{},"expanded_config":{
-            "user.opdbus.session_id":"inherited-session"}})).unwrap());
+        assert!(
+            native_identity_marked(&serde_json::json!({"config":{},"expanded_config":{
+            "user.opdbus.session_id":"inherited-session"}}))
+            .unwrap()
+        );
     }
 
     #[test]
     fn ordinary_unmanaged_guest_keeps_generic_native_admission() {
-        assert!(!native_identity_marked(&serde_json::json!({
-            "config":{"security.privileged":"false"},"expanded_config":{}
-        })).unwrap());
+        assert!(
+            !native_identity_marked(&serde_json::json!({
+                "config":{"security.privileged":"false"},"expanded_config":{}
+            }))
+            .unwrap()
+        );
         assert!(native_identity_marked(&serde_json::json!({"config":null})).is_err());
     }
 }

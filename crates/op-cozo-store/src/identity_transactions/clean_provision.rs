@@ -49,12 +49,15 @@ pub(super) fn read(
     {
         return Err(err("corrupt clean provision receipt identity"));
     }
-    let operation_valid = receipt.operation_id == format!("clean-provision-{}", receipt.plan_sha256)
+    let operation_valid = receipt.operation_id
+        == format!("clean-provision-{}", receipt.plan_sha256)
         || (receipt.operation_id == format!("native-attachment-{}", receipt.plan_sha256)
             && serde_json::from_str::<Value>(&receipt.provenance_json).is_ok_and(|provenance| {
                 provenance["version"] == 5
-                    && matches!(provenance["creation_mode"].as_str(),
-                        Some("attach_existing_human" | "create_subsidiary"))
+                    && matches!(
+                        provenance["creation_mode"].as_str(),
+                        Some("attach_existing_human" | "create_subsidiary")
+                    )
                     && provenance["session_id"] == sid
             }));
     if !operation_valid {
@@ -356,13 +359,16 @@ pub(super) fn validate_cas(
             }
             return Ok(());
         }
-        let pinned = container_rename::current_instance(tx, &previous.session_id, &receipt.instance_json)?;
+        let pinned =
+            container_rename::current_instance(tx, &previous.session_id, &receipt.instance_json)?;
         let pinned = native_upgrade::current_instance(tx, &previous.session_id, &pinned)?;
         if previous.revision < receipt.committed_revision
             || old.btrfs_device_json != next.btrfs_device_json
             || !clean_provision_instance_binding_matches(&pinned, &next.instance_json)
         {
-            return Err(err("native attachment storage and instance authority are immutable"));
+            return Err(err(
+                "native attachment storage and instance authority are immutable",
+            ));
         }
         return Ok(());
     }
@@ -387,14 +393,24 @@ pub(super) fn validate_cas(
     Ok(())
 }
 
-pub(super) fn attachment_preserves_identity(old: &IdentitySledRecord, next: &IdentitySledRecord) -> bool {
-    old.session_id == next.session_id && old.wireguard_pubkey == next.wireguard_pubkey
-        && old.interface == next.interface && old.peer_ip == next.peer_ip
-        && old.mutation_index == next.mutation_index && old.session_genesis == next.session_genesis
-        && old.trace_id == next.trace_id && old.schema_version == next.schema_version
-        && old.vector_id == next.vector_id && old.sealed_id == next.sealed_id
-        && old.principal_kind == next.principal_kind && old.btrfs_device_json == next.btrfs_device_json
-        && old.session_started_at == next.session_started_at && old.last_seen_at == next.last_seen_at
+pub(super) fn attachment_preserves_identity(
+    old: &IdentitySledRecord,
+    next: &IdentitySledRecord,
+) -> bool {
+    old.session_id == next.session_id
+        && old.wireguard_pubkey == next.wireguard_pubkey
+        && old.interface == next.interface
+        && old.peer_ip == next.peer_ip
+        && old.mutation_index == next.mutation_index
+        && old.session_genesis == next.session_genesis
+        && old.trace_id == next.trace_id
+        && old.schema_version == next.schema_version
+        && old.vector_id == next.vector_id
+        && old.sealed_id == next.sealed_id
+        && old.principal_kind == next.principal_kind
+        && old.btrfs_device_json == next.btrfs_device_json
+        && old.session_started_at == next.session_started_at
+        && old.last_seen_at == next.last_seen_at
         && old.expires_at == next.expires_at
 }
 
@@ -409,7 +425,8 @@ mod native_binding_tests {
             "session_genesis":"","trace_id":"","schema_version":3,"vector_id":"","sealed_id":"",
             "principal_kind":null,"btrfs_device_json":"","instance_json":"",
             "session_started_at":1,"last_seen_at":1,"active":true,"expires_at":0
-        })).unwrap();
+        }))
+        .unwrap();
         old.session_id = "human-session".into();
         old.principal_kind = Some("human".into());
         old.sealed_id = "original-sid1".into();

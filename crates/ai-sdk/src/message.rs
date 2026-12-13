@@ -146,7 +146,11 @@ impl UIMessagePart {
             Self::File(_) => "file".into(),
             Self::ReasoningFile(_) => "reasoning-file".into(),
             Self::StepStart => "step-start".into(),
-            Self::Other(v) => v.get("type").and_then(Value::as_str).unwrap_or_default().into(),
+            Self::Other(v) => v
+                .get("type")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .into(),
         }
     }
 
@@ -206,7 +210,12 @@ pub struct UIMessage {
 
 impl UIMessage {
     pub fn new(id: impl Into<String>, role: Role) -> Self {
-        Self { id: id.into(), role, metadata: None, parts: Vec::new() }
+        Self {
+            id: id.into(),
+            role,
+            metadata: None,
+            parts: Vec::new(),
+        }
     }
 
     /// The text of every text part, concatenated in order (`getTextFromParts` in json-render).

@@ -476,7 +476,6 @@ pub struct KickClientOutput {
     pub was_connected: bool,
 }
 
-
 /// MQTT topic prefix for tool-use acknowledgement receipts.
 pub const TOOL_ACK_PREFIX: &str = "opdbus/ack/";
 
@@ -518,7 +517,6 @@ pub struct PublishResponderWakeOutput {
     pub published: bool,
     pub message_id: Option<String>,
 }
-
 
 #[derive(Debug, Clone, Default, Deserialize)]
 struct RunitStatus {
@@ -1294,14 +1292,16 @@ impl StatePlugin for EmqxPlugin {
     }
 
     fn schema(&self) -> Option<PluginSchema> {
-        Some(emqx_schema().subsidiary(|capability| matches!(
-            capability,
-            "cap.network.emqx.hooks.list@v1"
-                | "cap.network.emqx.hooks.status.get@v1"
-                | "cap.network.emqx.listeners.list@v1"
-                | "cap.network.emqx.mcp.status.get@v1"
-                | "cap.network.emqx.status.get@v1"
-        )))
+        Some(emqx_schema().subsidiary(|capability| {
+            matches!(
+                capability,
+                "cap.network.emqx.hooks.list@v1"
+                    | "cap.network.emqx.hooks.status.get@v1"
+                    | "cap.network.emqx.listeners.list@v1"
+                    | "cap.network.emqx.mcp.status.get@v1"
+                    | "cap.network.emqx.status.get@v1"
+            )
+        }))
     }
 
     async fn calculate_diff(&self, _current: &Value, _desired: &Value) -> Result<StateDiff> {

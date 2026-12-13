@@ -146,9 +146,7 @@ async fn real_bounded_transport_maps_all_nine_canonical_methods() {
         .await
         .unwrap();
     });
-    let gateway = ChatRouterCronGateway {
-        client: ChatRouterRuntimeClient::new(format!("http://{address}"), "operator".into()),
-    };
+    let gateway = LoopbackCronGateway::at(Ok(format!("http://{address}")));
     let methods = CronMethods::new(Arc::new(gateway));
 
     methods.dispatch("list_jobs", &json!({})).await.unwrap();

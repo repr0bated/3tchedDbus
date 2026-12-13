@@ -11,7 +11,10 @@ pub(crate) fn normalize_declared_integers(schema: &Value, input: &mut Value) -> 
 /// accepts it. Give declared integer fields their integer shape back before any digest,
 /// validation or typed decode sees the arguments. A value that cannot be an exact integer is
 /// left as sent, and the method's input contract refuses it.
-pub(crate) fn restore_declared_integers(declaration: &op_state_store::MethodDecl, args: Value) -> Value {
+pub(crate) fn restore_declared_integers(
+    declaration: &op_state_store::MethodDecl,
+    args: Value,
+) -> Value {
     let Ok(schema) = serde_json::to_value(&declaration.args) else {
         return args;
     };
@@ -178,13 +181,22 @@ mod tests {
         let restored = restore_declared_integers(&declaration, sent);
         assert_eq!(restored, json!({"provider_id":"openrouter","limit":500}));
         let input: Input = serde_json::from_value(restored).unwrap();
-        assert_eq!((input.provider_id.as_deref(), input.limit), (Some("openrouter"), Some(500)));
+        assert_eq!(
+            (input.provider_id.as_deref(), input.limit),
+            (Some("openrouter"), Some(500))
+        );
         // Not an exact integer: left as sent for the input contract to refuse.
         let fractional = json!({"limit":1.5});
-        assert_eq!(restore_declared_integers(&declaration, fractional.clone()), fractional);
+        assert_eq!(
+            restore_declared_integers(&declaration, fractional.clone()),
+            fractional
+        );
         // Already integral arguments are unchanged, so restoring twice is a no-op.
         let exact = json!({"limit":500});
-        assert_eq!(restore_declared_integers(&declaration, exact.clone()), exact);
+        assert_eq!(
+            restore_declared_integers(&declaration, exact.clone()),
+            exact
+        );
     }
     #[test]
     fn integer_boundaries_are_checked_and_native_u64_is_never_rounded() {

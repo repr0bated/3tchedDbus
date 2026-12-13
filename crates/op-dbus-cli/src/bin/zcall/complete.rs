@@ -25,7 +25,12 @@ const GLOBAL: [(&str, &str); 4] = [
 ];
 
 const GLOBAL_WITH_VALUE: [&str; 2] = ["--mount", "--identity-mode"];
-const IDENTITY_MODES: [&str; 4] = ["host_session", "guest_kernel", "credential", "container_bound"];
+const IDENTITY_MODES: [&str; 4] = [
+    "host_session",
+    "guest_kernel",
+    "credential",
+    "container_bound",
+];
 
 pub enum Shell {
     Bash,
@@ -100,7 +105,11 @@ pub fn run(shell: Shell, line: &str) {
         }
         match shell {
             Shell::Bash => println!("{}", &value[prefix_len..]),
-            Shell::Zsh => println!("{}:{}", value.replace(':', "\\:"), one_line(&description, 120)),
+            Shell::Zsh => println!(
+                "{}:{}",
+                value.replace(':', "\\:"),
+                one_line(&description, 120)
+            ),
             Shell::Fish => println!("{value}\t{}", one_line(&description, 120)),
         }
     }
@@ -174,18 +183,27 @@ fn candidates(words: &[String], current: &str) -> Candidates {
 
 fn global_value(option: &str) -> Candidates {
     match option {
-        "--identity-mode" => IDENTITY_MODES.iter().map(|m| (m.to_string(), String::new())).collect(),
+        "--identity-mode" => IDENTITY_MODES
+            .iter()
+            .map(|m| (m.to_string(), String::new()))
+            .collect(),
         // Paths: the shims fall back to filename completion on no candidates.
         _ => vec![],
     }
 }
 
 fn own(list: &[(&str, &str)]) -> Candidates {
-    list.iter().map(|(v, d)| (v.to_string(), d.to_string())).collect()
+    list.iter()
+        .map(|(v, d)| (v.to_string(), d.to_string()))
+        .collect()
 }
 
 fn plugins(catalog: &Catalog) -> Candidates {
-    catalog.plugins().into_iter().map(|p| (p, "plugin".to_owned())).collect()
+    catalog
+        .plugins()
+        .into_iter()
+        .map(|p| (p, "plugin".to_owned()))
+        .collect()
 }
 
 fn methods(catalog: &Catalog, typed: &str) -> Candidates {

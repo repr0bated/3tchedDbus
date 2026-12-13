@@ -65,12 +65,17 @@ pub fn open_dir(parent: &File, name: &[u8]) -> Result<Option<File>> {
 /// Only that exact daemon-authored UID is allowed; pool/seed ancestors still
 /// use the root-only opener above.
 pub fn open_volume(parent: &File, name: &[u8], isolated_uid: Option<u32>) -> Result<Option<File>> {
-    let Some(dir) = open_at(Some(parent), name, true)? else { return Ok(None) };
+    let Some(dir) = open_at(Some(parent), name, true)? else {
+        return Ok(None);
+    };
     let meta = dir.metadata()?;
-    ensure!((meta.uid() == 0 && meta.mode() & 0o022 == 0)
-        || (isolated_uid.is_some_and(|uid| uid != 0 && uid == meta.uid())
-            && meta.gid() == 0 && meta.mode() & 0o777 == 0o100),
-        "container wrapper no longer matches the exact isolated native root");
+    ensure!(
+        (meta.uid() == 0 && meta.mode() & 0o022 == 0)
+            || (isolated_uid.is_some_and(|uid| uid != 0 && uid == meta.uid())
+                && meta.gid() == 0
+                && meta.mode() & 0o777 == 0o100),
+        "container wrapper no longer matches the exact isolated native root"
+    );
     Ok(Some(dir))
 }
 
@@ -110,7 +115,10 @@ pub fn mount_id(file: &File) -> Result<u64> {
     {
         return Err(io::Error::last_os_error()).context("read mount identity");
     }
-    ensure!(info.stx_mask & libc::STATX_MNT_ID != 0, "kernel lacks mount identity");
+    ensure!(
+        info.stx_mask & libc::STATX_MNT_ID != 0,
+        "kernel lacks mount identity"
+    );
     Ok(info.stx_mnt_id)
 }
 
@@ -135,7 +143,14 @@ pub fn subvolume_info(file: &File) -> Result<SubvolumeInfo> {
     // The kernel can return 1 (not -1) when the subvolume's back-reference
     // lies on a seed device: identity, flags and UUIDs are filled, but
     // parent_id/name are not. Only a negative return is an error.
-    if unsafe { libc::ioctl(file.as_raw_fd(), BTRFS_IOC_GET_SUBVOL_INFO, raw.as_mut_ptr()) } < 0 {
+    if unsafe {
+        libc::ioctl(
+            file.as_raw_fd(),
+            BTRFS_IOC_GET_SUBVOL_INFO,
+            raw.as_mut_ptr(),
+        )
+    } < 0
+    {
         return Err(io::Error::last_os_error()).context("read Btrfs subvolume identity");
     }
     let end = raw[8..264]
@@ -173,7 +188,10 @@ const _: () = assert!(std::mem::size_of::<VolArgsV2>() == 4096);
 
 /// Create `parent/name` as a writable snapshot of the subvolume `source`.
 pub fn snapshot(source: &File, parent: &File, name: &[u8]) -> Result<()> {
-    ensure!(!name.is_empty() && name.len() < 4040 && !name.contains(&0), "invalid snapshot name");
+    ensure!(
+        !name.is_empty() && name.len() < 4040 && !name.contains(&0),
+        "invalid snapshot name"
+    );
     let mut args = VolArgsV2 {
         fd: source.as_raw_fd() as i64,
         transid: 0,
@@ -191,8 +209,14 @@ pub fn snapshot(source: &File, parent: &File, name: &[u8]) -> Result<()> {
 
 /// Delete the direct child subvolume `parent/name`.
 pub fn destroy_subvolume(parent: &File, name: &[u8]) -> Result<()> {
-    ensure!(!name.is_empty() && name.len() < 4088 && !name.contains(&0), "invalid subvolume name");
-    let mut args = VolArgs { fd: 0, name: [0; 4088] };
+    ensure!(
+        !name.is_empty() && name.len() < 4088 && !name.contains(&0),
+        "invalid subvolume name"
+    );
+    let mut args = VolArgs {
+        fd: 0,
+        name: [0; 4088],
+    };
     args.name[..name.len()].copy_from_slice(name);
     // SAFETY: fixed-size kernel struct with a NUL-terminated direct name.
     if unsafe { libc::ioctl(parent.as_raw_fd(), BTRFS_IOC_SNAP_DESTROY, &mut args) } != 0 {

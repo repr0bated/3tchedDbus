@@ -495,10 +495,9 @@ impl StatePlugin for FreeDesktopPlugin {
     }
 
     fn schema(&self) -> Option<PluginSchema> {
-        self.schema.clone().map(|schema| schema.subsidiary(|capability| matches!(
-            capability,
-            "freedesktop.read"
-        )))
+        self.schema
+            .clone()
+            .map(|schema| schema.subsidiary(|capability| matches!(capability, "freedesktop.read")))
     }
 
     async fn calculate_diff(&self, _current: &Value, desired: &Value) -> anyhow::Result<StateDiff> {
@@ -585,7 +584,7 @@ mod tests {
     #[test]
     fn property_contract_requires_canonical_target_and_native_json_value() {
         let input: SetPropertyInput = serde_json::from_value(serde_json::json!({
-            "plugin_id": "chat_router",
+            "plugin_id": "threetched",
             "property_name": "selected_model",
             "value": "model-id"
         }))
@@ -600,7 +599,7 @@ mod tests {
         );
         assert!(
             serde_json::from_value::<SetPropertyInput>(serde_json::json!({
-                "plugin_id": "chat_router", "property_name": "selected_model",
+                "plugin_id": "threetched", "property_name": "selected_model",
                 "value": "model-id", "destination": "org.external.Service"
             }))
             .is_err()

@@ -15,11 +15,14 @@ use std::sync::{LazyLock, Mutex};
 use anyhow::{Context, Result, bail, ensure};
 use op_plugins::state_plugins::json_render::{
     chat_canvas::{ChatCanvasProfile, ChatCanvasValidator},
-    pending::{PENDING_REVIEW_FLAG, PendingComposite, PendingCompositeLayer, admitted_names, validate_expansion},
+    pending::{
+        PENDING_REVIEW_FLAG, PendingComposite, PendingCompositeLayer, admitted_names,
+        validate_expansion,
+    },
 };
 use serde_json::{Map, Value, json};
 
-use crate::ui_render_stream::{component_types, split_all, spec_from_patches};
+use crate::ui_render_stream::{component_types, spec_from_patches, split_all};
 
 /// Rejection reason for a canvas component outside the catalog.
 pub(crate) const NOT_IN_CATALOG: &str = "not_in_catalog";
@@ -33,18 +36,27 @@ static LAYERS: LazyLock<Mutex<HashMap<String, PendingCompositeLayer>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub(crate) fn layer_for(principal: &str) -> PendingCompositeLayer {
-    LAYERS.lock().ok().and_then(|layers| layers.get(principal).cloned()).unwrap_or_default()
+    LAYERS
+        .lock()
+        .ok()
+        .and_then(|layers| layers.get(principal).cloned())
+        .unwrap_or_default()
 }
 
 /// Register composites JEV passed. A name already registered is kept as is.
 pub(crate) fn register(principal: &str, composites: Vec<PendingComposite>) -> Result<()> {
-    let mut layers = LAYERS.lock().map_err(|_| anyhow::anyhow!("pending composite owner unavailable"))?;
+    let mut layers = LAYERS
+        .lock()
+        .map_err(|_| anyhow::anyhow!("pending composite owner unavailable"))?;
     let layer = layers.entry(principal.to_owned()).or_default();
     for composite in composites {
         if layer.get(&composite.name).is_some() {
             continue;
         }
-        ensure!(layer.entries.len() < LAYER_LIMIT, "pending composite limit reached");
+        ensure!(
+            layer.entries.len() < LAYER_LIMIT,
+            "pending composite limit reached"
+        );
         layer.insert(composite)?;
     }
     Ok(())
@@ -57,22 +69,43 @@ pub(crate) fn turn_spec(text: &str) -> Option<Value> {
 
 /// Component types the canvas uses that neither the catalog nor this
 /// identity's pending composites define.
-pub(crate) fn missing_types(validator: &ChatCanvasValidator, layer: &PendingCompositeLayer, spec: &Value) -> BTreeSet<String> {
-    let sealed = validator.profile().components.iter().map(|component| component.name.clone());
+pub(crate) fn missing_types(
+    validator: &ChatCanvasValidator,
+    layer: &PendingCompositeLayer,
+    spec: &Value,
+) -> BTreeSet<String> {
+    let sealed = validator
+        .profile()
+        .components
+        .iter()
+        .map(|component| component.name.clone());
     let admitted = admitted_names(sealed, layer);
-    component_types(spec).into_iter().filter(|name| !admitted.contains(name)).collect()
+    component_types(spec)
+        .into_iter()
+        .filter(|name| !admitted.contains(name))
+        .collect()
 }
 
 /// Whether the canvas uses any pending composite.
 pub(crate) fn uses_pending(layer: &PendingCompositeLayer, spec: &Value) -> bool {
-    component_types(spec).iter().any(|name| layer.get(name).is_some())
+    component_types(spec)
+        .iter()
+        .any(|name| layer.get(name).is_some())
 }
 
 /// The model request that defines the missing components.
-pub(crate) fn composite_request(profile: &ChatCanvasProfile, missing: &BTreeSet<String>, spec: &Value) -> Value {
+pub(crate) fn composite_request(
+    profile: &ChatCanvasProfile,
+    missing: &BTreeSet<String>,
+    spec: &Value,
+) -> Value {
     let mut catalog = String::new();
     for component in &profile.components {
-        let line = format!("- {}: props {}\n", component.name, compact(&component.props_schema));
+        let line = format!(
+            "- {}: props {}\n",
+            component.name,
+            compact(&component.props_schema)
+        );
         if catalog.len() + line.len() > CATALOG_PROMPT_BYTES {
             catalog.push_str(&format!("- {}\n", component.name));
         } else {
@@ -83,7 +116,11 @@ pub(crate) fn composite_request(profile: &ChatCanvasProfile, missing: &BTreeSet<
         .as_object()
         .into_iter()
         .flat_map(|elements| elements.values())
-        .filter(|element| element["type"].as_str().is_some_and(|name| missing.contains(name)))
+        .filter(|element| {
+            element["type"]
+                .as_str()
+                .is_some_and(|name| missing.contains(name))
+        })
         .take(16)
         .cloned()
         .collect();
@@ -125,23 +162,36 @@ pub(crate) fn parse_composites(
     layer: &PendingCompositeLayer,
     missing: &BTreeSet<String>,
 ) -> Result<Vec<PendingComposite>> {
-    let start = content.find('{').context("no component definitions in the reply")?;
-    let end = content.rfind('}').context("no component definitions in the reply")?;
+    let start = content
+        .find('{')
+        .context("no component definitions in the reply")?;
+    let end = content
+        .rfind('}')
+        .context("no component definitions in the reply")?;
     ensure!(end > start, "no component definitions in the reply");
-    let reply: Value = serde_json::from_str(&content[start..=end]).context("component definitions are not JSON")?;
+    let reply: Value = serde_json::from_str(&content[start..=end])
+        .context("component definitions are not JSON")?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs())
         .unwrap_or_default();
     let mut composites = Vec::new();
-    for item in reply["components"].as_array().context("component definitions absent")? {
+    for item in reply["components"]
+        .as_array()
+        .context("component definitions absent")?
+    {
         let name = item["name"].as_str().context("component name absent")?;
         if !missing.contains(name) || composites.iter().any(|c: &PendingComposite| c.name == name) {
             continue;
         }
         composites.push(PendingComposite {
             name: name.to_owned(),
-            description: item["description"].as_str().unwrap_or_default().chars().take(2000).collect(),
+            description: item["description"]
+                .as_str()
+                .unwrap_or_default()
+                .chars()
+                .take(2000)
+                .collect(),
             props_schema: item["props_schema"].clone(),
             slots: vec!["default".to_owned()],
             expansion: item["expansion"].clone(),
@@ -151,12 +201,19 @@ pub(crate) fn parse_composites(
         });
     }
     let defined: BTreeSet<String> = composites.iter().map(|c| c.name.clone()).collect();
-    ensure!(defined == *missing, "the model did not define every missing component");
+    ensure!(
+        defined == *missing,
+        "the model did not define every missing component"
+    );
     let mut trial = layer.clone();
     for composite in &composites {
         trial.insert(composite.clone())?;
     }
-    let sealed = validator.profile().components.iter().map(|component| component.name.clone());
+    let sealed = validator
+        .profile()
+        .components
+        .iter()
+        .map(|component| component.name.clone());
     let allowed = admitted_names(sealed, &trial);
     for composite in &composites {
         validate_expansion(&composite.expansion, &allowed)?;
@@ -170,7 +227,10 @@ pub(crate) fn parse_composites(
 pub(crate) fn expand(spec: &Value, layer: &PendingCompositeLayer) -> Result<Value> {
     let mut spec = spec.clone();
     for _ in 0..8 {
-        let elements = spec["elements"].as_object().context("canvas elements absent")?.clone();
+        let elements = spec["elements"]
+            .as_object()
+            .context("canvas elements absent")?
+            .clone();
         let composites: Vec<(String, Value, &PendingComposite)> = elements
             .iter()
             .filter_map(|(id, element)| {
@@ -181,28 +241,56 @@ pub(crate) fn expand(spec: &Value, layer: &PendingCompositeLayer) -> Result<Valu
         if composites.is_empty() {
             return Ok(spec);
         }
-        let out = spec["elements"].as_object_mut().context("canvas elements absent")?;
+        let out = spec["elements"]
+            .as_object_mut()
+            .context("canvas elements absent")?;
         for (id, instance, composite) in composites {
             out.remove(&id);
             let props = instance.get("props").cloned().unwrap_or_else(|| json!({}));
-            let children = instance.get("children").and_then(Value::as_array).cloned().unwrap_or_default();
-            let root = composite.expansion["root"].as_str().context("composite expansion root absent")?;
+            let children = instance
+                .get("children")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let root = composite.expansion["root"]
+                .as_str()
+                .context("composite expansion root absent")?;
             let rename = |element: &str| -> Result<String> {
-                let renamed = if element == root { id.clone() } else { format!("{id}-{element}") };
+                let renamed = if element == root {
+                    id.clone()
+                } else {
+                    format!("{id}-{element}")
+                };
                 ensure!(renamed.len() <= 80, "expanded element id too long");
                 Ok(renamed)
             };
-            for (element_id, element) in composite.expansion["elements"].as_object().context("composite expansion elements absent")? {
+            for (element_id, element) in composite.expansion["elements"]
+                .as_object()
+                .context("composite expansion elements absent")?
+            {
                 let mut kids = Vec::new();
-                for child in element.get("children").and_then(Value::as_array).into_iter().flatten() {
-                    kids.push(Value::String(rename(child.as_str().context("expansion child is not an id")?)?));
+                for child in element
+                    .get("children")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    kids.push(Value::String(rename(
+                        child.as_str().context("expansion child is not an id")?,
+                    )?));
                 }
                 if element_id == root {
                     kids.extend(children.iter().cloned());
                 }
                 let mut expanded = Map::new();
                 expanded.insert("type".into(), element["type"].clone());
-                expanded.insert("props".into(), substitute(element.get("props").cloned().unwrap_or_else(|| json!({})), &props));
+                expanded.insert(
+                    "props".into(),
+                    substitute(
+                        element.get("props").cloned().unwrap_or_else(|| json!({})),
+                        &props,
+                    ),
+                );
                 if !kids.is_empty() || element.get("children").is_some() {
                     expanded.insert("children".into(), Value::Array(kids));
                 }
@@ -231,7 +319,12 @@ fn substitute(value: Value, props: &Value) -> Value {
                     .collect(),
             )
         }
-        Value::Array(items) => Value::Array(items.into_iter().map(|item| substitute(item, props)).collect()),
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .map(|item| substitute(item, props))
+                .collect(),
+        ),
         other => other,
     }
 }
@@ -241,11 +334,15 @@ pub(crate) fn rewrite_text(text: &str, spec: &Value) -> String {
     let (prose, _) = split_all(text);
     let mut out = prose.trim_end().to_owned();
     out.push_str("\n```spec\n");
-    out.push_str(&compact(&json!({ "op": "add", "path": "/root", "value": spec["root"] })));
+    out.push_str(&compact(
+        &json!({ "op": "add", "path": "/root", "value": spec["root"] }),
+    ));
     out.push('\n');
     for (id, element) in spec["elements"].as_object().into_iter().flatten() {
         let path = format!("/elements/{}", id.replace('~', "~0").replace('/', "~1"));
-        out.push_str(&compact(&json!({ "op": "add", "path": path, "value": element })));
+        out.push_str(&compact(
+            &json!({ "op": "add", "path": path, "value": element }),
+        ));
         out.push('\n');
     }
     out.push_str("```\n");
@@ -288,9 +385,15 @@ mod tests {
         let expanded = expand(&spec, &layer).unwrap();
         assert_eq!(expanded["elements"]["x"]["type"], "Card");
         assert_eq!(expanded["elements"]["x"]["props"]["title"], "Q3");
-        assert_eq!(expanded["elements"]["x"]["children"], json!(["x-note", "y"]));
+        assert_eq!(
+            expanded["elements"]["x"]["children"],
+            json!(["x-note", "y"])
+        );
         assert_eq!(expanded["elements"]["x-note"]["type"], "Text");
-        let text = rewrite_text("Here:\n{\"op\":\"add\",\"path\":\"/root\",\"value\":\"page\"}\n", &expanded);
+        let text = rewrite_text(
+            "Here:\n{\"op\":\"add\",\"path\":\"/root\",\"value\":\"page\"}\n",
+            &expanded,
+        );
         assert_eq!(turn_spec(&text).unwrap(), expanded);
     }
 }

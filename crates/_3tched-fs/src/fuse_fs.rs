@@ -19,11 +19,16 @@ use crate::threetched_surface::ThreetchedSurface;
 use buffers::{Budget, Buffer, Charge, DOCUMENT_LIMIT, HANDLE_LIMIT, INPUT_LIMIT, TOTAL_LIMIT};
 use fuser::{
     FileAttr, FileType, Filesystem, KernelConfig, ReplyAttr, ReplyData, ReplyDirectory, ReplyEmpty,
-    ReplyEntry, ReplyOpen, ReplyWrite, ReplyIoctl, Request, TimeOrNow,
+    ReplyEntry, ReplyIoctl, ReplyOpen, ReplyPoll, ReplyWrite, Request, TimeOrNow,
 };
 use libc::{EACCES, EAGAIN, EBADF, EBUSY, EINVAL, EIO, EISDIR, ENOENT, EROFS, ESTALE};
 use parking_lot::Mutex;
 use serde_json::Value;
+
+#[path = "fuse_publication.rs"]
+mod publication_files;
+#[path = "fuse_duplex.rs"]
+mod duplex_files;
 
 const TTL: Duration = Duration::ZERO;
 const JOB_LIMIT: usize = 4;
@@ -137,6 +142,10 @@ pub const BIND_CALL_IOCTL: u32 = (1 << 30) | (16 << 16) | ((b'3' as u32) << 8) |
 /// only a hosted executor that can cancel that operation answers success;
 /// every other case is an error and the call runs on unchanged.
 pub const CANCEL_CALL_IOCTL: u32 = ((b'3' as u32) << 8) | 0x42;
+/// Linux _IO('3', 0x44): close only the descriptor's client-to-service half.
+pub const SHUT_WR_STREAM_IOCTL: u32 = ((b'3' as u32) << 8) | 0x44;
+/// Linux _IO('3', 0x45): abort both halves of this descriptor's stream.
+pub const ABORT_STREAM_IOCTL: u32 = ((b'3' as u32) << 8) | 0x45;
 
 /// In-process method executor injected by the process hosting this mount.
 ///
@@ -149,18 +158,71 @@ pub const CANCEL_CALL_IOCTL: u32 = ((b'3' as u32) << 8) | 0x42;
 /// must be callable from the bounded worker threads, never from a FUSE
 /// callback on the serialized mount loop.
 pub trait LocalExecutor: Send + Sync {
+    fn publication<'a>(&'a self, _catalog: &'a str, _generation: u64) -> crate::publication::Pending<'a, Box<dyn crate::publication::Source>> {
+        Box::pin(async { Err(EACCES) })
+    }
     /// Consume a host-private token into this exact, still-empty descriptor.
     /// Non-hosted transports have no prepared-call authority.
-    fn bind_call(&self, _token: uuid::Uuid, _plugin: &str, _method: &str,
-        _schema_hash: &str, _declaration: &crate::model::MethodDecl) -> Result<Box<dyn BoundLocalCall>, LungsError> {
-        Err(LungsError::Refused("prepared descriptor binding is unavailable".into()))
+    fn bind_call(
+        &self,
+        _token: uuid::Uuid,
+        _plugin: &str,
+        _method: &str,
+        _schema_hash: &str,
+        _declaration: &crate::model::MethodDecl,
+    ) -> Result<Box<dyn BoundLocalCall>, LungsError> {
+        Err(LungsError::Refused(
+            "prepared descriptor binding is unavailable".into(),
+        ))
+    }
+    /// Accept the next already-admitted transport for this exact mounted
+    /// identity and sealed stream declaration.  The peer identity is fixed by
+    /// the mount; neither the opener nor the byte stream supplies one.  The
+    /// implementation must revalidate after any wait and immediately before
+    /// returning the endpoint.
+    fn accept_duplex<'a>(
+        &'a self,
+        _plugin: &'a str,
+        _stream: &'a str,
+        _schema_hash: &'a str,
+        _declaration: &'a crate::model::DuplexStreamDecl,
+    ) -> std::pin::Pin<
+        Box<dyn Future<Output = Result<Box<dyn BoundDuplexStream>, LungsError>> + Send + 'a>,
+    > {
+        Box::pin(async {
+            Err(LungsError::Refused(
+                "duplex stream acceptance is unavailable".into(),
+            ))
+        })
+    }
+    /// Revalidate the exact identity, sealed declaration and capability before
+    /// every descriptor operation.  Admission is not cached by the stream.
+    fn authorize_duplex(
+        &self,
+        _plugin: &str,
+        _stream: &str,
+        declaration: &crate::model::DuplexStreamDecl,
+    ) -> Result<(), LungsError> {
+        Err(LungsError::Refused(format!(
+            "current authorizer missing; required_capability={}",
+            declaration.required_capability
+        )))
     }
     /// Current exact capability preflight. Implementations share their existing
     /// protected authority owner; no arguments or cached admission token.
-    fn authorize(&self, _plugin: &str, _method: &str, declaration: &crate::model::MethodDecl)
-        -> Result<(), LungsError> {
-        Err(LungsError::Refused(format!("current authorizer missing; required_capability={}",
-            declaration.required_capability.as_deref().unwrap_or("<undeclared>"))))
+    fn authorize(
+        &self,
+        _plugin: &str,
+        _method: &str,
+        declaration: &crate::model::MethodDecl,
+    ) -> Result<(), LungsError> {
+        Err(LungsError::Refused(format!(
+            "current authorizer missing; required_capability={}",
+            declaration
+                .required_capability
+                .as_deref()
+                .unwrap_or("<undeclared>")
+        )))
     }
     fn call<'a>(
         &'a self,
@@ -180,15 +242,42 @@ pub trait LocalExecutor: Send + Sync {
     /// Ask a running operation to stop, for the caller that started it on this
     /// descriptor. Called on the serialized mount loop, so it must only signal.
     fn cancel(&self, _operation_id: uuid::Uuid) -> Result<(), LungsError> {
-        Err(LungsError::Unsupported("this operation cannot be cancelled".into()))
+        Err(LungsError::Unsupported(
+            "this operation cannot be cancelled".into(),
+        ))
     }
+}
+
+/// One accepted raw byte transport.  Implementations are nonblocking: a lack
+/// of readiness is `WouldBlock`, and `poll` arranges a one-shot kernel wake.
+pub trait BoundDuplexStream: Send + Sync {
+    /// Fail closed when the transport has learned that its bound route or
+    /// authority ended. Local executors perform their exact grant check next
+    /// to this hook; remote transports revalidate at the bridge on every RPC.
+    fn authorize(&self) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn read(&self, output: &mut [u8]) -> std::io::Result<usize>;
+    fn write(&self, input: &[u8]) -> std::io::Result<usize>;
+    fn shutdown_write(&self) -> std::io::Result<()>;
+    fn abort(&self);
+    fn poll(
+        &self,
+        events: u32,
+        handle: Option<fuser::PollHandle>,
+    ) -> std::io::Result<u32>;
 }
 
 /// A prepared operation can be moved to one worker, never cloned or rebound.
 pub trait BoundLocalCall: Send {
     fn operation_id(&self) -> uuid::Uuid;
-    fn call(self: Box<Self>, plugin: String, method: String, declaration: crate::model::MethodDecl,
-        arguments: Value) -> std::pin::Pin<Box<dyn Future<Output = Result<Value, LungsError>> + Send>>;
+    fn call(
+        self: Box<Self>,
+        plugin: String,
+        method: String,
+        declaration: crate::model::MethodDecl,
+        arguments: Value,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<Value, LungsError>> + Send>>;
 }
 
 #[derive(Clone)]
@@ -209,6 +298,8 @@ pub struct TypedFuse {
     store: ObjectStore,
     namespace: Namespace,
     open_files: HashMap<u64, Arc<Mutex<OpenFile>>>,
+    publications: publication_files::Files,
+    duplex: duplex_files::Files,
     directories: HashMap<u64, OpenDirectory>,
     next_fh: u64,
     uid: u32,
@@ -306,6 +397,8 @@ impl TypedFuse {
             store,
             namespace,
             open_files: HashMap::new(),
+            publications: publication_files::Files::new(),
+            duplex: duplex_files::Files::new(),
             directories: HashMap::new(),
             next_fh: 1,
             uid,
@@ -389,6 +482,7 @@ impl TypedFuse {
     fn attr(&self, node: &Node, size: Option<u64>) -> Result<FileAttr, i32> {
         let (kind, size, perm, nlink) = match &node.kind {
             NodeKind::Directory => (FileType::Directory, 0, 0o555, 2),
+            NodeKind::File(crate::namespace::FileSource::Publications) => (FileType::RegularFile, 0, 0o400, 1),
             NodeKind::File(_) | NodeKind::LiveFile { .. } => (
                 FileType::RegularFile,
                 match size {
@@ -404,6 +498,9 @@ impl TypedFuse {
             ),
             NodeKind::Symlink(target) => (FileType::Symlink, target.len() as u64, 0o777, 1),
             NodeKind::CallFile { .. } => (FileType::RegularFile, size.unwrap_or(0), 0o600, 1),
+            NodeKind::DuplexStream { .. } => {
+                (FileType::RegularFile, 0, 0o600, 1)
+            }
         };
         Ok(FileAttr {
             ino: node.ino,
@@ -416,7 +513,7 @@ impl TypedFuse {
             kind,
             perm,
             nlink,
-            uid: if node_writable(node) {
+            uid: if node_writable(node) || self.is_publication(node.ino) {
                 self.call_owner_uid
             } else {
                 self.uid
@@ -444,8 +541,13 @@ impl TypedFuse {
             return Err(EACCES);
         }
         if write {
-            authorize_node(&self.store, &self.namespace.target, self.lungs.as_ref(), &node)
-                .map_err(|_| EACCES)?;
+            authorize_node(
+                &self.store,
+                &self.namespace.target,
+                self.lungs.as_ref(),
+                &node,
+            )
+            .map_err(|_| EACCES)?;
         }
         let slot = self.slots.take(1, HANDLE_LIMIT)?;
         let guard = if write {
@@ -471,6 +573,7 @@ impl TypedFuse {
         let mut bytes = match &node.kind {
             NodeKind::File(_) | NodeKind::LiveFile { .. } => self.node_bytes(&node)?,
             NodeKind::CallFile { .. } => Buffer::empty(&self.budget),
+            NodeKind::DuplexStream { .. } => return Err(EINVAL),
             NodeKind::Directory => return Err(EISDIR),
             NodeKind::Symlink(_) => return Err(EINVAL),
         };
@@ -561,10 +664,21 @@ impl TypedFuse {
             reply.ok();
             return;
         }
-        if let Err(error) = authorize_node(&self.store, &self.namespace.target, self.lungs.as_ref(), &handle.node) {
+        if let Err(error) = authorize_node(
+            &self.store,
+            &self.namespace.target,
+            self.lungs.as_ref(),
+            &handle.node,
+        ) {
             handle.dirty = false;
             handle.bytes = Buffer::empty(&self.budget);
-            let body = diagnostic(&self.budget, &handle.node, "authorization", &error.to_string(), None);
+            let body = diagnostic(
+                &self.budget,
+                &handle.node,
+                "authorization",
+                &error.to_string(),
+                None,
+            );
             handle.completed = Some(Err((EACCES, body)));
             reply.error(EACCES);
             return;
@@ -592,7 +706,10 @@ impl TypedFuse {
         handle.waiters.push(reply);
         let threetched = handle.surface.clone();
         let bound_call = handle.bound_call.take();
-        let operation = bound_call.as_ref().map(|bound| bound.operation_id()).unwrap_or_else(uuid::Uuid::new_v4);
+        let operation = bound_call
+            .as_ref()
+            .map(|bound| bound.operation_id())
+            .unwrap_or_else(uuid::Uuid::new_v4);
         handle.operation = Some(operation);
         drop(handle);
         let store = self.store.clone();
@@ -655,10 +772,15 @@ impl TypedFuse {
 impl Drop for TypedFuse {
     fn drop(&mut self) {
         self.cancelled.store(true, Ordering::Release);
+        self.duplex.abort_all();
     }
 }
 fn node_writable(node: &Node) -> bool {
-    node.write_target.is_some() || matches!(node.kind, NodeKind::CallFile { .. })
+    node.write_target.is_some()
+        || matches!(
+            node.kind,
+            NodeKind::CallFile { .. } | NodeKind::DuplexStream { .. }
+        )
 }
 fn reply_result(reply: PendingReply, result: Result<(), i32>) {
     match result {
@@ -686,8 +808,10 @@ fn execute(
     operation: Option<uuid::Uuid>,
 ) -> Execution {
     if let Err(error) = authorize_node(store, target, lungs, node) {
-        return Execution::Call(Err((EACCES,
-            diagnostic(budget, node, "authorization", &error.to_string(), None))));
+        return Execution::Call(Err((
+            EACCES,
+            diagnostic(budget, node, "authorization", &error.to_string(), None),
+        )));
     }
     if let NodeKind::CallFile { plugin_id, method } = &node.kind {
         // Binary execution here exists only for isolated lifecycle fixtures.
@@ -711,7 +835,16 @@ fn execute(
                 },
             );
         }
-        let outcome = run_lungs_call(store, target, lungs, plugin_id, method, &bytes.bytes, bound_call, operation);
+        let outcome = run_lungs_call(
+            store,
+            target,
+            lungs,
+            plugin_id,
+            method,
+            &bytes.bytes,
+            bound_call,
+            operation,
+        );
         drop(bytes);
         return Execution::Call(match outcome {
             Ok(receipt) => Buffer::load(budget, || crate::store::render_document(&receipt))
@@ -927,21 +1060,51 @@ impl ThreetchedCallError {
     }
 }
 
-fn authorize_node(store: &ObjectStore, target: &ProjectionTarget, lungs: Option<&Lungs>, node: &Node)
-    -> Result<(), LungsError> {
-    let NodeKind::CallFile { plugin_id, method } = &node.kind else { return Ok(()); };
+fn authorize_node(
+    store: &ObjectStore,
+    target: &ProjectionTarget,
+    lungs: Option<&Lungs>,
+    node: &Node,
+) -> Result<(), LungsError> {
+    let NodeKind::CallFile { plugin_id, method } = &node.kind else {
+        return Ok(());
+    };
     let declaration = dispatch::method_decl(store, target, plugin_id, method)
         .map_err(|_| LungsError::Refused("pinned method declaration unavailable".into()))?;
-    let capability = declaration.required_capability.as_deref().filter(|value| !value.is_empty())
-        .ok_or_else(|| LungsError::Refused("sealed method has no exact required capability".into()))?;
-    let lungs = lungs.ok_or_else(|| LungsError::Refused(format!("authorizer missing; required_capability={capability}")))?;
+    let capability = declaration
+        .required_capability
+        .as_deref()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| {
+            LungsError::Refused("sealed method has no exact required capability".into())
+        })?;
+    let lungs = lungs.ok_or_else(|| {
+        LungsError::Refused(format!(
+            "authorizer missing; required_capability={capability}"
+        ))
+    })?;
     let outcome = match lungs {
         Lungs::Local(executor) => executor.authorize(plugin_id, method, &declaration),
-        _ => tokio::runtime::Builder::new_current_thread().enable_all().build()
-            .map_err(|_| LungsError::Refused(format!("authorizer unavailable; required_capability={capability}")))?
-            .block_on(dispatch::authorize_transport(lungs, plugin_id, method, &declaration)),
+        _ => tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| {
+                LungsError::Refused(format!(
+                    "authorizer unavailable; required_capability={capability}"
+                ))
+            })?
+            .block_on(dispatch::authorize_transport(
+                lungs,
+                plugin_id,
+                method,
+                &declaration,
+            )),
     };
-    outcome.map_err(|_| LungsError::Refused(format!("current exact grant refused; required_capability={capability}")))
+    outcome.map_err(|_| {
+        LungsError::Refused(format!(
+            "current exact grant refused; required_capability={capability}"
+        ))
+    })
 }
 
 fn run_lungs_call(
@@ -971,11 +1134,28 @@ fn run_lungs_call(
     runtime.block_on(async {
         match (lungs, credential) {
             (Lungs::Local(executor), _) => {
-                let operation_id = bound_call.as_ref().map(|bound| bound.operation_id())
-                    .or(operation).unwrap_or_else(uuid::Uuid::new_v4).to_string();
+                let operation_id = bound_call
+                    .as_ref()
+                    .map(|bound| bound.operation_id())
+                    .or(operation)
+                    .unwrap_or_else(uuid::Uuid::new_v4)
+                    .to_string();
                 let result = match bound_call {
-                    Some(bound) => bound.call(plugin_id.to_owned(), method_name.to_owned(), method.clone(), arguments).await?,
-                    None => executor.call(plugin_id, method_name, &method, arguments, &operation_id).await?,
+                    Some(bound) => {
+                        bound
+                            .call(
+                                plugin_id.to_owned(),
+                                method_name.to_owned(),
+                                method.clone(),
+                                arguments,
+                            )
+                            .await?
+                    }
+                    None => {
+                        executor
+                            .call(plugin_id, method_name, &method, arguments, &operation_id)
+                            .await?
+                    }
                 };
                 dispatch::receipt_for_local_result(
                     plugin_id,
@@ -1013,16 +1193,64 @@ fn run_lungs_call(
 }
 
 impl Filesystem for TypedFuse {
-    fn ioctl(&mut self, request: &Request<'_>, ino: u64, fh: u64, flags: u32, cmd: u32,
-        in_data: &[u8], out_size: u32, reply: ReplyIoctl) {
+    fn ioctl(
+        &mut self,
+        request: &Request<'_>,
+        ino: u64,
+        fh: u64,
+        flags: u32,
+        cmd: u32,
+        in_data: &[u8],
+        out_size: u32,
+        reply: ReplyIoctl,
+    ) {
+        if self.is_duplex(ino) {
+            self.duplex_ioctl(
+                ino,
+                fh,
+                request.uid(),
+                flags,
+                cmd,
+                in_data,
+                out_size,
+                reply,
+            );
+            return;
+        }
+        if self.is_publication(ino) {
+            if cmd == crate::publication::IOCTL && flags == 0 && out_size == 0 && in_data.len() == crate::publication::CMD_SIZE {
+                self.publication_ioctl(ino, fh, request.uid(), in_data, reply);
+            } else if matches!(cmd, crate::publication::WAIT | crate::publication::END)
+                && flags == 0 && out_size == 0 && in_data.is_empty() {
+                self.publication_control(ino, fh, request.uid(), cmd, reply);
+            } else {
+                reply.error(libc::ENOTTY);
+            }
+            return;
+        }
         if cmd == CANCEL_CALL_IOCTL {
-            if flags != 0 || out_size != 0 || !in_data.is_empty() { reply.error(EINVAL); return; }
-            let Some(state) = self.open_files.get(&fh) else { reply.error(EBADF); return; };
+            if flags != 0 || out_size != 0 || !in_data.is_empty() {
+                reply.error(EINVAL);
+                return;
+            }
+            let Some(state) = self.open_files.get(&fh) else {
+                reply.error(EBADF);
+                return;
+            };
             let handle = state.lock();
-            if handle.node.ino != ino { reply.error(EBADF); return; }
-            if handle.uid != request.uid() { reply.error(EACCES); return; }
-            let (true, Some(operation), Some(Lungs::Local(executor))) = (handle.running, handle.operation, &self.lungs) else {
-                reply.error(EINVAL); return;
+            if handle.node.ino != ino {
+                reply.error(EBADF);
+                return;
+            }
+            if handle.uid != request.uid() {
+                reply.error(EACCES);
+                return;
+            }
+            let (true, Some(operation), Some(Lungs::Local(executor))) =
+                (handle.running, handle.operation, &self.lungs)
+            else {
+                reply.error(EINVAL);
+                return;
             };
             match executor.cancel(operation) {
                 Ok(()) => reply.ioctl(0, &[]),
@@ -1031,30 +1259,71 @@ impl Filesystem for TypedFuse {
             return;
         }
         if cmd != BIND_CALL_IOCTL || flags != 0 || out_size != 0 || in_data.len() != 16 {
-            reply.error(libc::ENOTTY); return;
+            reply.error(libc::ENOTTY);
+            return;
         }
-        let Some(state) = self.open_files.get(&fh) else { reply.error(EBADF); return; };
-        let mut handle = state.lock();
-        if let Err(error) = handle.check(ino, request.uid(), true) { reply.error(error); return; }
-        if handle.access != libc::O_RDWR || handle.dirty || !handle.bytes.bytes.is_empty() || handle.bound_call.is_some()
-            || handle.completed.is_some() { reply.error(EINVAL); return; }
-        let NodeKind::CallFile { plugin_id, method } = &handle.node.kind else { reply.error(EINVAL); return; };
-        if authorize_node(&self.store, &self.namespace.target, self.lungs.as_ref(), &handle.node).is_err() {
-            reply.error(EACCES); return;
-        }
-        let Some(Lungs::Local(executor)) = &self.lungs else { reply.error(EACCES); return; };
-        let Some(schema_hash) = self.namespace.source_schema_hashes.get(plugin_id) else { reply.error(ESTALE); return; };
-        let Ok(declaration) = dispatch::method_decl(&self.store, &self.namespace.target, plugin_id, method) else {
-            reply.error(ESTALE); return;
+        let Some(state) = self.open_files.get(&fh) else {
+            reply.error(EBADF);
+            return;
         };
-        let Ok(token) = uuid::Uuid::from_slice(in_data) else { reply.error(EINVAL); return; };
+        let mut handle = state.lock();
+        if let Err(error) = handle.check(ino, request.uid(), true) {
+            reply.error(error);
+            return;
+        }
+        if handle.access != libc::O_RDWR
+            || handle.dirty
+            || !handle.bytes.bytes.is_empty()
+            || handle.bound_call.is_some()
+            || handle.completed.is_some()
+        {
+            reply.error(EINVAL);
+            return;
+        }
+        let NodeKind::CallFile { plugin_id, method } = &handle.node.kind else {
+            reply.error(EINVAL);
+            return;
+        };
+        if authorize_node(
+            &self.store,
+            &self.namespace.target,
+            self.lungs.as_ref(),
+            &handle.node,
+        )
+        .is_err()
+        {
+            reply.error(EACCES);
+            return;
+        }
+        let Some(Lungs::Local(executor)) = &self.lungs else {
+            reply.error(EACCES);
+            return;
+        };
+        let Some(schema_hash) = self.namespace.source_schema_hashes.get(plugin_id) else {
+            reply.error(ESTALE);
+            return;
+        };
+        let Ok(declaration) =
+            dispatch::method_decl(&self.store, &self.namespace.target, plugin_id, method)
+        else {
+            reply.error(ESTALE);
+            return;
+        };
+        let Ok(token) = uuid::Uuid::from_slice(in_data) else {
+            reply.error(EINVAL);
+            return;
+        };
         match executor.bind_call(token, plugin_id, method, schema_hash, &declaration) {
-            Ok(bound) => { handle.bound_call = Some(bound); reply.ioctl(0, &[]); }
+            Ok(bound) => {
+                handle.bound_call = Some(bound);
+                reply.ioctl(0, &[]);
+            }
             Err(error) => reply.error(error.errno()),
         }
     }
     fn destroy(&mut self) {
         self.cancelled.store(true, Ordering::Release);
+        self.duplex.abort_all();
     }
     fn init(&mut self, _request: &Request<'_>, config: &mut KernelConfig) -> Result<(), i32> {
         config
@@ -1083,7 +1352,17 @@ impl Filesystem for TypedFuse {
         }
     }
     fn getattr(&mut self, request: &Request<'_>, ino: u64, fh: Option<u64>, reply: ReplyAttr) {
+        if self.is_publication(ino) {
+            match self.attr(self.namespace.node(ino).unwrap(), Some(0)) {
+                Ok(attr) => reply.attr(&TTL, &attr), Err(e) => reply.error(e),
+            }
+            return;
+        }
         if let Some(fh) = fh {
+            if self.duplex.contains(ino, fh) {
+                self.duplex_getattr(ino, fh, request.uid(), reply);
+                return;
+            }
             let Some(state) = self.open_files.get(&fh) else {
                 reply.error(EBADF);
                 return;
@@ -1156,10 +1435,21 @@ impl Filesystem for TypedFuse {
             reply.error(EROFS);
             return;
         }
-        if let Err(error) = authorize_node(&self.store, &self.namespace.target, self.lungs.as_ref(), &handle.node) {
+        if let Err(error) = authorize_node(
+            &self.store,
+            &self.namespace.target,
+            self.lungs.as_ref(),
+            &handle.node,
+        ) {
             handle.dirty = false;
             handle.bytes = Buffer::empty(&self.budget);
-            let body = diagnostic(&self.budget, &handle.node, "authorization", &error.to_string(), None);
+            let body = diagnostic(
+                &self.budget,
+                &handle.node,
+                "authorization",
+                &error.to_string(),
+                None,
+            );
             handle.completed = Some(Err((EACCES, body)));
             reply.error(EACCES);
             return;
@@ -1196,6 +1486,14 @@ impl Filesystem for TypedFuse {
         }
     }
     fn open(&mut self, request: &Request<'_>, ino: u64, flags: i32, reply: ReplyOpen) {
+        if self.is_publication(ino) {
+            self.publication_open(ino, request.uid(), flags, reply);
+            return;
+        }
+        if self.is_duplex(ino) {
+            self.duplex_open(ino, request.uid(), flags, reply);
+            return;
+        }
         match self.open_handle(ino, flags, request.uid()) {
             Ok(fh) => reply.opened(fh, fuser::consts::FOPEN_DIRECT_IO),
             Err(error) => reply.error(error),
@@ -1217,6 +1515,18 @@ impl Filesystem for TypedFuse {
             reply.error(EINVAL);
             return;
         };
+        if self.is_publication(ino) {
+            self.publication_read(ino, fh, request.uid(), start, size as usize, reply);
+            return;
+        }
+        if self.is_duplex(ino) {
+            if start != 0 {
+                reply.error(libc::ESPIPE);
+            } else {
+                self.duplex_read(ino, fh, request.uid(), size as usize, reply);
+            }
+            return;
+        }
         let Some(state) = self.open_files.get(&fh) else {
             reply.error(EBADF);
             return;
@@ -1233,14 +1543,23 @@ impl Filesystem for TypedFuse {
                 reply.error(EACCES);
                 return;
             }
-            let (Some(Lungs::Local(executor)), Some(operation)) = (&self.lungs, handle.operation) else {
+            let (Some(Lungs::Local(executor)), Some(operation)) = (&self.lungs, handle.operation)
+            else {
                 reply.error(EAGAIN);
                 return;
             };
-            let fresh = handle.progress_authorized
+            let fresh = handle
+                .progress_authorized
                 .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(1));
             if !fresh {
-                if authorize_node(&self.store, &self.namespace.target, self.lungs.as_ref(), &handle.node).is_err() {
+                if authorize_node(
+                    &self.store,
+                    &self.namespace.target,
+                    self.lungs.as_ref(),
+                    &handle.node,
+                )
+                .is_err()
+                {
                     reply.error(EACCES);
                     return;
                 }
@@ -1260,10 +1579,21 @@ impl Filesystem for TypedFuse {
             return;
         }
         if matches!(handle.completed, Some(Ok(_))) {
-            if let Err(error) = authorize_node(&self.store, &self.namespace.target, self.lungs.as_ref(), &handle.node) {
+            if let Err(error) = authorize_node(
+                &self.store,
+                &self.namespace.target,
+                self.lungs.as_ref(),
+                &handle.node,
+            ) {
                 drop(handle);
                 let mut handle = state.lock();
-                let body = diagnostic(&self.budget, &handle.node, "disclosure", &error.to_string(), None);
+                let body = diagnostic(
+                    &self.budget,
+                    &handle.node,
+                    "disclosure",
+                    &error.to_string(),
+                    None,
+                );
                 handle.completed = Some(Err((EACCES, body)));
                 let bytes = handle.readable_bytes();
                 let start = start.min(bytes.len());
@@ -1294,6 +1624,14 @@ impl Filesystem for TypedFuse {
             reply.error(EINVAL);
             return;
         };
+        if self.is_duplex(ino) {
+            if start != 0 {
+                reply.error(libc::ESPIPE);
+            } else {
+                self.duplex_write(ino, fh, request.uid(), data, reply);
+            }
+            return;
+        }
         let Some(state) = self.open_files.get(&fh) else {
             reply.error(EBADF);
             return;
@@ -1307,10 +1645,21 @@ impl Filesystem for TypedFuse {
             reply.error(EROFS);
             return;
         }
-        if let Err(error) = authorize_node(&self.store, &self.namespace.target, self.lungs.as_ref(), &handle.node) {
+        if let Err(error) = authorize_node(
+            &self.store,
+            &self.namespace.target,
+            self.lungs.as_ref(),
+            &handle.node,
+        ) {
             handle.dirty = false;
             handle.bytes = Buffer::empty(&self.budget);
-            let body = diagnostic(&self.budget, &handle.node, "authorization", &error.to_string(), None);
+            let body = diagnostic(
+                &self.budget,
+                &handle.node,
+                "authorization",
+                &error.to_string(),
+                None,
+            );
             handle.completed = Some(Err((EACCES, body)));
             reply.error(EACCES);
             return;
@@ -1345,6 +1694,15 @@ impl Filesystem for TypedFuse {
         _lock_owner: u64,
         reply: ReplyEmpty,
     ) {
+        if self.is_duplex(ino) {
+            if self.duplex.contains(ino, fh) {
+                reply.ok();
+            } else {
+                reply.error(EBADF);
+            }
+            return;
+        }
+        if self.is_publication(ino) { reply.ok(); return; }
         if let Some(state) = self.open_files.get(&fh) {
             let handle = state.lock();
             if matches!(handle.node.kind, NodeKind::CallFile { .. }) && handle.dirty {
@@ -1364,6 +1722,14 @@ impl Filesystem for TypedFuse {
         _flush: bool,
         reply: ReplyEmpty,
     ) {
+        if self.is_duplex(ino) {
+            self.duplex_release(ino, fh, reply);
+            return;
+        }
+        if self.is_publication(ino) {
+            self.publication_release(ino, fh, reply);
+            return;
+        }
         if let Some(state) = self.open_files.get(&fh) {
             let mut handle = state.lock();
             if matches!(handle.node.kind, NodeKind::CallFile { .. }) && !handle.running {
@@ -1381,7 +1747,40 @@ impl Filesystem for TypedFuse {
         _datasync: bool,
         reply: ReplyEmpty,
     ) {
+        if self.is_duplex(ino) {
+            if self.duplex.contains(ino, fh) {
+                reply.ok();
+            } else {
+                reply.error(EBADF);
+            }
+            return;
+        }
         self.submit(ino, fh, request.uid(), PendingReply::Fuse(reply), false);
+    }
+
+    fn poll(
+        &mut self,
+        request: &Request<'_>,
+        ino: u64,
+        fh: u64,
+        handle: fuser::PollHandle,
+        events: u32,
+        flags: u32,
+        reply: ReplyPoll,
+    ) {
+        if self.is_duplex(ino) {
+            self.duplex_poll(
+                ino,
+                fh,
+                request.uid(),
+                handle,
+                events,
+                flags,
+                reply,
+            );
+        } else {
+            reply.error(libc::ENOSYS);
+        }
     }
     fn opendir(&mut self, request: &Request<'_>, ino: u64, flags: i32, reply: ReplyOpen) {
         if flags & libc::O_ACCMODE != libc::O_RDONLY {
@@ -2138,26 +2537,47 @@ mod tests {
         let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
         listener.set_nonblocking(true).unwrap();
         let server = std::thread::spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
             runtime.block_on(async move {
                 let listener = tokio::net::UnixListener::from_std(listener).unwrap();
                 let (stream, _) = listener.accept().await.unwrap();
                 let connection = zbus::connection::Builder::unix_stream(stream)
-                    .server(zbus::Guid::generate()).unwrap().p2p()
+                    .server(zbus::Guid::generate())
+                    .unwrap()
+                    .p2p()
                     .auth_mechanism(zbus::connection::AuthMechanism::Anonymous)
-                    .serve_at("/org/opdbus/v1/lungs", FixtureLungs {
-                        bound: Arc::new(Mutex::new(None)), refuse: true,
-                    }).unwrap().build().await.unwrap();
+                    .serve_at(
+                        "/org/opdbus/v1/lungs",
+                        FixtureLungs {
+                            bound: Arc::new(Mutex::new(None)),
+                            refuse: true,
+                        },
+                    )
+                    .unwrap()
+                    .build()
+                    .await
+                    .unwrap();
                 connection.closed().await;
             });
         });
-        let (_fixture, mut fs) = lungs_fixture_plugin(Lungs::Socket {
-            path: socket, session: "named-session".into(),
-        }, "threetched");
+        let (_fixture, mut fs) = lungs_fixture_plugin(
+            Lungs::Socket {
+                path: socket,
+                session: "named-session".into(),
+            },
+            "threetched",
+        );
         assert!(fs.namespace.threetched_surface.is_none());
-        let ino = fs.namespace.nodes.values()
+        let ino = fs
+            .namespace
+            .nodes
+            .values()
             .find(|node| node.path == "/plugins/threetched/operations/record_event/call")
-            .unwrap().ino;
+            .unwrap()
+            .ino;
         let fh = fs.open_handle(ino, libc::O_RDWR, fs.uid).unwrap();
         {
             let mut handle = fs.open_files[&fh].lock();

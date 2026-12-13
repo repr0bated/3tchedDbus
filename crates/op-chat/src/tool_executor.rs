@@ -278,8 +278,13 @@ impl TrackedToolExecutor {
 
         // This legacy tool adapter owns a domain result, not a BridgeCore
         // terminal proof. Do not advertise it as a receipted native effect.
-        self.tracker.finish(&execution_id,
-            op_execution_tracker::ExecutionStatus::OutcomeUnknown, None).await?;
+        self.tracker
+            .finish(
+                &execution_id,
+                op_execution_tracker::ExecutionStatus::OutcomeUnknown,
+                None,
+            )
+            .await?;
 
         Ok(TrackedResult {
             result: execution_result,
@@ -326,7 +331,10 @@ impl TrackedToolExecutor {
 
     /// Get execution history (recent completed executions)
     pub async fn get_history(&self, limit: usize) -> Vec<Value> {
-        let records = self.tracker.recent_completed(&ExecutionContext::new("legacy.history"), limit).await;
+        let records = self
+            .tracker
+            .recent_completed(&ExecutionContext::new("legacy.history"), limit)
+            .await;
         records
             .into_iter()
             .map(|r| {
@@ -341,7 +349,11 @@ impl TrackedToolExecutor {
 
     /// Get execution statistics
     pub async fn get_stats(&self) -> Value {
-        let Some((through_cursor, stats)) = self.tracker.get_stats(&ExecutionContext::new("legacy.statistics")).await else {
+        let Some((through_cursor, stats)) = self
+            .tracker
+            .get_stats(&ExecutionContext::new("legacy.statistics"))
+            .await
+        else {
             return simd_json::json!({"status":"unavailable","reason":"durable_execution_aggregate_not_loaded"});
         };
         simd_json::json!({

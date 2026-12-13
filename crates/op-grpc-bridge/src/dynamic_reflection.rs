@@ -452,7 +452,7 @@ mod tests {
             op_blob::blobify_plugin_schema(id, schema)
         };
         let mut producer = op_blob::BlobStore::open(dir.path()).unwrap();
-        producer.write(&seal("chat_router")).unwrap();
+        producer.write(&seal("threetched")).unwrap();
         // Simulates a catalog sealed before `factory` was retired.
         producer.write(&seal("factory")).unwrap();
 
@@ -480,7 +480,7 @@ mod tests {
     #[tokio::test]
     async fn same_schema_and_catalog_hash_refreshes_changed_valid_descriptor_artifacts() {
         let dir = tempfile::tempdir().unwrap();
-        let schema = op_state_store::PluginSchema::builder("chat_router")
+        let schema = op_state_store::PluginSchema::builder("threetched")
             .version("1.0.0")
             .method(op_state_store::MethodDecl {
                 name: "Read".into(),
@@ -492,7 +492,7 @@ mod tests {
                 subid: "obs.service.fixture.read@v1".into(),
             })
             .build();
-        let template = op_blob::blobify_plugin_schema("chat_router", schema);
+        let template = op_blob::blobify_plugin_schema("threetched", schema);
         // Model two valid sealer code-generation revisions. The source schema
         // stays identical while a generated helper message changes. Only the
         // local producer fixture writes artifacts and the committed manifest.
@@ -581,7 +581,7 @@ mod tests {
 
         let mut sealer = op_blob::BlobStore::open(dir.path()).unwrap();
         sealer
-            .write(&crate::chat_router_object_blob::from_plugin_schema())
+            .write(&crate::threetched_object_blob::from_plugin_schema())
             .unwrap();
         catalog.sync_from_shm().await;
         let after = catalog.list_services().await;
@@ -596,7 +596,7 @@ mod tests {
                 || service == "operation.plugin.v1.ChatRouterPluginMethods"
         }));
 
-        sealer.remove_blob("chat_router").unwrap();
+        sealer.remove_blob("threetched").unwrap();
         catalog.sync_from_shm().await;
         let removed = catalog.list_services().await;
         assert!(
@@ -621,7 +621,7 @@ mod tests {
 
         // External sealer (the op-blob binary's role): seals the blob and
         // commits the manifest — no call into the bridge.
-        let blob = crate::chat_router_object_blob::from_plugin_schema();
+        let blob = crate::threetched_object_blob::from_plugin_schema();
         let descriptor_only_services = blob.manifest.grpc.services.clone();
         assert!(!descriptor_only_services.is_empty());
         {
@@ -646,7 +646,7 @@ mod tests {
         // Removal by the external sealer propagates on the next arrival too.
         {
             let mut store = op_blob::BlobStore::open(&dir).unwrap();
-            store.remove_blob("chat_router").unwrap();
+            store.remove_blob("threetched").unwrap();
         }
         catalog.sync_from_shm().await;
         let removed = catalog.list_services().await;

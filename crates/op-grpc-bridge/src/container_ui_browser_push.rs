@@ -123,7 +123,13 @@ pub(crate) async fn run(door: UpgradeableDoor) -> Result<()> {
         .build()
         .await
         .context("negotiate identity lungs for browser push")?;
-    let lungs = Proxy::new(&connection, LUNGS_BUS_NAME, LUNGS_OBJECT_PATH, LUNGS_INTERFACE).await?;
+    let lungs = Proxy::new(
+        &connection,
+        LUNGS_BUS_NAME,
+        LUNGS_OBJECT_PATH,
+        LUNGS_INTERFACE,
+    )
+    .await?;
     let bound: bool = lungs.call("BindCurrentContainer", &()).await?;
     ensure!(bound, "lungs refused the current container binding");
     let registered: bool = lungs.call("RegisterBrowserReceiver", &()).await?;

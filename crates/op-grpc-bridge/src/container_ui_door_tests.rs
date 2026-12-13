@@ -1,5 +1,4 @@
 use super::*;
-use crate::catalog::{Catalog, PluginEntry};
 use axum::body::Body;
 use axum::http::{Request as HttpRequest, header};
 use std::sync::Mutex;
@@ -26,14 +25,21 @@ type Calls = Arc<Mutex<Vec<(String, Value)>>>;
 struct Fake(Calls, Outcome);
 impl UiNamespace for Fake {
     fn view(&self) -> Result<Value> {
-        Ok(json!({"objects": {PLUGIN: "hash"}}))
+        Ok(json!({"objects": {PLUGIN: "hash"}, "publication_schema_hashes": {PLUGIN: "schema"}, "source_catalog_hash":"catalog"}))
     }
     fn schema(&self, _plugin: &str) -> Result<PluginSchema> {
         Ok(schema())
     }
-    fn state(&self, _plugin: &str) -> Result<Value> {
-        Ok(json!({"shown": 1}))
+    fn publication(&self, req: Select) -> Result<Vec<u8>> {
+        let Select::Current(plugin_id) = req else { anyhow::bail!("unexpected selection") };
+        Ok(StateChange {
+            plugin_id, new_value:Some(json_to_proto_value(&json!({"shown":1}))),
+            state_generation:3, schema_hash:"schema".into(), catalog_hash:"catalog".into(),
+            ..Default::default()
+        }.encode_to_vec())
     }
+    fn wait_publication(&self) -> Result<bool> { anyhow::bail!("fixture has no publisher") }
+    fn close_publication(&self) {}
     fn invoke(&self, path: &str, arguments: Value) -> Result<Value> {
         self.0.lock().unwrap().push((path.to_owned(), arguments));
         (self.1)()
@@ -47,23 +53,19 @@ fn completed() -> Result<Value> {
     }}))
 }
 fn diagnostic(stage: &str) -> Result<Value> {
-    Err(MountedDiagnostic(json!({"plugin": PLUGIN, "method": "read", "stage": stage,
+    Err(
+        MountedDiagnostic(json!({"plugin": PLUGIN, "method": "read", "stage": stage,
         "error": "method admission refused", "operation_id": "op-2"}))
-    .into())
+        .into(),
+    )
 }
 
 fn service(outcome: Outcome) -> (UiService, Calls) {
     let calls = Calls::default();
     let seen = calls.clone();
-    let entry: PluginEntry = serde_json::from_value(json!({
-        "id": PLUGIN, "schema_hash": "s",
-        "dbus_path": op_plugins::canonical::plugin_path(PLUGIN),
-        "schema": serde_json::to_value(schema()).unwrap(),
-    }))
-    .unwrap();
-    let core = BridgeCore::new(Catalog::from_entries(vec![entry]).unwrap());
-    let open: Open = Arc::new(move || Ok(Box::new(Fake(seen.clone(), outcome)) as Box<dyn UiNamespace>));
-    (UiService::with_opener(core, open), calls)
+    let open: Open =
+        Arc::new(move || Ok(Box::new(Fake(seen.clone(), outcome)) as Box<dyn UiNamespace>));
+    (UiService::with_opener(open), calls)
 }
 
 fn call() -> Request<CallMethodRequest> {
@@ -78,11 +80,17 @@ fn call() -> Request<CallMethodRequest> {
 async fn call_is_one_call_file_write_and_returns_its_receipt() {
     let (service, calls) = service(completed);
     let response = service.call_method(call()).await.unwrap();
-    assert_eq!(response.metadata().get("x-opdbus-operation-id").unwrap(), "op-1");
+    assert_eq!(
+        response.metadata().get("x-opdbus-operation-id").unwrap(),
+        "op-1"
+    );
     let body = response.into_inner();
     assert!(body.success && body.error.is_none());
     assert_eq!((body.event_id, body.event_hash.as_str()), (7, "ab"));
-    assert_eq!(proto_value_to_json(&body.result.unwrap()), json!({"value": "seen"}));
+    assert_eq!(
+        proto_value_to_json(&body.result.unwrap()),
+        json!({"value": "seen"})
+    );
     assert_eq!(
         *calls.lock().unwrap(),
         [("plugins/demo/operations/read/call".to_owned(), json!({}))]
@@ -95,7 +103,10 @@ async fn refusal_is_returned_as_the_receipt() {
     let body = service.call_method(call()).await.unwrap().into_inner();
     assert!(!body.success);
     assert_eq!(body.error.unwrap().code, ErrorCode::PermissionDenied as i32);
-    assert_eq!(proto_value_to_json(&body.result.unwrap())["operation_id"], "op-2");
+    assert_eq!(
+        proto_value_to_json(&body.result.unwrap())["operation_id"],
+        "op-2"
+    );
     assert_eq!(calls.lock().unwrap().len(), 1);
 }
 
@@ -127,7 +138,14 @@ async fn capability_must_match_the_sealed_one() {
     request
         .metadata_mut()
         .insert("x-opdbus-capability", CAP.parse().unwrap());
-    assert!(service.call_method(request).await.unwrap().into_inner().success);
+    assert!(
+        service
+            .call_method(request)
+            .await
+            .unwrap()
+            .into_inner()
+            .success
+    );
 }
 
 #[tokio::test]
@@ -188,14 +206,11 @@ async fn other_rpcs_are_unimplemented() {
 }
 
 #[test]
-fn door_stays_off_unless_given_its_own_guest_local_address() {
-    let identity: SocketAddr = "10.0.0.2:8090".parse().unwrap();
-    assert_eq!(parse_listen(None, identity).unwrap(), None);
-    assert_eq!(parse_listen(Some("10.0.0.2:8090"), identity).unwrap(), None);
-    assert!(parse_listen(Some("10.0.0.2:8443"), identity).unwrap().is_some());
-    assert!(parse_listen(Some("127.0.0.1:8443"), identity).unwrap().is_some());
-    for exposed in ["0.0.0.0:8443", "10.0.0.4:8443", "[::]:8443"] {
-        assert!(parse_listen(Some(exposed), identity).is_err());
+fn only_the_dedicated_guest_address_is_accepted() {
+    assert!(guest_address(None).is_err());
+    assert_eq!(guest_address(Some("127.0.0.1:8443")).unwrap(), SocketAddr::from((Ipv4Addr::LOCALHOST,8443)));
+    for exposed in ["10.0.0.2:8090", "0.0.0.0:8443", "10.0.0.2:8443", "10.0.0.4:8443", "[::]:8443", "127.0.0.1:8080"] {
+        assert!(guest_address(Some(exposed)).is_err());
     }
 }
 
@@ -204,13 +219,8 @@ fn state_frames_carry_only_the_mounts_projection() {
     let (_, calls) = service(completed);
     let namespace = Fake(calls, completed);
     let view = namespace.view().unwrap();
-    let frame = |plugin: &str| StateChange {
-        plugin_id: plugin.into(),
-        new_value: Some(json_to_proto_value(&json!({"shown": 0, "hidden": 1}))),
-        state_generation: 3,
-        ..Default::default()
-    };
-    let shown = UiService::mounted_frame(&namespace, &view, frame(PLUGIN))
+    let select = || Select::Current(PLUGIN.into());
+    let shown = UiService::mounted_frame(&namespace, &view, PLUGIN, select())
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -218,7 +228,14 @@ fn state_frames_carry_only_the_mounts_projection() {
         json!({"shown": 1})
     );
     assert_eq!(shown.state_generation, 3);
-    assert!(UiService::mounted_frame(&namespace, &view, frame("absent")).unwrap().is_none());
+    assert!(
+        UiService::mounted_frame(&namespace, &view, "absent", select())
+            .unwrap()
+            .is_none()
+    );
+    let mut replaced = view;
+    replaced["source_catalog_hash"] = "other".into();
+    assert!(UiService::mounted_frame(&namespace, &replaced, PLUGIN, select()).is_err());
 }
 
 #[test]

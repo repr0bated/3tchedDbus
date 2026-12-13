@@ -72,7 +72,9 @@ impl ChunkCache {
     pub fn new(chunk: usize, capacity_chunks: usize) -> Self {
         let capacity = capacity_chunks.max(STRIPES * 4);
         Self {
-            stripes: (0..STRIPES).map(|_| Mutex::new(Stripe::default())).collect(),
+            stripes: (0..STRIPES)
+                .map(|_| Mutex::new(Stripe::default()))
+                .collect(),
             chunk,
             per_stripe_cap: capacity / STRIPES,
             soft_dirty: capacity / 4,
@@ -275,7 +277,9 @@ impl ChunkCache {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut items: Vec<(u64, u64, Box<[u8]>)> = Vec::new();
         for stripe in &self.stripes {
-            let mut stripe = stripe.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut stripe = stripe
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             for (idx, entry) in stripe.map.iter_mut() {
                 if entry.dirty() {
                     entry.pinned = true;
@@ -336,7 +340,9 @@ impl ChunkCache {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         for stripe in &self.stripes {
-            let mut stripe = stripe.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut stripe = stripe
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             stripe.map.retain(|idx, entry| {
                 let drop = *idx >= lo && *idx < hi;
                 if drop && entry.dirty() {

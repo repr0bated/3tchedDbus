@@ -177,7 +177,7 @@ act_print_plan() {
     local rid src svc bin path health decision detail cur resolved cursha new newsha
     rid=$(act_release_id || true)
     src=$(act_artifact_dir)
-    printf 'plan: activate (stage release binaries + pinned 3tched.com UI from the live slot, flip services one at a time)\n'
+    printf 'plan: activate (stage release binaries + release-pinned UI from the live slot, flip services one at a time)\n'
     printf '  live slot: %s (commit %s, id %s)\n' "$LIVE" "$(act_state_field '.live.commit')" "$(act_state_field '.live.id')"
     printf '  release binaries from: %s\n' "$src"
     printf '  versioned install dir: %s/%s/bin  (only the binaries below; no target/, source or toolchain)\n' "$ACT_RELEASES" "${rid:-<no live slot>}"
@@ -188,6 +188,7 @@ act_print_plan() {
     act_print_grants_plan
     act_print_ui_plan
     act_print_web_entry_plan
+    browser_route_act_print_plan
     while IFS='|' read -r svc bin path health decision detail; do
         printf '\n  service %s: %s\n' "$svc" "$decision"
         printf '    reason: %s\n' "$detail"
@@ -392,6 +393,7 @@ do_activate() {
         act_excluded_binary "$bin" && die "refusing excluded binary $bin"
         act_stage_binary "$src" "$stage" "$bin"
     done < <(act_rows)
+    browser_route_act_stage_candidate
     act_stage_ui "$rid" "$(act_live_os)"
     # Validate existing authority before any service/UI flip; never generate grants.
     if ! act_validate_grants; then
@@ -433,6 +435,16 @@ do_activate() {
             break
         fi
     done < <(act_rows)
+    if [ -z "$failed" ]; then
+        if ! browser_route_act_apply; then
+            failed=${BROWSER_ROUTE_ACT_FAILED_SERVICE:-root-service}
+            warn "health check failed for $failed; complete transaction owner will restore its prior unit, enablement and executable"
+        fi
+        if [ "${BROWSER_ROUTE_ACT_RECORDS:-[]}" != '[]' ]; then
+            services=$(jq -c --argjson roots "$BROWSER_ROUTE_ACT_RECORDS" \
+                '. + $roots' <<<"$services")
+        fi
+    fi
     if [ -n "$failed" ]; then
         act_write_ledger "$rid" "rollback-required:$failed" "$services"
         die "activation failed (service: $failed); transaction owner must verify the complete restore"

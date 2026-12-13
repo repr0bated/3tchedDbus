@@ -173,7 +173,11 @@ pub fn value_type(schema: &Value) -> Option<String> {
     match &schema["type"] {
         Value::String(kind) => return Some(kind.clone()),
         Value::Array(kinds) => {
-            if let Some(kind) = kinds.iter().filter_map(Value::as_str).find(|k| *k != "null") {
+            if let Some(kind) = kinds
+                .iter()
+                .filter_map(Value::as_str)
+                .find(|k| *k != "null")
+            {
                 return Some(kind.to_owned());
             }
         }
@@ -212,11 +216,17 @@ pub fn item_schema(schema: &Value) -> Option<&Value> {
     if let Some(items) = schema.get("items").filter(|items| items.is_object()) {
         return Some(items);
     }
-    if let Some(first) = schema["prefixItems"].as_array().and_then(|list| list.first()) {
+    if let Some(first) = schema["prefixItems"]
+        .as_array()
+        .and_then(|list| list.first())
+    {
         return Some(first);
     }
     for key in ["oneOf", "anyOf"] {
-        if let Some(found) = schema[key].as_array().and_then(|m| m.iter().find_map(item_schema)) {
+        if let Some(found) = schema[key]
+            .as_array()
+            .and_then(|m| m.iter().find_map(item_schema))
+        {
             return Some(found);
         }
     }

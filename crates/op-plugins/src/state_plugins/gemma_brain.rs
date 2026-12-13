@@ -5,7 +5,7 @@
 //! perspectives, and the UI-spec gallery surface. It is the WHAT-to-decide
 //! surface; its retained taxonomy and private UI workspace methods are local,
 //! not inference wrappers. Model selection and inference belong to
-//! [`super::chat_router`]; "gemma" is a brain brand, not a model binding.
+//! [`super::threetched`]; "gemma" is a brain brand, not a model binding.
 //!
 //! The MutationEngine owns the canonical private workspace methods and commits
 //! their full state to owner-scoped SHM before streaming wakeups. The retained
@@ -135,11 +135,7 @@ impl StatePlugin for GemmaBrainPlugin {
     fn schema(&self) -> Option<PluginSchema> {
         let mut schema = gemma_brain_schema();
         super::common::oscal::ensure_category_metadata_fields(&mut schema);
-        Some(schema.subsidiary(|capability| matches!(
-            capability,
-            "gemma.invoke"
-                | "gemma.read"
-        )))
+        Some(schema.subsidiary(|capability| matches!(capability, "gemma.invoke" | "gemma.read")))
     }
 
     async fn calculate_diff(&self, _current: &Value, _desired: &Value) -> Result<StateDiff> {

@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::dispatch;
 use crate::model::{MethodDecl, PluginSchema, TypedObjectBlob};
-use crate::namespace::{MountIdentity, encode_component};
+use crate::namespace::{MountIdentity, Surface, encode_component};
 
 const MAX_DOCUMENT: u64 = 16 * 1024 * 1024;
 const MAX_RECEIPT: u64 = 16 * 1024 * 1024;
@@ -39,21 +39,34 @@ pub enum IdentityMode {
 }
 
 impl IdentityMode {
-    fn check(self, identity: &MountIdentity, expected_session: Option<&str>, metadata: &Value) -> Result<()> {
+    fn check(
+        self,
+        identity: &MountIdentity,
+        expected_session: Option<&str>,
+        metadata: &Value,
+    ) -> Result<()> {
         match (self, identity) {
             (Self::HostSession, MountIdentity::HostSession { session }) => {
-                ensure!(!session.is_empty() && metadata["session_id"].as_str() == Some(session),
-                    "mounted host session declaration is inconsistent");
-                ensure!(expected_session.is_none_or(|expected| expected == session),
-                    "mounted identity session differs from --expected-session");
+                ensure!(
+                    !session.is_empty() && metadata["session_id"].as_str() == Some(session),
+                    "mounted host session declaration is inconsistent"
+                );
+                ensure!(
+                    expected_session.is_none_or(|expected| expected == session),
+                    "mounted identity session differs from --expected-session"
+                );
             }
             (Self::GuestKernel, MountIdentity::GuestKernel)
             | (Self::Credential, MountIdentity::Credential)
             | (Self::ContainerBound, MountIdentity::ContainerBound) => {
-                ensure!(expected_session.is_none(),
-                    "--expected-session is only a host_session consistency check");
-                ensure!(metadata["session_id"].is_null(),
-                    "non-session mount has inconsistent session metadata");
+                ensure!(
+                    expected_session.is_none(),
+                    "--expected-session is only a host_session consistency check"
+                );
+                ensure!(
+                    metadata["session_id"].is_null(),
+                    "non-session mount has inconsistent session metadata"
+                );
             }
             (_, MountIdentity::Unbound) => bail!("unbound mount has no operation identity"),
             _ => bail!("mounted identity mode differs from the explicitly expected mode"),
@@ -81,9 +94,17 @@ impl MountedNamespace {
         Self::open_with_probe(path, expected_session, Arc::new(probe_mount))
     }
 
-    pub fn open_for_identity_mode(path: &Path, mode: IdentityMode, expected_session: Option<&str>) -> Result<Self> {
+    pub fn open_for_identity_mode(
+        path: &Path,
+        mode: IdentityMode,
+        expected_session: Option<&str>,
+    ) -> Result<Self> {
         let namespace = Self::open_with_mode_and_probe(
-            path, expected_session, None, Arc::new(probe_mount), Some(mode),
+            path,
+            expected_session,
+            None,
+            Arc::new(probe_mount),
+            Some(mode),
         )?;
         Ok(namespace)
     }
@@ -94,6 +115,24 @@ impl MountedNamespace {
             "unbound mount has no operation identity"
         );
         Self::open_with_mode_and_probe(path, None, Some(expected), Arc::new(probe_mount), None)
+    }
+
+    /// Open the guest UI's own OP-DBUS surface; the session comes from its sled.
+    pub fn open_guest_ui(path: &Path, session: &str) -> Result<Self> {
+        Self::open_pinned(path.to_owned(), Arc::new(probe_mount), |mode, metadata| {
+            let surface = Surface::Our;
+            ensure!(
+                metadata["surface"].as_str() == Some(surface.as_str())
+                    && metadata["mount_name"].as_str() == Some(surface.mount_name()),
+                "guest UI requires the OP-DBUS mount surface"
+            );
+            match mode {
+                MountIdentity::HostSession { .. } => IdentityMode::HostSession.check(mode, Some(session), metadata),
+                MountIdentity::GuestKernel => IdentityMode::GuestKernel.check(mode, None, metadata),
+                MountIdentity::ContainerBound => IdentityMode::ContainerBound.check(mode, None, metadata),
+                MountIdentity::Credential | MountIdentity::Unbound => bail!("not the guest's own mount"),
+            }
+        })
     }
 
     fn open_with_probe(
@@ -112,6 +151,25 @@ impl MountedNamespace {
         identity_mode: Option<IdentityMode>,
     ) -> Result<Self> {
         let path = std::fs::canonicalize(path).context("resolve mounted namespace")?;
+        Self::open_pinned(path, probe, |mode, metadata| {
+            if let Some(expected) = expected_mode {
+                ensure!(mode == expected, "mounted identity mode differs from expected mode");
+            }
+            let expectation = identity_mode.unwrap_or_else(|| match expected_mode {
+                Some(MountIdentity::GuestKernel) => IdentityMode::GuestKernel,
+                Some(MountIdentity::Credential) => IdentityMode::Credential,
+                Some(MountIdentity::ContainerBound) => IdentityMode::ContainerBound,
+                _ => IdentityMode::HostSession,
+            });
+            expectation.check(mode, expected_session, metadata)
+        })
+    }
+
+    fn open_pinned(
+        path: PathBuf,
+        probe: MountProbe,
+        admit: impl FnOnce(&MountIdentity, &Value) -> Result<()>,
+    ) -> Result<Self> {
         let root = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
@@ -136,19 +194,7 @@ impl MountedNamespace {
         );
         let mode: MountIdentity = serde_json::from_value(metadata["mount_identity"].clone())
             .context("mounted namespace has no typed identity mode")?;
-        if let Some(expected) = expected_mode {
-            ensure!(
-                &mode == expected,
-                "mounted identity mode differs from expected mode"
-            );
-        }
-        let expectation = identity_mode.unwrap_or_else(|| match expected_mode {
-            Some(MountIdentity::GuestKernel) => IdentityMode::GuestKernel,
-            Some(MountIdentity::Credential) => IdentityMode::Credential,
-            Some(MountIdentity::ContainerBound) => IdentityMode::ContainerBound,
-            _ => IdentityMode::HostSession,
-        });
-        expectation.check(&mode, expected_session, &metadata)?;
+        admit(&mode, &metadata)?;
         let view = read_json(open_relative(&root, "view.json", false)?)?;
         for key in [
             "format",
@@ -185,38 +231,63 @@ impl MountedNamespace {
     }
 
     pub fn instance_uuid(&self) -> Result<uuid::Uuid> {
-        let value = self.metadata["instance_uuid"].as_str().context("mount instance is absent")?;
+        let value = self.metadata["instance_uuid"]
+            .as_str()
+            .context("mount instance is absent")?;
         Ok(uuid::Uuid::parse_str(value)?)
     }
 
     /// Pin the mount instance as well as its declared identity/catalog. Replacing
     /// a mount with identical contents still invalidates this operation context.
     pub fn verify(&self) -> Result<()> {
-        ensure!(
-            (self.probe)(&self.path, &self.root)? == self.mount_id,
-            "3tchedFS mount instance changed"
-        );
-        let current = OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-            .open(&self.path)
-            .context("reopen mount root")?;
-        let original = self.root.metadata()?;
-        let present = current.metadata()?;
-        ensure!(
-            original.dev() == present.dev() && original.ino() == present.ino(),
-            "3tchedFS root changed"
-        );
-        ensure!(
-            read_json(open_relative(&self.root, ".3tchedfs.json", false)?)? == self.metadata,
-            "3tchedFS identity or catalog declaration changed"
-        );
+        self.verify_binding()?;
         ensure!(
             read_json(open_relative(&self.root, "view.json", false)?)? == self.view,
             "3tchedFS view changed"
         );
         Ok(())
     }
+
+    /// Revalidate the attached root and its declaration without reading the
+    /// entire catalog for each stream delivery. State and operation reads
+    /// still use `verify` on this descriptor.
+    pub fn verify_binding(&self) -> Result<()> {
+        ensure!(
+            (self.probe)(&self.path, &self.root)? == self.mount_id,
+            "3tchedFS mount instance changed"
+        );
+        self.verify_attachment()?;
+        ensure!(
+            read_json(open_relative(&self.root, ".3tchedfs.json", false)?)? == self.metadata,
+            "3tchedFS identity or catalog declaration changed"
+        );
+        Ok(())
+    }
+
+    /// Compare the current path with the already verified kernel descriptor.
+    /// This does not read a FUSE document or authenticate a new identity.
+    pub fn verify_attachment(&self) -> Result<()> {
+        let current = OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(&self.path)
+            .context("reopen mount root")?;
+        ensure!(fd_mount_id(&current)? == fd_mount_id(&self.root)?, "3tchedFS root mount replaced");
+        let original = self.root.metadata()?;
+        let present = current.metadata()?;
+        ensure!(
+            original.dev() == present.dev() && original.ino() == present.ino(),
+            "3tchedFS root changed"
+        );
+        Ok(())
+    }
+    pub fn publications(&self) -> Result<crate::publication::Reader> {
+        self.verify()?;
+        let file = open_relative(&self.root, crate::publication::NODE, false)?;
+        self.verify_binding()?;
+        Ok(crate::publication::Reader(file))
+    }
+
 
     /// Read only the sealed declaration nodes. The mount pins their object
     /// locator and catalog; no public state or object payload is required.
@@ -249,8 +320,11 @@ impl MountedNamespace {
     /// Schema/catalog and mount pins are checked on both sides of the read.
     pub fn state(&self, plugin: &str) -> Result<Value> {
         self.schema(plugin)?;
-        let value = read_json(open_relative(&self.root,
-            &format!("plugins/{}/value.json", encode_component(plugin)), false)?)?;
+        let value = read_json(open_relative(
+            &self.root,
+            &format!("plugins/{}/value.json", encode_component(plugin)),
+            false,
+        )?)?;
         self.verify()?;
         Ok(value)
     }
@@ -323,6 +397,59 @@ impl MountedNamespace {
             .get(method)
             .cloned()
             .context("operation is not declared in the mounted catalog")
+    }
+
+    /// Accept the next admitted connection on one sealed duplex stream.
+    ///
+    /// `open(2)` is the accept operation and may wait in the FUSE daemon. The
+    /// stream declaration and mount binding are checked on both sides; no
+    /// identity, route, or conversation selector is supplied through this API.
+    pub fn accept_duplex(&self, plugin: &str, stream: &str) -> Result<crate::duplex::Duplex> {
+        self.verify()?;
+        let declaration = self
+            .schema(plugin)?
+            .duplex_streams
+            .get(stream)
+            .cloned()
+            .ok_or_else(|| crate::duplex::Unsupported {
+                plugin: plugin.to_owned(),
+                stream: stream.to_owned(),
+            })?;
+        ensure!(
+            declaration.name == stream,
+            "mounted duplex stream key differs from its sealed declaration"
+        );
+        let prefix = format!(
+            "plugins/{}/streams/{}",
+            encode_component(plugin),
+            encode_component(stream)
+        );
+        let metadata = read_json(open_relative(
+            &self.root,
+            &format!("{prefix}/metadata.json"),
+            false,
+        )?)?;
+        ensure!(
+            metadata == serde_json::to_value(&declaration)?,
+            "mounted duplex metadata differs from the sealed declaration"
+        );
+        self.verify_binding()?;
+        let file = open_relative_flags(
+            &self.root,
+            &format!("{prefix}/stream"),
+            libc::O_RDWR | libc::O_NONBLOCK,
+        )?;
+        self.verify_binding()?;
+        ensure!(
+            read_json(open_relative(
+                &self.root,
+                &format!("{prefix}/metadata.json"),
+                false,
+            )?)? == metadata,
+            "mounted duplex declaration changed while accepting"
+        );
+        crate::duplex::Duplex::new(file, declaration.max_chunk_bytes)
+            .context("initialize mounted duplex descriptor")
     }
 
     /// Fresh discovery for native clients. These are the mounted declarations,
@@ -399,28 +526,61 @@ impl MountedNamespace {
         progress: impl FnMut(&[u8]) + Send,
         cancel: &std::sync::atomic::AtomicBool,
     ) -> Result<Value> {
-        self.invoke_with(path, arguments, confirm_side_effects, |plugin, method, decl, args| {
-            self.call_with(plugin, method, decl, args, |file, bytes| {
-                execute_descriptor_streaming(file, bytes, plugin, method, decl, progress, cancel)
-            })
-        })
+        self.invoke_with(
+            path,
+            arguments,
+            confirm_side_effects,
+            |plugin, method, decl, args| {
+                self.call_with(plugin, method, decl, args, |file, bytes| {
+                    execute_descriptor_streaming(
+                        file, bytes, plugin, method, decl, progress, cancel,
+                    )
+                })
+            },
+        )
     }
 
     /// Bind before ANY write, then execute/read only this actual mounted FD.
     /// An ioctl/write/fsync/receipt failure is never replaced by private success.
-    pub fn invoke_bound(&self, path: &str, arguments: Value, token: uuid::Uuid,
-        operation_id: uuid::Uuid, expected_instance: uuid::Uuid) -> Result<Value> {
-        ensure!(self.instance_uuid()? == expected_instance, "mounted instance differs from native registration");
-        self.invoke_with(path, arguments, true, |plugin, method, declaration, args| {
-            self.call_with(plugin, method, declaration, args, |file, bytes| {
-                let rc = unsafe { libc::ioctl(file.as_raw_fd(), BIND_CALL_IOCTL as libc::c_ulong, token.as_bytes().as_ptr()) };
-                if rc != 0 { return Err(std::io::Error::last_os_error()).context("bind mounted call descriptor before write"); }
-                let receipt = execute_descriptor(file, bytes, plugin, method, declaration)?;
-                ensure!(receipt["result"]["operation_id"].as_str() == Some(operation_id.to_string().as_str()),
-                    "prepared mounted receipt operation mismatch; preserve original operation");
-                Ok(receipt)
-            })
-        })
+    pub fn invoke_bound(
+        &self,
+        path: &str,
+        arguments: Value,
+        token: uuid::Uuid,
+        operation_id: uuid::Uuid,
+        expected_instance: uuid::Uuid,
+    ) -> Result<Value> {
+        ensure!(
+            self.instance_uuid()? == expected_instance,
+            "mounted instance differs from native registration"
+        );
+        self.invoke_with(
+            path,
+            arguments,
+            true,
+            |plugin, method, declaration, args| {
+                self.call_with(plugin, method, declaration, args, |file, bytes| {
+                    let rc = unsafe {
+                        libc::ioctl(
+                            file.as_raw_fd(),
+                            BIND_CALL_IOCTL as libc::c_ulong,
+                            token.as_bytes().as_ptr(),
+                        )
+                    };
+                    if rc != 0 {
+                        return Err(std::io::Error::last_os_error())
+                            .context("bind mounted call descriptor before write");
+                    }
+                    let receipt = execute_descriptor(file, bytes, plugin, method, declaration)?;
+                    ensure!(
+                        receipt["result"]["operation_id"].as_str()
+                            == Some(operation_id.to_string().as_str()),
+                        "prepared mounted receipt operation mismatch; preserve original operation"
+                    );
+                    Ok(receipt)
+                })
+            },
+        )
     }
 
     fn invoke_with(
@@ -475,8 +635,9 @@ impl MountedNamespace {
         decl: &MethodDecl,
         arguments: Value,
     ) -> Result<Value> {
-        self.call_with(plugin, method, decl, arguments,
-            |file, bytes| execute_descriptor(file, bytes, plugin, method, decl))
+        self.call_with(plugin, method, decl, arguments, |file, bytes| {
+            execute_descriptor(file, bytes, plugin, method, decl)
+        })
     }
 
     fn call_with(
@@ -528,10 +689,18 @@ impl MountedNamespace {
     }
 }
 
-fn execute_descriptor(mut file: File, bytes: &[u8], plugin: &str, method: &str, decl: &MethodDecl) -> Result<Value> {
-    file.write_all(bytes).context("write mounted operation arguments")?;
+fn execute_descriptor(
+    mut file: File,
+    bytes: &[u8],
+    plugin: &str,
+    method: &str,
+    decl: &MethodDecl,
+) -> Result<Value> {
+    file.write_all(bytes)
+        .context("write mounted operation arguments")?;
     let synced = file.sync_all();
-    file.seek(SeekFrom::Start(0)).context("seek operation receipt")?;
+    file.seek(SeekFrom::Start(0))
+        .context("seek operation receipt")?;
     let body = read_bounded(file, MAX_RECEIPT).context("read operation receipt")?;
     terminal_receipt(&body, synced, plugin, method, decl)
 }
@@ -552,10 +721,13 @@ fn execute_descriptor_streaming(
 ) -> Result<Value> {
     use std::os::unix::fs::FileExt;
     use std::sync::atomic::{AtomicBool, Ordering};
-    file.write_all(bytes).context("write mounted operation arguments")?;
+    file.write_all(bytes)
+        .context("write mounted operation arguments")?;
     // Same open file description, so the same FUSE handle: reads made while
     // fsync is outstanding see the running operation, not a new call.
-    let reader = file.try_clone().context("duplicate mounted call descriptor")?;
+    let reader = file
+        .try_clone()
+        .context("duplicate mounted call descriptor")?;
     let done = AtomicBool::new(false);
     let synced = std::thread::scope(|scope| {
         let poller = scope.spawn(|| {
@@ -571,7 +743,9 @@ fn execute_descriptor_streaming(
                     // Asked once. A mount that cannot cancel this operation
                     // refuses (ENOTTY, EINVAL, EOPNOTSUPP) and the call runs on.
                     cancel_sent = true;
-                    let _ = unsafe { libc::ioctl(reader.as_raw_fd(), CANCEL_CALL_IOCTL as libc::c_ulong) };
+                    let _ = unsafe {
+                        libc::ioctl(reader.as_raw_fd(), CANCEL_CALL_IOCTL as libc::c_ulong)
+                    };
                 }
                 let mut document = Vec::new();
                 let mut offset = 0u64;
@@ -591,7 +765,11 @@ fn execute_descriptor_streaming(
                 };
                 // A read racing completion returns the receipt; only report
                 // while fsync is still outstanding.
-                if complete && !document.is_empty() && document != last && !done.load(Ordering::Acquire) {
+                if complete
+                    && !document.is_empty()
+                    && document != last
+                    && !done.load(Ordering::Acquire)
+                {
                     progress(&document);
                     last = document;
                 }
@@ -602,7 +780,8 @@ fn execute_descriptor_streaming(
         let _ = poller.join();
         synced
     });
-    file.seek(SeekFrom::Start(0)).context("seek operation receipt")?;
+    file.seek(SeekFrom::Start(0))
+        .context("seek operation receipt")?;
     let body = read_bounded(file, MAX_RECEIPT).context("read operation receipt")?;
     terminal_receipt(&body, synced, plugin, method, decl)
 }
@@ -660,6 +839,14 @@ fn read_bounded(reader: impl Read, limit: u64) -> Result<String> {
 /// Walk only existing projected nodes relative to the pinned root descriptor.
 /// Do not follow symlinks or create files on a missing/unmounted namespace.
 fn open_relative(root: &File, relative: &str, write: bool) -> Result<File> {
+    open_relative_flags(
+        root,
+        relative,
+        if write { libc::O_RDWR } else { libc::O_RDONLY },
+    )
+}
+
+fn open_relative_flags(root: &File, relative: &str, final_flags: i32) -> Result<File> {
     let components: Vec<_> = Path::new(relative).components().collect();
     ensure!(!components.is_empty(), "empty projected path");
     let mut parent = root.try_clone()?;
@@ -674,7 +861,7 @@ fn open_relative(root: &File, relative: &str, write: bool) -> Result<File> {
         let flags = libc::O_CLOEXEC
             | libc::O_NOFOLLOW
             | if last {
-                if write { libc::O_RDWR } else { libc::O_RDONLY }
+                final_flags
             } else {
                 libc::O_RDONLY | libc::O_DIRECTORY
             };
@@ -1043,7 +1230,11 @@ pub(crate) mod tests {
     #[test]
     fn mounted_identity_modes_require_exact_explicit_expectation() {
         let (directory, mount, _) = fixture();
-        for mode in [MountIdentity::GuestKernel, MountIdentity::Credential] {
+        for mode in [
+            MountIdentity::GuestKernel,
+            MountIdentity::Credential,
+            MountIdentity::ContainerBound,
+        ] {
             let mut metadata = mount.metadata.clone();
             metadata["mount_identity"] = serde_json::to_value(&mode).unwrap();
             metadata.as_object_mut().unwrap().remove("session_id");
@@ -1066,10 +1257,12 @@ pub(crate) mod tests {
                 MountedNamespace::open_with_probe(directory.path(), None, mount.probe.clone())
                     .is_err()
             );
-            let other = if mode == MountIdentity::GuestKernel {
-                MountIdentity::Credential
-            } else {
-                MountIdentity::GuestKernel
+            let other = match mode {
+                MountIdentity::GuestKernel => MountIdentity::Credential,
+                MountIdentity::Credential | MountIdentity::ContainerBound => {
+                    MountIdentity::GuestKernel
+                }
+                MountIdentity::HostSession { .. } | MountIdentity::Unbound => unreachable!(),
             };
             assert!(
                 MountedNamespace::open_with_mode_and_probe(

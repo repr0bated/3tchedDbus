@@ -592,9 +592,10 @@ impl CozoBlockStore {
                         .and_then(DataValue::get_int)
                         .and_then(|n| u64::try_from(n).ok())
                         .ok_or_else(|| corrupt(&device.id, "blocks idx is not a valid Int"))?;
-                    let blob = row.get(1).and_then(DataValue::get_bytes).ok_or_else(|| {
-                        corrupt(&device.id, "blocks blob column is not Bytes")
-                    })?;
+                    let blob = row
+                        .get(1)
+                        .and_then(DataValue::get_bytes)
+                        .ok_or_else(|| corrupt(&device.id, "blocks blob column is not Bytes"))?;
                     let key = raw_block_key(&device.id, idx);
                     if tx.get(&key, false).map_err(raw_err)?.is_some() {
                         already += 1;
@@ -923,7 +924,10 @@ fn legacy_options_acceptable(file: &Path) -> Result<bool, CozoError> {
             continue;
         }
         if line.starts_with('[') {
-            if !matches!(line, "[Version]" | "[DBOptions]" | "[CFOptions \"default\"]") {
+            if !matches!(
+                line,
+                "[Version]" | "[DBOptions]" | "[CFOptions \"default\"]"
+            ) {
                 return Ok(false);
             }
             sections += 1;
@@ -1017,7 +1021,8 @@ fn open_raw(root_path: &Path, root: &File) -> Result<RocksDb, CozoError> {
         .open(&options)
     {
         Ok(mut file) => {
-            file.write_all(RAW_ROCKSDB_OPTIONS).map_err(io_err(&options))?;
+            file.write_all(RAW_ROCKSDB_OPTIONS)
+                .map_err(io_err(&options))?;
             file.sync_all().map_err(io_err(&options))?;
             created = true;
         }
@@ -1039,7 +1044,10 @@ fn open_raw(root_path: &Path, root: &File) -> Result<RocksDb, CozoError> {
         || meta.mode() & 0o022 != 0
         || meta.nlink() != 1
     {
-        return Err(invalid(&format!("{} has unsafe ownership or mode", options.display())));
+        return Err(invalid(&format!(
+            "{} has unsafe ownership or mode",
+            options.display()
+        )));
     }
     file.read_to_end(&mut existing).map_err(io_err(&options))?;
     if existing != RAW_ROCKSDB_OPTIONS {
@@ -1476,8 +1484,14 @@ mod tests {
         store
             .write_blocks(&dev, &[(0, a.as_slice()), (2, b.as_slice())], true)
             .unwrap();
-        let g0 = cblk::decode(&raw_blob(&store, 0).unwrap()).unwrap().header.generation;
-        let g2 = cblk::decode(&raw_blob(&store, 2).unwrap()).unwrap().header.generation;
+        let g0 = cblk::decode(&raw_blob(&store, 0).unwrap())
+            .unwrap()
+            .header
+            .generation;
+        let g2 = cblk::decode(&raw_blob(&store, 2).unwrap())
+            .unwrap()
+            .header
+            .generation;
         assert_eq!(g0, before + 1);
         assert_eq!(g2, g0);
         assert_eq!(persisted_generation(&store), g0);
@@ -1615,7 +1629,10 @@ compaction_pri=kMinOverlappingRatio\n";
         assert!(CozoBlockStore::open(&path).is_err());
         std::fs::write(
             path.join("options"),
-            older.replace("compression=kNoCompression\nenable", "compression=kLZ4Compression\nenable"),
+            older.replace(
+                "compression=kNoCompression\nenable",
+                "compression=kLZ4Compression\nenable",
+            ),
         )
         .unwrap();
         assert!(CozoBlockStore::open(&path).is_err());
@@ -1716,54 +1733,54 @@ compaction_pri=kMinOverlappingRatio\n";
             "raw keyspace wrote no OPTIONS-* file"
         );
         for latest in &loaded {
-        let text = std::fs::read_to_string(latest).unwrap();
-        let value = |key: &str| -> Vec<String> {
-            text.lines()
-                .map(str::trim)
-                .filter_map(|line| line.strip_prefix(key).and_then(|r| r.strip_prefix('=')))
-                .map(str::to_string)
-                .collect()
-        };
-        for key in [
-            "compression",
-            "bottommost_compression",
-            "blob_compression_type",
-            "wal_compression",
-        ] {
-            let values = value(key);
-            assert!(
-                !values.is_empty(),
-                "{key} missing from {}",
-                latest.display()
-            );
-            for v in values {
-                assert_eq!(v, "kNoCompression", "{key}={v} in {}", latest.display());
+            let text = std::fs::read_to_string(latest).unwrap();
+            let value = |key: &str| -> Vec<String> {
+                text.lines()
+                    .map(str::trim)
+                    .filter_map(|line| line.strip_prefix(key).and_then(|r| r.strip_prefix('=')))
+                    .map(str::to_string)
+                    .collect()
+            };
+            for key in [
+                "compression",
+                "bottommost_compression",
+                "blob_compression_type",
+                "wal_compression",
+            ] {
+                let values = value(key);
+                assert!(
+                    !values.is_empty(),
+                    "{key} missing from {}",
+                    latest.display()
+                );
+                for v in values {
+                    assert_eq!(v, "kNoCompression", "{key}={v} in {}", latest.display());
+                }
             }
-        }
-        let per_level = value("compression_per_level");
-        assert!(!per_level.is_empty(), "compression_per_level missing");
-        for v in per_level {
-            assert!(
-                v.split(':').all(|level| level == "kNoCompression"),
-                "compression_per_level={v}"
-            );
-        }
-        for codec in [
-            "kSnappyCompression",
-            "kZlibCompression",
-            "kBZip2Compression",
-            "kLZ4Compression",
-            "kLZ4HCCompression",
-            "kXpressCompression",
-            "kZSTD",
-        ] {
-            assert!(
-                !text.contains(codec),
-                "{codec} present in {}",
-                latest.display()
-            );
-        }
-        assert!(value("enable_blob_files").iter().all(|v| v == "true"));
+            let per_level = value("compression_per_level");
+            assert!(!per_level.is_empty(), "compression_per_level missing");
+            for v in per_level {
+                assert!(
+                    v.split(':').all(|level| level == "kNoCompression"),
+                    "compression_per_level={v}"
+                );
+            }
+            for codec in [
+                "kSnappyCompression",
+                "kZlibCompression",
+                "kBZip2Compression",
+                "kLZ4Compression",
+                "kLZ4HCCompression",
+                "kXpressCompression",
+                "kZSTD",
+            ] {
+                assert!(
+                    !text.contains(codec),
+                    "{codec} present in {}",
+                    latest.display()
+                );
+            }
+            assert!(value("enable_blob_files").iter().all(|v| v == "true"));
         }
     }
 

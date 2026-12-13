@@ -27,7 +27,6 @@
 //! ```
 
 use crate::agents::base::{AgentTask, AgentTrait};
-use crate::unified::{AgentCategory, GLOBAL_REGISTRY, agent_trait::AgentRequest};
 use op_core::BusType;
 use serde::Deserialize;
 use std::sync::Arc;
@@ -64,20 +63,15 @@ pub struct DbusAgentService {
     agent_id: String,
 }
 
-/// Authenticated request forwarded by the bridge to the supervised execution
-/// backend.  Identity fields are attribution only; admission remains in the
-/// bridge and this process never mints or grants credentials.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CatalogExecutionRequest {
+struct CatalogPlanRequest {
     agent_type: String,
     operation: String,
     arguments: serde_json::Value,
-    actor_id: String,
-    session_id: String,
-    session_genesis: String,
 }
 
+#[cfg(test)]
 fn catalog_execution_result(
     agent_type: &str,
     operation: &str,
@@ -128,7 +122,23 @@ impl UnifiedExecutionService {
 
 #[interface(name = "org.dbusmcp.Agent")]
 impl UnifiedExecutionService {
+    /// Compatibility name retained only as an explicit fail-closed boundary.
+    /// Process execution belongs to the committed executor identity container.
     async fn execute_catalog(
+        &self,
+        _request_json: String,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) -> zbus::fdo::Result<String> {
+        Self::require_root(connection, &header).await?;
+        Err(zbus::fdo::Error::AccessDenied(
+            "host unified execution is retired; use an identity-bound delegated call".into(),
+        ))
+    }
+
+    /// Pure planning only: returns bounded argv/cwd/timeout and never spawns,
+    /// reads files, or carries caller identity as pretend authority.
+    async fn plan_catalog(
         &self,
         request_json: String,
         #[zbus(connection)] connection: &Connection,
@@ -137,79 +147,23 @@ impl UnifiedExecutionService {
         Self::require_root(connection, &header).await?;
         if request_json.len() > 256 * 1024 {
             return Err(zbus::fdo::Error::InvalidArgs(
-                "catalog execution request exceeds 256KiB".into(),
+                "catalog plan request exceeds 256KiB".into(),
             ));
         }
-        let request: CatalogExecutionRequest = serde_json::from_str(&request_json)
+        let request: CatalogPlanRequest = serde_json::from_str(&request_json)
             .map_err(|e| zbus::fdo::Error::InvalidArgs(format!("invalid catalog request: {e}")))?;
-        if request.actor_id.is_empty()
-            || request.session_id.is_empty()
-            || request.session_genesis.is_empty()
-            || !request.arguments.is_object()
-        {
+        if !request.arguments.is_object() {
             return Err(zbus::fdo::Error::InvalidArgs(
-                "catalog attribution and object arguments are required".into(),
+                "catalog object arguments are required".into(),
             ));
         }
-        if !matches!(
-            request.agent_type.as_str(),
-            "python-executor"
-                | "rust-executor"
-                | "javascript-executor"
-                | "go-executor"
-                | "shell-executor"
-        ) {
-            return Err(zbus::fdo::Error::InvalidArgs(
-                "agent is outside the canonical execution catalog".into(),
-            ));
-        }
-        let agent = GLOBAL_REGISTRY
-            .get_normalized(&request.agent_type)
-            .ok_or_else(|| zbus::fdo::Error::InvalidArgs("unknown execution agent".into()))?;
-        if agent.category() != AgentCategory::Execution || !agent.can_handle(&request.operation) {
-            return Err(zbus::fdo::Error::InvalidArgs(
-                "unsupported execution agent operation".into(),
-            ));
-        }
-        let response = agent
-            .execute(AgentRequest {
-                operation: request.operation.clone(),
-                args: simd_json::serde::to_owned_value(&request.arguments).map_err(|e| {
-                    zbus::fdo::Error::InvalidArgs(format!("invalid arguments: {e}"))
-                })?,
-                context: Some(format!(
-                    "actor={} session={} genesis={}",
-                    request.actor_id, request.session_id, request.session_genesis
-                )),
-                files: Vec::new(),
-            })
-            .await;
-        if !response.success {
-            return Err(zbus::fdo::Error::Failed(response.message));
-        }
-        let data = serde_json::to_value(response.data)
-            .map_err(|e| zbus::fdo::Error::Failed(format!("invalid executor response: {e}")))?;
-        let exit_code = data
-            .get("exit_code")
-            .and_then(serde_json::Value::as_i64)
-            .ok_or_else(|| zbus::fdo::Error::Failed("executor returned no exit status".into()))?;
-        let stdout = data
-            .get("stdout")
-            .or_else(|| data.get("output"))
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default();
-        let stderr = data
-            .get("stderr")
-            .or_else(|| data.get("errors"))
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default();
-        serde_json::to_string(&catalog_execution_result(
+        let plan = crate::execution_plan::plan_catalog_execution(
             &request.agent_type,
             &request.operation,
-            stdout,
-            stderr,
-            exit_code,
-        ))
+            &request.arguments,
+        )
+        .map_err(|error| zbus::fdo::Error::InvalidArgs(error.to_string()))?;
+        serde_json::to_string(&plan)
         .map_err(|e| zbus::fdo::Error::Failed(format!("response serialization failed: {e}")))
     }
 }

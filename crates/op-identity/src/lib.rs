@@ -3,6 +3,9 @@
 
 #![deny(rustdoc::broken_intra_doc_links)]
 
+pub mod browser_route_carrier;
+pub mod browser_route_lease;
+pub mod decoy_browser_route;
 pub mod gcloud_auth;
 pub mod identity_vault;
 pub mod issued_identity;

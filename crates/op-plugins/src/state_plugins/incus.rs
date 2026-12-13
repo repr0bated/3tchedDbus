@@ -1240,8 +1240,11 @@ mod tests {
         .unwrap();
         assert_eq!(body, r#"{"action":"stop"}"#);
         let (path, _) = IncusPlugin::bound_identity_session_power_request(
-            "fb86888e-d6ab-d4f7-6278-9fe116c46b1c", "Jeremy", IdentitySessionPowerState::Running,
-        ).unwrap();
+            "fb86888e-d6ab-d4f7-6278-9fe116c46b1c",
+            "Jeremy",
+            IdentitySessionPowerState::Running,
+        )
+        .unwrap();
         assert_eq!(path, "/1.0/instances/Jeremy/state");
         for (session, name) in [
             ("invalid-session", "Jeremy"),
@@ -1571,24 +1574,51 @@ pub async fn identity_creation_body(session: &str, public_key: &str) -> Result<s
 
 /// Native-pool empty placeholder. The admitted creation journal pins the
 /// immutable Golden wrapper consumed once by the external storage owner.
-pub async fn native_identity_creation_body(session: &str, public_key: &str, parent: &str) -> Result<serde_json::Value> {
-    let pool = IncusApi::local().call("GET", "/1.0/storage-pools/3tched-pool", None, None).await?;
-    anyhow::ensure!(pool["driver"] == "btrfs" && pool["status"] == "Created",
-        "native identity creation requires the existing 3tched-pool Btrfs pool");
-    let seed = std::env::var("OP_IDENTITY_GOLDEN_SEED_NAME").context("approved Golden seed name absent")?;
-    anyhow::ensure!(!seed.is_empty() && seed.len() <= 128 && seed != "." && seed != ".."
-        && seed.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'@')),
-        "approved Golden seed name is unsafe");
-    let seed_uuid = std::env::var("OP_IDENTITY_GOLDEN_SUBVOLUME_UUID").context("approved Golden seed UUID absent")?;
+pub async fn native_identity_creation_body(
+    session: &str,
+    public_key: &str,
+    parent: &str,
+) -> Result<serde_json::Value> {
+    let pool = IncusApi::local()
+        .call("GET", "/1.0/storage-pools/3tched-pool", None, None)
+        .await?;
+    anyhow::ensure!(
+        pool["driver"] == "btrfs" && pool["status"] == "Created",
+        "native identity creation requires the existing 3tched-pool Btrfs pool"
+    );
+    let seed = std::env::var("OP_IDENTITY_GOLDEN_SEED_NAME")
+        .context("approved Golden seed name absent")?;
+    anyhow::ensure!(
+        !seed.is_empty()
+            && seed.len() <= 128
+            && seed != "."
+            && seed != ".."
+            && seed
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'@')),
+        "approved Golden seed name is unsafe"
+    );
+    let seed_uuid = std::env::var("OP_IDENTITY_GOLDEN_SUBVOLUME_UUID")
+        .context("approved Golden seed UUID absent")?;
     let pool_fsid = std::env::var("OP_IDENTITY_POOL_FSID").context("approved pool FSID absent")?;
     for value in [&seed_uuid, &pool_fsid] {
-        anyhow::ensure!(uuid::Uuid::parse_str(value)?.to_string() == *value, "noncanonical native storage pin");
+        anyhow::ensure!(
+            uuid::Uuid::parse_str(value)?.to_string() == *value,
+            "noncanonical native storage pin"
+        );
     }
-    let seed_id = std::env::var("OP_IDENTITY_GOLDEN_SUBVOLUME_ID").context("Golden seed ID absent")?;
+    let seed_id =
+        std::env::var("OP_IDENTITY_GOLDEN_SUBVOLUME_ID").context("Golden seed ID absent")?;
     anyhow::ensure!(seed_id.parse::<u64>()? >= 256, "invalid Golden seed ID");
-    let metadata_hash = std::env::var("OP_IDENTITY_GOLDEN_METADATA_SHA256").context("Golden metadata hash absent")?;
-    anyhow::ensure!(metadata_hash.len() == 64 && metadata_hash.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
-        "invalid Golden metadata hash");
+    let metadata_hash = std::env::var("OP_IDENTITY_GOLDEN_METADATA_SHA256")
+        .context("Golden metadata hash absent")?;
+    anyhow::ensure!(
+        metadata_hash.len() == 64
+            && metadata_hash
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+        "invalid Golden metadata hash"
+    );
     // The identity volume is prepared by the issuing/storage authority before
     // admission. No credential or arbitrary source path is accepted here.
     Ok(serde_json::json!({
@@ -1612,7 +1642,7 @@ pub async fn native_identity_creation_body(session: &str, public_key: &str, pare
             "runtime-run":{"type":"disk","source":"tmpfs:","path":"/run"},
             "fuse":{"type":"unix-char","source":"/dev/fuse","path":"/dev/fuse"},
             "lungs-socket-dir":{"type":"disk","source":"/run/opdbus/lungs",
-                "path":"/run/opdbus/lungs","readonly":"true"},
+                "path":"/run/mounts/opdbus/lungs","readonly":"true"},
             "catalog":{"type":"disk","source":"/var/lib/opdbus/plugin-blobs",
                 "path":"/var/lib/opdbus/plugin-blobs","readonly":"true"},
             "decoy-trust":{"type":"disk","source":"/etc/op-dbus/decoy-trust.json",
@@ -1776,16 +1806,26 @@ impl IncusRootRepairBackend {
     /// Whether any instance still carries this name or this `volatile.uuid`.
     /// Read-only; used to prove a replaced native instance is really gone.
     pub async fn instance_name_or_uuid_present(&self, name: &str, uuid: &str) -> Result<bool> {
-        let listed = self.api.call("GET", "/1.0/instances?recursion=1", None, None).await?;
-        let instances = listed.as_array().context("Incus instance list must be an array")?;
+        let listed = self
+            .api
+            .call("GET", "/1.0/instances?recursion=1", None, None)
+            .await?;
+        let instances = listed
+            .as_array()
+            .context("Incus instance list must be an array")?;
         Ok(instances.iter().any(|instance| {
             instance["name"] == name || instance["config"]["volatile.uuid"] == uuid
         }))
     }
 
     pub async fn instances_with_session(&self, session_id: &str) -> Result<Vec<String>> {
-        let listed = self.api.call("GET", "/1.0/instances?recursion=1", None, None).await?;
-        let instances = listed.as_array().context("Incus instance list must be an array")?;
+        let listed = self
+            .api
+            .call("GET", "/1.0/instances?recursion=1", None, None)
+            .await?;
+        let instances = listed
+            .as_array()
+            .context("Incus instance list must be an array")?;
         Ok(instances
             .iter()
             .filter(|instance| instance["config"]["user.opdbus.session_id"] == session_id)
@@ -2004,21 +2044,36 @@ impl IncusRootRepairBackend {
     }
 
     /// Exact, stopped, same-UUID safety transition, never a generic config API.
-    pub async fn harden_stopped_identity(&self, name: &str, native_uuid: &str,
-        expected: &serde_json::Value, expected_etag: &str) -> Result<()> {
+    pub async fn harden_stopped_identity(
+        &self,
+        name: &str,
+        native_uuid: &str,
+        expected: &serde_json::Value,
+        expected_etag: &str,
+    ) -> Result<()> {
         let path = instance_path(name)?;
         let (current, etag) = self.instance(name).await?;
-        anyhow::ensure!(!expected_etag.is_empty() && etag == expected_etag && current == *expected
-            && current["status"] == "Stopped" && current["config"]["volatile.uuid"] == native_uuid,
-            "stopped identity hardening UUID, definition or ETag changed");
+        anyhow::ensure!(
+            !expected_etag.is_empty()
+                && etag == expected_etag
+                && current == *expected
+                && current["status"] == "Stopped"
+                && current["config"]["volatile.uuid"] == native_uuid,
+            "stopped identity hardening UUID, definition or ETag changed"
+        );
         for field in ["config", "expanded_config"] {
-            anyhow::ensure!(current[field]["security.syscalls.deny"].as_str()
-                .is_none_or(|deny| deny.is_empty() || deny == IDENTITY_STORAGE_SYSCALL_DENY),
-                "root upgrade cannot erase an unrelated syscall deny list");
+            anyhow::ensure!(
+                current[field]["security.syscalls.deny"]
+                    .as_str()
+                    .is_none_or(|deny| deny.is_empty() || deny == IDENTITY_STORAGE_SYSCALL_DENY),
+                "root upgrade cannot erase an unrelated syscall deny list"
+            );
         }
         let body = serde_json::json!({"config":{
             "security.syscalls.deny_default":"true","security.syscalls.deny":IDENTITY_STORAGE_SYSCALL_DENY}});
-        self.api.call("PATCH", &path, Some(&body.to_string()), Some(expected_etag)).await?;
+        self.api
+            .call("PATCH", &path, Some(&body.to_string()), Some(expected_etag))
+            .await?;
         Ok(())
     }
 

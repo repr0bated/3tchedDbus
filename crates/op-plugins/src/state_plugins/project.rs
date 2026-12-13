@@ -355,7 +355,9 @@ pub struct SelectContextInput {
 pub struct GetContextInput {}
 
 /// Whose authority a resolved mode is bound to.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatAuthorityScope {
     /// The ordinary identity / host principal.
@@ -419,14 +421,16 @@ impl StatePlugin for ProjectPlugin {
         "1.1.0"
     }
     fn schema(&self) -> Option<PluginSchema> {
-        Some(project_schema().subsidiary(|capability| matches!(
-            capability,
-            "chat.context"
-                | "project.admin"
-                | "project.create"
-                | "project.read"
-                | "project.write"
-        )))
+        Some(project_schema().subsidiary(|capability| {
+            matches!(
+                capability,
+                "chat.context"
+                    | "project.admin"
+                    | "project.create"
+                    | "project.read"
+                    | "project.write"
+            )
+        }))
     }
     async fn calculate_diff(&self, _: &OwnedValue, _: &OwnedValue) -> Result<StateDiff> {
         bail!("projects require authenticated schema methods, not unscoped state replacement")

@@ -5,11 +5,10 @@ Hackathon development import of the Svelte chat-canvas UI from
 on the VPS as `/srv/git/kiroween`). Personal work of Jeremy Hobson for the
 Kiroween 2026 hackathon. Apache-2.0.
 
-This tree **is** the Golden primary GUI on `hackathon/kiroween` (see
-`golden.pin.json` and `deploy/lib/golden/PRODUCTION-UI.md`). Golden builds from
-the vendored lockfile into host `dashboard` / `dashboard-release` and guest
-`op-browser-ui`. The former 3tched.com pin remains an explicit fallback
-(`GOLDEN_UI_SOURCE=3tched.com`).
+This was Golden's primary GUI for the Kiroween hackathon. The vendored tree
+and its pins are retained as provenance for immutable historical releases.
+New releases, including Kiroween, use only the pinned 3tched.com container
+app; see `deploy/lib/golden/PRODUCTION-UI.md`.
 
 ## Provenance
 
@@ -46,7 +45,7 @@ Related docs imported alongside this tree:
 - `.kiro/specs/chat-canvas-ui/` — chat canvas spec from subsidiary
 - `docs/design/pop-art-mockup/` — reference-only shell mockup (not served)
 
-## Build (local / guest)
+## Reproduce the historical build locally
 
 ```sh
 cd vendor/kiroween-ui/ui
@@ -54,5 +53,5 @@ npm ci
 npm run build
 ```
 
-Requires Node 22+ (see `ui/.nvmrc`). Live serve path is the container UI door /
-`CHAT_UI_DIR`, not Golden's host `dashboard-release`.
+Requires Node 22+ (see `ui/.nvmrc`). This is not a build or staging path for
+new Golden releases or guest seeds.

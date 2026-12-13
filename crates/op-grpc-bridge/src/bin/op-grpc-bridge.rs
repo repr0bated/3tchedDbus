@@ -6,12 +6,15 @@
 async fn main() -> anyhow::Result<()> {
     let mut args = std::env::args();
     let _argv0 = args.next();
-    if args.next().as_deref() == Some("acknowledge-omitted") {
+    let mode = args.next();
+    if mode.as_deref() == Some("acknowledge-omitted") {
         let path = args.next();
         if args.next().is_some() {
             anyhow::bail!("acknowledge-omitted takes at most one ledger path");
         }
-        let ack = op_grpc_bridge::core::acknowledge_omitted_ledger(path.as_deref().map(std::path::Path::new))?;
+        let ack = op_grpc_bridge::core::acknowledge_omitted_ledger(
+            path.as_deref().map(std::path::Path::new),
+        )?;
         println!("{}", serde_json::to_string(&ack)?);
         return Ok(());
     }
@@ -22,5 +25,9 @@ async fn main() -> anyhow::Result<()> {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .init();
-    op_grpc_bridge::run_from_env().await
+    match (mode.as_deref(), args.next()) {
+        (None, None) => op_grpc_bridge::run_from_env().await,
+        (Some("guest-ui"), None) => op_grpc_bridge::run_guest_ui().await,
+        _ => anyhow::bail!("usage: op-grpc-bridge [guest-ui | acknowledge-omitted [ledger-dir]]"),
+    }
 }

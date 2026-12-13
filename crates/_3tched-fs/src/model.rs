@@ -179,6 +179,8 @@ pub struct PluginSchema {
     pub org: Option<String>,
     #[serde(default)]
     pub methods: BTreeMap<String, MethodDecl>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub duplex_streams: BTreeMap<String, DuplexStreamDecl>,
     #[serde(default)]
     pub signals: Vec<SignalDecl>,
     #[serde(default)]
@@ -297,11 +299,16 @@ impl PluginSchema {
         Ok(())
     }
 
-    /// The capabilities that at least one method requires.
+    /// The capabilities that at least one method or duplex stream requires.
     pub fn required_capabilities(&self) -> BTreeSet<&str> {
         self.methods
             .values()
             .filter_map(|method| method.required_capability.as_deref())
+            .chain(
+                self.duplex_streams
+                    .values()
+                    .map(|stream| stream.required_capability.as_str()),
+            )
             .collect()
     }
 }
@@ -530,6 +537,19 @@ pub struct MethodDecl {
     pub subid: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DuplexStreamDecl {
+    pub name: String,
+    pub description: String,
+    pub media_type: String,
+    pub max_chunk_bytes: u64,
+    /// Byte capacity retained for each direction's bounded buffering.
+    pub buffer_bytes: u64,
+    pub required_capability: String,
+    pub subid: String,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SideEffect {
@@ -585,6 +605,7 @@ pub fn from_sealed(sealed: op_state_store::PluginSchema) -> Result<PluginSchema>
         subids,
         org,
         methods,
+        duplex_streams,
         capabilities,
         purpose,
         capability_grants,
@@ -615,6 +636,10 @@ pub fn from_sealed(sealed: op_state_store::PluginSchema) -> Result<PluginSchema>
             .into_iter()
             .map(|(name, method)| Ok((name, sealed_method(method)?)))
             .collect::<Result<_>>()?,
+        duplex_streams: duplex_streams
+            .into_iter()
+            .map(|(name, stream)| (name, duplex_from_sealed(stream)))
+            .collect(),
         signals: signals
             .into_iter()
             .map(sealed_signal)
@@ -738,6 +763,30 @@ fn sealed_method(sealed: op_state_store::MethodDecl) -> Result<MethodDecl> {
         required_capability,
         subid,
     })
+}
+
+/// Convert one declaration decoded from the sealed authority. This is exposed
+/// for transports that validate a single pinned stream without rebuilding a
+/// parallel schema document.
+pub fn duplex_from_sealed(sealed: op_state_store::DuplexStreamDecl) -> DuplexStreamDecl {
+    let op_state_store::DuplexStreamDecl {
+        name,
+        description,
+        media_type,
+        max_chunk_bytes,
+        buffer_bytes,
+        required_capability,
+        subid,
+    } = sealed;
+    DuplexStreamDecl {
+        name,
+        description,
+        media_type,
+        max_chunk_bytes,
+        buffer_bytes,
+        required_capability,
+        subid,
+    }
 }
 
 fn sealed_signal(sealed: op_state_store::SignalDecl) -> Result<SignalDecl> {

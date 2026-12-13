@@ -31,9 +31,8 @@
 pub mod errors;
 pub mod gate;
 pub mod guard;
-pub mod types;
 pub mod mounted;
 pub mod responder;
+pub mod types;
 
 pub use errors::{ErrorKind, TypedError};
-

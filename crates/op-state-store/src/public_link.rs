@@ -20,7 +20,7 @@
 //! holding the event hash can name the vector, and a search hit on that vector
 //! leads back to the event and from there to the public record.
 
-use crate::public_record::{canonical_json, entry_hash, RecordEntry, RecordError};
+use crate::public_record::{RecordEntry, RecordError, canonical_json, entry_hash};
 use serde::{Deserialize, Serialize};
 
 pub const LINK_VERSION: &str = "subsidiary.link/1";

@@ -29,7 +29,12 @@ impl SudoAuthority for RejectAllSudo {
 fn test_authority_override_is_honored_by_password_check() {
     let elevation = TaskElevation::default();
     elevation.set_authority_for_test(std::sync::Arc::new(RejectAllSudo));
-    assert!(!elevation.authority().verify("root", "fixture-password").unwrap());
+    assert!(
+        !elevation
+            .authority()
+            .verify("root", "fixture-password")
+            .unwrap()
+    );
 }
 
 #[test]

@@ -112,10 +112,7 @@ impl StatePlugin for PrometheusPlugin {
     fn schema(&self) -> Option<PluginSchema> {
         let mut schema = prometheus_schema();
         super::common::oscal::ensure_category_metadata_fields(&mut schema);
-        Some(schema.subsidiary(|capability| matches!(
-            capability,
-            "prometheus.read"
-        )))
+        Some(schema.subsidiary(|capability| matches!(capability, "prometheus.read")))
     }
 
     async fn calculate_diff(&self, _current: &Value, _desired: &Value) -> Result<StateDiff> {

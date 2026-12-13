@@ -9,8 +9,7 @@
 //! (`chat_stream`), and this call's receipt is the turn's only record. The
 //! gateway is reached on loopback only, with no token.
 //!
-//! JEV admission of the user message (D2.3 step 3) arrives with the jev-gate
-//! task (spec task 7).
+//! JEV admits the user message before the gateway connection (D2.3 step 3).
 
 use std::collections::HashSet;
 use std::net::SocketAddr;
@@ -31,7 +30,8 @@ use crate::chat_stream::TurnGuard;
 use crate::core::BackendStateUpdate;
 use crate::runtime::{BackendContext, BackendOutcome, RuntimeError};
 
-type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+type Socket =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 const WS_PROTOCOL: &str = "zeroclaw.v1";
 /// A turn's ZeroClaw session is `op-` + UUIDv5(this, identity ‖ chat id).
@@ -58,20 +58,6 @@ const INVALID_REPLY: &str = "The chat gateway sent a reply the bridge cannot rea
 const TIMED_OUT: &str = "The turn took too long and was stopped.";
 const TOO_LONG: &str = "The answer exceeded the size limit and was stopped.";
 
-/// The native gateway returns its masked configuration directly. Never log
-/// the document or pass it through to callers.
-pub(crate) async fn read_config_document() -> Result<Value> {
-    let gateway = op_plugins::state_plugins::threetched::gateway_addr()?;
-    let client = HTTP.as_ref().map_err(|_| anyhow!("gateway HTTP client unavailable"))?;
-    let response = client
-        .get(format!("http://{gateway}/api/config"))
-        .send()
-        .await
-        .context("chat gateway is unreachable")?;
-    ensure!(response.status() == reqwest::StatusCode::OK, "gateway config read refused");
-    response.json().await.context("invalid gateway config")
-}
-
 static HTTP: LazyLock<Result<reqwest::Client, String>> = LazyLock::new(|| {
     reqwest::Client::builder()
         .no_proxy()
@@ -82,9 +68,14 @@ static HTTP: LazyLock<Result<reqwest::Client, String>> = LazyLock::new(|| {
 });
 
 /// `chat_sdk.Turn`: one user message to the caller's own agent.
-pub(crate) async fn turn(ctx: &BackendContext<'_>, args: &Value) -> Result<BackendOutcome, RuntimeError> {
+pub(crate) async fn turn(
+    ctx: &BackendContext<'_>,
+    args: &Value,
+) -> Result<BackendOutcome, RuntimeError> {
     let input: TurnInput = serde_json::from_value(args.clone()).map_err(|error| {
-        RuntimeError::before_effect(anyhow::Error::new(error).context("invalid chat turn arguments"))
+        RuntimeError::before_effect(
+            anyhow::Error::new(error).context("invalid chat turn arguments"),
+        )
     })?;
     let chat = chat_uuid(&input.chat_id)
         .ok_or_else(|| RuntimeError::before_effect(anyhow!("chat_id is not a hyphenated UUID")))?;
@@ -107,12 +98,37 @@ pub(crate) async fn turn(ctx: &BackendContext<'_>, args: &Value) -> Result<Backe
     let end = match target(ctx, &input, chat).await {
         Err(reason) => End::Failed(reason.into()),
         Ok((gateway, agent, session)) => {
-            ctx.caller
-                .authority
-                .revalidate()
-                .await
-                .map_err(RuntimeError::before_effect)?;
-            converse(gateway, &agent, &session, &input.message, &live, &mut progress).await
+            match crate::jev::admit(ctx, "user message", &input.message).await {
+                Ok(crate::jev::Verdict::Admit) => {
+                    ctx.caller
+                        .authority
+                        .revalidate()
+                        .await
+                        .map_err(RuntimeError::before_effect)?;
+                    let end = converse(
+                        gateway,
+                        &agent,
+                        &session,
+                        &input.message,
+                        &live,
+                        &mut progress,
+                    )
+                    .await;
+                    // A render turn that ends on a shell fence never drew anything.
+                    // The fence is text: shell is not a tool, so the model stops
+                    // waiting for output that will not come. Ask once for the spec.
+                    if input.mode == op_plugins::state_plugins::project::ChatMode::UiRender
+                        && shell_fence_without_spec(answer_text(&progress, &end))
+                    {
+                        tracing::info!("ui render stopped on a shell fence; asking for the spec");
+                        converse(gateway, &agent, &session, SPEC_RETRY, &live, &mut progress).await
+                    } else {
+                        end
+                    }
+                }
+                Ok(crate::jev::Verdict::Refuse(reason)) => End::Refused(reason),
+                Err(_) => End::Refused("judgment unavailable".into()),
+            }
         }
     };
     let output = progress.finish(end, &live);
@@ -125,13 +141,243 @@ pub(crate) async fn turn(ctx: &BackendContext<'_>, args: &Value) -> Result<Backe
     })
 }
 
+/// The gateway's live config document. `GET /api/config/prop` answers schema
+/// leaves only, and that schema has no `providers.models` path. The coded
+/// profiles live on this document. The body is not logged.
+pub(crate) async fn read_config_document() -> Result<Value> {
+    let gateway = op_plugins::state_plugins::threetched::gateway_addr()?;
+    let client = HTTP
+        .as_ref()
+        .map_err(|error| anyhow!("gateway HTTP client: {error}"))?;
+    let response = client
+        .get(format!("http://{gateway}/api/config"))
+        .send()
+        .await
+        .context("chat gateway is unreachable")?;
+    match response.status().as_u16() {
+        200 => Ok(response
+            .json()
+            .await
+            .context("chat gateway config was not JSON")?),
+        401 | 403 => {
+            bail!("chat gateway requires pairing; chat needs [gateway] require_pairing = false")
+        }
+        status => bail!("chat gateway config read returned HTTP {status}"),
+    }
+}
+
+/// One live config property. The body is not logged. `None` when the path is absent.
+pub(crate) async fn read_config_prop(path: &str) -> Result<Option<Value>> {
+    ensure!(
+        !path.is_empty() && !path.contains(".."),
+        "config path is not a property"
+    );
+    let gateway = op_plugins::state_plugins::threetched::gateway_addr()?;
+    let client = HTTP
+        .as_ref()
+        .map_err(|error| anyhow!("gateway HTTP client: {error}"))?;
+    let response = client
+        .get(format!("http://{gateway}/api/config/prop"))
+        .query(&[("path", path)])
+        .send()
+        .await
+        .context("chat gateway is unreachable")?;
+    match response.status().as_u16() {
+        200 => Ok(Some(
+            response
+                .json()
+                .await
+                .context("chat gateway config was not JSON")?,
+        )),
+        404 => Ok(None),
+        401 | 403 => {
+            bail!("chat gateway requires pairing; chat needs [gateway] require_pairing = false")
+        }
+        status => bail!("chat gateway config read returned HTTP {status}"),
+    }
+}
+
+/// One provider profile's live model catalog, as ZeroClaw lists it
+/// (`GET /api/config/catalog/models`; ZeroClaw caches it in its state dir).
+pub(crate) async fn read_model_catalog(reference: &str) -> Result<Vec<String>> {
+    ensure!(
+        reference
+            .split_once('.')
+            .is_some_and(|(family, alias)| !family.is_empty()
+                && !alias.is_empty()
+                && !alias.contains('.')),
+        "model catalog needs a provider profile reference"
+    );
+    let gateway = op_plugins::state_plugins::threetched::gateway_addr()?;
+    let client = HTTP
+        .as_ref()
+        .map_err(|error| anyhow!("gateway HTTP client: {error}"))?;
+    let response = client
+        .get(format!("http://{gateway}/api/config/catalog/models"))
+        .query(&[("model_provider", reference)])
+        .send()
+        .await
+        .context("chat gateway is unreachable")?;
+    match response.status().as_u16() {
+        200 => {
+            let body: Value = response
+                .json()
+                .await
+                .context("model catalog was not JSON")?;
+            Ok(body["models"]
+                .as_array()
+                .map(|models| {
+                    models
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .filter(|model| !model.is_empty())
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default())
+        }
+        401 | 403 => {
+            bail!("chat gateway requires pairing; chat needs [gateway] require_pairing = false")
+        }
+        status => bail!("model catalog read returned HTTP {status}"),
+    }
+}
+
+/// One completion for `generate_pending_turn`. Each message keeps its role and
+/// content. The assistant text comes back. This does not open a UI stream and
+/// does not send `Authorization` or `THREETCHED_RUNTIME_TOKEN`. The session is
+/// new, so the gateway does not mix this turn with a stored chat.
+pub(crate) async fn complete(
+    agent: &str,
+    messages: &[op_plugins::state_plugins::chat_response_methods::ChatMessage],
+) -> Result<String, String> {
+    if messages.is_empty() || !is_alias(agent) {
+        return Err(NO_AGENT.into());
+    }
+    let wire: Vec<Value> = messages
+        .iter()
+        .map(|message| json!({ "role": message.role, "content": message.content }))
+        .collect();
+    let gateway = op_plugins::state_plugins::threetched::gateway_addr()
+        .map_err(|_| NOT_LOOPBACK.to_string())?;
+    let session = format!("op-{}", Uuid::new_v4());
+    match complete_exchange(gateway, agent, &session, &wire).await {
+        End::Done(done) => {
+            let text = if done.full_response.is_empty() {
+                String::new()
+            } else {
+                done.full_response
+            };
+            if text.is_empty() {
+                Err(INVALID_REPLY.into())
+            } else {
+                Ok(text)
+            }
+        }
+        End::Failed(reason) | End::Refused(reason) => Err(reason),
+        End::Aborted => Err(LOST.into()),
+    }
+}
+
+/// One model reply on the loopback gateway, with no token and no second
+/// provider client. The session is the same identity-and-chat id `chat_sdk.Turn`
+/// uses. The returned text is the gateway's `full_response`, or the chunks
+/// when that field is empty. This path writes a UI stream; pending generation
+/// does not use it.
+pub(crate) async fn reply(
+    agent: &str,
+    identity: &str,
+    chat: Uuid,
+    message: &str,
+) -> Result<String, String> {
+    if !is_alias(agent) {
+        return Err(NO_AGENT.into());
+    }
+    let gateway = op_plugins::state_plugins::threetched::gateway_addr()
+        .map_err(|_| NOT_LOOPBACK.to_string())?;
+    let live = crate::chat_stream::open(Uuid::new_v4());
+    let mut progress = Progress::default();
+    match converse(
+        gateway,
+        agent,
+        &session_id(identity, chat),
+        message,
+        &live,
+        &mut progress,
+    )
+    .await
+    {
+        End::Done(done) => {
+            let text = if done.full_response.is_empty() {
+                progress.text
+            } else {
+                done.full_response
+            };
+            if text.is_empty() {
+                Err(INVALID_REPLY.into())
+            } else {
+                Ok(text)
+            }
+        }
+        End::Failed(reason) | End::Refused(reason) => Err(reason),
+        End::Aborted => Err(LOST.into()),
+    }
+}
+
+/// The model string the picker stored for this agent: `agents.<alias>.model_provider`
+/// names the profile, and `providers.models.<profile>.model` is the string the
+/// backend uses. Absent when the picker has not bound one.
+pub(crate) async fn model_string_for_alias(alias: &str) -> Result<Option<String>> {
+    ensure!(
+        !alias.is_empty()
+            && alias
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'),
+        "agent alias is not a config key"
+    );
+    let document = read_config_document().await?;
+    let Some(provider) = leaf_str(document.pointer(&format!("/agents/{alias}/model_provider")))
+    else {
+        return Ok(None);
+    };
+    let Some((family, name)) = provider.split_once('.') else {
+        return Ok(None);
+    };
+    if family.is_empty()
+        || name.is_empty()
+        || name.contains('.')
+        || family.contains('/')
+        || name.contains('/')
+    {
+        return Ok(None);
+    }
+    Ok(leaf_str(document.pointer(&format!(
+        "/providers/models/{family}/{name}/model"
+    ))))
+}
+
+fn leaf_str(value: Option<&Value>) -> Option<String> {
+    let value = value?;
+    let text = value
+        .as_str()
+        .or_else(|| value.get("value").and_then(Value::as_str))?;
+    let text = text.trim();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text.to_owned())
+    }
+}
+
 /// Whether the gateway's live config has `agents.<alias>`. `GET
 /// /api/config/prop` answers leaf properties only, so this asks for the
 /// entry's `model_provider`, which every agent entry has.
 pub(crate) async fn agent_exists(alias: &str) -> Result<bool> {
     ensure!(is_alias(alias), "agent alias is not a config key");
     let gateway = op_plugins::state_plugins::threetched::gateway_addr()?;
-    let client = HTTP.as_ref().map_err(|error| anyhow!("gateway HTTP client: {error}"))?;
+    let client = HTTP
+        .as_ref()
+        .map_err(|error| anyhow!("gateway HTTP client: {error}"))?;
     let response = client
         .get(format!("http://{gateway}/api/config/prop"))
         .query(&[("path", format!("agents.{alias}.model_provider"))])
@@ -141,7 +387,9 @@ pub(crate) async fn agent_exists(alias: &str) -> Result<bool> {
     match response.status().as_u16() {
         200 => Ok(true),
         404 => Ok(false),
-        401 | 403 => bail!("chat gateway requires pairing; chat needs [gateway] require_pairing = false"),
+        401 | 403 => {
+            bail!("chat gateway requires pairing; chat needs [gateway] require_pairing = false")
+        }
         status => bail!("chat gateway config read returned HTTP {status}"),
     }
 }
@@ -195,8 +443,156 @@ fn chat_uuid(text: &str) -> Option<Uuid> {
 fn session_id(identity: &str, chat: Uuid) -> String {
     let mut name = Vec::with_capacity(identity.len() + uuid::fmt::Hyphenated::LENGTH);
     name.extend_from_slice(identity.as_bytes());
-    name.extend_from_slice(chat.hyphenated().encode_lower(&mut Uuid::encode_buffer()).as_bytes());
+    name.extend_from_slice(
+        chat.hyphenated()
+            .encode_lower(&mut Uuid::encode_buffer())
+            .as_bytes(),
+    );
     format!("op-{}", Uuid::new_v5(&SESSION_NAMESPACE, &name))
+}
+
+/// Same `/ws/chat` frames as a turn, without a live view and without an
+/// authorization header.
+async fn complete_exchange(
+    gateway: SocketAddr,
+    agent: &str,
+    session: &str,
+    messages: &[Value],
+) -> End {
+    let deadline = Instant::now() + TURN_TIMEOUT;
+    let Ok(mut request) =
+        format!("ws://{gateway}/ws/chat?agent={agent}&session_id={session}").into_client_request()
+    else {
+        return End::Failed(UNAVAILABLE.into());
+    };
+    request.headers_mut().insert(
+        "Sec-WebSocket-Protocol",
+        HeaderValue::from_static(WS_PROTOCOL),
+    );
+    let config = WebSocketConfig {
+        max_message_size: Some(MAX_FRAME_BYTES),
+        max_frame_size: Some(MAX_FRAME_BYTES),
+        ..Default::default()
+    };
+    let connected = tokio::time::timeout(
+        CONNECT_TIMEOUT,
+        tokio_tungstenite::connect_async_with_config(request, Some(config), false),
+    )
+    .await;
+    let (mut socket, response) = match connected {
+        Ok(Ok(connected)) => connected,
+        Ok(Err(error)) => return End::Failed(handshake_failure(agent, &error).into()),
+        Err(_) => {
+            tracing::warn!(agent, "pending generation handshake timed out");
+            return End::Failed(UNAVAILABLE.into());
+        }
+    };
+    let protocol = response
+        .headers()
+        .get("Sec-WebSocket-Protocol")
+        .and_then(|value| value.to_str().ok());
+    let end = if protocol == Some(WS_PROTOCOL) {
+        quiet_exchange(&mut socket, session, messages, deadline).await
+    } else {
+        End::Failed(INVALID_REPLY.into())
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(1), socket.close(None)).await;
+    end
+}
+
+async fn quiet_exchange(
+    socket: &mut Socket,
+    session: &str,
+    messages: &[Value],
+    deadline: Instant,
+) -> End {
+    match quiet_frame(socket, deadline).await {
+        Ok(frame) if frame["type"] == "session_start" && frame["session_id"] == session => {}
+        Ok(_) => return End::Failed(INVALID_REPLY.into()),
+        Err(end) => return end,
+    }
+    let Ok(content) = serde_json::to_string(messages) else {
+        return End::Failed(INVALID_REPLY.into());
+    };
+    if let Err(end) = quiet_send(
+        socket,
+        json!({ "type": "message", "content": content }),
+        deadline,
+    )
+    .await
+    {
+        return end;
+    }
+    let mut frames = 0usize;
+    let mut text = String::new();
+    loop {
+        let frame = match quiet_frame(socket, deadline).await {
+            Ok(frame) => frame,
+            Err(end) => return end,
+        };
+        frames += 1;
+        if frames > MAX_FRAMES {
+            return End::Failed(INVALID_REPLY.into());
+        }
+        match frame["type"].as_str().unwrap_or_default() {
+            "chunk" => {
+                let Some(delta) = frame["content"].as_str() else {
+                    return End::Failed(INVALID_REPLY.into());
+                };
+                if text.len() + delta.len() > MAX_TEXT_BYTES {
+                    return End::Failed(TOO_LONG.into());
+                }
+                text.push_str(delta);
+            }
+            "done" => {
+                let full = frame["full_response"].as_str().unwrap_or_default();
+                return End::Done(Done {
+                    full_response: if full.is_empty() {
+                        text
+                    } else {
+                        full.to_owned()
+                    },
+                    model: label(&frame["model"]).unwrap_or_default(),
+                    provider: label(&frame["provider"]).unwrap_or_default(),
+                    input_tokens: frame["input_tokens"].as_u64().unwrap_or(0),
+                    output_tokens: frame["output_tokens"].as_u64().unwrap_or(0),
+                });
+            }
+            "error" => return End::Failed(UNAVAILABLE.into()),
+            "approval_request" => return End::Failed(UNAVAILABLE.into()),
+            _ => {}
+        }
+    }
+}
+
+async fn quiet_frame(socket: &mut Socket, deadline: Instant) -> Result<Value, End> {
+    loop {
+        let message = tokio::select! {
+            _ = tokio::time::sleep_until(deadline) => return Err(End::Failed(TIMED_OUT.into())),
+            message = socket.next() => message,
+        };
+        match message {
+            Some(Ok(Message::Text(text))) => {
+                return serde_json::from_str(&text).map_err(|_| End::Failed(INVALID_REPLY.into()));
+            }
+            Some(Ok(Message::Close(_))) | None => return Err(End::Failed(LOST.into())),
+            Some(Ok(_)) => {}
+            Some(Err(error)) => {
+                tracing::warn!(error = %error, "pending generation connection failed");
+                return Err(End::Failed(LOST.into()));
+            }
+        }
+    }
+}
+
+async fn quiet_send(socket: &mut Socket, frame: Value, deadline: Instant) -> Result<(), End> {
+    tokio::select! {
+        _ = tokio::time::sleep_until(deadline) => Err(End::Failed(TIMED_OUT.into())),
+        sent = socket.send(Message::Text(frame.to_string())) => sent.map_err(|error| {
+            tracing::warn!(error = %error, "pending generation send failed");
+            End::Failed(LOST.into())
+        }),
+    }
 }
 
 async fn converse(
@@ -208,14 +604,15 @@ async fn converse(
     progress: &mut Progress,
 ) -> End {
     let deadline = Instant::now() + TURN_TIMEOUT;
-    let Ok(mut request) = format!("ws://{gateway}/ws/chat?agent={agent}&session_id={session}")
-        .into_client_request()
+    let Ok(mut request) =
+        format!("ws://{gateway}/ws/chat?agent={agent}&session_id={session}").into_client_request()
     else {
         return End::Failed(UNAVAILABLE.into());
     };
-    request
-        .headers_mut()
-        .insert("Sec-WebSocket-Protocol", HeaderValue::from_static(WS_PROTOCOL));
+    request.headers_mut().insert(
+        "Sec-WebSocket-Protocol",
+        HeaderValue::from_static(WS_PROTOCOL),
+    );
     let config = WebSocketConfig {
         max_message_size: Some(MAX_FRAME_BYTES),
         max_frame_size: Some(MAX_FRAME_BYTES),
@@ -263,7 +660,14 @@ async fn exchange(
         Ok(_) => return End::Failed(INVALID_REPLY.into()),
         Err(end) => return end,
     }
-    if let Err(end) = send(socket, json!({ "type": "message", "content": message }), live, deadline).await {
+    if let Err(end) = send(
+        socket,
+        json!({ "type": "message", "content": message }),
+        live,
+        deadline,
+    )
+    .await
+    {
         return end;
     }
     let mut frames = 0usize;
@@ -294,7 +698,11 @@ async fn exchange(
     }
 }
 
-async fn next_frame(socket: &mut Socket, live: &TurnGuard, deadline: Instant) -> Result<Value, End> {
+async fn next_frame(
+    socket: &mut Socket,
+    live: &TurnGuard,
+    deadline: Instant,
+) -> Result<Value, End> {
     loop {
         let message = tokio::select! {
             _ = live.cancelled() => return Err(End::Aborted),
@@ -316,7 +724,12 @@ async fn next_frame(socket: &mut Socket, live: &TurnGuard, deadline: Instant) ->
     }
 }
 
-async fn send(socket: &mut Socket, frame: Value, live: &TurnGuard, deadline: Instant) -> Result<(), End> {
+async fn send(
+    socket: &mut Socket,
+    frame: Value,
+    live: &TurnGuard,
+    deadline: Instant,
+) -> Result<(), End> {
     tokio::select! {
         _ = live.cancelled() => Err(End::Aborted),
         _ = tokio::time::sleep_until(deadline) => Err(End::Failed(TIMED_OUT.into())),
@@ -349,6 +762,8 @@ enum End {
     Aborted,
     /// With the user-safe reason.
     Failed(String),
+    /// JEV refused the user message before any provider connection.
+    Refused(String),
 }
 
 struct Done {
@@ -364,7 +779,10 @@ enum Step {
     /// Keep reading; a part, if any, goes to the live view.
     Part(Option<Value>),
     /// Deny this approval request, then end the turn with `reason`.
-    Deny { request_id: String, reason: String },
+    Deny {
+        request_id: String,
+        reason: String,
+    },
     End(End),
 }
 
@@ -382,16 +800,25 @@ impl Progress {
         let invalid = || Step::End(End::Failed(INVALID_REPLY.into()));
         match frame["type"].as_str().unwrap_or_default() {
             "chunk" => {
-                let Some(delta) = frame["content"].as_str() else { return invalid() };
+                let Some(delta) = frame["content"].as_str() else {
+                    return invalid();
+                };
                 if self.text.len() + delta.len() > MAX_TEXT_BYTES {
                     return Step::End(End::Failed(TOO_LONG.into()));
                 }
                 self.text.push_str(delta);
-                Step::Part((!delta.is_empty()).then(|| json!({ "type": "text-delta", "delta": delta })))
+                Step::Part(
+                    (!delta.is_empty()).then(|| json!({ "type": "text-delta", "delta": delta })),
+                )
             }
             "thinking" => {
-                let Some(delta) = frame["content"].as_str() else { return invalid() };
-                Step::Part((!delta.is_empty()).then(|| json!({ "type": "reasoning-delta", "delta": delta })))
+                let Some(delta) = frame["content"].as_str() else {
+                    return invalid();
+                };
+                Step::Part(
+                    (!delta.is_empty())
+                        .then(|| json!({ "type": "reasoning-delta", "delta": delta })),
+                )
             }
             "tool_call" => {
                 let (Some(id), Some(name)) = (label(&frame["id"]), label(&frame["name"])) else {
@@ -409,7 +836,9 @@ impl Progress {
                 })))
             }
             "tool_result" => {
-                let Some(id) = label(&frame["id"]) else { return invalid() };
+                let Some(id) = label(&frame["id"]) else {
+                    return invalid();
+                };
                 // A UI stream has no output for a call it was never shown.
                 if !self.tools.contains(&id) {
                     return Step::Part(None);
@@ -423,12 +852,20 @@ impl Progress {
                 })))
             }
             "approval_request" => {
-                let Some(request_id) = label(&frame["request_id"]) else { return invalid() };
+                let Some(request_id) = label(&frame["request_id"]) else {
+                    return invalid();
+                };
                 let tool = label(&frame["tool"]).unwrap_or_else(|| "an unnamed tool".into());
-                Step::Deny { request_id, reason: format!("unexpected approval request for {tool}") }
+                Step::Deny {
+                    request_id,
+                    reason: format!("unexpected approval request for {tool}"),
+                }
             }
             "done" => Step::End(End::Done(Done {
-                full_response: frame["full_response"].as_str().unwrap_or_default().to_owned(),
+                full_response: frame["full_response"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
                 model: label(&frame["model"]).unwrap_or_default(),
                 provider: label(&frame["provider"]).unwrap_or_default(),
                 input_tokens: frame["input_tokens"].as_u64().unwrap_or(0),
@@ -437,7 +874,12 @@ impl Progress {
             "error" => {
                 let code = frame["code"].as_str();
                 let logged = code
-                    .filter(|code| code.len() <= 64 && code.bytes().all(|byte| byte.is_ascii_uppercase() || byte == b'_'))
+                    .filter(|code| {
+                        code.len() <= 64
+                            && code
+                                .bytes()
+                                .all(|byte| byte.is_ascii_uppercase() || byte == b'_')
+                    })
                     .unwrap_or("other");
                 tracing::warn!(code = logged, "chat gateway ended the turn with an error");
                 Step::End(End::Failed(error_text(code).into()))
@@ -494,6 +936,12 @@ impl Progress {
                 live.push(json!({ "type": "abort" }));
             }
             End::Failed(reason) => failed(&mut output, reason),
+            // The door turns this receipt into finish metadata (`status: refused`).
+            // An error chunk here would look like a gateway failure.
+            End::Refused(reason) => {
+                output.status = TurnStatus::Refused;
+                output.text = reason;
+            }
         }
         output
     }
@@ -503,7 +951,9 @@ impl Progress {
 fn label(value: &Value) -> Option<String> {
     value
         .as_str()
-        .filter(|text| !text.is_empty() && text.len() <= MAX_LABEL_BYTES && !text.chars().any(char::is_control))
+        .filter(|text| {
+            !text.is_empty() && text.len() <= MAX_LABEL_BYTES && !text.chars().any(char::is_control)
+        })
         .map(str::to_owned)
 }
 
@@ -516,6 +966,37 @@ fn shown(value: &Value) -> Value {
     } else {
         Value::String(format!("[{size} bytes, not shown]"))
     }
+}
+
+/// Sent once when a render turn stops on a shell fence. Not a user message.
+const SPEC_RETRY: &str = "That bash block did not run. Call the shell tool with the command. Do not paste a bash fence and stop. \
+When the view is ready, write a ```spec fence of JSON Patch lines from the catalog.";
+
+/// The text the turn would show: streamed chunks, or the gateway's full reply.
+fn answer_text<'a>(progress: &'a Progress, end: &'a End) -> &'a str {
+    match end {
+        End::Done(done) if progress.text.is_empty() => done.full_response.as_str(),
+        _ => progress.text.as_str(),
+    }
+}
+
+/// A shell fence with no spec fence. The model is waiting for a command result.
+fn shell_fence_without_spec(text: &str) -> bool {
+    let mut shell = false;
+    let mut spec = false;
+    for line in text.lines() {
+        let line = line.trim();
+        if line.eq_ignore_ascii_case("```spec") {
+            spec = true;
+        }
+        if line.eq_ignore_ascii_case("```bash")
+            || line.eq_ignore_ascii_case("```sh")
+            || line.eq_ignore_ascii_case("```shell")
+        {
+            shell = true;
+        }
+    }
+    shell && !spec
 }
 
 /// A fixed text per gateway error code.
@@ -552,9 +1033,14 @@ mod tests {
     #[test]
     fn frames_become_ui_parts_and_errors_stay_user_safe() {
         let mut progress = Progress::default();
-        let Step::Part(Some(text)) = progress.frame(&json!({"type": "chunk", "content": "Hi"})) else { panic!() };
+        let Step::Part(Some(text)) = progress.frame(&json!({"type": "chunk", "content": "Hi"}))
+        else {
+            panic!()
+        };
         assert_eq!(text, json!({"type": "text-delta", "delta": "Hi"}));
-        let Step::Part(None) = progress.frame(&json!({"type": "tool_result", "id": "t1", "output": "x"})) else {
+        let Step::Part(None) =
+            progress.frame(&json!({"type": "tool_result", "id": "t1", "output": "x"}))
+        else {
             panic!("a result without its call is not shown")
         };
         let Step::Part(Some(call)) =
@@ -565,19 +1051,23 @@ mod tests {
         assert_eq!(call["type"], "tool-input-available");
         assert_eq!(call["dynamic"], true);
         assert_eq!(call["providerExecuted"], true);
-        let Step::Part(Some(result)) = progress.frame(&json!({"type": "tool_result", "id": "t1", "output": "ok"})) else {
+        let Step::Part(Some(result)) =
+            progress.frame(&json!({"type": "tool_result", "id": "t1", "output": "ok"}))
+        else {
             panic!()
         };
         assert_eq!(result["type"], "tool-output-available");
-        let Step::Part(None) = progress.frame(&json!({"type": "plan", "entries": []})) else { panic!() };
+        let Step::Part(None) = progress.frame(&json!({"type": "plan", "entries": []})) else {
+            panic!()
+        };
         let Step::End(End::Failed(reason)) = progress.frame(&json!({
             "type": "error", "code": "PROVIDER_ERROR", "message": "upstream 400: {\"error\":\"secret body\"}"
         })) else {
             panic!()
         };
         assert!(!reason.contains("secret"), "{reason}");
-        let Step::Deny { request_id, reason } =
-            progress.frame(&json!({"type": "approval_request", "request_id": "r1", "tool": "shell"}))
+        let Step::Deny { request_id, reason } = progress
+            .frame(&json!({"type": "approval_request", "request_id": "r1", "tool": "shell"}))
         else {
             panic!()
         };
@@ -585,5 +1075,32 @@ mod tests {
         assert_eq!(reason, "unexpected approval request for shell");
         assert_eq!(progress.text, "Hi");
         assert_eq!(progress.tool_calls, 1);
+    }
+
+    #[test]
+    fn a_shell_fence_without_a_spec_asks_again() {
+        assert!(shell_fence_without_spec(
+            "Let me look.\n```bash\nls /srv/git/3tched.com\n```"
+        ));
+        assert!(shell_fence_without_spec("```SH\nls\n```"));
+        assert!(!shell_fence_without_spec(
+            "```bash\nls\n```\n```spec\n{\"op\":\"add\"}\n```"
+        ));
+        assert!(!shell_fence_without_spec(
+            "Here is the view.\n```spec\n{\"op\":\"add\"}\n```"
+        ));
+        assert!(!shell_fence_without_spec("no fence"));
+        let progress = Progress {
+            text: String::new(),
+            ..Progress::default()
+        };
+        let end = End::Done(Done {
+            full_response: "```bash\nls\n```".into(),
+            model: String::new(),
+            provider: String::new(),
+            input_tokens: 0,
+            output_tokens: 0,
+        });
+        assert!(shell_fence_without_spec(answer_text(&progress, &end)));
     }
 }

@@ -20,8 +20,10 @@ pub struct ExecutionContext {
 pub struct DelegationAttribution {
     pub requestor_principal_id: String,
     pub requestor_session_id: String,
+    pub requestor_session_genesis: String,
     pub executor_principal_id: String,
     pub executor_session_id: String,
+    pub executor_session_genesis: String,
     pub policy_id: String,
     pub policy_revision: u64,
     pub run_id: String,
@@ -36,9 +38,13 @@ impl ExecutionContext {
     pub fn new(tool_name: &str) -> Self {
         let operation_id = Uuid::new_v4().to_string();
         Self {
-            trace_id: operation_id.clone(), operation_id,
-            parent_operation_id: None, tool_name: tool_name.to_owned(),
-            executor_principal_id: None, executor_session_id: None, attribution: None,
+            trace_id: operation_id.clone(),
+            operation_id,
+            parent_operation_id: None,
+            tool_name: tool_name.to_owned(),
+            executor_principal_id: None,
+            executor_session_id: None,
+            attribution: None,
         }
     }
 
@@ -50,28 +56,52 @@ impl ExecutionContext {
     }
 
     pub fn validate(&self) -> anyhow::Result<()> {
-        anyhow::ensure!(Uuid::parse_str(&self.operation_id)?.to_string() == self.operation_id,
-            "execution operation id is not canonical");
+        anyhow::ensure!(
+            Uuid::parse_str(&self.operation_id)?.to_string() == self.operation_id,
+            "execution operation id is not canonical"
+        );
         for value in [&self.trace_id, &self.tool_name] {
-            anyhow::ensure!(!value.is_empty() && value.len() <= 512
-                && !value.chars().any(char::is_control), "invalid execution correlation");
+            anyhow::ensure!(
+                !value.is_empty() && value.len() <= 512 && !value.chars().any(char::is_control),
+                "invalid execution correlation"
+            );
         }
         if let Some(parent) = &self.parent_operation_id {
-            anyhow::ensure!(Uuid::parse_str(parent)?.to_string() == *parent
-                && parent != &self.operation_id, "invalid parent operation correlation");
+            anyhow::ensure!(
+                Uuid::parse_str(parent)?.to_string() == *parent && parent != &self.operation_id,
+                "invalid parent operation correlation"
+            );
         }
-        anyhow::ensure!(self.executor_principal_id.is_some() == self.executor_session_id.is_some(),
-            "incomplete execution scope");
+        anyhow::ensure!(
+            self.executor_principal_id.is_some() == self.executor_session_id.is_some(),
+            "incomplete execution scope"
+        );
         if let Some(attribution) = &self.attribution {
-            anyhow::ensure!(self.executor_principal_id.as_deref() == Some(attribution.executor_principal_id.as_str())
-                && self.executor_session_id.as_deref() == Some(attribution.executor_session_id.as_str())
-                && attribution.policy_revision > 0, "delegation executor attribution mismatch");
-            for value in [&attribution.requestor_principal_id, &attribution.requestor_session_id,
-                &attribution.executor_principal_id, &attribution.executor_session_id,
-                &attribution.policy_id, &attribution.run_id, &attribution.task_id,
-                &attribution.attempt_id, &attribution.root_id] {
-                anyhow::ensure!(!value.is_empty() && value.len() <= 512
-                    && !value.chars().any(char::is_control), "invalid delegation correlation");
+            anyhow::ensure!(
+                self.executor_principal_id.as_deref()
+                    == Some(attribution.executor_principal_id.as_str())
+                    && self.executor_session_id.as_deref()
+                        == Some(attribution.executor_session_id.as_str())
+                    && attribution.policy_revision > 0,
+                "delegation executor attribution mismatch"
+            );
+            for value in [
+                &attribution.requestor_principal_id,
+                &attribution.requestor_session_id,
+                &attribution.requestor_session_genesis,
+                &attribution.executor_principal_id,
+                &attribution.executor_session_id,
+                &attribution.executor_session_genesis,
+                &attribution.policy_id,
+                &attribution.run_id,
+                &attribution.task_id,
+                &attribution.attempt_id,
+                &attribution.root_id,
+            ] {
+                anyhow::ensure!(
+                    !value.is_empty() && value.len() <= 512 && !value.chars().any(char::is_control),
+                    "invalid delegation correlation"
+                );
             }
         }
         Ok(())

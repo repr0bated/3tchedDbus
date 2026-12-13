@@ -10,11 +10,10 @@
 
 #![deny(rustdoc::broken_intra_doc_links)]
 
-pub mod btrfs;
 pub mod browser_ingress;
 pub mod browser_label;
 pub mod browser_route;
-pub mod tls_sni;
+pub mod btrfs;
 pub mod controller;
 pub mod datapath_safe;
 pub mod dbus_tls;
@@ -34,6 +33,7 @@ pub mod rtnetlink;
 pub mod seeded_boot;
 pub mod seeded_prepare;
 pub mod seeded_root;
+pub mod tls_sni;
 pub mod unixctl;
 pub mod wgcf_egress;
 pub mod wireguard_kernel;

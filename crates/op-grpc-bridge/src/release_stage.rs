@@ -44,8 +44,12 @@ fn from_file(path: &str) -> ReleaseStage {
     use std::os::unix::fs::MetadataExt;
     match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => ReleaseStage::Development,
-        Ok(meta) if meta.file_type().is_file() && meta.uid() == 0 && meta.gid() == 0
-            && meta.mode() & 0o7777 == 0o600 && meta.len() <= 32 =>
+        Ok(meta)
+            if meta.file_type().is_file()
+                && meta.uid() == 0
+                && meta.gid() == 0
+                && meta.mode() & 0o7777 == 0o600
+                && meta.len() <= 32 =>
         {
             match std::fs::read_to_string(path) {
                 Ok(value) => parse(Some(&value)),

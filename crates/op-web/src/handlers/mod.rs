@@ -3,8 +3,8 @@
 pub mod agents;
 pub mod analytics;
 pub mod chat;
-pub mod chat_router;
 pub mod dashboard;
+pub mod door_identity;
 pub mod health;
 pub mod identity;
 pub mod identity_self;

@@ -13,6 +13,8 @@ mod model;
 mod mounted;
 #[path = "../src/namespace.rs"]
 mod namespace;
+#[path = "../src/publication.rs"]
+mod publication;
 #[path = "../src/source.rs"]
 mod source;
 #[path = "../src/store.rs"]

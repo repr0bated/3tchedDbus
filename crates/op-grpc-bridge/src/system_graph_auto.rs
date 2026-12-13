@@ -82,7 +82,11 @@ pub(crate) fn push_refresh(runtime: &Runtime) {
     tokio::spawn(async move {
         match refresh_as_chatbot(&runtime).await {
             Ok(revision) => {
-                tracing::info!(revision, origin = "system_graph_auto_refresh", "system graph refreshed")
+                tracing::info!(
+                    revision,
+                    origin = "system_graph_auto_refresh",
+                    "system graph refreshed"
+                )
             }
             // Kind only: the cause chain is not logged.
             Err(error) => tracing::warn!(

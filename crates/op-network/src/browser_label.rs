@@ -47,7 +47,10 @@ impl LabelKey {
             metadata.is_file() && metadata.uid() == 0 && metadata.mode() & 0o077 == 0,
             "UI label key must be a root-owned mode-0600 regular file"
         );
-        ensure!(metadata.len() == 16, "UI label key must be exactly 16 bytes");
+        ensure!(
+            metadata.len() == 16,
+            "UI label key must be exactly 16 bytes"
+        );
         let mut key = [0u8; 16];
         file.read_exact(&mut key)?;
         Ok(Self::from_bytes(key))
@@ -56,7 +59,10 @@ impl LabelKey {
     /// The label for one canonical `session_id` (lowercase hyphenated UUID form).
     pub fn label(&self, session_id: &str) -> Result<String> {
         let parsed = uuid::Uuid::parse_str(session_id).context("session_id is not a UUID")?;
-        ensure!(parsed.to_string() == session_id, "session_id is not canonical");
+        ensure!(
+            parsed.to_string() == session_id,
+            "session_id is not canonical"
+        );
         let mut block = GenericArray::from(*parsed.as_bytes());
         self.0.encrypt_block(&mut block);
         Ok(block.iter().map(|byte| format!("{byte:02x}")).collect())
@@ -67,7 +73,9 @@ impl LabelKey {
     /// unknown `session_id`, which has no lungs connection.
     pub fn session_id(&self, label: &str) -> Option<String> {
         if label.len() != LABEL_HEX_LEN
-            || !label.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            || !label
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
         {
             return None;
         }
@@ -84,7 +92,10 @@ impl LabelKey {
 
     /// The identity's UI URI.
     pub fn ui_uri(&self, session_id: &str, domain: &str) -> Result<String> {
-        Ok(format!("https://{}.{domain}:{UI_PORT}/", self.label(session_id)?))
+        Ok(format!(
+            "https://{}.{domain}:{UI_PORT}/",
+            self.label(session_id)?
+        ))
     }
 }
 
@@ -117,7 +128,10 @@ mod tests {
     #[test]
     fn another_key_yields_another_session_id() {
         let label = LabelKey::from_bytes([7; 16]).label(SESSION).unwrap();
-        assert_ne!(LabelKey::from_bytes([8; 16]).session_id(&label).as_deref(), Some(SESSION));
+        assert_ne!(
+            LabelKey::from_bytes([8; 16]).session_id(&label).as_deref(),
+            Some(SESSION)
+        );
     }
 
     #[test]

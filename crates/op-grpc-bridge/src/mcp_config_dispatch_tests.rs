@@ -3,7 +3,7 @@ use crate::{
         pk, register, temp_cozo, temp_shm_with_schemas, test_engine,
     },
     identity_sled_dispatch::{IdentitySledStore, tests::write_identity},
-    chat_router_runtime::ChatRouterRuntimeClient,
+    threetched_runtime::RemovedRouterClient,
 };
 use op_state::StatePlugin;
 use serde_json::json;
@@ -263,7 +263,7 @@ async fn canonical_tool_group_dispatch_commits_file_live_owner_and_member_projec
 async fn queued_mcp_configuration_rechecks_both_original_grants_and_facade_seal() {
     use op_plugins::state_plugins::{
         human_principal::HumanPrincipalPlugin, identity_sled::IdentitySledPlugin,
-        mcp::McpStatePlugin, chat_router::ChatRouterPlugin,
+        mcp::McpStatePlugin, threetched::ChatRouterPlugin,
     };
     let _cozo = temp_cozo();
     let mcp = McpStatePlugin::new(Arc::new(op_state_store::MemoryStore::new()), "unused")
@@ -339,7 +339,7 @@ async fn queued_mcp_configuration_rechecks_both_original_grants_and_facade_seal(
         sealer
             .write(&op_blob::blobify_plugin_schema("mcp", mcp.clone()))
             .unwrap();
-        let guard = ChatRouterRuntimeClient::selection_guard().await;
+        let guard = RemovedRouterClient::selection_guard().await;
         let mut changes = engine.change_tx().subscribe();
         let queued = engine.clone();
         let queued_actor = actor.clone();
@@ -355,7 +355,7 @@ async fn queued_mcp_configuration_rechecks_both_original_grants_and_facade_seal(
         tokio::time::timeout(Duration::from_secs(10), async {
             loop {
                 let event = changes.recv().await.unwrap();
-                if event.plugin_id == "chat_router"
+                if event.plugin_id == "threetched"
                     && event.member_name.as_deref() == Some("PatchConfig")
                 {
                     break;

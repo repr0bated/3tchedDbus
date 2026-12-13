@@ -2,7 +2,8 @@
 //! control-plane chatbot. RuntimeDocuments owns the service-scoped row; this
 //! module does not create an episode collection or embedding authority.
 
-use super::chat_router::{MAX_CHAT_REQUEST_BYTES, MAX_CHAT_RESPONSE_BYTES};
+const MAX_CHAT_REQUEST_BYTES: usize = 1024 * 1024;
+const MAX_CHAT_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 use super::ctl_plane_chatbot::{
     CtlPlaneChatbotConfig, KnowledgePush, OutcomeClass, ReasoningEpisode, Significance,
     SignificanceLevel,
@@ -136,7 +137,7 @@ pub fn build_completed_chat_episode(
         decision_output: Some(input.decision_output),
         outcome_class: OutcomeClass::Inconclusive,
         confidence: None,
-        plugin_id: Some("chat_router".into()),
+        plugin_id: Some("threetched".into()),
         conversation_id: input.conversation_id,
         content_hash: String::new(),
         pii_flagged: true,

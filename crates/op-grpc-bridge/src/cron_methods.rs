@@ -1,11 +1,11 @@
 //! Staged native adapter for all nine retained cron methods.
 //!
 //! Integration contract:
-//! * generated dispatch performs exact sealed method admission and verifies the
-//!   current identity has the method's exact `cron.read`/`cron.invoke` grant;
-//! * the gateway bearer authenticates this loopback daemon client only;
-//! * MutationEngine runs every mutation branch as an owned task through native
-//!   completion and commits the returned observed state before notification;
+//! * Runtime performs exact sealed method admission and verifies the current
+//!   identity has the method's `cron.read` or `cron.invoke` grant;
+//! * the transport calls the loopback daemon directly;
+//! * Runtime owns admitted work through native completion and commits the
+//!   returned observation before notification;
 //! * audit records digest create/update bodies and run output, never raw text.
 
 use anyhow::{Context, Result, bail, ensure};
@@ -45,8 +45,8 @@ impl CronMethods {
     }
 
     /// Observe the complete schema-shaped global state from the native owner.
-    /// MutationEngine calls this after a mutation and commits it to SHM before
-    /// returning/notifying. Failure means no new state is fabricated.
+    /// The caller can commit this snapshot to SHM after a mutation. A failed
+    /// observation supplies no new state.
     pub(crate) async fn observe_state(&self) -> Result<CronStateV2> {
         Ok(CronStateV2 {
             scope: CronScope::GlobalDaemon,
@@ -134,11 +134,11 @@ impl CronMethods {
                 let runs = self.gateway.list_runs(&input.job_id, input.limit).await?;
                 ensure!(
                     runs.len() <= input.limit as usize,
-                    "chat_router returned more history rows than requested"
+                    "threetched returned more history rows than requested"
                 );
                 ensure!(
                     runs.iter().all(|run| run.job_id == input.job_id),
-                    "chat_router returned history for another job"
+                    "threetched returned history for another job"
                 );
                 output(GetHistoryOutput {
                     scope: CronScope::GlobalDaemon,
@@ -256,8 +256,8 @@ impl CronMethods {
                 let input: JobIdInput = serde_json::from_value(args.clone())?;
                 validate_job_id(&input.job_id)?;
                 let id = input.job_id;
-                // MutationEngine already owns the complete admitted operation.
-                // Await the shared transport's bounded long-running request so
+                // Runtime already owns the complete admitted operation.
+                // Await the bounded long-running request so
                 // its global operation guard is not released while a detached
                 // provider mutation is still completing.
                 match self.gateway.run_job(&id).await? {
@@ -297,14 +297,14 @@ impl CronMethods {
         let jobs = self.gateway.list_jobs().await?;
         ensure!(
             jobs.len() <= MAX_CRON_JOBS,
-            "chat_router returned more than {MAX_CRON_JOBS} cron jobs"
+            "threetched returned more than {MAX_CRON_JOBS} cron jobs"
         );
         let mut ids = BTreeSet::new();
         for job in &jobs {
             validate_job(job)?;
             ensure!(
                 ids.insert(job.id.as_str()),
-                "chat_router returned duplicate cron job IDs"
+                "threetched returned duplicate cron job IDs"
             );
         }
         Ok(jobs)
@@ -737,7 +737,7 @@ fn exact_job(jobs: Vec<CronJobRecord>, id: &str) -> Result<CronJobRecord> {
     let job = matches.next().context("cron job not found")?;
     ensure!(
         matches.next().is_none(),
-        "chat_router returned duplicate cron job IDs"
+        "threetched returned duplicate cron job IDs"
     );
     Ok(job)
 }

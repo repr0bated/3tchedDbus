@@ -1,0 +1,411 @@
+//! Descriptor table for schema-derived opaque duplex byte streams.
+//!
+//! `open(2)` is the accept operation. It is completed asynchronously when the
+//! identity-bound local executor or lungs connection supplies an already-
+//! admitted transport, so the serialized FUSE dispatcher never waits for a
+//! browser connection. Every I/O operation revalidates the route locally or at
+//! the bridge and preserves the exact mounted identity and capability.
+
+use super::*;
+
+use std::sync::Arc;
+
+struct Entry {
+    ino: u64,
+    uid: u32,
+    plugin: String,
+    stream: String,
+    declaration: crate::model::DuplexStreamDecl,
+    executor: Option<Arc<dyn LocalExecutor>>,
+    endpoint: Arc<dyn BoundDuplexStream>,
+    read_eof: bool,
+    write_shutdown: bool,
+    _buffers: Charge,
+    _slot: Charge,
+}
+
+#[derive(Default)]
+pub(super) struct Files {
+    table: Arc<Mutex<HashMap<u64, Entry>>>,
+    rt: Option<tokio::runtime::Handle>,
+}
+
+impl Files {
+    pub(super) fn new() -> Self {
+        Self {
+            rt: tokio::runtime::Handle::try_current().ok(),
+            ..Self::default()
+        }
+    }
+
+    fn is_node(node: &Node) -> bool {
+        matches!(node.kind, NodeKind::DuplexStream { .. })
+    }
+
+    pub(super) fn contains(&self, ino: u64, fh: u64) -> bool {
+        self.table
+            .lock()
+            .get(&fh)
+            .is_some_and(|entry| entry.ino == ino)
+    }
+
+    fn remove(&self, ino: u64, fh: u64) -> Option<Entry> {
+        let mut table = self.table.lock();
+        if table.get(&fh).is_some_and(|entry| entry.ino == ino) {
+            table.remove(&fh)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn abort_all(&self) {
+        let entries = self.table.lock().drain().map(|(_, entry)| entry).collect::<Vec<_>>();
+        for entry in entries {
+            entry.endpoint.abort();
+        }
+    }
+}
+
+fn io_errno(error: &std::io::Error) -> i32 {
+    match error.kind() {
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted => EAGAIN,
+        std::io::ErrorKind::BrokenPipe => libc::EPIPE,
+        std::io::ErrorKind::ConnectionReset
+        | std::io::ErrorKind::ConnectionAborted
+        | std::io::ErrorKind::NotConnected => libc::ECONNRESET,
+        _ => error.raw_os_error().unwrap_or(EIO),
+    }
+}
+
+impl TypedFuse {
+    pub(super) fn is_duplex(&self, ino: u64) -> bool {
+        self.namespace.node(ino).is_some_and(Files::is_node)
+    }
+
+    pub(super) fn duplex_open(&mut self, ino: u64, uid: u32, flags: i32, reply: ReplyOpen) {
+        if flags & libc::O_ACCMODE != libc::O_RDWR || !self.caller_allowed(uid) {
+            reply.error(EACCES);
+            return;
+        }
+        let Some(Node {
+            kind: NodeKind::DuplexStream { plugin_id, stream },
+            ..
+        }) = self.namespace.node(ino).cloned()
+        else {
+            reply.error(EINVAL);
+            return;
+        };
+        let transport = match self.lungs.clone() {
+            Some(Lungs::Local(executor)) => Some((Some(executor), None)),
+            Some(Lungs::Socket { path, session }) => Some((None, Some((path, session)))),
+            _ => None,
+        };
+        let Some((executor, socket)) = transport else {
+            reply.error(EACCES);
+            return;
+        };
+        let Some(schema_hash) = self.namespace.source_schema_hashes.get(&plugin_id).cloned() else {
+            reply.error(ESTALE);
+            return;
+        };
+        let declaration = match dispatch::duplex_stream_decl(
+            &self.store,
+            &self.namespace.target,
+            &plugin_id,
+            &stream,
+        ) {
+            Ok(declaration) => declaration,
+            Err(_) => {
+                reply.error(ESTALE);
+                return;
+            }
+        };
+        if let Some(executor) = &executor {
+            if executor
+                .authorize_duplex(&plugin_id, &stream, &declaration)
+                .is_err()
+            {
+                reply.error(EACCES);
+                return;
+            }
+        }
+        let Some(rt) = self.duplex.rt.clone() else {
+            reply.error(EIO);
+            return;
+        };
+        let buffer_bytes = match usize::try_from(declaration.buffer_bytes)
+            .ok()
+            .and_then(|bytes| bytes.checked_mul(2))
+        {
+            Some(bytes) => bytes,
+            None => {
+                reply.error(libc::EFBIG);
+                return;
+            }
+        };
+        let buffers = match self.budget.take(buffer_bytes, TOTAL_LIMIT) {
+            Ok(charge) => charge,
+            Err(error) => {
+                reply.error(error);
+                return;
+            }
+        };
+        let slot = match self.slots.take(1, HANDLE_LIMIT) {
+            Ok(charge) => charge,
+            Err(error) => {
+                reply.error(error);
+                return;
+            }
+        };
+        let fh = self.next_handle();
+        let table = Arc::downgrade(&self.duplex.table);
+        rt.spawn(async move {
+            let accepted = if let Some(executor) = &executor {
+                executor
+                    .accept_duplex(&plugin_id, &stream, &schema_hash, &declaration)
+                    .await
+            } else if let Some((path, session)) = socket {
+                dispatch::duplex_over_socket(
+                    &path,
+                    &session,
+                    &plugin_id,
+                    &stream,
+                    &schema_hash,
+                    &declaration,
+                )
+                .await
+            } else {
+                Err(LungsError::Refused(
+                    "duplex stream transport is unavailable".into(),
+                ))
+            };
+            let endpoint = match accepted {
+                Ok(endpoint) => endpoint,
+                Err(error) => {
+                    reply.error(error.errno());
+                    return;
+                }
+            };
+            // `accept_duplex` performs the post-wait revalidation immediately
+            // before returning. Calling the synchronous authorization hook
+            // here would nest a runtime inside this Tokio task.
+            let Some(table) = table.upgrade() else {
+                endpoint.abort();
+                reply.error(ESTALE);
+                return;
+            };
+            table.lock().insert(
+                fh,
+                Entry {
+                    ino,
+                    uid,
+                    plugin: plugin_id,
+                    stream,
+                    declaration,
+                    executor,
+                    endpoint: Arc::from(endpoint),
+                    read_eof: false,
+                    write_shutdown: false,
+                    _buffers: buffers,
+                    _slot: slot,
+                },
+            );
+            reply.opened(
+                fh,
+                fuser::consts::FOPEN_DIRECT_IO
+                    | fuser::consts::FOPEN_NONSEEKABLE
+                    | fuser::consts::FOPEN_STREAM,
+            );
+        });
+    }
+
+    fn duplex_authorized(entry: &Entry) -> Result<(), i32> {
+        if let Some(executor) = &entry.executor {
+            executor
+                .authorize_duplex(&entry.plugin, &entry.stream, &entry.declaration)
+                .map_err(|_| EACCES)?;
+        }
+        entry.endpoint.authorize().map_err(|_| EACCES)
+    }
+
+    pub(super) fn duplex_getattr(&self, ino: u64, fh: u64, uid: u32, reply: ReplyAttr) {
+        let table = self.duplex.table.lock();
+        let Some(entry) = table.get(&fh).filter(|entry| entry.ino == ino) else {
+            reply.error(EBADF);
+            return;
+        };
+        if entry.uid != uid || Self::duplex_authorized(entry).is_err() {
+            reply.error(EACCES);
+            return;
+        }
+        match self.attr(self.namespace.node(ino).expect("duplex inode disappeared"), Some(0)) {
+            Ok(attr) => reply.attr(&TTL, &attr),
+            Err(error) => reply.error(error),
+        }
+    }
+
+    pub(super) fn duplex_read(
+        &self,
+        ino: u64,
+        fh: u64,
+        uid: u32,
+        size: usize,
+        reply: ReplyData,
+    ) {
+        let mut table = self.duplex.table.lock();
+        let Some(entry) = table.get_mut(&fh).filter(|entry| entry.ino == ino) else {
+            reply.error(EBADF);
+            return;
+        };
+        if entry.uid != uid || Self::duplex_authorized(entry).is_err() {
+            entry.endpoint.abort();
+            reply.error(EACCES);
+            return;
+        }
+        let maximum = usize::try_from(entry.declaration.max_chunk_bytes).unwrap_or(0);
+        if maximum == 0 {
+            entry.endpoint.abort();
+            reply.error(ESTALE);
+            return;
+        }
+        if size == 0 {
+            reply.data(&[]);
+            return;
+        }
+        let mut bytes = vec![0; size.min(maximum)];
+        match entry.endpoint.read(&mut bytes) {
+            Ok(read) => {
+                bytes.truncate(read);
+                if read == 0 {
+                    entry.read_eof = true;
+                }
+                reply.data(&bytes);
+            }
+            Err(error) => reply.error(io_errno(&error)),
+        }
+    }
+
+    pub(super) fn duplex_write(
+        &self,
+        ino: u64,
+        fh: u64,
+        uid: u32,
+        data: &[u8],
+        reply: ReplyWrite,
+    ) {
+        let mut table = self.duplex.table.lock();
+        let Some(entry) = table.get_mut(&fh).filter(|entry| entry.ino == ino) else {
+            reply.error(EBADF);
+            return;
+        };
+        if entry.uid != uid || Self::duplex_authorized(entry).is_err() {
+            entry.endpoint.abort();
+            reply.error(EACCES);
+            return;
+        }
+        if entry.write_shutdown {
+            reply.error(libc::EPIPE);
+            return;
+        }
+        if data.len() > usize::try_from(entry.declaration.max_chunk_bytes).unwrap_or(0) {
+            reply.error(libc::EFBIG);
+            return;
+        }
+        match entry.endpoint.write(data) {
+            Ok(written) => reply.written(written as u32),
+            Err(error) => reply.error(io_errno(&error)),
+        }
+    }
+
+    pub(super) fn duplex_ioctl(
+        &self,
+        ino: u64,
+        fh: u64,
+        uid: u32,
+        flags: u32,
+        cmd: u32,
+        input: &[u8],
+        out_size: u32,
+        reply: ReplyIoctl,
+    ) {
+        if flags != 0 || !input.is_empty() || out_size != 0 {
+            reply.error(EINVAL);
+            return;
+        }
+        let mut table = self.duplex.table.lock();
+        let Some(entry) = table.get_mut(&fh).filter(|entry| entry.ino == ino) else {
+            reply.error(EBADF);
+            return;
+        };
+        if entry.uid != uid || Self::duplex_authorized(entry).is_err() {
+            entry.endpoint.abort();
+            reply.error(EACCES);
+            return;
+        }
+        match cmd {
+            SHUT_WR_STREAM_IOCTL if !entry.write_shutdown => {
+                match entry.endpoint.shutdown_write() {
+                    Ok(()) => {
+                        entry.write_shutdown = true;
+                        reply.ioctl(0, &[]);
+                    }
+                    Err(error) => reply.error(io_errno(&error)),
+                }
+            }
+            SHUT_WR_STREAM_IOCTL => reply.ioctl(0, &[]),
+            ABORT_STREAM_IOCTL => {
+                entry.endpoint.abort();
+                reply.ioctl(0, &[]);
+            }
+            _ => reply.error(libc::ENOTTY),
+        }
+    }
+
+    pub(super) fn duplex_poll(
+        &self,
+        ino: u64,
+        fh: u64,
+        uid: u32,
+        handle: fuser::PollHandle,
+        events: u32,
+        flags: u32,
+        reply: ReplyPoll,
+    ) {
+        if flags & !fuser::consts::FUSE_POLL_SCHEDULE_NOTIFY != 0 {
+            reply.error(EINVAL);
+            return;
+        }
+        let table = self.duplex.table.lock();
+        let Some(entry) = table.get(&fh).filter(|entry| entry.ino == ino) else {
+            reply.error(EBADF);
+            return;
+        };
+        if entry.uid != uid || Self::duplex_authorized(entry).is_err() {
+            entry.endpoint.abort();
+            reply.poll(libc::POLLERR as u32);
+            return;
+        }
+        let scheduled = (flags & fuser::consts::FUSE_POLL_SCHEDULE_NOTIFY != 0).then_some(handle);
+        match entry.endpoint.poll(events, scheduled) {
+            Ok(mut ready) => {
+                if entry.read_eof {
+                    ready |= libc::POLLHUP as u32;
+                }
+                reply.poll(ready);
+            }
+            Err(_) => reply.poll(libc::POLLERR as u32),
+        }
+    }
+
+    pub(super) fn duplex_release(&self, ino: u64, fh: u64, reply: ReplyEmpty) {
+        let Some(entry) = self.duplex.remove(ino, fh) else {
+            reply.error(EBADF);
+            return;
+        };
+        if !(entry.read_eof && entry.write_shutdown) {
+            entry.endpoint.abort();
+        }
+        reply.ok();
+    }
+}
+

@@ -759,9 +759,10 @@ fn shell_commands(line: &str) -> Result<Vec<Vec<&str>>> {
             i += 1;
         }
         if let Some(begin) = start
-            && begin < bytes.len() {
-                words.push(&line[begin..]);
-            }
+            && begin < bytes.len()
+        {
+            words.push(&line[begin..]);
+        }
         if !words.is_empty() {
             commands.push(words);
         }
@@ -947,13 +948,16 @@ fn declared_paths(word: &str, bindings: &BTreeMap<String, BTreeSet<String>>) -> 
         }
         if let Some(at) = word.find(['$', '`', '*', '?']) {
             if let Some(end) = word[..at].rfind('/')
-                && end > 0 {
-                    result.insert(word[..end].into());
-                }
-        } else if !word.contains("/../") && !word.ends_with("/..")
-            && let Some(path) = normalize_absolute(Path::new(word)) {
-                result.insert(path);
+                && end > 0
+            {
+                result.insert(word[..end].into());
             }
+        } else if !word.contains("/../")
+            && !word.ends_with("/..")
+            && let Some(path) = normalize_absolute(Path::new(word))
+        {
+            result.insert(path);
+        }
         return result;
     }
     let Some(rest) = word.strip_prefix('$') else {
@@ -1422,9 +1426,10 @@ fn function_arguments(
     let mut quoted = false;
     for (_, raw) in lines {
         if let Some(name) = shell_function(shell_code(raw, &mut quoted).trim())
-            && name != "wait_dep" {
-                functions.insert(name.to_owned(), BTreeMap::new());
-            }
+            && name != "wait_dep"
+        {
+            functions.insert(name.to_owned(), BTreeMap::new());
+        }
     }
     quoted = false;
     let mut bindings = b.argument_paths.get(source).cloned().unwrap_or_default();
@@ -1438,9 +1443,10 @@ fn function_arguments(
             outer = Some(bindings.clone());
             bindings.retain(|name, _| !name.bytes().all(|c| c.is_ascii_digit()));
         } else if line == "}"
-            && let Some(saved) = outer.take() {
-                bindings = saved;
-            }
+            && let Some(saved) = outer.take()
+        {
+            bindings = saved;
+        }
         if line.starts_with('#') || shell_function(line).is_some() {
             continue;
         }
@@ -1577,10 +1583,11 @@ fn scan_text(b: &mut Builder, source: &str, text: &str, shell: bool) -> Result<(
                 continue;
             }
             if line == "}"
-                && let Some(outer) = outer_bindings.take() {
-                    bindings = outer;
-                    continue;
-                }
+                && let Some(outer) = outer_bindings.take()
+            {
+                bindings = outer;
+                continue;
+            }
         }
         if line.starts_with('#') || line.is_empty() {
             continue;
@@ -1600,23 +1607,26 @@ fn scan_text(b: &mut Builder, source: &str, text: &str, shell: bool) -> Result<(
                 continue;
             }
             if let Some((name, value)) = line.split_once('=')
-                && variable_name(name) && shell_word(value) == "$1" {
-                    wait_alias = name;
-                }
+                && variable_name(name)
+                && shell_word(value) == "$1"
+            {
+                wait_alias = name;
+            }
             for words in &commands {
                 if let Some((action, args)) = sv_call(words)
-                    && let Some(arg) = args.first() {
-                        let arg = shell_word(arg);
-                        if arg == "$1" || arg.strip_prefix('$') == Some(wait_alias) {
-                            wait_starts |= sv_starts(action);
-                        } else {
-                            b.blocker(
-                                source,
-                                line_number,
-                                "unresolved wait_dep function service argument",
-                            );
-                        }
+                    && let Some(arg) = args.first()
+                {
+                    let arg = shell_word(arg);
+                    if arg == "$1" || arg.strip_prefix('$') == Some(wait_alias) {
+                        wait_starts |= sv_starts(action);
+                    } else {
+                        b.blocker(
+                            source,
+                            line_number,
+                            "unresolved wait_dep function service argument",
+                        );
                     }
+                }
             }
             continue;
         }
@@ -1663,31 +1673,27 @@ fn scan_text(b: &mut Builder, source: &str, text: &str, shell: bool) -> Result<(
                         }
                     }
                 } else if let Some((action, args)) = sv_call(words)
-                    && (sv_starts(action) || matches!(action, "check" | "status")) {
-                        let mut found = false;
-                        for arg in args {
-                            if arg.starts_with(['>', '<']) || arg.contains('>') || arg.contains('<')
-                            {
-                                break;
-                            }
-                            found = true;
-                            match service_argument(arg) {
-                                Some(name) => b.dependency(
-                                    &src,
-                                    name,
-                                    sv_starts(action),
-                                    source,
-                                    line_number,
-                                )?,
-                                None => {
-                                    b.blocker(source, line_number, "unresolved sv service argument")
-                                }
-                            }
+                    && (sv_starts(action) || matches!(action, "check" | "status"))
+                {
+                    let mut found = false;
+                    for arg in args {
+                        if arg.starts_with(['>', '<']) || arg.contains('>') || arg.contains('<') {
+                            break;
                         }
-                        if !found {
-                            b.blocker(source, line_number, "missing sv service argument");
+                        found = true;
+                        match service_argument(arg) {
+                            Some(name) => {
+                                b.dependency(&src, name, sv_starts(action), source, line_number)?
+                            }
+                            None => {
+                                b.blocker(source, line_number, "unresolved sv service argument")
+                            }
                         }
                     }
+                    if !found {
+                        b.blocker(source, line_number, "missing sv service argument");
+                    }
+                }
             }
         }
         let mut paths = literal_paths(line);
@@ -1728,19 +1734,19 @@ fn scan_text(b: &mut Builder, source: &str, text: &str, shell: bool) -> Result<(
                     && let Some(staged) = b
                         .staged_path(shell_word(program))
                         .filter(|path| b.paths.contains(path))
-                    {
-                        for (index, arg) in words.iter().skip(program_position + 1).enumerate() {
-                            let values = declared_paths(arg, &bindings);
-                            if !values.is_empty() {
-                                b.argument_paths
-                                    .entry(staged.clone())
-                                    .or_default()
-                                    .entry((index + 1).to_string())
-                                    .or_default()
-                                    .extend(values);
-                            }
+                {
+                    for (index, arg) in words.iter().skip(program_position + 1).enumerate() {
+                        let values = declared_paths(arg, &bindings);
+                        if !values.is_empty() {
+                            b.argument_paths
+                                .entry(staged.clone())
+                                .or_default()
+                                .entry((index + 1).to_string())
+                                .or_default()
+                                .extend(values);
                         }
                     }
+                }
                 for (position, raw_word) in words.iter().enumerate() {
                     // Attached, unquoted redirection operators are shell syntax,
                     // not part of the path operand (e.g. wc -c <"$file").

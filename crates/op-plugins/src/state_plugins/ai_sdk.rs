@@ -44,7 +44,10 @@ static KIND: SdkCliKind = SdkCliKind {
 };
 
 fn bridge_methods() -> Vec<MethodDecl> {
-    vec![command::<ModelCallInput, CompleteTextOutput>(PLUGIN_NAME, MODEL_METHOD)]
+    vec![command::<ModelCallInput, CompleteTextOutput>(
+        PLUGIN_NAME,
+        MODEL_METHOD,
+    )]
 }
 
 static CAPTURED: CaptureSlot = CaptureSlot::new();

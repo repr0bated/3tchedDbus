@@ -5556,6 +5556,7 @@ dependencies = [
  "cfg-if",
  "cfg_aliases 0.1.1",
  "libc",
+ "memoffset 0.9.1",
 ]
 
 [[package]]
@@ -6355,6 +6356,7 @@ dependencies = [
  "blake3",
  "bytes",
  "chrono",
+ "constant_time_eq",
  "ed25519-dalek",
  "fuser",
  "futures",
@@ -6963,7 +6965,6 @@ dependencies = [
  "tower 0.4.13",
  "tracing",
  "tracing-subscriber",
- "zbus",
 ]
 
 [[package]]

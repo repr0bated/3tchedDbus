@@ -469,13 +469,17 @@ mod tests {
             .unwrap()
             .iter()
             .find_map(|(id, element)| {
-                element["props"]
-                    .as_object()
-                    .and_then(|props| props.iter().find(|(_, v)| v.is_string()).map(|(k, _)| (id.clone(), k.clone())))
+                element["props"].as_object().and_then(|props| {
+                    props
+                        .iter()
+                        .find(|(_, v)| v.is_string())
+                        .map(|(k, _)| (id.clone(), k.clone()))
+                })
             })
             .expect("sample has a string prop");
         let mut bound = sample();
-        bound["elements"][&id]["props"][&prop] = json!({"$state": "/plugins/net/~1org~1opdbus~1plugins~1net"});
+        bound["elements"][&id]["props"][&prop] =
+            json!({"$state": "/plugins/net/~1org~1opdbus~1plugins~1net"});
         validator.validate(&bound).unwrap();
         for refused in [
             json!({"$bindState": "/plugins/net/x"}),

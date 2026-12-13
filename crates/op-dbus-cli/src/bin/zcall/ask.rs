@@ -43,10 +43,9 @@ impl Jev {
     fn new(show: bool) -> Result<Self> {
         let key = match std::env::var("TYPESAFE_API_KEY") {
             Ok(key) if !key.trim().is_empty() => key,
-            _ => std::fs::read_to_string(SECRET_FILE)
-                .with_context(|| {
-                    format!("TYPESAFE_API_KEY is unset and {SECRET_FILE} is not readable by this user")
-                })?,
+            _ => std::fs::read_to_string(SECRET_FILE).with_context(|| {
+                format!("TYPESAFE_API_KEY is unset and {SECRET_FILE} is not readable by this user")
+            })?,
         };
         Ok(Self {
             client: reqwest::Client::builder()
@@ -64,11 +63,17 @@ impl Jev {
     async fn ask(&self, state: Value, questions: Map<String, Value>) -> Result<Map<String, Value>> {
         let payload = json!({"model": self.model, "state": state, "questions": questions});
         if self.show {
-            eprintln!("--- JEV request\n{}", serde_json::to_string_pretty(&payload)?);
+            eprintln!(
+                "--- JEV request\n{}",
+                serde_json::to_string_pretty(&payload)?
+            );
         }
         let response = self
             .client
-            .post(format!("{}/v1/systemone", self.endpoint.trim_end_matches('/')))
+            .post(format!(
+                "{}/v1/systemone",
+                self.endpoint.trim_end_matches('/')
+            ))
             .bearer_auth(&self.key)
             .json(&payload)
             .send()
@@ -137,7 +142,11 @@ fn ranked(answers: &Map<String, Value>, id: &str) -> Vec<(String, f64)> {
     let mut list: Vec<(String, f64)> = answers
         .get(id)
         .and_then(|a| a["probabilities"].as_object())
-        .map(|p| p.iter().filter_map(|(k, v)| Some((k.clone(), v.as_f64()?))).collect())
+        .map(|p| {
+            p.iter()
+                .filter_map(|(k, v)| Some((k.clone(), v.as_f64()?)))
+                .collect()
+        })
         .unwrap_or_default();
     list.sort_by(|a, b| b.1.total_cmp(&a.1));
     list
@@ -159,7 +168,10 @@ fn words(request: &str) -> Vec<String> {
         let word = raw
             .trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '(' | ')'))
             .trim_end_matches([',', ';', '?', '!']);
-        let word = word.strip_suffix('.').filter(|w| !w.contains('/')).unwrap_or(word);
+        let word = word
+            .strip_suffix('.')
+            .filter(|w| !w.contains('/'))
+            .unwrap_or(word);
         if !word.is_empty() && !seen.iter().any(|s| s == word) {
             seen.push(word.to_owned());
         }
@@ -173,7 +185,9 @@ fn words(request: &str) -> Vec<String> {
 /// Single-word values a property's description names in backticks, skipping
 /// names of other properties and expressions such as `event_id >= x`.
 fn documented_values(schema: &Value) -> Vec<String> {
-    let Some(text) = schema["description"].as_str() else { return vec![] };
+    let Some(text) = schema["description"].as_str() else {
+        return vec![];
+    };
     let mut values = Vec::new();
     for (index, part) in text.split('`').enumerate() {
         if index % 2 == 1
@@ -193,7 +207,11 @@ fn describe_method(method: &Method) -> String {
         "{} ({}){}",
         method.name.replace(['_', '.', '-'], " "),
         method.side_effect,
-        if arguments.is_empty() { String::new() } else { format!(", takes {}", arguments.join(", ")) }
+        if arguments.is_empty() {
+            String::new()
+        } else {
+            format!(", takes {}", arguments.join(", "))
+        }
     )
 }
 
@@ -202,12 +220,19 @@ fn describe_method(method: &Method) -> String {
 fn partition(names: Vec<String>) -> Vec<(String, Vec<String>)> {
     let prefix = |name: &str, words: usize| -> String {
         let parts: Vec<&str> = name.split(['_', '.', '-']).collect();
-        parts[..words.min(parts.len().saturating_sub(1)).max(1).min(parts.len())].join("_")
+        parts[..words
+            .min(parts.len().saturating_sub(1))
+            .max(1)
+            .min(parts.len())]
+            .join("_")
     };
     for words in (1..=4).rev() {
         let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for name in &names {
-            groups.entry(prefix(name, words)).or_default().push(name.clone());
+            groups
+                .entry(prefix(name, words))
+                .or_default()
+                .push(name.clone());
         }
         if groups.len() <= MAX_OPTIONS && groups.values().all(|g| g.len() <= MAX_OPTIONS) {
             return groups.into_iter().collect();
@@ -217,7 +242,12 @@ fn partition(names: Vec<String>) -> Vec<(String, Vec<String>)> {
     names
         .chunks(MAX_OPTIONS)
         .enumerate()
-        .map(|(i, chunk)| (format!("{}_to_{}_{i}", chunk[0], chunk[chunk.len() - 1]), chunk.to_vec()))
+        .map(|(i, chunk)| {
+            (
+                format!("{}_to_{}_{i}", chunk[0], chunk[chunk.len() - 1]),
+                chunk.to_vec(),
+            )
+        })
         .collect()
 }
 
@@ -230,7 +260,10 @@ fn describe_flag(flag: &Flag) -> String {
 }
 
 pub async fn run(catalog: &Catalog, request: &str, show: bool) -> Result<()> {
-    ensure!(!request.trim().is_empty(), "usage: zcall ask \"<what you want done>\"");
+    ensure!(
+        !request.trim().is_empty(),
+        "usage: zcall ask \"<what you want done>\""
+    );
     let jev = std::sync::Arc::new(Jev::new(show)?);
 
     // Request 1 (fan-out): which plugin, whether an operation is asked for at
@@ -239,7 +272,9 @@ pub async fn run(catalog: &Catalog, request: &str, show: bool) -> Result<()> {
     let mut systems = BTreeMap::new();
     let mut catalog_methods: BTreeMap<String, BTreeMap<String, Method>> = BTreeMap::new();
     for plugin in catalog.plugins() {
-        let Some(schema) = catalog.schema(&plugin) else { continue };
+        let Some(schema) = catalog.schema(&plugin) else {
+            continue;
+        };
         let description = Some(schema.description)
             .filter(|d| !d.is_empty())
             .unwrap_or_else(|| plugin.replace('_', " "));
@@ -250,16 +285,25 @@ pub async fn run(catalog: &Catalog, request: &str, show: bool) -> Result<()> {
         systems.insert(plugin.clone(), description);
         catalog_methods.insert(plugin, methods);
     }
-    ensure!(!systems.is_empty(), "the 3tchedFS mount {} declares no methods", catalog.path().display());
+    ensure!(
+        !systems.is_empty(),
+        "the 3tchedFS mount {} declares no methods",
+        catalog.path().display()
+    );
     let mut questions = Map::new();
     questions.insert(
         "system".into(),
-        choice("Which system in `systems` does `request` want to act on?".into(), systems.clone()),
+        choice(
+            "Which system in `systems` does `request` want to act on?".into(),
+            systems.clone(),
+        ),
     );
     // Reads and actions are separate judgments; either one is a call.
     questions.insert(
         "asks_info".into(),
-        yes_no("Does `request` ask for information held by one of the systems in `systems`?".into()),
+        yes_no(
+            "Does `request` ask for information held by one of the systems in `systems`?".into(),
+        ),
     );
     questions.insert(
         "asks_action".into(),
@@ -276,7 +320,10 @@ pub async fn run(catalog: &Catalog, request: &str, show: bool) -> Result<()> {
         }
         let question = format!("Which {plugin} operation does `request` want to run?");
         if methods.len() <= MAX_OPTIONS {
-            let criteria = methods.values().map(|m| (m.name.clone(), describe_method(m))).collect();
+            let criteria = methods
+                .values()
+                .map(|m| (m.name.clone(), describe_method(m)))
+                .collect();
             questions.insert(format!("m{index}"), choice(question, criteria));
             continue;
         }
@@ -285,7 +332,14 @@ pub async fn run(catalog: &Catalog, request: &str, show: bool) -> Result<()> {
             .iter()
             .map(|(group, members)| {
                 let sample: Vec<&str> = members.iter().take(6).map(String::as_str).collect();
-                (group.clone(), format!("{} operations such as {}", group.replace(['_', '.', '-'], " "), sample.join(", ")))
+                (
+                    group.clone(),
+                    format!(
+                        "{} operations such as {}",
+                        group.replace(['_', '.', '-'], " "),
+                        sample.join(", ")
+                    ),
+                )
             })
             .collect();
         questions.insert(format!("g{index}"), choice(question, criteria));
@@ -299,7 +353,13 @@ pub async fn run(catalog: &Catalog, request: &str, show: bool) -> Result<()> {
                 .collect();
             questions.insert(
                 format!("g{index}_{group_index}"),
-                choice(format!("Which {plugin} {} operation does `request` want to run?", group.replace(['_', '.', '-'], " ")), criteria),
+                choice(
+                    format!(
+                        "Which {plugin} {} operation does `request` want to run?",
+                        group.replace(['_', '.', '-'], " ")
+                    ),
+                    criteria,
+                ),
             );
         }
         grouped.insert(index, groups);
@@ -335,7 +395,9 @@ pub async fn run(catalog: &Catalog, request: &str, show: bool) -> Result<()> {
         .take(TOP_PLUGINS)
         .filter(|(_, p)| *p >= MIN_PLUGIN_P)
     {
-        let Some(index) = ids.iter().position(|id| *id == plugin) else { continue };
+        let Some(index) = ids.iter().position(|id| *id == plugin) else {
+            continue;
+        };
         let methods = &catalog_methods[&plugin];
         let within = if methods.len() == 1 {
             vec![(methods.keys().next().cloned().unwrap_or_default(), 1.0)]
@@ -343,11 +405,16 @@ pub async fn run(catalog: &Catalog, request: &str, show: bool) -> Result<()> {
             // P(group) × P(method | group), best first.
             let mut combined = Vec::new();
             for (group, p_group) in ranked(&answers, &format!("g{index}")).into_iter().take(3) {
-                let Some(group_index) = groups.iter().position(|(g, _)| *g == group) else { continue };
+                let Some(group_index) = groups.iter().position(|(g, _)| *g == group) else {
+                    continue;
+                };
                 let members = &groups[group_index].1;
                 if members.len() == 1 {
                     combined.push((members[0].clone(), p_group));
-                } else if let Some((name, p)) = ranked(&answers, &format!("g{index}_{group_index}")).into_iter().next() {
+                } else if let Some((name, p)) = ranked(&answers, &format!("g{index}_{group_index}"))
+                    .into_iter()
+                    .next()
+                {
                     combined.push((name, p_group * p));
                 }
             }
@@ -357,7 +424,10 @@ pub async fn run(catalog: &Catalog, request: &str, show: bool) -> Result<()> {
             ranked(&answers, &format!("m{index}"))
         };
         for (method, p_method) in within.into_iter().take(FINALISTS_PER_PLUGIN) {
-            if !finalists.iter().any(|(p, m, _)| *p == plugin && *m == method) {
+            if !finalists
+                .iter()
+                .any(|(p, m, _)| *p == plugin && *m == method)
+            {
                 finalists.push((plugin.clone(), method, p_plugin * p_method));
             }
         }
@@ -374,14 +444,21 @@ pub async fn run(catalog: &Catalog, request: &str, show: bool) -> Result<()> {
                 let decl = catalog_methods.get(plugin)?.get(method)?;
                 Some((
                     format!("{plugin}.{method}"),
-                    format!("{plugin} ({}): {}", systems.get(plugin).cloned().unwrap_or_default(), describe_method(decl)),
+                    format!(
+                        "{plugin} ({}): {}",
+                        systems.get(plugin).cloned().unwrap_or_default(),
+                        describe_method(decl)
+                    ),
                 ))
             })
             .collect();
         let mut questions = Map::new();
         questions.insert(
             "finalist".into(),
-            choice("Which operation does `request` want to run?".into(), criteria.clone()),
+            choice(
+                "Which operation does `request` want to run?".into(),
+                criteria.clone(),
+            ),
         );
         // The Choice always picks; this says whether anything fits.
         questions.insert(
@@ -389,14 +466,19 @@ pub async fn run(catalog: &Catalog, request: &str, show: bool) -> Result<()> {
             yes_no("Does one of the operations in `operations` do what `request` asks?".into()),
         );
         let answers = jev
-            .ask_all(json!({"request": request, "operations": criteria}), questions)
+            .ask_all(
+                json!({"request": request, "operations": criteria}),
+                questions,
+            )
             .await?;
         fits_any = noul(&answers, "any_fits").unwrap_or(0.0);
         let (key, p) = ranked(&answers, "finalist")
             .into_iter()
             .next()
             .context("JEV returned no operation")?;
-        let (plugin, method) = key.split_once('.').context("JEV picked an unknown operation")?;
+        let (plugin, method) = key
+            .split_once('.')
+            .context("JEV picked an unknown operation")?;
         if fits_any < NO {
             bail!(
                 "no sealed operation fits that request (p={fits_any:.2}); closest was {key} \
@@ -420,7 +502,10 @@ pub async fn run(catalog: &Catalog, request: &str, show: bool) -> Result<()> {
     for (index, flag) in flags.iter().enumerate() {
         let subject = describe_flag(flag);
         if is_switch(&flag.schema) {
-            questions.insert(format!("on{index}"), yes_no(format!("Does `request` ask for {subject} to be turned on?")));
+            questions.insert(
+                format!("on{index}"),
+                yes_no(format!("Does `request` ask for {subject} to be turned on?")),
+            );
             plans.push((flag.clone(), vec![]));
             continue;
         }
@@ -449,25 +534,37 @@ pub async fn run(catalog: &Catalog, request: &str, show: bool) -> Result<()> {
         if options.is_empty() {
             continue;
         }
-        questions.insert(format!("set{index}"), yes_no(format!("Does `request` give a value for {subject}?")));
+        questions.insert(
+            format!("set{index}"),
+            yes_no(format!("Does `request` give a value for {subject}?")),
+        );
         if options.len() > 1 {
             let criteria = options
                 .iter()
                 .map(|o| (o.clone(), format!("{subject} is `{o}`")))
                 .collect();
-            questions.insert(format!("val{index}"), choice(format!("What value does `request` give for {subject}?"), criteria));
+            questions.insert(
+                format!("val{index}"),
+                choice(
+                    format!("What value does `request` give for {subject}?"),
+                    criteria,
+                ),
+            );
         }
         plans.push((flag.clone(), options));
     }
     let answers = if questions.is_empty() {
         Map::new()
     } else {
-        jev.ask_all(json!({"request": request, "operation": key}), questions).await?
+        jev.ask_all(json!({"request": request, "operation": key}), questions)
+            .await?
     };
 
     // Decisions, in code.
     let mut line = vec!["zcall".to_owned(), plugin.clone(), method.name.clone()];
-    let mut notes = vec![format!("{key}  (method p={method_p:.2}, operation p={fits:.2})")];
+    let mut notes = vec![format!(
+        "{key}  (method p={method_p:.2}, operation p={fits:.2})"
+    )];
     for (flag, options) in &plans {
         let index = flags.iter().position(|f| f.key == flag.key).unwrap_or(0);
         if is_switch(&flag.schema) {
@@ -482,44 +579,68 @@ pub async fn run(catalog: &Catalog, request: &str, show: bool) -> Result<()> {
         let (value, p) = if options.len() == 1 {
             (options[0].clone(), set)
         } else {
-            ranked(&answers, &format!("val{index}")).into_iter().next().unwrap_or_default()
+            ranked(&answers, &format!("val{index}"))
+                .into_iter()
+                .next()
+                .unwrap_or_default()
         };
         // A required flag is filled in the unsettled band (flagged UNSURE),
         // never when JEV says the request gives no value.
         if set >= YES || (flag.required && set > NO && !value.is_empty()) {
             if set < YES {
-                notes.push(format!("{} {value}  UNSURE (required; given p={set:.2}) — check it", flag.flag));
+                notes.push(format!(
+                    "{} {value}  UNSURE (required; given p={set:.2}) — check it",
+                    flag.flag
+                ));
             } else {
                 notes.push(format!("{} {value}  p={p:.2}", flag.flag));
             }
             line.push(flag.flag.clone());
             line.push(value);
         } else if flag.required {
-            notes.push(format!("{} MISSING (required) — add it yourself", flag.flag));
+            notes.push(format!(
+                "{} MISSING (required) — add it yourself",
+                flag.flag
+            ));
         } else if set > NO && !value.is_empty() {
             // Unsettled band: shown, not added.
-            notes.push(format!("maybe {} {value}  (given p={set:.2}, not added)", flag.flag));
+            notes.push(format!(
+                "maybe {} {value}  (given p={set:.2}, not added)",
+                flag.flag
+            ));
         }
     }
     if method.side_effect == "mutation" {
         notes.push("mutating method: add --yes to run it".into());
     }
     if fits < YES {
-        notes.push(format!("JEV is unsure the request names an operation (p={fits:.2})"));
+        notes.push(format!(
+            "JEV is unsure the request names an operation (p={fits:.2})"
+        ));
     }
     if fits_any < YES {
-        notes.push(format!("JEV is unsure any sealed operation fits (p={fits_any:.2}) — check it"));
+        notes.push(format!(
+            "JEV is unsure any sealed operation fits (p={fits_any:.2}) — check it"
+        ));
     }
     for note in notes {
         eprintln!("# {note}");
     }
-    println!("{}", line.iter().map(|w| shell_quote(w)).collect::<Vec<_>>().join(" "));
+    println!(
+        "{}",
+        line.iter()
+            .map(|w| shell_quote(w))
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
     Ok(())
 }
 
 fn shell_quote(word: &str) -> String {
     if !word.is_empty()
-        && word.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./:=,@%+".contains(&b))
+        && word
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_./:=,@%+".contains(&b))
     {
         word.to_owned()
     } else {

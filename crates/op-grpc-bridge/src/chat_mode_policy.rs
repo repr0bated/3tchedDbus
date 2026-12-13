@@ -405,13 +405,25 @@ mod tests {
         let cp = grants(&[CONTROL_PLANE_GRANT]);
         assert_eq!(
             allowed_modes(&cp, SessionKind::Subsidiary),
-            vec![ChatMode::ControlPlane, ChatMode::Accountability, ChatMode::NotebookLm, ChatMode::UiRender]
+            vec![
+                ChatMode::ControlPlane,
+                ChatMode::Accountability,
+                ChatMode::NotebookLm,
+                ChatMode::UiRender
+            ]
         );
         assert_eq!(
             allowed_modes(&grants(&[]), SessionKind::Subsidiary),
-            vec![ChatMode::Accountability, ChatMode::NotebookLm, ChatMode::UiRender]
+            vec![
+                ChatMode::Accountability,
+                ChatMode::NotebookLm,
+                ChatMode::UiRender
+            ]
         );
-        assert_eq!(mode_label(ChatMode::ControlPlane, SessionKind::Subsidiary), "Admin");
+        assert_eq!(
+            mode_label(ChatMode::ControlPlane, SessionKind::Subsidiary),
+            "Admin"
+        );
         assert_eq!(
             default_mode(&cp, SessionKind::Subsidiary),
             ChatMode::ControlPlane
@@ -442,8 +454,15 @@ mod tests {
     #[test]
     fn project_is_offered_to_no_one_yet() {
         let all = grants(&[CONTROL_PLANE_GRANT]);
-        for kind in [SessionKind::Identity, SessionKind::Subsidiary, SessionKind::ControlPlaneChatbot] {
-            assert!(!allowed_modes(&all, kind).contains(&ChatMode::Project), "{kind:?}");
+        for kind in [
+            SessionKind::Identity,
+            SessionKind::Subsidiary,
+            SessionKind::ControlPlaneChatbot,
+        ] {
+            assert!(
+                !allowed_modes(&all, kind).contains(&ChatMode::Project),
+                "{kind:?}"
+            );
         }
     }
 

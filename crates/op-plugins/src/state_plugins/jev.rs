@@ -69,7 +69,10 @@ pub fn prepare_build_contract() {
 pub async fn dispatch(method: &str, value: &Value, source: &SdkCliState) -> Result<Value> {
     let judgment = super::sdk_cli::dispatch(method, value, source, &KIND).await?;
     anyhow::ensure!(
-        judgment.get("model").and_then(Value::as_str).is_some_and(|model| !model.is_empty())
+        judgment
+            .get("model")
+            .and_then(Value::as_str)
+            .is_some_and(|model| !model.is_empty())
             && judgment.get("answers").is_some_and(Value::is_object),
         "jev {method} output is missing model or answers"
     );

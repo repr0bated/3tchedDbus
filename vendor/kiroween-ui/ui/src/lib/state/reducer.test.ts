@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import { FeedReducer, type Frame } from './reducer';
 
-const plugins = ['chat_router', 'incus', 'json_render'];
+const plugins = ['threetched', 'incus', 'json_render'];
 const paths = ['/org/opdbus/v1/plugins/x', '/org/opdbus/v1/plugins/x/a', '/org/opdbus/v1/plugins/x/a/b', '/org/opdbus/v1/plugins/x/c'];
 
 const frameArb: fc.Arbitrary<Frame> = fc.record({

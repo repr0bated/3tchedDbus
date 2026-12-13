@@ -1,7 +1,6 @@
-//! Shared LLM projection types used by `chat_router` and `antigravity`.
+//! LLM projection types and UI surface metadata for plugin schemas.
 //!
-//! These structs define the common schema surface that both plugins expose at
-//! the top level: provider catalog, model routes, router metadata, tool
+//! These structs describe provider catalogs, model routes, router metadata, tool
 //! definitions, configuration schema, UI surfaces, and structured output
 //! controls. Each struct derives `schemars::JsonSchema` so the D-Bus
 //! projection is generated directly from the type.
@@ -271,11 +270,9 @@ pub struct UiSurface {
 
 /// Rewrite shared `llm-projection` subids so they are plugin-specific.
 ///
-/// Both `antigravity` and `chat_router` flatten the shared [`LlmProjection`] struct,
-/// so without this rewrite the top-level projection subids collide. The rewrite
-/// replaces the subject token `llm-projection` with `{plugin_name}-llm-projection` in
-/// every top-level subid carried by the schema (nested `$defs` subids are not
-/// stored in `PluginSchema.subids` and therefore are not touched here).
+/// Plugins that flatten [`LlmProjection`] use this to avoid top-level subid
+/// collisions. It replaces `llm-projection` with `{plugin_name}-llm-projection`
+/// in each entry of `PluginSchema.subids`.
 pub fn rewrite_projection_subids_for_plugin(
     schema: &mut op_state_store::PluginSchema,
     plugin_name: &str,
@@ -332,7 +329,7 @@ pub struct StructuredOutput {
     pub refusals_as_none: bool,
 }
 
-/// Shared LLM projection embedded by both `chat_router` and `antigravity`.
+/// Composed LLM projection fields for plugin schemas.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[schemars(extend("x-oscal-subid" = "sch.software.llm-projection.schema@v1"))]
 pub struct LlmProjection {

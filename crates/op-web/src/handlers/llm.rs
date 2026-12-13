@@ -46,25 +46,8 @@ pub struct LlmProvidersResponse {
 pub async fn llm_status_handler(
     Extension(state): Extension<Arc<AppState>>,
 ) -> Result<Json<LlmStatusResponse>, (StatusCode, String)> {
-    let mut provider = state.chat_manager.current_provider().await.to_string();
-    let mut model = state.chat_manager.current_model().await;
-    if let Some((selected_provider, selected_model)) =
-        crate::chat_router_routes::selected_provider_model()
-            .await
-            .map_err(|error| {
-                (
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    format!("committed chat_router state unavailable: {error}"),
-                )
-            })?
-    {
-        if !selected_provider.is_empty() {
-            provider = selected_provider;
-        }
-        if !selected_model.is_empty() {
-            model = selected_model;
-        }
-    }
+    let provider = state.chat_manager.current_provider().await.to_string();
+    let model = state.chat_manager.current_model().await;
     let available = !state.chat_manager.available_providers().is_empty();
     let model_non_sandboxed = state.chat_manager.current_model_non_sandboxed().await;
     let providers: Vec<LlmProviderCard> = state

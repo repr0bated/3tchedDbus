@@ -91,11 +91,7 @@ pub struct UnknownSubidCategory(pub String);
 
 impl fmt::Display for UnknownSubidCategory {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "category {:?} not one of {SUBID_CATEGORIES:?}",
-            self.0
-        )
+        write!(f, "category {:?} not one of {SUBID_CATEGORIES:?}", self.0)
     }
 }
 
@@ -411,8 +407,20 @@ mod tests {
 
     #[test]
     fn error_messages_name_the_bad_part() {
-        assert!(validate_subid("qry.service.a.b").unwrap_err().contains("category \"qry\""));
-        assert!(validate_subid("obs.nope.a.b").unwrap_err().contains("component-type"));
-        assert!(validate_subid("obs.service.a.b@v0").unwrap_err().contains("@vN"));
+        assert!(
+            validate_subid("qry.service.a.b")
+                .unwrap_err()
+                .contains("category \"qry\"")
+        );
+        assert!(
+            validate_subid("obs.nope.a.b")
+                .unwrap_err()
+                .contains("component-type")
+        );
+        assert!(
+            validate_subid("obs.service.a.b@v0")
+                .unwrap_err()
+                .contains("@vN")
+        );
     }
 }

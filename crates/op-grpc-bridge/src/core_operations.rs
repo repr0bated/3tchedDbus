@@ -194,54 +194,117 @@ impl PersistentCore {
                 state.result_digest = result_digest.clone();
             }
             LedgerAction::State { orchestration, .. } => {
-                if let Some((delta, version)) = orchestration.as_ref().filter(|delta| delta.domain == "workstacks")
-                    .and_then(|delta| delta.version.as_ref().map(|version| (delta, version))) {
-                    let kind = if delta.key.starts_with("role:") { Some("role") }
-                        else if delta.key.starts_with("policy:") { Some("policy") } else { None };
+                if let Some((delta, version)) = orchestration
+                    .as_ref()
+                    .filter(|delta| delta.domain == "workstacks")
+                    .and_then(|delta| delta.version.as_ref().map(|version| (delta, version)))
+                {
+                    let kind = if delta.key.starts_with("role:") {
+                        Some("role")
+                    } else if delta.key.starts_with("policy:") {
+                        Some("policy")
+                    } else {
+                        None
+                    };
                     if let Some(kind) = kind {
-                        let publication = record.action.publications().iter().find(|publication|
-                            publication.scope == record.owner && publication.plugin_id == "workstacks")
+                        let publication = record
+                            .action
+                            .publications()
+                            .iter()
+                            .find(|publication| {
+                                publication.scope == record.owner
+                                    && publication.plugin_id == "workstacks"
+                            })
                             .context("immutable definition has no original publication")?;
-                        self.validate_definition_delta(&record.owner, &delta.operation_id, kind, &record.event, &publication.schema_hash)?;
-                        let state = self.operations.get_mut(&(record.owner.clone(), delta.operation_id.clone()))
+                        self.validate_definition_delta(
+                            &record.owner,
+                            &delta.operation_id,
+                            kind,
+                            &record.event,
+                            &publication.schema_hash,
+                        )?;
+                        let state = self
+                            .operations
+                            .get_mut(&(record.owner.clone(), delta.operation_id.clone()))
                             .context("immutable definition has no management attempt")?;
-                        let method = if kind == "role" { "put_execution_role" } else { "put_utility_policy" };
-                        ensure!(state.method == method && version.revision == 1 && state.definition_version.is_none(),
-                            "immutable definition must be created once by its actual put operation");
-                        state.definition_version = Some((version.key.clone(), version.revision,
-                            MethodEventProof { event_id: record.event.event_id, event_hash: record.event.event_hash.clone() }));
+                        let method = if kind == "role" {
+                            "put_execution_role"
+                        } else {
+                            "put_utility_policy"
+                        };
+                        ensure!(
+                            state.method == method
+                                && version.revision == 1
+                                && state.definition_version.is_none(),
+                            "immutable definition must be created once by its actual put operation"
+                        );
+                        state.definition_version = Some((
+                            version.key.clone(),
+                            version.revision,
+                            MethodEventProof {
+                                event_id: record.event.event_id,
+                                event_hash: record.event.event_hash.clone(),
+                            },
+                        ));
                     }
                 }
             }
-            LedgerAction::Control { record: control, final_transition } => {
+            LedgerAction::Control {
+                record: control,
+                final_transition,
+            } => {
                 self.validate_execution_control(&record.owner, control)?;
                 self.validate_control_predecessor(&record.owner, control, false)?;
-                ensure!(*final_transition == control.status.is_terminal(), "invalid checkpoint terminal transition");
+                ensure!(
+                    *final_transition == control.status.is_terminal(),
+                    "invalid checkpoint terminal transition"
+                );
                 if *final_transition {
                     let stats = self.control_stats.entry(record.owner.clone()).or_default();
                     if control.proof.is_some() {
-                        let state = self.operations.get_mut(&(record.owner.clone(), control.context.operation_id.clone()))
+                        let state = self
+                            .operations
+                            .get_mut(&(record.owner.clone(), control.context.operation_id.clone()))
                             .context("final checkpoint operation is absent")?;
-                        ensure!(state.control_terminal.is_none(), "duplicate core terminal checkpoint");
+                        ensure!(
+                            state.control_terminal.is_none(),
+                            "duplicate core terminal checkpoint"
+                        );
                         state.control_terminal = Some(control.status);
                         stats.total_executions += 1;
                         stats.total_duration_ms += control.duration_ms;
-                        *stats.executions_by_tool.entry(control.context.tool_name.clone()).or_default() += 1;
+                        *stats
+                            .executions_by_tool
+                            .entry(control.context.tool_name.clone())
+                            .or_default() += 1;
                         match control.status {
-                            op_execution_tracker::ExecutionStatus::Completed => stats.successful_executions += 1,
+                            op_execution_tracker::ExecutionStatus::Completed => {
+                                stats.successful_executions += 1
+                            }
                             status => {
                                 stats.failed_executions += 1;
-                                *stats.failures_by_tool.entry(control.context.tool_name.clone()).or_default() += 1;
-                                if status == op_execution_tracker::ExecutionStatus::FailedBeforeEffect {
+                                *stats
+                                    .failures_by_tool
+                                    .entry(control.context.tool_name.clone())
+                                    .or_default() += 1;
+                                if status
+                                    == op_execution_tracker::ExecutionStatus::FailedBeforeEffect
+                                {
                                     stats.failed_before_effect_executions += 1;
                                 }
                             }
                         }
                     } else {
                         match control.status {
-                            op_execution_tracker::ExecutionStatus::Denied => stats.denied_requests += 1,
-                            op_execution_tracker::ExecutionStatus::Cancelled => stats.cancelled_requests += 1,
-                            _ => anyhow::bail!("final request decision has no original operation proof"),
+                            op_execution_tracker::ExecutionStatus::Denied => {
+                                stats.denied_requests += 1
+                            }
+                            op_execution_tracker::ExecutionStatus::Cancelled => {
+                                stats.cancelled_requests += 1
+                            }
+                            _ => anyhow::bail!(
+                                "final request decision has no original operation proof"
+                            ),
                         }
                     }
                 }
@@ -254,28 +317,51 @@ impl PersistentCore {
     /// attempt. A terminal transition may reconcile this original owner after
     /// grant revocation; it never admits another effect.
     pub(super) fn orchestration_attribution(
-        &self, operation: &MethodOperation, domain: &str,
+        &self,
+        operation: &MethodOperation,
+        domain: &str,
     ) -> Result<(StateScope, String, String, String)> {
         self.require_available()?;
-        let state = self.operations.get(&(operation.owner.clone(), operation.operation_id.clone()))
+        let state = self
+            .operations
+            .get(&(operation.owner.clone(), operation.operation_id.clone()))
             .context("orchestration owner has no durable operation")?;
-        ensure!(state.attempt == operation.state.attempt && state.plugin_id == domain
-            && state.schema_hash == operation.state.schema_hash
-            && state.capability_id == operation.state.capability_id,
-            "orchestration admission attribution differs from its durable attempt");
-        Ok((operation.owner.clone(), state.schema_hash.clone(), state.method.clone(), state.capability_id.clone()))
+        ensure!(
+            state.attempt == operation.state.attempt
+                && state.plugin_id == domain
+                && state.schema_hash == operation.state.schema_hash
+                && state.capability_id == operation.state.capability_id,
+            "orchestration admission attribution differs from its durable attempt"
+        );
+        Ok((
+            operation.owner.clone(),
+            state.schema_hash.clone(),
+            state.method.clone(),
+            state.capability_id.clone(),
+        ))
     }
 
     pub(super) fn recover_orchestration_operation(
-        &self, scope: &StateScope, id: &str, acceptance: &MethodEventProof,
+        &self,
+        scope: &StateScope,
+        id: &str,
+        acceptance: &MethodEventProof,
     ) -> Result<MethodOperation> {
         operation_id(id)?;
-        let state = self.operations.get(&(scope.clone(), id.to_owned()))
+        let state = self
+            .operations
+            .get(&(scope.clone(), id.to_owned()))
             .context("original orchestration operation is unavailable")?;
-        ensure!(state.status == MethodRecoveryStatus::Completed
-            && state.terminal.as_ref() == Some(acceptance),
-            "orchestration writer recovery requires its original completed acceptance proof");
-        Ok(MethodOperation { operation_id: id.to_owned(), owner: scope.clone(), state: state.clone() })
+        ensure!(
+            state.status == MethodRecoveryStatus::Completed
+                && state.terminal.as_ref() == Some(acceptance),
+            "orchestration writer recovery requires its original completed acceptance proof"
+        );
+        Ok(MethodOperation {
+            operation_id: id.to_owned(),
+            owner: scope.clone(),
+            state: state.clone(),
+        })
     }
 
     fn require_operation(&self, operation: &MethodOperation) -> Result<&OperationState> {
@@ -291,8 +377,12 @@ impl PersistentCore {
         Ok(state)
     }
 
-    pub(super) fn definition_attribution(&self, operation: &MethodOperation, kind: &str, put: bool)
-        -> Result<(StateScope, String, String, String)> {
+    pub(super) fn definition_attribution(
+        &self,
+        operation: &MethodOperation,
+        kind: &str,
+        put: bool,
+    ) -> Result<(StateScope, String, String, String)> {
         let state = self.require_operation(operation)?;
         let expected = match (kind, put) {
             ("role", true) => "put_execution_role",
@@ -301,39 +391,71 @@ impl PersistentCore {
             ("policy", false) => "disable_utility_policy",
             _ => anyhow::bail!("unknown native owner definition mutation"),
         };
-        ensure!(state.plugin_id == "workstacks" && state.method == expected,
-            "definition requires its original exact admitted management method");
-        Ok((operation.owner.clone(), state.schema_hash.clone(), state.method.clone(), state.capability_id.clone()))
+        ensure!(
+            state.plugin_id == "workstacks" && state.method == expected,
+            "definition requires its original exact admitted management method"
+        );
+        Ok((
+            operation.owner.clone(),
+            state.schema_hash.clone(),
+            state.method.clone(),
+            state.capability_id.clone(),
+        ))
     }
 
-    pub(super) fn validate_definition_delta(&self, scope: &StateScope, id: &str, kind: &str,
-        event: &op_state_store::ChainEvent, schema_hash: &str) -> Result<()> {
-        let state = self.operations.get(&(scope.clone(), id.to_owned())).context("definition writer attempt absent")?;
+    pub(super) fn validate_definition_delta(
+        &self,
+        scope: &StateScope,
+        id: &str,
+        kind: &str,
+        event: &op_state_store::ChainEvent,
+        schema_hash: &str,
+    ) -> Result<()> {
+        let state = self
+            .operations
+            .get(&(scope.clone(), id.to_owned()))
+            .context("definition writer attempt absent")?;
         let methods = match kind {
             "role" => ["put_execution_role", "disable_execution_role"],
             "policy" => ["put_utility_policy", "disable_utility_policy"],
             _ => anyhow::bail!("unknown native owner definition kind"),
         };
-        ensure!(state.plugin_id == "workstacks" && methods.contains(&state.method.as_str())
-            && state.terminal.is_none() && state.schema_hash == schema_hash
-            && event.event_id > state.attempt.event_id && event.plugin_id == state.plugin_id
-            && event.method_name.as_deref() == Some(state.method.as_str())
-            && event.capability_id.as_deref() == Some(state.capability_id.as_str()),
-            "definition state delta differs from its original live management attempt");
+        ensure!(
+            state.plugin_id == "workstacks"
+                && methods.contains(&state.method.as_str())
+                && state.terminal.is_none()
+                && state.schema_hash == schema_hash
+                && event.event_id > state.attempt.event_id
+                && event.plugin_id == state.plugin_id
+                && event.method_name.as_deref() == Some(state.method.as_str())
+                && event.capability_id.as_deref() == Some(state.capability_id.as_str()),
+            "definition state delta differs from its original live management attempt"
+        );
         Ok(())
     }
 
-    pub(super) fn definition_management_proof(&self, scope: &StateScope, id: &str, kind: &str, head: bool)
-        -> Result<MethodReceiptRecovery> {
+    pub(super) fn definition_management_proof(
+        &self,
+        scope: &StateScope,
+        id: &str,
+        kind: &str,
+        head: bool,
+    ) -> Result<MethodReceiptRecovery> {
         operation_id(id)?;
-        let state = self.operations.get(&(scope.clone(), id.to_owned())).context("original definition approval unavailable")?;
+        let state = self
+            .operations
+            .get(&(scope.clone(), id.to_owned()))
+            .context("original definition approval unavailable")?;
         let methods = match kind {
             "role" => ["put_execution_role", "disable_execution_role"],
             "policy" => ["put_utility_policy", "disable_utility_policy"],
             _ => anyhow::bail!("unknown owner definition kind"),
         };
-        ensure!(state.plugin_id == "workstacks" && (state.method == methods[0] || head && state.method == methods[1]),
-            "owner definition management approval remains unverified; needs review");
+        ensure!(
+            state.plugin_id == "workstacks"
+                && (state.method == methods[0] || head && state.method == methods[1]),
+            "owner definition management approval remains unverified; needs review"
+        );
         Ok(recovery(id, Some(state)))
     }
 
@@ -341,68 +463,136 @@ impl PersistentCore {
         self.require_operation(operation).map(|_| ())
     }
 
-    pub(super) fn definition_version_source(&self, scope: &StateScope, id: &str, key: &str, revision: u64)
-        -> Result<MethodEventProof> {
-        let state = self.operations.get(&(scope.clone(), id.to_owned())).context("original immutable version creator unavailable")?;
-        let (original_key, original_revision, proof) = state.definition_version.as_ref()
+    pub(super) fn definition_version_source(
+        &self,
+        scope: &StateScope,
+        id: &str,
+        key: &str,
+        revision: u64,
+    ) -> Result<MethodEventProof> {
+        let state = self
+            .operations
+            .get(&(scope.clone(), id.to_owned()))
+            .context("original immutable version creator unavailable")?;
+        let (original_key, original_revision, proof) = state
+            .definition_version
+            .as_ref()
             .context("immutable version has no typed original source; needs review")?;
-        ensure!(original_key == key && *original_revision == revision,
-            "immutable version differs from original publication");
+        ensure!(
+            original_key == key && *original_revision == revision,
+            "immutable version differs from original publication"
+        );
         Ok(proof.clone())
     }
 
-    pub(super) fn definition_management_reader(&self, operation: &MethodOperation, owner: &str, kind: &str) -> Result<()> {
+    pub(super) fn definition_management_reader(
+        &self,
+        operation: &MethodOperation,
+        owner: &str,
+        kind: &str,
+    ) -> Result<()> {
         let state = self.require_operation(operation)?;
         let methods = match kind {
-            "role" => ["get_execution_role", "list_execution_roles", "put_execution_role", "disable_execution_role"],
-            "policy" => ["get_utility_policy", "list_utility_policies", "put_utility_policy", "disable_utility_policy"],
+            "role" => [
+                "get_execution_role",
+                "list_execution_roles",
+                "put_execution_role",
+                "disable_execution_role",
+            ],
+            "policy" => [
+                "get_utility_policy",
+                "list_utility_policies",
+                "put_utility_policy",
+                "disable_utility_policy",
+            ],
             _ => anyhow::bail!("unknown management definition kind"),
         };
-        ensure!(matches!(&operation.owner, StateScope::Private { principal_id, .. } if principal_id == owner)
-            && state.plugin_id == "workstacks" && methods.contains(&state.method.as_str()),
-            "management read requires actual canonical-owner actor and exact native management method");
+        ensure!(
+            matches!(&operation.owner, StateScope::Private { principal_id, .. } if principal_id == owner)
+                && state.plugin_id == "workstacks"
+                && methods.contains(&state.method.as_str()),
+            "management read requires actual canonical-owner actor and exact native management method"
+        );
         Ok(())
     }
 
-
-
     pub(super) fn validate_execution_control(
-        &self, scope: &StateScope, record: &op_execution_tracker::ExecutionRecord,
+        &self,
+        scope: &StateScope,
+        record: &op_execution_tracker::ExecutionRecord,
     ) -> Result<()> {
         use op_execution_tracker::ExecutionStatus as Status;
         record.context.validate()?;
-        let StateScope::Private { principal_id, session_id } = scope else {
+        let StateScope::Private {
+            principal_id,
+            session_id,
+        } = scope
+        else {
             anyhow::bail!("execution control requires private scope");
         };
-        ensure!(record.context.executor_principal_id.as_deref() == Some(principal_id.as_str())
-            && record.context.executor_session_id.as_deref() == Some(session_id.as_str()),
-            "execution control scope differs from verified executor");
-        let state = self.operations.get(&(scope.clone(), record.context.operation_id.clone()));
+        ensure!(
+            record.context.executor_principal_id.as_deref() == Some(principal_id.as_str())
+                && record.context.executor_session_id.as_deref() == Some(session_id.as_str()),
+            "execution control scope differs from verified executor"
+        );
+        let state = self
+            .operations
+            .get(&(scope.clone(), record.context.operation_id.clone()));
         match (&record.proof, state) {
             (Some(proof), Some(state)) => {
                 proof.validate(&record.context.operation_id)?;
-                ensure!(state.control_terminal.is_none_or(|status| status == record.status),
-                    "final execution checkpoint is immutable");
-                ensure!(proof.attempt == state.attempt
-                    && proof.terminal == state.terminal
-                    && record.context.tool_name == format!("{}.{}", state.plugin_id, state.method)
-                    && record.context.attribution == state.attribution,
-                    "execution control differs from original operation proof");
+                ensure!(
+                    state
+                        .control_terminal
+                        .is_none_or(|status| status == record.status),
+                    "final execution checkpoint is immutable"
+                );
+                ensure!(
+                    proof.attempt == state.attempt
+                        && proof.terminal == state.terminal
+                        && record.context.tool_name
+                            == format!("{}.{}", state.plugin_id, state.method)
+                        && record.context.attribution == state.attribution,
+                    "execution control differs from original operation proof"
+                );
                 match record.status {
-                    Status::ReceiptCompleted | Status::Completed | Status::DomainFailed => ensure!(state.status == MethodRecoveryStatus::Completed,
-                        "execution control claims completion without a completed core operation"),
-                    Status::FailedBeforeEffect => ensure!(state.status == MethodRecoveryStatus::Failed,
-                        "execution control claims no effect without native refusal proof"),
-                    Status::Denied | Status::Cancelled | Status::Proposed | Status::Checking | Status::ReadyForAdmission =>
-                        anyhow::bail!("admitted operation cannot become an unattempted request"),
-                    Status::Admitted | Status::Running => ensure!(state.terminal.is_none(),
-                        "running execution already has a terminal method receipt"),
-                    Status::CancelRequested | Status::Interrupted | Status::OutcomeUnknown | Status::NeedsReview => {}
+                    Status::ReceiptCompleted | Status::Completed | Status::DomainFailed => ensure!(
+                        state.status == MethodRecoveryStatus::Completed,
+                        "execution control claims completion without a completed core operation"
+                    ),
+                    Status::FailedBeforeEffect => ensure!(
+                        state.status == MethodRecoveryStatus::Failed,
+                        "execution control claims no effect without native refusal proof"
+                    ),
+                    Status::Denied
+                    | Status::Cancelled
+                    | Status::Proposed
+                    | Status::Checking
+                    | Status::ReadyForAdmission => {
+                        anyhow::bail!("admitted operation cannot become an unattempted request")
+                    }
+                    Status::Admitted | Status::Running => ensure!(
+                        state.terminal.is_none(),
+                        "running execution already has a terminal method receipt"
+                    ),
+                    Status::CancelRequested
+                    | Status::Interrupted
+                    | Status::OutcomeUnknown
+                    | Status::NeedsReview => {}
                 }
             }
-            (None, None) => ensure!(!matches!(record.status,
-                Status::Admitted | Status::Running | Status::ReceiptCompleted | Status::Completed | Status::DomainFailed | Status::FailedBeforeEffect),
-                "execution control has no durable attempt"),
+            (None, None) => ensure!(
+                !matches!(
+                    record.status,
+                    Status::Admitted
+                        | Status::Running
+                        | Status::ReceiptCompleted
+                        | Status::Completed
+                        | Status::DomainFailed
+                        | Status::FailedBeforeEffect
+                ),
+                "execution control has no durable attempt"
+            ),
             _ => anyhow::bail!("execution control lost or invented its original attempt"),
         }
         Ok(())
@@ -416,45 +606,89 @@ impl BridgeCore {
     }
 
     pub(crate) fn verify_operation_result(
-        &self, id: &str, principal_id: &str, session_id: &str, result: &serde_json::Value,
+        &self,
+        id: &str,
+        principal_id: &str,
+        session_id: &str,
+        result: &serde_json::Value,
     ) -> Result<MethodReceiptRecovery> {
         operation_id(id)?;
         let scope = owner_scope(principal_id, session_id)?;
         let digest = Self::method_value_digest(result)?;
-        let _boundary = self.inner.commit.lock().map_err(|_| anyhow::anyhow!("bridge commit owner poisoned"))?;
-        let owner = self.inner.persistent.as_ref().context("durable bridge required")?
-            .lock().map_err(|_| anyhow::anyhow!("durable bridge owner poisoned"))?;
+        let _boundary = self
+            .inner
+            .commit
+            .lock()
+            .map_err(|_| anyhow::anyhow!("bridge commit owner poisoned"))?;
+        let owner = self
+            .inner
+            .persistent
+            .as_ref()
+            .context("durable bridge required")?
+            .lock()
+            .map_err(|_| anyhow::anyhow!("durable bridge owner poisoned"))?;
         owner.require_available()?;
-        let state = owner.operations.get(&(scope, id.to_owned())).context("original operation unavailable")?;
-        ensure!(state.status == MethodRecoveryStatus::Completed
-            && state.terminal.is_some() && state.result_digest.as_deref() == Some(digest.as_str()),
-            "original operation has no matching validated result binding");
+        let state = owner
+            .operations
+            .get(&(scope, id.to_owned()))
+            .context("original operation unavailable")?;
+        ensure!(
+            state.status == MethodRecoveryStatus::Completed
+                && state.terminal.is_some()
+                && state.result_digest.as_deref() == Some(digest.as_str()),
+            "original operation has no matching validated result binding"
+        );
         Ok(recovery(id, Some(state)))
     }
 
     pub(crate) fn verify_operation_binding(
-        &self, id: &str, principal_id: &str, session_id: &str, plugin: &str, method: &str,
-        schema_hash: &str, arguments: &serde_json::Value,
+        &self,
+        id: &str,
+        principal_id: &str,
+        session_id: &str,
+        plugin: &str,
+        method: &str,
+        schema_hash: &str,
+        arguments: &serde_json::Value,
         attribution: Option<&op_execution_tracker::DelegationAttribution>,
     ) -> Result<MethodReceiptRecovery> {
         operation_id(id)?;
         let scope = owner_scope(principal_id, session_id)?;
         let digest = argument_digest(arguments)?;
-        let _boundary = self.inner.commit.lock().map_err(|_| anyhow::anyhow!("bridge commit owner poisoned"))?;
-        let owner = self.inner.persistent.as_ref().context("durable bridge required")?
-            .lock().map_err(|_| anyhow::anyhow!("durable bridge owner poisoned"))?;
+        let _boundary = self
+            .inner
+            .commit
+            .lock()
+            .map_err(|_| anyhow::anyhow!("bridge commit owner poisoned"))?;
+        let owner = self
+            .inner
+            .persistent
+            .as_ref()
+            .context("durable bridge required")?
+            .lock()
+            .map_err(|_| anyhow::anyhow!("durable bridge owner poisoned"))?;
         owner.require_available()?;
-        let state = owner.operations.get(&(scope, id.to_owned())).context("original operation unavailable")?;
+        let state = owner
+            .operations
+            .get(&(scope, id.to_owned()))
+            .context("original operation unavailable")?;
         owner
             .pin(&self.inner.catalog, plugin, schema_hash)
             .context("original operation request or orchestration binding differs")?;
         owner
             .pin(&self.inner.catalog, plugin, &state.schema_hash)
             .context("original operation request or orchestration binding differs")?;
-        ensure!(state.plugin_id == plugin && state.method == method
-            && state.request_digest.as_deref().unwrap_or(&state.arguments_digest) == digest.as_str()
-            && state.attribution.as_ref() == attribution,
-            "original operation request or orchestration binding differs");
+        ensure!(
+            state.plugin_id == plugin
+                && state.method == method
+                && state
+                    .request_digest
+                    .as_deref()
+                    .unwrap_or(&state.arguments_digest)
+                    == digest.as_str()
+                && state.attribution.as_ref() == attribution,
+            "original operation request or orchestration binding differs"
+        );
         Ok(recovery(id, Some(state)))
     }
 
@@ -485,13 +719,29 @@ impl BridgeCore {
     }
 
     pub(crate) fn begin_operation_attributed(
-        &self, operation_id: &str, principal_id: &str, session_id: &str,
-        mutation: &CoreMutation, schema_hash: &str,
+        &self,
+        operation_id: &str,
+        principal_id: &str,
+        session_id: &str,
+        mutation: &CoreMutation,
+        schema_hash: &str,
         attribution: Option<&op_execution_tracker::DelegationAttribution>,
         request_digest: &str,
     ) -> Result<MethodOperation> {
-        self.begin_operation_inner(operation_id, principal_id, session_id, mutation, schema_hash, attribution, Some(request_digest))
-            .map_err(|_| anyhow::anyhow!("method_attempt_unavailable; operation_id={operation_id}; recover before retry"))
+        self.begin_operation_inner(
+            operation_id,
+            principal_id,
+            session_id,
+            mutation,
+            schema_hash,
+            attribution,
+            Some(request_digest),
+        )
+        .map_err(|_| {
+            anyhow::anyhow!(
+                "method_attempt_unavailable; operation_id={operation_id}; recover before retry"
+            )
+        })
     }
 
     fn begin_operation_inner(
@@ -506,7 +756,10 @@ impl BridgeCore {
     ) -> Result<MethodOperation> {
         operation_id(id)?;
         if let Some(digest) = request_digest {
-            ensure!(blake3::Hash::from_hex(digest).is_ok(), "actual method request binding is invalid");
+            ensure!(
+                blake3::Hash::from_hex(digest).is_ok(),
+                "actual method request binding is invalid"
+            );
         }
         let scope = owner_scope(principal_id, session_id)?;
         ensure!(
@@ -514,9 +767,12 @@ impl BridgeCore {
             "method attempt requires receiver-authenticated principal"
         );
         if let Some(attribution) = attribution {
-            ensure!(attribution.executor_principal_id == principal_id
-                && attribution.executor_session_id == session_id && attribution.policy_revision > 0,
-                "operation delegation attribution differs from its verified executor");
+            ensure!(
+                attribution.executor_principal_id == principal_id
+                    && attribution.executor_session_id == session_id
+                    && attribution.policy_revision > 0,
+                "operation delegation attribution differs from its verified executor"
+            );
         }
         let digest = argument_digest(&mutation.value)?;
         super::projection::path_segments(&mutation.plugin_id, &mutation.object_path)?;
@@ -678,13 +934,22 @@ impl BridgeCore {
         } else {
             (MethodRecoveryStatus::Unknown, "invalid_backend_result")
         };
-        let result_digest = result.as_ref().ok().map(|result| Self::method_value_digest(result)).transpose()?;
+        let result_digest = result
+            .as_ref()
+            .ok()
+            .map(|result| Self::method_value_digest(result))
+            .transpose()?;
         let state = owner.commit_with_updates(
             &self.inner.catalog,
             operation.owner.clone(),
             commit,
             updates,
-            Some((operation.operation_id.clone(), status, code.into(), result_digest)),
+            Some((
+                operation.operation_id.clone(),
+                status,
+                code.into(),
+                result_digest,
+            )),
             None,
         )?;
         let receipt = result.and_then(|result| {

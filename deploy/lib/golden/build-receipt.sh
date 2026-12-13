@@ -6,8 +6,9 @@
 # build records execution only. Cut and activation never seal.
 NATIVE_ARTIFACT_DIR=/opt/op-build/target/x86_64-unknown-linux-gnu/release
 SOURCE_MOUNT=/opt/op-build.src
-# Build inputs only: workspace manifests, crates, vendored crates, optional
-# toolchain/config, plus the exact out-of-crates files crates include_str!/include_bytes!.
+# Build/release inputs only: workspace manifests, crates, vendored crates,
+# optional toolchain/config, exact include_str!/include_bytes! files, and the
+# adapter's root-executed unit/lifecycle declaration staged into the release.
 # Any directory named target or target-* (any depth) and .git are excluded.
 SOURCE_REQUIRED_INPUTS=(Cargo.toml Cargo.lock crates)
 SOURCE_OPTIONAL_INPUTS=(vendor .cargo rust-toolchain rust-toolchain.toml
@@ -21,6 +22,9 @@ SOURCE_OPTIONAL_INPUTS=(vendor .cargo rust-toolchain rust-toolchain.toml
     deploy/config/toolsets/cognitive.toolsets.json
     deploy/runit/libexec-3tched/emqx-prepare
     deploy/runit/libexec-3tched/opdbus-rundirs-up
+    deploy/runit/enabled-services
+    deploy/runit/op-browser-route-adapter
+    deploy/runit/op-perspective-tls-projector
     deploy/runit/opdbus-rundirs/run
     deploy/security/capability-grants.json)
 source_digest() {
@@ -103,6 +107,9 @@ verify_release_inputs() {
     [[ $(sha256sum "$base/usr/share/op-dbus/plugin-blobs/.manifest.json" | cut -d' ' -f1) == "$(jq -er .catalog_manifest_sha256 "$seal")" ]] || die 'same-source catalog is not staged in the OS snapshot'
     # GUI is part of the same release contract as the sealed catalog.
     verify_ui_stage "$base"
+    # A root-executed first-install service is accepted only when its binary,
+    # immutable unit and lifecycle declaration are pinned by the same receipt.
+    browser_route_verify_release_provenance "$base"
 }
 # fstab binds /var/lib/golden-build/target onto $WORK/opt/op-build/target.
 # A snapshot of the OS subvolume does not include that mount, so the receipt
@@ -201,10 +208,12 @@ record_catalog_seal() {
     local host_persisted=/var/lib/opdbus/plugin-blobs
     local digest commit opblob_sha catalog publication staged=/usr/share/op-dbus/plugin-blobs manifest_sha tmp
     local stamp before='' candidate_ids staged_ids='' host_ids='' removed_staged removed_host report removals reviewed
+    ui_require_current_ui "$WORK"
     if [[ -f $seal && ! -L $seal ]] && (verify_release_inputs "$WORK" "$SOURCE_REPO") >/dev/null 2>&1; then
         log 'existing catalog seal receipt and staged catalog verified'
         return
     fi
+    verify_ui_stage "$WORK"
     verify_build_receipt "$WORK" "$SOURCE_REPO"
     digest=$(jq -er .source_digest "$receipt")
     commit=$(jq -er .source_commit "$receipt")

@@ -63,7 +63,10 @@ fn put(tx: &MultiTransaction, row: &LxdSubsidiary) -> std::result::Result<(), Co
         "?[session_id,document] <- [[$sid,$doc]] :put identity_lxd_subsidiaries {session_id => document}",
         BTreeMap::from([
             ("sid".into(), DataValue::Str(row.session_id.as_str().into())),
-            ("doc".into(), DataValue::Str(serde_json::to_string(row)?.into())),
+            (
+                "doc".into(),
+                DataValue::Str(serde_json::to_string(row)?.into()),
+            ),
         ]),
     )?;
     Ok(())
@@ -71,7 +74,10 @@ fn put(tx: &MultiTransaction, row: &LxdSubsidiary) -> std::result::Result<(), Co
 
 impl CozoGraphShuttle {
     pub fn lxd_subsidiaries(&self) -> std::result::Result<Vec<LxdSubsidiary>, CozoError> {
-        let _guard = self.identity_transaction.lock().map_err(|_| err("identity owner poisoned"))?;
+        let _guard = self
+            .identity_transaction
+            .lock()
+            .map_err(|_| err("identity owner poisoned"))?;
         let tx = self.db.multi_transaction(false);
         let rows = rows(&tx)?;
         commit_checked(&tx)?;
@@ -84,13 +90,21 @@ impl CozoGraphShuttle {
         if !row.native_uuid.is_empty() {
             return Err(err("a new LXD subsidiary has no native UUID"));
         }
-        let _guard = self.identity_transaction.lock().map_err(|_| err("identity owner poisoned"))?;
+        let _guard = self
+            .identity_transaction
+            .lock()
+            .map_err(|_| err("identity owner poisoned"))?;
         let tx = self.db.multi_transaction(true);
         for old in rows(&tx)? {
             if old.session_id == row.session_id {
-                let same = LxdSubsidiary { native_uuid: String::new(), ..old.clone() } == row;
+                let same = LxdSubsidiary {
+                    native_uuid: String::new(),
+                    ..old.clone()
+                } == row;
                 if !same || !old.native_uuid.is_empty() {
-                    return Err(err("LXD subsidiary already exists with another intent or UUID"));
+                    return Err(err(
+                        "LXD subsidiary already exists with another intent or UUID",
+                    ));
                 }
                 commit_checked(&tx)?;
                 return Ok(());
@@ -99,15 +113,22 @@ impl CozoGraphShuttle {
                 return Err(err("LXD subsidiary name belongs to another identity"));
             }
         }
-        let caller = read_one(&tx, &row.caller_session)?.0.record
+        let caller = read_one(&tx, &row.caller_session)?
+            .0
+            .record
             .ok_or_else(|| err("subsidiary parent absent"))?;
         let target = read_one(&tx, &row.session_id)?.0;
-        if caller.principal_kind.as_deref() != Some("human") || !caller.active
+        if caller.principal_kind.as_deref() != Some("human")
+            || !caller.active
             || caller.session_genesis != row.caller_genesis
             || op_identity::session::derive_principal_id(&caller.wireguard_pubkey) != row.actor_id
-            || target.revision != 0 || target.record.is_some() || target.genesis.is_some()
+            || target.revision != 0
+            || target.record.is_some()
+            || target.genesis.is_some()
         {
-            return Err(err("LXD subsidiary needs its live human parent and a fresh identity"));
+            return Err(err(
+                "LXD subsidiary needs its live human parent and a fresh identity",
+            ));
         }
         put(&tx, &row)?;
         commit_checked(&tx)?;
@@ -117,22 +138,34 @@ impl CozoGraphShuttle {
     /// Supersede an intent whose container the caller has proved absent. The
     /// parent, key, session and name stay fixed; only the request changes, and
     /// the next admission pins the new native UUID.
-    pub fn replace_lxd_subsidiary(&self, old: &LxdSubsidiary, row: LxdSubsidiary) -> std::result::Result<(), CozoError> {
+    pub fn replace_lxd_subsidiary(
+        &self,
+        old: &LxdSubsidiary,
+        row: LxdSubsidiary,
+    ) -> std::result::Result<(), CozoError> {
         validate(&row)?;
         let same = LxdSubsidiary {
-            request_json: row.request_json.clone(), native_uuid: String::new(), ..old.clone()
+            request_json: row.request_json.clone(),
+            native_uuid: String::new(),
+            ..old.clone()
         } == row;
         if !same {
             return Err(err("a replacement keeps its parent, key, session and name"));
         }
-        let _guard = self.identity_transaction.lock().map_err(|_| err("identity owner poisoned"))?;
+        let _guard = self
+            .identity_transaction
+            .lock()
+            .map_err(|_| err("identity owner poisoned"))?;
         let tx = self.db.multi_transaction(true);
         if !rows(&tx)?.contains(old) {
             return Err(err("LXD subsidiary intent changed"));
         }
-        let caller = read_one(&tx, &row.caller_session)?.0.record
+        let caller = read_one(&tx, &row.caller_session)?
+            .0
+            .record
             .ok_or_else(|| err("subsidiary parent absent"))?;
-        if caller.principal_kind.as_deref() != Some("human") || !caller.active
+        if caller.principal_kind.as_deref() != Some("human")
+            || !caller.active
             || caller.session_genesis != row.caller_genesis
             || op_identity::session::derive_principal_id(&caller.wireguard_pubkey) != row.actor_id
         {
@@ -144,10 +177,19 @@ impl CozoGraphShuttle {
     }
 
     /// Pin the verified native UUID once; a different UUID is never accepted.
-    pub fn bind_lxd_subsidiary(&self, session: &str, uuid: &str) -> std::result::Result<(), CozoError> {
-        let _guard = self.identity_transaction.lock().map_err(|_| err("identity owner poisoned"))?;
+    pub fn bind_lxd_subsidiary(
+        &self,
+        session: &str,
+        uuid: &str,
+    ) -> std::result::Result<(), CozoError> {
+        let _guard = self
+            .identity_transaction
+            .lock()
+            .map_err(|_| err("identity owner poisoned"))?;
         let tx = self.db.multi_transaction(true);
-        let mut row = rows(&tx)?.into_iter().find(|row| row.session_id == session)
+        let mut row = rows(&tx)?
+            .into_iter()
+            .find(|row| row.session_id == session)
             .ok_or_else(|| err("LXD subsidiary intent absent"))?;
         if row.native_uuid != uuid {
             if !row.native_uuid.is_empty() {

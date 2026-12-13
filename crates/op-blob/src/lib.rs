@@ -109,6 +109,15 @@ pub fn try_blobify_plugin_schema_with_identity(
     mut schema: op_state_store::PluginSchema,
     identity: Option<BlobIdentity>,
 ) -> Result<PluginObjectBlob, String> {
+    schema.validate_duplex_streams()?;
+    for stream in schema.duplex_streams.values() {
+        validate_subid(&stream.subid).map_err(|error| {
+            format!(
+                "plugin {plugin_id:?} duplex stream {:?}: {error}",
+                stream.name
+            )
+        })?;
+    }
     schema.name = blob::canonical_plugin_id(plugin_id);
     let canonical_value = blob::canonicalize_json_object_keys(
         serde_json::to_value(&schema)

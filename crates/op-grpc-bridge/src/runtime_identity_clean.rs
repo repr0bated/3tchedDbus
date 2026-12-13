@@ -579,10 +579,15 @@ pub(super) async fn provision(
     _request_operation: &str,
     preflight: bool,
 ) -> Result<JsonValue> {
-    if input.creation_mode != op_plugins::state_plugins::identity_sled::ContainerCreationMode::ReplaceChatbot {
+    if input.creation_mode
+        != op_plugins::state_plugins::identity_sled::ContainerCreationMode::ReplaceChatbot
+    {
         return native_attachment::provision(engine, store, actor, input, seal, preflight).await;
     }
-    ensure!(input.parent_principal_id.is_none(), "chatbot replacement has no parent authority");
+    ensure!(
+        input.parent_principal_id.is_none(),
+        "chatbot replacement has no parent authority"
+    );
     canonical_key(&input.wireguard_pubkey)?;
     let sid = op_identity::session::derive_session_id(&input.wireguard_pubkey);
     ensure!(

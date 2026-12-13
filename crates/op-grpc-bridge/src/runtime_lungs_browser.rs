@@ -46,14 +46,28 @@ pub(crate) struct BrowserReceivers {
 }
 
 impl BrowserReceivers {
-    pub(crate) fn register(&self, session_id: String, connection_id: u64, connection: zbus::Connection) -> Result<()> {
-        let mut receivers = self.by_session.lock().map_err(|_| anyhow::anyhow!("browser receivers poisoned"))?;
+    pub(crate) fn register(
+        &self,
+        session_id: String,
+        connection_id: u64,
+        connection: zbus::Connection,
+    ) -> Result<()> {
+        let mut receivers = self
+            .by_session
+            .lock()
+            .map_err(|_| anyhow::anyhow!("browser receivers poisoned"))?;
         ensure!(
             receivers.len() < MAX_RECEIVERS || receivers.contains_key(&session_id),
             "browser receiver bound reached"
         );
         // A newer connection of the same identity replaces the older one.
-        receivers.insert(session_id, Receiver { connection_id, connection });
+        receivers.insert(
+            session_id,
+            Receiver {
+                connection_id,
+                connection,
+            },
+        );
         Ok(())
     }
 
@@ -63,9 +77,17 @@ impl BrowserReceivers {
     /// - port free → claim succeeds
     /// - port held by the same `session_id` → refresh to this connection
     /// - port held by another `session_id` → `Err` (first wins; no steal)
-    pub(crate) fn claim_alias(&self, port: u16, session_id: &str, connection_id: u64) -> Result<()> {
+    pub(crate) fn claim_alias(
+        &self,
+        port: u16,
+        session_id: &str,
+        connection_id: u64,
+    ) -> Result<()> {
         ensure!(port != 0, "browser alias port must be non-zero");
-        let mut aliases = self.by_alias_port.lock().map_err(|_| anyhow::anyhow!("browser aliases poisoned"))?;
+        let mut aliases = self
+            .by_alias_port
+            .lock()
+            .map_err(|_| anyhow::anyhow!("browser aliases poisoned"))?;
         match aliases.get(&port) {
             Some(claim) if claim.session_id == session_id => {
                 aliases.insert(
@@ -115,7 +137,9 @@ impl BrowserReceivers {
     /// Push one accepted socket to the identity. No receiver, a failed call,
     /// or a refusal closes the socket; it never goes anywhere else.
     pub(crate) async fn push(&self, session_id: &str, fd: OwnedFd) -> Result<()> {
-        let connection = self.by_session.lock()
+        let connection = self
+            .by_session
+            .lock()
             .map_err(|_| anyhow::anyhow!("browser receivers poisoned"))?
             .get(session_id)
             .map(|receiver| receiver.connection.clone())
@@ -123,12 +147,21 @@ impl BrowserReceivers {
         let fd = zbus::zvariant::OwnedFd::from(fd);
         let reply = tokio::time::timeout(
             PUSH_TIMEOUT,
-            connection.call_method(None::<&str>, RECEIVER_PATH, Some(RECEIVER_INTERFACE), "ReceiveBrowser", &(fd,)),
+            connection.call_method(
+                None::<&str>,
+                RECEIVER_PATH,
+                Some(RECEIVER_INTERFACE),
+                "ReceiveBrowser",
+                &(fd,),
+            ),
         )
         .await
         .context("browser push timed out")?
         .context("browser push failed")?;
-        let accepted: bool = reply.body().deserialize().context("browser push reply is malformed")?;
+        let accepted: bool = reply
+            .body()
+            .deserialize()
+            .context("browser push reply is malformed")?;
         ensure!(accepted, "identity refused the browser socket");
         Ok(())
     }
@@ -163,7 +196,10 @@ impl BrowserReceivers {
                     .trim()
                     .parse()
                     .context("OP_BROWSER_ALIAS_LISTEN is not host:port")?;
-                ensure!(addr.port() != 0, "OP_BROWSER_ALIAS_LISTEN port must be non-zero");
+                ensure!(
+                    addr.port() != 0,
+                    "OP_BROWSER_ALIAS_LISTEN port must be non-zero"
+                );
                 Ok(Some(addr.port()))
             }
             _ => match std::env::var("OP_BROWSER_INGRESS_LISTEN") {
@@ -175,12 +211,18 @@ impl BrowserReceivers {
 
     #[cfg(test)]
     pub(crate) fn receiver_count(&self) -> usize {
-        self.by_session.lock().map(|receivers| receivers.len()).unwrap_or(0)
+        self.by_session
+            .lock()
+            .map(|receivers| receivers.len())
+            .unwrap_or(0)
     }
 
     #[cfg(test)]
     pub(crate) fn alias_count(&self) -> usize {
-        self.by_alias_port.lock().map(|aliases| aliases.len()).unwrap_or(0)
+        self.by_alias_port
+            .lock()
+            .map(|aliases| aliases.len())
+            .unwrap_or(0)
     }
 }
 
@@ -199,16 +241,24 @@ mod tests {
         }
     }
 
-    async fn pair() -> (zbus::Connection, zbus::Connection, tokio::sync::mpsc::Receiver<OwnedFd>) {
+    async fn pair() -> (
+        zbus::Connection,
+        zbus::Connection,
+        tokio::sync::mpsc::Receiver<OwnedFd>,
+    ) {
         let (host, container) = tokio::net::UnixStream::pair().unwrap();
         let (sender, received) = tokio::sync::mpsc::channel(4);
         let host = zbus::connection::Builder::unix_stream(host)
-            .server(zbus::Guid::generate()).unwrap().p2p()
+            .server(zbus::Guid::generate())
+            .unwrap()
+            .p2p()
             .auth_mechanism(zbus::connection::AuthMechanism::Anonymous)
             .build();
-        let container = zbus::connection::Builder::unix_stream(container).p2p()
+        let container = zbus::connection::Builder::unix_stream(container)
+            .p2p()
             .auth_mechanism(zbus::connection::AuthMechanism::Anonymous)
-            .serve_at(RECEIVER_PATH, Sink(sender)).unwrap()
+            .serve_at(RECEIVER_PATH, Sink(sender))
+            .unwrap()
             .build();
         let (host, container) = tokio::try_join!(host, container).unwrap();
         (host, container, received)
@@ -280,14 +330,26 @@ mod tests {
         let receivers = BrowserReceivers::default();
         assert!(receivers.session_for_alias(8085).is_none());
         receivers.claim_alias(8085, "session-a", 1).unwrap();
-        assert_eq!(receivers.session_for_alias(8085).as_deref(), Some("session-a"));
+        assert_eq!(
+            receivers.session_for_alias(8085).as_deref(),
+            Some("session-a")
+        );
         // Same identity may refresh.
         receivers.claim_alias(8085, "session-a", 9).unwrap();
-        assert_eq!(receivers.session_for_alias(8085).as_deref(), Some("session-a"));
+        assert_eq!(
+            receivers.session_for_alias(8085).as_deref(),
+            Some("session-a")
+        );
         // First wins: another identity is refused.
-        let err = receivers.claim_alias(8085, "session-b", 2).unwrap_err().to_string();
+        let err = receivers
+            .claim_alias(8085, "session-b", 2)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("already claimed"));
-        assert_eq!(receivers.session_for_alias(8085).as_deref(), Some("session-a"));
+        assert_eq!(
+            receivers.session_for_alias(8085).as_deref(),
+            Some("session-a")
+        );
         receivers.forget_connection(9);
         assert!(receivers.session_for_alias(8085).is_none());
         assert_eq!(receivers.alias_count(), 0);

@@ -18,7 +18,10 @@ pub mod writer;
 
 pub use chunk::{DataChunk, FinishReason, KnownChunk, UIMessageChunk};
 pub use message::{Role, ToolState, UIMessage, UIMessagePart};
-pub use reader::{read_ui_message_stream, read_ui_message_stream_json, StreamOutcome, UIMessageStreamError, UIMessageStreamReader};
+pub use reader::{
+    StreamOutcome, UIMessageStreamError, UIMessageStreamReader, read_ui_message_stream,
+    read_ui_message_stream_json,
+};
 pub use writer::UIMessageStreamWriter;
 
 #[cfg(test)]

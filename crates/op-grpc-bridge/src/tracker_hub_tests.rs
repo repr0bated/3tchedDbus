@@ -167,11 +167,11 @@ fn sled_ledger_is_written_only_from_the_tracker_commit() {
 /// fails here until it is routed through `Runtime::call` (or classified).
 ///
 /// * Inside a tracked call (`BackendContext`, after the `Running` commit):
-///   chat_router_*, model_registry_dispatch, runtime_agent_provider (provider
-///   HTTP), runtime_platform (emqx plugin), proxy_methods (forwarder configured
-///   by a tracked call), runtime_lungs (lungs socket), nlm_cli (via
-///   runtime_cognitive), responder_wake + runtime_chat_conversations (wake in
-///   submit_turn), runtime_misc_cozo (generic cozo), publish_backend_state
+///   gateway_chat (ZeroClaw gateway), model_registry_dispatch (provider HTTP),
+///   runtime_platform (EMQX plugin), runtime_chat_conversations (approval wake),
+///   proxy_methods (forwarder configured by a tracked call), runtime_lungs
+///   (lungs socket), nlm_cli (via runtime_cognitive), runtime_misc_cozo
+///   (generic Cozo), publish_backend_state
 ///   callers (state projections of tracked operations; never the sled).
 /// * runtime_mqtt_wake: content-free wake for a commit the tracker already
 ///   made; the tracker's own checkpoints emit these notices, so tracking a
@@ -179,8 +179,8 @@ fn sled_ledger_is_written_only_from_the_tracker_commit() {
 /// * mqtt_doorbell_relay, tls_door: byte transport on the door ingress.
 /// * Accepted untracked, recorded in the spec: compliance_http (the
 ///   /compliance/api proxy, behind the verified door identity since the owner
-///   decision of 2026-11-22). ChatLink Node workers were retired 2026-11-29;
-///   turns wake the Rust chat-route responder only.
+///   decision of 2026-11-22). A browser turn is chat_sdk.Turn on the identity
+///   mount. ChatLink and the lungs chat-responder wake do not carry it.
 #[test]
 fn real_egress_sites_are_the_audited_set() {
     let live = live(&sources());
@@ -188,27 +188,19 @@ fn real_egress_sites_are_the_audited_set() {
         (
             "dispatch_emqx_method(",
             &[
-                "responder_wake.rs",
+                "runtime_chat_conversations.rs",
                 "runtime_mqtt_auth.rs",
                 "runtime_mqtt_wake.rs",
                 "runtime_platform.rs",
             ],
         ),
-        (
-            "publish_responder_wake(",
-            &[
-                "mutation_engine.rs",
-                "responder_wake.rs",
-                "runtime_chat_conversations.rs",
-            ],
-        ),
+        ("publish_responder_wake(", &["responder_wake.rs"]),
         (
             "publish_backend_state(",
             &[
                 "runtime.rs",
                 "runtime_chat.rs",
                 "runtime_chat_conversations.rs",
-                "runtime_chat_generations.rs",
                 "runtime_creation.rs",
                 "runtime_network.rs",
             ],
@@ -217,13 +209,10 @@ fn real_egress_sites_are_the_audited_set() {
         (
             "reqwest::",
             &[
-                "chat_router_agent_route.rs",
-                "chat_router_catalog_binding.rs",
-                "chat_router_generation.rs",
-                "chat_router_runtime.rs",
                 "compliance_http.rs",
+                "cron_gateway.rs",
+                "gateway_chat.rs",
                 "model_registry_dispatch.rs",
-                "runtime_agent_provider.rs",
             ],
         ),
         (

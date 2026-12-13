@@ -7,13 +7,13 @@
 use anyhow::Result;
 use op_plugins::state_plugins::{
     project::{ChatMode, ResolvedChatContext},
-    chat_router::ChatInput,
+    threetched::ChatInput,
 };
 use std::collections::BTreeSet;
 
 use crate::{
     mutation_engine::MutationEngine, project_dispatch, specialist::CognitiveCaller,
-    chat_router_runtime::ChatRouterRuntimeClient,
+    threetched_runtime::RemovedRouterClient,
 };
 use crate::chat_mode_policy::SessionKind;
 
@@ -23,7 +23,7 @@ pub(crate) const ACCOUNTABILITY_AGENT: &str = "accountability";
 pub(crate) struct ResolvedChatRoute {
     pub(crate) mode: ChatMode,
     pub(crate) context: ResolvedChatContext,
-    pub(crate) client: ChatRouterRuntimeClient,
+    pub(crate) client: RemovedRouterClient,
     pub(crate) input: ChatInput,
 }
 
@@ -113,9 +113,9 @@ pub(crate) async fn resolve(
     let (mode, client) = match alias {
         Some(alias) => (
             context.mode,
-            ChatRouterRuntimeClient::for_agent_alias(alias),
+            RemovedRouterClient::for_agent_alias(alias),
         ),
-        None => (context.mode, ChatRouterRuntimeClient::from_env()),
+        None => (context.mode, RemovedRouterClient::from_env()),
     };
     let sealed_identity = crate::native_sled_identity::credential_for(
         caller.actor_id,

@@ -37,7 +37,10 @@ pub fn select(explicit: Option<&str>) -> Result<PathBuf> {
         ),
         many => bail!(
             "several 3tchedFS mounts are visible; choose one with --mount: {}",
-            many.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")
+            many.iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
         ),
     }
 }

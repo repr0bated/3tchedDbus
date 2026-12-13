@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Session, ZEROCLAW, isRetryable } from './session';
+import { Session, isRetryable } from './session';
 import type { Door, Receipt } from '../door/types';
 import type { Frame } from '../state/reducer';
 
@@ -60,31 +60,22 @@ describe('session', () => {
 });
 
 describe('picker through the mount', () => {
-  // `zeroclaw config list` output, as the pinned CLI prints it.
-  const providersOut = [
-    'Legend: \u{1f489} env-overridden  \u{1f512} secret',
-    '',
-    'Providers:',
-    '  providers.models.opencode.go_dashboard.model  = glm-5.3-flash        (String)',
-    '  providers.models.opencode.go_dashboard.api-key = ****                (String) \u{1f512}',
-    '  providers.models.openrouter.default.model     = <unset>              (String)'
-  ].join('\n');
-  const agentsOut = [
-    'Agents:',
-    '  agents.dashboard.model_provider               = opencode.go_dashboard (String)',
-    '\u{1f489} agents.subsidiary_25b5.model_provider     = <unset>              (String)'
-  ].join('\n');
+  const offered = {
+    providers: [
+      { ref: 'opencode.go_personal', label: 'go_personal', models: ['glm-5.3-flash'] },
+      { ref: 'anthropic.claude', label: 'claude', models: [] },
+      { ref: 'openai.default', label: 'default', models: ['gpt-5'] }
+    ]
+  };
   function mountDoor() {
     const calls: Array<[string, unknown]> = [];
     const door: Door = {
       async callMethod(plugin, method, args): Promise<Receipt> {
         calls.push([`${plugin}.${method}`, args]);
         if (method === 'get_context') return { success: true, result: { mode: 'ui_render', project_id: null, allowed_modes: ['control_plane', 'ui_render'] } };
-        if (method === 'config.list') {
-          const filter = (args as { '--filter': string[] })['--filter'][0];
-          return { success: true, result: { stdout: filter === ZEROCLAW.providers ? providersOut : agentsOut, stderr: '', exit: 0 } };
-        }
-        if (method === 'config.set') return { success: true, result: { stdout: '', stderr: '', exit: 0 } };
+        if (method === 'PickerOptions') return { success: true, result: offered };
+        if (method === 'PickerSelection') return { success: true, result: { mode: 'ui_render', provider: 'opencode.go_personal', model: 'glm-5.3-flash' } };
+        if (method === 'PickerSelect') return { success: true, result: { mode: 'ui_render', provider: 'openai.default', model: 'gpt-5' } };
         return { success: true, outcome: 'completed', result: { mode: 'control_plane' } };
       }
     };
@@ -96,37 +87,38 @@ describe('picker through the mount', () => {
     expect(await s.readContext()).toEqual({ allowed: ['control_plane', 'ui_render'], mode: 'ui_render', project_id: undefined });
     expect(calls.map(([c]) => c)).toEqual(['project.get_context']);
   });
-  it('lists ZeroClaw profiles that name a model and the agents the picker may bind', async () => {
+  it('lists authenticated profiles that name a model and reads the binding for the mode', async () => {
     const { door, calls } = mountDoor();
     const s = new Session(door, async function* () {});
-    expect(await s.listProfiles()).toEqual([{ reference: 'opencode.go_dashboard', model: 'glm-5.3-flash' }]);
-    expect(await s.listAgents((alias) => alias.startsWith(ZEROCLAW.subsidiaryAgent))).toEqual([{ alias: 'subsidiary_25b5', reference: undefined }]);
-    expect(await s.listAgents((alias) => alias === 'dashboard')).toEqual([{ alias: 'dashboard', reference: 'opencode.go_dashboard' }]);
+    expect(await s.pickerProfiles()).toEqual([
+      { reference: 'opencode.go_personal', label: 'go_personal', models: ['glm-5.3-flash'] },
+      { reference: 'openai.default', label: 'default', models: ['gpt-5'] }
+    ]);
+    expect(await s.pickerSelection('ui_render')).toEqual({ provider: 'opencode.go_personal', model: 'glm-5.3-flash' });
     expect(calls).toEqual([
-      ['threetched.config.list', { '--filter': ['providers.models.'] }],
-      ['threetched.config.list', { '--filter': ['agents.'] }],
-      ['threetched.config.list', { '--filter': ['agents.'] }]
+      ['threetched.PickerOptions', {}],
+      ['threetched.PickerSelection', { mode: 'ui_render' }]
     ]);
   });
-  it('binds the agent to a profile with one config set, through the mount and not /exchange/v1', async () => {
+  it('binds the mode through one sealed select, through the mount and not /exchange/v1', async () => {
     const { door, calls } = mountDoor();
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
     try {
       const s = new Session(door, async function* () {});
-      await s.selectContext('accountability');
-      await s.bindAgent('subsidiary_25b5', { reference: 'opencode.go_dashboard', model: 'glm-5.3-flash' });
-      expect(s.model).toBe('glm-5.3-flash');
+      await s.selectContext('ui_render');
+      await s.pickerSelect('ui_render', 'openai.default', 'gpt-5');
+      expect(s.model).toBe('gpt-5');
       expect(calls).toEqual([
-        ['project.select_context', { mode: 'accountability' }],
-        ['threetched.config.set', { '--no-interactive': true, arguments: ['agents.subsidiary_25b5.model_provider', 'opencode.go_dashboard'] }]
+        ['project.select_context', { mode: 'ui_render' }],
+        ['threetched.PickerSelect', { mode: 'ui_render', provider: 'openai.default', model: 'gpt-5' }]
       ]);
       expect(fetchSpy).not.toHaveBeenCalled();
     } finally {
       fetchSpy.mockRestore();
     }
   });
-  it('fails with ZeroClaw\'s own error when a command exits non-zero', async () => {
-    const door: Door = { async callMethod() { return { success: true, result: { stdout: '', stderr: 'unknown property', exit: 1 } }; } };
-    await expect(new Session(door, async function* () {}).listProfiles()).rejects.toThrow('unknown property');
+  it('fails with the sealed method\'s own error', async () => {
+    const door: Door = { async callMethod() { return { success: false, outcome: 'denied', result: { error: 'provider is not an offered profile for this identity' } }; } };
+    await expect(new Session(door, async function* () {}).pickerSelect('ui_render', 'missing.profile', 'none')).rejects.toThrow('provider is not an offered profile');
   });
 });

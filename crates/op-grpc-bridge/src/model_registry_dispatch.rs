@@ -11,6 +11,7 @@
 //! list; the admitted call is the chain record of each refresh.
 
 use std::{
+    collections::BTreeSet,
     io::Read,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
@@ -753,12 +754,29 @@ pub(crate) async fn set_model_profile(
     Ok(SetModelProfileOutput { model, revision })
 }
 
+/// Catalog row a binding lookup returns. The chat-router binding client is gone;
+/// this is only the lookup result.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BindingTarget {
+    pub provider_id: String,
+    pub model_id: String,
+    pub inference_url_prefix: String,
+    pub catalog_revision: u64,
+    pub ordinary_reference: Option<String>,
+    pub excluded_references: BTreeSet<String>,
+    pub family: String,
+}
+
+fn reference_family(reference: &str) -> Option<&str> {
+    reference.split_once('.').map(|(family, _)| family)
+}
+
 pub(crate) async fn binding_target_from(
     env: &Environment,
     store: Arc<CozoGraphShuttle>,
     provider_id: &str,
     model_id: &str,
-) -> Result<crate::chat_router_catalog_binding::BindingTarget> {
+) -> Result<BindingTarget> {
     ensure!(valid_provider_id(provider_id), "invalid catalog provider");
     ensure!(valid_model_id(model_id), "invalid catalog model");
     let file = load_providers(env)?;
@@ -826,14 +844,14 @@ pub(crate) async fn binding_target_from(
     let ordinary_reference = ordinary.clone();
     let family = ordinary_reference
         .as_deref()
-        .and_then(crate::chat_router_catalog_binding::reference_family)
+        .and_then(reference_family)
         .map(str::to_string)
         .with_context(|| {
             format!(
                 "provider {provider_id} has no native serve family (declare native_provider_id or control_plane)"
             )
         })?;
-    Ok(crate::chat_router_catalog_binding::BindingTarget {
+    Ok(BindingTarget {
         provider_id: provider_id.to_string(),
         model_id: model_id.to_string(),
         inference_url_prefix: prefix,

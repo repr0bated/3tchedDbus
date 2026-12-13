@@ -18,16 +18,18 @@ use super::operations::OperationState;
 use super::projection::{
     fold, path_segments, public_state, scope_key, select_object, state_hash, validate_scope,
 };
-use super::snowball_edges::{self as edges, Cause, EdgeInput, IdentityRows, PublicIdentity, SnowballEdge};
+use super::snowball_edges::{
+    self as edges, Cause, EdgeInput, IdentityRows, PublicIdentity, SnowballEdge,
+};
 use super::snowball_ledger::{Checkpoint, SnowballLedger};
 use super::*;
 
 const MAX_RECORD_BYTES: usize = 64 * 1024 * 1024;
 
-#[path = "core_state_commit.rs"]
-mod state_commit;
 #[path = "core_checkpoint.rs"]
 mod checkpoint;
+#[path = "core_state_commit.rs"]
+mod state_commit;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -192,7 +194,8 @@ pub(super) struct PersistentCore {
     pub(super) operations: BTreeMap<(StateScope, String), OperationState>,
     failure: Option<String>,
     pub(super) control_stats: BTreeMap<StateScope, op_execution_tracker::ExecutionStats>,
-    pub(super) active_controls: BTreeMap<(StateScope, String), op_execution_tracker::ExecutionRecord>,
+    pub(super) active_controls:
+        BTreeMap<(StateScope, String), op_execution_tracker::ExecutionRecord>,
 }
 
 pub(super) struct StateCommit {
@@ -300,7 +303,10 @@ impl PersistentCore {
             Ok(Some(checkpoint)) => match owner.restore_checkpoint(checkpoint) {
                 Ok((after, _)) => {
                     restored = true;
-                    tracing::info!(after, "bridge Snowball ledger checkpoint restored; ledger was not replayed");
+                    tracing::info!(
+                        after,
+                        "bridge Snowball ledger checkpoint restored; ledger was not replayed"
+                    );
                 }
                 Err(error) => {
                     tracing::error!(%error, "bridge ledger checkpoint rejected; derived state starts empty and the ledger is not replayed");
@@ -347,7 +353,11 @@ impl PersistentCore {
                         "bridge ledger durable tip could not be read; the next append keeps the checkpoint edge"
                     ),
                 }
-                tracing::warn!(event_id, folded, "bridge ledger tail is ahead of derived state; append continues from the durable tip and the tail is not folded");
+                tracing::warn!(
+                    event_id,
+                    folded,
+                    "bridge ledger tail is ahead of derived state; append continues from the durable tip and the tail is not folded"
+                );
             }
             Some(_) => {}
             None if restored && folded > 0 => {
@@ -383,7 +393,11 @@ impl PersistentCore {
             if catalog.plugin(&publication.plugin_id).is_none() {
                 continue;
             }
-            if owner.live_state_differs(&publication.scope, &publication.plugin_id, publication.state.as_ref())? {
+            if owner.live_state_differs(
+                &publication.scope,
+                &publication.plugin_id,
+                publication.state.as_ref(),
+            )? {
                 tracing::warn!(
                     plugin = %publication.plugin_id,
                     "checkpoint is behind committed SHM; not republishing that plugin"
@@ -391,14 +405,17 @@ impl PersistentCore {
                 continue;
             }
             owner.pin_projection(catalog, &publication.plugin_id, &publication.schema_hash)?;
-            recovered.entry(publication.scope.clone()).or_default().insert(
-                publication.plugin_id.clone(),
-                publication
-                    .state
-                    .as_ref()
-                    .map(serde_json::to_vec)
-                    .transpose()?,
-            );
+            recovered
+                .entry(publication.scope.clone())
+                .or_default()
+                .insert(
+                    publication.plugin_id.clone(),
+                    publication
+                        .state
+                        .as_ref()
+                        .map(serde_json::to_vec)
+                        .transpose()?,
+                );
         }
         owner.latest = latest;
         for (scope, documents) in recovered {
@@ -435,14 +452,38 @@ impl PersistentCore {
             .map_err(|error| anyhow::anyhow!("export bridge locator index: {error}"))?;
         let state = CheckpointState {
             tip: self.tip.clone(),
-            heads: self.heads.iter().map(|((scope, plugin), head)| (scope.clone(), plugin.clone(), head)).collect(),
+            heads: self
+                .heads
+                .iter()
+                .map(|((scope, plugin), head)| (scope.clone(), plugin.clone(), head))
+                .collect(),
             identity_head: self.identity_head.as_ref(),
-            operations: self.operations.iter().map(|((scope, id), state)| (scope.clone(), id.clone(), state)).collect(),
-            control_stats: self.control_stats.iter().map(|(scope, stats)| (scope.clone(), stats)).collect(),
-            active_controls: self.active_controls.iter().map(|((scope, id), record)| (scope.clone(), id.clone(), record)).collect(),
-            latest: self.latest.values().map(|(event_id, publication)| (*event_id, publication)).collect(),
+            operations: self
+                .operations
+                .iter()
+                .map(|((scope, id), state)| (scope.clone(), id.clone(), state))
+                .collect(),
+            control_stats: self
+                .control_stats
+                .iter()
+                .map(|(scope, stats)| (scope.clone(), stats))
+                .collect(),
+            active_controls: self
+                .active_controls
+                .iter()
+                .map(|((scope, id), record)| (scope.clone(), id.clone(), record))
+                .collect(),
+            latest: self
+                .latest
+                .values()
+                .map(|(event_id, publication)| (*event_id, publication))
+                .collect(),
             edge_tip: &self.edge_tip,
-            episode_heads: self.episode_heads.iter().map(|(scope, hash)| (scope.clone(), hash)).collect(),
+            episode_heads: self
+                .episode_heads
+                .iter()
+                .map(|(scope, hash)| (scope.clone(), hash))
+                .collect(),
             identity_rows: self.identity_rows.values().collect(),
             index,
             omitted: &self.omitted,
@@ -458,10 +499,10 @@ impl PersistentCore {
             !self.state_lags,
             "bridge ledger derived state does not include the durable tail; checkpoint refused"
         );
-        let (last, head) = self
-            .tip
-            .as_ref()
-            .map_or_else(|| (0, genesis_hash()), |tip| (tip.event_id, tip.event_hash.clone()));
+        let (last, head) = self.tip.as_ref().map_or_else(
+            || (0, genesis_hash()),
+            |tip| (tip.event_id, tip.event_hash.clone()),
+        );
         let state = self.checkpoint_state()?;
         let header = self.ledger.checkpoint(last, &head, state)?;
         tracing::info!(last_event_id = last, "bridge ledger checkpoint written");
@@ -482,7 +523,9 @@ impl PersistentCore {
                 "bridge ledger checkpoint genesis binding invalid"
             ),
             Some(tip) => ensure!(
-                tip.event_id == header.last_event_id && tip.event_hash == header.head_hash && tip.verify(),
+                tip.event_id == header.last_event_id
+                    && tip.event_hash == header.head_hash
+                    && tip.verify(),
                 "bridge ledger checkpoint tip binding invalid"
             ),
         }
@@ -490,7 +533,8 @@ impl PersistentCore {
             match self.ledger.read_record(header.last_event_id) {
                 Ok(line) => {
                     let record = serde_json::from_str::<SnowballLine>(&line)
-                        .context("decode checkpoint boundary record")?.record;
+                        .context("decode checkpoint boundary record")?
+                        .record;
                     ensure!(
                         record.event.event_id == header.last_event_id
                             && record.event.event_hash == header.head_hash
@@ -498,7 +542,9 @@ impl PersistentCore {
                         "bridge ledger checkpoint does not match the ledger record it names"
                     );
                 }
-                Err(error) => tracing::warn!(%error, "checkpoint boundary record not retained; binding by tail linkage only"),
+                Err(error) => {
+                    tracing::warn!(%error, "checkpoint boundary record not retained; binding by tail linkage only")
+                }
             }
         }
         self.clear_derived()?;
@@ -507,26 +553,52 @@ impl PersistentCore {
             .import_relations(state.index)
             .map_err(|error| anyhow::anyhow!("restore bridge locator index: {error}"))?;
         self.tip = state.tip;
-        self.heads = state.heads.into_iter().map(|(scope, plugin, head)| ((scope, plugin), head)).collect();
+        self.heads = state
+            .heads
+            .into_iter()
+            .map(|(scope, plugin, head)| ((scope, plugin), head))
+            .collect();
         self.identity_head = state.identity_head;
-        self.operations = state.operations.into_iter().map(|(scope, id, op)| ((scope, id), op)).collect();
+        self.operations = state
+            .operations
+            .into_iter()
+            .map(|(scope, id, op)| ((scope, id), op))
+            .collect();
         self.control_stats = state.control_stats.into_iter().collect();
-        self.active_controls = state.active_controls.into_iter().map(|(scope, id, record)| ((scope, id), record)).collect();
+        self.active_controls = state
+            .active_controls
+            .into_iter()
+            .map(|(scope, id, record)| ((scope, id), record))
+            .collect();
         self.edge_tip = state.edge_tip;
         self.episode_heads = state.episode_heads.into_iter().collect();
         for row in state.identity_rows {
             edges::verify_identity_row(&row)?;
-            ensure!(row.extra.edges.last().is_none_or(|edge| edge.event_id <= header.last_event_id),
-                "identity row refers past the checkpoint");
-            let key = (row.properties.scope_class.clone(), row.extra.edges.last()
-                .map(|edge| edge.actor_id.clone()).unwrap_or_default());
+            ensure!(
+                row.extra
+                    .edges
+                    .last()
+                    .is_none_or(|edge| edge.event_id <= header.last_event_id),
+                "identity row refers past the checkpoint"
+            );
+            let key = (
+                row.properties.scope_class.clone(),
+                row.extra
+                    .edges
+                    .last()
+                    .map(|edge| edge.actor_id.clone())
+                    .unwrap_or_default(),
+            );
             self.identity_rows.insert(key, row);
         }
         self.latest = state
             .latest
             .into_iter()
             .map(|(event_id, publication)| {
-                ((publication.scope.clone(), publication.plugin_id.clone()), (event_id, publication))
+                (
+                    (publication.scope.clone(), publication.plugin_id.clone()),
+                    (event_id, publication),
+                )
             })
             .collect();
         self.omitted = state.omitted;
@@ -584,100 +656,58 @@ impl PersistentCore {
         // Tunnel 1.1 adds optional observation fields and defaulted method
         // input. The 1.0 tree remains valid verbatim; keep its ledger and
         // state hash unchanged until a normal observation replaces it.
-        const TUNNEL_V1_BLOB: &str = "a2fc5ffa89ae4a5cdc51fceabbc4920bffb10f2c56b6cec454405fee2ebd11fb";
-        const TUNNEL_V1_CONTRACT: &str = "e49d181730c8604640234e4326143746e73d74b101ad809b175d438d66fff30c";
-        const TUNNEL_V1_1_CONTRACT: &str = "8cf1658a3d9918f109a5c7a91544291e75e6ff9e42b39fb8384d5e38b3044a01";
-        // chat_router e5d00f2 adds the Shell surface to the default and example
-        // of `ui_surfaces` only; every field type is unchanged. A tree pinned
-        // before it remains valid verbatim; keep its ledger and state hash
-        // until a normal write replaces it.
-        const CHAT_ROUTER_PRE_SHELL_BLOB: &str = "7bceb47859738c903d9e148f536edd4e321f5a8b363f71e410b8253d2e355ce8";
-        const CHAT_ROUTER_PRE_SHELL_CONTRACT: &str = "74e9cdfe8d5cd6fbf7abfc4a9ce4805e98b053b0e9ea0e5a8b9631e663da9fa1";
-        const CHAT_ROUTER_SHELL_CONTRACT: &str = "1da9e67e80b81e0bafcd7fcfe2cb1cf8efdaec6cd7c8c031d3a059d676eb3d39";
+        const TUNNEL_V1_BLOB: &str =
+            "a2fc5ffa89ae4a5cdc51fceabbc4920bffb10f2c56b6cec454405fee2ebd11fb";
+        const TUNNEL_V1_CONTRACT: &str =
+            "e49d181730c8604640234e4326143746e73d74b101ad809b175d438d66fff30c";
+        const TUNNEL_V1_1_CONTRACT: &str =
+            "8cf1658a3d9918f109a5c7a91544291e75e6ff9e42b39fb8384d5e38b3044a01";
         // Release 391 -> AI SDK chat (2026-12-01). chat_response adds only the
-        // optional `ui_message_chunks` property (nothing removed, changed or
-        // required; stored names stay `canvas`/`canvas_schema_hash`), and
-        // chat_router changes only `ui_surfaces` default/example values. A
-        // tree pinned in release 391 stays valid verbatim; keep its ledger and
-        // state hash until a normal write replaces it. Hashes are from opblob
-        // seal-plugins of release 391 and of this source; the method
-        // reproduces TUNNEL_V1_1_CONTRACT.
-        const CHAT_RESPONSE_R391_BLOB: &str = "506ccd7e41d50a314d104ba43d736b65ad61aff513554704092284bfb567a542";
-        const CHAT_RESPONSE_R391_CONTRACT: &str = "af6b70215346fac27c84b48cdf53d897757a59a52605a2516837236167b97c60";
-        const CHAT_RESPONSE_AI_SDK_CONTRACT: &str = "f19db5da57549ff49a89d1c10ae24c13e74b11664c667ae8930789c1e74016df";
-        // chat_router removal. generate_pending_turn no longer returns
-        // ChatOutput; the state document is unchanged. The checkpoint pins
-        // chat_response at the AI SDK contract (or, older, release 391).
+        // optional `ui_message_chunks` property. A tree pinned in release 391
+        // stays valid verbatim.
+        const CHAT_RESPONSE_R391_BLOB: &str =
+            "506ccd7e41d50a314d104ba43d736b65ad61aff513554704092284bfb567a542";
+        const CHAT_RESPONSE_R391_CONTRACT: &str =
+            "af6b70215346fac27c84b48cdf53d897757a59a52605a2516837236167b97c60";
+        const CHAT_RESPONSE_AI_SDK_CONTRACT: &str =
+            "f19db5da57549ff49a89d1c10ae24c13e74b11664c667ae8930789c1e74016df";
+        // generate_pending_turn no longer returns ChatOutput; the state document
+        // is unchanged. Checkpoints may still pin the AI SDK or release 391 contract.
         const CHAT_RESPONSE_NO_ROUTER_CONTRACT: &str =
             "afdba54511521016dca40e4e9ce1f5bc78e3d958d881abd2ddd80ecb8d1af288";
-        const CHAT_ROUTER_R391_BLOB: &str = "c9a0fada74558024009627fa6fce4c009d96d2ad0f0d83215f1f6d22f1700ee7";
-        const CHAT_ROUTER_R391_CONTRACT: &str = "167eacd691e9f3b741fb809b908a942efab457503e064ecd945cdeb9508dbdcd";
-        const CHAT_ROUTER_SURFACES_CONTRACT: &str = "92d561f252cc41460d148f2c79c302a736f6cd85960e88f83112587139d57751";
-        // Release 395 -> picker purpose (2026-12-01). chat_router changes only
-        // `ui_surfaces` default/example values: the Models purpose declares the
-        // picker properties and a Compliance surface is added; every field
-        // type is unchanged (sealed-schema diff against live 395). A tree
-        // pinned in release 395 stays valid verbatim; keep its ledger and state
-        // hash until a normal write replaces it. Hashes from opblob seal-plugins
-        // of the live 395 blob and of this source (op_blob state_contract_hash).
-        const CHAT_ROUTER_R395_BLOB: &str = "22f57717d1fc8f1577f8102280654937d65c489265f9087f224a9008e4ad24ec";
-        const CHAT_ROUTER_R395_CONTRACT: &str = "1b9e242f6af09500a5bbb4bdad6d2de9c77474eb5b9eea34b7c4f9079389f3aa";
-        const CHAT_ROUTER_PICKER_CONTRACT: &str = "bd0dbfa73d6aff3d46bef947cafa99a5a8ba3d333583d7557d81d7e100a1175b";
-        // Same change, project: only `get_context` returns GetContextOutput
-        // (ResolvedChatContext plus allowed_modes); no state field changes
-        // (sealed-schema diff against live 395). Accept a tree pinned in 395.
-        const PROJECT_R395_BLOB: &str = "fa704f1ec2acd629d3ce43ba1642b1e6d65e360d00e3c7dbeb790034ea761258";
-        const PROJECT_R395_CONTRACT: &str = "75b5d838aac2eb2e3ce5850e50ba469f1f7c03c1ba0a4c7122bd35811e87187a";
-        const PROJECT_PICKER_CONTRACT: &str = "b7ba3b8af9c305d5af1306ba88d6b346dba4a8fcb0316280d55a3e6c1d5baa2a";
-        // Release 399 -> picker allowed lists (2026-12-02). chat_router changes
-        // only the Models surface `purpose` in the `ui_surfaces` default and
-        // example (adds `allowed` for provider and model); every field type is
-        // unchanged (sealed-schema diff of live 399 `24189cff…` against
-        // `a6aacc6e…`; no other plugin's contract changed). A tree pinned in
-        // 399, or still pinned in 395, stays valid verbatim until a normal
-        // write replaces it.
-        const CHAT_ROUTER_R399_BLOB: &str = "24189cff333c4b56c93f038796649e6f03591aaae87489cb134287d7a09093ca";
-        const CHAT_ROUTER_PICKER_ALLOWED_CONTRACT: &str = "16aa98e37cd7151bc1fb8d397c8c74d8d1106867ece436fc0183da29bd94c83b";
-        // Native ZeroClaw picker (2026-12-04, picker-native-zeroclaw-20261204).
-        // chat_router changes only the Models surface (`schema` and `purpose`
-        // in the `ui_surfaces` default and example: picker:2 on `threetched`
-        // config methods); every field type is unchanged. Hashes from opblob
-        // seal-plugins of the live blob `a6aacc6e…` and of this source (op_blob
-        // state_contract_hash; the live one reproduces PICKER_ALLOWED). A tree
-        // pinned in 399/395 stays valid verbatim until a normal write replaces it.
-        const CHAT_ROUTER_LIVE_A6AACC6E_BLOB: &str = "a6aacc6e7ce453596866bda1d260d9f86d3e13f1d11d9a9e9af094d62c02e808";
-        const CHAT_ROUTER_NATIVE_PICKER_CONTRACT: &str = "50623d1eb38ca0888d1d4fdac83b30bee6691688d146a2fe71e2ff42039796c3";
+        // Project: only `get_context` returns GetContextOutput. Accept a tree pinned in 395.
+        const PROJECT_R395_BLOB: &str =
+            "fa704f1ec2acd629d3ce43ba1642b1e6d65e360d00e3c7dbeb790034ea761258";
+        const PROJECT_R395_CONTRACT: &str =
+            "75b5d838aac2eb2e3ce5850e50ba469f1f7c03c1ba0a4c7122bd35811e87187a";
+        const PROJECT_PICKER_CONTRACT: &str =
+            "b7ba3b8af9c305d5af1306ba88d6b346dba4a8fcb0316280d55a3e6c1d5baa2a";
+        // The native-provider output description changed, while the stored
+        // model registry state schema stayed identical.
+        const MODEL_REGISTRY_CHECKPOINT_BLOB: &str =
+            "37cd8c402894f180eb92d6e6ee40d8717b0ebc924c53fe98aa47de1d9b934be7";
+        const MODEL_REGISTRY_THREETCHED_CONTRACT: &str =
+            "8094766aa57516329558a0de4d1d93c8e4d37c3c2a92b7a3e5b93c82a3fe09e5";
         let selected = catalog
             .plugin(plugin_id)
             .context("plugin absent from admitted catalog")?;
         let contract = self.contract_hash(catalog, plugin_id)?;
         ensure!(
-            selected.schema_hash == expected || contract == expected
-                || (persisted_projection && plugin_id == "tunnel"
+            selected.schema_hash == expected
+                || contract == expected
+                || (persisted_projection
+                    && plugin_id == "tunnel"
                     && contract == TUNNEL_V1_1_CONTRACT
                     && matches!(expected, TUNNEL_V1_BLOB | TUNNEL_V1_CONTRACT))
-                || (persisted_projection && plugin_id == "chat_router"
-                    && contract == CHAT_ROUTER_SHELL_CONTRACT
-                    && matches!(expected, CHAT_ROUTER_PRE_SHELL_BLOB | CHAT_ROUTER_PRE_SHELL_CONTRACT))
-                || (persisted_projection && plugin_id == "chat_response"
+                || (persisted_projection
+                    && plugin_id == "chat_response"
                     && contract == CHAT_RESPONSE_AI_SDK_CONTRACT
-                    && matches!(expected, CHAT_RESPONSE_R391_BLOB | CHAT_RESPONSE_R391_CONTRACT))
-                || (persisted_projection && plugin_id == "chat_router"
-                    && contract == CHAT_ROUTER_SURFACES_CONTRACT
-                    && matches!(expected, CHAT_ROUTER_R391_BLOB | CHAT_ROUTER_R391_CONTRACT))
-                || (persisted_projection && plugin_id == "chat_router"
-                    && contract == CHAT_ROUTER_PICKER_CONTRACT
-                    && matches!(expected, CHAT_ROUTER_R395_BLOB | CHAT_ROUTER_R395_CONTRACT))
-                || (persisted_projection && plugin_id == "chat_router"
-                    && contract == CHAT_ROUTER_PICKER_ALLOWED_CONTRACT
-                    && matches!(expected, CHAT_ROUTER_R399_BLOB | CHAT_ROUTER_PICKER_CONTRACT
-                        | CHAT_ROUTER_R395_BLOB | CHAT_ROUTER_R395_CONTRACT))
-                || (persisted_projection && plugin_id == "chat_router"
-                    && contract == CHAT_ROUTER_NATIVE_PICKER_CONTRACT
-                    && matches!(expected, CHAT_ROUTER_LIVE_A6AACC6E_BLOB | CHAT_ROUTER_PICKER_ALLOWED_CONTRACT
-                        | CHAT_ROUTER_R399_BLOB | CHAT_ROUTER_PICKER_CONTRACT
-                        | CHAT_ROUTER_R395_BLOB | CHAT_ROUTER_R395_CONTRACT))
-                || (persisted_projection && plugin_id == "chat_response"
+                    && matches!(
+                        expected,
+                        CHAT_RESPONSE_R391_BLOB | CHAT_RESPONSE_R391_CONTRACT
+                    ))
+                || (persisted_projection
+                    && plugin_id == "chat_response"
                     && contract == CHAT_RESPONSE_NO_ROUTER_CONTRACT
                     && matches!(
                         expected,
@@ -685,9 +715,14 @@ impl PersistentCore {
                             | CHAT_RESPONSE_R391_CONTRACT
                             | CHAT_RESPONSE_AI_SDK_CONTRACT
                     ))
-                || (persisted_projection && plugin_id == "project"
+                || (persisted_projection
+                    && plugin_id == "project"
                     && contract == PROJECT_PICKER_CONTRACT
-                    && matches!(expected, PROJECT_R395_BLOB | PROJECT_R395_CONTRACT)),
+                    && matches!(expected, PROJECT_R395_BLOB | PROJECT_R395_CONTRACT))
+                || (persisted_projection
+                    && plugin_id == "model_registry"
+                    && contract == MODEL_REGISTRY_THREETCHED_CONTRACT
+                    && expected == MODEL_REGISTRY_CHECKPOINT_BLOB),
             "state schema pin mismatch for {plugin_id}"
         );
         let current = Catalog::sealed_plugin(&self.catalog_dir, plugin_id)?;
@@ -793,7 +828,10 @@ impl PersistentCore {
         if self.ledger.has_full_history()? {
             return Self::walk_records(&self.ledger, 0, genesis_hash(), visit);
         }
-        let header = self.ledger.checkpoint_header()?.context("bridge ledger history pruned without a checkpoint")?;
+        let header = self
+            .ledger
+            .checkpoint_header()?
+            .context("bridge ledger history pruned without a checkpoint")?;
         Self::walk_records(&self.ledger, header.last_event_id, header.head_hash, visit)
     }
 
@@ -811,26 +849,42 @@ impl PersistentCore {
             LedgerAction::Control { record, .. } => Some(record.context.operation_id.as_str()),
             _ => None,
         };
-        if let Some(state) = operation.and_then(|id| self.operations.get(&(owner.clone(), id.to_owned()))) {
-            return Cause::CausedBy { attempt_hash: state.attempt_hash().to_owned() };
+        if let Some(state) =
+            operation.and_then(|id| self.operations.get(&(owner.clone(), id.to_owned())))
+        {
+            return Cause::CausedBy {
+                attempt_hash: state.attempt_hash().to_owned(),
+            };
         }
-        Cause::Follows { previous_hash: self.episode_heads.get(owner).cloned() }
+        Cause::Follows {
+            previous_hash: self.episode_heads.get(owner).cloned(),
+        }
     }
 
     fn operation_of(action: &LedgerAction) -> Option<&str> {
         match action {
-            LedgerAction::Attempt { operation_id, .. } | LedgerAction::Terminal { operation_id, .. } => Some(operation_id),
+            LedgerAction::Attempt { operation_id, .. }
+            | LedgerAction::Terminal { operation_id, .. } => Some(operation_id),
             LedgerAction::Control { record, .. } => Some(&record.context.operation_id),
             LedgerAction::State { .. } => None,
         }
     }
 
-    fn edge_input<'a>(&'a self, record: &'a LedgerRecord, episode: &'a str, identity: PublicIdentity) -> EdgeInput<'a> {
+    fn edge_input<'a>(
+        &'a self,
+        record: &'a LedgerRecord,
+        episode: &'a str,
+        identity: PublicIdentity,
+    ) -> EdgeInput<'a> {
         EdgeInput {
             episode,
             event_id: record.event.event_id,
             event_hash: &record.event.event_hash,
-            actor_id: if record.event.actor_id.is_empty() { edges::SYSTEM_ACTOR } else { &record.event.actor_id },
+            actor_id: if record.event.actor_id.is_empty() {
+                edges::SYSTEM_ACTOR
+            } else {
+                &record.event.actor_id
+            },
             plugin_id: &record.event.plugin_id,
             method: record.event.method_name.as_deref(),
             operation_id: Self::operation_of(&record.action),
@@ -842,14 +896,21 @@ impl PersistentCore {
 
     /// Public identity for the edge: the runtime's schema-filtered view when
     /// installed, otherwise what the scope itself names.
-    fn public_identity(&self, owner: &StateScope, actor: &str, capability: Option<&str>) -> PublicIdentity {
+    fn public_identity(
+        &self,
+        owner: &StateScope,
+        actor: &str,
+        capability: Option<&str>,
+    ) -> PublicIdentity {
         let mut identity = self
             .identity_source
             .as_ref()
             .and_then(|source| source(owner, actor))
             .unwrap_or_default();
         if let StateScope::Private { session_id, .. } = owner {
-            identity.session_id.get_or_insert_with(|| session_id.clone());
+            identity
+                .session_id
+                .get_or_insert_with(|| session_id.clone());
         }
         identity.authority_scope = capability.filter(|c| !c.is_empty()).map(str::to_owned);
         identity.scope_class = Self::scope_class(owner).into();
@@ -860,11 +921,19 @@ impl PersistentCore {
     /// the edge. The single path for append and replay.
     pub(super) fn accept_line(&mut self, line: &SnowballLine) -> Result<()> {
         let episode = scope_key(&line.record.owner)?;
-        edges::verify_edge(&line.edge, self.edge_input(&line.record, &episode, PublicIdentity::default()))?;
-        ensure!(line.edge.extra.identity.scope_class == Self::scope_class(&line.record.owner),
-            "snowball edge scope class differs from its record");
+        edges::verify_edge(
+            &line.edge,
+            self.edge_input(&line.record, &episode, PublicIdentity::default()),
+        )?;
+        ensure!(
+            line.edge.extra.identity.scope_class == Self::scope_class(&line.record.owner),
+            "snowball edge scope class differs from its record"
+        );
         self.accept_metadata(&line.record)?;
-        self.episode_heads.insert(line.record.owner.clone(), line.record.event.event_hash.clone());
+        self.episode_heads.insert(
+            line.record.owner.clone(),
+            line.record.event.event_hash.clone(),
+        );
         self.edge_tip = line.edge.extra.edge_hash.clone();
         edges::fold_identity_row(&mut self.identity_rows, &line.edge)
     }
@@ -981,8 +1050,13 @@ impl PersistentCore {
         // The edge (cause, point id, actor, public identity) is built from the
         // same derived state replay uses, before anything becomes durable.
         let episode = scope_key(&record.owner)?;
-        let actor = if record.event.actor_id.is_empty() { edges::SYSTEM_ACTOR } else { record.event.actor_id.as_str() };
-        let identity = self.public_identity(&record.owner, actor, record.event.capability_id.as_deref());
+        let actor = if record.event.actor_id.is_empty() {
+            edges::SYSTEM_ACTOR
+        } else {
+            record.event.actor_id.as_str()
+        };
+        let identity =
+            self.public_identity(&record.owner, actor, record.event.capability_id.as_deref());
         let edge = edges::build_edge(self.edge_input(&record, &episode, identity))?;
         let line = SnowballLine { record, edge };
         let encoded = serde_json::to_string(&line)?;
@@ -1138,6 +1212,13 @@ impl PersistentCore {
         path: &str,
         redact_public: bool,
     ) -> Result<Option<CommittedStateSnapshot>> {
+        self.snapshot_at(catalog, scope, plugin, path, redact_public).map(|(_, value)| value)
+    }
+
+    // Keep the manifest generation even for an absent object. A deletion
+    // must not be joined to the generation of a later, separate SHM read.
+    fn snapshot_at(&self, catalog: &Catalog, scope: &StateScope, plugin: &str, path: &str, redact_public: bool)
+        -> Result<(u64, Option<CommittedStateSnapshot>)> {
         self.require_available()?;
         validate_scope(scope)?;
         path_segments(plugin, path)?;
@@ -1156,7 +1237,7 @@ impl PersistentCore {
                         !self.heads.contains_key(&(scope.clone(), plugin.to_owned())),
                         "durable private namespace is missing; explicit recovery required"
                     );
-                    return Ok(None);
+                    return Ok((0, None));
                 };
                 directory.read_snapshot(&ids)?
             }
@@ -1169,7 +1250,7 @@ impl PersistentCore {
                     "durable state is missing from committed SHM"
                 );
             }
-            return Ok(None);
+            return Ok((snapshot.generation, None));
         };
         let raw: Value = serde_json::from_slice(bytes)?;
         let head = self.heads.get(&(scope.clone(), plugin.to_owned()));
@@ -1186,7 +1267,9 @@ impl PersistentCore {
                 // outside this ledger. Never fence or misattribute that state.
                 // Purpose-only reseals keep the state contract and change the
                 // blob hash, so the stored pin is checked the same way as a head.
-                if self.pin(catalog, plugin, &identity.head.schema_hash).is_ok()
+                if self
+                    .pin(catalog, plugin, &identity.head.schema_hash)
+                    .is_ok()
                     && snapshot.generation >= identity.generation
                     && identity.head.state_hash == state_hash(Some(&raw))?
                 {
@@ -1197,22 +1280,22 @@ impl PersistentCore {
         let value = match scope {
             StateScope::Public if redact_public => {
                 let Some(public) = public_state(plugin, &schema, raw)? else {
-                    return Ok(None);
+                    return Ok((snapshot.generation, None));
                 };
                 public
             }
             _ => raw,
         };
         let Some(object) = select_object(&value, plugin, path)? else {
-            return Ok(None);
+            return Ok((snapshot.generation, None));
         };
-        Ok(Some(CommittedStateSnapshot {
+        Ok((snapshot.generation, Some(CommittedStateSnapshot {
             effective_hash: state_hash(Some(object))?,
             state: object.clone(),
             event_id,
             generation: snapshot.generation,
             schema_hash: selected.schema_hash.clone(),
-        }))
+        })))
     }
 
     fn frame(
@@ -1222,8 +1305,13 @@ impl PersistentCore {
         plugin: &str,
         initial: bool,
     ) -> Result<Option<StateChange>> {
+        self.frame_at(catalog, scope, plugin, initial).map(|(_, frame)| frame)
+    }
+
+    fn frame_at(&self, catalog: &Catalog, scope: &StateScope, plugin: &str, initial: bool)
+        -> Result<(u64, Option<StateChange>)> {
         let path = op_plugins::canonical::plugin_path(plugin);
-        let snapshot = self.snapshot(catalog, scope, plugin, &path, true)?;
+        let (generation, snapshot) = self.snapshot_at(catalog, scope, plugin, &path, true)?;
         let head = self
             .heads
             .get(&(scope.clone(), plugin.to_owned()))
@@ -1239,7 +1327,7 @@ impl PersistentCore {
                     .map(|identity| &identity.head)
             });
         if snapshot.is_none() && (initial || head.is_none()) {
-            return Ok(None);
+            return Ok((generation, None));
         }
         let entry = catalog
             .plugin(plugin)
@@ -1248,28 +1336,12 @@ impl PersistentCore {
         if matches!(scope, StateScope::Public) && snapshot.is_none() {
             let schema = self.pin(catalog, plugin, &entry.schema_hash)?;
             if public_state(plugin, &schema, serde_json::json!({}))?.is_none() {
-                return Ok(None);
+                return Ok((generation, None));
             }
+            let absent_hash = state_hash(None)?;
+            ensure!(head.is_some_and(|h| h.state_hash == absent_hash), "public removal lacks a committed deletion");
         }
-        let generation = match &snapshot {
-            Some(snapshot) => snapshot.generation,
-            None => match scope {
-                StateScope::Public => {
-                    projection_shm::read_projection_snapshot_in(
-                        &self.state_dir,
-                        &[plugin.to_owned()],
-                    )?
-                    .generation
-                }
-                StateScope::Private { .. } => {
-                    self.private_directory(scope, false)?
-                        .context("private state namespace absent")?
-                        .read_snapshot(&[plugin.to_owned()])?
-                        .generation
-                }
-            },
-        };
-        Ok(Some(StateChange {
+        Ok((generation, Some(StateChange {
             change_id: uuid::Uuid::new_v4().to_string(),
             event_id: head.map_or(0, |head| head.event_id),
             plugin_id: plugin.to_owned(),
@@ -1296,9 +1368,11 @@ impl PersistentCore {
             schema_hash: entry.schema_hash.clone(),
             catalog_hash: catalog.hash().to_owned(),
             state_generation: generation,
-        }))
+        })))
     }
 }
+
+pub(crate) const COMMIT_NOTICE_CAPACITY: usize = 1024;
 
 impl BridgeCore {
     /// Open the bridge's Snowball ledger (on its identity sled), restore the
@@ -1307,7 +1381,7 @@ impl BridgeCore {
     /// back to memory or to the retired Cozo `bridge-core` store.
     pub fn open(catalog: Catalog, ledger_dir: PathBuf) -> Result<Self> {
         let persistent = PersistentCore::open(&catalog, ledger_dir)?;
-        let (notice_tx, _) = broadcast::channel(1024);
+        let (notice_tx, _) = broadcast::channel(COMMIT_NOTICE_CAPACITY);
         Ok(Self {
             inner: Arc::new(BridgeCoreInner {
                 commit: Mutex::new(()),
@@ -1315,6 +1389,7 @@ impl BridgeCore {
                 fixture: None,
                 persistent: Some(Mutex::new(persistent)),
                 notice_tx: Some(notice_tx),
+                publication_ready: Default::default(),
             }),
         })
     }
@@ -1349,8 +1424,11 @@ impl BridgeCore {
     /// compliance `cc_chunks` shape. Text is only what each sealed plugin
     /// schema describes (shared schema filter); the caller applies the
     /// personal/soul exclusion before embedding, as for the sled ledger.
-    pub fn export_compliance_chunks(&self, scope: &StateScope, after: u64)
-        -> Result<Vec<edges::ComplianceChunk>> {
+    pub fn export_compliance_chunks(
+        &self,
+        scope: &StateScope,
+        after: u64,
+    ) -> Result<Vec<edges::ComplianceChunk>> {
         validate_scope(scope)?;
         let _boundary = self
             .inner
@@ -1384,11 +1462,21 @@ impl BridgeCore {
             for publication in record.action.publications() {
                 let (Some(state), Some(sealed)) = (
                     publication.state.as_ref(),
-                    catalog.plugin(&publication.plugin_id).and_then(|plugin| plugin.sealed_schema_json.as_deref()),
-                ) else { continue };
-                let Ok(schema) = serde_json::from_str::<Value>(sealed) else { continue };
+                    catalog
+                        .plugin(&publication.plugin_id)
+                        .and_then(|plugin| plugin.sealed_schema_json.as_deref()),
+                ) else {
+                    continue;
+                };
+                let Ok(schema) = serde_json::from_str::<Value>(sealed) else {
+                    continue;
+                };
                 for field in op_state_store::schema_projection::described_fields(&schema, state) {
-                    let label = if field.description.is_empty() { field.path } else { format!("{} ({})", field.path, field.description) };
+                    let label = if field.description.is_empty() {
+                        field.path
+                    } else {
+                        format!("{} ({})", field.path, field.description)
+                    };
                     lines.push(format!("{label}: {}", field.value));
                 }
             }
@@ -1598,6 +1686,16 @@ impl BridgeCore {
         if scope != &notice.scope || !notice.state_committed {
             return Ok(None);
         }
+        self.observed_frame(scope, &notice.plugin_id, false).map(|(_, frame)| frame)
+    }
+
+    pub(crate) fn public_frame(&self, plugin: &str, initial: bool) -> Result<Option<StateChange>> {
+        let (generation, frame) = self.observed_frame(&StateScope::Public, plugin, initial)?;
+        ensure!(generation > 0, "public SHM has no committed manifest");
+        Ok(frame)
+    }
+
+    fn observed_frame(&self, scope: &StateScope, plugin: &str, initial: bool) -> Result<(u64, Option<StateChange>)> {
         let _boundary = self
             .inner
             .commit
@@ -1610,7 +1708,7 @@ impl BridgeCore {
             .context("durable bridge required")?
             .lock()
             .map_err(|_| anyhow::anyhow!("durable bridge owner poisoned"))?;
-        owner.frame(&self.inner.catalog, scope, &notice.plugin_id, false)
+        owner.frame_at(&self.inner.catalog, scope, plugin, initial)
     }
 
     pub fn journal_events(
@@ -1738,6 +1836,7 @@ impl BridgeCore {
                 state_committed: true,
             });
         }
+        if !state.published.is_empty() { self.publication_ready().notify_waiters(); }
     }
 
     fn metadata_frame(&self, state: &StateCommit) -> StateChange {
@@ -1791,7 +1890,11 @@ struct CheckpointState<'a> {
     identity_head: Option<&'a IdentityProjectionHead>,
     operations: Vec<(StateScope, String, &'a OperationState)>,
     control_stats: Vec<(StateScope, &'a op_execution_tracker::ExecutionStats)>,
-    active_controls: Vec<(StateScope, String, &'a op_execution_tracker::ExecutionRecord)>,
+    active_controls: Vec<(
+        StateScope,
+        String,
+        &'a op_execution_tracker::ExecutionRecord,
+    )>,
     latest: Vec<(u64, &'a Publication)>,
     edge_tip: &'a str,
     episode_heads: Vec<(StateScope, &'a String)>,
@@ -1849,7 +1952,10 @@ fn refuse_if_bridge_is_running() -> Result<()> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error).context("read bridge process identity"),
     };
-    if let Some(expected) = value.get("start_time_ticks").and_then(|ticks| ticks.as_u64()) {
+    if let Some(expected) = value
+        .get("start_time_ticks")
+        .and_then(|ticks| ticks.as_u64())
+    {
         let fields = stat
             .rsplit_once(") ")
             .context("bridge process identity is invalid")?
@@ -1875,7 +1981,10 @@ pub(super) fn acknowledge_omitted(root: &std::path::Path) -> Result<super::Ackno
     );
     let (ledger, checkpoint) = SnowballLedger::open(root)?;
     let checkpoint = checkpoint.context("bridge ledger checkpoint is unreadable")?;
-    let folded = checkpoint.as_ref().map(|cp| cp.header.last_event_id).unwrap_or(0);
+    let folded = checkpoint
+        .as_ref()
+        .map(|cp| cp.header.last_event_id)
+        .unwrap_or(0);
     let mut seen = 0_u64;
     let mut last_seen = folded;
     let mut edge_tip: Option<String> = None;
@@ -1903,7 +2012,9 @@ pub(super) fn acknowledge_omitted(root: &std::path::Path) -> Result<super::Ackno
             dropped_count: None,
         });
     }
-    let first = folded.checked_add(1).context("bridge ledger sequence exhausted")?;
+    let first = folded
+        .checked_add(1)
+        .context("bridge ledger sequence exhausted")?;
     let (durable_id, durable_hash) = ledger
         .durable_tip()?
         .context("bridge ledger tail disappeared during acknowledge")?;
@@ -1921,8 +2032,14 @@ pub(super) fn acknowledge_omitted(root: &std::path::Path) -> Result<super::Ackno
         parsed.record.event.event_hash == durable_hash,
         "durable tip event hash does not match its line"
     );
-    ensure!(parsed.record.event.verify(), "durable tip event hash does not verify");
-    let span = OmittedSpan { first_event_id: first, last_event_id: last_seen };
+    ensure!(
+        parsed.record.event.verify(),
+        "durable tip event hash does not verify"
+    );
+    let span = OmittedSpan {
+        first_event_id: first,
+        last_event_id: last_seen,
+    };
     let state_bytes = match checkpoint {
         Some(checkpoint) => {
             let mut state: CheckpointStateOwned = serde_json::from_slice(&checkpoint.state)
@@ -1930,7 +2047,10 @@ pub(super) fn acknowledge_omitted(root: &std::path::Path) -> Result<super::Ackno
             state.tip = Some(parsed.record.event);
             state.edge_tip = edge_tip.context("omitted tail has no edge")?;
             for (owner, hash) in episode_heads {
-                if let Some(existing) = state.episode_heads.iter_mut().find(|(scope, _)| scope == &owner)
+                if let Some(existing) = state
+                    .episode_heads
+                    .iter_mut()
+                    .find(|(scope, _)| scope == &owner)
                 {
                     existing.1 = hash;
                 } else {
@@ -2038,9 +2158,18 @@ mod snowball_checkpoint_contracts {
     }
 
     fn tip(id: u64, prev: String) -> AuditEvent {
-        let mut event = AuditEvent::new(id, prev, "actor".into(), "plugin".into(), "1".into(),
-            OperationType::PropertySet, "/p:m".into(), Vec::new(), op_state_store::Decision::Allow,
-            &simd_json::json!({"record_digest": "x"}));
+        let mut event = AuditEvent::new(
+            id,
+            prev,
+            "actor".into(),
+            "plugin".into(),
+            "1".into(),
+            OperationType::PropertySet,
+            "/p:m".into(),
+            Vec::new(),
+            op_state_store::Decision::Allow,
+            &simd_json::json!({"record_digest": "x"}),
+        );
         event.event_hash = event.compute_hash();
         event
     }
@@ -2052,18 +2181,43 @@ mod snowball_checkpoint_contracts {
         let event = tip(1, genesis_hash());
         writer.ledger.append(1, r#"{"placeholder":1}"#).unwrap();
         writer.tip = Some(event.clone());
-        writer.heads.insert((StateScope::Public, "plugin".into()), ProjectionHead {
-            event_id: 1, event_hash: event.event_hash.clone(), schema_hash: "s".into(), state_hash: "h".into() });
-        writer.latest.insert((StateScope::Public, "plugin".into()), (1, Publication {
-            scope: StateScope::Public, plugin_id: "plugin".into(), schema_hash: "s".into(),
-            object_path: "/p".into(), operation_id: "op".into(), state: Some(serde_json::json!({"a": 1})) }));
+        writer.heads.insert(
+            (StateScope::Public, "plugin".into()),
+            ProjectionHead {
+                event_id: 1,
+                event_hash: event.event_hash.clone(),
+                schema_hash: "s".into(),
+                state_hash: "h".into(),
+            },
+        );
+        writer.latest.insert(
+            (StateScope::Public, "plugin".into()),
+            (
+                1,
+                Publication {
+                    scope: StateScope::Public,
+                    plugin_id: "plugin".into(),
+                    schema_hash: "s".into(),
+                    object_path: "/p".into(),
+                    operation_id: "op".into(),
+                    state: Some(serde_json::json!({"a": 1})),
+                },
+            ),
+        );
         let header = writer.write_checkpoint().unwrap();
-        assert_eq!((header.last_event_id, header.head_hash.as_str()), (1, event.event_hash.as_str()));
+        assert_eq!(
+            (header.last_event_id, header.head_hash.as_str()),
+            (1, event.event_hash.as_str())
+        );
         drop(writer);
 
         let (_, checkpoint) = SnowballLedger::open(&dir.path().join("ledger")).unwrap();
         let mut reader = bare(dir.path());
-        assert!(reader.restore_checkpoint(checkpoint.unwrap().unwrap()).is_err());
+        assert!(
+            reader
+                .restore_checkpoint(checkpoint.unwrap().unwrap())
+                .is_err()
+        );
     }
 
     #[test]
@@ -2071,47 +2225,100 @@ mod snowball_checkpoint_contracts {
         let dir = tempfile::tempdir().unwrap();
         let mut writer = bare(dir.path());
         let event = tip(1, genesis_hash());
-        let record = LedgerRecord { version: 1, owner: StateScope::Public, event: event.clone(),
-            action: LedgerAction::State { publications: Vec::new(), orchestration: None } };
+        let record = LedgerRecord {
+            version: 1,
+            owner: StateScope::Public,
+            event: event.clone(),
+            action: LedgerAction::State {
+                publications: Vec::new(),
+                orchestration: None,
+            },
+        };
         let identity = writer.public_identity(&StateScope::Public, "actor", None);
         let episode = scope_key(&record.owner).unwrap();
         let edge = edges::build_edge(writer.edge_input(&record, &episode, identity)).unwrap();
         let line = SnowballLine { record, edge };
-        writer.ledger.append(1, &serde_json::to_string(&line).unwrap()).unwrap();
+        writer
+            .ledger
+            .append(1, &serde_json::to_string(&line).unwrap())
+            .unwrap();
         writer.accept_line(&line).unwrap();
         assert_eq!(writer.identity_rows().len(), 1);
         writer.tip = Some(event.clone());
-        writer.control_stats.insert(StateScope::Public, Default::default());
-        writer.latest.insert((StateScope::Public, "plugin".into()), (1, Publication {
-            scope: StateScope::Public, plugin_id: "plugin".into(), schema_hash: "s".into(),
-            object_path: "/p".into(), operation_id: "op".into(), state: Some(serde_json::json!({"a": 1})) }));
-        writer.control_query(
-            "?[scope,operation_id,event_id,event_hash] <- [['public','op',1,$hash]] \
+        writer
+            .control_stats
+            .insert(StateScope::Public, Default::default());
+        writer.latest.insert(
+            (StateScope::Public, "plugin".into()),
+            (
+                1,
+                Publication {
+                    scope: StateScope::Public,
+                    plugin_id: "plugin".into(),
+                    schema_hash: "s".into(),
+                    object_path: "/p".into(),
+                    operation_id: "op".into(),
+                    state: Some(serde_json::json!({"a": 1})),
+                },
+            ),
+        );
+        writer
+            .control_query(
+                "?[scope,operation_id,event_id,event_hash] <- [['public','op',1,$hash]] \
              :put bridge_control_latest {scope,operation_id => event_id,event_hash}",
-            BTreeMap::from([("hash".into(), DataValue::Str(event.event_hash.as_str().into()))]), true).unwrap();
+                BTreeMap::from([(
+                    "hash".into(),
+                    DataValue::Str(event.event_hash.as_str().into()),
+                )]),
+                true,
+            )
+            .unwrap();
         let line_edge_hash = writer.edge_tip.clone();
         writer.write_checkpoint().unwrap();
         drop(writer);
 
         let (_, checkpoint) = SnowballLedger::open(&dir.path().join("ledger")).unwrap();
         let mut reader = bare(dir.path());
-        let (after, previous) = reader.restore_checkpoint(checkpoint.unwrap().unwrap()).unwrap();
+        let (after, previous) = reader
+            .restore_checkpoint(checkpoint.unwrap().unwrap())
+            .unwrap();
         assert_eq!((after, previous.as_str()), (1, event.event_hash.as_str()));
         assert_eq!(reader.at_event_id(), 1);
         assert!(reader.control_stats.contains_key(&StateScope::Public));
-        assert!(reader.latest.contains_key(&(StateScope::Public, "plugin".to_owned())));
+        assert!(
+            reader
+                .latest
+                .contains_key(&(StateScope::Public, "plugin".to_owned()))
+        );
         // Edge chain head and the identity row come back bound to the tip.
         assert_eq!(reader.edge_tip, line_edge_hash);
         let rows = reader.identity_rows();
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].extra.edges[0].point_id,
+        assert_eq!(
+            rows[0].extra.edges[0].point_id,
             edges::ledger_event_point_id(
-                if event.actor_id.is_empty() { edges::SYSTEM_ACTOR } else { &event.actor_id },
-                None, &event.event_hash).to_string());
-        let rows = reader.control_query("?[event_id] := *bridge_control_latest[_, 'op', event_id, _]",
-            BTreeMap::new(), false).unwrap();
+                if event.actor_id.is_empty() {
+                    edges::SYSTEM_ACTOR
+                } else {
+                    &event.actor_id
+                },
+                None,
+                &event.event_hash
+            )
+            .to_string()
+        );
+        let rows = reader
+            .control_query(
+                "?[event_id] := *bridge_control_latest[_, 'op', event_id, _]",
+                BTreeMap::new(),
+                false,
+            )
+            .unwrap();
         assert_eq!(rows.rows, vec![vec![DataValue::Num(Num::Int(1))]]);
         // Nothing after the checkpoint: the tail replay visits zero records.
-        assert_eq!(PersistentCore::walk_records(&reader.ledger, after, previous, |_| Ok(())).unwrap(), 0);
+        assert_eq!(
+            PersistentCore::walk_records(&reader.ledger, after, previous, |_| Ok(())).unwrap(),
+            0
+        );
     }
 }

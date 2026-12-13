@@ -613,7 +613,9 @@ pub fn evaluate_gate(input: &GateInput) -> GateResult {
                         "classification_unresolved",
                         "tag policy cannot be evaluated without a resolved numeric tag id",
                     );
-                } else { input.resolved_tag.as_ref().map(|tag| tag.tag_id) == Some(*tag_id) }
+                } else {
+                    input.resolved_tag.as_ref().map(|tag| tag.tag_id) == Some(*tag_id)
+                }
             }
             PolicyRule::EgressRule { .. } => {
                 input.requested_effect == RequestedEffect::Egress

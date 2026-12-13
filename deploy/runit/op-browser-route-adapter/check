@@ -1,0 +1,41 @@
+#!/bin/sh
+set -eu
+exec >/dev/null
+
+read_setting() {
+    path=/etc/op-dbus/env/$1
+    [ -f "$path" ] && [ ! -L "$path" ] &&
+        [ "$(stat -c '%u:%g:%a' "$path")" = 0:0:600 ] || exit 1
+    cat "$path"
+}
+
+listen=$(read_setting OP_BROWSER_ROUTE_ADAPTER_LISTEN)
+peer=$(read_setting OP_BROWSER_ROUTE_ADAPTER_DECOY_PEER)
+interface=$(read_setting OP_BROWSER_ROUTE_ADAPTER_INTERFACE)
+[ "$interface" = CloudflareWARP ] || exit 1
+
+ready=/run/opdbus/runit-ready/op-browser-route-adapter
+[ -f "$ready" ] && [ ! -L "$ready" ] &&
+    [ "$(stat -c '%u:%g:%a' "$ready")" = 0:0:600 ] || exit 1
+process=$(jq -er --arg listen "$listen" --arg peer "$peer" --arg interface "$interface" '
+    select(.schema == "opdbus.browser-route-adapter-ready.v1"
+        and .listen == $listen
+        and .decoy_peer == $peer
+        and .interface == $interface
+        and .control_socket == "/run/opdbus/browser-login-owner.sock")
+    | [.pid, .start_time_ticks]
+    | select(all(.[]; type == "number" and . > 0 and . == floor))
+    | @tsv
+' "$ready") || exit 1
+set -- $process
+[ "$#" -eq 2 ] || exit 1
+pid=$1
+start_time_ticks=$2
+kill -0 "$pid" 2>/dev/null || exit 1
+[ "/proc/$pid/exe" -ef /usr/local/libexec/op-dbus/bin/op-browser-route-adapter ] || exit 1
+actual_start=$(awk '{ sub(/^.*\) /, ""); print $20 }' "/proc/$pid/stat") || exit 1
+[ "$actual_start" = "$start_time_ticks" ] || exit 1
+
+control=/run/opdbus/browser-login-owner.sock
+[ -S "$control" ] && [ ! -L "$control" ] &&
+    [ "$(stat -c '%u:%g:%a' "$control")" = 0:0:600 ]

@@ -4,10 +4,10 @@
   "source": {
     "repo_url": "https://github.com/repr0bated/3tched.com",
     "branch": "dev",
-    "commit": "605376bff42e87fd858fdd536e63af7728d5d10b"
+    "commit": "c0e776e6fa638f6d1e5b964ac25ac7809ea4e9b0"
   },
   "build": {
-    "command": "npm run build",
+    "command": "npm run build:container",
     "node_max_old_space_mb": 1536,
     "default_jobs": 1
   },

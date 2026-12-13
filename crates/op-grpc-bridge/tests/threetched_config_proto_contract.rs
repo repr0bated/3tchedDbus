@@ -1,8 +1,8 @@
 //! Check actual generated and freshly sealed transport descriptors. Their field
 //! numbers and message layouts differ; the plugin's output contract owns value
 //! semantics. Fixtures never read or reseal a live catalog.
-use op_plugins::state_plugins::chat_router::{
-    ConfigPropertyKind, ConfigPropertyOutput, chat_router_plugin_schema,
+use op_plugins::state_plugins::threetched::{
+    ConfigPropertyKind, ConfigPropertyOutput, threetched_plugin_schema,
 };
 use op_state_store::PluginSchema;
 use prost::Message;
@@ -21,8 +21,8 @@ struct Contracts {
 fn contracts() -> &'static Contracts {
     static CONTRACTS: OnceLock<Contracts> = OnceLock::new();
     CONTRACTS.get_or_init(|| {
-        let schema = chat_router_plugin_schema();
-        let blob = op_blob::blobify_plugin_schema("chat_router", schema.clone());
+        let schema = threetched_plugin_schema();
+        let blob = op_blob::blobify_plugin_schema("threetched", schema.clone());
         let bytes = blob.seal();
         let pinned =
             op_blob::BlobRef::from_manifest_pinned(&bytes, &blob.manifest.schema_hash).unwrap();

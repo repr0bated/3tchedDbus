@@ -1,8 +1,7 @@
-//! Streaming generation facade backed exclusively by the canonical chat_router.
+//! Language-model facade retained for its schema and capability declaration.
 //!
-//! Only stream_generate remains: its llm.invoke admission and pinned generation
-//! origin protect canonical private jobs. Provider/model discovery, selection,
-//! configuration and synchronous inference use chat_router directly.
+//! Chat turns use `chat_sdk.Turn`. The threetched gateway owns provider and
+//! model selection, configuration, and inference.
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -45,10 +44,7 @@ impl StatePlugin for LargeLanguageModelPlugin {
     fn schema(&self) -> Option<PluginSchema> {
         let mut schema = large_language_model_schema();
         super::common::oscal::ensure_category_metadata_fields(&mut schema);
-        Some(schema.subsidiary(|capability| matches!(
-            capability,
-            "llm.invoke"
-        )))
+        Some(schema.subsidiary(|capability| matches!(capability, "llm.invoke")))
     }
     async fn calculate_diff(&self, _current: &Value, _desired: &Value) -> Result<StateDiff> {
         Ok(StateDiff {
@@ -104,35 +100,19 @@ pub(crate) fn large_language_model_schema() -> PluginSchema {
     let mut schema = super::schemars_adapter::plugin_schema_from_json(
         "large_language_model",
         "3.0.0",
-        "Streaming generation facade; chat_router exclusively owns provider, model, configuration, inference, and state",
+        "Language-model facade. Streaming jobs are not stored; a turn is chat_sdk.Turn.",
         &root,
     );
     let state = simd_json::serde::to_owned_value(LargeLanguageModelPlugin::state())
         .expect("state serializes");
     super::schemars_adapter::apply_state_defaults(&mut schema, &state);
     schema.example = Some(state);
-    schema.dependencies = vec!["chat_router".to_string()];
-    // The facade starts one canonical private chat_router generation job.
-    // Existing StateSync subscriptions read committed job children.
-    schema.methods.insert(
-        "stream_generate".to_string(),
-        super::plugin_scaffold_helpers::method_decl_from_schemars_with_output::<
-            super::chat_router::generation::StartGenerationInput,
-            super::chat_router::generation::GenerationMutationOutput,
-        >(
-            "stream_generate",
-            SideEffect::Mutation,
-            false,
-            "llm.invoke",
-            "mut.service.llm.stream@v1",
-        ),
-    );
     schema.capabilities.insert(
         "llm.invoke".to_string(),
         CapabilityDecl {
             id: "llm.invoke".to_string(),
             description:
-                "Invoke the generation facade; the exact nested chat_router start grant is also required."
+                "Invoke a language-model method. Turns go through chat_sdk, not a stored generation job."
                     .to_string(),
         },
     );

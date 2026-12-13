@@ -731,13 +731,7 @@ impl IdentityMcp {
                     let result = executor
                         .call(plugin, method, &decl, arguments, &operation_id)
                         .await?;
-                    dispatch::receipt_for_local_result(
-                        plugin,
-                        method,
-                        &decl,
-                        result,
-                        &operation_id,
-                    )
+                    dispatch::receipt_for_local_result(plugin, method, &decl, result, &operation_id)
                 }
             }
         }

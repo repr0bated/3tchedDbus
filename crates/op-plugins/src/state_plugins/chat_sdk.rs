@@ -37,7 +37,9 @@ pub struct TurnInput {
     pub message: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum TurnStatus {
     Complete,
@@ -77,13 +79,18 @@ static KIND: SdkCliKind = SdkCliKind {
 /// effects are only read and mutation, so it is `Read` like the binary's own
 /// commands: it changes no plugin state, and its receipt is its record.
 fn bridge_methods() -> Vec<MethodDecl> {
-    vec![super::plugin_scaffold_helpers::method_decl_from_schemars_with_output::<TurnInput, TurnOutput>(
-        TURN_METHOD,
-        SideEffect::Read,
-        false,
-        TURN_CAPABILITY,
-        TURN_SUBID,
-    )]
+    vec![
+        super::plugin_scaffold_helpers::method_decl_from_schemars_with_output::<
+            TurnInput,
+            TurnOutput,
+        >(
+            TURN_METHOD,
+            SideEffect::Read,
+            false,
+            TURN_CAPABILITY,
+            TURN_SUBID,
+        ),
+    ]
 }
 
 static CAPTURED: CaptureSlot = CaptureSlot::new();

@@ -1,8 +1,8 @@
 //! Safe control projection; native effect proofs remain in BridgeCore.
+use crate::execution_context::ExecutionContext;
 use chrono::{DateTime, Utc};
 use op_state_store::method_receipt::{MethodEventProof, valid_event_hash};
 use serde::{Deserialize, Serialize};
-use crate::execution_context::ExecutionContext;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -28,8 +28,14 @@ pub enum ExecutionStatus {
 
 impl ExecutionStatus {
     pub fn is_terminal(self) -> bool {
-        matches!(self, Self::Completed | Self::DomainFailed | Self::FailedBeforeEffect
-            | Self::Denied | Self::Cancelled)
+        matches!(
+            self,
+            Self::Completed
+                | Self::DomainFailed
+                | Self::FailedBeforeEffect
+                | Self::Denied
+                | Self::Cancelled
+        )
     }
 }
 
@@ -49,14 +55,22 @@ pub struct ExecutionProof {
 
 impl ExecutionProof {
     pub fn validate(&self, operation_id: &str) -> anyhow::Result<()> {
-        anyhow::ensure!(self.operation_id == operation_id && self.attempt.event_id > 0,
-            "execution proof attribution is invalid");
+        anyhow::ensure!(
+            self.operation_id == operation_id && self.attempt.event_id > 0,
+            "execution proof attribution is invalid"
+        );
         for proof in std::iter::once(&self.attempt).chain(self.terminal.iter()) {
-            anyhow::ensure!(valid_event_hash(&proof.event_hash),
-                "execution proof hash is invalid");
+            anyhow::ensure!(
+                valid_event_hash(&proof.event_hash),
+                "execution proof hash is invalid"
+            );
         }
-        anyhow::ensure!(self.terminal.as_ref().is_none_or(|terminal|
-            terminal.event_id > self.attempt.event_id), "execution terminal proof order is invalid");
+        anyhow::ensure!(
+            self.terminal
+                .as_ref()
+                .is_none_or(|terminal| terminal.event_id > self.attempt.event_id),
+            "execution terminal proof order is invalid"
+        );
         Ok(())
     }
 }
@@ -77,7 +91,14 @@ impl ExecutionRecord {
     pub fn new(context: ExecutionContext) -> anyhow::Result<Self> {
         context.validate()?;
         let now = Utc::now();
-        Ok(Self { context, status: ExecutionStatus::Proposed,
-            created_at: now, updated_at: now, duration_ms: 0, proof: None, cursor: None })
+        Ok(Self {
+            context,
+            status: ExecutionStatus::Proposed,
+            created_at: now,
+            updated_at: now,
+            duration_ms: 0,
+            proof: None,
+            cursor: None,
+        })
     }
 }

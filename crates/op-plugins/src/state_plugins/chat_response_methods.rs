@@ -284,7 +284,7 @@ pub struct PendingTurnRequest {
     pub native_agent_alias: String,
     pub native_config_digest: String,
     #[schemars(extend("x-opdbus-private" = true))]
-    pub messages: Vec<super::chat_router::ChatMessage>,
+    pub messages: Vec<ChatMessage>,
     pub pending_tool: Option<PendingToolProposal>,
     pub offered_operations: Vec<String>,
 }
@@ -294,7 +294,23 @@ pub struct PendingTurnRequest {
 pub struct GeneratePendingTurnInput {
     pub turn_id: String,
     #[schemars(extend("x-opdbus-private" = true))]
-    pub messages: Vec<super::chat_router::ChatMessage>,
+    pub messages: Vec<ChatMessage>,
+}
+
+/// One turn of text the container sends with a pending generation.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChatMessage {
+    pub role: String,
+    pub content: String,
+}
+
+/// Assistant text from the loopback gateway. `content` is what the container
+/// parses as the model action.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PendingGenerationOutput {
+    pub content: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -342,7 +358,6 @@ pub struct RecordPendingToolInput {
     pub arguments: serde_json::Value,
     pub receipt: serde_json::Value,
 }
-
 
 // ── Canonical hashing ────────────────────────────────────────────────────────
 
@@ -523,31 +538,54 @@ pub fn validate_ui_message_chunks(
     if chunks.is_empty() {
         return Ok(());
     }
-    ensure!(chunks.len() <= MAX_UI_MESSAGE_CHUNKS, "ui_message_chunks exceeds {MAX_UI_MESSAGE_CHUNKS} chunks");
+    ensure!(
+        chunks.len() <= MAX_UI_MESSAGE_CHUNKS,
+        "ui_message_chunks exceeds {MAX_UI_MESSAGE_CHUNKS} chunks"
+    );
     ensure!(
         serde_json::to_vec(chunks)?.len() <= MAX_UI_MESSAGE_CHUNKS_BYTES,
         "ui_message_chunks exceeds {MAX_UI_MESSAGE_CHUNKS_BYTES} bytes"
     );
-    let outcome = ai_sdk::read_ui_message_stream_json("response", chunks)
-        .map_err(|e| anyhow::anyhow!("ui_message_chunks is not a valid AI SDK UI message stream: {e}"))?;
-    ensure!(outcome.message.text() == message, "ui_message_chunks text must equal message");
-    ensure!(outcome.transient.is_empty(), "ui_message_chunks must not carry transient data");
+    let outcome = ai_sdk::read_ui_message_stream_json("response", chunks).map_err(|e| {
+        anyhow::anyhow!("ui_message_chunks is not a valid AI SDK UI message stream: {e}")
+    })?;
+    ensure!(
+        outcome.message.text() == message,
+        "ui_message_chunks text must equal message"
+    );
+    ensure!(
+        outcome.transient.is_empty(),
+        "ui_message_chunks must not carry transient data"
+    );
     let mut specs = 0;
     for part in &outcome.message.parts {
         use ai_sdk::UIMessagePart as P;
         match part {
             P::Data(data) => {
-                ensure!(data.name == "spec", "ui_message_chunks data part data-{} is not allowed", data.name);
+                ensure!(
+                    data.name == "spec",
+                    "ui_message_chunks data part data-{} is not allowed",
+                    data.name
+                );
                 let expected = view.map(|c| serde_json::json!({"type": "flat", "spec": c}));
-                ensure!(Some(&data.data) == expected.as_ref(), "ui_message_chunks data-spec must carry exactly the view");
+                ensure!(
+                    Some(&data.data) == expected.as_ref(),
+                    "ui_message_chunks data-spec must carry exactly the view"
+                );
                 specs += 1;
             }
             P::Text(_) | P::Reasoning(_) | P::Tool(_) | P::StepStart => {}
             other => anyhow::bail!("ui_message_chunks part {} is not allowed", other.kind()),
         }
     }
-    ensure!(specs <= 1, "ui_message_chunks carries more than one data-spec");
-    ensure!(view.is_none() || specs == 1, "ui_message_chunks must carry the view as data-spec");
+    ensure!(
+        specs <= 1,
+        "ui_message_chunks carries more than one data-spec"
+    );
+    ensure!(
+        view.is_none() || specs == 1,
+        "ui_message_chunks must carry the view as data-spec"
+    );
     Ok(())
 }
 
@@ -1074,11 +1112,13 @@ mod tests {
         let mut view = serde_json::Map::new();
         view.insert("root".into(), json!("r"));
         view.insert("elements".into(), json!({}));
-        let text = |t: &str| vec![
-            json!({"type":"text-start","id":"t"}),
-            json!({"type":"text-delta","id":"t","delta":t}),
-            json!({"type":"text-end","id":"t"}),
-        ];
+        let text = |t: &str| {
+            vec![
+                json!({"type":"text-start","id":"t"}),
+                json!({"type":"text-delta","id":"t","delta":t}),
+                json!({"type":"text-end","id":"t"}),
+            ]
+        };
         assert!(validate_ui_message_chunks(&[], "anything", None).is_ok());
         assert!(validate_ui_message_chunks(&text("hi"), "hi", None).is_ok());
         assert!(validate_ui_message_chunks(&text("hi"), "other", None).is_err());
@@ -1096,7 +1136,14 @@ mod tests {
         ];
         tools.extend(text("hi"));
         assert!(validate_ui_message_chunks(&tools, "hi", None).is_ok());
-        assert!(validate_ui_message_chunks(&[json!({"type":"text-delta","id":"x","delta":"hi"})], "hi", None).is_err());
+        assert!(
+            validate_ui_message_chunks(
+                &[json!({"type":"text-delta","id":"x","delta":"hi"})],
+                "hi",
+                None
+            )
+            .is_err()
+        );
         let source = vec![json!({"type":"source-url","sourceId":"s","url":"https://example.com"})];
         assert!(validate_ui_message_chunks(&source, "", None).is_err());
     }

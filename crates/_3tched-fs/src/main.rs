@@ -1,4 +1,5 @@
 mod dispatch;
+mod duplex;
 mod fuse_buffers;
 mod fuse_fs;
 #[cfg(test)]
@@ -9,6 +10,8 @@ mod mcp;
 mod model;
 mod mounted;
 mod namespace;
+mod publication;
+mod remote_duplex;
 mod source;
 mod store;
 #[cfg(test)]
@@ -119,8 +122,19 @@ enum Command {
         #[arg(long, requires = "mount")]
         expected_session: Option<String>,
         /// Require the guest's kernel-bound mount; never select a host session.
-        #[arg(long, requires = "mount", conflicts_with = "expected_session")]
+        #[arg(
+            long,
+            requires = "mount",
+            conflicts_with_all = ["expected_session", "container_bound"]
+        )]
         guest_kernel: bool,
+        /// Require a control-plane container-bound mount; identity comes from the mount.
+        #[arg(
+            long,
+            requires = "mount",
+            conflicts_with_all = ["expected_session", "guest_kernel"]
+        )]
+        container_bound: bool,
         /// JSON argument object, or '-' to read stdin.
         #[arg(long, conflicts_with = "args_file", default_value = "{}")]
         args: String,
@@ -142,8 +156,11 @@ enum Command {
         #[arg(long)]
         expected_session: Option<String>,
         /// Require the guest's kernel-bound mount; never select a host session.
-        #[arg(long, conflicts_with = "expected_session")]
+        #[arg(long, conflicts_with_all = ["expected_session", "container_bound"])]
         guest_kernel: bool,
+        /// Require a control-plane container-bound mount; identity comes from the mount.
+        #[arg(long, conflicts_with_all = ["expected_session", "guest_kernel"])]
+        container_bound: bool,
         #[arg(long, conflicts_with = "args_file", default_value = "{}")]
         args: String,
         #[arg(long)]
@@ -155,11 +172,17 @@ enum Command {
     Describe {
         #[arg(long, conflicts_with = "store")]
         mount: PathBuf,
-        #[arg(long, required_unless_present = "guest_kernel")]
+        #[arg(
+            long,
+            required_unless_present_any = ["guest_kernel", "container_bound"]
+        )]
         expected_session: Option<String>,
         /// Discover only through this guest's kernel-bound namespace.
-        #[arg(long, conflicts_with = "expected_session")]
+        #[arg(long, conflicts_with_all = ["expected_session", "container_bound"])]
         guest_kernel: bool,
+        /// Discover only through a control-plane container-bound namespace.
+        #[arg(long, conflicts_with_all = ["expected_session", "guest_kernel"])]
+        container_bound: bool,
         #[arg(long)]
         plugin: Option<String>,
     },
@@ -483,9 +506,12 @@ fn open_mounted_namespace(
     path: &Path,
     expected_session: Option<&str>,
     guest_kernel: bool,
+    container_bound: bool,
 ) -> Result<mounted::MountedNamespace> {
     if guest_kernel {
         mounted::MountedNamespace::open_for_mode(path, &namespace::MountIdentity::GuestKernel)
+    } else if container_bound {
+        mounted::MountedNamespace::open_for_mode(path, &namespace::MountIdentity::ContainerBound)
     } else {
         mounted::MountedNamespace::open(path, expected_session)
     }
@@ -499,16 +525,23 @@ async fn main() -> Result<()> {
         mount,
         expected_session,
         guest_kernel,
+        container_bound,
         plugin,
     } = &cli.command
     {
-        let namespace = open_mounted_namespace(mount, expected_session.as_deref(), *guest_kernel)?;
+        let namespace = open_mounted_namespace(
+            mount,
+            expected_session.as_deref(),
+            *guest_kernel,
+            *container_bound,
+        )?;
         return print_json(&namespace.describe(plugin.as_deref())?);
     }
     if let Command::Call {
         mount: Some(path),
         expected_session,
         guest_kernel,
+        container_bound,
         plugin,
         method,
         args,
@@ -517,7 +550,12 @@ async fn main() -> Result<()> {
         ..
     } = &cli.command
     {
-        let namespace = open_mounted_namespace(path, expected_session.as_deref(), *guest_kernel)?;
+        let namespace = open_mounted_namespace(
+            path,
+            expected_session.as_deref(),
+            *guest_kernel,
+            *container_bound,
+        )?;
         let decl = namespace.method_decl(plugin, method)?;
         if decl.side_effect != model::SideEffect::Read && !confirm_side_effects {
             bail!("operation requires --confirm-side-effects");
@@ -530,12 +568,18 @@ async fn main() -> Result<()> {
         mount,
         expected_session,
         guest_kernel,
+        container_bound,
         args,
         args_file,
         confirm_side_effects,
     } = &cli.command
     {
-        let namespace = open_mounted_namespace(mount, expected_session.as_deref(), *guest_kernel)?;
+        let namespace = open_mounted_namespace(
+            mount,
+            expected_session.as_deref(),
+            *guest_kernel,
+            *container_bound,
+        )?;
         let arguments = input_json(Some(args), args_file.as_ref())?;
         return print_json(&namespace.invoke(path, arguments, *confirm_side_effects)?);
     }
@@ -637,6 +681,7 @@ async fn main() -> Result<()> {
                     NodeKind::File(_) if node.write_target.is_some() => "w",
                     NodeKind::File(_) | NodeKind::LiveFile { .. } => "f",
                     NodeKind::CallFile { .. } => "c",
+                    NodeKind::DuplexStream { .. } => "s",
                     NodeKind::Symlink(_) => "l",
                 };
                 println!("{marker} {}", node.path);
@@ -714,6 +759,7 @@ async fn main() -> Result<()> {
             mount: _,
             expected_session: _,
             guest_kernel: _,
+            container_bound: _,
         } => {
             let target = resolve_target(&store, &target)?;
             let arguments = input_json(Some(&args), args_file.as_ref())?;
@@ -1109,6 +1155,39 @@ mod cli_tests {
             let mut conflict = args.to_vec();
             conflict.extend([alternate, "alternate"]);
             assert!(Cli::try_parse_from(conflict).is_err());
+        }
+    }
+
+    #[test]
+    fn invoke_requires_an_exact_container_bound_mode_without_session_input() {
+        let args = [
+            "3tched-fs",
+            "invoke",
+            "plugins/identity_sled/operations/upgrade_own_native_root/call",
+            "--mount",
+            "/run/mounts/by-container/3tchedChatbot/3tchedFS",
+            "--container-bound",
+        ];
+        assert!(matches!(
+            Cli::try_parse_from(args).unwrap().command,
+            Command::Invoke {
+                container_bound: true,
+                guest_kernel: false,
+                expected_session: None,
+                ..
+            }
+        ));
+        for conflict in [
+            ["--expected-session", "host"],
+            ["--guest-kernel", "true"],
+        ] {
+            let mut invalid = args.to_vec();
+            if conflict[0] == "--guest-kernel" {
+                invalid.push(conflict[0]);
+            } else {
+                invalid.extend(conflict);
+            }
+            assert!(Cli::try_parse_from(invalid).is_err());
         }
     }
 

@@ -2,13 +2,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use op_plugins::state_plugins::{
-    chat_router::{ChatRouterPlugin, ChatRouterState},
-    hardware::HardwareState,
-    incus::IncusState,
-    json_render::JsonRenderState,
-    net::NetworkConfig,
-    procfs::ProcfsState,
-    schema_renderer::SchemaRendererState,
+    hardware::HardwareState, incus::IncusState, json_render::JsonRenderState, net::NetworkConfig,
+    procfs::ProcfsState, schema_renderer::SchemaRendererState,
 };
 use op_plugins::{DefaultPluginRegistry, PluginSchema};
 use op_state_store::MemoryStore;
@@ -80,7 +75,6 @@ async fn typed_seed_and_default_states_project_for_each_annotated_plugin() {
             }),
         ),
         ("json_render", owned(&JsonRenderState::default())),
-        ("chat_router", owned(&ChatRouterPlugin::current_state())),
     ];
 
     for (plugin_id, state) in fixtures {
@@ -155,31 +149,8 @@ async fn net_and_incus_public_views_exclude_private_topology_fields() {
 }
 
 #[tokio::test]
-async fn router_and_json_render_views_exclude_private_catalog_surfaces() {
+async fn json_render_views_exclude_private_catalog_surfaces() {
     let schemas = registered_schemas().await;
-    let router: ChatRouterState = ChatRouterPlugin::current_state();
-    let projected = schemas["chat_router"]
-        .project_public_state(&owned(&router))
-        .expect("valid router policy")
-        .expect("router public view");
-    assert_eq!(
-        projected["selected_model"].as_str(),
-        Some(router.selected_model.as_str())
-    );
-    assert_withheld(
-        &projected,
-        &[
-            "transport",
-            "registration_service",
-            "user_container",
-            "identity_chain",
-            "memory_namespaces",
-            "privacy_policy",
-            "providers",
-            "models",
-        ],
-    );
-
     let render = JsonRenderState::default();
     let projected = schemas["json_render"]
         .project_public_state(&owned(&render))

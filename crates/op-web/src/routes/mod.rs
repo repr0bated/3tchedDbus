@@ -84,26 +84,6 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/logs", get(handlers::logs::logs_handler))
         .route("/logs/stream", get(handlers::logs::logs_stream_handler))
         // Chat endpoints
-        .route(
-            "/chat",
-            post(handlers::chat_router::chat_router_chat_handler),
-        )
-        .route(
-            "/chat/stream",
-            post(handlers::chat_router::chat_router_chat_stream_handler),
-        )
-        .route(
-            "/threetched/chat",
-            post(handlers::chat_router::chat_router_chat_handler),
-        )
-        .route(
-            "/threetched/chat/stream",
-            post(handlers::chat_router::chat_router_chat_stream_handler),
-        )
-        .route(
-            "/threetched/schema",
-            get(handlers::chat_router::chat_router_schema_handler),
-        )
         // Plugin identity endpoints — model-agnostic, sealed SHM blob catalog
         // (`/dev/shm/opdbus/`) is the single source of truth for both.
         .route(
@@ -221,10 +201,6 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             get(handlers::llm::list_models_for_provider_handler),
         )
         .route("/llm/model", post(handlers::llm::switch_model_handler))
-        .route(
-            "/llm/chat",
-            post(handlers::chat_router::chat_router_chat_handler),
-        )
         // OpenClaw endpoints (internal/base layer)
         .route(
             "/openclaw/status",
@@ -233,10 +209,6 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route(
             "/openclaw/config",
             get(handlers::openclaw::openclaw_config_handler),
-        )
-        .route(
-            "/openclaw/chat",
-            post(handlers::chat_router::chat_router_chat_handler),
         )
         .route(
             "/openclaw/models",
@@ -250,10 +222,6 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route(
             "/assistant/config",
             get(handlers::openclaw::openclaw_config_handler),
-        )
-        .route(
-            "/assistant/chat",
-            post(handlers::chat_router::chat_router_chat_handler),
         )
         .route(
             "/assistant/models",
@@ -303,14 +271,6 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .nest("/api", api_routes)
         // Ordinary HTTP compatibility lives on op-web :8080. Each handler is
         // an adapter to a schema-declared bridge method on gRPC :8090.
-        .route(
-            "/v1/models",
-            get(handlers::chat_router::openai_models_handler),
-        )
-        .route(
-            "/v1/chat/completions",
-            post(handlers::chat_router::chat_router_chat_handler),
-        )
         // Human-facing privacy verification flow (magic-link target)
         .route(
             "/privacy/verify",

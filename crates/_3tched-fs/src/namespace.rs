@@ -65,6 +65,7 @@ impl Surface {
 #[derive(Debug, Clone)]
 pub enum FileSource {
     MountMetadata,
+    Publications,
     View,
     Workspace,
     Object { plugin_id: String },
@@ -75,6 +76,7 @@ pub enum FileSource {
     MethodInput { plugin_id: String, method: String },
     MethodOutput { plugin_id: String, method: String },
     MethodMetadata { plugin_id: String, method: String },
+    DuplexStreamMetadata { plugin_id: String, stream: String },
     ThreetchedSchema,
     ThreetchedInput { command: String },
     ThreetchedOutput { command: String },
@@ -139,6 +141,12 @@ pub enum NodeKind {
     CallFile {
         plugin_id: String,
         method: String,
+    },
+    /// Lungs-only opaque full-duplex carrier. The mounted filesystem owns the
+    /// descriptor lifetime; bytes are neither synthetic files nor plugin state.
+    DuplexStream {
+        plugin_id: String,
+        stream: String,
     },
 }
 
@@ -264,9 +272,13 @@ impl Namespace {
         // Startup and static traversal never acquire the state transaction lock.
         let live_values: BTreeMap<String, Value> = BTreeMap::new();
         builder.add_root_metadata(&view, workspace.as_ref())?;
+        if lungs && workspace.is_none() && surface == Surface::Our {
+            builder.add_file(ROOT_INO, crate::publication::NODE, FileSource::Publications, None)?;
+        }
 
         let plugins = builder.add_dir(ROOT_INO, "plugins")?;
         let operations = builder.add_dir(ROOT_INO, "operations")?;
+        let streams = builder.add_dir(ROOT_INO, "streams")?;
         let relationships = builder.add_dir(ROOT_INO, "relationships")?;
         let dependencies = builder.add_dir(relationships, "dependencies")?;
         let capabilities = builder.add_dir(ROOT_INO, "capabilities")?;
@@ -415,6 +427,40 @@ impl Namespace {
                 }
             }
 
+            let plugin_streams_dir = builder.add_dir(plugin_dir, "streams")?;
+            let root_streams_dir = builder.add_dir(streams, &plugin_name)?;
+            for (stream_name, stream) in &object.schema.duplex_streams {
+                let encoded = encode_component(stream_name);
+                let stream_dir = builder.add_dir(plugin_streams_dir, &encoded)?;
+                builder.add_file(
+                    stream_dir,
+                    "metadata.json",
+                    FileSource::DuplexStreamMetadata {
+                        plugin_id: plugin_id.clone(),
+                        stream: stream_name.clone(),
+                    },
+                    None,
+                )?;
+                if lungs {
+                    builder.add_duplex_stream(stream_dir, plugin_id, stream_name)?;
+                }
+                builder.add_symlink(
+                    root_streams_dir,
+                    &encoded,
+                    format!("../../plugins/{plugin_name}/streams/{encoded}"),
+                )?;
+
+                let capability_dir = builder.add_dir_idempotent(
+                    capabilities,
+                    &encode_component(&stream.required_capability),
+                )?;
+                builder.add_symlink(
+                    capability_dir,
+                    &format!("{plugin_name}.stream.{encoded}"),
+                    format!("../../plugins/{plugin_name}/streams/{encoded}"),
+                )?;
+            }
+
             let relation_dir = builder.add_dir(dependencies, &plugin_name)?;
             for dependency in &object.schema.dependencies {
                 builder.add_symlink(
@@ -463,9 +509,9 @@ impl Namespace {
                 || !session
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')))
-            {
-                bail!("invalid declared mount session");
-            }
+        {
+            bail!("invalid declared mount session");
+        }
         if let Some(instance) = instance_uuid {
             uuid::Uuid::parse_str(instance).context("invalid mount instance UUID")?;
         }
@@ -693,6 +739,7 @@ impl Namespace {
         };
         let value = match source {
             FileSource::MountMetadata => self.metadata_value(&view, workspace.as_ref()),
+            FileSource::Publications => return Ok(Vec::new()), // Selected on the open descriptor only.
             FileSource::View => serde_json::to_value(&view)?,
             FileSource::Workspace => serde_json::to_value(
                 workspace
@@ -743,6 +790,13 @@ impl Namespace {
                     .methods
                     .get(method)
                     .context("method absent from pinned schema")?,
+            )?,
+            FileSource::DuplexStreamMetadata { plugin_id, stream } => serde_json::to_value(
+                object(plugin_id)?
+                    .schema
+                    .duplex_streams
+                    .get(stream)
+                    .context("duplex stream absent from pinned schema")?,
             )?,
             FileSource::ThreetchedSchema => {
                 let surface = self
@@ -1160,6 +1214,24 @@ impl NamespaceBuilder {
             NodeKind::CallFile {
                 plugin_id: plugin_id.to_string(),
                 method: method.to_string(),
+            },
+            None,
+        )?;
+        Ok(())
+    }
+
+    fn add_duplex_stream(
+        &mut self,
+        stream_dir: u64,
+        plugin_id: &str,
+        stream: &str,
+    ) -> Result<()> {
+        self.add_node(
+            stream_dir,
+            "stream",
+            NodeKind::DuplexStream {
+                plugin_id: plugin_id.to_string(),
+                stream: stream.to_string(),
             },
             None,
         )?;

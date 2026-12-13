@@ -10,7 +10,7 @@ const base: StateChange = {
 
 describe('door client mapping', () => {
   it('builds the canonical object path', () => {
-    expect(pluginObjectPath('chat_router')).toBe('/org/opdbus/v1/plugins/chat_router');
+    expect(pluginObjectPath('threetched')).toBe('/org/opdbus/v1/plugins/threetched');
     expect(pluginObjectPath('My-Plugin')).toBe('/org/opdbus/v1/plugins/my_plugin');
     expect(pluginObjectPath('3d')).toBe('/org/opdbus/v1/plugins/plugin_3d');
     expect(() => pluginObjectPath('../etc')).toThrow();

@@ -71,96 +71,16 @@ pub async fn get_llm_status(Extension(state): Extension<Arc<AppState>>) -> impl 
     })
 }
 
-/// Build the model list from the chat_router plugin projection (`model_routes`).
-///
-/// The chat_router plugin is the single source of truth: its live state
-/// is projected verbatim at `/org/opdbus/v1/plugins/chat_router`. We read it from
-/// the SHM state tree and surface each route as a selectable model.
-async fn models_from_chat_router(_state: &AppState) -> anyhow::Result<Option<Vec<ModelInfo>>> {
-    let Some(routes) = crate::chat_router_routes::routes().await? else {
-        return Ok(None);
-    };
-
-    let models: Vec<ModelInfo> = routes
-        .iter()
-        .map(|route| {
-            let description = match route.hint.as_deref() {
-                Some(h) => format!("{} · {} · {}", route.provider, h, route.status),
-                None => format!("{} · {}", route.provider, route.status),
-            };
-            let name = match route.hint.as_deref() {
-                Some(h) => format!("{} ({})", route.model, h),
-                None => route.model.clone(),
-            };
-            ModelInfo {
-                id: route.model.clone(),
-                name,
-                description: Some(description),
-                available: route.available,
-                provider: Some(route.upstream_provider.clone()),
-                upstream_provider: Some(route.upstream_provider.clone()),
-                transport: route.transport.clone(),
-                status: Some(route.status.clone()),
-                route_hint: route.hint.clone(),
-                route_kind: route.kind.clone(),
-                status_reason: route.status_reason.clone(),
-                source: route.source.clone(),
-            }
-        })
-        .collect();
-
-    if models.is_empty() {
-        Ok(None)
-    } else {
-        Ok(Some(models))
-    }
-}
-
 /// GET /api/llm/models - Get models for current or specified provider
 pub async fn get_models(
     Extension(state): Extension<Arc<AppState>>,
     Query(query): Query<ModelsQuery>,
 ) -> impl IntoResponse {
-    let Some(ref provider_str) = query.provider else {
-        // The chat_router plugin projection is the default source of truth for the combined model list.
-        if let Ok(Some(models)) = models_from_chat_router(&state).await {
-            return Json(ModelsResponse {
-                provider: crate::chat_router_routes::ROUTER_PLUGIN_ID.to_string(),
-                models,
-            })
-            .into_response();
-        }
-
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(simd_json::json!({
-                "error": "chat_router model route catalog is unavailable",
-                "provider": crate::chat_router_routes::ROUTER_PLUGIN_ID,
-                "models": []
-            })),
-        )
-            .into_response();
+    let provider_owned = match query.provider.clone() {
+        Some(provider) => provider,
+        None => state.chat_manager.current_provider().await.to_string(),
     };
-
-    if provider_str == crate::chat_router_routes::ROUTER_PLUGIN_ID {
-        if let Ok(Some(models)) = models_from_chat_router(&state).await {
-            return Json(ModelsResponse {
-                provider: crate::chat_router_routes::ROUTER_PLUGIN_ID.to_string(),
-                models,
-            })
-            .into_response();
-        }
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(simd_json::json!({
-                "error": "chat_router model route catalog is unavailable",
-                "provider": crate::chat_router_routes::ROUTER_PLUGIN_ID,
-                "models": []
-            })),
-        )
-            .into_response();
-    }
-
+    let provider_str = provider_owned.as_str();
     let provider_type = match provider_str.parse::<ProviderType>() {
         Ok(pt) => pt,
         Err(_) => {

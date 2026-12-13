@@ -72,19 +72,6 @@ pub async fn chat_message(
         Some(model) => model,
         None => state.chat_manager.current_model().await,
     };
-    if let Err(e) = crate::chat_router_routes::ensure_model_available(&selected_model).await {
-        return (
-            StatusCode::CONFLICT,
-            Json(ChatResponse {
-                content: String::new(),
-                provider: req.provider.unwrap_or_else(|| "chat_router".to_string()),
-                model: selected_model,
-                tools_used: None,
-                error: Some(e.to_string()),
-            }),
-        );
-    }
-
     // Send to LLM
     let result = if let Some(pt) = provider_type.as_ref() {
         if !state.chat_manager.has_provider(pt) {
@@ -104,60 +91,7 @@ pub async fn chat_message(
             .chat_with(pt, &selected_model, messages)
             .await
     } else if req.model.is_some() {
-        let route = match crate::chat_router_routes::route_for_model(&selected_model).await {
-            Ok(Some(route)) => route,
-            Ok(None) => {
-                return (
-                    StatusCode::CONFLICT,
-                    Json(ChatResponse {
-                        content: String::new(),
-                        provider: "chat_router".to_string(),
-                        model: selected_model,
-                        tools_used: None,
-                        error: Some("Model is not routed by 3tched Router".to_string()),
-                    }),
-                );
-            }
-            Err(error) => {
-                return (
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    Json(ChatResponse {
-                        content: String::new(),
-                        provider: "chat_router".to_string(),
-                        model: selected_model,
-                        tools_used: None,
-                        error: Some(format!("Router state unavailable: {error}")),
-                    }),
-                );
-            }
-        };
-        let provider_type = match route.upstream_provider.parse::<ProviderType>() {
-            Ok(provider_type) if state.chat_manager.has_provider(&provider_type) => provider_type,
-            Ok(provider_type) => {
-                return (
-                    StatusCode::CONFLICT,
-                    Json(ChatResponse {
-                        content: String::new(),
-                        provider: provider_type.to_string(),
-                        model: selected_model,
-                        tools_used: None,
-                        error: Some(format!("Provider {} is not available", provider_type)),
-                    }),
-                );
-            }
-            Err(_) => {
-                return (
-                    StatusCode::CONFLICT,
-                    Json(ChatResponse {
-                        content: String::new(),
-                        provider: route.upstream_provider,
-                        model: selected_model,
-                        tools_used: None,
-                        error: Some("Route upstream provider is unknown".to_string()),
-                    }),
-                );
-            }
-        };
+        let provider_type = state.chat_manager.current_provider().await;
         state
             .chat_manager
             .chat_with(&provider_type, &selected_model, messages)

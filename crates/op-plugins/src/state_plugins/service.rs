@@ -5,7 +5,9 @@ mod methods;
 use crate::service_def::ServiceName;
 use anyhow::Result;
 use async_trait::async_trait;
-pub use methods::{ServiceInitOutput, ServiceOperationOutput, ServiceStatus, dispatch_service_method};
+pub use methods::{
+    ServiceInitOutput, ServiceOperationOutput, ServiceStatus, dispatch_service_method,
+};
 use op_state::{ApplyResult, Checkpoint, DiffMetadata, PluginCapabilities, StateDiff, StatePlugin};
 use op_state_store::{CapabilityDecl, PluginSchema, SideEffect};
 use schemars::JsonSchema;
@@ -81,12 +83,14 @@ impl StatePlugin for ServicePlugin {
     }
 
     fn schema(&self) -> Option<op_state_store::PluginSchema> {
-        Some(service_schema().subsidiary(|capability| matches!(
-            capability,
-            "cap.service.lifecycle.init@v1"
-                | "cap.service.lifecycle.run@v1"
-                | "cap.service.lifecycle.shutdown@v1"
-        )))
+        Some(service_schema().subsidiary(|capability| {
+            matches!(
+                capability,
+                "cap.service.lifecycle.init@v1"
+                    | "cap.service.lifecycle.run@v1"
+                    | "cap.service.lifecycle.shutdown@v1"
+            )
+        }))
     }
 
     async fn calculate_diff(&self, _current: &Value, _desired: &Value) -> Result<StateDiff> {

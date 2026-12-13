@@ -564,6 +564,9 @@ mod tests {
             hasher.update(bare.as_bytes());
             hex(&hasher.finalize())
         });
-        assert_eq!(state_contract_hash(&bare).unwrap(), state_contract_hash(&sealed).unwrap());
+        assert_eq!(
+            state_contract_hash(&bare).unwrap(),
+            state_contract_hash(&sealed).unwrap()
+        );
     }
 }

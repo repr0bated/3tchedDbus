@@ -6,12 +6,12 @@
 use std::sync::Arc;
 
 use anyhow::{Context, ensure};
-use op_plugins::state_plugins::chat_router::{ChatInput, ChatOutput};
+use op_plugins::state_plugins::threetched::{ChatInput, ChatOutput};
 use serde::Serialize;
 
 use crate::chat_mode_routing::CONTROL_PLANE_AGENT;
-use crate::chat_router_generation::NativeGenerationAdmission;
-use crate::chat_router_runtime::{RuntimeSelection, ChatRouterRuntimeClient};
+use crate::threetched_generation::NativeGenerationAdmission;
+use crate::threetched_runtime::{RuntimeSelection, RemovedRouterClient};
 
 #[derive(Debug, Serialize)]
 struct RouteDecision<'a> {
@@ -43,7 +43,7 @@ pub(crate) async fn complete(
     before_prompt: Arc<dyn NativeGenerationAdmission>,
     provider_only: bool,
 ) -> anyhow::Result<ChatOutput> {
-    let client = ChatRouterRuntimeClient::for_agent_alias(CONTROL_PLANE_AGENT)
+    let client = RemovedRouterClient::for_agent_alias(CONTROL_PLANE_AGENT)
         .with_sealed_identity(before_prompt.sealed_identity());
     complete_with_client(input, before_prompt, provider_only, client).await
 }
@@ -52,7 +52,7 @@ async fn complete_with_client(
     mut input: ChatInput,
     before_prompt: Arc<dyn NativeGenerationAdmission>,
     provider_only: bool,
-    client: ChatRouterRuntimeClient,
+    client: RemovedRouterClient,
 ) -> anyhow::Result<ChatOutput> {
     before_prompt
         .check()
@@ -118,7 +118,7 @@ mod tests {
                 dyn std::future::Future<
                         Output = Result<
                             (),
-                            crate::chat_router_generation::NativeGenerationError,
+                            crate::threetched_generation::NativeGenerationError,
                         >,
                     > + Send
                     + '_,
@@ -223,7 +223,7 @@ mod tests {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = format!("http://{}", listener.local_addr().unwrap());
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let client = ChatRouterRuntimeClient::new(endpoint, CONTROL_PLANE_AGENT.into())
+        let client = RemovedRouterClient::new(endpoint, CONTROL_PLANE_AGENT.into())
             .with_sealed_identity(Some("canonical-fixture-sid1"));
         let admission = Arc::new(Admission(AtomicUsize::new(0)));
         let result = complete_with_client(

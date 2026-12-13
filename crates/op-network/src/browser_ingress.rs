@@ -51,14 +51,19 @@ fn bpf(command: libc::c_long, attr: *mut libc::c_void, size: usize) -> Result<i6
 }
 
 fn monotonic_ns() -> Result<u64> {
-    let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
     // SAFETY: time points to a writable timespec for this call.
     if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) } != 0 {
         return Err(std::io::Error::last_os_error()).context("read monotonic clock");
     }
     let seconds = u64::try_from(time.tv_sec).context("negative monotonic clock")?;
     let nanos = u64::try_from(time.tv_nsec).context("negative monotonic nanoseconds")?;
-    seconds.checked_mul(1_000_000_000).and_then(|value| value.checked_add(nanos))
+    seconds
+        .checked_mul(1_000_000_000)
+        .and_then(|value| value.checked_add(nanos))
         .context("monotonic clock overflow")
 }
 
@@ -78,7 +83,10 @@ pub fn socket_cookie(socket: &impl AsRawFd) -> Result<BrowserConnectionKey> {
     if result != 0 {
         return Err(std::io::Error::last_os_error()).context("read accepted socket cookie");
     }
-    ensure!(length as usize == std::mem::size_of::<u64>(), "kernel returned an invalid socket cookie");
+    ensure!(
+        length as usize == std::mem::size_of::<u64>(),
+        "kernel returned an invalid socket cookie"
+    );
     BrowserConnectionKey::new(cookie).map_err(anyhow::Error::from)
 }
 
@@ -115,11 +123,18 @@ impl BrowserIngressMap {
         ttl_ns: u64,
     ) -> Result<()> {
         ensure!(ttl_ns > 0, "browser route TTL must be positive");
-        let pending = self.lookup(key)?.context("BPF did not classify the accepted socket")?;
-        ensure!(pending.ready == 0 && pending.expires_ns > monotonic_ns()?, "browser route classification expired or was already used");
+        let pending = self
+            .lookup(key)?
+            .context("BPF did not classify the accepted socket")?;
+        ensure!(
+            pending.ready == 0 && pending.expires_ns > monotonic_ns()?,
+            "browser route classification expired or was already used"
+        );
         let value = BrowserRouteValue {
             handle: handle.bytes(),
-            expires_ns: monotonic_ns()?.checked_add(ttl_ns).context("browser route expiry overflow")?,
+            expires_ns: monotonic_ns()?
+                .checked_add(ttl_ns)
+                .context("browser route expiry overflow")?,
             ready: 1,
             reserved: 0,
         };
@@ -130,7 +145,10 @@ impl BrowserIngressMap {
         let value = self.lookup(key)?.context("browser route is absent")?;
         ensure!(value.ready == 1, "browser route is not bound");
         ensure!(value.expires_ns > monotonic_ns()?, "browser route expired");
-        ensure!(value.handle == handle.bytes(), "browser route binding changed");
+        ensure!(
+            value.handle == handle.bytes(),
+            "browser route binding changed"
+        );
         Ok(())
     }
 
@@ -167,7 +185,13 @@ impl BrowserIngressMap {
             std::mem::size_of::<BpfMapElemAttr>(),
         ) {
             Ok(_) => Ok(Some(value)),
-            Err(error) if error.downcast_ref::<std::io::Error>().is_some_and(|io| io.raw_os_error() == Some(libc::ENOENT)) => Ok(None),
+            Err(error)
+                if error
+                    .downcast_ref::<std::io::Error>()
+                    .is_some_and(|io| io.raw_os_error() == Some(libc::ENOENT)) =>
+            {
+                Ok(None)
+            }
             Err(error) => Err(error),
         }
     }

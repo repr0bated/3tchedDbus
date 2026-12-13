@@ -145,6 +145,36 @@ pub struct MethodDecl {
     pub subid: String,
 }
 
+/// Declares one identity-bound, opaque, full-duplex byte stream.
+///
+/// A duplex stream is a first-class carrier, not a streaming method: its
+/// bytes have no request/response schema and are never folded into plugin
+/// state. The declaration supplies the bounds and exact capability that the
+/// mounted 3tchedFS stream node enforces.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DuplexStreamDecl {
+    /// Stream name as it appears in the mounted namespace.
+    pub name: String,
+    /// Human-readable purpose of the carrier.
+    pub description: String,
+    /// Media type of the opaque byte stream.
+    pub media_type: String,
+    /// Maximum bytes accepted in one stream chunk.
+    pub max_chunk_bytes: u64,
+    /// Byte capacity retained for each direction's bounded buffering.
+    pub buffer_bytes: u64,
+    /// Exact capability required to open the stream.
+    pub required_capability: String,
+    /// OSCAL subid for opening this carrier.
+    pub subid: String,
+}
+
+/// One FUSE request and one retained direction are deliberately bounded by
+/// the mount's existing write and 64 MiB total allocation ceilings.
+pub const MAX_DUPLEX_CHUNK_BYTES: u64 = 1024 * 1024;
+pub const MAX_DUPLEX_BUFFER_BYTES: u64 = 32 * 1024 * 1024;
+
 /// Declares a signal emitted by a plugin.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SignalDecl {
@@ -344,6 +374,9 @@ pub struct PluginSchema {
     /// Declared methods on the plugin's capability surface.
     #[serde(default)]
     pub methods: HashMap<String, MethodDecl>,
+    /// Declared identity-bound opaque duplex streams, keyed by stream name.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub duplex_streams: HashMap<String, DuplexStreamDecl>,
     /// Capabilities declared by this plugin, keyed by capability id.
     ///
     /// Single declaration point: every `MethodDecl::required_capability`
@@ -455,7 +488,7 @@ impl PluginSchema {
         CapabilityResolution::Derived(format!("{}.{op}", self.name))
     }
 
-    /// State subsidiary yes/no for every capability the methods require.
+    /// State subsidiary yes/no for every capability the methods and streams require.
     pub fn subsidiary(mut self, allowed: impl Fn(&str) -> bool) -> Self {
         self.purpose.subid = format!(
             "sch.service.{}.purpose.subsidiary@v1",
@@ -465,17 +498,29 @@ impl PluginSchema {
             .methods
             .values()
             .map(|method| {
-                let capability = self.resolve_method_capability(method).capability().to_owned();
-                let allowed = allowed(&capability);
-                (capability, allowed)
+                let capability = self
+                    .resolve_method_capability(method)
+                    .capability()
+                    .to_owned();
+                capability
+            })
+            .chain(
+                self.duplex_streams
+                    .values()
+                    .map(|stream| stream.required_capability.clone()),
+            )
+            .map(|capability| {
+                let is_allowed = allowed(&capability);
+                (capability, is_allowed)
             })
             .collect();
         self
     }
 
-    /// Check capability closure across all methods: every method must
-    /// resolve, canonical ids must be declared, legacy/derived are reported
-    /// for migration but tolerated.
+    /// Check capability closure across all methods and streams. Every method
+    /// must resolve; canonical ids must be declared, while legacy/derived
+    /// method ids are reported for migration but tolerated. Stream
+    /// capabilities are exact and therefore either declared or missing.
     pub fn validate_capability_closure(&self) -> CapabilityClosure {
         let mut closure = CapabilityClosure::default();
         // Dedup per bucket: the same id may legitimately appear as both a
@@ -492,7 +537,80 @@ impl PluginSchema {
                 bucket.push(cap);
             }
         }
+        for stream in self.duplex_streams.values() {
+            let cap = stream.required_capability.clone();
+            let (tag, bucket) = if self.capabilities.contains_key(&cap) {
+                (0u8, &mut closure.declared)
+            } else {
+                (1u8, &mut closure.missing)
+            };
+            if seen.insert((tag, cap.clone())) {
+                bucket.push(cap);
+            }
+        }
         closure
+    }
+
+    /// Validate the non-state carrier portion before a schema is sealed.
+    pub fn validate_duplex_streams(&self) -> Result<(), String> {
+        for (key, stream) in &self.duplex_streams {
+            if key != &stream.name
+                || stream.name.is_empty()
+                || stream.name.len() > 128
+                || matches!(stream.name.as_str(), "." | "..")
+                || !stream.name.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.')
+                })
+            {
+                return Err(format!(
+                    "plugin {} has invalid duplex stream key/name {key:?}",
+                    self.name
+                ));
+            }
+            if stream.description.trim().is_empty() || stream.description.len() > 4096 {
+                return Err(format!(
+                    "duplex stream {} has invalid description",
+                    stream.name
+                ));
+            }
+            if stream.media_type.len() > 255
+                || !stream.media_type.contains('/')
+                || stream
+                    .media_type
+                    .bytes()
+                    .any(|byte| byte.is_ascii_control() || byte.is_ascii_whitespace())
+            {
+                return Err(format!(
+                    "duplex stream {} has invalid media type",
+                    stream.name
+                ));
+            }
+            if stream.max_chunk_bytes == 0
+                || stream.max_chunk_bytes > MAX_DUPLEX_CHUNK_BYTES
+                || stream.buffer_bytes < stream.max_chunk_bytes
+                || stream.buffer_bytes > MAX_DUPLEX_BUFFER_BYTES
+            {
+                return Err(format!(
+                    "duplex stream {} has invalid byte bounds",
+                    stream.name
+                ));
+            }
+            if !is_canonical_capability_id(&stream.required_capability)
+                || !self.capabilities.contains_key(&stream.required_capability)
+            {
+                return Err(format!(
+                    "duplex stream {} has no declared canonical capability",
+                    stream.name
+                ));
+            }
+            if stream.subid.trim().is_empty() {
+                return Err(format!(
+                    "duplex stream {} has no OSCAL subid",
+                    stream.name
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Validate a state value against this schema
@@ -996,6 +1114,7 @@ pub struct PluginSchemaBuilder {
     subids: HashMap<String, String>,
     org: Option<String>,
     methods: HashMap<String, MethodDecl>,
+    duplex_streams: HashMap<String, DuplexStreamDecl>,
     capabilities: HashMap<String, CapabilityDecl>,
     signals: Vec<SignalDecl>,
     guarantees: PluginCapabilities,
@@ -1020,6 +1139,7 @@ impl PluginSchemaBuilder {
             subids: HashMap::new(),
             org: None,
             methods: HashMap::new(),
+            duplex_streams: HashMap::new(),
             capabilities: HashMap::new(),
             signals: Vec::new(),
             guarantees: PluginCapabilities::default(),
@@ -1248,6 +1368,12 @@ impl PluginSchemaBuilder {
         self
     }
 
+    /// Add one identity-bound opaque duplex stream declaration.
+    pub fn duplex_stream(mut self, stream: DuplexStreamDecl) -> Self {
+        self.duplex_streams.insert(stream.name.clone(), stream);
+        self
+    }
+
     /// Set the declared capabilities map for the schema being built.
     pub fn capabilities(mut self, capabilities: HashMap<String, CapabilityDecl>) -> Self {
         self.capabilities = capabilities;
@@ -1291,6 +1417,7 @@ impl PluginSchemaBuilder {
             subids: self.subids,
             org: self.org,
             methods: self.methods,
+            duplex_streams: self.duplex_streams,
             capabilities: self.capabilities,
             signals: self.signals,
             guarantees: self.guarantees,

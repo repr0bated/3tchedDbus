@@ -74,9 +74,15 @@ pub fn validate_expansion(expansion: &Value, allowed: &BTreeSet<String>) -> Resu
         .get("elements")
         .and_then(Value::as_object)
         .context("composite expansion elements missing")?;
-    ensure!(elements.contains_key(root), "expansion root absent from elements");
+    ensure!(
+        elements.contains_key(root),
+        "expansion root absent from elements"
+    );
     for (id, element) in elements {
-        ensure!(!id.is_empty() && id.len() <= 80, "invalid expansion element id");
+        ensure!(
+            !id.is_empty() && id.len() <= 80,
+            "invalid expansion element id"
+        );
         let ty = element
             .get("type")
             .and_then(Value::as_str)

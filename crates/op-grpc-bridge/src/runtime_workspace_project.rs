@@ -504,7 +504,9 @@ impl Projects {
 
 /// The kind of the asking session for mode admission (task 27.1): read from
 /// its committed sled record (native parent label, configured chatbot key).
-pub(crate) async fn session_kind(ctx: &BackendContext<'_>) -> Result<crate::chat_mode_policy::SessionKind> {
+pub(crate) async fn session_kind(
+    ctx: &BackendContext<'_>,
+) -> Result<crate::chat_mode_policy::SessionKind> {
     let store = ctx.runtime.identity_store().clone();
     let session = ctx.caller.session_id.clone();
     let (kind, _) = tokio::task::spawn_blocking(move || {
@@ -516,7 +518,10 @@ pub(crate) async fn session_kind(ctx: &BackendContext<'_>) -> Result<crate::chat
 
 /// The stored selection, or the session kind's default when none was made
 /// (Personal for an identity; never Personal for a subsidiary).
-async fn selection_or_default(ctx: &BackendContext<'_>, grants: &BTreeSet<String>) -> Result<ChatContextSelection> {
+async fn selection_or_default(
+    ctx: &BackendContext<'_>,
+    grants: &BTreeSet<String>,
+) -> Result<ChatContextSelection> {
     let kind = session_kind(ctx).await?;
     let selection = match stored_selection(ctx).await? {
         Some(selection) => selection,
@@ -525,15 +530,25 @@ async fn selection_or_default(ctx: &BackendContext<'_>, grants: &BTreeSet<String
             ..ChatContextSelection::default()
         },
     };
-    Ok(crate::chat_mode_policy::admitted_or_fallback(selection, grants, kind))
+    Ok(crate::chat_mode_policy::admitted_or_fallback(
+        selection, grants, kind,
+    ))
 }
 
 /// Modes this session may select and its default; the exchange point reads
 /// exactly this (task 27.5), so UI and admission cannot disagree.
 pub(crate) async fn allowed_modes(ctx: &BackendContext<'_>) -> Result<(Vec<ChatMode>, ChatMode)> {
-    let grants: BTreeSet<String> = ctx.runtime.current_grants(ctx.caller).await?.into_iter().collect();
+    let grants: BTreeSet<String> = ctx
+        .runtime
+        .current_grants(ctx.caller)
+        .await?
+        .into_iter()
+        .collect();
     let kind = session_kind(ctx).await?;
-    Ok((crate::chat_mode_policy::allowed_modes(&grants, kind), crate::chat_mode_policy::default_mode(&grants, kind)))
+    Ok((
+        crate::chat_mode_policy::allowed_modes(&grants, kind),
+        crate::chat_mode_policy::default_mode(&grants, kind),
+    ))
 }
 
 async fn stored_selection(ctx: &BackendContext<'_>) -> Result<Option<ChatContextSelection>> {
@@ -561,20 +576,34 @@ async fn stored_selection(ctx: &BackendContext<'_>) -> Result<Option<ChatContext
 /// Internal snapshot of the asking session. Authorization and ACL resolution
 /// are identical to get_context; this read does not start a nested effect root.
 pub(crate) async fn current_chat_context(ctx: &BackendContext<'_>) -> Result<ResolvedChatContext> {
-    ctx.runtime.authorize_nested(ctx.caller, "project", "get_context").await?;
-    let grants = ctx.runtime.current_grants(ctx.caller).await?.into_iter().collect();
+    ctx.runtime
+        .authorize_nested(ctx.caller, "project", "get_context")
+        .await?;
+    let grants = ctx
+        .runtime
+        .current_grants(ctx.caller)
+        .await?
+        .into_iter()
+        .collect();
     let kind = session_kind(ctx).await?;
     let selection = selection_or_default(ctx, &grants).await?;
     if let Some(bound) = selection.bound {
         if crate::chat_mode_policy::bound_still_valid(&bound, &grants, kind) {
-            return Ok(crate::chat_mode_policy::tighten_bound_capabilities(bound, &grants));
+            return Ok(crate::chat_mode_policy::tighten_bound_capabilities(
+                bound, &grants,
+            ));
         }
     }
-    resolve(ctx, &grants, ResolveContextInput {
-        mode: selection.mode,
-        project_id: selection.project_id,
-        personal_namespace: selection.personal_namespace,
-    }).await
+    resolve(
+        ctx,
+        &grants,
+        ResolveContextInput {
+            mode: selection.mode,
+            project_id: selection.project_id,
+            personal_namespace: selection.personal_namespace,
+        },
+    )
+    .await
 }
 
 async fn resolve(

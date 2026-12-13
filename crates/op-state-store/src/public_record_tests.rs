@@ -47,24 +47,51 @@ fn gives_the_shared_test_vector() {
     assert_eq!(bundle_text(&b.bundle).unwrap(), TS_BUNDLE);
     assert_eq!(bundle_hash(&b.bundle).unwrap(), BUNDLE_HASH);
     assert_eq!(entry_hash(&b.entry).unwrap(), ENTRY_HASH);
-    let leaves: Vec<(&str, &str)> =
-        b.entry.fields.iter().map(|f| (f.path.as_str(), f.leaf.as_str())).collect();
+    let leaves: Vec<(&str, &str)> = b
+        .entry
+        .fields
+        .iter()
+        .map(|f| (f.path.as_str(), f.leaf.as_str()))
+        .collect();
     assert_eq!(
         leaves,
         [
-            ("client", "0x753684795253aade0c689233d7f9c8c12f4dfd7742d9ad01d13a9837d9b5e2f3"),
-            ("design", "0x8a98dbbab0ea6a198c5c29dd30e26617443b21bb591734b0e99ec93618940bdb"),
-            ("status", "0xf75689bb4abba5003627237483dcf289ecb2f346c5c618ea2af052dc86c8104c"),
+            (
+                "client",
+                "0x753684795253aade0c689233d7f9c8c12f4dfd7742d9ad01d13a9837d9b5e2f3"
+            ),
+            (
+                "design",
+                "0x8a98dbbab0ea6a198c5c29dd30e26617443b21bb591734b0e99ec93618940bdb"
+            ),
+            (
+                "status",
+                "0xf75689bb4abba5003627237483dcf289ecb2f346c5c618ea2af052dc86c8104c"
+            ),
         ]
     );
-    assert_eq!(node_hash(&node_hash(leaves[0].1, leaves[1].1).unwrap(), leaves[2].1).unwrap(), ROOT);
+    assert_eq!(
+        node_hash(&node_hash(leaves[0].1, leaves[1].1).unwrap(), leaves[2].1).unwrap(),
+        ROOT
+    );
 }
 
 #[test]
 fn shows_none_redacts_private_withholds_secret_and_unclassified() {
     let b = built();
-    let shown: Vec<(&str, FieldClass)> = b.bundle.fields.iter().map(|f| (f.path(), f.class())).collect();
-    assert_eq!(shown, [("client", FieldClass::Redacted), ("status", FieldClass::Public)]);
+    let shown: Vec<(&str, FieldClass)> = b
+        .bundle
+        .fields
+        .iter()
+        .map(|f| (f.path(), f.class()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("client", FieldClass::Redacted),
+            ("status", FieldClass::Public)
+        ]
+    );
     assert_eq!(b.bundle.withheld, 1);
     let text = bundle_text(&b.bundle).unwrap();
     assert!(!text.contains("Ada Lovelace") && !text.contains("pending"));
@@ -74,10 +101,24 @@ fn shows_none_redacts_private_withholds_secret_and_unclassified() {
 #[test]
 fn keeps_everything_salts_included_in_the_entry() {
     let b = built();
-    let kept: Vec<(&str, FieldClass, &Value)> =
-        b.entry.fields.iter().map(|f| (f.path.as_str(), f.class, &f.value)).collect();
-    assert_eq!(kept[0], ("client", FieldClass::Redacted, &json!("Ada Lovelace")));
-    assert_eq!(kept[1], ("design", FieldClass::Withheld, &json!({ "patent": "pending" })));
+    let kept: Vec<(&str, FieldClass, &Value)> = b
+        .entry
+        .fields
+        .iter()
+        .map(|f| (f.path.as_str(), f.class, &f.value))
+        .collect();
+    assert_eq!(
+        kept[0],
+        ("client", FieldClass::Redacted, &json!("Ada Lovelace"))
+    );
+    assert_eq!(
+        kept[1],
+        (
+            "design",
+            FieldClass::Withheld,
+            &json!({ "patent": "pending" })
+        )
+    );
     assert_eq!(kept[2], ("status", FieldClass::Public, &json!("delivered")));
 }
 
@@ -98,16 +139,26 @@ fn random_salts_differ_and_still_verify() {
 
 #[test]
 fn refuses_a_non_object_and_an_empty_record() {
-    assert!(matches!(build_record(&json!([1]), &floors(), &salts()), Err(RecordError::NotAnObject)));
-    assert!(matches!(build_record(&json!({}), &floors(), &salts()), Err(RecordError::Empty)));
+    assert!(matches!(
+        build_record(&json!([1]), &floors(), &salts()),
+        Err(RecordError::NotAnObject)
+    ));
+    assert!(matches!(
+        build_record(&json!({}), &floors(), &salts()),
+        Err(RecordError::Empty)
+    ));
 }
 
 #[test]
 fn reads_floors_and_bundles_as_the_typescript_writes_them() {
     let f: HashMap<String, ProtectionFloor> =
-        serde_json::from_value(json!({ "status": "none", "client": "private", "x": "secret" })).unwrap();
+        serde_json::from_value(json!({ "status": "none", "client": "private", "x": "secret" }))
+            .unwrap();
     assert_eq!(f["x"], ProtectionFloor::Secret);
-    assert!(serde_json::from_value::<HashMap<String, ProtectionFloor>>(json!({ "a": "public" })).is_err());
+    assert!(
+        serde_json::from_value::<HashMap<String, ProtectionFloor>>(json!({ "a": "public" }))
+            .is_err()
+    );
     let text = bundle_text(&built().bundle).unwrap();
     let back: PublicBundle = serde_json::from_str(&text).unwrap();
     assert_eq!(bundle_text(&back).unwrap(), text);
@@ -119,19 +170,28 @@ fn catches_a_changed_public_value_and_a_swapped_leaf() {
     if let BundleField::Public { value, .. } = &mut b.fields[1] {
         *value = json!("cancelled");
     }
-    assert_eq!(verify_bundle(&b), ["field status does not prove into the root"]);
+    assert_eq!(
+        verify_bundle(&b),
+        ["field status does not prove into the root"]
+    );
     let mut b = built().bundle;
     if let BundleField::Redacted { leaf, .. } = &mut b.fields[0] {
         *leaf = salt("44");
     }
-    assert_eq!(verify_bundle(&b), ["field client does not prove into the root"]);
+    assert_eq!(
+        verify_bundle(&b),
+        ["field client does not prove into the root"]
+    );
 }
 
 #[test]
 fn catches_a_changed_withheld_value() {
     let mut e = built().entry;
     e.fields[1].value = json!({ "patent": "granted" });
-    assert_eq!(verify_entry(&e, None), ["field design: value and salt do not give its leaf"]);
+    assert_eq!(
+        verify_entry(&e, None),
+        ["field design: value and salt do not give its leaf"]
+    );
 }
 
 #[test]
@@ -147,7 +207,10 @@ fn catches_a_bundle_that_shows_a_withheld_field() {
     bundle.withheld = 0;
     assert_eq!(
         verify_entry(&b.entry, Some(&bundle)),
-        ["bundle shows design as public, entry says withheld", "bundle says 0 withheld, entry has 1"]
+        [
+            "bundle shows design as public, entry says withheld",
+            "bundle says 0 withheld, entry has 1"
+        ]
     );
 }
 
@@ -156,7 +219,10 @@ fn catches_a_bundle_that_drops_a_redacted_field() {
     let b = built();
     let mut bundle = b.bundle.clone();
     bundle.fields.remove(0);
-    assert_eq!(verify_entry(&b.entry, Some(&bundle)), ["bundle leaves out redacted field client"]);
+    assert_eq!(
+        verify_entry(&b.entry, Some(&bundle)),
+        ["bundle leaves out redacted field client"]
+    );
 }
 
 #[test]
@@ -173,7 +239,10 @@ fn proves_a_withheld_field_off_the_public_chain() {
     let mut wrong = r.clone();
     wrong.value = json!({ "patent": "granted" });
     assert!(!verify_reveal(ROOT, &wrong));
-    assert!(matches!(reveal_field(&built().entry, "nope"), Err(RecordError::NoField(_))));
+    assert!(matches!(
+        reveal_field(&built().entry, "nope"),
+        Err(RecordError::NoField(_))
+    ));
 }
 
 #[test]
@@ -187,16 +256,25 @@ fn sorts_node_children_and_separates_leaves_from_nodes() {
 
 #[test]
 fn canonical_json_is_jq_s_c() {
-    assert_eq!(canonical_json(&json!({ "b": 1, "a": [2, true, null] })).unwrap(), r#"{"a":[2,true,null],"b":1}"#);
+    assert_eq!(
+        canonical_json(&json!({ "b": 1, "a": [2, true, null] })).unwrap(),
+        r#"{"a":[2,true,null],"b":1}"#
+    );
     assert_eq!(
         canonical_json(&json!("q\"\\\n\t\u{1}\u{7f}é")).unwrap(),
         "\"q\\\"\\\\\\n\\t\\u0001\\u007fé\""
     );
     // Keys by UTF-8 bytes: "Z" < "a" < "é".
-    assert_eq!(canonical_json(&json!({ "é": 1, "a": 2, "Z": 3 })).unwrap(), r#"{"Z":3,"a":2,"é":1}"#);
+    assert_eq!(
+        canonical_json(&json!({ "é": 1, "a": 2, "Z": 3 })).unwrap(),
+        r#"{"Z":3,"a":2,"é":1}"#
+    );
     assert_eq!(canonical_json(&json!(2.0)).unwrap(), "2");
     assert!(canonical_json(&json!(1.5)).is_err());
     assert!(canonical_json(&json!(-0.0)).is_err());
     assert!(canonical_json(&json!(9_007_199_254_740_992_i64)).is_err());
-    assert_eq!(canonical_json(&json!(-9_007_199_254_740_991_i64)).unwrap(), "-9007199254740991");
+    assert_eq!(
+        canonical_json(&json!(-9_007_199_254_740_991_i64)).unwrap(),
+        "-9007199254740991"
+    );
 }

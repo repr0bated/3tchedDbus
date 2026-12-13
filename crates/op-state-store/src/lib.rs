@@ -41,9 +41,10 @@ pub use event_chain::{
 pub use execution_job::{ExecutionJob, ExecutionResult, ExecutionStatus};
 pub use memory_store::MemoryStore;
 pub use plugin_schema::{
-    CapabilityDecl, Constraint, SchemaPurpose, DEFAULT_SCHEMA_DIALECT, FieldSchema, FieldType, FieldWriteDecl,
-    MethodDecl, PluginCapabilities, PluginSchema, ReadOnlyCondition, SchemaCatalog,
-    SchemaLoadError, SchemaRegistry, SideEffect, SignalDecl,
+    CapabilityDecl, Constraint, DEFAULT_SCHEMA_DIALECT, DuplexStreamDecl, FieldSchema, FieldType,
+    FieldWriteDecl, MethodDecl, PluginCapabilities, PluginSchema, ReadOnlyCondition, SchemaCatalog,
+    SchemaLoadError, SchemaPurpose, SchemaRegistry, SideEffect, SignalDecl,
+    MAX_DUPLEX_BUFFER_BYTES, MAX_DUPLEX_CHUNK_BYTES,
     ValidationResult as SchemaValidationResult, dialects,
 };
 pub use public_state::{PublicStatePolicy, PublicStateProjectionError};

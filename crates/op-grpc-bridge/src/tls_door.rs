@@ -7,8 +7,8 @@ use std::convert::Infallible;
 use std::fs::OpenOptions;
 use std::io::{BufReader, Read};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::Router;
@@ -17,6 +17,7 @@ use axum::extract::connect_info::ConnectInfo;
 use hyper::body::Incoming;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio_rustls::TlsAcceptor;
@@ -74,6 +75,125 @@ impl PemIdentity {
     }
 }
 
+/// Build a server configuration whose certificate resolver reopens the
+/// protected identity files for each new TLS handshake.  Startup fails unless
+/// the initial pair is usable; after that, a partially written or otherwise
+/// invalid replacement leaves the last-known-good pair active.
+pub(crate) fn reloading_server_config(
+    cert: impl AsRef<Path>,
+    key: impl AsRef<Path>,
+) -> anyhow::Result<Arc<rustls::ServerConfig>> {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let resolver = Arc::new(ReloadingServerCert::new(
+        cert.as_ref().to_path_buf(),
+        key.as_ref().to_path_buf(),
+        provider.clone(),
+    )?);
+    let mut config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
+        .with_no_client_auth()
+        .with_cert_resolver(resolver);
+    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    Ok(Arc::new(config))
+}
+
+struct ReloadingServerCert {
+    cert_path: PathBuf,
+    key_path: PathBuf,
+    provider: Arc<rustls::crypto::CryptoProvider>,
+    last_good: Mutex<LastKnownGood>,
+}
+
+struct LastKnownGood {
+    certified_key: Arc<rustls::sign::CertifiedKey>,
+    last_failure: Option<String>,
+}
+
+impl ReloadingServerCert {
+    fn new(
+        cert_path: PathBuf,
+        key_path: PathBuf,
+        provider: Arc<rustls::crypto::CryptoProvider>,
+    ) -> anyhow::Result<Self> {
+        let certified_key = load_root_owned_certified_key(&cert_path, &key_path, &provider)?;
+        Ok(Self {
+            cert_path,
+            key_path,
+            provider,
+            last_good: Mutex::new(LastKnownGood {
+                certified_key,
+                last_failure: None,
+            }),
+        })
+    }
+}
+
+impl std::fmt::Debug for ReloadingServerCert {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ReloadingServerCert([protected identity files])")
+    }
+}
+
+impl rustls::server::ResolvesServerCert for ReloadingServerCert {
+    fn resolve(
+        &self,
+        _client_hello: rustls::server::ClientHello<'_>,
+    ) -> Option<Arc<rustls::sign::CertifiedKey>> {
+        // Keep the read/validation/swap in one critical section.  Otherwise a
+        // slow handshake that read the old files could overwrite a newer pair
+        // installed by a concurrent handshake.
+        let mut last_good = self
+            .last_good
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match load_root_owned_certified_key(&self.cert_path, &self.key_path, &self.provider) {
+            Ok(candidate) => {
+                let certificate_changed = candidate.cert != last_good.certified_key.cert;
+                last_good.certified_key = candidate;
+                last_good.last_failure = None;
+                if certificate_changed {
+                    tracing::info!("reloaded protected guest TLS identity");
+                }
+            }
+            Err(error) => {
+                let error = format!("{error:#}");
+                if last_good.last_failure.as_deref() != Some(error.as_str()) {
+                    tracing::warn!(
+                        error = %error,
+                        "guest TLS identity reload refused; retaining last-known-good pair"
+                    );
+                    last_good.last_failure = Some(error);
+                }
+            }
+        }
+        Some(last_good.certified_key.clone())
+    }
+}
+
+fn load_root_owned_certified_key(
+    cert_path: &Path,
+    key_path: &Path,
+    provider: &rustls::crypto::CryptoProvider,
+) -> anyhow::Result<Arc<rustls::sign::CertifiedKey>> {
+    let shared_bundle = cert_path == key_path;
+    let cert = read_identity_file(cert_path, shared_bundle)?;
+    let key_storage;
+    let key = if shared_bundle {
+        cert.as_slice()
+    } else {
+        key_storage = read_identity_file(key_path, true)?;
+        key_storage.as_slice()
+    };
+    let certs = rustls_pemfile::certs(&mut BufReader::new(cert.as_slice()))
+        .collect::<Result<Vec<_>, _>>()?;
+    anyhow::ensure!(!certs.is_empty(), "TCP TLS certificate chain is empty");
+    let key = rustls_pemfile::private_key(&mut BufReader::new(key))?
+        .ok_or_else(|| anyhow::anyhow!("TCP TLS private key is missing"))?;
+    Ok(Arc::new(rustls::sign::CertifiedKey::from_der(
+        certs, key, provider,
+    )?))
+}
+
 fn read_identity_file(path: &Path, private: bool) -> anyhow::Result<Vec<u8>> {
     use anyhow::Context;
 
@@ -85,7 +205,10 @@ fn read_identity_file(path: &Path, private: bool) -> anyhow::Result<Vec<u8>> {
     let metadata = file.metadata()?;
     let forbidden_mode = if private { 0o077 } else { 0o022 };
     anyhow::ensure!(
-        metadata.is_file() && metadata.uid() == 0 && metadata.mode() & forbidden_mode == 0,
+        metadata.is_file()
+            && metadata.uid() == 0
+            && metadata.nlink() == 1
+            && metadata.mode() & forbidden_mode == 0,
         "TLS identity file must be a protected root-owned regular file: {}",
         path.display(),
     );
@@ -108,6 +231,10 @@ fn read_identity_file(path: &Path, private: bool) -> anyhow::Result<Vec<u8>> {
 pub(crate) struct ConnectionShutdown(watch::Receiver<bool>);
 
 impl ConnectionShutdown {
+    pub(crate) fn new(receiver: watch::Receiver<bool>) -> Self {
+        Self(receiver)
+    }
+
     pub(crate) async fn cancelled(&mut self) {
         let already_stopping = *self.0.borrow_and_update();
         if !already_stopping {
@@ -128,18 +255,25 @@ pub async fn serve_upgradeable_tcp(
 const MAX_CONNECTIONS: usize = 512;
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// Serve one accepted (or handed) TCP stream with the same TLS + upgrade path
-/// as the listening door. Used by the loopback listener and by lungs
-/// `ReceiveBrowser` pushes (browser-lungs-handoff).
-pub(crate) async fn serve_upgradeable_stream(
-    stream: tokio::net::TcpStream,
-    peer: std::net::SocketAddr,
-    local_addr: std::net::SocketAddr,
+/// Kernel TCP metadata attached only when the accepted stream is a real TCP
+/// connection. Other duplex carriers must not invent peer or local addresses.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TcpMetadata {
+    pub(crate) peer: std::net::SocketAddr,
+    pub(crate) local_addr: std::net::SocketAddr,
+}
+
+/// Serve one accepted duplex stream through the door's TLS and HTTP stack.
+pub(crate) async fn serve_upgradeable_stream<I>(
+    stream: I,
+    tcp: Option<TcpMetadata>,
     acceptor: TlsAcceptor,
     app: Router,
     permit: Arc<tokio::sync::OwnedSemaphorePermit>,
     mut shutdown: ConnectionShutdown,
-) {
+) where
+    I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
     let tls = tokio::select! {
         biased;
         _ = shutdown.cancelled() => return,
@@ -155,12 +289,14 @@ pub(crate) async fn serve_upgradeable_stream(
         let shutdown = request_shutdown.clone();
         async move {
             let mut request = request.map(Body::new);
-            request.extensions_mut().insert(ConnectInfo(peer));
-            // tonic::Request::remote_addr() does not inspect Axum ConnectInfo.
-            request.extensions_mut().insert(TcpConnectInfo {
-                local_addr: Some(local_addr),
-                remote_addr: Some(peer),
-            });
+            if let Some(tcp) = tcp {
+                request.extensions_mut().insert(ConnectInfo(tcp.peer));
+                // tonic::Request::remote_addr() does not inspect Axum ConnectInfo.
+                request.extensions_mut().insert(TcpConnectInfo {
+                    local_addr: Some(tcp.local_addr),
+                    remote_addr: Some(tcp.peer),
+                });
+            }
             request.extensions_mut().insert(permit);
             request.extensions_mut().insert(shutdown);
             let response = app.call(request).await?;
@@ -199,6 +335,52 @@ pub async fn serve_upgradeable_tcp_with_shutdown<F>(
 where
     F: Future<Output = ()>,
 {
+    serve_upgradeable_tcp_and_optional_duplex_with_shutdown(
+        listener,
+        tls,
+        app,
+        None,
+        shutdown,
+    )
+    .await
+}
+
+/// Serve the same TLS/HTTP application from the container's loopback socket
+/// and from its schema-derived 3tchedFS carrier.  Carrier bytes have no TCP
+/// metadata: identity was fixed before the descriptor was accepted and must
+/// never be reconstructed from an address or request field.
+pub(crate) async fn serve_upgradeable_tcp_and_duplex_with_shutdown<F>(
+    listener: tokio::net::TcpListener,
+    tls: Arc<rustls::ServerConfig>,
+    app: Router,
+    duplex: tokio::sync::mpsc::Receiver<anyhow::Result<_3tched_fs::duplex::Duplex>>,
+    shutdown: F,
+) -> anyhow::Result<()>
+where
+    F: Future<Output = ()>,
+{
+    serve_upgradeable_tcp_and_optional_duplex_with_shutdown(
+        listener,
+        tls,
+        app,
+        Some(duplex),
+        shutdown,
+    )
+    .await
+}
+
+async fn serve_upgradeable_tcp_and_optional_duplex_with_shutdown<F>(
+    listener: tokio::net::TcpListener,
+    tls: Arc<rustls::ServerConfig>,
+    app: Router,
+    mut duplex: Option<
+        tokio::sync::mpsc::Receiver<anyhow::Result<_3tched_fs::duplex::Duplex>>,
+    >,
+    shutdown: F,
+) -> anyhow::Result<()>
+where
+    F: Future<Output = ()>,
+{
     let local_addr = listener.local_addr()?;
     let permits = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     let acceptor = TlsAcceptor::from(tls);
@@ -215,6 +397,38 @@ where
                     break Err(anyhow::anyhow!("TLS connection task failed: {error}"));
                 }
             }
+            // The shared carrier is checked before the optional loopback
+            // listener so a busy local client cannot starve admitted browser
+            // streams under this deliberately biased select.
+            accepted = async {
+                let permit = permits.clone().acquire_owned().await?;
+                let stream = duplex
+                    .as_mut()
+                    .expect("duplex branch enabled without a receiver")
+                    .recv()
+                    .await
+                    .ok_or_else(|| anyhow::anyhow!("mounted browser carrier stopped"))??;
+                Ok::<_, anyhow::Error>((stream, permit))
+            }, if duplex.is_some() => {
+                let (stream, permit) = match accepted {
+                    Ok(accepted) => accepted,
+                    Err(error) => break Err(error),
+                };
+                let acceptor = acceptor.clone();
+                let app = app.clone();
+                let shutdown = ConnectionShutdown::new(stopped.clone());
+                connections.spawn(async move {
+                    serve_upgradeable_stream(
+                        stream,
+                        None,
+                        acceptor,
+                        app,
+                        Arc::new(permit),
+                        shutdown,
+                    )
+                    .await;
+                });
+            }
             accepted = async {
                 let permit = permits.clone().acquire_owned().await?;
                 let (stream, peer) = listener.accept().await?;
@@ -226,12 +440,11 @@ where
                 };
                 let acceptor = acceptor.clone();
                 let app = app.clone();
-                let shutdown = ConnectionShutdown(stopped.clone());
+                let shutdown = ConnectionShutdown::new(stopped.clone());
                 connections.spawn(async move {
                     serve_upgradeable_stream(
                         stream,
-                        peer,
-                        local_addr,
+                        Some(TcpMetadata { peer, local_addr }),
                         acceptor,
                         app,
                         Arc::new(permit),
@@ -244,6 +457,7 @@ where
     };
 
     drop(listener);
+    drop(duplex);
     stop.send_replace(true);
     let drained = tokio::time::timeout(DRAIN_TIMEOUT, async {
         while let Some(finished) = connections.join_next().await {
@@ -263,63 +477,6 @@ where
     }
     drained??;
     result
-}
-
-/// Shared acceptor/app handle for serving handed browser sockets without a
-/// local listener (lungs `ReceiveBrowser` push).
-#[derive(Clone)]
-pub(crate) struct UpgradeableDoor {
-    acceptor: TlsAcceptor,
-    app: Router,
-    local_addr: std::net::SocketAddr,
-    permits: Arc<tokio::sync::Semaphore>,
-    stopped: watch::Receiver<bool>,
-}
-
-impl UpgradeableDoor {
-    pub(crate) fn new(
-        tls: Arc<rustls::ServerConfig>,
-        app: Router,
-        local_addr: std::net::SocketAddr,
-        stopped: watch::Receiver<bool>,
-    ) -> Self {
-        Self {
-            acceptor: TlsAcceptor::from(tls),
-            app,
-            local_addr,
-            permits: Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS)),
-            stopped,
-        }
-    }
-
-    /// Take one TCP stream (for example a lungs-pushed browser socket) and
-    /// serve it with TLS. Returns `false` when the door is full or shutting down.
-    pub(crate) fn take(&self, stream: tokio::net::TcpStream) -> bool {
-        if *self.stopped.borrow() {
-            return false;
-        }
-        let Ok(permit) = self.permits.clone().try_acquire_owned() else {
-            return false;
-        };
-        let peer = stream.peer_addr().unwrap_or(self.local_addr);
-        let acceptor = self.acceptor.clone();
-        let app = self.app.clone();
-        let local_addr = self.local_addr;
-        let shutdown = ConnectionShutdown(self.stopped.clone());
-        tokio::spawn(async move {
-            serve_upgradeable_stream(
-                stream,
-                peer,
-                local_addr,
-                acceptor,
-                app,
-                Arc::new(permit),
-                shutdown,
-            )
-            .await;
-        });
-        true
-    }
 }
 
 #[cfg(test)]

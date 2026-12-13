@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, anyhow};
 use serde_json::Value;
 
-pub const TARGET_PLUGIN_ID: &str = "chat_router";
+pub const TARGET_PLUGIN_ID: &str = "chat_sdk";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TargetPlan {
@@ -14,9 +14,9 @@ pub struct TargetPlan {
 /// Resolve the target capability from the owning schema. No capability string
 /// is copied into this compatibility module.
 pub fn target_capability(target_method: &str) -> Result<String> {
-    let schema = super::threetched::sealed_schema("chat_router")?;
+    let schema = super::threetched::sealed_schema("chat_sdk")?;
     let declaration = schema.methods.get(target_method).ok_or_else(|| {
-        anyhow!("chat_router schema does not declare target method '{target_method}'")
+        anyhow!("chat_sdk schema does not declare target method '{target_method}'")
     })?;
     Ok(schema
         .resolve_method_capability(declaration)
@@ -29,39 +29,16 @@ fn decode<T: serde::de::DeserializeOwned>(args: &Value, method: &str) -> Result<
         .with_context(|| format!("invalid large_language_model.{method} arguments"))
 }
 
-/// Validate a compatibility call and identify the exact canonical chat_router
-/// operation and capability it requires.
-///
-/// The caller MUST run target-method admission against the same pinned
-/// chat_router PluginSchema and verified identity before invoking this plan.
-/// Possession of the outer large_language_model capability is not sufficient.
-pub fn plan_method(method: &str, args: &Value) -> Result<TargetPlan> {
-    let (target_method, target_args) = match method {
-        "stream_generate" => {
-            let input: super::chat_router::generation::StartGenerationInput = decode(args, method)?;
-            input.validate()?;
-            ("start_generation", serde_json::to_value(input)?)
-        }
-        other => return Err(anyhow!("unknown large_language_model method: {other}")),
-    };
-    Ok(TargetPlan {
-        plugin_id: TARGET_PLUGIN_ID,
-        method: target_method,
-        required_capability: target_capability(target_method)?,
-        args: target_args,
-    })
+/// Reject requests for the retired generation compatibility methods.
+pub fn plan_method(method: &str, _args: &Value) -> Result<TargetPlan> {
+    Err(anyhow!(
+        "unknown large_language_model method: {method}; stream_generate is not a stored job"
+    ))
 }
 
-/// Validate and shape the canonical target result for the compatibility caller.
-/// This function has no state or side effects.
-pub fn complete_method(method: &str, target_result: Value) -> Result<Value> {
+/// Reject results for the retired generation compatibility methods.
+pub fn complete_method(method: &str, _target_result: Value) -> Result<Value> {
     match method {
-        "stream_generate" => Ok(serde_json::to_value(
-            serde_json::from_value::<super::chat_router::generation::GenerationMutationOutput>(
-                target_result,
-            )
-            .context("chat_router generation returned an invalid receipt")?,
-        )?),
         other => Err(anyhow!("unknown large_language_model method: {other}")),
     }
 }

@@ -182,7 +182,11 @@ fn apply(root: &mut Value, op: &str, path: &str, value: Value) {
         }
         node = match node {
             Value::Object(map) => map.entry(segment.clone()).or_insert_with(|| json!({})),
-            Value::Array(items) => match segment.parse::<usize>().ok().filter(|index| *index < items.len()) {
+            Value::Array(items) => match segment
+                .parse::<usize>()
+                .ok()
+                .filter(|index| *index < items.len())
+            {
                 Some(index) => &mut items[index],
                 None => return,
             },
@@ -195,12 +199,20 @@ fn apply(root: &mut Value, op: &str, path: &str, value: Value) {
         }
         ("add", Value::Array(items)) if last == "-" => items.push(value),
         ("add", Value::Array(items)) => {
-            if let Some(index) = last.parse::<usize>().ok().filter(|index| *index <= items.len()) {
+            if let Some(index) = last
+                .parse::<usize>()
+                .ok()
+                .filter(|index| *index <= items.len())
+            {
                 items.insert(index, value);
             }
         }
         ("replace", Value::Array(items)) => {
-            if let Some(slot) = last.parse::<usize>().ok().and_then(|index| items.get_mut(index)) {
+            if let Some(slot) = last
+                .parse::<usize>()
+                .ok()
+                .and_then(|index| items.get_mut(index))
+            {
                 *slot = value;
             }
         }
@@ -208,7 +220,11 @@ fn apply(root: &mut Value, op: &str, path: &str, value: Value) {
             map.remove(last);
         }
         ("remove", Value::Array(items)) => {
-            if let Some(index) = last.parse::<usize>().ok().filter(|index| *index < items.len()) {
+            if let Some(index) = last
+                .parse::<usize>()
+                .ok()
+                .filter(|index| *index < items.len())
+            {
                 items.remove(index);
             }
         }
@@ -234,13 +250,25 @@ mod tests {
     fn prose_and_patches_split_across_deltas() {
         let mut compiler = RenderCompiler::default();
         let mut events = Vec::new();
-        for delta in ["Here is", " a card:\n{\"op\":\"add\",\"pa", "th\":\"/root\",\"value\":\"c\"}\nDone"] {
+        for delta in [
+            "Here is",
+            " a card:\n{\"op\":\"add\",\"pa",
+            "th\":\"/root\",\"value\":\"c\"}\nDone",
+        ] {
             events.extend(compiler.feed(delta));
         }
         events.extend(compiler.flush());
-        let prose: String = events.iter().filter_map(|e| match e { RenderEvent::Text(t) => Some(t.as_str()), _ => None }).collect();
+        let prose: String = events
+            .iter()
+            .filter_map(|e| match e {
+                RenderEvent::Text(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect();
         assert_eq!(prose, "Here is a card:\nDone");
-        assert!(events.contains(&RenderEvent::Patch(json!({"op":"add","path":"/root","value":"c"}))));
+        assert!(events.contains(&RenderEvent::Patch(
+            json!({"op":"add","path":"/root","value":"c"})
+        )));
     }
 
     #[test]
@@ -250,7 +278,10 @@ mod tests {
         assert_eq!(prose, "Look:\nok");
         let spec = spec_from_patches(&patches).unwrap();
         assert_eq!(spec["root"], "a");
-        assert_eq!(component_types(&spec).into_iter().collect::<Vec<_>>(), vec!["Card".to_owned()]);
+        assert_eq!(
+            component_types(&spec).into_iter().collect::<Vec<_>>(),
+            vec!["Card".to_owned()]
+        );
     }
 
     #[test]

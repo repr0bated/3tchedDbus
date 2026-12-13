@@ -372,9 +372,10 @@ fn surface_covered(
 ) -> bool {
     // OpenAPI operation leaves are always `operationId`; match on route+verb slug instead.
     if let Some(name) = openapi_operation_method_name(path)
-        && method_snakes.contains(&name) {
-            return true;
-        }
+        && method_snakes.contains(&name)
+    {
+        return true;
+    }
     let leaf = path.rsplit('.').next().unwrap_or(path);
     let leaf_l = leaf.to_ascii_lowercase();
     let snake = camel_to_snake(leaf);

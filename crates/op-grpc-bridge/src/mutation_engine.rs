@@ -134,7 +134,7 @@ struct AdmittedMethodCall {
     parsed_value: simd_json::OwnedValue,
     admitted_schema: op_state_store::PluginSchema,
     generation_origin: Option<crate::generation_admission::GenerationOrigin>,
-    facade_origin: Option<crate::chat_router_admission::FacadeOrigin>,
+    facade_origin: Option<crate::threetched_admission::FacadeOrigin>,
     bound_oracle: Option<crate::oracle_assertion::BoundOracleProof>,
     change: StateChange,
     routing_admission: Option<crate::routing_dispatch::RoutingAdmission>,
@@ -213,7 +213,7 @@ fn audit_method_arguments(
             | "routing_decision"
             | "schema_tag_registry"
     ) || (plugin_id == "xray" && matches!(method, "add_user" | "add_inbound"))
-        || (plugin_id == "chat_router"
+        || (plugin_id == "threetched"
             && (matches!(
                 method,
                 "Chat" | "PatchConfig" | "config_set" | "config_patch"
@@ -1626,24 +1626,6 @@ impl MutationEngine {
             head.turn_count + 1,
             responder_principal_id,
         )?;
-
-        // Notify the Rust chat-route responder (best-effort, off the commit path).
-        // The responder can also poll list_pending_turns. No Node ChatLink path.
-        {
-            let wake = crate::responder_wake::chat_turn_wake(&pending, Some(&message));
-            let responder = responder_principal_id.to_string();
-            tokio::spawn(async move {
-                if let Err(error) =
-                    crate::responder_wake::publish_responder_wake(wake, &responder).await
-                {
-                    tracing::warn!(
-                        target: "op_grpc_bridge::mutation_engine",
-                        %error,
-                        "Rust chat-route responder wake failed after human turn commit"
-                    );
-                }
-            });
-        }
 
         let human = match crate::chat_response_dispatch::commit_human_turn(
             self,
@@ -3488,7 +3470,7 @@ impl MutationEngine {
         actor_id: &'a str,
         session_id: Option<&'a str>,
         session_genesis: Option<&'a str>,
-        origin: crate::chat_router_admission::FacadeOrigin,
+        origin: crate::threetched_admission::FacadeOrigin,
     ) -> futures::future::BoxFuture<'a, anyhow::Result<serde_json::Value>> {
         self.dispatch_method_call_with_origins(
             plugin_id,
@@ -3545,7 +3527,7 @@ impl MutationEngine {
         session_id: Option<&'a str>,
         session_genesis: Option<&'a str>,
         generation_origin: Option<crate::generation_admission::GenerationOrigin>,
-        facade_origin: Option<crate::chat_router_admission::FacadeOrigin>,
+        facade_origin: Option<crate::threetched_admission::FacadeOrigin>,
         bound_oracle: Option<crate::oracle_assertion::BoundOracleProof>,
         operation_id: Option<&'a str>,
     ) -> futures::future::BoxFuture<'a, anyhow::Result<serde_json::Value>> {
@@ -3940,13 +3922,13 @@ impl MutationEngine {
                 static OVSDB_PROJECTION_LOCK: tokio::sync::Mutex<()> =
                     tokio::sync::Mutex::const_new(());
                 let _operation = OVSDB_PROJECTION_LOCK.lock().await;
-                let caller = crate::chat_router_admission::RouterCaller {
+                let caller = crate::threetched_admission::RouterCaller {
                     actor: actor_id.into(),
                     capability: capability_id.map(str::to_owned),
                     session: session_id.map(str::to_owned),
                     genesis: session_genesis.map(str::to_owned),
                 };
-                let pinned = crate::chat_router_admission::readmit_call(
+                let pinned = crate::threetched_admission::readmit_call(
                     self,
                     &admitted_schema,
                     "ovsdb_bridge",
@@ -4345,13 +4327,13 @@ impl MutationEngine {
                 static PROJECTION_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
                 let _guard = PROJECTION_LOCK.lock().await;
                 let args = serde_json::to_value(&parsed_value)?;
-                let caller = crate::chat_router_admission::RouterCaller {
+                let caller = crate::threetched_admission::RouterCaller {
                     actor: actor_id.to_owned(),
                     capability: capability_id.map(str::to_owned),
                     session: session_id.map(str::to_owned),
                     genesis: session_genesis.map(str::to_owned),
                 };
-                let pinned = crate::chat_router_admission::readmit_call(
+                let pinned = crate::threetched_admission::readmit_call(
                     self,
                     &admitted_schema,
                     "embedding_model",
@@ -4444,16 +4426,16 @@ impl MutationEngine {
                 // operation guard, then recheck the pinned seal and caller's
                 // current session/grant after any queue wait.
                 let operation = Arc::new(
-                    crate::chat_router_runtime::ChatRouterRuntimeClient::selection_guard()
+                    crate::threetched_runtime::RemovedRouterClient::selection_guard()
                         .await,
                 );
-                let caller = crate::chat_router_admission::RouterCaller {
+                let caller = crate::threetched_admission::RouterCaller {
                     actor: actor_id.to_owned(),
                     capability: capability_id.map(str::to_owned),
                     session: session_id.map(str::to_owned),
                     genesis: session_genesis.map(str::to_owned),
                 };
-                let pinned = crate::chat_router_admission::readmit_call(
+                let pinned = crate::threetched_admission::readmit_call(
                     self,
                     &admitted_schema,
                     "threetched",
@@ -4514,7 +4496,7 @@ impl MutationEngine {
                     "wg_opdbus" => "wg_opdbus",
                     _ => "wgcf",
                 };
-                let caller = crate::chat_router_admission::RouterCaller {
+                let caller = crate::threetched_admission::RouterCaller {
                     actor: actor_id.into(),
                     capability: capability_id.map(str::to_owned),
                     session: session_id.map(str::to_owned),
@@ -4541,13 +4523,13 @@ impl MutationEngine {
             }
             "mail_server" => {
                 let _operation = self.mail_projection.lock().await;
-                let caller = crate::chat_router_admission::RouterCaller {
+                let caller = crate::threetched_admission::RouterCaller {
                     actor: actor_id.into(),
                     capability: capability_id.map(str::to_owned),
                     session: session_id.map(str::to_owned),
                     genesis: session_genesis.map(str::to_owned),
                 };
-                let pinned = crate::chat_router_admission::readmit_call(
+                let pinned = crate::threetched_admission::readmit_call(
                     self,
                     &admitted_schema,
                     "mail_server",
@@ -4579,13 +4561,13 @@ impl MutationEngine {
                 } else {
                     "antigravity_chat"
                 };
-                let caller = crate::chat_router_admission::RouterCaller {
+                let caller = crate::threetched_admission::RouterCaller {
                     actor: actor_id.into(),
                     capability: capability_id.map(str::to_owned),
                     session: session_id.map(str::to_owned),
                     genesis: session_genesis.map(str::to_owned),
                 };
-                let pinned = crate::chat_router_admission::readmit_call(
+                let pinned = crate::threetched_admission::readmit_call(
                     self,
                     &admitted_schema,
                     plugin,
@@ -4616,13 +4598,13 @@ impl MutationEngine {
             }
             "proxy_server" => {
                 let _operation = self.proxy_projection.lock().await;
-                let caller = crate::chat_router_admission::RouterCaller {
+                let caller = crate::threetched_admission::RouterCaller {
                     actor: actor_id.into(),
                     capability: capability_id.map(str::to_owned),
                     session: session_id.map(str::to_owned),
                     genesis: session_genesis.map(str::to_owned),
                 };
-                let pinned = crate::chat_router_admission::readmit_call(
+                let pinned = crate::threetched_admission::readmit_call(
                     self,
                     &admitted_schema,
                     "proxy_server",
@@ -4805,13 +4787,13 @@ impl MutationEngine {
             }
             "openflow_obfuscation" => {
                 let _operation = self.obfuscation_projection.lock().await;
-                let caller = crate::chat_router_admission::RouterCaller {
+                let caller = crate::threetched_admission::RouterCaller {
                     actor: actor_id.into(),
                     capability: capability_id.map(str::to_owned),
                     session: session_id.map(str::to_owned),
                     genesis: session_genesis.map(str::to_owned),
                 };
-                let pinned = crate::chat_router_admission::readmit_call(
+                let pinned = crate::threetched_admission::readmit_call(
                     self,
                     &admitted_schema,
                     "openflow_obfuscation",
@@ -4850,13 +4832,13 @@ impl MutationEngine {
                 let args = serde_json::to_value(&parsed_value)?;
                 if !matches!(method, "add_flow" | "delete_flow" | "modify_flow") {
                     let _operation = self.openflow_projection.lock().await;
-                    let caller = crate::chat_router_admission::RouterCaller {
+                    let caller = crate::threetched_admission::RouterCaller {
                         actor: actor_id.into(),
                         capability: capability_id.map(str::to_owned),
                         session: session_id.map(str::to_owned),
                         genesis: session_genesis.map(str::to_owned),
                     };
-                    let _pinned = crate::chat_router_admission::readmit_call(
+                    let _pinned = crate::threetched_admission::readmit_call(
                         self,
                         &admitted_schema,
                         "openflow",
@@ -4878,13 +4860,13 @@ impl MutationEngine {
                             .validate_exact_schema_fields(&existing)
                             .context("OpenFlow projection does not satisfy the admitted schema")?;
                     }
-                    let caller = crate::chat_router_admission::RouterCaller {
+                    let caller = crate::threetched_admission::RouterCaller {
                         actor: actor_id.into(),
                         capability: capability_id.map(str::to_owned),
                         session: session_id.map(str::to_owned),
                         genesis: session_genesis.map(str::to_owned),
                     };
-                    let pinned = crate::chat_router_admission::readmit_call(
+                    let pinned = crate::threetched_admission::readmit_call(
                         self,
                         &admitted_schema,
                         "openflow",
@@ -4912,7 +4894,7 @@ impl MutationEngine {
                                 Box::pin(async move {
                                     // The dispatch worker retains openflow_projection.
                                     // Do not reacquire that lock in the controller callback.
-                                    crate::chat_router_admission::readmit_call(
+                                    crate::threetched_admission::readmit_call(
                                         &engine, &admitted, "openflow", &method, &caller,
                                     )
                                     .await?;
@@ -4971,13 +4953,13 @@ impl MutationEngine {
                 // slower earlier delete could republish a removed sibling.
                 static CALLS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
                 let _owner = CALLS.lock().await;
-                let caller = crate::chat_router_admission::RouterCaller {
+                let caller = crate::threetched_admission::RouterCaller {
                     actor: actor_id.into(),
                     capability: capability_id.map(str::to_owned),
                     session: session_id.map(str::to_owned),
                     genesis: session_genesis.map(str::to_owned),
                 };
-                let pinned = crate::chat_router_admission::readmit_call(
+                let pinned = crate::threetched_admission::readmit_call(
                     self,
                     &admitted_schema,
                     "privacy_routes",
@@ -5026,7 +5008,7 @@ impl MutationEngine {
                 )
                 .await?
             }
-            "chat_router" if crate::generation_jobs_dispatch::is_generation_method(method) => {
+            "threetched" if crate::generation_jobs_dispatch::is_generation_method(method) => {
                 self.generation_jobs()?
                     .dispatch(
                         self,
@@ -5040,14 +5022,14 @@ impl MutationEngine {
                     )
                     .await?
             }
-            "chat_router" => {
+            "threetched" => {
                 let engine = self.clone();
                 let method = method.to_string();
                 let json_args = json_args.to_string();
                 let args = serde_json::to_value(&parsed_value)?;
                 let admitted_schema = admitted_schema.clone();
                 let change = change.clone();
-                let caller = crate::chat_router_admission::RouterCaller {
+                let caller = crate::threetched_admission::RouterCaller {
                     actor: actor_id.to_owned(),
                     capability: capability_id.map(str::to_owned),
                     session: session_id.map(str::to_owned),
@@ -5056,7 +5038,7 @@ impl MutationEngine {
                 let owned_bound_oracle = bound_oracle.clone();
                 tokio::spawn(async move {
                     engine
-                        .dispatch_chat_router_owned(
+                        .dispatch_threetched_owned(
                             &method,
                             &json_args,
                             args,
@@ -5069,7 +5051,7 @@ impl MutationEngine {
                         .await
                 })
                 .await
-                .map_err(|error| anyhow::anyhow!("chat_router owned task failed: {error}"))??
+                .map_err(|error| anyhow::anyhow!("threetched owned task failed: {error}"))??
             }
             "ghostbridge" => {
                 let state = self
@@ -5285,19 +5267,19 @@ impl MutationEngine {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn dispatch_chat_router_owned(
+    async fn dispatch_threetched_owned(
         &self,
         method: &str,
         json_args: &str,
         parsed_value: serde_json::Value,
         admitted_schema: op_state_store::PluginSchema,
         change: StateChange,
-        caller: crate::chat_router_admission::RouterCaller,
-        facade_origin: Option<crate::chat_router_admission::FacadeOrigin>,
+        caller: crate::threetched_admission::RouterCaller,
+        facade_origin: Option<crate::threetched_admission::FacadeOrigin>,
         bound_oracle: Option<crate::oracle_assertion::BoundOracleProof>,
     ) -> anyhow::Result<serde_json::Value> {
         let guarded =
-            crate::chat_router_admission::admit_guarded(self, &admitted_schema, method, &caller)
+            crate::threetched_admission::admit_guarded(self, &admitted_schema, method, &caller)
                 .await?;
         if let Some(proof) = &bound_oracle {
             crate::interceptor::revalidate_bound_oracle(
@@ -5328,7 +5310,7 @@ impl MutationEngine {
                 .context("verified genesis is required")?,
         )?;
         if method == "get_own_agent_route" {
-            let _: op_plugins::state_plugins::chat_router::GetOwnAgentRouteInput =
+            let _: op_plugins::state_plugins::threetched::GetOwnAgentRouteInput =
                 serde_json::from_value(parsed_value)?;
             let session = caller
                 .session
@@ -5344,20 +5326,20 @@ impl MutationEngine {
                 "current chat mode has no dedicated native route"
             );
             let (_, represented) =
-                crate::chat_router_config_engine::coherent_observation(pinned, &sealed_identity).await?;
-            self.persist_chat_router_config_observation(method, &represented, &pinned.schema_hash)
+                crate::threetched_config_engine::coherent_observation(pinned, &sealed_identity).await?;
+            self.persist_threetched_config_observation(method, &represented, &pinned.schema_hash)
                 .await?;
             let committed = self
-                .read_chat_router_config_field("native_config", &pinned.schema_hash)
+                .read_threetched_config_field("native_config", &pinned.schema_hash)
                 .await?;
-            let output = serde_json::to_value(crate::chat_router_agent_route::project(
+            let output = serde_json::to_value(crate::threetched_agent_route::project(
                 before.mode,
                 &committed,
             )?)?;
-            crate::chat_router_admission::readmit_call(
+            crate::threetched_admission::readmit_call(
                 self,
                 &admitted_schema,
-                "chat_router",
+                "threetched",
                 method,
                 &caller,
             )
@@ -5393,7 +5375,7 @@ impl MutationEngine {
             "resolve_catalog_model_binding" | "apply_catalog_model_binding"
         ) {
             let applying = method == "apply_catalog_model_binding";
-            let input: op_plugins::state_plugins::chat_router::ResolveCatalogModelBindingInput =
+            let input: op_plugins::state_plugins::threetched::ResolveCatalogModelBindingInput =
                 serde_json::from_value(parsed_value)?;
             let context = if applying {
                 let grants = crate::interceptor::load_capability_grants(&caller.actor)
@@ -5424,10 +5406,10 @@ impl MutationEngine {
             .await?;
             // The catalog lookup may have waited for Cozo. Readmit this exact
             // reflected read before inspecting the native router configuration.
-            crate::chat_router_admission::readmit_call(
+            crate::threetched_admission::readmit_call(
                 self,
                 &admitted_schema,
-                "chat_router",
+                "threetched",
                 method,
                 &caller,
             )
@@ -5451,9 +5433,9 @@ impl MutationEngine {
                     .iter()
                     .find(|provider| provider.id == input.provider_id)
                 {
-                    let secrets = crate::chat_router_config_engine::pinned_config_secrets(pinned)?;
+                    let secrets = crate::threetched_config_engine::pinned_config_secrets(pinned)?;
                     let runtime =
-                        crate::chat_router_runtime::ChatRouterRuntimeClient::for_agent_alias(
+                        crate::threetched_runtime::RemovedRouterClient::for_agent_alias(
                             "dashboard",
                         )
                         .with_sealed_identity(Some(&sealed_identity));
@@ -5468,7 +5450,7 @@ impl MutationEngine {
                     .await?;
                 }
             }
-            let mut observation = crate::chat_router_config_engine::observe_catalog_binding(
+            let mut observation = crate::threetched_config_engine::observe_catalog_binding(
                 pinned,
                 &sealed_identity,
                 &target,
@@ -5488,10 +5470,10 @@ impl MutationEngine {
             if applying {
                 // This method owns only a catalog-verified ordinary selection.
                 // It never forwards to the broad SetSelection/config facade.
-                crate::chat_router_admission::readmit_call(
+                crate::threetched_admission::readmit_call(
                     self,
                     &admitted_schema,
-                    "chat_router",
+                    "threetched",
                     method,
                     &caller,
                 )
@@ -5525,16 +5507,16 @@ impl MutationEngine {
                 }
                 let expected = observation.binding.clone();
                 let runtime =
-                    crate::chat_router_runtime::ChatRouterRuntimeClient::for_agent_alias(
+                    crate::threetched_runtime::RemovedRouterClient::for_agent_alias(
                         "dashboard",
                     )
                     .with_sealed_identity(Some(&sealed_identity));
                 runtime
                     .set_selection(&expected.reference, &expected.model)
                     .await?;
-                let fields = crate::chat_router_config_engine::coherent_catalog_selection_observation(pinned, &sealed_identity)
+                let fields = crate::threetched_config_engine::coherent_catalog_selection_observation(pinned, &sealed_identity)
                     .await.context("native catalog selection may have completed but coherent readback failed; reconcile before retry")?;
-                observation = crate::chat_router_config_engine::observe_catalog_binding(pinned, &sealed_identity, &target)
+                observation = crate::threetched_config_engine::observe_catalog_binding(pinned, &sealed_identity, &target)
                     .await.context("native catalog selection may have completed but binding readback failed; reconcile before retry")?;
                 anyhow::ensure!(
                     observation.binding == expected
@@ -5558,13 +5540,13 @@ impl MutationEngine {
             let binding = serde_json::to_value(observation.binding)?;
             represented["native_config"] = observation.native_config;
             represented["catalog_model_binding"] = binding.clone();
-            self.persist_chat_router_config_observation(method, &represented, &pinned.schema_hash)
+            self.persist_threetched_config_observation(method, &represented, &pinned.schema_hash)
                 .await?;
             let committed_config = self
-                .read_chat_router_config_field("native_config", &pinned.schema_hash)
+                .read_threetched_config_field("native_config", &pinned.schema_hash)
                 .await?;
             let committed = self
-                .read_chat_router_config_field("catalog_model_binding", &pinned.schema_hash)
+                .read_threetched_config_field("catalog_model_binding", &pinned.schema_hash)
                 .await?;
             anyhow::ensure!(
                 committed_config == represented["native_config"] && committed == binding,
@@ -5580,10 +5562,10 @@ impl MutationEngine {
                 target == after,
                 "catalog authority changed after binding publication"
             );
-            crate::chat_router_admission::readmit_call(
+            crate::threetched_admission::readmit_call(
                 self,
                 &admitted_schema,
-                "chat_router",
+                "threetched",
                 method,
                 &caller,
             )
@@ -5624,7 +5606,7 @@ impl MutationEngine {
             )?;
             return Ok(committed);
         }
-        if let Some(result) = crate::chat_router_config_engine::dispatch(
+        if let Some(result) = crate::threetched_config_engine::dispatch(
             self,
             pinned,
             method,
@@ -5636,19 +5618,19 @@ impl MutationEngine {
             return Ok(result);
         }
         if matches!(method, "GetState" | "ListProviders" | "ListModels") {
-            let observed = crate::large_language_model_dispatch::observed_chat_router_state(
+            let observed = crate::large_language_model_dispatch::observed_threetched_state(
                 self,
                 pinned,
                 &sealed_identity,
             )
             .await?;
-            return op_plugins::state_plugins::chat_router::dispatch_chat_router_method(
+            return op_plugins::state_plugins::threetched::dispatch_threetched_method(
                 method, json_args, &observed,
             )
             .map(|outcome| outcome.result)
             .map_err(|error| {
                 anyhow::anyhow!(
-                    "chat_router observed read dispatch error for '{}': {}",
+                    "threetched observed read dispatch error for '{}': {}",
                     method,
                     error
                 )
@@ -5657,10 +5639,10 @@ impl MutationEngine {
 
         if method == "Chat" {
             let args =
-                serde_json::from_value::<op_plugins::state_plugins::chat_router::ChatInput>(
+                serde_json::from_value::<op_plugins::state_plugins::threetched::ChatInput>(
                     parsed_value,
                 )
-                .context("invalid chat_router.Chat arguments")?;
+                .context("invalid threetched.Chat arguments")?;
             if let Some(id) = &args.conversation_id {
                 anyhow::ensure!(
                     !id.is_empty() && id.len() <= 128 && !id.chars().any(char::is_control),
@@ -5723,10 +5705,10 @@ impl MutationEngine {
             )
             .await
             .context("human message was not recorded on the conversation")?;
-            crate::chat_router_admission::readmit_call(
+            crate::threetched_admission::readmit_call(
                 self,
                 &admitted_schema,
-                "chat_router",
+                "threetched",
                 method,
                 &caller,
             )
@@ -5752,14 +5734,14 @@ impl MutationEngine {
                 if args.messages.is_empty() && !args.message.trim().is_empty() {
                     let message = std::mem::take(&mut args.message);
                     args.messages
-                        .push(op_plugins::state_plugins::chat_router::ChatMessage {
+                        .push(op_plugins::state_plugins::threetched::ChatMessage {
                             role: "user".into(),
                             content: message,
                         });
                 }
                 args.messages.insert(
                     0,
-                    op_plugins::state_plugins::chat_router::ChatMessage {
+                    op_plugins::state_plugins::threetched::ChatMessage {
                         role: "system".into(),
                         content: recalled,
                     },
@@ -5774,7 +5756,7 @@ impl MutationEngine {
                         &scope.session_id,
                         op_cognitive::context_awareness::ActivityType::Query,
                         turn_query.clone(),
-                        serde_json::json!({ "source": "chat_router.chat", "context": provenance }),
+                        serde_json::json!({ "source": "threetched.chat", "context": provenance }),
                     )
                     .await;
             }
@@ -5790,7 +5772,7 @@ impl MutationEngine {
                         session_id: caller.session.as_deref(),
                         session_genesis: caller.genesis.as_deref(),
                     },
-                    "chat_router",
+                    "threetched",
                     method,
                     facade_origin.clone(),
                 )?;
@@ -5804,7 +5786,7 @@ impl MutationEngine {
                         session_id: caller.session.as_deref(),
                         session_genesis: caller.genesis.as_deref(),
                     },
-                    "chat_router",
+                    "threetched",
                     method,
                     facade_origin.clone(),
                 )?;
@@ -5816,7 +5798,7 @@ impl MutationEngine {
             if let Some(episode_effect) = episode_effect {
                 let mut provenance = provenance;
                 if let Some(routing) = output.usage.get("routing") {
-                    provenance.push(format!("chat_router.routing:{routing}"));
+                    provenance.push(format!("threetched.routing:{routing}"));
                 }
                 let episode =
                 op_plugins::state_plugins::ctl_plane_chatbot_methods::build_completed_chat_episode(
@@ -5837,10 +5819,10 @@ impl MutationEngine {
                     "native chat completed but episode publication failed; recover before retry",
                 )?;
             }
-            crate::chat_router_admission::readmit_call(
+            crate::threetched_admission::readmit_call(
                 self,
                 &admitted_schema,
-                "chat_router",
+                "threetched",
                 method,
                 &caller,
             )
@@ -5869,7 +5851,7 @@ impl MutationEngine {
             } else {
                 Some(op_plugins::state_plugins::runtime_documents::runtime_documents().await?)
             };
-            let receipt = crate::chat_router_legacy_dispatch::dispatch(
+            let receipt = crate::threetched_legacy_dispatch::dispatch(
                 pinned,
                 method,
                 &parsed_value,
@@ -5877,15 +5859,15 @@ impl MutationEngine {
                 &sealed_identity,
             )
             .await?;
-            self.persist_chat_router_fields(
+            self.persist_threetched_fields(
                 &receipt.represented_state,
                 receipt.schema_hash,
-                format!("chat_router_legacy:{method}"),
+                format!("threetched_legacy:{method}"),
             )
             .await
             .with_context(|| {
                 format!(
-                    "chat_router.{method} completed but its authoritative observation could not be published"
+                    "threetched.{method} completed but its authoritative observation could not be published"
                 )
             })?;
             return Ok(receipt.output);
@@ -5896,24 +5878,24 @@ impl MutationEngine {
             // Reject an unreadable committed projection before any native effect.
             // Absence is valid for a router that has not published state yet.
             let _ = self
-                .projected_state::<serde_json::Value>("chat_router")
+                .projected_state::<serde_json::Value>("threetched")
                 .await?;
-            let runtime = crate::chat_router_runtime::ChatRouterRuntimeClient::from_env()
+            let runtime = crate::threetched_runtime::RemovedRouterClient::from_env()
                 .with_sealed_identity(Some(&sealed_identity));
             let prior = runtime.current_selection().await?;
             let selected = match method {
                 "SetProvider" => {
-                    let input: op_plugins::state_plugins::chat_router::SetProviderInput =
+                    let input: op_plugins::state_plugins::threetched::SetProviderInput =
                         serde_json::from_value(parsed_value)?;
                     runtime.set_provider(&input.provider_id).await?
                 }
                 "SetModel" => {
-                    let input: op_plugins::state_plugins::chat_router::SetModelInput =
+                    let input: op_plugins::state_plugins::threetched::SetModelInput =
                         serde_json::from_value(parsed_value)?;
                     runtime.set_model(&input.model_id).await?
                 }
                 _ => {
-                    let input: op_plugins::state_plugins::chat_router::SetSelectionInput =
+                    let input: op_plugins::state_plugins::threetched::SetSelectionInput =
                         serde_json::from_value(parsed_value)?;
                     runtime
                         .set_selection(&input.provider_id, &input.model_id)
@@ -5924,20 +5906,20 @@ impl MutationEngine {
                 "selected_provider": selected.provider.clone(),
                 "selected_model": selected.model.clone(),
             });
-            let (readback, represented) = crate::chat_router_config_engine::coherent_observation(pinned, &sealed_identity)
+            let (readback, represented) = crate::threetched_config_engine::coherent_observation(pinned, &sealed_identity)
                 .await
                 .context(
-                    "native chat_router selection completed but coherent runtime readback failed; outcome requires reconciliation before retry",
+                    "native threetched selection completed but coherent runtime readback failed; outcome requires reconciliation before retry",
                 )?;
             anyhow::ensure!(
                 readback.selected_provider == selected.provider
                     && readback.selected_model == selected.model,
-                "native chat_router selection completed but provider response diverges from authoritative readback; outcome requires reconciliation before retry"
+                "native threetched selection completed but provider response diverges from authoritative readback; outcome requires reconciliation before retry"
             );
-            self.persist_chat_router_observation(&represented, &expected_schema_hash)
+            self.persist_threetched_observation(&represented, &expected_schema_hash)
                 .await
                 .context(
-                    "native chat_router selection completed but its authoritative observation could not be published; outcome requires reconciliation before retry",
+                    "native threetched selection completed but its authoritative observation could not be published; outcome requires reconciliation before retry",
                 )?;
             let result = match method {
                 "SetProvider" => {
@@ -5975,17 +5957,17 @@ impl MutationEngine {
                 .fields
                 .get("ui_surfaces")
                 .and_then(|field| field.default.clone())
-                .context("sealed chat_router schema declares no ui_surfaces")?;
+                .context("sealed threetched schema declares no ui_surfaces")?;
             return Ok(serde_json::json!({ "ui_surfaces": surfaces }));
         }
 
         let stored = self
-            .projected_state::<serde_json::Value>("chat_router")
+            .projected_state::<serde_json::Value>("threetched")
             .await?
-            .context("chat_router legacy state-backed method has no committed complete state")?;
+            .context("threetched legacy state-backed method has no committed complete state")?;
         let object = stored
             .as_object()
-            .context("committed chat_router state is not an object")?;
+            .context("committed threetched state is not an object")?;
         for required in [
             "status",
             "selected_provider",
@@ -6008,20 +5990,20 @@ impl MutationEngine {
         ] {
             anyhow::ensure!(
                 object.contains_key(required),
-                "chat_router legacy state-backed method requires observed/stored field '{required}'"
+                "threetched legacy state-backed method requires observed/stored field '{required}'"
             );
         }
         let state = serde_json::from_value::<
-            op_plugins::state_plugins::chat_router::ChatRouterState,
+            op_plugins::state_plugins::threetched::ChatRouterState,
         >(stored)
-        .context("committed complete chat_router state does not match its typed contract")?;
-        match op_plugins::state_plugins::chat_router::dispatch_chat_router_method(
+        .context("committed complete threetched state does not match its typed contract")?;
+        match op_plugins::state_plugins::threetched::dispatch_threetched_method(
             method, json_args, &state,
         ) {
             Ok(outcome) => {
                 if method.starts_with("Set") {
                     anyhow::bail!(
-                        "chat_router.{method} has no canonical native/durable mutation adapter"
+                        "threetched.{method} has no canonical native/durable mutation adapter"
                     );
                 }
                 if let Some(signal) = &outcome.signal {
@@ -6030,7 +6012,7 @@ impl MutationEngine {
                 Ok(outcome.result)
             }
             Err(error) => Err(anyhow::anyhow!(
-                "chat_router dispatch error for '{}': {}",
+                "threetched dispatch error for '{}': {}",
                 method,
                 error
             )),
@@ -6244,7 +6226,7 @@ impl MutationEngine {
         .map(|_| ())
     }
 
-    pub(crate) async fn persist_chat_router_config_observation(
+    pub(crate) async fn persist_threetched_config_observation(
         &self,
         method: &str,
         represented: &serde_json::Value,
@@ -6252,17 +6234,17 @@ impl MutationEngine {
     ) -> anyhow::Result<()> {
         anyhow::ensure!(
             represented.is_object(),
-            "chat_router config observation must be an object"
+            "threetched config observation must be an object"
         );
-        self.persist_chat_router_fields(
+        self.persist_threetched_fields(
             represented,
             expected_schema_hash.to_string(),
-            format!("chat_router_config:{method}"),
+            format!("threetched_config:{method}"),
         )
         .await
     }
 
-    pub(crate) async fn read_chat_router_config_field(
+    pub(crate) async fn read_threetched_config_field(
         &self,
         field: &str,
         expected_schema_hash: &str,
@@ -6279,7 +6261,7 @@ impl MutationEngine {
                     | "identity_chain"
                     | "privacy_policy"
             ),
-            "field is not owned by the chat_router config facade"
+            "field is not owned by the threetched config facade"
         );
         let field = field.to_string();
         let expected = expected_schema_hash.to_string();
@@ -6287,38 +6269,38 @@ impl MutationEngine {
             let catalog = crate::sealed_schema_reader::blob_catalog_dir_from_env();
             let before = crate::sealed_schema_reader::read_manifest_pinned_schema_document(
                 &catalog,
-                "chat_router",
+                "threetched",
             )?;
             anyhow::ensure!(
                 before.schema_hash == expected,
-                "chat_router seal changed before committed config read"
+                "threetched seal changed before committed config read"
             );
             let mut snapshot =
-                op_core::projection_shm::read_projection_snapshot(&["chat_router".to_string()])?;
+                op_core::projection_shm::read_projection_snapshot(&["threetched".to_string()])?;
             let bytes = snapshot
                 .states
-                .remove("chat_router")
-                .context("chat_router has no committed state")?;
+                .remove("threetched")
+                .context("threetched has no committed state")?;
             let state: serde_json::Value = serde_json::from_slice(&bytes)
-                .context("committed chat_router state is invalid JSON")?;
+                .context("committed threetched state is invalid JSON")?;
             let value = state
                 .get(&field)
                 .cloned()
-                .with_context(|| format!("committed chat_router field '{field}' is absent"))?;
+                .with_context(|| format!("committed threetched field '{field}' is absent"))?;
             let after = crate::sealed_schema_reader::read_manifest_pinned_schema_document(
                 &catalog,
-                "chat_router",
+                "threetched",
             )?;
             anyhow::ensure!(
                 after.schema_hash == expected,
-                "chat_router seal changed during committed config read"
+                "threetched seal changed during committed config read"
             );
             Ok(value)
         })
         .await?
     }
 
-    async fn persist_chat_router_fields(
+    async fn persist_threetched_fields(
         &self,
         fields: &serde_json::Value,
         expected_schema_hash: String,
@@ -6326,14 +6308,14 @@ impl MutationEngine {
     ) -> anyhow::Result<()> {
         anyhow::ensure!(
             fields.is_object(),
-            "chat_router observed fields must be an object"
+            "threetched observed fields must be an object"
         );
         self.commit_state_update(
             StateChange {
                 change_id: uuid::Uuid::new_v4().to_string(),
                 event_id: 0,
-                plugin_id: "chat_router".to_string(),
-                object_path: op_plugins::canonical::plugin_path("chat_router"),
+                plugin_id: "threetched".to_string(),
+                object_path: op_plugins::canonical::plugin_path("threetched"),
                 change_type: ChangeType::PropertySet,
                 member_name: None,
                 old_value: None,
@@ -6351,34 +6333,34 @@ impl MutationEngine {
         .map(|_| ())
     }
 
-    pub(crate) async fn persist_chat_router_observation(
+    pub(crate) async fn persist_threetched_observation(
         &self,
         represented: &serde_json::Value,
         expected_schema_hash: &str,
     ) -> anyhow::Result<()> {
         let documents = op_plugins::state_plugins::runtime_documents::runtime_documents().await?;
         let methods =
-            op_plugins::state_plugins::chat_router_legacy_methods::ChatRouterLegacyMethods::new(
+            op_plugins::state_plugins::threetched_legacy_methods::ChatRouterLegacyMethods::new(
                 documents,
             );
         let (_, assignments) = methods.assignments().await?;
         let mut complete = represented.clone();
         let object = complete
             .as_object_mut()
-            .context("chat_router runtime observation must be an object")?;
+            .context("threetched runtime observation must be an object")?;
         object.insert(
             "model_assignments".into(),
             serde_json::to_value(assignments)?,
         );
-        self.persist_chat_router_fields(
+        self.persist_threetched_fields(
             &complete,
             expected_schema_hash.to_string(),
-            "chat_router_selection".to_string(),
+            "threetched_selection".to_string(),
         )
         .await
         .map_err(|error| {
             anyhow::anyhow!(
-                "chat_router native read completed but observation publication failed: {error}"
+                "threetched native read completed but observation publication failed: {error}"
             )
         })
     }
@@ -7835,7 +7817,7 @@ mod private_method_audit_tests {
 
     #[test]
     fn elevation_audit_contains_no_password_verifier() {
-        let first = r#"{"plugin":"chat_router","method":"config_set","args":{"path":"agents.control_plane.model_provider","value":"custom.route"},"password":"first-password"}"#;
+        let first = r#"{"plugin":"threetched","method":"config_set","args":{"path":"agents.control_plane.model_provider","value":"custom.route"},"password":"first-password"}"#;
         let second = first.replace("first-password", "different-password");
         let audit = audit_method_arguments("elevation", "authorize_task", first, None);
         assert_eq!(
@@ -7870,7 +7852,7 @@ mod private_method_audit_tests {
                 "start_workflow",
                 r#"{"workflow_id":"deploy","params":{"steps":["agent.operation|{private credentials}"]}}"#,
             ),
-            ("chat_router", "Chat", r#"{"message":"private message"}"#),
+            ("threetched", "Chat", r#"{"message":"private message"}"#),
         ] {
             let audit = audit_method_arguments(plugin, method, input, None);
             assert!(audit.contains("arguments_redacted"));

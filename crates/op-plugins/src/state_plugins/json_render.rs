@@ -12,10 +12,10 @@ use simd_json::OwnedValue as Value;
 
 use super::plugin_scaffold_helpers::method_decl_from_schemars_with_output;
 
-#[path = "json_render_authoring.rs"]
-pub mod authoring;
 #[path = "json_render_application.rs"]
 pub mod application;
+#[path = "json_render_authoring.rs"]
+pub mod authoring;
 #[path = "json_render_canvas_profile.rs"]
 pub mod canvas_profile;
 #[path = "json_render_catalog_v019.rs"]
@@ -24,10 +24,10 @@ mod catalog_v019;
 pub mod chat_canvas;
 #[path = "json_render_gallery.rs"]
 pub mod gallery;
-#[path = "json_render_generation.rs"]
-pub mod generation;
 #[path = "generated/mod.rs"]
 pub mod generated;
+#[path = "json_render_generation.rs"]
+pub mod generation;
 #[path = "json_render_methods.rs"]
 pub mod methods;
 #[path = "json_render_pending.rs"]
@@ -644,10 +644,7 @@ impl StatePlugin for JsonRenderPlugin {
     }
 
     fn schema(&self) -> Option<PluginSchema> {
-        Some(json_render_schema().subsidiary(|capability| matches!(
-            capability,
-            "json_render.read"
-        )))
+        Some(json_render_schema().subsidiary(|capability| matches!(capability, "json_render.read")))
     }
 
     async fn calculate_diff(&self, _current: &Value, _desired: &Value) -> Result<StateDiff> {

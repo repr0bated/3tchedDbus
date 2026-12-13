@@ -9,7 +9,37 @@
 //! Vectorization spec). This plugin covers REQ-2 (episode record fields)
 //! and REQ-3 (plugin schema registration).
 
-use crate::state_plugins::chat_router::{ChatInput, ChatMessage, ChatOutput};
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChatMessage {
+    pub role: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChatInput {
+    #[serde(default)]
+    pub message: String,
+    #[serde(default)]
+    pub messages: Vec<ChatMessage>,
+    #[serde(default)]
+    pub provider: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub conversation_id: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChatOutput {
+    pub content: String,
+    pub provider: String,
+    pub model: String,
+    pub finish_reason: String,
+    pub usage: serde_json::Value,
+}
 use anyhow::Result;
 use async_trait::async_trait;
 use op_state::{
@@ -539,7 +569,7 @@ pub struct CtlPlaneChatbotState {
     pub knowledge_truncated: bool,
     #[serde(default = "default_chat_llm_plugin")]
     #[schemars(
-        description = "Reserved legacy field without an active config owner. Native Chat routing is selected through the chat_router contract.",
+        description = "Reserved legacy field without an active config owner. Native Chat routing is selected through the threetched contract.",
         example = &"large_language_model",
         extend("readOnly" = true),
         extend("x-oscal-subid" = "mut.software.plugin.ctl-plane-chatbot.llm-plugin@v1")
@@ -547,7 +577,7 @@ pub struct CtlPlaneChatbotState {
     pub llm_plugin: String,
     #[serde(default)]
     #[schemars(
-        description = "Reserved legacy field; no chatbot-specific model override is implemented. Native Chat uses chat_router selection.",
+        description = "Reserved legacy field; no chatbot-specific model override is implemented. Native Chat uses threetched selection.",
         extend("readOnly" = true),
         extend("x-oscal-subid" = "mut.software.plugin.ctl-plane-chatbot.chat-model@v1")
     )]
@@ -695,10 +725,7 @@ impl StatePlugin for CtlPlaneChatbotPlugin {
     fn schema(&self) -> Option<PluginSchema> {
         let mut schema = ctl_plane_chatbot_schema();
         super::common::oscal::ensure_category_metadata_fields(&mut schema);
-        Some(schema.subsidiary(|capability| matches!(
-            capability,
-            "chatbot.read"
-        )))
+        Some(schema.subsidiary(|capability| matches!(capability, "chatbot.read")))
     }
 
     fn is_available(&self) -> bool {

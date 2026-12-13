@@ -46,10 +46,7 @@ impl ExecutionTelemetry {
                 "Execution completed successfully"
             );
         } else {
-            info!(
-                outcome = "domain_error",
-                "Execution failed"
-            );
+            info!(outcome = "domain_error", "Execution failed");
         }
     }
 
@@ -61,7 +58,10 @@ impl ExecutionTelemetry {
     ))]
     pub fn record_event(&self, context: &ExecutionContext, event_name: &str, _details: &str) {
         info!(
-            recognized_event = matches!(event_name, "reserved" | "admitted" | "completed" | "unknown"),
+            recognized_event = matches!(
+                event_name,
+                "reserved" | "admitted" | "completed" | "unknown"
+            ),
             "Recorded execution event"
         );
     }

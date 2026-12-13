@@ -123,16 +123,25 @@ mod tests {
             "name":"Jeremy","type":"container","status":"Running",
             "config":{"user.opdbus.session_id":session,"user.opdbus.wireguard_public_key":key,
                 "volatile.uuid":"cc84a2d6-acc8-4327-b80b-9c243d6eda6e"}
-        })).unwrap();
+        }))
+        .unwrap();
         let sled: ContainerIdentitySled = serde_json::from_value(serde_json::json!({
             "session_id":session,"wireguard_pubkey":key,"principal_kind":"human","instance":instance
-        })).unwrap();
+        }))
+        .unwrap();
         assert!(identity_instance_matches(&sled, &instance));
         let mut replaced = instance.clone();
-        replaced.config.as_mut().unwrap().insert("volatile.uuid".into(), "00000000-0000-4000-8000-000000000001".into());
+        replaced.config.as_mut().unwrap().insert(
+            "volatile.uuid".into(),
+            "00000000-0000-4000-8000-000000000001".into(),
+        );
         assert!(!identity_instance_matches(&sled, &replaced));
         replaced = instance.clone();
-        replaced.config.as_mut().unwrap().insert("user.opdbus.session_id".into(), "foreign".into());
+        replaced
+            .config
+            .as_mut()
+            .unwrap()
+            .insert("user.opdbus.session_id".into(), "foreign".into());
         assert!(!identity_instance_matches(&sled, &replaced));
     }
 

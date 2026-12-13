@@ -21,6 +21,7 @@ impl ReadyReceipt {
         listen: SocketAddr,
         lungs: &std::path::Path,
         exhook: Option<SocketAddr>,
+        browser_owner_readiness: &std::path::Path,
     ) -> anyhow::Result<Self> {
         ensure!(
             nix::unistd::geteuid().is_root(),
@@ -64,6 +65,9 @@ impl ReadyReceipt {
                     "listen_addr":listen.to_string(), "transport":"tls", "runtime_ready":true,
                     "lungs_ready":true, "lungs_socket":lungs, "exhook_ready":exhook.is_some(),
                     "exhook_addr":exhook.map(|addr| addr.to_string()),
+                    "browser_owner_readiness":browser_owner_readiness,
+                    "browser_route_ready":false,
+                    "browser_route_ready_reason":"owner control, guest mount and initial hydration require separate verification",
                 }),
             )?;
             file.write_all(b"\n")?;
@@ -147,18 +151,6 @@ pub async fn run_from_env() -> anyhow::Result<()> {
         .unwrap_or_else(|| "/etc/op-dbus/tls/tonic-svc0.key".into());
     let service = BridgeService::production(runtime.clone(), oracle.clone());
     let identity = PemIdentity::from_root_owned_files(cert, key)?;
-    // The browser UI door may present its own certificate (the wildcard for
-    // the identity UI domain); without one it uses the identity door's.
-    let ui_identity = match (
-        crate::container_ui::setting("OP_UI_TLS_CERT_FILE")?.map(PathBuf::from),
-        crate::container_ui::setting("OP_UI_TLS_KEY_FILE")?.map(PathBuf::from),
-    ) {
-        (Some(cert), Some(key)) => PemIdentity::from_root_owned_files(cert, key)?,
-        (None, None) => identity.clone(),
-        _ => anyhow::bail!("OP_UI_TLS_CERT_FILE and OP_UI_TLS_KEY_FILE must be set together"),
-    };
-    let ui_door =
-        crate::container_ui_door::UiDoor::bind(addr, runtime.core().clone(), &ui_identity).await?;
     let door = crate::server::bind_production(addr, service, identity).await?;
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut lungs = crate::runtime_lungs::start(runtime.clone()).await?;
@@ -185,51 +177,28 @@ pub async fn run_from_env() -> anyhow::Result<()> {
         } else {
             None
         };
-        let browser_ingress = match crate::runtime_browser_ingress::BrowserIngress::listen_addr_from_env()? {
-            Some(listen) => {
-                let ingress = crate::runtime_browser_ingress::BrowserIngress::from_env(
-                    lungs.browser_handoff(),
-                )?;
-                let listener = tokio::net::TcpListener::bind(listen).await
-                    .with_context(|| format!("binding shared browser ingress {listen}"))?;
-                Some((ingress, listener))
-            }
-            None => None,
-        };
-        let browser_alias = match crate::runtime_browser_ingress::BrowserIngress::alias_listen_addr_from_env()? {
-            Some(listen) => {
-                let ingress = crate::runtime_browser_ingress::BrowserIngress::from_env(
-                    lungs.browser_handoff(),
-                )?;
-                let listener = tokio::net::TcpListener::bind(listen).await
-                    .with_context(|| format!("binding browser alias ingress {listen}"))?;
-                Some((ingress, listener))
-            }
-            None => None,
-        };
-        ready = Some(ReadyReceipt::publish(door.local_addr(), lungs.socket_path(), exhook_addr)?);
-        if let Some((ingress, listener)) = browser_ingress {
-            let ingress_stop = receive.clone();
-            spawn_owner(&mut workers, "shared browser ingress", async move {
-                tokio::select! {
-                    result = ingress.serve(listener) => result,
-                    _ = stopping(ingress_stop) => Ok(()),
-                }
-            });
-        }
-        if let Some((ingress, listener)) = browser_alias {
-            let alias_stop = receive.clone();
-            spawn_owner(&mut workers, "browser alias ingress", async move {
-                tokio::select! {
-                    result = ingress.serve_alias(listener) => result,
-                    _ = stopping(alias_stop) => Ok(()),
-                }
-            });
-        }
+        // This listener is only the host half of the login-owner contract. It
+        // is not route readiness: no identity is admitted until a root-owned
+        // pre-merge owner binds one committed session on its control channel.
+        let browser_login_owner =
+            crate::browser_login_owner::BrowserLoginOwner::bind_from_env(runtime.clone()).await?;
+        ready = Some(ReadyReceipt::publish(
+            door.local_addr(),
+            lungs.socket_path(),
+            exhook_addr,
+            browser_login_owner.readiness_path(),
+        )?);
+        spawn_owner(
+            &mut workers,
+            "browser login route",
+            browser_login_owner.serve(receive.clone()),
+        );
+        let mcp_runtime = runtime.clone();
+        let mcp_stop = receive.clone();
+        spawn_owner(&mut workers, "identity MCP", async move {
+            crate::identity_mcp::serve(mcp_runtime.as_ref().clone(), mcp_stop).await
+        });
         spawn_owner(&mut workers, "TLS door", door.serve(stopping(receive.clone())));
-        if let Some(ui_door) = ui_door {
-            spawn_owner(&mut workers, "container UI door", ui_door.serve(stopping(receive.clone())));
-        }
         // Host only: a container bridge's door is reached through op-tunnel-door
         // and must not rebind the shared door socket or the door address.
         if crate::runtime_tunnel::owns_tunnel_from_env() {

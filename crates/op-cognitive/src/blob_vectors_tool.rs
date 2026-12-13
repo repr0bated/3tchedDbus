@@ -102,9 +102,9 @@ impl Tool for SearchBlobVectorsTool {
     }
 
     fn description(&self) -> &str {
-        "Semantic search over the blob_vectors collection. Returns the top-k \
-         plugin schemas most relevant to the query. Backing call for the \
-         Vectors context modifier; also usable standalone."
+        "Optional per generation. Semantic search over blob_vectors. A \
+         generation leaves this out unless that run turns semantic search on. \
+         An empty collection returns no matches and does not fail the run."
     }
 
     fn category(&self) -> &str {

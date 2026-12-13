@@ -33,7 +33,11 @@ pub enum InputEncoding {
 pub enum SteeringPart {
     Text {
         text: String,
-        #[serde(rename = "providerMetadata", default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            rename = "providerMetadata",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
         provider_metadata: Option<Value>,
     },
     File {
@@ -42,16 +46,28 @@ pub enum SteeringPart {
         url: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         filename: Option<String>,
-        #[serde(rename = "providerReference", default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            rename = "providerReference",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
         provider_reference: Option<Map<String, Value>>,
-        #[serde(rename = "providerMetadata", default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            rename = "providerMetadata",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
         provider_metadata: Option<Value>,
     },
 }
 
 /// Every chunk except `data-*`, whose `type` is open-ended and handled by [`UIMessageChunk`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "kebab-case", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "type",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
 pub enum KnownChunk {
     TextStart {
         id: String,
@@ -346,7 +362,9 @@ impl<'de> Deserialize<'de> for UIMessageChunk {
             let transient = match value.get("transient") {
                 None | Some(Value::Null) => None,
                 Some(Value::Bool(b)) => Some(*b),
-                Some(_) => return Err(D::Error::custom("data chunk `transient` must be a boolean")),
+                Some(_) => {
+                    return Err(D::Error::custom("data chunk `transient` must be a boolean"));
+                }
             };
             return Ok(Self::Data(DataChunk {
                 name: name.to_owned(),
@@ -355,6 +373,8 @@ impl<'de> Deserialize<'de> for UIMessageChunk {
                 transient,
             }));
         }
-        KnownChunk::deserialize(value).map(Self::Known).map_err(D::Error::custom)
+        KnownChunk::deserialize(value)
+            .map(Self::Known)
+            .map_err(D::Error::custom)
     }
 }

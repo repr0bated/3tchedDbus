@@ -1743,7 +1743,7 @@ mod od06_tag_match_prep_tests {
             match_fields: HashMap::from([
                 ("oscal_subid".into(), "obs.software.plugin.x@v1".into()),
                 ("identity_tag".into(), "chatbot".into()),
-                ("service_tag".into(), "chat_router".into()),
+                ("service_tag".into(), "threetched".into()),
             ]),
             actions: vec![FlowAction::Normal],
             cookie: None,
@@ -1762,7 +1762,7 @@ mod od06_tag_match_prep_tests {
         );
         assert_eq!(
             back.match_fields.get("service_tag").map(String::as_str),
-            Some("chat_router")
+            Some("threetched")
         );
         assert!(matches!(back.actions.as_slice(), [FlowAction::Normal]));
     }

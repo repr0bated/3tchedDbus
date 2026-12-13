@@ -1,0 +1,603 @@
+//! Per-identity MCP endpoint on host loopback (`zeroclaw-gateway-chat` D3).
+//!
+//! One route, `POST /identity-mcp/:alias`. The header `x-opdbus-identity-mcp`
+//! is compared in constant time with `/etc/op-dbus/secrets/identity-mcp-<alias>`.
+//! A wrong header, a missing header, and an unknown alias are the same HTTP 401.
+//! Nothing else is read until both checks pass. JSON-RPC only; no SSE and no
+//! public `/mcp`.
+
+use std::net::SocketAddr;
+
+use anyhow::{Context as _, Result, ensure};
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
+use constant_time_eq::constant_time_eq;
+use op_execution_tracker::{ExecutionContext, ExecutionStatus};
+use serde_json::{Value, json};
+use simd_json::prelude::{ValueAsContainer, ValueAsScalar, ValueObjectAccess};
+use tokio::sync::watch;
+use uuid::Uuid;
+
+use crate::runtime::{Runtime, VerifiedCaller};
+
+const PROTOCOL: &str = "2024-11-05";
+const HEADER: &str = "x-opdbus-identity-mcp";
+const SECRETS_DIR: &str = "/etc/op-dbus/secrets";
+const SYSTEM_PROMPT: &str = "/etc/op-dbus/chatbot-system-prompt.md";
+const CATALOG_URI: &str = "opdbus://ui/catalog";
+const PROMPT_URI: &str = "opdbus://chat/system-prompt";
+const OWNER_ALIASES: &[&str] = &["dashboard", "accountability", "control_plane"];
+const MAX_BODY: usize = 1024 * 1024;
+
+/// Bind the loopback listener and serve until `stop` flips. A non-loopback
+/// address refuses to bind.
+pub(crate) async fn serve(runtime: Runtime, mut stop: watch::Receiver<bool>) -> Result<()> {
+    let addr = listen_addr()?;
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .with_context(|| format!("binding identity MCP on {addr}"))?;
+    tracing::info!(%addr, "identity MCP listening on loopback");
+    let app = Router::new()
+        .route("/identity-mcp/:alias", post(handle))
+        .layer(axum::extract::DefaultBodyLimit::max(MAX_BODY))
+        .with_state(runtime);
+    axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            let _ = stop.changed().await;
+        })
+        .await
+        .context("identity MCP listener stopped")?;
+    Ok(())
+}
+
+fn listen_addr() -> Result<SocketAddr> {
+    let raw = crate::container_ui::setting("OP_IDENTITY_MCP_LISTEN")?
+        .unwrap_or_else(|| "127.0.0.1:8445".to_owned());
+    let addr: SocketAddr = raw
+        .parse()
+        .context("OP_IDENTITY_MCP_LISTEN is not a socket address")?;
+    ensure!(
+        addr.ip().is_loopback(),
+        "identity MCP refuses a non-loopback address"
+    );
+    Ok(addr)
+}
+
+async fn handle(
+    State(runtime): State<Runtime>,
+    Path(alias): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let presented = headers
+        .get(HEADER)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .trim()
+        .as_bytes()
+        .to_vec();
+    if !alias_filename(&alias) || !header_matches(&presented, &secret_bytes(&alias)) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let Some(scope) = resolve_scope(&runtime, &alias).await else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let request = match serde_json::from_slice::<Value>(&body) {
+        Ok(value) => value,
+        Err(_) => return json_response(rpc_error(Value::Null, -32700, "parse error")),
+    };
+    let id = request.get("id").cloned().unwrap_or(Value::Null);
+    if request.get("jsonrpc").and_then(Value::as_str) != Some("2.0")
+        || !request.get("method").is_some()
+    {
+        return json_response(rpc_error(id, -32600, "invalid request"));
+    }
+    let method = request["method"].as_str().unwrap_or("");
+    let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
+    // A notification (no id) has an empty JSON body. `initialized` is one.
+    let notification = !request.get("id").is_some();
+    let result = match method {
+        "initialize" => Ok(json!({
+            "protocolVersion": PROTOCOL,
+            "capabilities": { "tools": {}, "resources": {} },
+            "serverInfo": { "name": "opdbus-identity-mcp", "version": "1" },
+        })),
+        "notifications/initialized" => Ok(json!({})),
+        "ping" => Ok(json!({})),
+        "tools/list" => tools_list(&runtime, &scope.actor).await,
+        "tools/call" => tools_call(&runtime, &scope, &alias, &params).await,
+        "resources/list" => Ok(resources_list()),
+        "resources/read" => resources_read(&runtime, &params).await,
+        _ => Err(Fail::NotFound),
+    };
+    if notification && method == "notifications/initialized" {
+        return StatusCode::ACCEPTED.into_response();
+    }
+    match result {
+        Ok(result) => json_response(json!({"jsonrpc": "2.0", "id": id, "result": result})),
+        Err(fail) => {
+            let (code, message) = fail.parts();
+            json_response(rpc_error(id, code, message))
+        }
+    }
+}
+
+enum Fail {
+    NotFound,
+    Params,
+    Resource,
+    Internal,
+}
+
+impl Fail {
+    fn parts(self) -> (i64, &'static str) {
+        match self {
+            Self::NotFound => (-32601, "method not found"),
+            Self::Params => (-32602, "invalid params"),
+            Self::Resource => (-32002, "unknown resource"),
+            Self::Internal => (-32603, "internal error"),
+        }
+    }
+}
+
+fn json_response(value: Value) -> Response {
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "application/json")],
+        value.to_string(),
+    )
+        .into_response()
+}
+
+fn rpc_error(id: Value, code: i64, message: &'static str) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "error": { "code": code, "message": message },
+    })
+}
+
+fn alias_filename(alias: &str) -> bool {
+    !alias.is_empty()
+        && alias.len() <= 128
+        && alias
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+fn secret_bytes(alias: &str) -> Vec<u8> {
+    let path = std::path::Path::new(SECRETS_DIR).join(format!("identity-mcp-{alias}"));
+    match std::fs::read_to_string(&path) {
+        Ok(text) => text.trim().as_bytes().to_vec(),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Equal-length compare. A length mismatch is a rejection; the compare still
+/// runs over the overlapping prefix so a short header does not return early
+/// on the secret's bytes. An empty secret never matches.
+fn header_matches(presented: &[u8], secret: &[u8]) -> bool {
+    if presented.is_empty() || secret.is_empty() || presented.len() != secret.len() {
+        let n = presented.len().max(secret.len()).max(1);
+        let pad = vec![0u8; n];
+        let _ = constant_time_eq(presented, &pad[..presented.len().min(n)]);
+        return false;
+    }
+    constant_time_eq(presented, secret)
+}
+
+/// Who an alias acts as, and whose running chat turn admits its tool calls.
+struct AliasScope {
+    /// Every tool call runs as this identity, and its grants list the tools.
+    actor: VerifiedCaller,
+    /// Identities whose running `chat_sdk.Turn` admits a call. That turn is
+    /// the call's parent, so the ledger records who asked.
+    requesters: Vec<VerifiedCaller>,
+}
+
+/// Alias → scope, the reverse of `chat_agent_alias`.
+/// - `subsidiary_<32 hex>` acts as that subsidiary, for its own turns.
+/// - `control_plane` acts as the control-plane chatbot (owner, 2026-12-07:
+///   developer mode sends commands as control plane through 3tchedChatbot).
+///   The owner's developer-mode turn or the chatbot's own turn admits it.
+/// - `dashboard` and `accountability` act as the single non-subsidiary owner,
+///   the chatbot not counted, for that owner's turns.
+///
+/// Anything else, or an identity that does not resolve, is unknown.
+async fn resolve_scope(runtime: &Runtime, alias: &str) -> Option<AliasScope> {
+    if let Some(hex) = alias.strip_prefix("subsidiary_") {
+        let actor = subsidiary_caller(runtime, hex).await?;
+        return Some(AliasScope {
+            requesters: vec![actor.clone()],
+            actor,
+        });
+    }
+    if !OWNER_ALIASES.contains(&alias) {
+        return None;
+    }
+    let catalog = runtime.catalog_dir().to_path_buf();
+    let state = op_core::projection_shm::shm_state_dir();
+    let chatbot = crate::runtime_fuse::resolve_container_caller(
+        &catalog,
+        &state,
+        crate::identity_binding::CONTROL_PLANE_CHATBOT_CONTAINER,
+    )
+    .await
+    .ok();
+    let owner = owner_caller(runtime, chatbot.as_ref().map(|bot| bot.session_id.as_str())).await;
+    if alias == "control_plane" {
+        let actor = chatbot?;
+        let requesters = owner
+            .into_iter()
+            .chain(std::iter::once(actor.clone()))
+            .collect();
+        return Some(AliasScope { actor, requesters });
+    }
+    let actor = owner?;
+    Some(AliasScope {
+        requesters: vec![actor.clone()],
+        actor,
+    })
+}
+
+async fn subsidiary_caller(runtime: &Runtime, hex: &str) -> Option<VerifiedCaller> {
+    let id = (hex.len() == 32 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then(|| Uuid::parse_str(hex).ok())
+        .flatten()?;
+    let store = runtime.identity_store().clone();
+    let subsidiaries = tokio::task::spawn_blocking(move || store.lxd_subsidiaries())
+        .await
+        .ok()?
+        .ok()?;
+    let session = subsidiaries.into_iter().find_map(|row| {
+        let native = Uuid::parse_str(&row.native_uuid).ok()?;
+        (native.simple().to_string() == id.simple().to_string()).then_some(row.session_id)
+    })?;
+    session_caller(runtime, &session).await
+}
+
+/// The single active anchored non-subsidiary identity other than `exclude`
+/// (the control-plane chatbot). More than one is unknown.
+async fn owner_caller(runtime: &Runtime, exclude: Option<&str>) -> Option<VerifiedCaller> {
+    let store = runtime.identity_store().clone();
+    let subsidiaries = tokio::task::spawn_blocking(move || store.lxd_subsidiaries())
+        .await
+        .ok()?
+        .ok()?;
+    let subsidiary_sessions: std::collections::HashSet<String> =
+        subsidiaries.into_iter().map(|row| row.session_id).collect();
+    let catalog = runtime.catalog_dir().to_path_buf();
+    let sleds = tokio::task::spawn_blocking(move || {
+        crate::identity_receiver::committed_sessions_in(
+            &catalog,
+            &op_core::projection_shm::shm_state_dir(),
+        )
+    })
+    .await
+    .ok()?
+    .ok()?;
+    let mut owners = sleds.into_iter().filter(|sled| {
+        sled.active
+            && sled.is_anchored()
+            && !subsidiary_sessions.contains(&sled.session_id)
+            && exclude != Some(sled.session_id.as_str())
+    });
+    let owner = owners.next()?;
+    if owners.next().is_some() {
+        return None;
+    }
+    session_caller(runtime, &owner.session_id).await
+}
+
+async fn session_caller(runtime: &Runtime, session: &str) -> Option<VerifiedCaller> {
+    let catalog = runtime.catalog_dir().to_path_buf();
+    let state = op_core::projection_shm::shm_state_dir();
+    crate::runtime_fuse::resolve_session_caller(&catalog, &state, session)
+        .await
+        .ok()
+}
+
+/// The one running chat turn among the scope's requesters. The owner's
+/// developer turn and the chatbot's own turn share the `control_plane` agent,
+/// so two at once cannot be told apart and the call is refused.
+async fn requester_turn(
+    runtime: &Runtime,
+    scope: &AliasScope,
+) -> Result<op_execution_tracker::ExecutionRecord, &'static str> {
+    let mut turns = Vec::new();
+    for requester in &scope.requesters {
+        if let Some(turn) = running_turn(runtime, requester).await {
+            turns.push(turn);
+        }
+    }
+    match turns.len() {
+        0 => Err("no running chat turn"),
+        1 => Ok(turns.swap_remove(0)),
+        _ => Err("more than one running chat turn"),
+    }
+}
+
+async fn tools_list(runtime: &Runtime, caller: &VerifiedCaller) -> Result<Value, Fail> {
+    let grants = runtime
+        .current_grants(caller)
+        .await
+        .map_err(|_| Fail::Internal)?;
+    let catalog = crate::sealed_schema_reader::read_manifest_pinned_catalog(runtime.catalog_dir())
+        .map_err(|_| Fail::Internal)?;
+    let mut tools = Vec::new();
+    for (plugin, document) in &catalog.plugins {
+        for (method, declaration) in &document.schema.methods {
+            if excluded(plugin, method) {
+                continue;
+            }
+            let Some(capability) = declaration.required_capability.as_ref() else {
+                continue;
+            };
+            if !grants.contains(capability) {
+                continue;
+            }
+            tools.push(json!({
+                "name": encode_tool(plugin, method),
+                "inputSchema": declaration.args,
+            }));
+        }
+    }
+    tools.sort_by(|left, right| left["name"].as_str().cmp(&right["name"].as_str()));
+    Ok(json!({ "tools": tools }))
+}
+
+fn excluded(plugin: &str, method: &str) -> bool {
+    (plugin == "chat_sdk" && method == op_plugins::state_plugins::chat_sdk::TURN_METHOD)
+        || (plugin == "threetched" && (method == "config" || method.starts_with("config.")))
+}
+
+/// `<plugin>__<method>` with each `.` replaced by `_2e`.
+fn encode_tool(plugin: &str, method: &str) -> String {
+    format!("{}__{}", encode_name(plugin), encode_name(method))
+}
+
+fn encode_name(name: &str) -> String {
+    name.replace('.', "_2e")
+}
+
+fn decode_name(name: &str) -> String {
+    name.replace("_2e", ".")
+}
+
+/// Strip ZeroClaw's `id_<alias>__` prefix, then split on the first `__`.
+fn decode_tool(name: &str, alias: &str) -> Option<(String, String)> {
+    let name = name.strip_prefix(&format!("id_{alias}__")).unwrap_or(name);
+    let (plugin, method) = name.split_once("__")?;
+    let plugin = decode_name(plugin);
+    let method = decode_name(method);
+    if plugin.is_empty() || method.is_empty() || plugin.contains("__") {
+        return None;
+    }
+    Some((plugin, method))
+}
+
+async fn tools_call(
+    runtime: &Runtime,
+    scope: &AliasScope,
+    alias: &str,
+    params: &Value,
+) -> Result<Value, Fail> {
+    let caller = &scope.actor;
+    let name = params
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or(Fail::Params)?;
+    let Some((plugin, method)) = decode_tool(name, alias) else {
+        return Ok(tool_error("unknown tool"));
+    };
+    if excluded(&plugin, &method) || !granted_method(runtime, caller, &plugin, &method).await {
+        return Ok(tool_error("unknown tool"));
+    }
+    let arguments = match params.get("arguments") {
+        None => json!({}),
+        Some(value) if value.is_object() => value.clone(),
+        Some(_) => return Ok(tool_error("invalid arguments")),
+    };
+    let turn = match requester_turn(runtime, scope).await {
+        Ok(turn) => turn,
+        Err(reason) => {
+            record_refusal(runtime, caller, &plugin, &method).await;
+            return Ok(tool_error(reason));
+        }
+    };
+    let parent = Uuid::parse_str(&turn.context.operation_id).map_err(|_| Fail::Internal)?;
+    // `jev.judge` is the model's reasoning call while it composes a rendering.
+    // The answers go back to the model. They never refuse the rendering, and
+    // this call is not itself an admission check.
+    if !(plugin == "jev" && method == "judge") {
+        let judged = format!(
+            "{plugin}.{method} {}",
+            serde_json::to_string(&arguments).unwrap_or_default()
+        );
+        match crate::jev::admit_sealed(runtime, "tool call", &judged).await {
+            Ok(crate::jev::Verdict::Admit) => {}
+            Ok(crate::jev::Verdict::Refuse(reason)) => return Ok(tool_error(&reason)),
+            Err(_) => return Ok(tool_error("judgment unavailable")),
+        }
+    }
+    match runtime
+        .call_mounted(caller.clone(), &plugin, &method, arguments, parent)
+        .await
+    {
+        Ok(completed) => {
+            let text = serde_json::to_string(&completed.result).unwrap_or_else(|_| "null".into());
+            Ok(tool_result(&text, false))
+        }
+        Err(error) if error.outcome_unknown() => Ok(tool_error("outcome_unknown")),
+        Err(_) => Ok(tool_error("method admission refused")),
+    }
+}
+
+async fn granted_method(
+    runtime: &Runtime,
+    caller: &VerifiedCaller,
+    plugin: &str,
+    method: &str,
+) -> bool {
+    let Ok(catalog) =
+        crate::sealed_schema_reader::read_manifest_pinned_catalog(runtime.catalog_dir())
+    else {
+        return false;
+    };
+    let Some(declaration) = catalog
+        .plugins
+        .get(plugin)
+        .and_then(|document| document.schema.methods.get(method))
+    else {
+        return false;
+    };
+    let Ok(grants) = runtime.current_grants(caller).await else {
+        return false;
+    };
+    declaration
+        .required_capability
+        .as_ref()
+        .is_some_and(|capability| grants.contains(capability))
+}
+
+async fn running_turn(
+    runtime: &Runtime,
+    caller: &VerifiedCaller,
+) -> Option<op_execution_tracker::ExecutionRecord> {
+    runtime
+        .tracker()
+        .newest_running(
+            &caller.principal_id,
+            &caller.session_id,
+            &format!(
+                "chat_sdk.{}",
+                op_plugins::state_plugins::chat_sdk::TURN_METHOD
+            ),
+        )
+        .await
+}
+
+async fn record_refusal(runtime: &Runtime, caller: &VerifiedCaller, plugin: &str, method: &str) {
+    let mut context = ExecutionContext::new(&format!("{plugin}.{method}"));
+    context.executor_principal_id = Some(caller.principal_id.clone());
+    context.executor_session_id = Some(caller.session_id.clone());
+    context.trace_id = caller.trace_id.clone();
+    let id = context.operation_id.clone();
+    if runtime.tracker().reserve(context).await.is_err() {
+        tracing::warn!("identity MCP could not record a tool refusal");
+        return;
+    }
+    if runtime
+        .tracker()
+        .finish(&id, ExecutionStatus::Denied, None)
+        .await
+        .is_err()
+    {
+        tracing::warn!("identity MCP could not finish a tool refusal");
+    }
+}
+
+fn tool_error(text: &str) -> Value {
+    tool_result(text, true)
+}
+
+fn tool_result(text: &str, is_error: bool) -> Value {
+    json!({
+        "content": [{ "type": "text", "text": text }],
+        "isError": is_error,
+    })
+}
+
+fn resources_list() -> Value {
+    json!({
+        "resources": [
+            { "uri": CATALOG_URI, "name": "ui catalog", "mimeType": "text/plain" },
+            { "uri": PROMPT_URI, "name": "system prompt", "mimeType": "text/markdown" },
+        ]
+    })
+}
+
+async fn resources_read(runtime: &Runtime, params: &Value) -> Result<Value, Fail> {
+    let uri = params
+        .get("uri")
+        .and_then(Value::as_str)
+        .ok_or(Fail::Params)?;
+    let (mime, text) = match uri {
+        CATALOG_URI => (
+            "text/plain",
+            ui_catalog(runtime).await.ok_or(Fail::Resource)?,
+        ),
+        PROMPT_URI => (
+            "text/markdown",
+            tokio::fs::read_to_string(SYSTEM_PROMPT)
+                .await
+                .map_err(|_| Fail::Resource)?,
+        ),
+        _ => return Err(Fail::Resource),
+    };
+    Ok(json!({
+        "contents": [{ "uri": uri, "mimeType": mime, "text": text }]
+    }))
+}
+
+/// The door's former `canvas_prompt`: spec-fence guidance plus the sealed
+/// `json_render` `chat_canvas_profile` components and their props schemas.
+async fn ui_catalog(runtime: &Runtime) -> Option<String> {
+    let dir = runtime.catalog_dir().to_path_buf();
+    let schema = tokio::task::spawn_blocking(move || {
+        crate::sealed_schema_reader::read_manifest_pinned_schema_document(&dir, "json_render")
+    })
+    .await
+    .ok()?
+    .ok()?;
+    canvas_prompt(&schema.schema)
+}
+
+fn canvas_prompt(schema: &op_state_store::PluginSchema) -> Option<String> {
+    const BUDGET: usize = 48 * 1024;
+    let components = schema
+        .fields
+        .get("chat_canvas_profile")?
+        .default
+        .as_ref()?
+        .get("components")?
+        .as_array()?
+        .clone();
+    let mut catalog = String::new();
+    for component in &components {
+        let Some(name) = component["name"].as_str() else {
+            continue;
+        };
+        let description = component["description"].as_str().unwrap_or_default();
+        let props = serde_json::to_string(&component["props_schema"]).unwrap_or_default();
+        let full = format!("- {name}: {description} props schema {props}\n");
+        let short = format!("- {name}: {description}\n");
+        catalog.push_str(if catalog.len() + full.len() <= BUDGET {
+            &full
+        } else {
+            &short
+        });
+    }
+    if catalog.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "You are the chatbot of this UI. Answer in short plain prose. When the user asks to see, show, list, \
+draw or open something, or a view would help, draw it on the canvas: after your prose write a fenced block \
+that opens with ```spec on its own line and closes with ``` on its own line. Inside it write one JSON Patch \
+operation per line (no other text) that builds a json-render spec {{\"root\":\"<id>\",\"elements\":{{...}}}}:\n\
+```spec\n\
+{{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}}\n\
+{{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{{\"type\":\"Card\",\"props\":{{...}},\"children\":[\"title\"]}}}}\n\
+{{\"op\":\"add\",\"path\":\"/elements/title\",\"value\":{{\"type\":\"Heading\",\"props\":{{...}},\"children\":[]}}}}\n\
+```\n\
+Every element has type, props and children (ids of other elements). Use only these components, and give \
+each one props that satisfy its props schema (include every required prop; use null where allowed):\n{catalog}\n\
+Never put JSON, code or instructions for the user outside the spec fence, and never explain the JSON. \
+Do not tell the user how to build anything: draw it."
+    ))
+}

@@ -35,7 +35,11 @@ pub enum PieceSource {
     /// Registered programmatically.
     Runtime,
     /// Extracted literal expertise, never executable legacy behavior.
-    Historical { agent_id: String, path: String, source_digest: String },
+    Historical {
+        agent_id: String,
+        path: String,
+        source_digest: String,
+    },
 }
 
 /// One reusable fragment.
@@ -85,19 +89,34 @@ impl PieceLibrary {
         let mut seen = BTreeSet::new();
         for id in registry.list_ids() {
             if let Some(agent) = registry.get(id) {
-                if !seen.insert(agent.id().to_owned()) { continue; }
+                if !seen.insert(agent.id().to_owned()) {
+                    continue;
+                }
                 library.add_from_agent(agent.as_ref());
             }
         }
         for seed in crate::historical_sources::HISTORICAL_SOURCES {
             for &(line, body, content_digest) in seed.knowledge.iter().chain(seed.examples.iter()) {
-                let kind = if seed.examples.iter().any(|entry| entry.0 == line && entry.2 == content_digest) { PieceKind::Example } else { PieceKind::Knowledge };
+                let kind = if seed
+                    .examples
+                    .iter()
+                    .any(|entry| entry.0 == line && entry.2 == content_digest)
+                {
+                    PieceKind::Example
+                } else {
+                    PieceKind::Knowledge
+                };
                 library.upsert(AgentPiece {
-                    id: format!("historical:{}:{content_digest}", seed.id), kind,
-                    domains: tokenize(seed.id), tags: Vec::new(),
+                    id: format!("historical:{}:{content_digest}", seed.id),
+                    kind,
+                    domains: tokenize(seed.id),
+                    tags: Vec::new(),
                     title: format!("{} source expertise ({}:{line})", seed.id, seed.path),
-                    body: library.intern_body(body), source: PieceSource::Historical {
-                        agent_id: seed.id.into(), path: format!("{}:{line}", seed.path), source_digest: seed.source_digest.into(),
+                    body: library.intern_body(body),
+                    source: PieceSource::Historical {
+                        agent_id: seed.id.into(),
+                        path: format!("{}:{line}", seed.path),
+                        source_digest: seed.source_digest.into(),
                     },
                 });
             }
@@ -118,7 +137,9 @@ impl PieceLibrary {
     }
 
     fn intern_body(&self, body: &str) -> Arc<str> {
-        self.pieces.iter().find(|piece| piece.body.as_ref() == body)
+        self.pieces
+            .iter()
+            .find(|piece| piece.body.as_ref() == body)
             .map_or_else(|| Arc::from(body), |piece| piece.body.clone())
     }
 

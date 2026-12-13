@@ -4,7 +4,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Map, Value};
 
-use crate::catalog::{Flag, Method, item_schema, is_switch, value_type};
+use crate::catalog::{Flag, Method, is_switch, item_schema, value_type};
 
 #[derive(Default)]
 pub struct CallOptions {
@@ -17,7 +17,10 @@ pub struct CallOptions {
 pub const CALL_OPTIONS: [(&str, &str); 4] = [
     ("--json", "whole argument object as JSON"),
     ("--yes", "confirm a mutating method"),
-    ("--print", "show the operation path and arguments, do not call"),
+    (
+        "--print",
+        "show the operation path and arguments, do not call",
+    ),
     ("--dry-run", "same as --print"),
 ];
 
@@ -33,12 +36,16 @@ pub fn build(method: &Method, tokens: &[String]) -> Result<(Value, CallOptions)>
             Some((name, value)) if name.starts_with('-') => (name, Some(value.to_owned())),
             _ => (token.as_str(), None),
         };
-        let flag = name.starts_with('-').then(|| method.find_flag(name)).flatten();
+        let flag = name
+            .starts_with('-')
+            .then(|| method.find_flag(name))
+            .flatten();
         if flag.is_none() {
             match name {
                 "--json" | "-a" | "--arguments" => {
                     let raw = take_value(name, inline, tokens, &mut index)?;
-                    raw_json = Some(serde_json::from_str(&raw).context("--json is not valid JSON")?);
+                    raw_json =
+                        Some(serde_json::from_str(&raw).context("--json is not valid JSON")?);
                     continue;
                 }
                 "--print" | "--dry-run" => {
@@ -61,12 +68,18 @@ pub fn build(method: &Method, tokens: &[String]) -> Result<(Value, CallOptions)>
             bail!(
                 "{} has no flag {name}; its flags: {}",
                 method.name,
-                if known.is_empty() { "(none)".into() } else { known.join(" ") }
+                if known.is_empty() {
+                    "(none)".into()
+                } else {
+                    known.join(" ")
+                }
             );
         };
         let value = if is_switch(&flag.schema) {
             match inline {
-                Some(raw) => parse_bool(&raw).with_context(|| format!("{name} expects true/false"))?,
+                Some(raw) => {
+                    parse_bool(&raw).with_context(|| format!("{name} expects true/false"))?
+                }
                 None => match tokens.get(index).and_then(|next| parse_bool(next).ok()) {
                     Some(value) => {
                         index += 1;
@@ -94,15 +107,27 @@ pub fn build(method: &Method, tokens: &[String]) -> Result<(Value, CallOptions)>
         .filter(|flag| flag.required && arguments.get(&flag.key).is_none())
         .map(|flag| flag.flag)
         .collect();
-    ensure!(missing.is_empty(), "{} requires {}", method.name, missing.join(" "));
+    ensure!(
+        missing.is_empty(),
+        "{} requires {}",
+        method.name,
+        missing.join(" ")
+    );
     Ok((arguments, options))
 }
 
-fn take_value(name: &str, inline: Option<String>, tokens: &[String], index: &mut usize) -> Result<String> {
+fn take_value(
+    name: &str,
+    inline: Option<String>,
+    tokens: &[String],
+    index: &mut usize,
+) -> Result<String> {
     if let Some(value) = inline {
         return Ok(value);
     }
-    let value = tokens.get(*index).with_context(|| format!("{name} needs a value"))?;
+    let value = tokens
+        .get(*index)
+        .with_context(|| format!("{name} needs a value"))?;
     *index += 1;
     Ok(value.clone())
 }
@@ -113,9 +138,20 @@ fn positional(method: &Method, object: &mut Map<String, Value>, token: &str) -> 
     let flag = method
         .flags()
         .into_iter()
-        .find(|flag| flag.key == "arguments" && value_type(&flag.schema).as_deref() == Some("array"))
-        .with_context(|| format!("unexpected word {token:?}; {} takes only flags", method.name))?;
-    insert(object, &flag, Value::Array(vec![Value::String(token.to_owned())]));
+        .find(|flag| {
+            flag.key == "arguments" && value_type(&flag.schema).as_deref() == Some("array")
+        })
+        .with_context(|| {
+            format!(
+                "unexpected word {token:?}; {} takes only flags",
+                method.name
+            )
+        })?;
+    insert(
+        object,
+        &flag,
+        Value::Array(vec![Value::String(token.to_owned())]),
+    );
     Ok(())
 }
 

@@ -78,16 +78,22 @@ fn request_owner_key(principal_id: &str) -> String {
 
 fn validate_wake(wake: &ResponderWake) -> Result<Uuid> {
     let turn_id = Uuid::parse_str(&wake.request_id)?;
-    ensure!(turn_id.to_string() == wake.request_id,
-        "responder wake turn ID is not canonical");
-    ensure!(!wake.owner_principal_id.is_empty()
-        && wake.owner_principal_id.len() <= 1024
-        && !wake.owner_principal_id.chars().any(char::is_control)
-        && wake.owner_key == request_owner_key(&wake.owner_principal_id),
-        "responder wake owner binding does not match");
+    ensure!(
+        turn_id.to_string() == wake.request_id,
+        "responder wake turn ID is not canonical"
+    );
+    ensure!(
+        !wake.owner_principal_id.is_empty()
+            && wake.owner_principal_id.len() <= 1024
+            && !wake.owner_principal_id.chars().any(char::is_control)
+            && wake.owner_key == request_owner_key(&wake.owner_principal_id),
+        "responder wake owner binding does not match"
+    );
     if let Some(conversation) = &wake.conversation_id {
-        ensure!(Uuid::parse_str(conversation)?.to_string() == *conversation,
-            "responder wake conversation ID is not canonical");
+        ensure!(
+            Uuid::parse_str(conversation)?.to_string() == *conversation,
+            "responder wake conversation ID is not canonical"
+        );
     }
     Ok(turn_id)
 }
@@ -97,15 +103,23 @@ fn admit_turn(seen: &mut HashSet<Uuid>, turn: Uuid) -> Result<bool> {
         return Ok(false);
     }
     // Never evict an unresolved or completed ID merely to allow its replay.
-    ensure!(seen.len() < MAX_SEEN_TURNS, "responder deduplication capacity exhausted; no retry");
+    ensure!(
+        seen.len() < MAX_SEEN_TURNS,
+        "responder deduplication capacity exhausted; no retry"
+    );
     seen.insert(turn);
     Ok(true)
 }
 
 fn validate_broker(host: &str, port: u16) -> Result<()> {
-    ensure!(port != 0 && (host == "localhost"
-        || host.parse::<IpAddr>().is_ok_and(|address| address.is_loopback())),
-        "responder MQTT credentials may only reach the existing loopback broker");
+    ensure!(
+        port != 0
+            && (host == "localhost"
+                || host
+                    .parse::<IpAddr>()
+                    .is_ok_and(|address| address.is_loopback())),
+        "responder MQTT credentials may only reach the existing loopback broker"
+    );
     Ok(())
 }
 
@@ -120,13 +134,14 @@ async fn process_turns(launcher: ContainerLauncher, mut turns: mpsc::Receiver<Uu
 
 async fn run(args: Args) -> Result<()> {
     validate_broker(&args.mqtt_host, args.mqtt_port)?;
-    let (identity, authentication) = ResponderIdentity::load(
-        args.principal_id, args.session_id, args.wireguard_pubkey,
-    )?;
+    let (identity, authentication) =
+        ResponderIdentity::load(args.principal_id, args.session_id, args.wireguard_pubkey)?;
     let launcher = ContainerLauncher::connect(identity).await?;
     let topic = format!("opdbus/wake/{}", authentication.owner_key);
     let mut options = MqttOptions::new(
-        authentication.owner_key.clone(), args.mqtt_host, args.mqtt_port,
+        authentication.owner_key.clone(),
+        args.mqtt_host,
+        args.mqtt_port,
     );
     options.set_credentials(authentication.owner_key, authentication.password);
     options.set_clean_session(true);
@@ -157,7 +172,8 @@ async fn run(args: Args) -> Result<()> {
                             continue;
                         };
                         if admit_turn(&mut seen, turn_id)? {
-                            sender.try_send(turn_id)
+                            sender
+                                .try_send(turn_id)
                                 .context("responder work queue unavailable or full; no retry")?;
                         }
                     }
@@ -168,13 +184,20 @@ async fn run(args: Args) -> Result<()> {
                 }
             }
             Event::Incoming(Packet::ConnAck(_)) => {
-                client.subscribe(&topic, QoS::AtLeastOnce).await
+                client
+                    .subscribe(&topic, QoS::AtLeastOnce)
+                    .await
                     .context("required authenticated MQTT subscription could not be queued")?;
             }
             Event::Incoming(Packet::SubAck(ack)) => {
-                ensure!(ack.return_codes.len() == 1
-                    && matches!(ack.return_codes[0], rumqttc::SubscribeReasonCode::Success(_)),
-                    "required authenticated MQTT subscription rejected");
+                ensure!(
+                    ack.return_codes.len() == 1
+                        && matches!(
+                            ack.return_codes[0],
+                            rumqttc::SubscribeReasonCode::Success(_)
+                        ),
+                    "required authenticated MQTT subscription rejected"
+                );
                 info!("authenticated responder wake subscription accepted");
             }
             _ => {}
@@ -187,7 +210,10 @@ async fn main() -> Result<()> {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| "info".into())
         .add_directive("rumqttc=warn".parse()?);
-    tracing_subscriber::fmt().with_env_filter(filter).with_writer(std::io::stderr).init();
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .init();
     run(Args::parse()).await
 }
 
@@ -196,9 +222,19 @@ mod tests {
     use super::*;
 
     fn args(extra: &[&str]) -> Result<Args, clap::Error> {
-        Args::try_parse_from(["op-chat-responder", "--principal-id", "fixture",
-            "--session-id", "fixture-session", "--wireguard-pubkey", "fixture-key"]
-            .into_iter().chain(extra.iter().copied()))
+        Args::try_parse_from(
+            [
+                "op-chat-responder",
+                "--principal-id",
+                "fixture",
+                "--session-id",
+                "fixture-session",
+                "--wireguard-pubkey",
+                "fixture-key",
+            ]
+            .into_iter()
+            .chain(extra.iter().copied()),
+        )
     }
 
     fn wake() -> ResponderWake {
@@ -216,8 +252,17 @@ mod tests {
         assert_eq!(parsed.principal_id, "fixture");
         assert_eq!(parsed.mqtt_host, "localhost");
         assert_eq!(parsed.mqtt_port, 1883);
-        for retired in ["--poll-interval", "--polling-mode", "--dbus-dest", "--dbus-path", "--lungs-mount"] {
-            assert_eq!(args(&[retired]).unwrap_err().kind(), clap::error::ErrorKind::UnknownArgument);
+        for retired in [
+            "--poll-interval",
+            "--polling-mode",
+            "--dbus-dest",
+            "--dbus-path",
+            "--lungs-mount",
+        ] {
+            assert_eq!(
+                args(&[retired]).unwrap_err().kind(),
+                clap::error::ErrorKind::UnknownArgument
+            );
         }
     }
 
@@ -259,7 +304,10 @@ mod tests {
 
     #[test]
     fn ordinary_wakes_do_not_become_pending_turns_and_broker_stays_loopback() {
-        assert!(matches!(serde_json::from_str::<Wake>(r#"{"seq":1}"#).unwrap(), Wake::Committed(_)));
+        assert!(matches!(
+            serde_json::from_str::<Wake>(r#"{"seq":1}"#).unwrap(),
+            Wake::Committed(_)
+        ));
         assert!(serde_json::from_str::<Wake>(r#"{"seq":1,"request_id":"forged"}"#).is_err());
         assert!(validate_broker("127.0.0.1", 1883).is_ok());
         assert!(validate_broker("::1", 1883).is_ok());

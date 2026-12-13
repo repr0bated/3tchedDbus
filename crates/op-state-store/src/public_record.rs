@@ -263,7 +263,11 @@ fn hex32(bytes: &[u8; 32]) -> String {
 
 fn bytes32(s: &str, what: &'static str) -> Result<[u8; 32], RecordError> {
     let digits = s.strip_prefix("0x").ok_or(RecordError::NotBytes32(what))?;
-    if digits.len() != 64 || !digits.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+    if digits.len() != 64
+        || !digits
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    {
         return Err(RecordError::NotBytes32(what));
     }
     let mut out = [0u8; 32];
@@ -455,7 +459,12 @@ pub fn verify_bundle(bundle: &PublicBundle) -> Vec<String> {
             problems.push(format!("field {} appears twice", f.path()));
         }
         let folded = match f {
-            BundleField::Public { path, value, salt, proof } => value_hash(value)
+            BundleField::Public {
+                path,
+                value,
+                salt,
+                proof,
+            } => value_hash(value)
                 .and_then(|v| leaf_hash(path, salt, &v))
                 .and_then(|leaf| fold_proof(&leaf, proof)),
             BundleField::Redacted { leaf, proof, .. } => fold_proof(leaf, proof),
@@ -479,7 +488,11 @@ pub fn verify_entry(entry: &RecordEntry, bundle: Option<&PublicBundle>) -> Vec<S
         return vec!["entry has no fields".to_owned()];
     }
     let mut problems = Vec::new();
-    if entry.fields.windows(2).any(|w| w[0].path.as_bytes() > w[1].path.as_bytes()) {
+    if entry
+        .fields
+        .windows(2)
+        .any(|w| w[0].path.as_bytes() > w[1].path.as_bytes())
+    {
         problems.push("entry fields are not in path order".to_owned());
     }
     let paths: HashSet<&str> = entry.fields.iter().map(|f| f.path.as_str()).collect();
@@ -489,7 +502,10 @@ pub fn verify_entry(entry: &RecordEntry, bundle: Option<&PublicBundle>) -> Vec<S
     for f in &entry.fields {
         match value_hash(&f.value).and_then(|v| leaf_hash(&f.path, &f.salt, &v)) {
             Ok(leaf) if leaf == f.leaf => {}
-            Ok(_) => problems.push(format!("field {}: value and salt do not give its leaf", f.path)),
+            Ok(_) => problems.push(format!(
+                "field {}: value and salt do not give its leaf",
+                f.path
+            )),
             Err(e) => problems.push(format!("field {}: {e}", f.path)),
         }
     }
@@ -501,7 +517,9 @@ pub fn verify_entry(entry: &RecordEntry, bundle: Option<&PublicBundle>) -> Vec<S
         Ok(_) => problems.push("entry fields do not give the entry root".to_owned()),
         Err(e) => problems.push(e.to_string()),
     }
-    let Some(bundle) = bundle else { return problems };
+    let Some(bundle) = bundle else {
+        return problems;
+    };
 
     if bundle.root != entry.root {
         problems.push("bundle root differs from entry root".to_owned());
@@ -510,7 +528,10 @@ pub fn verify_entry(entry: &RecordEntry, bundle: Option<&PublicBundle>) -> Vec<S
         entry.fields.iter().map(|f| (f.path.as_str(), f)).collect();
     for b in &bundle.fields {
         let Some(f) = by_path.get(b.path()) else {
-            problems.push(format!("bundle shows {}, which the entry does not have", b.path()));
+            problems.push(format!(
+                "bundle shows {}, which the entry does not have",
+                b.path()
+            ));
             continue;
         };
         if f.class != b.class() {
@@ -524,12 +545,18 @@ pub fn verify_entry(entry: &RecordEntry, bundle: Option<&PublicBundle>) -> Vec<S
         match b {
             BundleField::Public { value, salt, .. } => {
                 if canonical_json(value).ok() != canonical_json(&f.value).ok() || *salt != f.salt {
-                    problems.push(format!("bundle value for {} differs from the entry", b.path()));
+                    problems.push(format!(
+                        "bundle value for {} differs from the entry",
+                        b.path()
+                    ));
                 }
             }
             BundleField::Redacted { leaf, .. } => {
                 if *leaf != f.leaf {
-                    problems.push(format!("bundle leaf for {} differs from the entry", b.path()));
+                    problems.push(format!(
+                        "bundle leaf for {} differs from the entry",
+                        b.path()
+                    ));
                 }
             }
         }
@@ -537,10 +564,18 @@ pub fn verify_entry(entry: &RecordEntry, bundle: Option<&PublicBundle>) -> Vec<S
     let shown: HashSet<&str> = bundle.fields.iter().map(BundleField::path).collect();
     for f in &entry.fields {
         if f.class != FieldClass::Withheld && !shown.contains(f.path.as_str()) {
-            problems.push(format!("bundle leaves out {} field {}", class_name(f.class), f.path));
+            problems.push(format!(
+                "bundle leaves out {} field {}",
+                class_name(f.class),
+                f.path
+            ));
         }
     }
-    let withheld = entry.fields.iter().filter(|f| f.class == FieldClass::Withheld).count() as u64;
+    let withheld = entry
+        .fields
+        .iter()
+        .filter(|f| f.class == FieldClass::Withheld)
+        .count() as u64;
     if bundle.withheld != withheld {
         problems.push(format!(
             "bundle says {} withheld, entry has {withheld}",

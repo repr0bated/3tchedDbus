@@ -248,10 +248,16 @@ impl StatePlugin for SdkCliPlugin {
         Ok(*desired == self.captured.state_value(self.kind)?)
     }
     async fn create_checkpoint(&self) -> Result<Checkpoint> {
-        bail!("{} discovery descriptor has no checkpoints", self.kind.plugin_name)
+        bail!(
+            "{} discovery descriptor has no checkpoints",
+            self.kind.plugin_name
+        )
     }
     async fn rollback(&self, _: &Checkpoint) -> Result<()> {
-        bail!("{} discovery descriptor has no rollback", self.kind.plugin_name)
+        bail!(
+            "{} discovery descriptor has no rollback",
+            self.kind.plugin_name
+        )
     }
     fn capabilities(&self) -> PluginCapabilities {
         PluginCapabilities {
@@ -310,9 +316,20 @@ const GUEST_ARGS: usize = 128;
 /// The argv that runs one SDK command inside the caller's own container: the
 /// sealed binary path, the command, then the request JSON split at character
 /// boundaries into exec-sized arguments, which the binary joins in order.
-pub fn guest_command(plugin_name: &str, method: &str, value: &Value, source: &SdkCliState) -> Result<Vec<String>> {
-    ensure!(is_command_name(method), "{plugin_name} has no command {method:?}");
-    ensure!(Path::new(&source.binary).is_absolute(), "{plugin_name} sealed binary path is not absolute");
+pub fn guest_command(
+    plugin_name: &str,
+    method: &str,
+    value: &Value,
+    source: &SdkCliState,
+) -> Result<Vec<String>> {
+    ensure!(
+        is_command_name(method),
+        "{plugin_name} has no command {method:?}"
+    );
+    ensure!(
+        Path::new(&source.binary).is_absolute(),
+        "{plugin_name} sealed binary path is not absolute"
+    );
     let request = serde_json::to_string(value).context("encode sdk command request")?;
     let mut argv = vec![source.binary.clone(), method.to_owned()];
     let mut rest = request.as_str();
@@ -426,17 +443,20 @@ fn discovered_commands(kind: &SdkCliKind, commands: Value) -> Result<Vec<MethodD
                 "{} surface command {name:?} is not a command word",
                 kind.plugin_name
             );
-            let input = spec
-                .get("input")
-                .with_context(|| format!("{} command {name} has no input schema", kind.plugin_name))?;
-            let output = spec
-                .get("output")
-                .with_context(|| format!("{} command {name} has no output schema", kind.plugin_name))?;
+            let input = spec.get("input").with_context(|| {
+                format!("{} command {name} has no input schema", kind.plugin_name)
+            })?;
+            let output = spec.get("output").with_context(|| {
+                format!("{} command {name} has no output schema", kind.plugin_name)
+            })?;
             for contract in [input, output] {
                 op_blob::descriptor::validate_json_schema_field_aliases(contract)
                     .map_err(anyhow::Error::msg)
                     .with_context(|| {
-                        format!("{} command {name} has ambiguous transport fields", kind.plugin_name)
+                        format!(
+                            "{} command {name} has ambiguous transport fields",
+                            kind.plugin_name
+                        )
                     })?;
             }
             let (capability, subid) = policy(kind.plugin_name, &name);
@@ -454,16 +474,29 @@ fn discovered_commands(kind: &SdkCliKind, commands: Value) -> Result<Vec<MethodD
 }
 
 fn binary_path(kind: &SdkCliKind) -> Result<PathBuf> {
-    let path = std::env::var_os(kind.env_var).map_or_else(|| PathBuf::from(kind.installed), PathBuf::from);
-    ensure!(path.is_absolute(), "{} must be an absolute path", kind.env_var);
-    ensure!(path.is_file(), "{} binary is not installed at {}", kind.plugin_name, path.display());
+    let path =
+        std::env::var_os(kind.env_var).map_or_else(|| PathBuf::from(kind.installed), PathBuf::from);
+    ensure!(
+        path.is_absolute(),
+        "{} must be an absolute path",
+        kind.env_var
+    );
+    ensure!(
+        path.is_file(),
+        "{} binary is not installed at {}",
+        kind.plugin_name,
+        path.display()
+    );
     Ok(path)
 }
 
 fn pinned_binary(source: &SdkCliState, env_var: &str) -> Result<PathBuf> {
     let sealed = PathBuf::from(&source.binary);
     if let Some(value) = std::env::var_os(env_var) {
-        ensure!(PathBuf::from(&value) == sealed, "{env_var} changed since seal");
+        ensure!(
+            PathBuf::from(&value) == sealed,
+            "{env_var} changed since seal"
+        );
     }
     ensure!(sealed.is_file(), "sealed binary is absent");
     ensure!(
@@ -510,21 +543,22 @@ fn plugin_schema(kind: &SdkCliKind, pinned: &Pinned) -> Result<PluginSchema> {
     // match a later seal field-for-field.
     schema.example = Some(simd_json::serde::to_owned_value(&pinned.state)?);
     for method in pinned.commands.iter().cloned() {
-        let capability = method
-            .required_capability
-            .clone()
-            .with_context(|| format!("{} command {} has no capability", kind.plugin_name, method.name))?;
+        let capability = method.required_capability.clone().with_context(|| {
+            format!(
+                "{} command {} has no capability",
+                kind.plugin_name, method.name
+            )
+        })?;
         schema.capabilities.insert(
             capability.clone(),
             CapabilityDecl {
                 id: capability,
-                description: format!(
-                    "Run {} command {}.",
-                    kind.plugin_name, method.name
-                ),
+                description: format!("Run {} command {}.", kind.plugin_name, method.name),
             },
         );
-        schema.subids.insert(method.name.clone(), method.subid.clone());
+        schema
+            .subids
+            .insert(method.name.clone(), method.subid.clone());
         schema.methods.insert(method.name.clone(), method);
     }
     // A build contract pins no binary, so a discovered surface has no commands yet.

@@ -1,17 +1,16 @@
 //! Read-only generator-mode reference retrieval.
 //!
-//! Collection: generator reference chunks (authoring docs, generation prompt,
-//! catalog schemas, upstream reference docs). Embeddings use the existing
-//! Voyage path (`voyage-4-lite`, 1024 dims) via [`crate::voyage::VoyageClient`]
-//! and [`crate::qdrant_shuttle::QdrantSemanticShuttle`].
-//!
-//! Embeddings are built at build/seal/activate time — never ingested at runtime
-//! on a server. When Qdrant or Voyage is unavailable, callers fall back to the
-//! static sealed profile (offline-safe).
+//! Semantic search is optional on each generation ([`GenerationRetrieval`]).
+//! A run that leaves it off does not query Qdrant. A run that turns it on
+//! reads the generator reference collection (authoring docs, generation
+//! prompt, catalog schemas). Embeddings use Voyage (`voyage-4-lite`, 1024)
+//! and are built at seal or activate time, never ingested while a generation
+//! is running. If that collection is missing or empty, the run falls back to
+//! the static corpus and still completes.
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 /// Dedicated read-only Qdrant collection for generator reference chunks.
 pub const GENERATOR_REFERENCE_COLLECTION: &str = "generator_reference_voyage_4_lite";
@@ -66,9 +65,53 @@ pub fn static_reference_corpus() -> Vec<GeneratorChunk> {
     ]
 }
 
-/// Top-k retrieval for generator mode. Degrades to [`static_reference_corpus`]
-/// when Voyage/Qdrant cannot be reached — never fails the turn.
-pub async fn retrieve_generator_context(query: &str, top_k: usize) -> Result<Vec<GeneratorHit>> {
+/// One UI generation. Semantic search is an enhancement for that run only.
+/// Left off, the run uses the sealed catalog and does not query Qdrant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GenerationRetrieval {
+    pub semantic_search: bool,
+}
+
+impl Default for GenerationRetrieval {
+    fn default() -> Self {
+        Self {
+            semantic_search: false,
+        }
+    }
+}
+
+impl GenerationRetrieval {
+    pub fn with_semantic_search(self) -> Self {
+        Self {
+            semantic_search: true,
+        }
+    }
+
+    /// Tools this generation may call for the dataset.
+    /// `blob_catalog` is always included. `search_blob_vectors` is included
+    /// only when this run turned semantic search on.
+    pub fn dataset_tools(self) -> &'static [&'static str] {
+        if self.semantic_search {
+            &["blob_catalog", "search_blob_vectors"]
+        } else {
+            &["blob_catalog"]
+        }
+    }
+}
+
+/// Top-k retrieval for one generation.
+///
+/// `semantic_search: false` returns no hits and does not contact Voyage or
+/// Qdrant. When the run turns it on, a missing or empty collection degrades
+/// to the static corpus and still does not fail the generation.
+pub async fn retrieve_generator_context(
+    query: &str,
+    top_k: usize,
+    generation: GenerationRetrieval,
+) -> Result<Vec<GeneratorHit>> {
+    if !generation.semantic_search {
+        return Ok(Vec::new());
+    }
     let top_k = top_k.clamp(1, 16);
     match try_qdrant_retrieve(query, top_k).await {
         Ok(hits) if !hits.is_empty() => Ok(hits),
@@ -115,8 +158,8 @@ async fn try_qdrant_retrieve(query: &str, top_k: usize) -> Result<Vec<GeneratorH
         "generator embedding dimension mismatch"
     );
 
-    let qdrant_url = std::env::var("COGNITIVE_QDRANT_URL")
-        .unwrap_or_else(|_| "http://127.0.0.1:6334".into());
+    let qdrant_url =
+        std::env::var("COGNITIVE_QDRANT_URL").unwrap_or_else(|_| "http://127.0.0.1:6334".into());
     let client = qdrant_client::Qdrant::from_url(&qdrant_url).build()?;
     if !client
         .collection_exists(GENERATOR_REFERENCE_COLLECTION)

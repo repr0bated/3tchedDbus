@@ -304,13 +304,7 @@ struct Pending {
 
 /// Apply one request to the cache. Durability (FLUSH, FUA) is deferred to the
 /// batch barrier; returns `(result, needs_barrier)`.
-fn handle_io(
-    q: &UblkQueue<'_>,
-    dev_id: i32,
-    tag: u16,
-    buf: &IoBuf<u8>,
-    t: &Target,
-) -> (i32, bool) {
+fn handle_io(q: &UblkQueue<'_>, dev_id: i32, tag: u16, buf: &IoBuf<u8>, t: &Target) -> (i32, bool) {
     let iod = q.get_iod(tag);
     let op = iod.op_flags & 0xff;
     let fua = iod.op_flags & libublk::sys::UBLK_IO_F_FUA != 0;

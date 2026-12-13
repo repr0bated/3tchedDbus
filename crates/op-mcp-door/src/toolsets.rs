@@ -89,13 +89,7 @@ fn plugin_sets() -> Vec<(&'static str, &'static str, &'static [&'static str])> {
         (
             "chat",
             "Chat routing and projects",
-            &[
-                "chat_router",
-                "chat_response",
-                "ctl_plane_chatbot",
-                "project",
-                "persona",
-            ],
+            &["chat_response", "ctl_plane_chatbot", "project", "persona"],
         ),
         (
             "system",

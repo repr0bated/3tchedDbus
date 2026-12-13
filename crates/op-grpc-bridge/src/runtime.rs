@@ -15,7 +15,7 @@ use op_cozo_store::CozoGraphShuttle;
 use op_identity::sealed_id::SealedId;
 use op_plugins::state_plugins::runtime_documents::{RuntimeDocuments, runtime_documents};
 use op_state_store::method_receipt::{MethodExecutionReceipt, UnsupportedBeforeEffect};
-use op_state_store::{MethodDecl, PluginSchema};
+use op_state_store::{DuplexStreamDecl, MethodDecl, PluginSchema};
 use serde_json::Value;
 use std::{
     collections::HashSet,
@@ -32,8 +32,10 @@ use uuid::Uuid;
 
 #[path = "runtime_checkpoint.rs"]
 mod checkpoint;
-pub(crate) use checkpoint::{CallCheckpoint, CallClass, CheckpointEvidenceOwner,
-    CheckpointPolicy, CheckpointStage, CheckpointTarget, GroundedOutcome};
+pub(crate) use checkpoint::{
+    CallCheckpoint, CallClass, CheckpointEvidenceOwner, CheckpointPolicy, CheckpointStage,
+    CheckpointTarget, GroundedOutcome,
+};
 
 #[path = "runtime_subsidiary.rs"]
 pub(crate) mod subsidiary;
@@ -67,6 +69,9 @@ pub(crate) struct VerifiedCaller {
     call_path: Vec<(String, String)>,
     checkpoint: Option<Arc<CallCheckpoint>>,
     requires_checkpoint: bool,
+    /// Set by the identity MCP endpoint so a tool call is recorded under the
+    /// running `chat_sdk.Turn`. Absent for every other caller.
+    parent_operation_id: Option<String>,
 }
 
 impl VerifiedCaller {
@@ -84,6 +89,7 @@ impl VerifiedCaller {
             call_path: Vec::new(),
             checkpoint: None,
             requires_checkpoint: false,
+            parent_operation_id: None,
         }
     }
     pub(crate) fn claims(&self) -> &SealedId {
@@ -95,20 +101,35 @@ impl VerifiedCaller {
             session_id: self.session_id.clone(),
         }
     }
-    pub(crate) fn attach_checkpoint(&mut self, checkpoint: Arc<CallCheckpoint>) -> Result<(), RuntimeError> {
-        if self.execution.is_some() { return Err(RuntimeError::denied("checkpoint cannot inherit an ancestor execution gate")); }
+    pub(crate) fn attach_checkpoint(
+        &mut self,
+        checkpoint: Arc<CallCheckpoint>,
+    ) -> Result<(), RuntimeError> {
+        if self.execution.is_some() {
+            return Err(RuntimeError::denied(
+                "checkpoint cannot inherit an ancestor execution gate",
+            ));
+        }
         checkpoint.validate_caller(self)?;
         self.checkpoint = Some(checkpoint);
         self.requires_checkpoint = true;
         Ok(())
     }
 
-    pub(crate) fn require_delegated_checkpoint(&mut self) { self.requires_checkpoint = true; }
+    pub(crate) fn require_delegated_checkpoint(&mut self) {
+        self.requires_checkpoint = true;
+    }
 
     /// Explicit marker for the paths that must go through the execution
     /// tracker with a trusted checkpoint: model/agent tool calls and chat.
     /// Plain direct calls (door, lungs, mounted FUSE) carry no marker.
-    pub(crate) fn require_execution_checkpoint(&mut self) { self.requires_checkpoint = true; }
+    pub(crate) fn require_execution_checkpoint(&mut self) {
+        self.requires_checkpoint = true;
+    }
+
+    pub(crate) fn set_parent_operation_id(&mut self, operation_id: Uuid) {
+        self.parent_operation_id = Some(operation_id.to_string());
+    }
 
     pub(crate) fn inherit_execution(&mut self, caller: &Self) {
         self.execution = caller.execution.clone();
@@ -118,6 +139,7 @@ impl VerifiedCaller {
         let mut caller = Self::new(&self.identity, self.authority.clone());
         caller.sealed_identity = self.sealed_identity.clone();
         caller.requires_checkpoint = self.requires_checkpoint;
+        caller.parent_operation_id = self.parent_operation_id.clone();
         caller
     }
 }
@@ -158,7 +180,7 @@ pub(crate) struct RuntimeResult {
 /// One admitted root retains the gate until all of its nested native work ends.
 /// The dispatch log prevents an outer refusal from erasing a nested effect.
 struct Execution {
-    _guard: Option<OwnedMutexGuard<()>>,
+    guard: StdMutex<Option<OwnedMutexGuard<()>>>,
     release: Arc<RootReleaseState>,
     dispatched: StdMutex<Vec<Uuid>>,
 }
@@ -170,7 +192,9 @@ struct RootReleaseState {
 
 /// Correlation with ancestor completion, deliberately not an execution lease.
 #[derive(Clone)]
-pub(crate) struct RootRelease { state: Arc<RootReleaseState> }
+pub(crate) struct RootRelease {
+    state: Arc<RootReleaseState>,
+}
 
 impl RootRelease {
     pub(crate) async fn wait(&self) {
@@ -178,7 +202,9 @@ impl RootRelease {
             let notified = self.state.changed.notified();
             tokio::pin!(notified);
             notified.as_mut().enable();
-            if self.state.released.load(Ordering::Acquire) { return; }
+            if self.state.released.load(Ordering::Acquire) {
+                return;
+            }
             notified.await;
         }
     }
@@ -187,14 +213,45 @@ impl RootRelease {
 impl Drop for Execution {
     fn drop(&mut self) {
         // The next caller must observe a genuinely released effect gate.
-        drop(self._guard.take());
+        drop(self.guard.get_mut().expect("execution gate poisoned").take());
         self.release.released.store(true, Ordering::Release);
         self.release.changed.notify_waiters();
     }
 }
 
 impl Execution {
-    fn dispatch(&self, operation_id: Uuid, nested: bool) -> usize {
+    /// End this root's exclusive effect interval before a separately admitted
+    /// executor operation. The original attempt/receipt owner remains alive,
+    /// but it can no longer dispatch native effects directly.
+    fn release_for_delegation(&self, child_operation_id: Uuid) -> Result<(), RuntimeError> {
+        let mut guard = self
+            .guard
+            .lock()
+            .map_err(|_| RuntimeError::unknown(anyhow::anyhow!("execution gate poisoned")))?;
+        let mut dispatched = self
+            .dispatched
+            .lock()
+            .map_err(|_| RuntimeError::unknown(anyhow::anyhow!("execution dispatch log poisoned")))?;
+        if !dispatched.contains(&child_operation_id) {
+            dispatched.push(child_operation_id);
+        }
+        if guard.take().is_some() {
+            self.release.released.store(true, Ordering::Release);
+            self.release.changed.notify_waiters();
+        }
+        Ok(())
+    }
+
+    fn dispatch(&self, operation_id: Uuid, nested: bool) -> Result<usize, RuntimeError> {
+        let guard = self
+            .guard
+            .lock()
+            .map_err(|_| RuntimeError::unknown(anyhow::anyhow!("execution gate poisoned")))?;
+        if guard.is_none() {
+            return Err(RuntimeError::denied(
+                "released requestor root cannot dispatch another native effect",
+            ));
+        }
         let mut dispatched = self
             .dispatched
             .lock()
@@ -202,7 +259,9 @@ impl Execution {
         if nested {
             dispatched.push(operation_id);
         }
-        dispatched.len()
+        let count = dispatched.len();
+        drop(guard);
+        Ok(count)
     }
 
     fn nested_after(&self, index: usize) -> Vec<Uuid> {
@@ -234,7 +293,7 @@ impl ExecutionAdmission {
         let guard = self.gate.clone().lock_owned().await;
         self.require_open()?;
         Ok(Arc::new(Execution {
-            _guard: Some(guard),
+            guard: StdMutex::new(Some(guard)),
             dispatched: StdMutex::new(Vec::new()),
             release: Arc::new(RootReleaseState {
                 released: AtomicBool::new(false),
@@ -292,8 +351,12 @@ impl RuntimeError {
     pub(crate) fn denied(message: impl Into<String>) -> Self {
         Self::new(ErrorKind::Denied, message)
     }
-    pub(crate) fn cancelled(message: impl Into<String>) -> Self { Self::new(ErrorKind::Cancelled, message) }
-    pub(crate) fn review(message: impl Into<String>) -> Self { Self::new(ErrorKind::NeedsReview, message) }
+    pub(crate) fn cancelled(message: impl Into<String>) -> Self {
+        Self::new(ErrorKind::Cancelled, message)
+    }
+    pub(crate) fn review(message: impl Into<String>) -> Self {
+        Self::new(ErrorKind::NeedsReview, message)
+    }
 
     pub(crate) fn unsupported(message: impl Into<String>) -> Self {
         Self::new(ErrorKind::Unsupported, message)
@@ -342,8 +405,12 @@ impl RuntimeError {
     pub(crate) fn is_denied(&self) -> bool {
         self.kind == ErrorKind::Denied
     }
-    pub(crate) fn is_cancelled(&self) -> bool { self.kind == ErrorKind::Cancelled }
-    pub(crate) fn is_review(&self) -> bool { self.kind == ErrorKind::NeedsReview }
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.kind == ErrorKind::Cancelled
+    }
+    pub(crate) fn is_review(&self) -> bool {
+        self.kind == ErrorKind::NeedsReview
+    }
 
     pub(crate) fn is_unsupported(&self) -> bool {
         self.kind == ErrorKind::Unsupported
@@ -444,7 +511,6 @@ backend_error!(
 struct RuntimeInner {
     core: BridgeCore,
     catalog_dir: PathBuf,
-    picker_read_denial_reported: AtomicBool,
     execution: ExecutionAdmission,
     tracker: op_execution_tracker::ExecutionTracker,
     documents: Arc<RuntimeDocuments>,
@@ -493,32 +559,48 @@ impl Runtime {
         {
             tracing::info!("committed the decoy-issued identity; this container owns it");
         }
-        let adopted = crate::runtime_identity_owner::adopt_identity_volumes(identity_store.clone()).await
+        let adopted = crate::runtime_identity_owner::adopt_identity_volumes(identity_store.clone())
+            .await
             .context("adopt identity sled volumes")?;
-        if adopted > 0 { tracing::info!(adopted, "indexed identity sled volumes"); }
-        crate::runtime_identity::recover_startup(identity_store.clone(), catalog_dir.clone()).await?;
+        if adopted > 0 {
+            tracing::info!(adopted, "indexed identity sled volumes");
+        }
+        crate::runtime_identity::recover_startup(identity_store.clone(), catalog_dir.clone())
+            .await?;
         let core = BridgeCore::open(catalog, database_path)?;
         crate::runtime_snowball_identity::install(&core, identity_store.clone())?;
         // Only an explicit initialization reads the durable head (the newest
         // public journal event); normal starts skip the scan entirely.
-        let head = if std::env::var("OP_LOCAL_HUMAN_INITIALIZE_SESSION").is_ok_and(|v| !v.trim().is_empty()) {
+        let head = if std::env::var("OP_LOCAL_HUMAN_INITIALIZE_SESSION")
+            .is_ok_and(|v| !v.trim().is_empty())
+        {
             let tip = core.at_event_id();
-            if tip == 0 { None } else {
+            if tip == 0 {
+                None
+            } else {
                 core.journal_events(&crate::core::StateScope::Public, tip, tip)?
-                    .into_iter().next().map(|event| (event.event_hash, event.timestamp.seconds))
+                    .into_iter()
+                    .next()
+                    .map(|event| (event.event_hash, event.timestamp.seconds))
             }
-        } else { None };
+        } else {
+            None
+        };
         let initializing = identity_store.clone();
         let initialize_dir = catalog_dir.clone();
         if tokio::task::spawn_blocking(move || {
             crate::runtime_identity_owner::initialize_configured_local_human_at_startup(
-                &initializing, &initialize_dir, head)
+                &initializing,
+                &initialize_dir,
+                head,
+            )
         })
         .await?
         .context("initialize the configured host human")?
         {
             tracing::info!("initialized the configured host human identity");
-            crate::runtime_identity::recover_startup(identity_store.clone(), catalog_dir.clone()).await?;
+            crate::runtime_identity::recover_startup(identity_store.clone(), catalog_dir.clone())
+                .await?;
         }
         let workspace =
             crate::runtime_workspace::WorkspaceRuntime::open(core.catalog(), &catalog_dir).await?;
@@ -530,13 +612,14 @@ impl Runtime {
             documents.clone(),
         );
         let network = crate::runtime_network::NetworkRuntime::new(documents.clone());
-        Ok(Self {
+        let runtime = Self {
             inner: Arc::new(RuntimeInner {
                 core,
                 catalog_dir,
-                picker_read_denial_reported: AtomicBool::new(false),
                 execution: ExecutionAdmission::default(),
-                tracker: op_execution_tracker::ExecutionTracker::new(BridgeCore::MAX_ACTIVE_EXECUTION_RECORDS),
+                tracker: op_execution_tracker::ExecutionTracker::new(
+                    BridgeCore::MAX_ACTIVE_EXECUTION_RECORDS,
+                ),
                 documents,
                 identity_store,
                 chat,
@@ -547,7 +630,14 @@ impl Runtime {
                 elevation: crate::task_elevation::TaskElevation::default(),
                 fuse_calls: Arc::new(crate::runtime_fuse::FuseCalls::new()),
             }),
-        })
+        };
+        if crate::runtime_identity_owner::recover_native_root_upgrade_at_startup(&runtime)
+            .await
+            .context("recover configured self native-root upgrade")?
+        {
+            tracing::info!("recovered configured self native-root upgrade");
+        }
+        Ok(runtime)
     }
     pub(crate) fn core(&self) -> &BridgeCore {
         &self.inner.core
@@ -555,21 +645,38 @@ impl Runtime {
     pub(crate) fn tracker(&self) -> &op_execution_tracker::ExecutionTracker {
         &self.inner.tracker
     }
-    pub(crate) fn fuse_calls(&self) -> &Arc<crate::runtime_fuse::FuseCalls> { &self.inner.fuse_calls }
+    pub(crate) fn fuse_calls(&self) -> &Arc<crate::runtime_fuse::FuseCalls> {
+        &self.inner.fuse_calls
+    }
 
     /// New operations cross an actual kernel FUSE descriptor. The callback owns
     /// mandatory checkpoints; private completion never substitutes for FD success.
-    pub(crate) async fn invoke_fuse_with_checkpoint(&self, caller: &VerifiedCaller, plugin: &str,
-        method: &str, arguments: Value, operation_id: Uuid, checkpoint: CallCheckpoint) -> Result<RuntimeResult, RuntimeError> {
+    pub(crate) async fn invoke_fuse_with_checkpoint(
+        &self,
+        caller: &VerifiedCaller,
+        plugin: &str,
+        method: &str,
+        arguments: Value,
+        operation_id: Uuid,
+        checkpoint: CallCheckpoint,
+    ) -> Result<RuntimeResult, RuntimeError> {
         if caller.execution.is_some() {
-            return Err(RuntimeError::denied("new FUSE operation requires released ancestor root").at_operation(operation_id));
+            return Err(
+                RuntimeError::denied("new FUSE operation requires released ancestor root")
+                    .at_operation(operation_id),
+            );
         }
         let arguments = self.declared_arguments(plugin, method, arguments);
-        caller.authority.revalidate().await.map_err(RuntimeError::from)?;
+        caller
+            .authority
+            .revalidate()
+            .await
+            .map_err(RuntimeError::from)?;
         let mut caller = caller.for_background();
         caller.attach_checkpoint(Arc::new(checkpoint))?;
         let context = self.execution_context(&caller, plugin, method, operation_id)?;
-        let target = match self.checkpoint_target(&caller, plugin, method, &arguments, operation_id) {
+        let target = match self.checkpoint_target(&caller, plugin, method, &arguments, operation_id)
+        {
             Ok(target) => target,
             Err(error) => {
                 if self.pinned_method(plugin, method).is_ok() {
@@ -579,54 +686,120 @@ impl Runtime {
                 return Err(error.at_operation(operation_id));
             }
         };
-        let fallback_arguments = arguments.clone();
         match crate::runtime_fuse::invoke_bound(self, &caller, target.clone(), arguments).await {
             Ok(completed) => {
                 self.revalidate_result(&completed, plugin, method).await?;
                 Ok(completed)
             }
-            Err(failure) => {
-                if !failure.before_dispatch {
-                    // Dispatch may have started: outcome_unknown, never resubmit.
-                    return Err(failure.error);
-                }
-                // Pre-dispatch only (CallState never reached EXECUTING): the
-                // descriptor never entered its callback, so executing the SAME
-                // operation_id in-process cannot double-run the effect.
-                // Grants and checkpoint admission run unchanged in call_owned.
-                match self.call_owned(caller.clone(), plugin.to_owned(), method.to_owned(), fallback_arguments, operation_id).await {
-                    Ok(completed) => {
-                        // Same tracker step as Runtime::call: the receipt is
-                        // committed by the tracker before anything reaches the sled.
-                        let proof = op_execution_tracker::ExecutionProof {
-                            operation_id: context.operation_id.clone(),
-                            attempt: op_state_store::method_receipt::MethodEventProof {
-                                event_id: completed.receipt.event_id, event_hash: completed.receipt.event_hash.clone(),
-                            },
-                            terminal: Some(op_state_store::method_receipt::MethodEventProof {
-                                event_id: completed.receipt.terminal_event_id,
-                                event_hash: completed.receipt.terminal_event_hash.clone(),
-                            }),
-                        };
-                        self.checkpoint_receipt_completed(&context, &target, proof, completed.sled_entry.clone()).await?;
-                        self.revalidate_result(&completed, plugin, method).await?;
-                        Ok(completed)
-                    }
-                    Err(error) if error.is_denied() => {
-                        self.tracker().reserve(context.clone()).await?;
-                        self.checkpoint_transition(&context, &target, op_execution_tracker::ExecutionStatus::Denied, None).await?;
-                        Err(error)
-                    }
-                    Err(error) => Err(error),
-                }
-            }
+            Err(failure) if failure.before_dispatch => Err(RuntimeError::denied(
+                "executor identity mount did not start the delegated call",
+            )
+            .at_operation(operation_id)),
+            // Dispatch may have started: outcome_unknown, never resubmit.
+            Err(failure) => Err(failure.error),
         }
     }
 
-    pub(crate) fn root_release(&self, caller: &VerifiedCaller) -> Result<RootRelease, RuntimeError> {
-        let execution = caller.execution.as_ref()
+    /// One already-authenticated infrastructure operation through the exact
+    /// caller container's mounted 3tchedFS descriptor. This accepts no target
+    /// identity and does not create a direct-call fallback around FUSE.
+    pub(crate) async fn invoke_container_bound(
+        &self,
+        caller: &VerifiedCaller,
+        plugin: &str,
+        method: &str,
+        arguments: Value,
+        operation_id: Uuid,
+    ) -> Result<RuntimeResult, RuntimeError> {
+        if caller.execution.is_some() {
+            return Err(
+                RuntimeError::denied("container-bound call requires a released execution root")
+                    .at_operation(operation_id),
+            );
+        }
+        let arguments = self.declared_arguments(plugin, method, arguments);
+        caller
+            .authority
+            .revalidate()
+            .await
+            .map_err(RuntimeError::from)?;
+        let target = self.checkpoint_target(caller, plugin, method, &arguments, operation_id)?;
+        match crate::runtime_fuse::invoke_bound(self, caller, target, arguments).await {
+            Ok(completed) => {
+                self.revalidate_result(&completed, plugin, method).await?;
+                Ok(completed)
+            }
+            Err(failure) if failure.before_dispatch => Err(RuntimeError::denied(
+                "container-bound mounted call did not start",
+            )
+            .at_operation(operation_id)),
+            Err(failure) => Err(failure.error),
+        }
+    }
+
+    /// One tool call through the identity's own mount. The new operation's
+    /// parent is the running chat turn. A mount that never reached its
+    /// callback is a before-effect refusal. A callback that started and did
+    /// not return a receipt is an unknown outcome and is not retried.
+    pub(crate) async fn call_mounted(
+        &self,
+        mut caller: VerifiedCaller,
+        plugin: &str,
+        method: &str,
+        arguments: Value,
+        parent_operation_id: Uuid,
+    ) -> Result<RuntimeResult, RuntimeError> {
+        caller.parent_operation_id = Some(parent_operation_id.to_string());
+        let operation_id = Uuid::new_v4();
+        let arguments = self.declared_arguments(plugin, method, arguments);
+        let arguments =
+            crate::runtime_chat::with_picker_model(self, &caller, plugin, method, arguments).await;
+        caller
+            .authority
+            .revalidate()
+            .await
+            .map_err(RuntimeError::from)?;
+        let target = self.checkpoint_target(&caller, plugin, method, &arguments, operation_id)?;
+        match crate::runtime_fuse::invoke_bound(self, &caller, target, arguments).await {
+            Ok(completed) => {
+                self.revalidate_result(&completed, plugin, method).await?;
+                Ok(completed)
+            }
+            Err(failure) if failure.before_dispatch => {
+                Err(RuntimeError::denied("mounted call did not start").at_operation(operation_id))
+            }
+            Err(failure) => Err(failure.error),
+        }
+    }
+
+    pub(crate) fn root_release(
+        &self,
+        caller: &VerifiedCaller,
+    ) -> Result<RootRelease, RuntimeError> {
+        let execution = caller
+            .execution
+            .as_ref()
             .ok_or_else(|| RuntimeError::denied("ancestor root execution is absent"))?;
-        Ok(RootRelease { state: execution.release.clone() })
+        Ok(RootRelease {
+            state: execution.release.clone(),
+        })
+    }
+
+    /// Release the current root only for a separately receipted delegated
+    /// operation. Callers must finish all direct native effects first.
+    pub(crate) fn release_ancestor_root_for_delegation(
+        &self,
+        caller: &VerifiedCaller,
+        child_operation_id: Uuid,
+    ) -> Result<RootRelease, RuntimeError> {
+        let execution = caller
+            .execution
+            .as_ref()
+            .ok_or_else(|| RuntimeError::denied("ancestor root execution is absent"))?;
+        execution.release_for_delegation(child_operation_id)?;
+        Ok(RootRelease {
+            state: execution.release.clone(),
+        })
     }
     pub(crate) fn catalog(&self) -> &Catalog {
         self.core().catalog()
@@ -687,15 +860,28 @@ impl Runtime {
             .map_err(|error| RuntimeError::unknown(error.into()).at_operation(operation_id))?;
         let Some(checkpoint) = result.disclosure_caller.checkpoint.as_ref() else {
             if result.disclosure_caller.requires_checkpoint {
-                return Err(RuntimeError::unknown(anyhow::anyhow!("disclosure policy binding unavailable")).at_operation(operation_id));
+                return Err(RuntimeError::unknown(anyhow::anyhow!(
+                    "disclosure policy binding unavailable"
+                ))
+                .at_operation(operation_id));
             }
             // Plain direct call: the current exact grant above is the disclosure gate.
             return Ok(());
         };
         let stage = if matches!(&checkpoint.class, CallClass::AgentFinal) {
             CheckpointStage::AgentFinal
-        } else { CheckpointStage::Postflight };
-        checkpoint.owner.revalidate_binding(self, &result.disclosure_caller, &result.checkpoint_target, stage).await
+        } else {
+            CheckpointStage::Postflight
+        };
+        checkpoint
+            .owner
+            .revalidate_binding(
+                self,
+                &result.disclosure_caller,
+                &result.checkpoint_target,
+                stage,
+            )
+            .await
             .map_err(|error| RuntimeError::unknown(error.into()).at_operation(operation_id))
     }
 
@@ -779,6 +965,71 @@ impl Runtime {
         )?;
         Ok((pinned, declaration))
     }
+
+    /// Read one duplex declaration only from the manifest-pinned sealed blob.
+    /// Unlike a method, a carrier has no generated RPC contract: exact field
+    /// equality at the FUSE boundary is its complete compiled admission shape.
+    pub(crate) fn pinned_duplex_stream(
+        &self,
+        plugin: &str,
+        stream: &str,
+    ) -> Result<
+        (
+            crate::sealed_schema_reader::ManifestPinnedSchemaDocument,
+            DuplexStreamDecl,
+        ),
+        RuntimeError,
+    > {
+        let pinned = crate::sealed_schema_reader::read_manifest_pinned_schema_document(
+            self.catalog_dir(),
+            plugin,
+        )?;
+        let expected = self
+            .catalog()
+            .plugin(plugin)
+            .ok_or_else(|| RuntimeError::denied("plugin is absent from the runtime catalog"))?;
+        if expected.schema_hash != pinned.schema_hash {
+            return Err(RuntimeError::denied(
+                "sealed plugin changed; reopen the runtime",
+            ));
+        }
+        let declaration = pinned
+            .schema
+            .duplex_streams
+            .get(stream)
+            .cloned()
+            .ok_or_else(|| {
+                RuntimeError::unsupported("duplex stream is absent from the sealed plugin")
+            })?;
+        if declaration.name != stream
+            || declaration.required_capability.is_empty()
+            || !pinned
+                .schema
+                .capabilities
+                .contains_key(&declaration.required_capability)
+            || declaration.max_chunk_bytes == 0
+            || declaration.max_chunk_bytes > op_state_store::MAX_DUPLEX_CHUNK_BYTES
+            || declaration.buffer_bytes < declaration.max_chunk_bytes
+            || declaration.buffer_bytes > op_state_store::MAX_DUPLEX_BUFFER_BYTES
+        {
+            return Err(RuntimeError::denied(
+                "sealed duplex stream declaration is invalid",
+            ));
+        }
+        Ok((pinned, declaration))
+    }
+
+    pub(crate) async fn authorize_duplex_stream(
+        &self,
+        caller: &VerifiedCaller,
+        plugin: &str,
+        stream: &str,
+    ) -> Result<(), RuntimeError> {
+        let (_, declaration) = self.pinned_duplex_stream(plugin, stream)?;
+        self.require_capability(caller, &declaration.required_capability)
+            .await
+    }
+
     pub(crate) async fn authorize_nested(
         &self,
         caller: &VerifiedCaller,
@@ -803,19 +1054,6 @@ impl Runtime {
         method: &str,
         required: &str,
     ) -> Result<(), RuntimeError> {
-        self.authorize_chatbot_access(caller, Some((method, required))).await
-    }
-
-    /// A capability alone never establishes ownership of the configured chatbot.
-    pub(crate) async fn require_chatbot_owner(&self, caller: &VerifiedCaller) -> Result<(), RuntimeError> {
-        self.authorize_chatbot_access(caller, None).await
-    }
-
-    async fn authorize_chatbot_access(
-        &self,
-        caller: &VerifiedCaller,
-        request: Option<(&str, &str)>,
-    ) -> Result<(), RuntimeError> {
         caller
             .authority
             .revalidate()
@@ -825,42 +1063,49 @@ impl Runtime {
         let session = caller.session_id.clone();
         let genesis = caller.session_genesis.clone();
         let key = caller.claims().wireguard_pubkey.clone();
-        let required = request.map(|(_, capability)| capability.to_owned());
-        let owner_only = request.is_none_or(|(method, _)| method == "set_config");
+        let required = required.to_owned();
+        let owner_only = method == "set_config";
         let store = self.identity_store().clone();
         tokio::task::spawn_blocking(move || {
             let document = crate::admission::read_grant_document()?;
             let link = crate::grant_document::chatbot_owner(&document)
                 .map_err(|_| RuntimeError::denied("invalid chatbot ownership policy"))?;
-            let granted = || required.as_ref().is_some_and(|capability| {
-                crate::grant_document::capabilities_for_principal(&document, &principal)
-                    .contains(capability)
-            });
             let Some((owner, chatbot)) = link else {
-                if required.is_none() {
-                    return Err(RuntimeError::denied("configured chatbot human owner is required"));
-                }
-                return if granted() {
+                return if crate::grant_document::capabilities_for_principal(&document, &principal)
+                    .contains(&required)
+                {
                     Ok(())
                 } else {
-                    Err(RuntimeError::denied("current exact-principal capability is required"))
+                    Err(RuntimeError::denied(
+                        "current exact-principal capability is required",
+                    ))
                 };
             };
-            let target_matches = crate::identity_binding::configured_chatbot_key()
-                .is_some_and(|value| op_identity::session::derive_principal_id(&value) == chatbot
-                    && (principal != chatbot || value == key));
+            let target_matches =
+                crate::identity_binding::configured_chatbot_key().is_some_and(|value| {
+                    op_identity::session::derive_principal_id(&value) == chatbot
+                        && (principal != chatbot || value == key)
+                });
             if !target_matches
                 || op_identity::session::derive_principal_id(&key) != principal
                 || op_identity::session::derive_session_id(&key) != session
             {
-                return Err(RuntimeError::denied("chatbot identity binding does not match"));
+                return Err(RuntimeError::denied(
+                    "chatbot identity binding does not match",
+                ));
             }
             let kind = if principal == owner {
                 "human"
-            } else if principal == chatbot && !owner_only && granted() {
+            } else if principal == chatbot
+                && !owner_only
+                && crate::grant_document::capabilities_for_principal(&document, &principal)
+                    .contains(&required)
+            {
                 "service"
             } else {
-                return Err(RuntimeError::denied("configured chatbot human owner is required"));
+                return Err(RuntimeError::denied(
+                    "configured chatbot human owner is required",
+                ));
             };
             let revision = store
                 .read_identity_revision(&session)
@@ -871,7 +1116,9 @@ impl Runtime {
                     && record.wireguard_pubkey == key
                     && record.session_genesis == genesis
             }) {
-                return Err(RuntimeError::denied("chatbot caller must have its own live identity"));
+                return Err(RuntimeError::denied(
+                    "chatbot caller must have its own live identity",
+                ));
             }
             Ok(())
         })
@@ -916,6 +1163,12 @@ impl Runtime {
         plugin: &str,
     ) -> Result<bool, RuntimeError> {
         let grants = self.current_grants(renderer).await?;
+        self.can_render_with_grants(&grants, plugin)
+    }
+
+    // A single catalog observation can check many plugins with the same
+    // renderer grants. The caller must take them again before disclosure.
+    pub(crate) fn can_render_with_grants(&self, grants: &HashSet<String>, plugin: &str) -> Result<bool, RuntimeError> {
         let pinned = crate::sealed_schema_reader::read_manifest_pinned_schema_document(
             self.catalog_dir(),
             plugin,
@@ -928,34 +1181,13 @@ impl Runtime {
         {
             return Ok(false);
         }
-        let visible = pinned.schema.methods.values().any(|method| {
+        Ok(pinned.schema.methods.values().any(|method| {
             method.side_effect == op_state_store::SideEffect::Read
                 && method
                     .required_capability
                     .as_ref()
                     .is_none_or(|cap| grants.contains(cap))
-        });
-        // The catalog omits unreadable plugins. Report one denial per outage
-        // without changing disclosure or repeating it on every observation.
-        if plugin == op_plugins::state_plugins::threetched::PLUGIN_NAME {
-            let reported = &self.inner.picker_read_denial_reported;
-            if visible {
-                reported.store(false, Ordering::Relaxed);
-            } else if let Some(capability) = pinned
-                .schema
-                .methods
-                .get(op_plugins::state_plugins::threetched::PICKER_OPTIONS)
-                .filter(|method| method.side_effect == op_state_store::SideEffect::Read)
-                .and_then(|method| method.required_capability.as_deref())
-                && !reported.swap(true, Ordering::Relaxed)
-            {
-                tracing::warn!(
-                    required_capability = capability,
-                    "threetched schema withheld: check the configured chatbot renderer's picker read grant"
-                );
-            }
-        }
-        Ok(visible)
+        }))
     }
 
     /// Arguments with their declared integers restored (browser door Values carry every number
@@ -981,12 +1213,19 @@ impl Runtime {
     ) -> Pin<Box<dyn Future<Output = Result<RuntimeResult, RuntimeError>> + Send + 'a>> {
         Box::pin(async move {
             let args = self.declared_arguments(plugin, method, args);
+            let args =
+                crate::runtime_chat::with_picker_model(self, &caller, plugin, method, args).await;
             if crate::runtime_chat::is_checkpointed_chat_entry(plugin, method) {
                 caller.require_execution_checkpoint();
             }
             let context = self.execution_context(&caller, plugin, method, operation_id)?;
-            self.inner.tracker.reserve(context.clone()).await
-                .map_err(|_| RuntimeError::denied("execution checkpoint capacity or correlation refused"))?;
+            self.inner
+                .tracker
+                .reserve(context.clone())
+                .await
+                .map_err(|_| {
+                    RuntimeError::denied("execution checkpoint capacity or correlation refused")
+                })?;
             let runtime = self.clone();
             let plugin = plugin.to_owned();
             let method = method.to_owned();
@@ -1119,8 +1358,10 @@ impl Runtime {
             op_state_store::method_receipt::MAX_METHOD_ARGUMENT_BYTES,
         )?;
         crate::method_contract_admission::validate_admitted_arguments(&declaration, &args)?;
-        let effect_target = self.checkpoint_target(&caller, &plugin, &method, &args, operation_id)?;
-        self.checkpoint_preflight(&caller, &effect_target, &args).await?;
+        let effect_target =
+            self.checkpoint_target(&caller, &plugin, &method, &args, operation_id)?;
+        self.checkpoint_preflight(&caller, &effect_target, &args)
+            .await?;
         caller.sealed_identity = Some(format!(
             "{}{}",
             op_identity::sealed_id::INLINE_PREFIX,
@@ -1144,15 +1385,34 @@ impl Runtime {
             capability_id: declaration.required_capability.clone().unwrap_or_default(),
             idempotency_key: operation_id.to_string(),
         };
-        let operation = self.core().begin_operation_attributed(&operation_id.to_string(), &caller.principal_id,
-            &caller.session_id, &mutation, &pinned.schema_hash,
-            caller.checkpoint.as_ref().map(|checkpoint| &checkpoint.attribution), &effect_target.arguments_digest)
+        let operation = self
+            .core()
+            .begin_operation_attributed(
+                &operation_id.to_string(),
+                &caller.principal_id,
+                &caller.session_id,
+                &mutation,
+                &pinned.schema_hash,
+                caller
+                    .checkpoint
+                    .as_ref()
+                    .map(|checkpoint| &checkpoint.attribution),
+                &effect_target.arguments_digest,
+            )
             .map_err(|error| RuntimeError::unknown(error).at_operation(operation_id))?;
         let control_context = self.execution_context(&caller, &plugin, &method, operation_id)?;
         let control_target = effect_target;
-        self.checkpoint_transition(&control_context, &control_target, op_execution_tracker::ExecutionStatus::Running,
-            Some(op_execution_tracker::ExecutionProof { operation_id: operation_id.to_string(),
-                attempt: operation.attempt().clone(), terminal: None })).await?;
+        self.checkpoint_transition(
+            &control_context,
+            &control_target,
+            op_execution_tracker::ExecutionStatus::Running,
+            Some(op_execution_tracker::ExecutionProof {
+                operation_id: operation_id.to_string(),
+                attempt: operation.attempt().clone(),
+                terminal: None,
+            }),
+        )
+        .await?;
         let ctx = BackendContext {
             runtime: self,
             caller: &caller,
@@ -1166,7 +1426,7 @@ impl Runtime {
             operation: &operation,
         };
         let execution = caller.execution.as_ref().expect("admitted execution");
-        let dispatch_index = execution.dispatch(operation_id, caller.call_path.len() > 1);
+        let dispatch_index = execution.dispatch(operation_id, caller.call_path.len() > 1)?;
         let correlate = |error: RuntimeError| {
             error
                 .with_nested_operations(execution.nested_after(dispatch_index))
@@ -1289,16 +1549,31 @@ impl Runtime {
         // Only tool calls and chat (requires_checkpoint) carry a capture owner;
         // a plain direct call's original body is the committed receipt itself.
         match caller.checkpoint.as_ref() {
-            Some(checkpoint) => checkpoint.owner.capture_completed(self, &caller, &completed_target, &result, &receipt)
-                .await.map_err(correlate)?,
-            None if caller.requires_checkpoint =>
-                return Err(correlate(RuntimeError::review("completed response owner unavailable"))),
+            Some(checkpoint) => checkpoint
+                .owner
+                .capture_completed(self, &caller, &completed_target, &result, &receipt)
+                .await
+                .map_err(correlate)?,
+            None if caller.requires_checkpoint => {
+                return Err(correlate(RuntimeError::review(
+                    "completed response owner unavailable",
+                )));
+            }
             None => {}
         }
         // Built here, written by the tracker's ReceiptCompleted commit
         // (checkpoint_record): tracker response and sled append are one action.
-        let sled_entry = crate::runtime_sled_ledger::entry_for(&caller, &plugin, &method, &declaration, &args, &receipt);
-        let effective_hash = self.core().committed_snapshot(&committed_scope, &plugin, &committed_path)
+        let sled_entry = crate::runtime_sled_ledger::entry_for(
+            &caller,
+            &plugin,
+            &method,
+            &declaration,
+            &args,
+            &receipt,
+        );
+        let effective_hash = self
+            .core()
+            .committed_snapshot(&committed_scope, &plugin, &committed_path)
             .map_err(|error| correlate(RuntimeError::unknown(error)))?
             .map(|snapshot| snapshot.effective_hash)
             .unwrap_or_default();
@@ -1314,6 +1589,12 @@ impl Runtime {
         if let Err(error) = post_commit {
             return Err(correlate(RuntimeError::unknown(error.into())));
         }
+        let native_root_upgraded = plugin == "identity_sled"
+            && method == "upgrade_own_native_root"
+            && result
+                .get("committed_revision")
+                .and_then(Value::as_u64)
+                .is_some();
         let mut disclosure_caller = if refreshed {
             if !refresh_publication {
                 return Err(correlate(RuntimeError::unknown(anyhow::anyhow!(
@@ -1323,6 +1604,28 @@ impl Runtime {
             crate::runtime_identity::refreshed_caller(&caller, &receipt)
                 .await
                 .map_err(|error| correlate(RuntimeError::unknown(error)))?
+        } else if native_root_upgraded {
+            // Root replacement intentionally changes the container init PID.
+            // Resolve the same authored identity against the newly committed
+            // binding; the original authority remains correctly pinned to the
+            // pre-upgrade process and is never weakened.
+            let mut current = crate::runtime_fuse::resolve_session_caller(
+                self.catalog_dir(),
+                &op_core::projection_shm::shm_state_dir(),
+                &caller.session_id,
+            )
+            .await
+            .map_err(|error| correlate(RuntimeError::unknown(error)))?;
+            if current.claims() != caller.claims()
+                || current.principal_id != caller.principal_id
+                || current.session_genesis != caller.session_genesis
+            {
+                return Err(correlate(RuntimeError::unknown(anyhow::anyhow!(
+                    "upgraded native binding resolved another authored identity"
+                ))));
+            }
+            current.sealed_identity = caller.sealed_identity.clone();
+            current
         } else {
             caller.for_background()
         };
@@ -1351,13 +1654,34 @@ impl Runtime {
         if plugin == "incus" && matches!(method, "create_instance" | "reconcile_creation") {
             return crate::runtime_creation::dispatch(ctx, method, args).await;
         }
-        if crate::runtime_platform::supports(plugin, method) { return crate::runtime_platform::dispatch(ctx, plugin, method, args).await; }
-        if crate::runtime_chat::supports(plugin, method) { return self.chat().dispatch(ctx, plugin, method, args).await; }
-        if crate::runtime_cognitive::supports(plugin, method) { return self.inner.cognitive.dispatch(ctx, plugin, method, args).await; }
-        if crate::runtime_workspace::supports(plugin, method) { return crate::runtime_workspace::dispatch(ctx, plugin, method, args).await; }
-        if crate::runtime_network::supports(plugin, method) { return self.network().dispatch(ctx, plugin, method, args).await; }
-        if crate::runtime_tunnel::supports(plugin, method) { return crate::runtime_tunnel::dispatch(ctx, method, args).await; }
-        if crate::runtime_sled_ledger::supports(plugin, method) { return crate::runtime_sled_ledger::dispatch(ctx, args).await; }
+        if crate::runtime_platform::supports(plugin, method) {
+            return crate::runtime_platform::dispatch(ctx, plugin, method, args).await;
+        }
+        if crate::runtime_chat::supports(plugin, method) {
+            return self.chat().dispatch(ctx, plugin, method, args).await;
+        }
+        if crate::runtime_cognitive::supports(plugin, method) {
+            return self
+                .inner
+                .cognitive
+                .dispatch(ctx, plugin, method, args)
+                .await;
+        }
+        if crate::runtime_execution_delegation::supports(plugin, method) {
+            return crate::runtime_execution_delegation::dispatch(ctx, method, args).await;
+        }
+        if crate::runtime_workspace::supports(plugin, method) {
+            return crate::runtime_workspace::dispatch(ctx, plugin, method, args).await;
+        }
+        if crate::runtime_network::supports(plugin, method) {
+            return self.network().dispatch(ctx, plugin, method, args).await;
+        }
+        if crate::runtime_tunnel::supports(plugin, method) {
+            return crate::runtime_tunnel::dispatch(ctx, method, args).await;
+        }
+        if crate::runtime_sled_ledger::supports(plugin, method) {
+            return crate::runtime_sled_ledger::dispatch(ctx, args).await;
+        }
         if plugin == "elevation" {
             let result = crate::task_elevation::dispatch(self, ctx.caller, method, args).await?;
             return Ok(BackendOutcome {
@@ -1499,7 +1823,10 @@ mod tests {
         assert!(mutation_left_state_unreported(
             "net",
             &unchanged,
-            &[projection("other", BackendStateUpdate::Replace(Value::Null))]
+            &[projection(
+                "other",
+                BackendStateUpdate::Replace(Value::Null)
+            )]
         ));
         assert!(!mutation_left_state_unreported(
             "net",
@@ -1509,7 +1836,10 @@ mod tests {
         assert!(!mutation_left_state_unreported(
             "net",
             &unchanged,
-            &[projection("net", BackendStateUpdate::Fields(serde_json::json!({"a": 1})))]
+            &[projection(
+                "net",
+                BackendStateUpdate::Fields(serde_json::json!({"a": 1}))
+            )]
         ));
     }
 

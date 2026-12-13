@@ -52,7 +52,9 @@ pub struct TunnelState {
     pub browser_active: u32,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum Door {
     #[default]
@@ -104,10 +106,7 @@ impl StatePlugin for TunnelPlugin {
     fn schema(&self) -> Option<PluginSchema> {
         let mut schema = tunnel_schema();
         super::common::oscal::ensure_category_metadata_fields(&mut schema);
-        Some(schema.subsidiary(|capability| matches!(
-            capability,
-            "tunnel.read"
-        )))
+        Some(schema.subsidiary(|capability| matches!(capability, "tunnel.read")))
     }
     async fn calculate_diff(&self, _current: &Value, _desired: &Value) -> Result<StateDiff> {
         Ok(StateDiff {
@@ -125,7 +124,12 @@ impl StatePlugin for TunnelPlugin {
             diff.actions.is_empty(),
             "tunnel state is observed; change it through set_open or close_connections"
         );
-        Ok(ApplyResult { success: true, changes_applied: vec![], errors: vec![], checkpoint: None })
+        Ok(ApplyResult {
+            success: true,
+            changes_applied: vec![],
+            errors: vec![],
+            checkpoint: None,
+        })
     }
     async fn verify_state(&self, _desired: &Value) -> Result<bool> {
         Ok(true)
@@ -202,11 +206,17 @@ pub(crate) fn tunnel_schema() -> PluginSchema {
     );
     for (id, description) in [
         ("tunnel.read", "Read the door tunnel's state."),
-        ("tunnel.admin", "Open or close the door and drop its active connections."),
+        (
+            "tunnel.admin",
+            "Open or close the door and drop its active connections.",
+        ),
     ] {
         schema.capabilities.insert(
             id.into(),
-            CapabilityDecl { id: id.into(), description: description.into() },
+            CapabilityDecl {
+                id: id.into(),
+                description: description.into(),
+            },
         );
     }
     schema
@@ -228,7 +238,12 @@ mod tests {
     #[test]
     fn browser_fields_publish_distinct_subids() {
         let schema = tunnel_schema();
-        for field in ["browser_door", "browser_open", "browser_waiting", "browser_active"] {
+        for field in [
+            "browser_door",
+            "browser_open",
+            "browser_waiting",
+            "browser_active",
+        ] {
             let subid = format!("sch.software.plugin.tunnel.{}@v1", field.replace('_', "-"));
             assert_eq!(schema.subids.get(field), Some(&subid));
         }
@@ -236,9 +251,24 @@ mod tests {
 
     #[test]
     fn controls_default_to_control_and_reject_unknown_doors() {
-        assert_eq!(serde_json::from_str::<SetOpenInput>(r#"{"open":true}"#).unwrap().door, Door::Control);
-        assert_eq!(serde_json::from_str::<CloseConnectionsInput>("{}").unwrap().door, Door::Control);
-        assert_eq!(serde_json::from_str::<CloseConnectionsInput>(r#"{"door":"browser"}"#).unwrap().door, Door::Browser);
+        assert_eq!(
+            serde_json::from_str::<SetOpenInput>(r#"{"open":true}"#)
+                .unwrap()
+                .door,
+            Door::Control
+        );
+        assert_eq!(
+            serde_json::from_str::<CloseConnectionsInput>("{}")
+                .unwrap()
+                .door,
+            Door::Control
+        );
+        assert_eq!(
+            serde_json::from_str::<CloseConnectionsInput>(r#"{"door":"browser"}"#)
+                .unwrap()
+                .door,
+            Door::Browser
+        );
         assert!(serde_json::from_str::<SetOpenInput>(r#"{"door":"other","open":true}"#).is_err());
     }
 }

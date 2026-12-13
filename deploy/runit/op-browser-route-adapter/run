@@ -1,0 +1,79 @@
+#!/bin/sh
+# op-dbus-release: application
+# Root host adapter for the Decoy's signed login-route carriers. It owns no
+# identity selection: BRC1 names an already-verified session and generation.
+set -eu
+exec 2>&1
+
+ready=/run/opdbus/runit-ready/op-browser-route-adapter
+rm -f -- "$ready"
+
+load_setting() {
+    name=$1
+    path=/etc/op-dbus/env/$name
+    [ -f "$path" ] && [ ! -L "$path" ] || {
+        echo "op-browser-route-adapter: missing regular setting $path" >&2
+        exit 78
+    }
+    [ "$(stat -c '%u:%g:%a' "$path")" = 0:0:600 ] || {
+        echo "op-browser-route-adapter: unsafe setting metadata $path" >&2
+        exit 78
+    }
+    [ "$(stat -c '%s' "$path")" -le 4096 ] || {
+        echo "op-browser-route-adapter: oversized setting $path" >&2
+        exit 78
+    }
+    value=$(cat "$path")
+    newline='
+'
+    case "$value" in
+        ''|*"$newline"*)
+            echo "op-browser-route-adapter: empty or multiline setting $path" >&2
+            exit 78
+            ;;
+    esac
+    export "$name=$value"
+}
+
+for setting in \
+    OP_BROWSER_ROUTE_ADAPTER_LISTEN \
+    OP_BROWSER_ROUTE_ADAPTER_DECOY_PEER \
+    OP_BROWSER_ROUTE_ADAPTER_INTERFACE \
+    OP_BROWSER_ROUTE_ADAPTER_TRUST_STORE \
+    OP_BROWSER_ROUTE_ADAPTER_REPLAY_STORE
+do
+    load_setting "$setting"
+done
+
+[ "$OP_BROWSER_ROUTE_ADAPTER_INTERFACE" = CloudflareWARP ] || {
+    echo 'op-browser-route-adapter: interface must be CloudflareWARP' >&2
+    exit 78
+}
+
+replay_parent=${OP_BROWSER_ROUTE_ADAPTER_REPLAY_STORE%/*}
+[ -n "$replay_parent" ] && [ "$replay_parent" != "$OP_BROWSER_ROUTE_ADAPTER_REPLAY_STORE" ] || exit 78
+[ -d "$replay_parent" ] && [ ! -L "$replay_parent" ] &&
+    [ "$(stat -c '%u:%g:%a' "$replay_parent")" = 0:0:700 ] || {
+    echo "op-browser-route-adapter: replay parent must be root:root 0700: $replay_parent" >&2
+    exit 78
+}
+
+i=0
+until sv check op-grpc-bridge >/dev/null 2>&1; do
+    i=$((i + 1))
+    [ "$i" -lt 90 ] || {
+        echo 'op-browser-route-adapter: op-grpc-bridge is not ready' >&2
+        exit 1
+    }
+    sleep 1
+done
+
+control=/run/opdbus/browser-login-owner.sock
+[ -S "$control" ] && [ ! -L "$control" ] &&
+    [ "$(stat -c '%u:%g:%a' "$control")" = 0:0:600 ] || {
+    echo 'op-browser-route-adapter: browser login owner socket is unavailable' >&2
+    exit 1
+}
+
+umask 077
+exec /usr/local/libexec/op-dbus/bin/op-browser-route-adapter

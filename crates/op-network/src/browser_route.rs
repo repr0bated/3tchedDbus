@@ -83,17 +83,24 @@ pub fn derive_route_handle(
         return Err(BrowserRouteError::IneligibleIdentity);
     }
     let canonical_uuid = |value: &str| {
-        uuid::Uuid::parse_str(value).is_ok_and(|parsed| !parsed.is_nil() && parsed.to_string() == value)
+        uuid::Uuid::parse_str(value)
+            .is_ok_and(|parsed| !parsed.is_nil() && parsed.to_string() == value)
     };
     let canonical_hex = |value: &str| {
-        value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        value.len() == 64
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
     };
     if !canonical_uuid(identity.session_id)
         || !canonical_uuid(identity.native_uuid)
         || !canonical_hex(identity.genesis)
         || identity.native_name.is_empty()
         || identity.native_name.len() > 255
-        || identity.native_name.bytes().any(|byte| byte.is_ascii_control())
+        || identity
+            .native_name
+            .bytes()
+            .any(|byte| byte.is_ascii_control())
     {
         return Err(BrowserRouteError::InvalidIdentity);
     }
@@ -153,16 +160,28 @@ mod tests {
     fn inactive_unanchored_expired_or_malformed_identity_has_no_route() {
         let mut candidate = identity();
         candidate.active = false;
-        assert_eq!(derive_route_handle(&candidate, 100), Err(BrowserRouteError::IneligibleIdentity));
+        assert_eq!(
+            derive_route_handle(&candidate, 100),
+            Err(BrowserRouteError::IneligibleIdentity)
+        );
         candidate.active = true;
         candidate.anchored = false;
-        assert_eq!(derive_route_handle(&candidate, 100), Err(BrowserRouteError::IneligibleIdentity));
+        assert_eq!(
+            derive_route_handle(&candidate, 100),
+            Err(BrowserRouteError::IneligibleIdentity)
+        );
         candidate.anchored = true;
         candidate.expires_at = Some(100);
-        assert_eq!(derive_route_handle(&candidate, 100), Err(BrowserRouteError::IneligibleIdentity));
+        assert_eq!(
+            derive_route_handle(&candidate, 100),
+            Err(BrowserRouteError::IneligibleIdentity)
+        );
         candidate.expires_at = None;
         candidate.session_id = "not-a-session";
-        assert_eq!(derive_route_handle(&candidate, 100), Err(BrowserRouteError::InvalidIdentity));
+        assert_eq!(
+            derive_route_handle(&candidate, 100),
+            Err(BrowserRouteError::InvalidIdentity)
+        );
     }
 
     #[test]
@@ -175,7 +194,10 @@ mod tests {
 
     #[test]
     fn socket_cookie_is_nonzero_and_redacted() {
-        assert_eq!(BrowserConnectionKey::new(0), Err(BrowserRouteError::InvalidConnectionKey));
+        assert_eq!(
+            BrowserConnectionKey::new(0),
+            Err(BrowserRouteError::InvalidConnectionKey)
+        );
         let key = BrowserConnectionKey::new(42).unwrap();
         assert_eq!(key.get(), 42);
         assert_eq!(format!("{key:?}"), "BrowserConnectionKey([redacted])");

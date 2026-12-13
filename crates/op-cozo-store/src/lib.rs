@@ -17,9 +17,9 @@ pub use point_index::{PointIndexEntry, VOYAGE_POINT_DIM, VOYAGE_POINT_FAMILY, ve
 
 mod compliance_vector;
 pub use compliance_vector::{
-    COMPLIANCE_POINT_NAMESPACE, ComplianceRelationship, ComplianceVectorInput,
-    REL_ACTED_BY, REL_BELONGS_TO, REL_HAS_VECTOR, REL_PROVENANCE_CHATBOT,
-    compliance_point_id, scoped_record_point_id,
+    COMPLIANCE_POINT_NAMESPACE, ComplianceRelationship, ComplianceVectorInput, REL_ACTED_BY,
+    REL_BELONGS_TO, REL_HAS_VECTOR, REL_PROVENANCE_CHATBOT, compliance_point_id,
+    scoped_record_point_id,
 };
 
 mod system_graph;
@@ -38,17 +38,18 @@ pub use identity_inventory::{
     IdentityInventoryCounts, IdentityInventoryEntry, IdentityInventoryPage, IdentityInventoryQuery,
 };
 pub use identity_transactions::{
-    CONTROL_PLANE_NATIVE_NAME, CleanProvisionReceipt, ContainerRenameJournal,
-    ContainerRenameRequest, IdentityCleanProvision, IdentityCommit, IdentityCompareExchange,
-    IdentityIntent, IdentityPhysicalRootMigration, IdentityRecoverySnapshot, IdentityRevision,
-    NativeCreationRecord, NativeCreationRequest, PhysicalRootMigrationReceipt, RootRepairJournal,
-    NativeRootUpgradeJournal,
-    IDENTITY_STORAGE_SYSCALL_DENY, native_root_policy_transition_matches,
-    ContainerExecRequest, ContainerExecJournal, LxdSubsidiary,
-    SeedProvisionJournal, clean_provision_instance_binding_matches,
-    container_rename_native_matches, is_numbered_native_name,
+    CONTROL_PLANE_NATIVE_NAME, CleanProvisionReceipt, ContainerExecJournal, ContainerExecRequest,
+    ContainerRenameJournal, ContainerRenameRequest, IDENTITY_STORAGE_SYSCALL_DENY,
+    IdentityCleanProvision, IdentityCommit, IdentityCompareExchange, IdentityIntent,
+    IdentityPhysicalRootMigration, IdentityRecoverySnapshot, IdentityRevision, LxdSubsidiary,
+    NativeCreationRecord, NativeCreationRequest, NativeRootUpgradeJournal,
+    PhysicalRootMigrationReceipt, RootRepairJournal, SeedProvisionJournal,
+    clean_provision_instance_binding_matches, container_rename_native_matches,
+    is_numbered_native_name, native_root_policy_transition_matches,
     physical_root_instance_binding_matches,
 };
+mod execution_delegations;
+pub use execution_delegations::ExecutionDelegationRecord;
 mod runtime_document_transactions;
 pub use runtime_document_transactions::{
     RuntimeDocumentCommit, RuntimeDocumentFailure, RuntimeDocumentRecord,
@@ -235,6 +236,7 @@ pub struct CozoGraphShuttle {
     pub(crate) db: Arc<DbInstance>,
     identity_directory: Option<Arc<identity_transactions::PersistentIdentityBoundary>>,
     identity_transaction: Arc<std::sync::Mutex<()>>,
+    execution_delegation_transaction: Arc<std::sync::Mutex<()>>,
     runtime_document_transaction: Arc<std::sync::Mutex<()>>,
     episode_transaction: Arc<std::sync::Mutex<()>>,
     system_graph_transaction: Arc<std::sync::Mutex<()>>,
@@ -263,6 +265,7 @@ impl CozoGraphShuttle {
             db: Arc::new(db),
             identity_directory: None,
             identity_transaction: Arc::new(std::sync::Mutex::new(())),
+            execution_delegation_transaction: Arc::new(std::sync::Mutex::new(())),
             runtime_document_transaction: Arc::new(std::sync::Mutex::new(())),
             episode_transaction: Arc::new(std::sync::Mutex::new(())),
             system_graph_transaction: Arc::new(std::sync::Mutex::new(())),
@@ -304,6 +307,7 @@ impl CozoGraphShuttle {
             db: Arc::new(db),
             identity_directory: Some(Arc::new(directory)),
             identity_transaction: Arc::new(std::sync::Mutex::new(())),
+            execution_delegation_transaction: Arc::new(std::sync::Mutex::new(())),
             runtime_document_transaction: Arc::new(std::sync::Mutex::new(())),
             episode_transaction: Arc::new(std::sync::Mutex::new(())),
             system_graph_transaction: Arc::new(std::sync::Mutex::new(())),
@@ -571,6 +575,19 @@ impl CozoGraphShuttle {
             }"#,
             r#":create identity_container_execs {
                 operation_id: String => document: String
+            }"#,
+            // Security authority for a requestor's exact executor identity.
+            // The schema-owned execution_delegation plugin is the sole writer;
+            // role and allowlist JSON are validated typed documents, not an
+            // ambient configuration source.
+            r#":create execution_delegations {
+                requestor_principal_id: String, requestor_session_id: String, role_id: String
+                => revision: Int, requestor_session_genesis: String,
+                executor_principal_id: String, executor_session_id: String,
+                executor_session_genesis: String, container_id: String,
+                role_json: String, intent_allowlist_json: String, active: Bool,
+                owner_operation_id: String, owner_method: String,
+                owner_event_id: Int, owner_event_hash: String, updated_at: Int
             }"#,
             // Private one-row-per-session repair fence in this same Cozo DB.
             // Ordinary session events cannot create, overwrite or truncate it.
@@ -2444,6 +2461,7 @@ mod identity_sled_tests {
             db: Arc::new(DbInstance::new("mem", "", Default::default()).unwrap()),
             identity_directory: None,
             identity_transaction: Arc::new(std::sync::Mutex::new(())),
+            execution_delegation_transaction: Arc::new(std::sync::Mutex::new(())),
             runtime_document_transaction: Arc::new(std::sync::Mutex::new(())),
             episode_transaction: Arc::new(std::sync::Mutex::new(())),
             system_graph_transaction: Arc::new(std::sync::Mutex::new(())),

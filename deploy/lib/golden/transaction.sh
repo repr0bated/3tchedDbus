@@ -139,6 +139,9 @@ tx_quiesce_owners() {
         done
     fi
     touch "$TXN/services-attempted"; sync -f "$TXN"
+    # The adapter depends on the bridge's login-owner socket. Stop ingress
+    # before quiescing its owner so no newly accepted carrier can be orphaned.
+    browser_route_tx_quiesce || failed=1
     for dir in "$TXN"/service-*; do
         [[ -f $dir/service ]] || continue
         "$ACT_SV" -w "$ACT_RESTART_WAIT" down "$ACT_ENABLED_DIR/$(cat "$dir/service")" </dev/null || failed=1
@@ -175,6 +178,7 @@ tx_restore_owners() {
         fi
         if ! "$ACT_SV" -w "$(act_restart_wait "$svc")" restart "$ACT_ENABLED_DIR/$svc" </dev/null || ! act_healthy "$svc" "$health"; then failed=1; fi
     done
+    browser_route_tx_restore || failed=1
     if [[ -f $TXN/services-attempted && -f $TXN/opblob/path ]]; then
         path=$(cat "$TXN/opblob/path")
         if [[ -f $TXN/opblob/link ]]; then act_flip "$path" "$(cat "$TXN/opblob/link")" || failed=1
@@ -239,7 +243,11 @@ deploy_candidate() (
     LIVE=$(jq -er .live.path "$CANDIDATE_STATE")
     require_readonly_release "$LIVE"
     verify_release_inputs "$LIVE"
+    # Only the supported reverse-slot transition can stage a historical UI.
+    # Recovery verifies its retained receipt and never enters here.
+    [[ ${1:-} == rollback ]] || ui_require_current_ui "$LIVE"
     tx_validate_catalog
+    [[ ${1:-} == rollback ]] || record_stage
     TXN=$(mktemp -d "$ROOT/golden-transition.XXXXXX")
     chmod 0700 "$TXN"
     cp -p "$STATE" "$TXN/state.before"
@@ -247,6 +255,7 @@ deploy_candidate() (
     cp -p "$CANDIDATE_STATE" "$TXN/candidate.json"
     cp -p "$ROOT/golden-catalog-before.json" "$TXN/catalog-selection.json"
     ACT_STATE=$TXN/candidate.json
+    browser_route_tx_snapshot
     tx_snapshot_owners
     sync -f "$TXN"
     tx_phase prepared
@@ -281,7 +290,89 @@ deploy_candidate() (
     committed=1
     tx_mount_cleanup
 )
+# Plan inputs are fixed filenames in the pinned working directory. Do not follow
+# a replacement symlink at open, and never emit raw journal or state contents.
+tx_plan_json() {
+    local file=$1; shift
+    [[ ! -L $file && -f $file && -r $file ]] || die "cannot read $file (permission denied, not a regular file, or symlink)"
+    dd if="$file" iflag=nofollow,nonblock status=none | jq -ser "$@" 2>/dev/null
+}
+
+tx_plan_pins() {
+    local file=$1 role=$2 rows slot id path label
+    rows=$(tx_plan_json "$file" --arg role "$role" '
+      def pin($slot):
+        if (.path|type) != "string" or (.path|test("[[:cntrl:]]")) then error("path") else . end
+        | (.id | if . == null then "unrecorded" else tostring end) as $id
+        | (if $id == "unrecorded" then $id
+           elif ($id|test("\\A[0-9]+\\z")|not) then error("id")
+           elif (.commit|type) == "string" and (.commit|test("\\A[0-9a-f]{40}\\z"))
+             then .commit[:12] + "-" + $id
+           else "subvolume:" + $id end) as $release
+        | [$slot,$release,.path] | join("\t");
+      select(length == 1) | .[0] | (.live | pin("live")),
+        (if $role == "prior" then
+            if .rollback == null then "rollback\t-\t-" else .rollback | pin("rollback") end
+         else empty end)') || die "cannot identify $role selection: malformed or unreadable $file"
+    while IFS=$'\t' read -r slot id path; do
+        if [[ $slot == rollback && $id == - ]]; then
+            printf '  prior rollback slot: none recorded\n'
+        else
+            (release_path "$path") 2>/dev/null || die "noncanonical $role release path in $file"
+            case $role:$slot in
+                prior:live) label='prior boot selection' ;;
+                prior:rollback) label='prior rollback slot' ;;
+                candidate:live) label='candidate for verification' ;;
+            esac
+            printf '  %s: id=%s path=%s\n' "$label" "$id" "$path"
+        fi
+    done <<<"$rows"
+}
+
+plan_recover() (
+    local journal=golden-transaction.json record phase dir prior candidate scope
+    [[ $(realpath -e -- "$ROOT") == "$ROOT" ]] && cd -P -- "$ROOT" && [[ $PWD == "$ROOT" && -r . && -x . ]] ||
+        die 'cannot inspect Golden root (check path, symlinks and permissions)'
+    if [[ ! -L $journal && ! -e $journal ]]; then log 'no pending recovery'; return; fi
+    record=$(tx_plan_json "$journal" --arg root "$ROOT" '
+      select(length == 1) | .[0] |
+      if .phase == "committed" or .phase == "rolled-back" then .phase
+      else select(.version == 1 and .candidate_state == ($root + "/golden-candidate.json"))
+        | (.transaction_dir | select(startswith($root + "/")) | ltrimstr($root + "/")
+           | select(test("\\Agolden-transition\\.[a-zA-Z0-9]+\\z"))) as $dir
+        | [.phase | select(test("\\A[a-z-]+\\z"))] + [$dir] | join("\t")
+      end') || die 'malformed or unreadable recovery journal'
+    IFS=$'\t' read -r phase dir <<<"$record"
+    case $phase in
+        committed|rolled-back) log "no pending recovery (phase=$phase)"; return ;;
+        prepared|overlay-staging|quiescing|catalog-publication|services|aliases|fuse|publishing|restoring|rollback-incomplete) ;;
+        *) die 'unknown recovery journal phase' ;;
+    esac
+    [[ ! -L $dir && -d $dir ]] && cd -P -- "./$dir" && [[ $PWD == "$ROOT/$dir" && -r . && -x . ]] ||
+        die 'cannot inspect pinned transaction directory (check path, symlinks and permissions)'
+    local marker
+    for marker in projection-only state.before.absent; do
+        [[ ! -L $marker && ( ! -e $marker || -f $marker ) ]] || die "invalid $marker marker"
+    done
+    if [[ -L state.before || -e state.before ]]; then
+        [[ ! -e state.before.absent ]] || die 'conflicting prior boot state records'
+        prior=$(tx_plan_pins state.before prior) || return 1
+    elif [[ -f state.before.absent ]]; then
+        prior='  prior boot selection: recorded absent; restore would remove boot state'
+    else
+        prior='  prior boot selection: unknown (state.before not saved)'
+    fi
+    candidate=$(tx_plan_pins candidate.json candidate) || return 1
+    if [[ -f projection-only ]]; then scope='restore saved projection (boot opblob and admin-down FUSE pins)'
+    else scope='restore saved transaction state and applicable catalog, overlay, service, UI and FUSE selections'; fi
+    log "recovery plan: phase=$phase"
+    printf '%s\n%s\n' "$prior" "$candidate"
+    would "verify the candidate against its own read-only release inputs, then $scope; not activate the candidate"
+    log 'release identity and UI provenance not verified by this plan'
+)
+
 do_recover() (
+    if [[ $APPLY != 1 ]]; then plan_recover; return; fi
     jq -e '.phase!="committed" and .phase!="rolled-back"' "$ROOT/golden-transaction.json" >/dev/null ||
         die 'no unfinished transition to recover'
     require_lifecycle_lock

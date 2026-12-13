@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+ready=/run/opdbus/runit-ready/op-perspective-tls-projector
+[ -f "$ready" ] && [ ! -L "$ready" ]
+[ "$(stat -c '%u:%g:%a' "$ready")" = 0:0:600 ]
+now=$(date +%s)
+pid=$(jq -er '.pid | select(type == "number" and . > 1 and . <= 4194304) | floor | tostring' "$ready")
+jq -e --argjson now "$now" --argjson pid "$pid" '
+    select(.schema=="opdbus.perspective-tls-projection.v1"
+        and .pid == $pid
+        and (.certificate_sha256|test("^[0-9a-f]{64}$"))
+        and (.projected_identities|type=="array" and length>0)
+        and (.failed_identities|type=="array" and length==0)
+        and (.ignored_unattested_entries|type=="array")
+        and (.projected_at|type=="number" and . <= $now and . >= ($now - 120)))
+' "$ready" >/dev/null
+[ -r "/proc/$pid/exe" ]
+[ "/proc/$pid/exe" -ef /usr/local/libexec/op-dbus/bin/op-perspective-tls-projector ]

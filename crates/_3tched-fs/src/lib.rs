@@ -5,6 +5,7 @@
 
 // The binary's FUSE engine also uses the descriptor helpers in this module.
 pub mod dispatch;
+pub mod duplex;
 #[allow(dead_code)]
 mod fuse_buffers;
 pub mod fuse_fs;
@@ -15,6 +16,8 @@ pub mod ipfs;
 pub mod model;
 pub mod mounted;
 pub mod namespace;
+pub mod publication;
+mod remote_duplex;
 pub mod source;
 pub mod store;
 #[path = "threetched-surface.rs"]

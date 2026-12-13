@@ -202,7 +202,10 @@ pub(crate) async fn register(
             expires_at: now + REGISTERED_TTL,
         },
     );
-    ensure!(previous.is_none(), "native generation admission token collision");
+    ensure!(
+        previous.is_none(),
+        "native generation admission token collision"
+    );
     Ok(NativeGenerationTicket {
         token,
         identity_session,

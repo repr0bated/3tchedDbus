@@ -22,7 +22,11 @@ pub struct UIMessageStreamError {
 }
 
 fn fail(chunk_type: &str, id: &str, message: String) -> UIMessageStreamError {
-    UIMessageStreamError { chunk_type: chunk_type.into(), chunk_id: Some(id.into()), message }
+    UIMessageStreamError {
+        chunk_type: chunk_type.into(),
+        chunk_id: Some(id.into()),
+        message,
+    }
 }
 
 /// What a whole stream produced.
@@ -91,9 +95,17 @@ impl UIMessageStreamReader {
         }
     }
 
-    fn tool(&mut self, chunk: &str, tool_call_id: &str) -> Result<&mut ToolPart, UIMessageStreamError> {
+    fn tool(
+        &mut self,
+        chunk: &str,
+        tool_call_id: &str,
+    ) -> Result<&mut ToolPart, UIMessageStreamError> {
         let index = *self.tools.get(tool_call_id).ok_or_else(|| {
-            fail(chunk, tool_call_id, format!("no tool invocation found for tool call ID \"{tool_call_id}\""))
+            fail(
+                chunk,
+                tool_call_id,
+                format!("no tool invocation found for tool call ID \"{tool_call_id}\""),
+            )
         })?;
         match &mut self.outcome.message.parts[index] {
             UIMessagePart::Tool(t) => Ok(t),
@@ -102,7 +114,13 @@ impl UIMessageStreamReader {
     }
 
     /// Create or update the tool part for this call (`updateToolPart` / `updateDynamicToolPart`).
-    fn upsert_tool(&mut self, tool_call_id: &str, tool_name: &str, dynamic: bool, apply: impl FnOnce(&mut ToolPart)) {
+    fn upsert_tool(
+        &mut self,
+        tool_call_id: &str,
+        tool_name: &str,
+        dynamic: bool,
+        apply: impl FnOnce(&mut ToolPart),
+    ) {
         if let Some(&index) = self.tools.get(tool_call_id) {
             if let UIMessagePart::Tool(t) = &mut self.outcome.message.parts[index] {
                 apply(t);
@@ -141,14 +159,22 @@ impl UIMessageStreamReader {
                 // Same type and id: the data is replaced in place.
                 let existing = data.id.as_ref().and_then(|id| {
                     self.outcome.message.parts.iter_mut().find_map(|p| match p {
-                        UIMessagePart::Data(d) if d.name == data.name && d.id.as_ref() == Some(id) => Some(d),
+                        UIMessagePart::Data(d)
+                            if d.name == data.name && d.id.as_ref() == Some(id) =>
+                        {
+                            Some(d)
+                        }
                         _ => None,
                     })
                 });
                 match existing {
                     Some(part) => part.data = data.data,
                     None => {
-                        self.push(UIMessagePart::Data(DataPart { name: data.name, id: data.id, data: data.data }));
+                        self.push(UIMessagePart::Data(DataPart {
+                            name: data.name,
+                            id: data.id,
+                            data: data.data,
+                        }));
                     }
                 }
                 return Ok(());
@@ -156,7 +182,10 @@ impl UIMessageStreamReader {
             UIMessageChunk::Known(known) => known,
         };
         match known {
-            KnownChunk::TextStart { id, provider_metadata } => {
+            KnownChunk::TextStart {
+                id,
+                provider_metadata,
+            } => {
                 let index = self.push(UIMessagePart::Text(TextPart {
                     state: Some(PartState::Streaming),
                     provider_metadata,
@@ -164,7 +193,11 @@ impl UIMessageStreamReader {
                 }));
                 self.active_text.insert(id, index);
             }
-            KnownChunk::TextDelta { id, delta, provider_metadata } => {
+            KnownChunk::TextDelta {
+                id,
+                delta,
+                provider_metadata,
+            } => {
                 let index = *self.active_text.get(&id).ok_or_else(|| {
                     fail("text-delta", &id, format!("received text-delta for missing text part with ID \"{id}\"; send text-start first"))
                 })?;
@@ -174,7 +207,11 @@ impl UIMessageStreamReader {
                     part.provider_metadata = provider_metadata;
                 }
             }
-            KnownChunk::TextEnd { id, citations, provider_metadata } => {
+            KnownChunk::TextEnd {
+                id,
+                citations,
+                provider_metadata,
+            } => {
                 let index = self.active_text.remove(&id).ok_or_else(|| {
                     fail("text-end", &id, format!("received text-end for missing text part with ID \"{id}\"; send text-start first"))
                 })?;
@@ -187,7 +224,10 @@ impl UIMessageStreamReader {
                     part.provider_metadata = provider_metadata;
                 }
             }
-            KnownChunk::ReasoningStart { id, provider_metadata } => {
+            KnownChunk::ReasoningStart {
+                id,
+                provider_metadata,
+            } => {
                 let index = self.push(UIMessagePart::Reasoning(TextPart {
                     state: Some(PartState::Streaming),
                     provider_metadata,
@@ -195,9 +235,19 @@ impl UIMessageStreamReader {
                 }));
                 self.active_reasoning.insert(id, index);
             }
-            KnownChunk::ReasoningDelta { id, delta, provider_metadata } => {
+            KnownChunk::ReasoningDelta {
+                id,
+                delta,
+                provider_metadata,
+            } => {
                 let index = *self.active_reasoning.get(&id).ok_or_else(|| {
-                    fail("reasoning-delta", &id, format!("received reasoning-delta for missing reasoning part with ID \"{id}\""))
+                    fail(
+                        "reasoning-delta",
+                        &id,
+                        format!(
+                            "received reasoning-delta for missing reasoning part with ID \"{id}\""
+                        ),
+                    )
                 })?;
                 let part = self.text_at(index);
                 part.text.push_str(&delta);
@@ -205,9 +255,18 @@ impl UIMessageStreamReader {
                     part.provider_metadata = provider_metadata;
                 }
             }
-            KnownChunk::ReasoningEnd { id, provider_metadata } => {
+            KnownChunk::ReasoningEnd {
+                id,
+                provider_metadata,
+            } => {
                 let index = self.active_reasoning.remove(&id).ok_or_else(|| {
-                    fail("reasoning-end", &id, format!("received reasoning-end for missing reasoning part with ID \"{id}\""))
+                    fail(
+                        "reasoning-end",
+                        &id,
+                        format!(
+                            "received reasoning-end for missing reasoning part with ID \"{id}\""
+                        ),
+                    )
                 })?;
                 let part = self.text_at(index);
                 part.state = Some(PartState::Done);
@@ -215,8 +274,18 @@ impl UIMessageStreamReader {
                     part.provider_metadata = provider_metadata;
                 }
             }
-            KnownChunk::ToolInputStart { tool_call_id, tool_name, provider_executed, provider_metadata, tool_metadata, dynamic, title, .. } => {
-                self.partial_input.insert(tool_call_id.clone(), String::new());
+            KnownChunk::ToolInputStart {
+                tool_call_id,
+                tool_name,
+                provider_executed,
+                provider_metadata,
+                tool_metadata,
+                dynamic,
+                title,
+                ..
+            } => {
+                self.partial_input
+                    .insert(tool_call_id.clone(), String::new());
                 self.upsert_tool(&tool_call_id, &tool_name, dynamic == Some(true), |t| {
                     t.state = ToolState::InputStreaming;
                     t.provider_executed = provider_executed;
@@ -225,7 +294,10 @@ impl UIMessageStreamReader {
                     t.title = title;
                 });
             }
-            KnownChunk::ToolInputDelta { tool_call_id, input_text_delta } => {
+            KnownChunk::ToolInputDelta {
+                tool_call_id,
+                input_text_delta,
+            } => {
                 let text = self.partial_input.get_mut(&tool_call_id).ok_or_else(|| {
                     fail("tool-input-delta", &tool_call_id, format!("received tool-input-delta for missing tool call with ID \"{tool_call_id}\"; send tool-input-start first"))
                 })?;
@@ -239,7 +311,16 @@ impl UIMessageStreamReader {
                     part.input = parsed;
                 }
             }
-            KnownChunk::ToolInputAvailable { tool_call_id, tool_name, input, provider_executed, provider_metadata, tool_metadata, dynamic, title } => {
+            KnownChunk::ToolInputAvailable {
+                tool_call_id,
+                tool_name,
+                input,
+                provider_executed,
+                provider_metadata,
+                tool_metadata,
+                dynamic,
+                title,
+            } => {
                 self.partial_input.remove(&tool_call_id);
                 self.upsert_tool(&tool_call_id, &tool_name, dynamic == Some(true), |t| {
                     t.state = ToolState::InputAvailable;
@@ -257,7 +338,17 @@ impl UIMessageStreamReader {
                     }
                 });
             }
-            KnownChunk::ToolInputError { tool_call_id, tool_name, input, provider_executed, provider_metadata, tool_metadata, dynamic, error_text, title } => {
+            KnownChunk::ToolInputError {
+                tool_call_id,
+                tool_name,
+                input,
+                provider_executed,
+                provider_metadata,
+                tool_metadata,
+                dynamic,
+                error_text,
+                title,
+            } => {
                 self.partial_input.remove(&tool_call_id);
                 self.upsert_tool(&tool_call_id, &tool_name, dynamic == Some(true), |t| {
                     t.state = ToolState::OutputError;
@@ -275,7 +366,15 @@ impl UIMessageStreamReader {
                     }
                 });
             }
-            KnownChunk::ToolApprovalRequest { approval_id, tool_call_id, approval_descriptor, reason, is_automatic, signature, .. } => {
+            KnownChunk::ToolApprovalRequest {
+                approval_id,
+                tool_call_id,
+                approval_descriptor,
+                reason,
+                is_automatic,
+                signature,
+                ..
+            } => {
                 let part = self.tool("tool-approval-request", &tool_call_id)?;
                 part.state = ToolState::ApprovalRequested;
                 let mut approval = serde_json::Map::new();
@@ -294,7 +393,12 @@ impl UIMessageStreamReader {
                 }
                 part.approval = Some(Value::Object(approval));
             }
-            KnownChunk::ToolApprovalResponse { approval_id, approved, reason, .. } => {
+            KnownChunk::ToolApprovalResponse {
+                approval_id,
+                approved,
+                reason,
+                ..
+            } => {
                 let index = self
                     .outcome
                     .message
@@ -312,7 +416,14 @@ impl UIMessageStreamReader {
                     }
                 }
             }
-            KnownChunk::ToolOutputAvailable { tool_call_id, output, provider_executed, tool_metadata, preliminary, .. } => {
+            KnownChunk::ToolOutputAvailable {
+                tool_call_id,
+                output,
+                provider_executed,
+                tool_metadata,
+                preliminary,
+                ..
+            } => {
                 let part = self.tool("tool-output-available", &tool_call_id)?;
                 part.state = ToolState::OutputAvailable;
                 part.output = Some(output);
@@ -322,7 +433,13 @@ impl UIMessageStreamReader {
                     part.tool_metadata = tool_metadata;
                 }
             }
-            KnownChunk::ToolOutputError { tool_call_id, error_text, provider_executed, tool_metadata, .. } => {
+            KnownChunk::ToolOutputError {
+                tool_call_id,
+                error_text,
+                provider_executed,
+                tool_metadata,
+                ..
+            } => {
                 let part = self.tool("tool-output-error", &tool_call_id)?;
                 part.state = ToolState::OutputError;
                 part.error_text = Some(error_text);
@@ -334,21 +451,61 @@ impl UIMessageStreamReader {
             KnownChunk::ToolOutputDenied { tool_call_id } => {
                 self.tool("tool-output-denied", &tool_call_id)?.state = ToolState::OutputDenied;
             }
-            KnownChunk::SourceUrl { source_id, url, title, provider_metadata } => {
-                self.push(UIMessagePart::SourceUrl(SourceUrlPart { source_id, url, title, provider_metadata }));
+            KnownChunk::SourceUrl {
+                source_id,
+                url,
+                title,
+                provider_metadata,
+            } => {
+                self.push(UIMessagePart::SourceUrl(SourceUrlPart {
+                    source_id,
+                    url,
+                    title,
+                    provider_metadata,
+                }));
             }
-            KnownChunk::SourceDocument { source_id, media_type, title, filename, provider_metadata } => {
-                self.push(UIMessagePart::SourceDocument(SourceDocumentPart { source_id, media_type, title, filename, provider_metadata }));
+            KnownChunk::SourceDocument {
+                source_id,
+                media_type,
+                title,
+                filename,
+                provider_metadata,
+            } => {
+                self.push(UIMessagePart::SourceDocument(SourceDocumentPart {
+                    source_id,
+                    media_type,
+                    title,
+                    filename,
+                    provider_metadata,
+                }));
             }
-            KnownChunk::File { url, media_type, provider_metadata } => {
-                self.push(UIMessagePart::File(FilePart { media_type, url, provider_metadata }));
+            KnownChunk::File {
+                url,
+                media_type,
+                provider_metadata,
+            } => {
+                self.push(UIMessagePart::File(FilePart {
+                    media_type,
+                    url,
+                    provider_metadata,
+                }));
             }
-            KnownChunk::ReasoningFile { url, media_type, provider_metadata } => {
-                self.push(UIMessagePart::ReasoningFile(FilePart { media_type, url, provider_metadata }));
+            KnownChunk::ReasoningFile {
+                url,
+                media_type,
+                provider_metadata,
+            } => {
+                self.push(UIMessagePart::ReasoningFile(FilePart {
+                    media_type,
+                    url,
+                    provider_metadata,
+                }));
             }
             // A custom or steering-message chunk becomes a part of the same shape.
             chunk @ (KnownChunk::Custom { .. } | KnownChunk::SteeringMessage { .. }) => {
-                self.push(UIMessagePart::Other(serde_json::to_value(&chunk).unwrap_or(Value::Null)));
+                self.push(UIMessagePart::Other(
+                    serde_json::to_value(&chunk).unwrap_or(Value::Null),
+                ));
             }
             KnownChunk::StartStep {} => {
                 self.push(UIMessagePart::StepStart);
@@ -369,13 +526,19 @@ impl UIMessageStreamReader {
                 self.outcome.message.parts.truncate(start);
                 self.tools.retain(|_, index| *index < start);
             }
-            KnownChunk::Start { message_id, message_metadata } => {
+            KnownChunk::Start {
+                message_id,
+                message_metadata,
+            } => {
                 if let Some(id) = message_id {
                     self.outcome.message.id = id;
                 }
                 merge_metadata(&mut self.outcome.message.metadata, message_metadata);
             }
-            KnownChunk::Finish { finish_reason, message_metadata } => {
+            KnownChunk::Finish {
+                finish_reason,
+                message_metadata,
+            } => {
                 if finish_reason.is_some() {
                     self.outcome.finish_reason = finish_reason;
                 }
@@ -424,11 +587,16 @@ pub fn read_ui_message_stream_json(
 ) -> Result<StreamOutcome, UIMessageStreamError> {
     let mut reader = UIMessageStreamReader::new(message_id);
     for (i, value) in chunks.iter().enumerate() {
-        let chunk = UIMessageChunk::from_value(value.clone()).map_err(|e| UIMessageStreamError {
-            chunk_type: value.get("type").and_then(Value::as_str).unwrap_or("unknown").into(),
-            chunk_id: None,
-            message: format!("chunk {i} is not a valid UI message chunk: {e}"),
-        })?;
+        let chunk =
+            UIMessageChunk::from_value(value.clone()).map_err(|e| UIMessageStreamError {
+                chunk_type: value
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown")
+                    .into(),
+                chunk_id: None,
+                message: format!("chunk {i} is not a valid UI message chunk: {e}"),
+            })?;
         reader.apply(chunk)?;
     }
     Ok(reader.finish())

@@ -40,7 +40,9 @@ pub const SCHEMA_CONTENT_HASH: &str =
 
 /// Creation authority is explicit; omitted mode retains the existing chatbot
 /// replacement contract and cannot select a human or subsidiary implicitly.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ContainerCreationMode {
     #[default]
@@ -72,6 +74,40 @@ pub struct ExecuteInOwnedContainerOutput {
     pub stderr_bytes: u64,
     pub stdout_truncated: bool,
     pub stderr_truncated: bool,
+    pub replayed: bool,
+}
+
+/// Upgrade only the verified caller's existing native root. Legacy human
+/// callers may submit an externally approved plan digest. A human or the
+/// configured control-plane service may submit a finalized Golden receipt
+/// digest; the sealed owner derives and journals the same-identity plan
+/// without accepting a target identity.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpgradeOwnNativeRootInput {
+    /// Human-self path: digest of the private externally approved plan.
+    /// Mutually exclusive with `release_receipt_sha256`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))]
+    pub plan_sha256: Option<String>,
+    /// Same-identity path: digest of the finalized Golden receipt. The sealed
+    /// owner derives the target-less plan from the verified current identity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))]
+    pub release_receipt_sha256: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct UpgradeOwnNativeRootOutput {
+    pub session_id: String,
+    pub native_uuid: String,
+    pub plan_sha256: String,
+    pub release_receipt_sha256: Option<String>,
+    pub operation_id: String,
+    pub old_root_uuid: String,
+    pub new_root_uuid: String,
+    pub rollback_name: String,
+    pub committed_revision: u64,
     pub replayed: bool,
 }
 
@@ -331,6 +367,8 @@ impl StatePlugin for IdentitySledPlugin {
         "identity_sled"
     }
 
+    // v4.12 admits the configured service identity's self-only, receipt-pinned
+    // in-place Golden root upgrade without exposing a caller-selected target.
     // v4.10 adds verified principal and current-grant self-context, without credentials.
     // v4.9 adds a durable identity-bound same-container native-name cutover.
     // v4.8 returns the exact same-owner refreshed SID1 on the authorized result.
@@ -342,19 +380,21 @@ impl StatePlugin for IdentitySledPlugin {
     // The native Device discriminants remain unchanged.
     // SID1, RECORD_FORMAT and durable identity record/revision formats do not change.
     fn version(&self) -> &str {
-        "4.11.0"
+        "4.12.0"
     }
 
     fn schema(&self) -> Option<PluginSchema> {
         let mut schema = super::plugin_scaffold_helpers::identity_sled_plugin_schema();
         super::common::oscal::ensure_category_metadata_fields(&mut schema);
-        Some(schema.subsidiary(|capability| matches!(
-            capability,
-            "cap.identity.sled.self.read@v1"
-                | "cap.service.identity-sled.container.exec@v1"
-                | "identity_sled.inventory.read"
-                | "identity_sled.read"
-        )))
+        Some(schema.subsidiary(|capability| {
+            matches!(
+                capability,
+                "cap.identity.sled.self.read@v1"
+                    | "cap.service.identity-sled.container.exec@v1"
+                    | "identity_sled.inventory.read"
+                    | "identity_sled.read"
+            )
+        }))
     }
 
     async fn calculate_diff(&self, _current: &Value, _desired: &Value) -> Result<StateDiff> {
@@ -400,7 +440,7 @@ pub(crate) fn identity_sled_schema() -> PluginSchema {
         .expect("schemars schema serializes to JSON");
     let mut schema = super::schemars_adapter::plugin_schema_from_json(
         "identity_sled",
-        "4.11.0",
+        "4.12.0",
         "Container identity sleds: the container is the sled is the identity; host is container zero; each record is seeded by its sealed blob",
         &root,
     );
@@ -566,17 +606,6 @@ pub(crate) fn identity_sled_schema() -> PluginSchema {
         pub plan_sha256: String,
     }
     #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-    pub struct UpgradeOwnNativeRootOutput {
-        pub session_id: String,
-        pub native_uuid: String,
-        pub operation_id: String,
-        pub old_root_uuid: String,
-        pub new_root_uuid: String,
-        pub rollback_name: String,
-        pub committed_revision: u64,
-        pub replayed: bool,
-    }
-    #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
     #[serde(deny_unknown_fields)]
     pub struct MigrateOwnPhysicalRootInput {
         #[schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))]
@@ -681,16 +710,28 @@ pub(crate) fn identity_sled_schema() -> PluginSchema {
     use op_state_store::SideEffect;
     schema.methods.insert(
         "execute_in_owned_container".to_string(),
-        method_decl_from_schemars_with_output::<ExecuteInOwnedContainerInput, ExecuteInOwnedContainerOutput>(
-            "execute_in_owned_container", SideEffect::Mutation, true,
-            "cap.service.identity-sled.container.exec@v1", "mut.service.identity-sled.container.exec@v1",
+        method_decl_from_schemars_with_output::<
+            ExecuteInOwnedContainerInput,
+            ExecuteInOwnedContainerOutput,
+        >(
+            "execute_in_owned_container",
+            SideEffect::Mutation,
+            true,
+            "cap.service.identity-sled.container.exec@v1",
+            "mut.service.identity-sled.container.exec@v1",
         ),
     );
     schema.methods.insert(
         "upgrade_own_native_root".to_string(),
-        method_decl_from_schemars_with_output::<RepairOwnRootInput, UpgradeOwnNativeRootOutput>(
-            "upgrade_own_native_root", SideEffect::Mutation, true,
-            "identity_sled.write", "mut.service.identity-sled.native-root.upgrade@v1",
+        method_decl_from_schemars_with_output::<
+            UpgradeOwnNativeRootInput,
+            UpgradeOwnNativeRootOutput,
+        >(
+            "upgrade_own_native_root",
+            SideEffect::Mutation,
+            true,
+            "identity_sled.write",
+            "mut.service.identity-sled.native-root.upgrade@v1",
         ),
     );
 
@@ -1153,7 +1194,7 @@ mod tests {
     #[test]
     fn schema_has_method_surface() {
         let schema = identity_sled_schema();
-        assert_eq!(schema.version, "4.11.0");
+        assert_eq!(schema.version, "4.12.0");
         for method in [
             "get_identity",
             "get_own_identity",

@@ -6,8 +6,8 @@
 //! its consumers.
 
 use crate::{
-    cron_dispatch, cron_gateway::ChatRouterCronGateway, cron_methods::CronMethods,
-    mutation_engine::MutationEngine, chat_router_runtime::ChatRouterRuntimeClient,
+    cron_dispatch, cron_gateway::LoopbackCronGateway, cron_methods::CronMethods,
+    mutation_engine::MutationEngine,
 };
 use anyhow::{Context, Result, bail, ensure};
 use futures::StreamExt;
@@ -128,15 +128,12 @@ fn parse_frame(frame: &[u8]) -> Result<Option<Wakeup>> {
 
 async fn observe_connection(
     engine: &MutationEngine,
-    client: &ChatRouterRuntimeClient,
+    gateway: &LoopbackCronGateway,
     methods: &CronMethods,
 ) -> Result<()> {
     // Subscribe before the first hydration. Events produced during the bounded
     // readback queue in the native response rather than falling into a gap.
-    let response = client
-        .open_gateway_event_stream()
-        .await
-        .map_err(|_| anyhow::anyhow!("native cron event subscription is unavailable"))?;
+    let response = gateway.open_events().await?;
     drive_event_stream(response.bytes_stream(), || async {
         cron_dispatch::publish_observed_snapshot(engine, methods).await
     })
@@ -180,16 +177,15 @@ where
 /// stream is established before its rehydration read; there is no polling or
 /// heartbeat-triggered state read.
 pub(crate) async fn observe(engine: Arc<MutationEngine>) -> Result<()> {
-    let client = ChatRouterRuntimeClient::from_env();
-    let gateway = Arc::new(ChatRouterCronGateway::from_client(client.clone()));
-    let methods = CronMethods::new(gateway);
+    let gateway = LoopbackCronGateway::production();
+    let methods = CronMethods::new(Arc::new(LoopbackCronGateway::production()));
 
     let mut last_error = None;
     for attempt in 0..=MAX_RECONNECTS {
         if attempt > 0 {
             tokio::time::sleep(RECONNECT_DELAYS[attempt - 1]).await;
         }
-        match observe_connection(&engine, &client, &methods).await {
+        match observe_connection(&engine, &gateway, &methods).await {
             Ok(()) => return Ok(()),
             Err(error) => last_error = Some(error),
         }

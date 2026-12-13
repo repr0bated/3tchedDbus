@@ -72,9 +72,15 @@ fn names_personal_relation(text: &str) -> bool {
 
 /// Cozo's reader rules open any path as the bridge's own host user.
 fn refuse_file_readers(method: &str, args: &Value) -> Result<()> {
-    let query = args.get("query").and_then(Value::as_str).unwrap_or_default();
+    let query = args
+        .get("query")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     ensure!(
-        method != "run_query" || !["CsvReader", "JsonReader"].iter().any(|rule| query.contains(rule)),
+        method != "run_query"
+            || !["CsvReader", "JsonReader"]
+                .iter()
+                .any(|rule| query.contains(rule)),
         "a subsidiary query cannot read host files"
     );
     Ok(())
@@ -152,7 +158,10 @@ pub(super) async fn dispatch(
         (store, Some(archives))
     } else {
         refuse_personal_relations(method, args).map_err(RuntimeError::before_effect)?;
-        (ctx.runtime.cognitive().cognitive().await?.cozo_shuttle(), None)
+        (
+            ctx.runtime.cognitive().cognitive().await?.cozo_shuttle(),
+            None,
+        )
     };
     store
         .ensure_distinct_from(ctx.runtime.identity_store())
@@ -175,7 +184,11 @@ pub(super) async fn dispatch(
         let input: cozo::RefreshSystemGraphInput = serde_json::from_value(args.clone())
             .map_err(|error| RuntimeError::before_effect(error.into()))?;
         let runtime = ctx.runtime.clone();
-        let graph_scope = if subsidiary.is_some() { ctx.caller.private_scope() } else { StateScope::Public };
+        let graph_scope = if subsidiary.is_some() {
+            ctx.caller.private_scope()
+        } else {
+            StateScope::Public
+        };
         Some((
             tokio::task::spawn_blocking(move || committed_system_graph(&runtime, &graph_scope))
                 .await
@@ -319,7 +332,10 @@ async fn observe(store: Arc<CozoGraphShuttle>) -> Result<BackendStateUpdate> {
     ))
 }
 
-fn committed_system_graph(runtime: &crate::runtime::Runtime, scope: &StateScope) -> Result<GraphSnapshot> {
+fn committed_system_graph(
+    runtime: &crate::runtime::Runtime,
+    scope: &StateScope,
+) -> Result<GraphSnapshot> {
     ensure!(
         runtime.catalog().plugins().len() <= 512,
         "system graph catalog exceeds plugin limit"

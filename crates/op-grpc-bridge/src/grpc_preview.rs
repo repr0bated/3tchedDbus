@@ -21,7 +21,10 @@ pub enum GrpcPreviewError {
     #[error("grpc send failed: stream closed before the request was delivered")]
     SendClosed,
     #[error("grpc status {code:?}: {message}")]
-    Status { code: grpc::StatusCodeError, message: String },
+    Status {
+        code: grpc::StatusCodeError,
+        message: String,
+    },
     #[error("grpc response stream closed without a message")]
     NoMessage,
 }
@@ -55,7 +58,11 @@ impl<M: prost::Message + Default> RecvMessage for ProstRecv<M> {
 /// Opens a plaintext grpc channel for same-host targets such as
 /// `dns:///127.0.0.1:50051` or `unix:///run/op-dbus/bridge.sock`.
 pub fn local_channel(target: &str) -> Channel {
-    Channel::new(target, LocalChannelCredentials::new_arc(), ChannelOptions::default())
+    Channel::new(
+        target,
+        LocalChannelCredentials::new_arc(),
+        ChannelOptions::default(),
+    )
 }
 
 /// Performs a unary call against a tonic-served method.
@@ -95,13 +102,17 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tonic_health::pb::{health_check_response::ServingStatus, HealthCheckRequest, HealthCheckResponse};
+    use tonic_health::pb::{
+        HealthCheckRequest, HealthCheckResponse, health_check_response::ServingStatus,
+    };
 
     /// A grpc 0.9 Channel calls a tonic 0.14 server (tonic-health) using prost types.
     #[tokio::test]
     async fn grpc_channel_calls_tonic_health_server() {
         let (reporter, health) = tonic_health::server::health_reporter();
-        reporter.set_service_status("op.preview", tonic_health::ServingStatus::Serving).await;
+        reporter
+            .set_service_status("op.preview", tonic_health::ServingStatus::Serving)
+            .await;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let incoming = tokio_stream::wrappers::TcpListenerStream::new(listener);
@@ -114,7 +125,13 @@ mod tests {
         let channel = local_channel(&format!("dns:///{addr}"));
         let resp: HealthCheckResponse = tokio::time::timeout(
             std::time::Duration::from_secs(10),
-            unary(&channel, "/grpc.health.v1.Health/Check", &HealthCheckRequest { service: "op.preview".into() }),
+            unary(
+                &channel,
+                "/grpc.health.v1.Health/Check",
+                &HealthCheckRequest {
+                    service: "op.preview".into(),
+                },
+            ),
         )
         .await
         .expect("grpc call timed out")
@@ -124,11 +141,22 @@ mod tests {
         let err = unary::<_, HealthCheckResponse>(
             &channel,
             "/grpc.health.v1.Health/Check",
-            &HealthCheckRequest { service: "missing".into() },
+            &HealthCheckRequest {
+                service: "missing".into(),
+            },
         )
         .await
         .expect_err("unknown service must fail");
-        assert!(matches!(err, GrpcPreviewError::Status { code: grpc::StatusCodeError::NotFound, .. }), "{err:?}");
+        assert!(
+            matches!(
+                err,
+                GrpcPreviewError::Status {
+                    code: grpc::StatusCodeError::NotFound,
+                    ..
+                }
+            ),
+            "{err:?}"
+        );
         server.abort();
     }
 }

@@ -235,17 +235,15 @@ fn catalog_capabilities(dir: &Path) -> Result<BTreeSet<String>> {
     anyhow::ensure!(dir.is_dir(), "catalog directory missing: {}", dir.display());
     let mut caps = BTreeSet::new();
     let mut blobs = 0u32;
-    for entry in fs::read_dir(dir)
-        .with_context(|| format!("read catalog {}", dir.display()))?
-    {
+    for entry in fs::read_dir(dir).with_context(|| format!("read catalog {}", dir.display()))? {
         let path = entry
             .with_context(|| format!("read catalog entry in {}", dir.display()))?
             .path();
         if path.extension().and_then(|ext| ext.to_str()) != Some("blob") {
             continue;
         }
-        let bytes = fs::read(&path)
-            .with_context(|| format!("read plugin blob {}", path.display()))?;
+        let bytes =
+            fs::read(&path).with_context(|| format!("read plugin blob {}", path.display()))?;
         let blob = op_blob::blob::BlobRef::new(&bytes)
             .map_err(|error| anyhow::anyhow!("invalid blob {}: {error}", path.display()))?;
         let manifest = blob
@@ -277,8 +275,8 @@ fn generate_root_grants(
     catalog_caps: &BTreeSet<String>,
 ) -> Result<(Vec<u8>, GenerateReport)> {
     validate_document(document)?;
-    let mut value: serde_json::Value = serde_json::from_slice(document)
-        .context("grant document is not JSON")?;
+    let mut value: serde_json::Value =
+        serde_json::from_slice(document).context("grant document is not JSON")?;
     let root = value
         .get_mut(ROOT_GROUP)
         .and_then(serde_json::Value::as_object_mut)
@@ -350,8 +348,8 @@ fn copy_backup(source: &Path) -> Result<PathBuf> {
 }
 
 fn restore_backup(backup: &Path, source: &Path) -> Result<()> {
-    let bytes = fs::read(backup)
-        .with_context(|| format!("read grants backup {}", backup.display()))?;
+    let bytes =
+        fs::read(backup).with_context(|| format!("read grants backup {}", backup.display()))?;
     atomic_write(source, &bytes, 0o600)
         .with_context(|| format!("restore grants from {}", backup.display()))?;
     Ok(())
@@ -411,8 +409,7 @@ fn parse_generate_args(
             "--apply-to-live" => apply = true,
             "--catalog" => {
                 catalog = Some(PathBuf::from(
-                    args.next()
-                        .context("generate --catalog requires a path")?,
+                    args.next().context("generate --catalog requires a path")?,
                 ));
             }
             other if other.starts_with('-') => {
@@ -593,10 +590,14 @@ mod tests {
     #[test]
     fn generate_adds_only_missing_root_caps_and_keeps_other_entries() {
         let document = sample_document(&["already.held"]);
-        let catalog = ["already.held", "cap.lxd.auth.get_auth_group@v1", "cap.storage.fuse.fs.chmod@v1"]
-            .into_iter()
-            .map(str::to_string)
-            .collect();
+        let catalog = [
+            "already.held",
+            "cap.lxd.auth.get_auth_group@v1",
+            "cap.storage.fuse.fs.chmod@v1",
+        ]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
         let (bytes, report) = generate_root_grants(&document, &catalog).unwrap();
         assert_eq!(report.added, 2);
         assert_eq!(report.already, 1);
@@ -617,7 +618,10 @@ mod tests {
                 "cap.storage.fuse.fs.chmod@v1"
             ]
         );
-        assert_eq!(value["$GUEST"]["capabilities"][0], "cap.data.cozo.system-graph.read@v1");
+        assert_eq!(
+            value["$GUEST"]["capabilities"][0],
+            "cap.data.cozo.system-graph.read@v1"
+        );
         assert_eq!(value["principal"]["groups"][0], "$GUEST");
     }
 

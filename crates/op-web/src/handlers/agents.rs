@@ -40,9 +40,19 @@ pub async fn list_agents_handler(
     let registry = state.agent_registry.read().await;
     let agents = registry.list_instances().await;
     drop(registry);
-    let workflows = crate::chat_router_routes::read_workflows_summaries()
-        .await
-        .map_err(|error| (StatusCode::BAD_GATEWAY, json_error(&error.to_string())))?;
+    let workflows = match crate::state_tree::read_plugin("workflows").await {
+        Ok(Some(state)) => {
+            let text = simd_json::to_string(&state).unwrap_or_else(|_| "{}".into());
+            let state: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+            state
+                .get("workflows")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+        }
+        Ok(None) => Vec::new(),
+        Err(error) => return Err((StatusCode::BAD_GATEWAY, json_error(&error.to_string()))),
+    };
     Ok(ResponseJson(
         json!({ "agents": agents, "workflows": workflows }),
     ))
@@ -111,7 +121,7 @@ pub async fn spawn_agent_handler(
     ResponseJson(request): ResponseJson<SpawnAgentRequest>,
 ) -> Result<ResponseJson<Value>, (StatusCode, ResponseJson<Value>)> {
     info!(agent_type = %request.agent_type, "sealed agent workload requested");
-    let identity = crate::handlers::chat_router::ghostbridge_metadata(&headers)
+    let identity = crate::handlers::door_identity::ghostbridge_metadata(&headers)
         .map_err(|refusal| (refusal_status(&refusal), refusal_body(&refusal)))?;
     let config = request.config.clone().unwrap_or_else(|| json!({}));
     let steps = config.get("steps");
@@ -200,7 +210,7 @@ pub async fn agent_task_handler(
             }
         }
     };
-    let identity = crate::handlers::chat_router::ghostbridge_metadata(&headers)
+    let identity = crate::handlers::door_identity::ghostbridge_metadata(&headers)
         .map_err(|refusal| (refusal_status(&refusal), refusal_body(&refusal)))?;
     let mut arguments = json!({});
     if let Some(path) = request.path {

@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+logdir=/var/log/op-dbus/op-browser-route-adapter
+install -d -m 0750 -o svlog -g svlog "$logdir"
+exec chpst -u svlog svlogd -tt "$logdir"

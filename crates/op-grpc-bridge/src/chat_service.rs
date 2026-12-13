@@ -20,7 +20,7 @@ use std::sync::Arc;
 use anyhow::{Context, anyhow};
 use op_llm::ProviderType;
 use op_llm::chat::ChatManager;
-use op_plugins::state_plugins::chat_router::{
+use op_plugins::state_plugins::threetched::{
     ChatInput, ChatOutput, ChatMessage, ChatRouterState,
 };
 use tokio::sync::Mutex;
@@ -37,7 +37,7 @@ use crate::proto::chat::{
     chat_service_server::ChatService,
 };
 
-const CHAT_PLUGIN_ID: &str = "chat_router";
+const CHAT_PLUGIN_ID: &str = "threetched";
 const ROUTER_CHAT_CAPABILITY: &str = "cap.software.threetched.chat@v1";
 
 // Conversation/tool ids are client-controlled correlation labels, never an
@@ -141,11 +141,11 @@ async fn dispatch_chat_method(
     let payload = result
         .get("result")
         .cloned()
-        .ok_or_else(|| anyhow!("chat_router.Chat returned no result payload"))?;
-    serde_json::from_value::<ChatOutput>(payload).context("invalid chat_router.Chat result")
+        .ok_or_else(|| anyhow!("threetched.Chat returned no result payload"))?;
+    serde_json::from_value::<ChatOutput>(payload).context("invalid threetched.Chat result")
 }
 
-fn provider_names(state: &op_plugins::state_plugins::chat_router::ChatRouterState, requested: &str) -> Option<Vec<String>> {
+fn provider_names(state: &op_plugins::state_plugins::threetched::ChatRouterState, requested: &str) -> Option<Vec<String>> {
     let requested = requested.trim();
     state
         .catalog
@@ -306,7 +306,7 @@ async fn execute_chat(
     Ok((route, response))
 }
 
-/// Execute the schema-declared `chat_router.Chat` method after the mutation
+/// Execute the schema-declared `threetched.Chat` method after the mutation
 /// engine has recorded the call. Provider/model selection remains owned by
 /// the projected threetched schema; `ChatManager` only performs the resolved
 /// upstream call.
@@ -317,7 +317,7 @@ pub(crate) async fn dispatch_schema_chat(
 ) -> anyhow::Result<ChatOutput> {
     let messages = if input.messages.is_empty() {
         if input.message.trim().is_empty() {
-            return Err(anyhow!("chat_router.Chat requires message or messages"));
+            return Err(anyhow!("threetched.Chat requires message or messages"));
         }
         vec![op_llm::ChatMessage {
             role: "user".to_string(),
@@ -603,7 +603,7 @@ impl ChatService for ChatServiceImpl {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use op_plugins::state_plugins::chat_router::ChatRouterPlugin;
+    use op_plugins::state_plugins::threetched::ChatRouterPlugin;
 
     fn identity(principal_id: &str, session_id: &str) -> GhostbridgeIdentity {
         GhostbridgeIdentity {
@@ -623,7 +623,7 @@ mod tests {
 
     #[test]
     fn chat_service_binding_matches_router_schema() {
-        let schema = op_plugins::state_plugins::chat_router::chat_router_plugin_schema();
+        let schema = op_plugins::state_plugins::threetched::threetched_plugin_schema();
         let chat = schema.methods.get("Chat").expect("Chat method");
 
         assert_eq!(schema.name, CHAT_PLUGIN_ID);
@@ -737,7 +737,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn chat_dispatch_reaches_the_chat_router_backend() {
+    async fn chat_dispatch_reaches_the_threetched_backend() {
         use crate::human_principal_dispatch::tests::{pk, register, temp_cozo};
         use crate::identity_sled_dispatch::{IdentitySledStore, tests::write_identity};
         use op_plugins::state_plugins::{
@@ -855,7 +855,7 @@ mod tests {
 
         let message = error.to_string();
         assert!(
-            message.contains("chat_router health status is 'fixture-offline', expected 'ok'"),
+            message.contains("threetched health status is 'fixture-offline', expected 'ok'"),
             "{error}"
         );
     }

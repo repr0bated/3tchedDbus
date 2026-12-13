@@ -30,7 +30,9 @@ impl<'a> Cursor<'a> {
         self.0 = tail;
         Ok(head)
     }
-    fn u8(&mut self) -> Result<usize> { Ok(self.take(1)?[0] as usize) }
+    fn u8(&mut self) -> Result<usize> {
+        Ok(self.take(1)?[0] as usize)
+    }
     fn u16(&mut self) -> Result<usize> {
         let bytes = self.take(2)?;
         Ok(u16::from_be_bytes([bytes[0], bytes[1]]) as usize)
@@ -39,8 +41,14 @@ impl<'a> Cursor<'a> {
         let bytes = self.take(3)?;
         Ok(((bytes[0] as usize) << 16) | ((bytes[1] as usize) << 8) | bytes[2] as usize)
     }
-    fn vec8(&mut self) -> Result<&'a [u8]> { let length = self.u8()?; self.take(length) }
-    fn vec16(&mut self) -> Result<&'a [u8]> { let length = self.u16()?; self.take(length) }
+    fn vec8(&mut self) -> Result<&'a [u8]> {
+        let length = self.u8()?;
+        self.take(length)
+    }
+    fn vec16(&mut self) -> Result<&'a [u8]> {
+        let length = self.u16()?;
+        self.take(length)
+    }
 }
 
 /// Parse the first TLS record. Refuses anything that is not a single-record
@@ -55,14 +63,23 @@ pub fn parse_client_hello(buffer: &[u8]) -> Result<ClientHello> {
     ensure!(buffer[1] == 0x03, "not a TLS record version");
     let record_len = u16::from_be_bytes([buffer[3], buffer[4]]) as usize;
     let total = RECORD_HEADER + record_len;
-    ensure!(record_len > 0 && total <= MAX_CLIENT_HELLO, "ClientHello record size out of bounds");
+    ensure!(
+        record_len > 0 && total <= MAX_CLIENT_HELLO,
+        "ClientHello record size out of bounds"
+    );
     if buffer.len() < total {
         return Ok(ClientHello::Incomplete(total));
     }
     let mut record = Cursor(&buffer[RECORD_HEADER..total]);
-    ensure!(record.u8()? == 1, "first handshake message is not ClientHello");
+    ensure!(
+        record.u8()? == 1,
+        "first handshake message is not ClientHello"
+    );
     let hello_len = record.u24()?;
-    ensure!(hello_len <= record.0.len(), "ClientHello spans more than one record");
+    ensure!(
+        hello_len <= record.0.len(),
+        "ClientHello spans more than one record"
+    );
     let mut hello = Cursor(record.take(hello_len)?);
     hello.take(2 + 32)?; // legacy_version, random
     hello.vec8()?; // legacy_session_id
@@ -79,14 +96,22 @@ pub fn parse_client_hello(buffer: &[u8]) -> Result<ClientHello> {
                 let mut list = Cursor(Cursor(data).vec16()?);
                 let name_type = list.u8()?;
                 let name = list.vec16()?;
-                ensure!(name_type == 0 && list.0.is_empty(), "server_name is not one host_name");
-                ensure!(!name.is_empty() && name.len() <= 253 && name.is_ascii(), "server_name is malformed");
+                ensure!(
+                    name_type == 0 && list.0.is_empty(),
+                    "server_name is not one host_name"
+                );
+                ensure!(
+                    !name.is_empty() && name.len() <= 253 && name.is_ascii(),
+                    "server_name is malformed"
+                );
                 server_name = Some(String::from_utf8(name.to_vec())?);
             }
             _ => {}
         }
     }
-    server_name.map(ClientHello::ServerName).context("ClientHello has no server_name")
+    server_name
+        .map(ClientHello::ServerName)
+        .context("ClientHello has no server_name")
 }
 
 fn set_rcvlowat(stream: &TcpStream, bytes: usize) -> Result<()> {
@@ -142,7 +167,9 @@ pub async fn peek_server_name(stream: &TcpStream, deadline: Duration) -> Result<
         loop {
             set_rcvlowat(stream, wanted)?;
             stream.readable().await?;
-            let read = match stream.try_io(Interest::READABLE, || peek_at_least(stream, &mut buffer, wanted)) {
+            let read = match stream.try_io(Interest::READABLE, || {
+                peek_at_least(stream, &mut buffer, wanted)
+            }) {
                 Ok(read) => read,
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => continue,
                 Err(error) => return Err(error).context("peek ClientHello"),
@@ -205,8 +232,14 @@ mod tests {
     #[test]
     fn short_input_asks_for_the_whole_record() {
         let record = hello(&sni("abc.perspective.3tched.com"));
-        assert_eq!(parse_client_hello(&record[..3]).unwrap(), ClientHello::Incomplete(5));
-        assert_eq!(parse_client_hello(&record[..20]).unwrap(), ClientHello::Incomplete(record.len()));
+        assert_eq!(
+            parse_client_hello(&record[..3]).unwrap(),
+            ClientHello::Incomplete(5)
+        );
+        assert_eq!(
+            parse_client_hello(&record[..20]).unwrap(),
+            ClientHello::Incomplete(record.len())
+        );
     }
 
     #[test]
@@ -258,7 +291,9 @@ mod tests {
             stream
         });
         let (mut accepted, _) = listener.accept().await.unwrap();
-        let name = peek_server_name(&accepted, Duration::from_secs(2)).await.unwrap();
+        let name = peek_server_name(&accepted, Duration::from_secs(2))
+            .await
+            .unwrap();
         assert_eq!(name, "abc.perspective.3tched.com");
         let mut received = vec![0u8; record.len()];
         accepted.read_exact(&mut received).await.unwrap();

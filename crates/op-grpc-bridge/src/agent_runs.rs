@@ -24,7 +24,7 @@ use op_plugins::state_plugins::ctl_plane_chatbot::{RunAction, RunRecord, RunStat
 use op_plugins::state_plugins::ctl_plane_chatbot_methods::{
     CompletedAgentRun, build_completed_agent_run,
 };
-use op_plugins::state_plugins::chat_router::{ChatInput, ChatOutput, ChatMessage};
+use op_plugins::state_plugins::threetched::{ChatInput, ChatOutput, ChatMessage};
 use tokio::sync::{Mutex, mpsc};
 
 use crate::mutation_engine::MutationEngine;
@@ -63,7 +63,7 @@ impl Completer for RouterCompleter {
             &scope.session_id,
             &scope.session_genesis,
         )?;
-        crate::chat_router_runtime::ChatRouterRuntimeClient::from_env()
+        crate::threetched_runtime::RemovedRouterClient::from_env()
             .with_sealed_identity(Some(&sealed_identity))
             .chat_under_guard(input)
             .await

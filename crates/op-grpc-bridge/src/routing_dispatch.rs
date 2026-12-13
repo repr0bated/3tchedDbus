@@ -54,13 +54,13 @@ impl CallContext {
         let runtime = tokio::runtime::Handle::current();
         move || {
             runtime.block_on(async move {
-                let caller = crate::chat_router_admission::RouterCaller {
+                let caller = crate::threetched_admission::RouterCaller {
                     actor: actor.clone(),
                     capability: Some(capability),
                     session: Some(session),
                     genesis: Some(genesis),
                 };
-                crate::chat_router_admission::readmit_call(
+                crate::threetched_admission::readmit_call(
                     &engine, &admitted, plugin, &method, &caller,
                 )
                 .await?;

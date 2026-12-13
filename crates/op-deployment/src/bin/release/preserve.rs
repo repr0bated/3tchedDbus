@@ -452,25 +452,26 @@ pub fn plan(state: &mut State, inventory: &Inventory, approval: &Approval) -> Re
             }
             // Missing service/log directories are described separately and created before member intents.
             if let Some(parent) = path.parent()
-                && !parent.try_exists()? && parent != base
-                    && !state
-                        .journal
-                        .as_ref()
-                        .unwrap()
-                        .preserved
-                        .iter()
-                        .any(|p| p.path == parent)
-                    {
-                        state.journal.as_mut().unwrap().preserved.push(Preserved {
-                            path: parent.into(),
-                            backup: backup(parent, &transaction)?,
-                            fingerprint: None,
-                            replacement: "service-directory".into(),
-                            replacement_sha256: None,
-                            original: Vec::new(),
-                        });
-                        state.save()?;
-                    }
+                && !parent.try_exists()?
+                && parent != base
+                && !state
+                    .journal
+                    .as_ref()
+                    .unwrap()
+                    .preserved
+                    .iter()
+                    .any(|p| p.path == parent)
+            {
+                state.journal.as_mut().unwrap().preserved.push(Preserved {
+                    path: parent.into(),
+                    backup: backup(parent, &transaction)?,
+                    fingerprint: None,
+                    replacement: "service-directory".into(),
+                    replacement_sha256: None,
+                    original: Vec::new(),
+                });
+                state.save()?;
+            }
             let content = stub(name, member);
             if path
                 .parent()

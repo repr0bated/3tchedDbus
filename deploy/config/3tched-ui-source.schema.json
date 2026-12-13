@@ -19,10 +19,11 @@
         },
         "branch": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9._/-]+$"
+          "const": "dev"
         },
         "commit": {
-          "type": "string",
+          "type": ["string", "null"],
+          "description": "Set only to an immutable canonical container UI commit. Null blocks new builds.",
           "pattern": "^[0-9a-f]{40}$"
         }
       }
@@ -32,7 +33,7 @@
       "additionalProperties": false,
       "required": ["command", "node_max_old_space_mb", "default_jobs"],
       "properties": {
-        "command": { "const": "npm run build" },
+        "command": { "const": "npm run build:container" },
         "node_max_old_space_mb": {
           "type": "integer",
           "minimum": 512,

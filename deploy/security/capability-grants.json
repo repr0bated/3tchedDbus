@@ -460,6 +460,11 @@
       "cap.data.cozo.system-graph.read@v1"
     ]
   },
+  "$EXECUTION-AGENT": {
+    "capabilities": [
+      "cap.service.identity-sled.container.exec@v1"
+    ]
+  },
   "c9bdf32e-811d-2495-b688-277c9e5c4d36": {
     "display_alias": "jeremy-remote-wg",
     "groups": [
@@ -743,11 +748,15 @@
       "$SUPERADMIN"
     ],
     "capabilities": [
+      "cap.service.execution-delegation.manage@v1",
+      "cap.service.execution-delegation.read@v1",
+      "cap.service.execution-delegation.resolve@v1",
       "cap.software.chat-router.generation.cancel@v1",
       "cap.software.chat-router.generation.delete@v1",
       "cap.software.chat-router.generation.read@v1",
       "cap.software.chat-router.generation.recover@v1",
       "cap.software.chat-router.generation.start@v1",
+      "identity_sled.write",
       "openflow.read"
     ]
   },
@@ -768,6 +777,7 @@
       "cap.identity.api.identity.self@v1",
       "cap.identity.dbus.bind@v1",
       "cap.identity.sled.root_repair@v1",
+      "cap.network.browser-carrier.open@v1",
       "cap.network.emqx.hooks.configure@v1",
       "cap.network.emqx.hooks.list@v1",
       "cap.network.emqx.hooks.status.get@v1",

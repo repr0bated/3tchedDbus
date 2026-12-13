@@ -86,6 +86,7 @@ fn refuse_direct_shm_only(node: &crate::namespace::Node) -> Result<(), NodeError
         NodeKind::File(source) => matches!(
             source,
             FileSource::Capabilities { .. }
+                | FileSource::Publications
                 | FileSource::MethodInput { .. }
                 | FileSource::MethodOutput { .. }
                 | FileSource::MethodMetadata { .. }

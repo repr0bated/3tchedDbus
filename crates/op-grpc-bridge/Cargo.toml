@@ -49,8 +49,7 @@ jsonschema = { workspace = true }
 # model_registry maintains the root-owned provider list (one TOML authority
 # for the whole provider set, including its credential-gate columns).
 toml = { workspace = true }
-# HTTP client used by the chat_router runtime integration. Cognitive-tool dispatch
-# itself is in-process behind MutationEngine and does not use this dependency.
+# HTTP client for the loopback gateway, provider model registry and compliance proxy.
 reqwest = { workspace = true }
 
 # Internal crates
@@ -71,13 +70,14 @@ op-execution-tracker = { workspace = true }
 op-xray-daemon = { path = "../op-xray-daemon" }
 _3tched-fs = { path = "../_3tched-fs" }
 fuser = { version = "0.16", default-features = false, features = ["abi-7-31"] }
-nix = { version = "0.28", features = ["fs", "signal", "user"] }
+nix = { version = "0.28", features = ["fs", "signal", "socket", "uio", "user"] }
 socket2 = "0.6"
 
 # Zero-copy shared memory (1:1 Direct Read)
 memmap2 = { workspace = true }
 hex = { workspace = true }
 libc = "0.2"
+constant_time_eq = "0.4.2"
 libloading = "0.8"
 zeroize = "1"
 sha2 = { workspace = true }
@@ -139,6 +139,16 @@ test = false
 [[bin]]
 name = "op-decoy-network"
 path = "src/bin/op-decoy-network.rs"
+test = false
+
+[[bin]]
+name = "op-browser-route-adapter"
+path = "src/bin/op-browser-route-adapter.rs"
+test = false
+
+[[bin]]
+name = "op-perspective-tls-projector"
+path = "src/bin/op-perspective-tls-projector.rs"
 test = false
 
 [[test]]

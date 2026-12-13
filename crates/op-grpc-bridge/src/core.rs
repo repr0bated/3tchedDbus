@@ -16,20 +16,21 @@ use tokio::sync::broadcast;
 
 #[path = "core_operations.rs"]
 mod operations;
-#[path = "core_persistence.rs"]
-mod persistence;
-#[path = "core_snowball_ledger.rs"]
-pub(crate) mod snowball_ledger;
-#[path = "core_snowball_edges.rs"]
-pub(crate) mod snowball_edges;
-#[path = "core_projection.rs"]
-mod projection;
 #[path = "core_orchestration.rs"]
 mod orchestration;
-pub use orchestration::{OrchestrationCommit, OrchestrationRecord};
-pub(crate) use orchestration::{OrchestrationWriter, OwnerDefinition, DefinitionApprovalState};
-use orchestration::OrchestrationDelta;
+#[path = "core_persistence.rs"]
+mod persistence;
+pub(crate) use persistence::COMMIT_NOTICE_CAPACITY;
+#[path = "core_projection.rs"]
+mod projection;
+#[path = "core_snowball_edges.rs"]
+pub(crate) mod snowball_edges;
+#[path = "core_snowball_ledger.rs"]
+pub(crate) mod snowball_ledger;
 pub use operations::MethodOperation;
+use orchestration::OrchestrationDelta;
+pub(crate) use orchestration::{DefinitionApprovalState, OrchestrationWriter, OwnerDefinition};
+pub use orchestration::{OrchestrationCommit, OrchestrationRecord};
 
 /// Result of `op-grpc-bridge acknowledge-omitted`.
 ///
@@ -55,7 +56,9 @@ pub struct AcknowledgedOmission {
 /// use `OP_BRIDGE_SNOWBALL_LEDGER_DIR` / the chatbot identity sled. The tail
 /// is not folded. Derived state stays the previous checkpoint, or empty when
 /// there was no checkpoint.
-pub fn acknowledge_omitted_ledger(dir: Option<&std::path::Path>) -> anyhow::Result<AcknowledgedOmission> {
+pub fn acknowledge_omitted_ledger(
+    dir: Option<&std::path::Path>,
+) -> anyhow::Result<AcknowledgedOmission> {
     let owned;
     let root = match dir {
         Some(dir) => dir,
@@ -682,6 +685,7 @@ struct BridgeCoreInner {
     fixture: Option<FixtureCore>,
     persistent: Option<Mutex<persistence::PersistentCore>>,
     notice_tx: Option<broadcast::Sender<StateNotice>>,
+    publication_ready: tokio::sync::Notify,
 }
 
 /// The bridge: catalog truth, state store, journal, router and fan-out.
@@ -710,6 +714,7 @@ impl BridgeCore {
                 }),
                 persistent: None,
                 notice_tx: None,
+                publication_ready: Default::default(),
             }),
         }
     }
@@ -726,6 +731,9 @@ impl BridgeCore {
             .notice_tx
             .as_ref()
             .expect("durable production notifier required")
+    }
+    pub(crate) fn publication_ready(&self) -> &tokio::sync::Notify {
+        &self.inner.publication_ready
     }
 
     /// The route source of truth.

@@ -143,7 +143,7 @@ impl WorkspaceRuntime {
             documents,
             gallery,
             cron: crate::cron_methods::CronMethods::new(Arc::new(
-                crate::cron_gateway::ChatRouterCronGateway::production(),
+                crate::cron_gateway::LoopbackCronGateway::production(),
             )),
             projects: project::Projects::new(),
             routing: routing::Routing::new()?,

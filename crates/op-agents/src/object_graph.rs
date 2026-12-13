@@ -1,17 +1,32 @@
 //! Pure authored object graph contracts, independent of role/workstack lifecycle.
-use std::collections::BTreeMap;
 use schemars::JsonSchema;
-use serde::{Serialize,Deserialize};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(rename_all="snake_case")]
-pub enum DefinitionStatus { Enabled, Disabled, Retired }
+#[serde(rename_all = "snake_case")]
+pub enum DefinitionStatus {
+    Enabled,
+    Disabled,
+    Retired,
+}
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
-#[serde(tag="kind", rename_all="snake_case", deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ObjectBinding {
-    Operation { method: String, required_capability: String },
-    ReadProperty { property: String, read_capability: String },
-    AgentRecipe { recipe_id: String, recipe_version: u64, method: String, required_capability: String },
+    Operation {
+        method: String,
+        required_capability: String,
+    },
+    ReadProperty {
+        property: String,
+        read_capability: String,
+    },
+    AgentRecipe {
+        recipe_id: String,
+        recipe_version: u64,
+        method: String,
+        required_capability: String,
+    },
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -60,8 +75,16 @@ pub struct ObjectWorkflow {
     pub connections: Vec<ObjectConnection>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
-#[serde(tag="kind",rename_all="snake_case",deny_unknown_fields)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CheckpointRequirement {
-    Approval { approver_capability: String, preview: String },
-    Input { approver_capability: String, preview: String, response_schema: Value, input_port: String },
+    Approval {
+        approver_capability: String,
+        preview: String,
+    },
+    Input {
+        approver_capability: String,
+        preview: String,
+        response_schema: Value,
+        input_port: String,
+    },
 }

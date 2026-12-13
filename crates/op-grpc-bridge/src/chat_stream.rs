@@ -47,7 +47,10 @@ static TURNS: LazyLock<Mutex<HashMap<Uuid, Turn>>> = LazyLock::new(|| Mutex::new
 /// publishes no parts while it runs and the receipt carries the answer.
 pub(crate) fn enabled() -> bool {
     !std::env::var("OP_CHAT_STREAM").is_ok_and(|value| {
-        matches!(value.trim().to_ascii_lowercase().as_str(), "off" | "0" | "false" | "disabled")
+        matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "off" | "0" | "false" | "disabled"
+        )
     })
 }
 
@@ -58,7 +61,10 @@ pub(crate) fn open(operation: Uuid) -> TurnGuard {
     if let Ok(mut turns) = TURNS.lock() {
         turns.retain(|_, turn| turn.touched.elapsed() < STALE);
         if turns.len() >= LIVE_TURNS
-            && let Some(oldest) = turns.iter().min_by_key(|(_, turn)| turn.touched).map(|(id, _)| *id)
+            && let Some(oldest) = turns
+                .iter()
+                .min_by_key(|(_, turn)| turn.touched)
+                .map(|(id, _)| *id)
         {
             turns.remove(&oldest);
         }
@@ -76,7 +82,10 @@ pub(crate) fn open(operation: Uuid) -> TurnGuard {
             },
         );
     }
-    TurnGuard { operation, cancelled }
+    TurnGuard {
+        operation,
+        cancelled,
+    }
 }
 
 pub(crate) struct TurnGuard {
@@ -88,7 +97,9 @@ impl TurnGuard {
     /// Append one UI message stream part to the live view.
     pub(crate) fn push(&self, part: Value) {
         let Ok(mut turns) = TURNS.lock() else { return };
-        let Some(turn) = turns.get_mut(&self.operation) else { return };
+        let Some(turn) = turns.get_mut(&self.operation) else {
+            return;
+        };
         if !turn.publish || turn.full {
             return;
         }
@@ -121,7 +132,11 @@ impl TurnGuard {
     /// Resolves once the turn's caller cancels it.
     pub(crate) async fn cancelled(&self) {
         let mut cancelled = self.cancelled.clone();
-        let evicted = cancelled.wait_for(|cancelled| *cancelled).await.map(|_| ()).is_err();
+        let evicted = cancelled
+            .wait_for(|cancelled| *cancelled)
+            .await
+            .map(|_| ())
+            .is_err();
         if evicted {
             // Evicted from the live table: nothing can cancel it any more.
             std::future::pending::<()>().await;
@@ -140,13 +155,22 @@ impl Drop for TurnGuard {
 /// A delta's length as JSON string content: quotes, backslashes and control
 /// characters are escaped (at most six bytes each).
 fn escaped_len(text: &str) -> usize {
-    text.len() + text.bytes().filter(|byte| *byte < 0x20 || matches!(byte, b'"' | b'\\')).count() * 5
+    text.len()
+        + text
+            .bytes()
+            .filter(|byte| *byte < 0x20 || matches!(byte, b'"' | b'\\'))
+            .count()
+            * 5
 }
 
 /// Cancel a running turn. `false` when no turn with this operation id runs.
 pub(crate) fn cancel(operation: Uuid) -> bool {
-    let Ok(turns) = TURNS.lock() else { return false };
-    let Some(turn) = turns.get(&operation) else { return false };
+    let Ok(turns) = TURNS.lock() else {
+        return false;
+    };
+    let Some(turn) = turns.get(&operation) else {
+        return false;
+    };
     turn.cancel.send_replace(true);
     true
 }
@@ -159,7 +183,11 @@ pub(crate) fn snapshot(operation: Uuid) -> Option<Vec<u8>> {
     if !turn.publish {
         return None;
     }
-    if turn.document.as_ref().is_none_or(|(revision, _)| *revision != turn.revision) {
+    if turn
+        .document
+        .as_ref()
+        .is_none_or(|(revision, _)| *revision != turn.revision)
+    {
         let document = serde_json::to_vec(&json!({
             "stream": { "revision": turn.revision, "parts": turn.parts }
         }))
@@ -213,6 +241,8 @@ mod tests {
         let operation = Uuid::new_v4();
         let turn = open(operation);
         assert!(cancel(operation));
-        tokio::time::timeout(Duration::from_secs(1), turn.cancelled()).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(1), turn.cancelled())
+            .await
+            .unwrap();
     }
 }

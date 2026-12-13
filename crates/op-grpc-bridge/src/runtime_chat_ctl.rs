@@ -87,11 +87,42 @@ impl ChatbotBackend {
         args: &Value,
     ) -> Result<BackendOutcome> {
         if method == "Chat" {
-            let result = ctx
-                .runtime
-                .call_nested(ctx.caller, "chat_router", "Chat", args.clone())
-                .await?;
-            return Ok(super::unchanged(ctx, result.result));
+            let message = args
+                .get("message")
+                .and_then(|value| value.as_str())
+                .map(str::to_owned)
+                .or_else(|| {
+                    args.get("messages")
+                        .and_then(|value| value.as_array())
+                        .and_then(|items| items.last())
+                        .and_then(|item| item.get("content"))
+                        .and_then(|value| value.as_str())
+                        .map(str::to_owned)
+                })
+                .unwrap_or_default();
+            let alias = super::chat_agent_alias(
+                ctx,
+                op_plugins::state_plugins::project::ChatMode::ControlPlane,
+            )
+            .await?;
+            let text = crate::gateway_chat::reply(
+                &alias,
+                &ctx.caller.principal_id,
+                ctx.operation_id,
+                &message,
+            )
+            .await
+            .map_err(|reason| anyhow::anyhow!(reason))?;
+            return Ok(super::unchanged(
+                ctx,
+                serde_json::json!({
+                    "content": text,
+                    "provider": "",
+                    "model": "",
+                    "finish_reason": "stop",
+                    "usage": {},
+                }),
+            ));
         }
         let guard = self.operation.clone().lock_owned().await;
         ctx.runtime

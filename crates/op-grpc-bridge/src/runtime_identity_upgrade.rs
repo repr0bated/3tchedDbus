@@ -1,8 +1,32 @@
 //! Explicit own-native-root cutover. Credentials, sled and the entire old root survive.
+//! Human plans remain externally digest-pinned; the configured service derives
+//! its self-only plan from one finalized, digest-pinned Golden receipt.
 use super::*;
+use crate::runtime::CallerAuthority;
 use op_cozo_store::NativeRootUpgradeJournal;
+use op_plugins::state_plugins::identity_sled::{
+    UpgradeOwnNativeRootInput, UpgradeOwnNativeRootOutput,
+};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use sha2::{Digest as _, Sha256};
+use std::{
+    ffi::CString,
+    fs::{self, File, OpenOptions},
+    io::{self, Read},
+    os::{
+        fd::{AsRawFd, FromRawFd},
+        unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    },
+    path::{Component, Path},
+};
+
+const LEGACY_PLAN_DIR: &str = "/var/lib/op-dbus/identity-provision-plans";
+const RELEASE_RECEIPT_ROOT: &str = "/var/lib/opdbus-release";
+const MAX_RELEASE_RECEIPTS: usize = 128;
+const MAX_RELEASE_RECEIPT_BYTES: u64 = 128 * 1024;
+const BTRFS_STATFS_MAGIC: libc::c_long = 0x9123_683e;
+const BTRFS_IOC_FS_INFO: libc::c_ulong = 0x8400_941f;
+const BTRFS_IOC_GET_SUBVOL_INFO: libc::c_ulong = 0x81f8_943c;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -23,28 +47,624 @@ struct UpgradePlan {
     idmap_current: String,
     idmap_next: String,
     idmap_last_state: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    release_receipt_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    release_receipt_sha256: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UpgradeAuthority {
+    HumanSelf,
+    ControlPlaneServiceSelf,
 }
 
 fn validate_idmap(text: &str, isolated_host_uid: u32) -> anyhow::Result<()> {
     let mappings: JsonValue = serde_json::from_str(text)?;
-    let entries = mappings.as_array().context("native idmap is not an array")?;
-    ensure!(isolated_host_uid >= 65536 && entries.len() == 2 && entries.iter().all(|entry|
-        entry["Hostid"].as_u64() == Some(u64::from(isolated_host_uid))
-            && entry["Nsid"] == 0 && entry["Maprange"] == 65536)
-        && entries.iter().filter(|entry| entry["Isuid"] == true && entry["Isgid"] == false).count() == 1
-        && entries.iter().filter(|entry| entry["Isgid"] == true && entry["Isuid"] == false).count() == 1,
-        "native UID/GID maps do not describe the isolated guest root");
+    let entries = mappings
+        .as_array()
+        .context("native idmap is not an array")?;
+    ensure!(
+        isolated_host_uid >= 65536
+            && entries.len() == 2
+            && entries.iter().all(|entry| entry["Hostid"].as_u64()
+                == Some(u64::from(isolated_host_uid))
+                && entry["Nsid"] == 0
+                && entry["Maprange"] == 65536)
+            && entries
+                .iter()
+                .filter(|entry| entry["Isuid"] == true && entry["Isgid"] == false)
+                .count()
+                == 1
+            && entries
+                .iter()
+                .filter(|entry| entry["Isgid"] == true && entry["Isuid"] == false)
+                .count()
+                == 1,
+        "native UID/GID maps do not describe the isolated guest root"
+    );
     Ok(())
 }
 
+fn valid_release_receipt_path(value: &str) -> bool {
+    let path = Path::new(value);
+    let Ok(relative) = path.strip_prefix(RELEASE_RECEIPT_ROOT) else {
+        return false;
+    };
+    let components: Vec<_> = relative.components().collect();
+    matches!(
+        components.as_slice(),
+        [Component::Normal(directory), Component::Normal(file)]
+            if file.as_encoded_bytes() == b"receipt.json"
+                && !directory.as_encoded_bytes().is_empty()
+                && directory.as_encoded_bytes().len() <= 128
+                && directory.as_encoded_bytes().iter().all(|byte|
+                    byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'_' | b'.'))
+    )
+}
+
+fn trusted_release_receipt_bytes(path: &Path) -> anyhow::Result<Vec<u8>> {
+    let text = path
+        .to_str()
+        .context("Golden receipt path is not UTF-8")?;
+    ensure!(
+        valid_release_receipt_path(text),
+        "Golden receipt path is outside the private release receipt root"
+    );
+    for directory in [Path::new(RELEASE_RECEIPT_ROOT), path.parent().context("receipt parent absent")?]
+    {
+        let metadata = fs::symlink_metadata(directory)?;
+        ensure!(
+            metadata.is_dir()
+                && !metadata.file_type().is_symlink()
+                && metadata.uid() == 0
+                && metadata.permissions().mode() & 0o022 == 0,
+            "Golden receipt directory is not root-controlled"
+        );
+    }
+    let mut file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_CLOEXEC | libc::O_NOFOLLOW)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    ensure!(
+        metadata.is_file()
+            && metadata.uid() == 0
+            && metadata.nlink() == 1
+            && metadata.permissions().mode() & 0o077 == 0
+            && metadata.len() <= MAX_RELEASE_RECEIPT_BYTES,
+        "Golden receipt is not a private bounded root-owned regular file"
+    );
+    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    file.by_ref()
+        .take(MAX_RELEASE_RECEIPT_BYTES + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 <= MAX_RELEASE_RECEIPT_BYTES,
+        "Golden receipt is oversized"
+    );
+    Ok(bytes)
+}
+
+#[derive(Clone, Debug)]
+struct GoldenReceiptPins {
+    path: String,
+    sha256: String,
+    seed_name: String,
+    seed_uuid: String,
+    seed_id: u64,
+    seed_metadata_sha256: String,
+    pool_fsid: String,
+    runtime_manifest_sha256: String,
+    catalog_manifest_sha256: String,
+    ui_tree_sha256: String,
+    binaries: Vec<(String, String)>,
+}
+
+fn required_text<'a>(value: &'a JsonValue, pointer: &str) -> anyhow::Result<&'a str> {
+    value
+        .pointer(pointer)
+        .and_then(JsonValue::as_str)
+        .with_context(|| format!("Golden receipt field {pointer} is absent"))
+}
+
+fn required_binary(
+    value: &JsonValue,
+    name: &str,
+    expected_path: &str,
+) -> anyhow::Result<String> {
+    let entry = value
+        .get("binaries")
+        .and_then(JsonValue::as_object)
+        .and_then(|binaries| binaries.get(name))
+        .with_context(|| format!("Golden receipt binary {name} is absent"))?;
+    let path = entry["path"]
+        .as_str()
+        .context("Golden receipt binary path is absent")?;
+    let digest = entry["sha256"]
+        .as_str()
+        .context("Golden receipt binary digest is absent")?;
+    ensure!(
+        path == expected_path && root_repair::valid_digest(digest),
+        "Golden receipt binary {name} path or digest differs"
+    );
+    Ok(digest.to_owned())
+}
+
+fn parse_release_receipt(
+    path: &Path,
+    expected_digest: &str,
+    bytes: &[u8],
+) -> anyhow::Result<GoldenReceiptPins> {
+    ensure!(
+        root_repair::valid_digest(expected_digest)
+            && hex::encode(Sha256::digest(bytes)) == expected_digest,
+        "Golden receipt digest mismatch"
+    );
+    let value: JsonValue = serde_json::from_slice(bytes)?;
+    let seed_name = required_text(&value, "/seed_location/seed_name")?;
+    let seed_uuid = required_text(&value, "/seed_uuid")?;
+    let seed_metadata = required_text(&value, "/seed_metadata_sha256")?;
+    let pool_fsid = required_text(&value, "/pool_fsid")?;
+    let runtime_manifest = required_text(&value, "/runtime_manifest_sha256")?;
+    let catalog_manifest = required_text(&value, "/catalog_manifest_sha256")?;
+    let ui_tree = required_text(&value, "/ui_tree_sha256")?;
+    let seed_id = value["seed_id"]
+        .as_u64()
+        .context("Golden receipt seed ID is absent")?;
+    let seed_path = format!("/var/lib/incus/storage-pools/3tched-pool/images/{seed_name}");
+    ensure!(
+        value["phase"].as_str() == Some("finalized")
+            && value["runtime_staged"].as_bool() == Some(true)
+            && value["seed"].as_str() == Some(seed_path.as_str())
+            && value["seed_location"]["incus_dir"].as_str() == Some("/var/lib/incus")
+            && value["seed_location"]["pool"].as_str() == Some("3tched-pool")
+            && value["seed_location"]["seed_dir"].as_str() == Some("images")
+            && seed_name.starts_with("@golden-")
+            && seed_name.len() <= 128
+            && seed_name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'@'))
+            && uuid::Uuid::parse_str(seed_uuid).is_ok_and(|uuid| uuid.to_string() == seed_uuid)
+            && uuid::Uuid::parse_str(pool_fsid).is_ok_and(|uuid| uuid.to_string() == pool_fsid)
+            && seed_id >= 256
+            && [seed_metadata, runtime_manifest, catalog_manifest, ui_tree]
+                .into_iter()
+                .all(root_repair::valid_digest),
+        "Golden receipt is not a finalized same-pool guest release"
+    );
+    let fuse_sha256 = required_binary(
+        &value,
+        "3tched-fs",
+        "/usr/local/libexec/op-dbus/bin/3tched-fs",
+    )?;
+    let bridge_sha256 = required_binary(
+        &value,
+        "op-grpc-bridge",
+        "/usr/local/libexec/op-dbus/bin/op-grpc-bridge",
+    )?;
+    let tunnel_sha256 = required_binary(
+        &value,
+        "op-tunnel-door",
+        "/usr/local/libexec/op-dbus/bin/op-tunnel-door",
+    )?;
+    let accept_sha256 =
+        required_binary(&value, "op-identity-accept", "/usr/local/bin/op-identity-accept")?;
+    let chat_route_sha256 = required_binary(&value, "chat-route", "/usr/local/bin/chat-route")?;
+    Ok(GoldenReceiptPins {
+        path: path
+            .to_str()
+            .context("Golden receipt path is not UTF-8")?
+            .to_owned(),
+        sha256: expected_digest.to_owned(),
+        seed_name: seed_name.to_owned(),
+        seed_uuid: seed_uuid.to_owned(),
+        seed_id,
+        seed_metadata_sha256: seed_metadata.to_owned(),
+        pool_fsid: pool_fsid.to_owned(),
+        runtime_manifest_sha256: runtime_manifest.to_owned(),
+        catalog_manifest_sha256: catalog_manifest.to_owned(),
+        ui_tree_sha256: ui_tree.to_owned(),
+        binaries: vec![
+            ("/usr/local/libexec/op-dbus/bin/3tched-fs".into(), fuse_sha256),
+            (
+                "/usr/local/libexec/op-dbus/bin/op-grpc-bridge".into(),
+                bridge_sha256,
+            ),
+            (
+                "/usr/local/libexec/op-dbus/bin/op-tunnel-door".into(),
+                tunnel_sha256,
+            ),
+            ("/usr/local/bin/op-identity-accept".into(), accept_sha256),
+            ("/usr/local/bin/chat-route".into(), chat_route_sha256),
+        ],
+    })
+}
+
+fn find_release_receipt(digest: &str) -> anyhow::Result<GoldenReceiptPins> {
+    ensure!(
+        root_repair::valid_digest(digest),
+        "release_receipt_sha256 must be 64 lowercase hex digits"
+    );
+    let root = Path::new(RELEASE_RECEIPT_ROOT);
+    let root_metadata = fs::symlink_metadata(root)?;
+    ensure!(
+        root_metadata.is_dir()
+            && !root_metadata.file_type().is_symlink()
+            && root_metadata.uid() == 0
+            && root_metadata.permissions().mode() & 0o022 == 0,
+        "Golden receipt root is not root-controlled"
+    );
+    let mut matches = Vec::new();
+    let mut entries = 0usize;
+    for entry in fs::read_dir(root)? {
+        let entry = entry?;
+        entries = entries.checked_add(1).context("receipt entry count overflow")?;
+        ensure!(
+            entries <= MAX_RELEASE_RECEIPTS,
+            "too many Golden release receipts to select safely"
+        );
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let path = entry.path().join("receipt.json");
+        if !path.is_file() || path.symlink_metadata()?.file_type().is_symlink() {
+            continue;
+        }
+        let bytes = trusted_release_receipt_bytes(&path)?;
+        if hex::encode(Sha256::digest(&bytes)) == digest {
+            matches.push(parse_release_receipt(&path, digest, &bytes)?);
+        }
+    }
+    ensure!(
+        matches.len() == 1,
+        "finalized Golden receipt digest is absent or ambiguous"
+    );
+    Ok(matches.pop().expect("one Golden receipt"))
+}
+
+fn reread_release_receipt(plan: &UpgradePlan) -> anyhow::Result<Option<GoldenReceiptPins>> {
+    plan.authority()?;
+    let Some(receipt_path) = plan.release_receipt_path.as_deref() else {
+        ensure!(
+            plan.release_receipt_sha256.is_none(),
+            "upgrade release receipt digest has no path"
+        );
+        return Ok(None);
+    };
+    let path = Path::new(receipt_path);
+    let digest = plan
+        .release_receipt_sha256
+        .as_deref()
+        .context("upgrade release receipt digest absent")?;
+    let bytes = trusted_release_receipt_bytes(path)?;
+    let receipt = parse_release_receipt(path, digest, &bytes)?;
+    ensure!(
+        receipt.seed_name == plan.new_seed_name
+            && receipt.seed_uuid == plan.new_seed_uuid
+            && receipt.seed_id == plan.new_seed_id
+            && receipt.seed_metadata_sha256 == plan.new_seed_metadata_sha256
+            && receipt.pool_fsid == plan.current.pool_fsid,
+        "upgrade plan differs from its finalized Golden receipt"
+    );
+    Ok(Some(receipt))
+}
+
+fn open_seed_file(root: &File, path: &str, max_bytes: u64) -> anyhow::Result<File> {
+    ensure!(
+        path.starts_with('/') && !path.ends_with('/'),
+        "Golden guest file path is not absolute"
+    );
+    let components: Vec<_> = path
+        .split('/')
+        .filter(|component| !component.is_empty())
+        .collect();
+    ensure!(
+        !components.is_empty()
+            && components.iter().all(|component| {
+                *component != "."
+                    && *component != ".."
+                    && component.len() <= 255
+                    && !component.contains('\0')
+            }),
+        "Golden guest file path has an unsafe component"
+    );
+    let mut directory = root.try_clone()?;
+    for component in &components[..components.len() - 1] {
+        directory = open_child_directory(&directory, component)?;
+    }
+    let name = CString::new(*components.last().context("Golden guest file name absent")?)?;
+    // SAFETY: held seed directory and a validated final path component.
+    let fd = unsafe {
+        libc::openat(
+            directory.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_RDONLY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+        )
+    };
+    ensure!(fd >= 0, "Golden guest file is absent or unsafe");
+    // SAFETY: successful openat returned a new owned descriptor.
+    let file = unsafe { File::from_raw_fd(fd) };
+    let metadata = file.metadata()?;
+    ensure!(
+        metadata.is_file()
+            && metadata.uid() == 0
+            && metadata.nlink() == 1
+            && metadata.permissions().mode() & 0o022 == 0
+            && metadata.len() <= max_bytes,
+        "Golden guest file ownership, links, mode or size differs"
+    );
+    Ok(file)
+}
+
+fn hash_seed_file(root: &File, path: &str, max_bytes: u64) -> anyhow::Result<String> {
+    let mut file = open_seed_file(root, path, max_bytes)?;
+    let mut digest = Sha256::new();
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            break;
+        }
+        digest.update(&buffer[..count]);
+    }
+    Ok(hex::encode(digest.finalize()))
+}
+
+fn read_seed_file(root: &File, path: &str, max_bytes: u64) -> anyhow::Result<Vec<u8>> {
+    let mut file = open_seed_file(root, path, max_bytes)?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 <= max_bytes,
+        "Golden guest file grew beyond its bound"
+    );
+    Ok(bytes)
+}
+
+fn verify_receipted_seed_files(receipt: &GoldenReceiptPins) -> anyhow::Result<()> {
+    let root = open_absolute_directory(&Path::new(
+        "/var/lib/incus/storage-pools/3tched-pool/images",
+    )
+    .join(&receipt.seed_name)
+    .join("rootfs"))?;
+    for (path, expected) in &receipt.binaries {
+        ensure!(
+            hash_seed_file(&root, path, 512 * 1024 * 1024)? == *expected,
+            "Golden guest binary {path} differs from its finalized receipt"
+        );
+    }
+    let runtime_path = "/usr/share/op-dbus/golden-runtime.json";
+    let runtime_bytes = read_seed_file(&root, runtime_path, 1024 * 1024)?;
+    ensure!(
+        hex::encode(Sha256::digest(&runtime_bytes)) == receipt.runtime_manifest_sha256,
+        "Golden guest runtime manifest digest differs"
+    );
+    let runtime: JsonValue = serde_json::from_slice(&runtime_bytes)?;
+    ensure!(
+        runtime["catalog_manifest_sha256"].as_str()
+            == Some(receipt.catalog_manifest_sha256.as_str())
+            && runtime["ui"]["tree_sha256"].as_str()
+                == Some(receipt.ui_tree_sha256.as_str()),
+        "Golden guest runtime manifest differs from its release receipt"
+    );
+    for (path, expected) in &receipt.binaries {
+        let name = path.rsplit('/').next().context("Golden binary name absent")?;
+        ensure!(
+            runtime["binaries"][name]["path"].as_str() == Some(path.as_str())
+                && runtime["binaries"][name]["sha256"].as_str() == Some(expected.as_str()),
+            "Golden runtime manifest binary {name} differs from its release receipt"
+        );
+    }
+    ensure!(
+        hash_seed_file(
+            &root,
+            "/usr/share/op-dbus/plugin-blobs/.manifest.json",
+            16 * 1024 * 1024,
+        )? == receipt.catalog_manifest_sha256,
+        "Golden guest catalog manifest differs from its finalized receipt"
+    );
+    Ok(())
+}
+
+#[derive(Debug)]
+struct NativeStoragePins {
+    pool_fsid: String,
+    root: native_attachment::SubvolumePin,
+    sled: native_attachment::SubvolumePin,
+    root_parent_uuid: String,
+}
+
+fn open_absolute_directory(path: &Path) -> anyhow::Result<File> {
+    ensure!(path.is_absolute(), "native storage path is not absolute");
+    let root = CString::new("/")?;
+    // SAFETY: static NUL-terminated root path and checked returned descriptor.
+    let root_fd = unsafe {
+        libc::open(
+            root.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+        )
+    };
+    ensure!(root_fd >= 0, "cannot open native storage root");
+    // SAFETY: successful open returned a new owned descriptor.
+    let mut directory = unsafe { File::from_raw_fd(root_fd) };
+    for component in path.components() {
+        let Component::Normal(segment) = component else {
+            ensure!(
+                matches!(component, Component::RootDir),
+                "unsafe native storage path component"
+            );
+            continue;
+        };
+        let name = CString::new(segment.as_encoded_bytes())?;
+        // SAFETY: held directory descriptor and a single validated component.
+        let fd = unsafe {
+            libc::openat(
+                directory.as_raw_fd(),
+                name.as_ptr(),
+                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+            )
+        };
+        ensure!(fd >= 0, "native storage path is absent or unsafe");
+        // SAFETY: successful openat returned a new owned descriptor.
+        directory = unsafe { File::from_raw_fd(fd) };
+    }
+    Ok(directory)
+}
+
+fn open_child_directory(parent: &File, name: &str) -> anyhow::Result<File> {
+    ensure!(
+        !name.is_empty()
+            && name.len() <= 255
+            && name != "."
+            && name != ".."
+            && !name.contains('/')
+            && !name.contains('\0'),
+        "unsafe native storage child name"
+    );
+    let name = CString::new(name)?;
+    // SAFETY: held directory descriptor and validated single component.
+    let fd = unsafe {
+        libc::openat(
+            parent.as_raw_fd(),
+            name.as_ptr(),
+            libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC | libc::O_NOFOLLOW,
+        )
+    };
+    ensure!(fd >= 0, "native storage child is absent or unsafe");
+    // SAFETY: successful openat returned a new owned descriptor.
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+fn btrfs_fsid(file: &File) -> anyhow::Result<[u8; 16]> {
+    let mut stat: libc::statfs = unsafe { std::mem::zeroed() };
+    // SAFETY: stat points to initialized writable storage for this descriptor.
+    if unsafe { libc::fstatfs(file.as_raw_fd(), &mut stat) } != 0 {
+        return Err(io::Error::last_os_error()).context("read native pool filesystem type");
+    }
+    ensure!(stat.f_type == BTRFS_STATFS_MAGIC, "native pool is not Btrfs");
+    let mut raw = [0u8; 1024];
+    // SAFETY: buffer matches the kernel BTRFS_IOC_FS_INFO output prefix.
+    if unsafe { libc::ioctl(file.as_raw_fd(), BTRFS_IOC_FS_INFO, raw.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error()).context("read native pool FSID");
+    }
+    Ok(raw[16..32].try_into()?)
+}
+
+fn btrfs_subvolume_pin(
+    file: &File,
+) -> anyhow::Result<(native_attachment::SubvolumePin, [u8; 16])> {
+    ensure!(
+        file.metadata()?.ino() == 256,
+        "native storage object is not a Btrfs subvolume root"
+    );
+    let mut raw = [0u8; 504];
+    // The kernel may return a positive result while still filling every field
+    // consumed here; only a negative ioctl result is failure.
+    // SAFETY: buffer matches the BTRFS_IOC_GET_SUBVOL_INFO output structure.
+    if unsafe {
+        libc::ioctl(
+            file.as_raw_fd(),
+            BTRFS_IOC_GET_SUBVOL_INFO,
+            raw.as_mut_ptr(),
+        )
+    } < 0
+    {
+        return Err(io::Error::last_os_error()).context("read native subvolume identity");
+    }
+    let id = u64::from_ne_bytes(raw[0..8].try_into()?);
+    let flags = u64::from_ne_bytes(raw[288..296].try_into()?);
+    let uuid: [u8; 16] = raw[296..312].try_into()?;
+    let parent_uuid: [u8; 16] = raw[312..328].try_into()?;
+    ensure!(
+        id >= 256 && uuid != [0; 16] && flags & 1 == 0,
+        "native identity subvolume pin or write policy is invalid"
+    );
+    Ok((
+        native_attachment::SubvolumePin {
+            id,
+            uuid: uuid::Uuid::from_bytes(uuid).to_string(),
+        },
+        parent_uuid,
+    ))
+}
+
+fn inspect_native_storage(name: &str, session_id: &str) -> anyhow::Result<NativeStoragePins> {
+    native_attachment::native_name(&serde_json::json!({"name": name}))?;
+    ensure!(
+        uuid::Uuid::parse_str(session_id).is_ok_and(|uuid| uuid.to_string() == session_id),
+        "noncanonical configured service session"
+    );
+    let pool = open_absolute_directory(Path::new(
+        "/var/lib/incus/storage-pools/3tched-pool",
+    ))?;
+    let containers = open_child_directory(&pool, "containers")?;
+    let root = open_child_directory(&containers, name)?;
+    let custom = open_child_directory(&pool, "custom")?;
+    let sled = open_child_directory(&custom, &format!("default_identity-{session_id}"))?;
+    let pool_fsid = btrfs_fsid(&pool)?;
+    ensure!(
+        btrfs_fsid(&root)? == pool_fsid && btrfs_fsid(&sled)? == pool_fsid,
+        "native root and identity sled are not on the same Btrfs pool"
+    );
+    let (root, root_parent_uuid) = btrfs_subvolume_pin(&root)?;
+    let (sled, _) = btrfs_subvolume_pin(&sled)?;
+    ensure!(
+        root.uuid != sled.uuid && root.id != sled.id && root_parent_uuid != [0; 16],
+        "native root/sled separation or Golden ancestry is absent"
+    );
+    Ok(NativeStoragePins {
+        pool_fsid: uuid::Uuid::from_bytes(pool_fsid).to_string(),
+        root,
+        sled,
+        root_parent_uuid: uuid::Uuid::from_bytes(root_parent_uuid).to_string(),
+    })
+}
+
 impl UpgradePlan {
+    fn authority(&self) -> anyhow::Result<UpgradeAuthority> {
+        use op_plugins::state_plugins::identity_sled::ContainerCreationMode as Mode;
+        match (self.version, self.current.creation_mode) {
+            (1, Mode::AttachExistingHuman) => {
+                ensure!(
+                    (self.release_receipt_path.is_none()
+                        && self.release_receipt_sha256.is_none())
+                        || (self
+                            .release_receipt_path
+                            .as_deref()
+                            .is_some_and(valid_release_receipt_path)
+                            && self
+                                .release_receipt_sha256
+                                .as_deref()
+                                .is_some_and(root_repair::valid_digest)),
+                    "human upgrade has incomplete or invalid Golden receipt pins"
+                );
+                Ok(UpgradeAuthority::HumanSelf)
+            }
+            (2, Mode::ReplaceChatbot) => {
+                ensure!(
+                    self.release_receipt_path
+                        .as_deref()
+                        .is_some_and(valid_release_receipt_path)
+                        && self
+                            .release_receipt_sha256
+                            .as_deref()
+                            .is_some_and(root_repair::valid_digest),
+                    "configured service upgrade lacks its finalized Golden receipt pin"
+                );
+                Ok(UpgradeAuthority::ControlPlaneServiceSelf)
+            }
+            _ => anyhow::bail!("unsupported native-root upgrade authority or plan version"),
+        }
+    }
+
     fn validate(&self) -> anyhow::Result<()> {
         self.current.validate()?;
-        ensure!(self.version == 1 && self.session_id == self.caller_session_id
+        self.authority()?;
+        ensure!(self.session_id == self.caller_session_id
             && self.session_id == self.current.session_id
             && self.caller_principal_id == self.current.caller_principal_id
             && self.caller_genesis == self.current.caller_genesis
-            && self.current.creation_mode == op_plugins::state_plugins::identity_sled::ContainerCreationMode::AttachExistingHuman
             && self.native_uuid == self.current.instance["config"]["volatile.uuid"].as_str().context("native UUID absent")?
             && root_repair::valid_digest(&self.schema_hash)
             && root_repair::valid_digest(&self.new_seed_metadata_sha256)
@@ -57,129 +677,1031 @@ impl UpgradePlan {
     }
 
     fn verify_mapping(&self, raw: &JsonValue) -> anyhow::Result<()> {
-        native_attachment::validate_instance(raw, &self.session_id, &self.current.wireguard_pubkey, None)?;
-        ensure!(raw["config"]["volatile.uuid"] == self.native_uuid
-            && raw["config"]["volatile.idmap.current"] == self.idmap_current
-            && raw["config"]["volatile.idmap.next"] == self.idmap_next
-            && raw["config"]["volatile.last_state.idmap"] == self.idmap_last_state
-            && raw["config"]["volatile.idmap.base"].as_str().context("native idmap base absent")?.parse::<u32>()? == self.isolated_host_uid,
-            "native UUID or allocated idmapped-root configuration changed");
+        native_attachment::validate_instance(
+            raw,
+            &self.session_id,
+            &self.current.wireguard_pubkey,
+            None,
+        )?;
+        ensure!(
+            raw["config"]["volatile.uuid"] == self.native_uuid
+                && raw["config"]["volatile.idmap.current"] == self.idmap_current
+                && raw["config"]["volatile.idmap.next"] == self.idmap_next
+                && raw["config"]["volatile.last_state.idmap"] == self.idmap_last_state
+                && raw["config"]["volatile.idmap.base"]
+                    .as_str()
+                    .context("native idmap base absent")?
+                    .parse::<u32>()?
+                    == self.isolated_host_uid,
+            "native UUID or allocated idmapped-root configuration changed"
+        );
         Ok(())
     }
 
     fn location(&self, require_current_policy: bool) -> anyhow::Result<op_container::SeedLocation> {
-        if require_current_policy {
+        // Legacy human plans are selected by the configured seed policy. A
+        // receipt-pinned self plan is selected by that private finalized
+        // receipt instead; continuation must retain the exact same bytes even
+        // when the host has since staged a newer Golden policy.
+        if require_current_policy
+            && self.authority()? == UpgradeAuthority::HumanSelf
+            && self.release_receipt_sha256.is_none()
+        {
             for (key, value) in [
                 ("OP_IDENTITY_GOLDEN_SEED_NAME", self.new_seed_name.as_str()),
-                ("OP_IDENTITY_GOLDEN_SUBVOLUME_UUID", self.new_seed_uuid.as_str()),
+                (
+                    "OP_IDENTITY_GOLDEN_SUBVOLUME_UUID",
+                    self.new_seed_uuid.as_str(),
+                ),
                 ("OP_IDENTITY_POOL_FSID", self.current.pool_fsid.as_str()),
-                ("OP_IDENTITY_GOLDEN_METADATA_SHA256", self.new_seed_metadata_sha256.as_str()),
-            ] { ensure!(std::env::var(key).ok().as_deref() == Some(value), "upgrade source differs from approved {key}"); }
-            ensure!(std::env::var("OP_IDENTITY_GOLDEN_SUBVOLUME_ID").ok().and_then(|id| id.parse::<u64>().ok()) == Some(self.new_seed_id),
-                "upgrade seed ID differs from approved policy");
+                (
+                    "OP_IDENTITY_GOLDEN_METADATA_SHA256",
+                    self.new_seed_metadata_sha256.as_str(),
+                ),
+            ] {
+                ensure!(
+                    std::env::var(key).ok().as_deref() == Some(value),
+                    "upgrade source differs from approved {key}"
+                );
+            }
+            ensure!(
+                std::env::var("OP_IDENTITY_GOLDEN_SUBVOLUME_ID")
+                    .ok()
+                    .and_then(|id| id.parse::<u64>().ok())
+                    == Some(self.new_seed_id),
+                "upgrade seed ID differs from approved policy"
+            );
         }
         Ok(op_container::SeedLocation {
-            seed_name:self.new_seed_name.clone(), expected_seed_uuid:Some(uuid::Uuid::parse_str(&self.new_seed_uuid)?),
-            expected_pool_fsid:Some(uuid::Uuid::parse_str(&self.current.pool_fsid)?),
-            expected_container_uid:Some(self.isolated_host_uid), expected_seed_treeid:Some(self.new_seed_id),
-            expected_metadata_sha256:Some(hex::decode(&self.new_seed_metadata_sha256)?.try_into()
-                .map_err(|_| anyhow::anyhow!("invalid Golden metadata digest"))?), ..Default::default()
+            seed_name: self.new_seed_name.clone(),
+            expected_seed_uuid: Some(uuid::Uuid::parse_str(&self.new_seed_uuid)?),
+            expected_pool_fsid: Some(uuid::Uuid::parse_str(&self.current.pool_fsid)?),
+            expected_container_uid: Some(self.isolated_host_uid),
+            expected_seed_treeid: Some(self.new_seed_id),
+            expected_metadata_sha256: Some(
+                hex::decode(&self.new_seed_metadata_sha256)?
+                    .try_into()
+                    .map_err(|_| anyhow::anyhow!("invalid Golden metadata digest"))?,
+            ),
+            ..Default::default()
         })
     }
 }
 
-async fn read_journal(store: &IdentitySledStore, sid: &str) -> anyhow::Result<Option<NativeRootUpgradeJournal>> {
-    let cozo = store.cozo.clone(); let sid = sid.to_owned();
+async fn read_journal(
+    store: &IdentitySledStore,
+    sid: &str,
+) -> anyhow::Result<Option<NativeRootUpgradeJournal>> {
+    let cozo = store.cozo.clone();
+    let sid = sid.to_owned();
     Ok(tokio::task::spawn_blocking(move || cozo.read_native_root_upgrade(&sid)).await??)
 }
 
-async fn advance(store: &IdentitySledStore, journal: NativeRootUpgradeJournal, phase: &str,
-    raw: Option<&JsonValue>, receipt: Option<&op_container::RootUpgradeReceipt>,
+async fn advance(
+    store: &IdentitySledStore,
+    journal: NativeRootUpgradeJournal,
+    phase: &str,
+    raw: Option<&JsonValue>,
+    receipt: Option<&op_container::RootUpgradeReceipt>,
 ) -> anyhow::Result<NativeRootUpgradeJournal> {
-    let cozo = store.cozo.clone(); let phase = phase.to_owned();
-    let native_after = raw.map(|raw| IncusPlugin::instance_from_native_metadata(raw.clone())
-        .and_then(|instance| serde_json::to_string(&instance).map_err(Into::into))).transpose()?
+    let cozo = store.cozo.clone();
+    let phase = phase.to_owned();
+    let native_after = raw
+        .map(|raw| {
+            IncusPlugin::instance_from_native_metadata(raw.clone())
+                .and_then(|instance| serde_json::to_string(&instance).map_err(Into::into))
+        })
+        .transpose()?
         .unwrap_or_else(|| journal.native_after_json.clone());
-    let new_uuid = receipt.map(|receipt| receipt.volume_uuid.clone()).unwrap_or_else(|| journal.new_root_uuid.clone());
+    let new_uuid = receipt
+        .map(|receipt| receipt.volume_uuid.clone())
+        .unwrap_or_else(|| journal.new_root_uuid.clone());
     let new_id = receipt.map_or(journal.new_root_id, |receipt| receipt.volume_treeid);
-    let rollback = receipt.map(|receipt| receipt.rollback_name.clone()).unwrap_or_else(|| journal.rollback_name.clone());
-    Ok(tokio::task::spawn_blocking(move || cozo.advance_native_root_upgrade(&journal, &phase,
-        &native_after, &new_uuid, new_id, &rollback)).await??)
+    let rollback = receipt
+        .map(|receipt| receipt.rollback_name.clone())
+        .unwrap_or_else(|| journal.rollback_name.clone());
+    Ok(tokio::task::spawn_blocking(move || {
+        cozo.advance_native_root_upgrade(
+            &journal,
+            &phase,
+            &native_after,
+            &new_uuid,
+            new_id,
+            &rollback,
+        )
+    })
+    .await??)
 }
 
-async fn admitted(engine: &NativeOwner, store: &IdentitySledStore, actor: &VerifiedIdentityActor<'_>,
-    seal: &seed_provision::ProvisionSealPin, plan: &UpgradePlan,
+async fn admitted(
+    engine: &NativeOwner,
+    store: &IdentitySledStore,
+    actor: &VerifiedIdentityActor<'_>,
+    seal: &seed_provision::ProvisionSealPin,
+    plan: &UpgradePlan,
+    require_live_binding: bool,
 ) -> anyhow::Result<()> {
-    seed_provision::admit(engine, store, actor.actor_id, actor.session_id, actor.genesis, seal).await?;
-    native_attachment::admit_target(engine, store, &plan.current.wireguard_pubkey,
-        op_plugins::state_plugins::identity_sled::ContainerCreationMode::AttachExistingHuman, None).await?;
-    ensure!(plan.caller_principal_id == actor.actor_id && plan.caller_session_id == actor.session_id
-        && plan.caller_genesis == actor.genesis && strict_identity_contract()?.schema_hash == plan.schema_hash,
-        "root upgrade caller or sealed schema changed");
+    let authority = plan.authority()?;
+    let receipt_pinned_human = authority == UpgradeAuthority::HumanSelf
+        && plan.release_receipt_sha256.is_some();
+    if require_live_binding || (authority == UpgradeAuthority::HumanSelf && !receipt_pinned_human) {
+        seed_provision::admit(
+            engine,
+            store,
+            actor.actor_id,
+            actor.session_id,
+            actor.genesis,
+            seal,
+        )
+        .await?;
+    } else {
+        // A root exchange necessarily removes the live container binding
+        // between the journaled stop and restart. The already-admitted call
+        // retains the lifecycle lock and caller claims; only an exact
+        // receipt-pinned self plan may cross this bounded stopped interval.
+        ensure!(
+            (authority == UpgradeAuthority::ControlPlaneServiceSelf || receipt_pinned_human)
+                && engine.caller.principal_id == actor.actor_id
+                && engine.caller.session_id == actor.session_id
+                && engine.caller.session_genesis == actor.genesis,
+            "stopped root upgrade lost its originally admitted caller"
+        );
+    }
+    match authority {
+        UpgradeAuthority::HumanSelf => {
+            if require_live_binding || !receipt_pinned_human {
+                native_attachment::admit_target(
+                    engine,
+                    store,
+                    &plan.current.wireguard_pubkey,
+                    op_plugins::state_plugins::identity_sled::ContainerCreationMode::AttachExistingHuman,
+                    None,
+                )
+                .await?;
+            } else {
+                let revision = load_revision(store, actor.session_id).await?;
+                let sled = revision_sled(&revision)?.context("human upgrade identity is absent")?;
+                verify_own_binding(&engine.caller, &sled)?;
+                ensure!(
+                    engine.caller.sealed_identity.as_deref() == sled.sealed_id.as_deref(),
+                    "stopped human upgrade caller credential changed"
+                );
+                seed_provision::target_key_is_registered(&sled.wireguard_pubkey).await?;
+                let instance = IncusPlugin::instance_from_native_metadata(
+                    plan.current.instance.clone(),
+                )?;
+                ensure!(
+                    revision.revision == plan.current.expected_revision
+                        && revision.operation_id == plan.current.expected_revision_operation_id
+                        && sled.active
+                        && sled.principal_kind.as_deref() == Some("human")
+                        && sled.session_id == actor.session_id
+                        && sled.genesis.as_deref() == Some(actor.genesis)
+                        && sled.wireguard_pubkey == plan.current.wireguard_pubkey
+                        && op_identity::session::derive_principal_id(&sled.wireguard_pubkey)
+                            == actor.actor_id
+                        && sled.instance.as_ref().is_some_and(|bound| {
+                            bound.name == instance.name
+                                && identity_instance_matches(&sled, &instance)
+                        }),
+                    "stopped human upgrade identity or native UUID changed"
+                );
+            }
+            let _ = reread_release_receipt(plan)?;
+        }
+        UpgradeAuthority::ControlPlaneServiceSelf => {
+            let revision = load_revision(store, actor.session_id).await?;
+            let sled = revision_sled(&revision)?.context("service upgrade identity is absent")?;
+            if require_live_binding {
+                engine.verify_own(&sled).await?;
+            } else {
+                verify_own_binding(&engine.caller, &sled)?;
+                ensure!(
+                    engine.caller.sealed_identity.as_deref() == sled.sealed_id.as_deref(),
+                    "stopped service upgrade caller credential changed"
+                );
+                seed_provision::target_key_is_registered(&sled.wireguard_pubkey).await?;
+            }
+            let instance = IncusPlugin::instance_from_native_metadata(
+                plan.current.instance.clone(),
+            )?;
+            ensure!(
+                sled.active
+                    && sled.principal_kind.as_deref() == Some("service")
+                    && control_plane_chatbot_session_id().as_deref()
+                        == Some(sled.session_id.as_str())
+                    && configured_chatbot_key().as_deref()
+                        == Some(sled.wireguard_pubkey.as_str())
+                    && plan.current.parent_principal_id.is_none()
+                    && plan.current.creation_operation_id.is_none()
+                    && plan.current.wireguard_pubkey == sled.wireguard_pubkey
+                    && plan.current.session_id == sled.session_id
+                    && crate::identity_binding::configured_chatbot_instance_matches(
+                        &sled,
+                        &instance,
+                    )
+                    && identity_instance_matches(&sled, &instance),
+                "native-root service upgrade is restricted to the active configured chatbot itself"
+            );
+            let _ = reread_release_receipt(plan)?;
+        }
+    }
+    ensure!(
+        plan.caller_principal_id == actor.actor_id
+            && plan.caller_session_id == actor.session_id
+            && plan.caller_genesis == actor.genesis
+            && strict_identity_contract()?.schema_hash == plan.schema_hash,
+        "root upgrade caller or sealed schema changed"
+    );
     Ok(())
+}
+
+async fn build_receipt_plan(
+    engine: &NativeOwner,
+    store: &IdentitySledStore,
+    actor: &VerifiedIdentityActor<'_>,
+    release_receipt_sha256: &str,
+) -> anyhow::Result<(UpgradePlan, String)> {
+    ensure!(
+        root_repair::valid_digest(release_receipt_sha256),
+        "release_receipt_sha256 must be 64 lowercase hex digits"
+    );
+    let receipt_digest = release_receipt_sha256.to_owned();
+    let receipt = tokio::task::spawn_blocking(move || {
+        find_release_receipt(&receipt_digest)
+    })
+    .await??;
+    let expected = load_revision(store, actor.session_id).await?;
+    let sled = revision_sled(&expected)?.context("upgrade identity is absent")?;
+    engine.verify_own(&sled).await?;
+    let service_self = sled.principal_kind.as_deref() == Some("service")
+        && control_plane_chatbot_session_id().as_deref() == Some(sled.session_id.as_str())
+        && configured_chatbot_key().as_deref() == Some(sled.wireguard_pubkey.as_str());
+    let human_self = sled.principal_kind.as_deref() == Some("human")
+        && op_identity::session::derive_principal_id(&sled.wireguard_pubkey) == actor.actor_id;
+    ensure!(
+        sled.active
+            && sled.session_id == actor.session_id
+            && sled.genesis.as_deref() == Some(actor.genesis)
+            && (service_self || human_self),
+        "Golden native-root upgrade requires the active same-identity human or configured chatbot caller"
+    );
+    let bound = sled
+        .instance
+        .as_ref()
+        .context("own native binding is absent")?;
+    let native = IncusRootRepairBackend::local();
+    let (raw, etag) = native.instance(&bound.name).await?;
+    native_attachment::validate_instance(&raw, &sled.session_id, &sled.wireguard_pubkey, None)?;
+    let observed = IncusPlugin::instance_from_native_metadata(raw.clone())?;
+    ensure!(
+        !etag.is_empty()
+            && identity_instance_matches(&sled, &observed)
+            && clean_provision::binding_matches(
+                &serde_json::to_string(bound)?,
+                &serde_json::to_string(&observed)?,
+            )
+            && (!service_self
+                || crate::identity_binding::configured_chatbot_instance_matches(&sled, &observed)),
+        "own native UUID or isolation authority changed"
+    );
+    let native_name = bound.name.clone();
+    let session_id = sled.session_id.clone();
+    let storage = tokio::task::spawn_blocking(move || {
+        inspect_native_storage(&native_name, &session_id)
+    })
+    .await??;
+    ensure!(
+        storage.pool_fsid == receipt.pool_fsid
+            && storage.root_parent_uuid != receipt.seed_uuid,
+        "Golden receipt belongs to another pool or the selected release already lacks its journal"
+    );
+    let config = raw["config"]
+        .as_object()
+        .context("own native config is absent")?;
+    let config_text = |name: &str| {
+        config
+            .get(name)
+            .and_then(JsonValue::as_str)
+            .with_context(|| format!("own native {name} is absent"))
+    };
+    let idmap_current = config_text("volatile.idmap.current")?.to_owned();
+    let idmap_next = config_text("volatile.idmap.next")?.to_owned();
+    let idmap_last_state = config_text("volatile.last_state.idmap")?.to_owned();
+    let isolated_host_uid = config_text("volatile.idmap.base")?.parse::<u32>()?;
+    let native_uuid = config_text("volatile.uuid")?.to_owned();
+    let plan = UpgradePlan {
+        version: if service_self { 2 } else { 1 },
+        session_id: sled.session_id.clone(),
+        caller_principal_id: actor.actor_id.to_owned(),
+        caller_session_id: actor.session_id.to_owned(),
+        caller_genesis: actor.genesis.to_owned(),
+        schema_hash: strict_identity_contract()?.schema_hash,
+        current: native_attachment::NativePlan {
+            version: 5,
+            creation_mode: if service_self {
+                op_plugins::state_plugins::identity_sled::ContainerCreationMode::ReplaceChatbot
+            } else {
+                op_plugins::state_plugins::identity_sled::ContainerCreationMode::AttachExistingHuman
+            },
+            parent_principal_id: None,
+            caller_principal_id: actor.actor_id.to_owned(),
+            caller_session_id: actor.session_id.to_owned(),
+            caller_genesis: actor.genesis.to_owned(),
+            session_id: sled.session_id,
+            wireguard_pubkey: sled.wireguard_pubkey,
+            expected_revision: expected.revision,
+            expected_revision_operation_id: expected.operation_id,
+            creation_operation_id: None,
+            instance: raw,
+            instance_etag: etag,
+            pool_fsid: storage.pool_fsid,
+            root: storage.root,
+            sled: storage.sled,
+            golden_subvolume_uuid: storage.root_parent_uuid,
+            // Only the current parent UUID is an authority pin. The label is
+            // deliberately not used to select the replacement release.
+            golden_seed_name: "@current".into(),
+            golden_subvolume_id: None,
+            golden_metadata_sha256: None,
+        },
+        native_uuid,
+        new_seed_name: receipt.seed_name,
+        new_seed_uuid: receipt.seed_uuid,
+        new_seed_id: receipt.seed_id,
+        new_seed_metadata_sha256: receipt.seed_metadata_sha256,
+        isolated_host_uid,
+        idmap_current,
+        idmap_next,
+        idmap_last_state,
+        release_receipt_path: Some(receipt.path),
+        release_receipt_sha256: Some(receipt.sha256),
+    };
+    plan.validate()?;
+    let _ = reread_release_receipt(&plan)?;
+    let bytes = serde_json::to_vec(&plan)?;
+    ensure!(
+        bytes.len() <= 32 * 1024,
+        "native-root upgrade plan exceeds journal bound"
+    );
+    let digest = hex::encode(Sha256::digest(&bytes));
+    Ok((plan, digest))
 }
 
 fn upgrade_stage<T>(stage: &'static str, result: anyhow::Result<T>) -> anyhow::Result<T> {
-    result.inspect_err(|_| tracing::warn!(stage = stage, "native root upgrade check failed"))
+    result.inspect_err(|error| {
+        tracing::warn!(
+            stage,
+            error = %format!("{error:#}"),
+            "native root upgrade check failed"
+        )
+    })
 }
 
-async fn inspected_upgrade(plan: &UpgradePlan, journal: &NativeRootUpgradeJournal) -> anyhow::Result<op_container::RootUpgradeReceipt> {
+async fn inspected_upgrade(
+    plan: &UpgradePlan,
+    journal: &NativeRootUpgradeJournal,
+) -> anyhow::Result<op_container::RootUpgradeReceipt> {
     let location = plan.location(false)?;
     let name = native_attachment::native_name(&plan.current.instance)?.to_owned();
-    let digest = journal.plan_sha256.clone(); let old_uuid = uuid::Uuid::parse_str(&journal.old_root_uuid)?;
-    Ok(tokio::task::spawn_blocking(move || op_container::inspect_upgrade(&location, &name, &digest, old_uuid)).await??)
+    let digest = journal.plan_sha256.clone();
+    let old_uuid = uuid::Uuid::parse_str(&journal.old_root_uuid)?;
+    Ok(tokio::task::spawn_blocking(move || {
+        op_container::inspect_upgrade(&location, &name, &digest, old_uuid)
+    })
+    .await??)
 }
-fn verify_native(plan: &UpgradePlan, journal: &NativeRootUpgradeJournal, raw: &JsonValue) -> anyhow::Result<()> {
+fn verify_native(
+    plan: &UpgradePlan,
+    journal: &NativeRootUpgradeJournal,
+    raw: &JsonValue,
+) -> anyhow::Result<()> {
     plan.verify_mapping(raw)?;
-    let hardened: Option<JsonValue> = if journal.hardened_native_raw_json.is_empty() { None }
-        else { Some(serde_json::from_str(&journal.hardened_native_raw_json)?) };
+    let hardened: Option<JsonValue> = if journal.hardened_native_raw_json.is_empty() {
+        None
+    } else {
+        Some(serde_json::from_str(&journal.hardened_native_raw_json)?)
+    };
     let pin = hardened.as_ref().unwrap_or(&plan.current.instance);
-    ensure!(clean_provision::binding_matches(&serde_json::to_string(pin)?, &serde_json::to_string(raw)?),
-        "native authority changed outside the exact upgrade transition");
+    ensure!(
+        clean_provision::binding_matches(
+            &serde_json::to_string(pin)?,
+            &serde_json::to_string(raw)?
+        ),
+        "native authority changed outside the exact upgrade transition"
+    );
     Ok(())
 }
 
+fn verify_recovery_native(
+    plan: &UpgradePlan,
+    journal: &NativeRootUpgradeJournal,
+    raw: &JsonValue,
+) -> anyhow::Result<()> {
+    if journal.phase == "harden-intent" {
+        plan.verify_mapping(raw)?;
+        let current = serde_json::to_string(raw)?;
+        ensure!(
+            clean_provision::binding_matches(&journal.stopped_native_raw_json, &current)
+                || op_cozo_store::native_root_policy_transition_matches(
+                    &journal.stopped_native_raw_json,
+                    &current,
+                ),
+            "native hardening outcome differs from the stored intent"
+        );
+        Ok(())
+    } else {
+        verify_native(plan, journal, raw)
+    }
+}
 
-pub(super) async fn upgrade(engine: &NativeOwner, store: &IdentitySledStore,
-    actor: VerifiedIdentityActor<'_>, digest: &str,
+#[derive(Clone)]
+struct UpgradeRecoveryBinding {
+    authority: UpgradeAuthority,
+    session_id: String,
+    wireguard_pubkey: String,
+    principal_id: String,
+    genesis: String,
+    sealed_id: String,
+    native_name: String,
+    native_uuid: String,
+    plan_sha256: String,
+    plan_json: String,
+    receipt_sha256: String,
+    expected: IdentityRevision,
+}
+
+struct UpgradeRecoveryAuthority {
+    catalog_dir: PathBuf,
+    state_dir: String,
+    identity: crate::identity_receiver::VerifiedSid1,
+    cozo: Arc<CozoGraphShuttle>,
+    binding: UpgradeRecoveryBinding,
+}
+
+fn instance_uuid(instance: &op_plugins::state_plugins::incus::IncusInstance) -> Option<&str> {
+    instance
+        .config
+        .as_ref()
+        .and_then(|config| config.get("volatile.uuid"))
+        .map(String::as_str)
+}
+
+fn sled_matches_recovery(
+    sled: &ContainerIdentitySled,
+    binding: &UpgradeRecoveryBinding,
+) -> bool {
+    let common = sled.active
+        && sled.is_anchored()
+        && sled.session_id == binding.session_id
+        && sled.wireguard_pubkey == binding.wireguard_pubkey
+        && sled.genesis.as_deref() == Some(binding.genesis.as_str())
+        && sled.sealed_id.as_deref() == Some(binding.sealed_id.as_str())
+        && op_identity::session::derive_principal_id(&sled.wireguard_pubkey)
+            == binding.principal_id
+        && sled.instance.as_ref().is_some_and(|instance| {
+            instance.name == binding.native_name
+                && instance_uuid(instance) == Some(binding.native_uuid.as_str())
+                && identity_instance_matches(sled, instance)
+        });
+    common
+        && match binding.authority {
+            UpgradeAuthority::HumanSelf => sled.principal_kind.as_deref() == Some("human"),
+            UpgradeAuthority::ControlPlaneServiceSelf => {
+                sled.principal_kind.as_deref() == Some("service")
+                    && sled.instance.as_ref().is_some_and(|instance| {
+                        crate::identity_binding::configured_chatbot_instance_matches(sled, instance)
+                    })
+            }
+        }
+}
+
+#[async_trait::async_trait]
+impl CallerAuthority for UpgradeRecoveryAuthority {
+    async fn revalidate(&self) -> anyhow::Result<()> {
+        ensure!(
+            self.identity.claims().principal_id == self.binding.principal_id
+                && self.identity.claims().session_id == self.binding.session_id
+                && self.identity.claims().session_genesis == self.binding.genesis
+                && self.identity.claims().wireguard_pubkey == self.binding.wireguard_pubkey,
+            "native-root recovery identity changed"
+        );
+        match self.binding.authority {
+            UpgradeAuthority::HumanSelf => {
+                let configured = crate::browser_login_owner::configured_root_upgrade()?;
+                ensure!(
+                    configured.as_ref().is_some_and(|(session, receipt)| {
+                        session == &self.binding.session_id
+                            && receipt == &self.binding.receipt_sha256
+                    }),
+                    "human native-root recovery is no longer configured"
+                );
+            }
+            UpgradeAuthority::ControlPlaneServiceSelf => ensure!(
+                configured_chatbot_key().as_deref()
+                    == Some(self.binding.wireguard_pubkey.as_str())
+                    && control_plane_chatbot_session_id().as_deref()
+                        == Some(self.binding.session_id.as_str()),
+                "configured chatbot recovery identity changed"
+            ),
+        }
+        let catalog_dir = self.catalog_dir.clone();
+        let state_dir = self.state_dir.clone();
+        let cozo = self.cozo.clone();
+        let binding = self.binding.clone();
+        tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+            let current = cozo.read_identity_revision(&binding.session_id)?;
+            ensure!(
+                current == binding.expected,
+                "native-root recovery identity revision changed"
+            );
+            let journal = cozo
+                .read_native_root_upgrade(&binding.session_id)?
+                .context("native-root recovery journal disappeared")?;
+            ensure!(
+                journal.committed_revision == 0
+                    && journal.expected == binding.expected
+                    && journal.plan_sha256 == binding.plan_sha256
+                    && journal.plan_json == binding.plan_json,
+                "native-root recovery journal changed"
+            );
+            let mut matching = crate::identity_receiver::committed_sessions_in(
+                &catalog_dir,
+                &state_dir,
+            )?
+            .into_iter()
+            .filter(|sled| sled.session_id == binding.session_id);
+            let sled = matching
+                .next()
+                .context("recovery identity is absent from committed identity state")?;
+            let expected_sled = revision_sled(&binding.expected)?
+                .context("native-root recovery identity is absent")?;
+            ensure!(
+                matching.next().is_none()
+                    && sled_matches_recovery(&sled, &binding)
+                    && serde_json::to_value(expected_sled)? == serde_json::to_value(&sled)?,
+                "committed identity binding differs from the recovery journal"
+            );
+            Ok(())
+        })
+        .await??;
+        crate::identity_receiver::authored_transport_wire(&self.identity).await?;
+        Ok(())
+    }
+}
+
+async fn recovery_caller(
+    runtime: &Runtime,
+    plan: &UpgradePlan,
+    journal: &NativeRootUpgradeJournal,
+) -> anyhow::Result<VerifiedCaller> {
+    let expected = revision_sled(&journal.expected)?
+        .context("native-root recovery identity is absent")?;
+    let native_name = native_attachment::native_name(&plan.current.instance)?.to_owned();
+    let sealed_id = expected
+        .sealed_id
+        .clone()
+        .context("native-root recovery SID1 is absent")?;
+    let binding = UpgradeRecoveryBinding {
+        authority: plan.authority()?,
+        session_id: plan.session_id.clone(),
+        wireguard_pubkey: plan.current.wireguard_pubkey.clone(),
+        principal_id: plan.caller_principal_id.clone(),
+        genesis: plan.caller_genesis.clone(),
+        sealed_id: sealed_id.clone(),
+        native_name,
+        native_uuid: plan.native_uuid.clone(),
+        plan_sha256: journal.plan_sha256.clone(),
+        plan_json: journal.plan_json.clone(),
+        receipt_sha256: plan
+            .release_receipt_sha256
+            .clone()
+            .context("native-root recovery receipt digest is absent")?,
+        expected: journal.expected.clone(),
+    };
+    ensure!(
+        sled_matches_recovery(&expected, &binding),
+        "open upgrade is not bound to its exact committed identity"
+    );
+    let catalog_dir = runtime.catalog_dir().to_path_buf();
+    let state_dir = projection_shm::shm_state_dir();
+    let sid = binding.session_id.clone();
+    let bound = tokio::task::spawn_blocking({
+        let catalog_dir = catalog_dir.clone();
+        let state_dir = state_dir.clone();
+        move || {
+            crate::identity_receiver::bound_session_for_id_in(
+                &catalog_dir,
+                &state_dir,
+                &sid,
+                now(),
+            )
+        }
+    })
+    .await??;
+    let identity = crate::identity_receiver::verify_bound_registry(bound).await?;
+    let authority = Arc::new(UpgradeRecoveryAuthority {
+        catalog_dir,
+        state_dir,
+        identity: identity.clone(),
+        cozo: runtime.identity_store().clone(),
+        binding,
+    });
+    authority.revalidate().await?;
+    let mut caller = VerifiedCaller::new(&identity, authority);
+    caller.sealed_identity = Some(sealed_id);
+    Ok(caller)
+}
+
+fn same_subvolume_pin(
+    left: &native_attachment::SubvolumePin,
+    right: &native_attachment::SubvolumePin,
+) -> bool {
+    left.id == right.id && left.uuid == right.uuid
+}
+
+async fn verify_recovery_state(
+    plan: &UpgradePlan,
+    journal: &NativeRootUpgradeJournal,
+) -> anyhow::Result<()> {
+    ensure!(
+        plan.release_receipt_sha256.is_some()
+            && journal.committed_revision == 0
+            && journal.expected.session_id == plan.session_id
+            && journal.operation_id == format!("native-upgrade-{}", journal.plan_sha256)
+            && journal.plan_sha256
+                == hex::encode(Sha256::digest(journal.plan_json.as_bytes()))
+            && journal.plan_json == serde_json::to_string(plan)?
+            && journal.old_root_uuid == plan.current.root.uuid,
+        "invalid open receipt-pinned native-root upgrade journal"
+    );
+    let receipt = reread_release_receipt(plan)?
+        .context("native-root recovery release receipt is absent")?;
+    tokio::task::spawn_blocking({
+        let receipt = receipt.clone();
+        move || verify_receipted_seed_files(&receipt)
+    })
+    .await??;
+
+    let name = native_attachment::native_name(&plan.current.instance)?.to_owned();
+    let native = IncusRootRepairBackend::local();
+    let (raw, _) = native.instance(&name).await?;
+    match journal.phase.as_str() {
+        "prepared" | "stop-intent" | "stopped" | "hardened" | "exchange-intent"
+        | "exchanged" | "start-intent" | "running" | "harden-intent" => {
+            verify_recovery_native(plan, journal, &raw)?;
+        }
+        _ => anyhow::bail!("native-root upgrade phase is not recoverable"),
+    }
+
+    let storage = tokio::task::spawn_blocking({
+        let name = name.clone();
+        let session = plan.session_id.clone();
+        move || inspect_native_storage(&name, &session)
+    })
+    .await??;
+    ensure!(
+        storage.pool_fsid == plan.current.pool_fsid
+            && same_subvolume_pin(&storage.sled, &plan.current.sled),
+        "native-root recovery pool or identity sled changed"
+    );
+    let old_root = same_subvolume_pin(&storage.root, &plan.current.root)
+        && storage.root_parent_uuid == plan.current.golden_subvolume_uuid;
+    let after_exchange = matches!(
+        journal.phase.as_str(),
+        "exchanged" | "start-intent" | "running"
+    );
+    if old_root {
+        ensure!(
+            !after_exchange,
+            "journal records an exchange but the old root remains active"
+        );
+    } else {
+        ensure!(
+            journal.phase == "exchange-intent" || after_exchange,
+            "native root changed before the journaled exchange intent"
+        );
+        let exchanged = inspected_upgrade(plan, journal).await?;
+        ensure!(
+            storage.root.id == exchanged.volume_treeid
+                && storage.root.uuid == exchanged.volume_uuid
+                && storage.root_parent_uuid == plan.new_seed_uuid
+                && (journal.phase == "exchange-intent"
+                    || (journal.new_root_id == exchanged.volume_treeid
+                        && journal.new_root_uuid == exchanged.volume_uuid
+                        && journal.rollback_name == exchanged.rollback_name)),
+            "exchanged root or preserved rollback differs from the stored plan"
+        );
+    }
+    Ok(())
+}
+
+async fn recovery_effect_started(
+    plan: &UpgradePlan,
+    journal: &NativeRootUpgradeJournal,
+) -> anyhow::Result<bool> {
+    match journal.phase.as_str() {
+        "prepared" => Ok(false),
+        "stop-intent" => {
+            let name = native_attachment::native_name(&plan.current.instance)?;
+            let (raw, _) = IncusRootRepairBackend::local().instance(name).await?;
+            match raw["status"].as_str() {
+                Some("Running") => Ok(false),
+                Some("Stopped") => Ok(true),
+                _ => anyhow::bail!("stop-intent native state is neither running nor stopped"),
+            }
+        }
+        _ => Ok(true),
+    }
+}
+
+enum RecoveryCandidate {
+    Service { session: String, key: String },
+    Human { session: String, receipt: String },
+}
+
+impl RecoveryCandidate {
+    fn session(&self) -> &str {
+        match self {
+            Self::Service { session, .. } | Self::Human { session, .. } => session,
+        }
+    }
+}
+
+async fn recover_candidate(
+    runtime: &Runtime,
+    candidate: &RecoveryCandidate,
+) -> anyhow::Result<bool> {
+    let session = candidate.session();
+    let lifetime = Arc::new(NativeLifetime::default());
+    let store = IdentitySledStore {
+        cozo: runtime.identity_store().clone(),
+        lifetime: lifetime.clone(),
+        allow_pending_rename: false,
+    };
+    let Some(journal) = read_journal(&store, &session).await? else {
+        return Ok(false);
+    };
+    if journal.phase == "identity-committed" && journal.committed_revision != 0 {
+        return Ok(false);
+    }
+    require_published_identity(&store).await?;
+    let plan: UpgradePlan = serde_json::from_str(&journal.plan_json)?;
+    plan.validate()?;
+    match candidate {
+        RecoveryCandidate::Service { key, .. } => ensure!(
+            plan.authority()? == UpgradeAuthority::ControlPlaneServiceSelf
+                && plan.current.wireguard_pubkey == key.as_str(),
+            "open service upgrade belongs to another configured identity"
+        ),
+        RecoveryCandidate::Human { receipt, .. } => ensure!(
+            plan.authority()? == UpgradeAuthority::HumanSelf
+                && plan.release_receipt_sha256.as_deref() == Some(receipt.as_str()),
+            "open human upgrade differs from the configured login receipt"
+        ),
+    }
+    verify_recovery_state(&plan, &journal).await?;
+    if !recovery_effect_started(&plan, &journal).await? {
+        // A prepared journal (or a stop intent whose native is still running)
+        // has no durable effect to recover. A fresh exact login/FUSE admission
+        // must resume it; startup authority cannot manufacture user intent.
+        return Ok(false);
+    }
+    let caller = recovery_caller(runtime, &plan, &journal).await?;
+    let engine = NativeOwner {
+        runtime: runtime.clone(),
+        caller,
+        plugin: "identity_sled".into(),
+        method: "upgrade_own_native_root".into(),
+        operation_id: journal.operation_id.clone(),
+        request_event_id: 0,
+        request_event_hash: String::new(),
+        resume_root_upgrade: true,
+        lifetime: lifetime.clone(),
+    };
+    let receipt_digest = plan
+        .release_receipt_sha256
+        .clone()
+        .context("native-root recovery receipt digest is absent")?;
+    let output: UpgradeOwnNativeRootOutput = serde_json::from_value(
+        upgrade(
+            &engine,
+            &store,
+            VerifiedIdentityActor {
+                actor_id: &plan.caller_principal_id,
+                session_id: &plan.caller_session_id,
+                genesis: &plan.caller_genesis,
+            },
+            UpgradeOwnNativeRootInput {
+                plan_sha256: None,
+                release_receipt_sha256: Some(receipt_digest.clone()),
+            },
+        )
+        .await?,
+    )?;
+    ensure!(
+        output.session_id == session
+            && output.native_uuid == plan.native_uuid
+            && output.plan_sha256 == journal.plan_sha256
+            && output.release_receipt_sha256.as_deref() == Some(receipt_digest.as_str())
+            && output.operation_id == journal.operation_id
+            && output.committed_revision > journal.expected.revision,
+        "native-root recovery completion receipt differs from the stored journal"
+    );
+    require_published_identity(&store).await?;
+    Ok(true)
+}
+
+/// Continue only already-open, receipt-pinned self-upgrade journals selected
+/// by the configured chatbot binding or the exact login-upgrade setting. The
+/// actor is reconstructed from committed SID1 state; no stopped mount, host
+/// identity, target selector, or new plan participates in recovery.
+pub(super) async fn recover_startup(runtime: &Runtime) -> anyhow::Result<bool> {
+    let mut candidates = Vec::with_capacity(2);
+    match (configured_chatbot_key(), control_plane_chatbot_session_id()) {
+        (Some(key), Some(session)) => {
+            ensure!(
+                op_identity::session::derive_session_id(&key) == session,
+                "configured chatbot recovery session/key mismatch"
+            );
+            candidates.push(RecoveryCandidate::Service { session, key });
+        }
+        (None, None) => {}
+        _ => anyhow::bail!("configured chatbot recovery binding is incomplete"),
+    }
+    if let Some((session, receipt)) = crate::browser_login_owner::configured_root_upgrade()? {
+        ensure!(
+            candidates
+                .iter()
+                .all(|candidate| candidate.session() != session.as_str()),
+            "login and service recovery select the same session"
+        );
+        candidates.push(RecoveryCandidate::Human { session, receipt });
+    }
+    let mut recovered = false;
+    for candidate in &candidates {
+        recovered |= recover_candidate(runtime, candidate).await?;
+    }
+    Ok(recovered)
+}
+
+pub(super) async fn upgrade(
+    engine: &NativeOwner,
+    store: &IdentitySledStore,
+    actor: VerifiedIdentityActor<'_>,
+    input: UpgradeOwnNativeRootInput,
 ) -> anyhow::Result<JsonValue> {
-    ensure!(root_repair::valid_digest(digest), "invalid own-root upgrade plan digest");
+    ensure!(
+        input.plan_sha256.is_some() ^ input.release_receipt_sha256.is_some(),
+        "supply exactly one human plan digest or own-identity Golden receipt digest"
+    );
     let sid = actor.session_id.to_owned();
     engine.retain(store.lifecycle_lock(&sid).await.lock_owned().await);
     let seal = seed_provision::capture_method_seal("upgrade_own_native_root")?;
-    let read_sid = sid.clone(); let read_digest = digest.to_owned();
-    let bytes = tokio::task::spawn_blocking(move || root_repair::trusted_plan_bytes_at(
-        Path::new("/var/lib/op-dbus/identity-provision-plans"), &read_sid, &read_digest, 0)).await??;
-    let plan: UpgradePlan = upgrade_stage("decode plan", serde_json::from_slice(&bytes).map_err(Into::into))?;
-    upgrade_stage("validate plan", plan.validate())?;
-    upgrade_stage("admit caller", admitted(engine, store, &actor, &seal, &plan).await)?;
-    upgrade_stage("check identity publication", preflight_native_identity_effect().await)?;
-    let operation = format!("native-upgrade-{digest}");
     let previous = read_journal(store, &sid).await?;
-    let replayed = previous.as_ref().is_some_and(|journal| journal.operation_id == operation);
-    let mut journal = if let Some(journal) = previous.filter(|journal| journal.operation_id == operation) {
-        ensure!(journal.plan_sha256 == digest && journal.plan_json == serde_json::to_string(&plan)?, "upgrade replay plan changed");
+    let (plan, digest) = if let Some(plan_digest) = input.plan_sha256 {
+        ensure!(
+            root_repair::valid_digest(&plan_digest),
+            "invalid own-root upgrade plan digest"
+        );
+        let read_sid = sid.clone();
+        let read_digest = plan_digest.clone();
+        let bytes = tokio::task::spawn_blocking(move || {
+            root_repair::trusted_plan_bytes_at(
+                Path::new(LEGACY_PLAN_DIR),
+                &read_sid,
+                &read_digest,
+                0,
+            )
+        })
+        .await??;
+        let plan: UpgradePlan = upgrade_stage(
+            "decode plan",
+            serde_json::from_slice(&bytes).map_err(Into::into),
+        )?;
+        ensure!(
+            plan.authority()? == UpgradeAuthority::HumanSelf,
+            "configured service upgrades must select a finalized Golden receipt"
+        );
+        (plan, plan_digest)
+    } else {
+        let receipt_digest = input
+            .release_receipt_sha256
+            .as_deref()
+            .context("own-identity Golden receipt digest absent")?;
+        let retained = previous
+            .as_ref()
+            .map(|journal| -> anyhow::Result<Option<(UpgradePlan, String)>> {
+                let plan: UpgradePlan = serde_json::from_str(&journal.plan_json)?;
+                plan.authority()?;
+                if plan.release_receipt_sha256.as_deref() == Some(receipt_digest) {
+                    ensure!(
+                        journal.plan_sha256
+                            == hex::encode(Sha256::digest(journal.plan_json.as_bytes())),
+                        "retained receipt-pinned upgrade plan digest changed"
+                    );
+                    return Ok(Some((plan, journal.plan_sha256.clone())));
+                }
+                ensure!(
+                    journal.committed_revision != 0,
+                    "another native-root upgrade remains unresolved"
+                );
+                Ok(None)
+            })
+            .transpose()?
+            .flatten();
+        match retained {
+            Some(retained) => retained,
+            None => upgrade_stage(
+                "build receipt plan",
+                build_receipt_plan(engine, store, &actor, receipt_digest).await,
+            )?,
+        }
+    };
+    upgrade_stage("validate plan", plan.validate())?;
+    if plan.release_receipt_sha256.is_some() {
+        let receipt = upgrade_stage(
+            "validate Golden receipt",
+            reread_release_receipt(&plan)
+                .and_then(|receipt| receipt.context("upgrade Golden receipt absent")),
+        )?;
+        upgrade_stage(
+            "verify Golden guest bytes",
+            tokio::task::spawn_blocking(move || verify_receipted_seed_files(&receipt)).await?,
+        )?;
+    }
+    upgrade_stage(
+        "admit caller",
+        admitted(engine, store, &actor, &seal, &plan, true).await,
+    )?;
+    upgrade_stage(
+        "check identity publication",
+        preflight_native_identity_effect().await,
+    )?;
+    let operation = format!("native-upgrade-{digest}");
+    let replayed = previous
+        .as_ref()
+        .is_some_and(|journal| journal.operation_id == operation);
+    let live_receipt_replay = replayed
+        && plan.release_receipt_sha256.is_some()
+        && !engine.resume_root_upgrade;
+    let mut journal = if let Some(journal) =
+        previous.filter(|journal| journal.operation_id == operation)
+    {
+        ensure!(
+            journal.plan_sha256 == digest && journal.plan_json == serde_json::to_string(&plan)?,
+            "upgrade replay plan changed"
+        );
         journal
     } else {
         let expected = load_revision(store, &sid).await?;
-        ensure!(expected.revision == plan.current.expected_revision
-            && expected.operation_id == plan.current.expected_revision_operation_id, "upgrade identity revision changed");
+        ensure!(
+            expected.revision == plan.current.expected_revision
+                && expected.operation_id == plan.current.expected_revision_operation_id,
+            "upgrade identity revision changed"
+        );
         let old = revision_sled(&expected)?.context("upgrade identity absent")?;
         engine.verify_own(&old).await?;
-        let (guard, native) = upgrade_stage("verify current root", native_attachment::proof(&plan.current, true).await)?;
+        let (guard, native) = upgrade_stage(
+            "verify current root",
+            native_attachment::proof(&plan.current, true).await,
+        )?;
         engine.retain(guard);
-        ensure!(old.instance.as_ref().is_some_and(|bound| identity_instance_matches(&old, &native)
-            && bound.name == native.name), "upgrade target is not its committed native UUID");
+        ensure!(
+            old.instance.as_ref().is_some_and(
+                |bound| identity_instance_matches(&old, &native) && bound.name == native.name
+            ),
+            "upgrade target is not its committed native UUID"
+        );
         let location = upgrade_stage("check approved seed", plan.location(true))?;
-        upgrade_stage("inspect approved seed", tokio::task::spawn_blocking(move || op_container::inspect_seed(&location)).await?)?;
+        upgrade_stage(
+            "inspect approved seed",
+            tokio::task::spawn_blocking(move || op_container::inspect_seed(&location)).await?,
+        )?;
         let cozo = store.cozo.clone();
-        let new_journal = NativeRootUpgradeJournal { operation_id:operation.clone(), plan_sha256:digest.into(),
-            plan_json:serde_json::to_string(&plan)?, expected, phase:"prepared".into(),
-            native_before_json:serde_json::to_string(&native)?, native_after_json:String::new(),
-            stopped_native_raw_json:String::new(), stopped_native_etag:String::new(), hardened_native_raw_json:String::new(),
-            old_root_uuid:plan.current.root.uuid.clone(), new_root_uuid:String::new(), new_root_id:0,
-            rollback_name:String::new(), committed_revision:0 };
-        upgrade_stage("open upgrade journal", tokio::task::spawn_blocking(move || cozo.begin_native_root_upgrade(new_journal)).await?.map_err(Into::into))?
+        let new_journal = NativeRootUpgradeJournal {
+            operation_id: operation.clone(),
+            plan_sha256: digest.clone(),
+            plan_json: serde_json::to_string(&plan)?,
+            expected,
+            phase: "prepared".into(),
+            native_before_json: serde_json::to_string(&native)?,
+            native_after_json: String::new(),
+            stopped_native_raw_json: String::new(),
+            stopped_native_etag: String::new(),
+            hardened_native_raw_json: String::new(),
+            old_root_uuid: plan.current.root.uuid.clone(),
+            new_root_uuid: String::new(),
+            new_root_id: 0,
+            rollback_name: String::new(),
+            committed_revision: 0,
+        };
+        upgrade_stage(
+            "open upgrade journal",
+            tokio::task::spawn_blocking(move || cozo.begin_native_root_upgrade(new_journal))
+                .await?
+                .map_err(Into::into),
+        )?
     };
     let native = IncusRootRepairBackend::local();
     let name = native_attachment::native_name(&plan.current.instance)?.to_owned();
@@ -188,75 +1710,169 @@ pub(super) async fn upgrade(engine: &NativeOwner, store: &IdentitySledStore,
         require_published_identity(store).await?;
         return output(&plan, &journal, true);
     }
-    ensure!(load_revision(store, &sid).await? == journal.expected, "upgrade identity was revoked or changed");
-    let fresh_stop = journal.phase == "prepared";
-    if fresh_stop { journal = advance(store, journal, "stop-intent", None, None).await?; }
-    if journal.phase == "stop-intent" {
-        admitted(engine, store, &actor, &seal, &plan).await?;
-        let (before, _) = native.instance(&name).await?; verify_native(&plan, &journal, &before)?;
+    ensure!(
+        load_revision(store, &sid).await? == journal.expected,
+        "upgrade identity was revoked or changed"
+    );
+    if engine.resume_root_upgrade
+        && matches!(
+            journal.phase.as_str(),
+            "stopped" | "harden-intent" | "hardened" | "exchange-intent" | "exchanged"
+        )
+    {
+        admitted(engine, store, &actor, &seal, &plan, false).await?;
+        let (before, _) = native.instance(&name).await?;
+        verify_recovery_native(&plan, &journal, &before)?;
         if before["status"] == "Running" {
-            ensure!(fresh_stop, "unknown stop outcome: reconcile original operation without repeating native stop");
+            // An independent owner may have restored availability after the
+            // bridge died. The stored self-upgrade journal is the only authority
+            // to park that same UUID again before reconciliation.
             store.mark_effect();
-            let result = IncusPlugin::set_bound_identity_session_power_state(&sid, &name, IdentitySessionPowerState::Stopped).await;
-            let (after, _) = native.instance(&name).await?; verify_native(&plan, &journal, &after)?;
-            ensure!(after["status"] == "Stopped", "native stop did not produce stopped readback");
+            let result = IncusPlugin::set_bound_identity_session_power_state(
+                &sid,
+                &name,
+                IdentitySessionPowerState::Stopped,
+            )
+            .await;
+            let (after, _) = native.instance(&name).await?;
+            verify_recovery_native(&plan, &journal, &after)?;
+            ensure!(
+                after["status"] == "Stopped",
+                "native-root recovery could not restore the journaled stopped state"
+            );
             result?;
         }
-        let (stopped, _) = native.instance(&name).await?; verify_native(&plan, &journal, &stopped)?;
-        ensure!(stopped["status"] == "Stopped", "native guest is not stopped");
+        let (stopped, _) = native.instance(&name).await?;
+        verify_recovery_native(&plan, &journal, &stopped)?;
+        ensure!(
+            stopped["status"] == "Stopped",
+            "native-root recovery requires the journaled stopped native UUID"
+        );
+    }
+    let fresh_stop = journal.phase == "prepared";
+    if fresh_stop {
+        journal = advance(store, journal, "stop-intent", None, None).await?;
+    }
+    if journal.phase == "stop-intent" {
+        admitted(engine, store, &actor, &seal, &plan, true).await?;
+        let (before, _) = native.instance(&name).await?;
+        verify_native(&plan, &journal, &before)?;
+        if before["status"] == "Running" {
+            ensure!(
+                fresh_stop || engine.resume_root_upgrade || live_receipt_replay,
+                "unknown stop outcome: reconcile original operation without repeating native stop"
+            );
+            store.mark_effect();
+            let result = IncusPlugin::set_bound_identity_session_power_state(
+                &sid,
+                &name,
+                IdentitySessionPowerState::Stopped,
+            )
+            .await;
+            let (after, _) = native.instance(&name).await?;
+            verify_native(&plan, &journal, &after)?;
+            ensure!(
+                after["status"] == "Stopped",
+                "native stop did not produce stopped readback"
+            );
+            result?;
+        }
+        let (stopped, _) = native.instance(&name).await?;
+        verify_native(&plan, &journal, &stopped)?;
+        ensure!(
+            stopped["status"] == "Stopped",
+            "native guest is not stopped"
+        );
         journal = advance(store, journal, "stopped", Some(&stopped), None).await?;
     }
     let fresh_hardening = journal.phase == "stopped";
     if fresh_hardening {
-        admitted(engine, store, &actor, &seal, &plan).await?;
+        admitted(engine, store, &actor, &seal, &plan, false).await?;
         let (stopped, etag) = native.instance(&name).await?;
         verify_native(&plan, &journal, &stopped)?;
-        ensure!(stopped["status"] == "Stopped", "hardening requires the same stopped native guest");
-        let cozo = store.cozo.clone(); let expected = journal.clone();
+        ensure!(
+            stopped["status"] == "Stopped",
+            "hardening requires the same stopped native guest"
+        );
+        let cozo = store.cozo.clone();
+        let expected = journal.clone();
         let raw = serde_json::to_string(&stopped)?;
-        journal = tokio::task::spawn_blocking(move || cozo.record_native_root_hardening(
-            &expected, "harden-intent", &raw, &etag)).await??;
+        journal = tokio::task::spawn_blocking(move || {
+            cozo.record_native_root_hardening(&expected, "harden-intent", &raw, &etag)
+        })
+        .await??;
     }
     if journal.phase == "harden-intent" {
-        admitted(engine, store, &actor, &seal, &plan).await?;
+        admitted(engine, store, &actor, &seal, &plan, false).await?;
         let (before, etag) = native.instance(&name).await?;
         plan.verify_mapping(&before)?;
-        ensure!(before["status"] == "Stopped", "native guest started during hardening");
+        ensure!(
+            before["status"] == "Stopped",
+            "native guest started during hardening"
+        );
         let old: JsonValue = serde_json::from_str(&journal.stopped_native_raw_json)?;
         let already_hardened = op_cozo_store::native_root_policy_transition_matches(
-            &journal.stopped_native_raw_json, &serde_json::to_string(&before)?);
+            &journal.stopped_native_raw_json,
+            &serde_json::to_string(&before)?,
+        );
         if !already_hardened {
-            ensure!(fresh_hardening && before == old && etag == journal.stopped_native_etag,
-                "unknown hardening outcome: reconcile exact old/new policy without repeating PATCH");
+            ensure!(
+                (fresh_hardening || engine.resume_root_upgrade)
+                    && before == old
+                    && etag == journal.stopped_native_etag,
+                "unknown hardening outcome: reconcile exact old/new policy without repeating PATCH"
+            );
             store.mark_effect();
-            let effect = native.harden_stopped_identity(&name, &plan.native_uuid, &old, &etag).await;
+            let effect = native
+                .harden_stopped_identity(&name, &plan.native_uuid, &old, &etag)
+                .await;
             let (after, _) = native.instance(&name).await?;
             plan.verify_mapping(&after)?;
-            ensure!(op_cozo_store::native_root_policy_transition_matches(
-                &journal.stopped_native_raw_json, &serde_json::to_string(&after)?),
-                "native hardening readback changed unrelated authority");
+            ensure!(
+                op_cozo_store::native_root_policy_transition_matches(
+                    &journal.stopped_native_raw_json,
+                    &serde_json::to_string(&after)?
+                ),
+                "native hardening readback changed unrelated authority"
+            );
             effect?;
         }
         let (hardened, _) = native.instance(&name).await?;
         plan.verify_mapping(&hardened)?;
-        let cozo = store.cozo.clone(); let expected = journal.clone();
+        let cozo = store.cozo.clone();
+        let expected = journal.clone();
         let raw = serde_json::to_string(&hardened)?;
-        journal = tokio::task::spawn_blocking(move || cozo.record_native_root_hardening(
-            &expected, "hardened", &raw, "")).await??;
+        journal = tokio::task::spawn_blocking(move || {
+            cozo.record_native_root_hardening(&expected, "hardened", &raw, "")
+        })
+        .await??;
     }
-    if journal.phase == "hardened" { journal = advance(store, journal, "exchange-intent", None, None).await?; }
+    if journal.phase == "hardened" {
+        journal = advance(store, journal, "exchange-intent", None, None).await?;
+    }
     if journal.phase == "exchange-intent" {
-        admitted(engine, store, &actor, &seal, &plan).await?;
-        let (stopped, _) = native.instance(&name).await?; verify_native(&plan, &journal, &stopped)?;
-        ensure!(stopped["status"] == "Stopped", "root exchange requires the same stopped native UUID");
+        admitted(engine, store, &actor, &seal, &plan, false).await?;
+        let (stopped, _) = native.instance(&name).await?;
+        verify_native(&plan, &journal, &stopped)?;
+        ensure!(
+            stopped["status"] == "Stopped",
+            "root exchange requires the same stopped native UUID"
+        );
         let location = plan.location(true)?;
-        let target = name.clone(); let operation_digest = digest.to_owned();
+        let target = name.clone();
+        let operation_digest = digest.to_owned();
         let old_uuid = uuid::Uuid::parse_str(&journal.old_root_uuid)?;
         store.mark_effect();
-        let receipt = tokio::task::spawn_blocking(move || op_container::upgrade_from_seed(
-            &location, &target, &operation_digest, old_uuid)).await??;
-        let (after, _) = native.instance(&name).await?; verify_native(&plan, &journal, &after)?;
-        ensure!(after["status"] == "Stopped", "native guest started during root exchange");
+        let receipt = tokio::task::spawn_blocking(move || {
+            op_container::upgrade_from_seed(&location, &target, &operation_digest, old_uuid)
+        })
+        .await??;
+        let (after, _) = native.instance(&name).await?;
+        verify_native(&plan, &journal, &after)?;
+        ensure!(
+            after["status"] == "Stopped",
+            "native guest started during root exchange"
+        );
         journal = advance(store, journal, "exchanged", Some(&after), Some(&receipt)).await?;
     }
     let fresh_start = journal.phase == "exchanged";
@@ -265,61 +1881,127 @@ pub(super) async fn upgrade(engine: &NativeOwner, store: &IdentitySledStore,
         journal = advance(store, journal, "start-intent", None, None).await?;
     }
     if journal.phase == "start-intent" {
-        admitted(engine, store, &actor, &seal, &plan).await?;
+        admitted(engine, store, &actor, &seal, &plan, false).await?;
         inspected_upgrade(&plan, &journal).await?;
-        let (before, _) = native.instance(&name).await?; verify_native(&plan, &journal, &before)?;
+        let (before, _) = native.instance(&name).await?;
+        verify_native(&plan, &journal, &before)?;
         if before["status"] == "Stopped" {
-            ensure!(fresh_start, "unknown start outcome: reconcile original operation without repeating native start");
+            ensure!(
+                fresh_start || engine.resume_root_upgrade,
+                "unknown start outcome: reconcile original operation without repeating native start"
+            );
             // Incus retains its existing current/next map and last_state=[];
             // rootfs remains uid0 under its already-established idmapped mount.
             // Neither the shared seed nor the private snapshot is chowned here.
             store.mark_effect();
-            let result = IncusPlugin::set_bound_identity_session_power_state(&sid, &name, IdentitySessionPowerState::Running).await;
-            let (after, _) = native.instance(&name).await?; verify_native(&plan, &journal, &after)?;
-            ensure!(after["status"] == "Running", "upgraded native guest did not start");
+            let result = IncusPlugin::set_bound_identity_session_power_state(
+                &sid,
+                &name,
+                IdentitySessionPowerState::Running,
+            )
+            .await;
+            let (after, _) = native.instance(&name).await?;
+            verify_native(&plan, &journal, &after)?;
+            ensure!(
+                after["status"] == "Running",
+                "upgraded native guest did not start"
+            );
             result?;
         }
-        let (running, _) = native.instance(&name).await?; verify_native(&plan, &journal, &running)?;
-        ensure!(running["status"] == "Running" && native.instance_init_pid(&name).await? > 0,
-            "native running/init-PID proof absent");
+        let (running, _) = native.instance(&name).await?;
+        verify_native(&plan, &journal, &running)?;
+        ensure!(
+            running["status"] == "Running" && native.instance_init_pid(&name).await? > 0,
+            "native running/init-PID proof absent"
+        );
         inspected_upgrade(&plan, &journal).await?;
         journal = advance(store, journal, "running", Some(&running), None).await?;
     }
-    ensure!(journal.phase == "running", "root upgrade phase is unresolved");
-    admitted(engine, store, &actor, &seal, &plan).await?;
-    let (running, _) = native.instance(&name).await?; verify_native(&plan, &journal, &running)?;
-    ensure!(running["status"] == "Running", "native power changed before upgrade commit");
+    ensure!(
+        journal.phase == "running",
+        "root upgrade phase is unresolved"
+    );
+    admitted(engine, store, &actor, &seal, &plan, false).await?;
+    let (running, _) = native.instance(&name).await?;
+    verify_native(&plan, &journal, &running)?;
+    ensure!(
+        running["status"] == "Running",
+        "native power changed before upgrade commit"
+    );
     inspected_upgrade(&plan, &journal).await?;
-    let mut record = journal.expected.record.clone().context("upgrade original identity absent")?;
+    let mut record = journal
+        .expected
+        .record
+        .clone()
+        .context("upgrade original identity absent")?;
     // The live binding was verified above. Commit the journaled text itself:
     // config is an unordered map, so a second serialization never matches it.
     record.instance_json = journal.native_after_json.clone();
     record.active = true;
-    let cozo = store.cozo.clone(); let committing = journal.clone(); let commit_sid = sid.clone();
+    let cozo = store.cozo.clone();
+    let committing = journal.clone();
+    let commit_sid = sid.clone();
     let commit_operation = operation.clone();
-    let publication = engine.commit_identity_intent(operation, move |_| {
-        let result = cozo.apply_identity_intent(&commit_sid, &commit_operation,
-            IdentityIntent::UpgradeNativeRoot {journal:Box::new(committing), record})?;
-        let state = cozo.read_identity_recovery_state(MAX_EVENTS_IN_STATE)?;
-        Ok((Some(state_value(&state)?), DurableResult {value:result.current.revision, replayed:result.replayed}))
-    }).await?;
+    let publication = engine
+        .commit_retained_root_upgrade_intent(operation, move |_| {
+            let result = cozo.apply_identity_intent(
+                &commit_sid,
+                &commit_operation,
+                IdentityIntent::UpgradeNativeRoot {
+                    journal: Box::new(committing),
+                    record,
+                },
+            )?;
+            let state = cozo.read_identity_recovery_state(MAX_EVENTS_IN_STATE)?;
+            Ok((
+                Some(state_value(&state)?),
+                DurableResult {
+                    value: result.current.revision,
+                    replayed: result.replayed,
+                },
+            ))
+        })
+        .await?;
     journal.committed_revision = publication_value(publication)?;
     output(&plan, &journal, replayed)
 }
 
-fn output(plan: &UpgradePlan, journal: &NativeRootUpgradeJournal, replayed: bool) -> anyhow::Result<JsonValue> {
-    Ok(serde_json::json!({"session_id":plan.session_id,"native_uuid":plan.native_uuid,
-        "operation_id":journal.operation_id,"old_root_uuid":journal.old_root_uuid,"new_root_uuid":journal.new_root_uuid,
-        "rollback_name":journal.rollback_name,"committed_revision":journal.committed_revision,"replayed":replayed}))
+fn output(
+    plan: &UpgradePlan,
+    journal: &NativeRootUpgradeJournal,
+    replayed: bool,
+) -> anyhow::Result<JsonValue> {
+    Ok(serde_json::to_value(UpgradeOwnNativeRootOutput {
+        session_id: plan.session_id.clone(),
+        native_uuid: plan.native_uuid.clone(),
+        plan_sha256: journal.plan_sha256.clone(),
+        release_receipt_sha256: plan.release_receipt_sha256.clone(),
+        operation_id: journal.operation_id.clone(),
+        old_root_uuid: journal.old_root_uuid.clone(),
+        new_root_uuid: journal.new_root_uuid.clone(),
+        rollback_name: journal.rollback_name.clone(),
+        committed_revision: journal.committed_revision,
+        replayed,
+    })?)
 }
 
-pub(super) async fn guard_start(store: &IdentitySledStore, revision: &IdentityRevision,
+pub(super) async fn guard_start(
+    store: &IdentitySledStore,
+    revision: &IdentityRevision,
     sled: &ContainerIdentitySled,
 ) -> anyhow::Result<Option<clean_provision::CleanRootGuard>> {
-    let Some(journal) = read_journal(store, &sled.session_id).await? else { return Ok(None) };
-    ensure!(journal.phase == "identity-committed" && journal.committed_revision != 0
-        && revision.revision >= journal.committed_revision, "native root upgrade remains unresolved");
-    let plan: UpgradePlan = serde_json::from_str(&journal.plan_json)?; plan.validate()?;
+    let Some(journal) = read_journal(store, &sled.session_id).await? else {
+        return Ok(None);
+    };
+    ensure!(
+        journal.phase == "identity-committed"
+            && journal.committed_revision != 0
+            && revision.revision >= journal.committed_revision,
+        "native root upgrade remains unresolved"
+    );
+    let plan: UpgradePlan = serde_json::from_str(&journal.plan_json)?;
+    plan.validate()?;
+    let _ = reread_release_receipt(&plan)?;
     inspected_upgrade(&plan, &journal).await?;
     let mut current = plan.current.clone();
     current.instance = serde_json::from_str(&journal.hardened_native_raw_json)?;
@@ -328,8 +2010,14 @@ pub(super) async fn guard_start(store: &IdentitySledStore, revision: &IdentityRe
     current.golden_subvolume_uuid = plan.new_seed_uuid;
     current.golden_seed_name = plan.new_seed_name;
     let (guard, native) = native_attachment::proof(&current, false).await?;
-    ensure!(identity_instance_matches(sled, &native), "upgraded native binding no longer matches identity");
-    Ok(Some(clean_provision::CleanRootGuard {should_start:root_repair::decide_seeded_native_start(sled.active, &native.status)?, _storage:guard}))
+    ensure!(
+        identity_instance_matches(sled, &native),
+        "upgraded native binding no longer matches identity"
+    );
+    Ok(Some(clean_provision::CleanRootGuard {
+        should_start: root_repair::decide_seeded_native_start(sled.active, &native.status)?,
+        _storage: guard,
+    }))
 }
 
 #[cfg(test)]
@@ -341,6 +2029,12 @@ mod tests {
         assert!(super::validate_idmap(mapping, 0).is_err());
         assert!(super::validate_idmap(mapping, 1196609).is_err());
         assert!(super::validate_idmap(&mapping.replace("65536", "1"), 1196608).is_err());
-        assert!(super::validate_idmap(&mapping.replace("\"Isgid\":true", "\"Isgid\":false"), 1196608).is_err());
+        assert!(
+            super::validate_idmap(
+                &mapping.replace("\"Isgid\":true", "\"Isgid\":false"),
+                1196608
+            )
+            .is_err()
+        );
     }
 }

@@ -1,5 +1,5 @@
-//! Queue a turn identifier for the designated container's FUSE responder.
-//! The datagram carries no message, selection or identity credential.
+//! Retired. A browser turn is `chat_sdk.Turn` on the identity mount.
+//! Nothing here dials a responder socket.
 
 use serde::{Deserialize, Serialize};
 
@@ -18,39 +18,12 @@ pub(crate) struct ResponderWake {
     pub conversation_id: Option<String>,
 }
 
-/// Notify the provisioned responder after the human turn is committed.
+/// Retired. Callers must not queue a turn on the lungs chat-responder socket.
 pub(crate) async fn publish_responder_wake(
-    wake: ResponderWake,
-    responder_principal_id: &str,
+    _wake: ResponderWake,
+    _responder_principal_id: &str,
 ) -> anyhow::Result<()> {
-    use anyhow::{Context, ensure};
-    let principal = std::env::var("OP_CONTROL_PLANE_CHATBOT_PRINCIPAL_ID")
-        .context("designated responder is not configured")?;
-    ensure!(
-        responder_principal_id == principal,
-        "responder is not the provisioned service identity"
-    );
-    let turn = uuid::Uuid::parse_str(&wake.request_id)?;
-    ensure!(turn.to_string() == wake.request_id, "invalid responder turn identifier");
-
-    let socket = tokio::net::UnixDatagram::unbound()?;
-    let bytes = wake.request_id.as_bytes();
-    let sent = tokio::time::timeout(
-        std::time::Duration::from_secs(2),
-        socket.send_to(bytes, "/run/opdbus/lungs/chat-responder.sock"),
-    )
-    .await
-    .context("responder queue deadline")?
-    .context("container responder queue is unavailable")?;
-    ensure!(sent == bytes.len(), "responder queue accepted a partial identifier");
-    tracing::info!(
-        target: "op_grpc_bridge::responder_wake",
-        turn_id = %wake.request_id,
-        conversation_id = ?wake.conversation_id,
-        responder_principal_id = %responder_principal_id,
-        "Rust-only chat turn queued for chat-route --process-pending-turn"
-    );
-    Ok(())
+    anyhow::bail!("chat responder wake is retired; a turn is chat_sdk.Turn on the identity mount")
 }
 
 /// Build a ResponderWake for a chat turn.
@@ -68,7 +41,6 @@ pub(crate) fn chat_turn_wake(
         conversation_id: Some(turn.conversation_id().to_string()),
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -98,42 +70,33 @@ mod tests {
         assert!(!json_minimal.contains("preview"));
     }
 
-    /// Turns must wake the Rust chat-route socket path, never ChatLink Node workers.
+    /// A turn is the mount call. Nothing queues the lungs chat-responder socket.
     #[test]
-    fn turn_wake_path_is_rust_chat_route_only() {
+    fn turn_does_not_wake_the_lungs_chat_responder() {
         let conversations = include_str!("runtime_chat_conversations.rs");
         let chat_link = include_str!("chat_link.rs")
             .split("#[cfg(test)]")
             .next()
             .expect("chat_link.rs keeps production code above the test module");
         assert!(
-            conversations.contains("publish_responder_wake("),
-            "submit_turn must publish the Rust responder wake"
-        );
-        assert!(
-            conversations.contains("current_exact_selection()"),
-            "submit_turn must pin the exact native selection for chat-route"
+            !conversations.contains("publish_responder_wake("),
+            "submit_turn must not wake the lungs chat responder"
         );
         assert!(
             !chat_link.contains("Command::new("),
             "ChatLink must not spawn Node workers for turns"
         );
         assert!(
-            !chat_link.contains("IDENTITY_CHAT_WORKERS_FILE")
-                || chat_link.contains("retired"),
-            "workers file must only appear as a retired/fail-closed guard"
+            chat_link.contains("chat_sdk.Turn"),
+            "ChatLink must name the mount turn"
         );
         let wake_source = include_str!("responder_wake.rs")
             .split("#[cfg(test)]")
             .next()
             .expect("responder_wake.rs keeps production code above the test module");
         assert!(
-            wake_source.contains("/run/opdbus/lungs/chat-responder.sock"),
-            "wake must target the chat-responder socket that runs chat-route"
-        );
-        assert!(
-            wake_source.contains("chat-route --process-pending-turn"),
-            "wake log must name the Rust chat-route process path"
+            !wake_source.contains("chat-responder.sock"),
+            "the wake must not dial the lungs chat-responder socket"
         );
     }
 }

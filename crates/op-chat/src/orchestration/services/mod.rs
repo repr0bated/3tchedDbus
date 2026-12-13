@@ -189,34 +189,20 @@ pub async fn run_orchestration_server(
         .expect("failed to build reflection service");
 
     tonic::transport::Server::builder()
-        .layer(tonic::service::InterceptorLayer::new(require_canonical_admission))
+        .layer(tonic::service::InterceptorLayer::new(
+            require_canonical_admission,
+        ))
         .accept_http1(true)
         // tonic 0.14: tonic_web::enable() was removed; GrpcWebLayer applies grpc-web to every service on this server
         .layer(tonic_web::GrpcWebLayer::new())
-        .add_service(AgentLifecycleServer::from_arc(
-            server.clone(),
-        ))
-        .add_service(AgentExecutionServer::from_arc(
-            server.clone(),
-        ))
-        .add_service(MemoryServiceServer::from_arc(
-            server.clone(),
-        ))
-        .add_service(
-            SequentialThinkingServiceServer::from_arc(server.clone()),
-        )
-        .add_service(ContextManagerServiceServer::from_arc(
-            server.clone(),
-        ))
-        .add_service(RustProServiceServer::from_arc(
-            server.clone(),
-        ))
-        .add_service(BackendArchitectServiceServer::from_arc(
-            server.clone(),
-        ))
-        .add_service(WorkstackServiceServer::from_arc(
-            server.clone(),
-        ))
+        .add_service(AgentLifecycleServer::from_arc(server.clone()))
+        .add_service(AgentExecutionServer::from_arc(server.clone()))
+        .add_service(MemoryServiceServer::from_arc(server.clone()))
+        .add_service(SequentialThinkingServiceServer::from_arc(server.clone()))
+        .add_service(ContextManagerServiceServer::from_arc(server.clone()))
+        .add_service(RustProServiceServer::from_arc(server.clone()))
+        .add_service(BackendArchitectServiceServer::from_arc(server.clone()))
+        .add_service(WorkstackServiceServer::from_arc(server.clone()))
         .add_service(reflection)
         .serve(addr)
         .await

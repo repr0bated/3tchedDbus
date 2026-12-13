@@ -284,11 +284,10 @@ pub(super) async fn dispatch(
     )?;
     let reserved_bytes = limits.max_document_bytes * 6;
     let reserved_audit = runtime.resources.audit_work_bytes();
-    let mut reservation = runtime.resources.reserve(
-        &owner.budget()?,
-        reserved_bytes,
-        reserved_audit,
-    )?;
+    let mut reservation =
+        runtime
+            .resources
+            .reserve(&owner.budget()?, reserved_bytes, reserved_audit)?;
     reservation.require_owner(
         &runtime.resources,
         &owner.budget()?,

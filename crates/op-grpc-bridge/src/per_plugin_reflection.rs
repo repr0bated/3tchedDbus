@@ -46,7 +46,7 @@ pub struct PerMethodReflectionRegistry {
 pub struct MethodReflectionMeta {
     /// Full method path: "plugin_id.method_name"
     pub method_path: String,
-    /// Plugin ID (e.g., "chat_router")
+    /// Plugin ID (e.g., "threetched")
     pub plugin_id: String,
     /// Method name (e.g., "RegisterAgent")
     pub method_name: String,
@@ -262,7 +262,7 @@ mod tests {
 
         let meta = registry
             .register(
-                "chat_router".to_string(),
+                "threetched".to_string(),
                 "RegisterAgent".to_string(),
                 "exp.service.threetched.register-agent@v1".to_string(),
                 Some("register".to_string()),
@@ -270,10 +270,10 @@ mod tests {
             )
             .await;
 
-        assert_eq!(meta.plugin_id, "chat_router");
+        assert_eq!(meta.plugin_id, "threetched");
         assert_eq!(meta.method_name, "RegisterAgent");
         assert_eq!(meta.service_name, "RegisterAgentService");
-        assert_eq!(meta.method_path, "chat_router.RegisterAgent");
+        assert_eq!(meta.method_path, "threetched.RegisterAgent");
         assert_eq!(meta.schema_version, "1.0.0");
 
         let list = registry.list().await;
@@ -287,7 +287,7 @@ mod tests {
 
         registry
             .register(
-                "chat_router".to_string(),
+                "threetched".to_string(),
                 "RegisterAgent".to_string(),
                 "exp.1".to_string(),
                 None,
@@ -297,7 +297,7 @@ mod tests {
 
         registry
             .register(
-                "chat_router".to_string(),
+                "threetched".to_string(),
                 "ReportStatus".to_string(),
                 "exp.2".to_string(),
                 None,
@@ -305,7 +305,7 @@ mod tests {
             )
             .await;
 
-        let methods = registry.get_for_plugin("chat_router").await;
+        let methods = registry.get_for_plugin("threetched").await;
         assert_eq!(methods.len(), 2);
     }
 
@@ -315,7 +315,7 @@ mod tests {
 
         registry
             .register(
-                "chat_router".to_string(),
+                "threetched".to_string(),
                 "RegisterAgent".to_string(),
                 "exp.1".to_string(),
                 None,
@@ -325,7 +325,7 @@ mod tests {
 
         registry
             .register(
-                "chat_router".to_string(),
+                "threetched".to_string(),
                 "ReportStatus".to_string(),
                 "exp.2".to_string(),
                 None,
@@ -333,10 +333,10 @@ mod tests {
             )
             .await;
 
-        let removed = registry.unregister_plugin("chat_router").await;
+        let removed = registry.unregister_plugin("threetched").await;
         assert_eq!(removed, 2);
 
-        let meta = registry.get("chat_router.RegisterAgent").await;
+        let meta = registry.get("threetched.RegisterAgent").await;
         assert!(meta.is_none());
     }
 
@@ -346,7 +346,7 @@ mod tests {
 
         registry
             .register(
-                "chat_router".to_string(),
+                "threetched".to_string(),
                 "RegisterAgent".to_string(),
                 "exp.1".to_string(),
                 None,
@@ -366,7 +366,7 @@ mod tests {
 
         let plugins = registry.list_plugins().await;
         assert_eq!(plugins.len(), 2);
-        assert!(plugins.contains(&"chat_router".to_string()));
+        assert!(plugins.contains(&"threetched".to_string()));
         assert!(plugins.contains(&"unix_socket".to_string()));
     }
 }

@@ -1,15 +1,10 @@
-//! Authenticated ChatLink on the existing TLS door — Node workers retired.
+//! Authenticated ChatLink on the existing TLS door. Node workers are retired,
+//! and so is the responder wake.
 //!
-//! Turns are Rust-only: `chat_response.submit_turn` snapshots selection, publishes
-//! a content-free wake to `/run/opdbus/lungs/chat-responder.sock`, and the
-//! container `op-chat-responder` runs
-//! `chat-route --process-pending-turn <UUID>`.
-//!
+//! A browser turn is one `chat_sdk.Turn` write on the identity's 3tchedFS mount.
 //! `IDENTITY_CHAT_WORKERS_FILE` formerly named per-principal Node executables.
-//! That path is removed. If the variable is still set, production binding fails
-//! closed with an explicit error (no silent ignore, no Node spawn). When unset,
-//! ChatLink remains registered for compatibility but every `Exchange` refuses
-//! with `FailedPrecondition` pointing at the Rust responder path.
+//! If that variable is still set, startup fails closed. `Exchange` refuses;
+//! it does not spawn a worker and it does not queue a responder.
 
 use std::pin::Pin;
 
@@ -27,9 +22,7 @@ pub(crate) const MAX_CHUNK_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) const MAX_REQUEST_PROTO_BYTES: usize = MAX_REQUEST_BYTES + 5;
 pub(crate) const MAX_CHUNK_PROTO_BYTES: usize = MAX_CHUNK_BYTES + 5;
 
-const RETIRED_MESSAGE: &str = "ChatLink Node identity-chat workers are retired; \
-turns use chat_response.submit_turn → op-chat-responder → \
-chat-route --process-pending-turn";
+const RETIRED_MESSAGE: &str = "ChatLink is retired; a turn is chat_sdk.Turn on the identity mount";
 
 #[derive(Clone)]
 pub(crate) struct ChatLinkService {
@@ -43,14 +36,13 @@ impl ChatLinkService {
         if let Some(path) = std::env::var_os("IDENTITY_CHAT_WORKERS_FILE") {
             anyhow::bail!(
                 "IDENTITY_CHAT_WORKERS_FILE is set ({}); Node identity-chat workers are retired. \
-Unset that env and use chat_response.submit_turn → /run/opdbus/lungs/chat-responder.sock → \
-chat-route --process-pending-turn",
+A turn is chat_sdk.Turn on the identity mount",
                 path.to_string_lossy()
             );
         }
         tracing::info!(
             target: "op_grpc_bridge::chat_link",
-            "ChatLink Node workers retired; turns route only via Rust chat-route responder wake"
+            "ChatLink is retired; a turn is chat_sdk.Turn on the identity mount"
         );
         Ok(Self { bridge })
     }
@@ -146,17 +138,17 @@ mod tests {
     #[tokio::test]
     async fn from_env_refuses_retired_node_workers_file() {
         let _guard = env_lock().lock().await;
-        let _set = EnvGuard::set("IDENTITY_CHAT_WORKERS_FILE", "/etc/op-dbus/identity-chat-workers.json");
+        let _set = EnvGuard::set(
+            "IDENTITY_CHAT_WORKERS_FILE",
+            "/etc/op-dbus/identity-chat-workers.json",
+        );
         let core = crate::BridgeCore::new(crate::Catalog::from_entries(Vec::new()).unwrap());
         let error = match ChatLinkService::from_env(BridgeService::new(core)).await {
             Ok(_) => panic!("Node worker config must fail closed"),
             Err(error) => error,
         };
         let message = format!("{error:#}");
-        assert!(
-            message.contains("IDENTITY_CHAT_WORKERS_FILE"),
-            "{message}"
-        );
+        assert!(message.contains("IDENTITY_CHAT_WORKERS_FILE"), "{message}");
         assert!(
             message.contains("retired") || message.contains("chat-route"),
             "{message}"

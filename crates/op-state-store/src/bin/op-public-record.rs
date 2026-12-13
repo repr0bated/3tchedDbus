@@ -25,10 +25,12 @@
 //! Every command exits 0 only if everything checks out; problems go to stderr.
 //! Exit 64 is a usage error, 66 a file that cannot be read or parsed.
 
-use op_state_store::public_link::{build_link, check_link, link_text, Link, LinkedEventInput, PublicRef};
+use op_state_store::public_link::{
+    Link, LinkedEventInput, PublicRef, build_link, check_link, link_text,
+};
 use op_state_store::public_record::{
-    build_record, bundle_text, canonical_json, entry_text, reveal_field, verify_bundle, verify_entry,
-    ProtectionFloor, PublicBundle, RecordEntry,
+    ProtectionFloor, PublicBundle, RecordEntry, build_record, bundle_text, canonical_json,
+    entry_text, reveal_field, verify_bundle, verify_entry,
 };
 use serde::de::DeserializeOwned;
 use std::collections::HashMap;
@@ -39,7 +41,9 @@ use std::process::exit;
 struct Args(HashMap<String, String>);
 
 fn usage(why: &str) -> ! {
-    eprintln!("{why}\nsee `op-public-record` in crates/op-state-store/src/bin/op-public-record.rs for the commands");
+    eprintln!(
+        "{why}\nsee `op-public-record` in crates/op-state-store/src/bin/op-public-record.rs for the commands"
+    );
     exit(64);
 }
 
@@ -53,15 +57,22 @@ impl Args {
         let mut map = HashMap::new();
         let mut it = rest.iter();
         while let Some(flag) = it.next() {
-            let Some(name) = flag.strip_prefix("--") else { usage(&format!("bad argument {flag}")) };
-            let Some(value) = it.next() else { usage(&format!("bad argument {flag}")) };
+            let Some(name) = flag.strip_prefix("--") else {
+                usage(&format!("bad argument {flag}"))
+            };
+            let Some(value) = it.next() else {
+                usage(&format!("bad argument {flag}"))
+            };
             map.insert(name.to_owned(), value.clone());
         }
         Args(map)
     }
 
     fn need(&self, k: &str) -> &str {
-        self.0.get(k).map(String::as_str).unwrap_or_else(|| usage(&format!("--{k} is required")))
+        self.0
+            .get(k)
+            .map(String::as_str)
+            .unwrap_or_else(|| usage(&format!("--{k} is required")))
     }
 
     fn read<T: DeserializeOwned>(&self, k: &str) -> T {
@@ -80,7 +91,10 @@ impl Args {
     }
 
     fn int(&self, k: &str) -> Option<i64> {
-        self.0.get(k).map(|v| v.parse().unwrap_or_else(|_| usage(&format!("--{k} must be a whole number"))))
+        self.0.get(k).map(|v| {
+            v.parse()
+                .unwrap_or_else(|_| usage(&format!("--{k} must be a whole number")))
+        })
     }
 }
 
@@ -110,7 +124,9 @@ fn write_file(path: &str, text: &str, mode: u32) {
 
 fn main() {
     let argv: Vec<String> = std::env::args().skip(1).collect();
-    let Some((command, rest)) = argv.split_first() else { usage("unknown command ") };
+    let Some((command, rest)) = argv.split_first() else {
+        usage("unknown command ")
+    };
     let args = Args::parse(rest);
     match command.as_str() {
         "build" => {
@@ -152,8 +168,14 @@ fn main() {
             let public: PublicRef = args.read("public");
             let event: LinkedEventInput = args.read("event");
             let entry: RecordEntry = args.read("entry");
-            let link = build_link(&public, &event, &entry, args.int("seconds"), args.int("skew"))
-                .unwrap_or_else(|e| fail(e));
+            let link = build_link(
+                &public,
+                &event,
+                &entry,
+                args.int("seconds"),
+                args.int("skew"),
+            )
+            .unwrap_or_else(|e| fail(e));
             println!("{}", link_text(&link).unwrap_or_else(|e| fail(e)));
         }
         "check-link" => {
@@ -162,7 +184,10 @@ fn main() {
             let event: Option<LinkedEventInput> = args.opt("event");
             let entry: Option<RecordEntry> = args.opt("entry");
             let problems = check_link(&link, public.as_ref(), event.as_ref(), entry.as_ref());
-            finish(problems, &format!("link for record {}", link.public.record_id));
+            finish(
+                problems,
+                &format!("link for record {}", link.public.record_id),
+            );
         }
         other => usage(&format!("unknown command {other}")),
     }

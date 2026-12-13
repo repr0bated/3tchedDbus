@@ -1,0 +1,4 @@
+#!/bin/sh
+exec 2>&1
+rm -f -- /run/opdbus/runit-ready/op-browser-route-adapter
+printf 'op-browser-route-adapter finish exit=%s wait_status=%s\n' "${1:-unknown}" "${2:-unknown}"

@@ -54,6 +54,11 @@ pub(super) struct Buffer {
     charge: Charge,
 }
 impl Buffer {
+    pub(super) fn from_reserved(mut charge: Charge, bytes: Vec<u8>) -> Result<Self, i32> {
+        if bytes.capacity() > charge.amount { return Err(EFBIG); }
+        charge.resize(bytes.capacity())?;
+        Ok(Self { bytes, charge })
+    }
     /// Charge each allocation before the bounded serializer grows its buffer.
     pub(super) fn serialize(
         budget: &Arc<Budget>,
@@ -111,13 +116,15 @@ impl Buffer {
         maximum: usize,
         load: impl FnOnce() -> anyhow::Result<Vec<u8>>,
     ) -> Result<Self, i32> {
-        // Reserve the full document ceiling before the renderer allocates.
-        let mut charge = budget.take(maximum, TOTAL_LIMIT)?;
+        // Render, enforce the ceiling, then charge what is retained. Reserving
+        // the whole ceiling first made every small open (e.g. `.3tchedfs.json`)
+        // need `maximum` free bytes, so long-lived duplex buffers plus one
+        // 16 MiB reservation exhausted TOTAL_LIMIT and all opens got ENOMEM.
         let bytes = load().map_err(|_| libc::EIO)?;
         if bytes.capacity() > maximum {
             return Err(EFBIG);
         }
-        charge.resize(bytes.capacity())?;
+        let charge = budget.take(bytes.capacity(), TOTAL_LIMIT)?;
         Ok(Self { bytes, charge })
     }
     pub(super) fn charge_budget(&self) -> Arc<Budget> {

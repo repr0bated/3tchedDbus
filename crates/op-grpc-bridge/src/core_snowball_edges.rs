@@ -63,8 +63,17 @@ pub(crate) fn compliance_point_id(parts: &[&str]) -> uuid::Uuid {
 }
 
 /// Qdrant point id (vector id) of one ledger event.
-pub(crate) fn ledger_event_point_id(actor_id: &str, session_id: Option<&str>, event_hash: &str) -> uuid::Uuid {
-    compliance_point_id(&[POINT_KIND, actor_id, session_id.unwrap_or(HOST_SESSION), event_hash])
+pub(crate) fn ledger_event_point_id(
+    actor_id: &str,
+    session_id: Option<&str>,
+    event_hash: &str,
+) -> uuid::Uuid {
+    compliance_point_id(&[
+        POINT_KIND,
+        actor_id,
+        session_id.unwrap_or(HOST_SESSION),
+        event_hash,
+    ])
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -185,15 +194,30 @@ where
 }
 
 pub(crate) fn build_edge(input: EdgeInput<'_>) -> Result<SnowballEdge> {
-    ensure!(!input.actor_id.is_empty(), "snowball edge requires an actor id");
-    ensure!(!input.event_hash.is_empty(), "snowball edge requires its event hash");
+    ensure!(
+        !input.actor_id.is_empty(),
+        "snowball edge requires an actor id"
+    );
+    ensure!(
+        !input.event_hash.is_empty(),
+        "snowball edge requires its event hash"
+    );
     let mut identity = filtered(&input.identity)?;
     identity.principal_id = input.actor_id.to_owned();
-    let point_id = ledger_event_point_id(input.actor_id, identity.session_id.as_deref(), input.event_hash).to_string();
+    let point_id = ledger_event_point_id(
+        input.actor_id,
+        identity.session_id.as_deref(),
+        input.event_hash,
+    )
+    .to_string();
     let (kind, to_id) = match input.cause {
         Cause::CausedBy { attempt_hash } => ("caused_by", event_node(&attempt_hash)),
-        Cause::Follows { previous_hash: Some(hash) } => ("follows", event_node(&hash)),
-        Cause::Follows { previous_hash: None } => ("follows", episode_node(input.episode)),
+        Cause::Follows {
+            previous_hash: Some(hash),
+        } => ("follows", event_node(&hash)),
+        Cause::Follows {
+            previous_hash: None,
+        } => ("follows", episode_node(input.episode)),
     };
     let mut edge = SnowballEdge {
         id: String::new(),
@@ -226,10 +250,16 @@ pub(crate) fn build_edge(input: EdgeInput<'_>) -> Result<SnowballEdge> {
 /// Rebuild the edge from the same inputs (identity taken from the stored
 /// edge, which must itself be schema-clean) and require byte equality.
 pub(crate) fn verify_edge(stored: &SnowballEdge, mut input: EdgeInput<'_>) -> Result<()> {
-    ensure!(filtered(&stored.extra.identity)? == stored.extra.identity, "snowball edge identity carries undeclared fields");
+    ensure!(
+        filtered(&stored.extra.identity)? == stored.extra.identity,
+        "snowball edge identity carries undeclared fields"
+    );
     input.identity = stored.extra.identity.clone();
     let expected = build_edge(input)?;
-    ensure!(&expected == stored, "snowball edge does not match its record, cause or chain");
+    ensure!(
+        &expected == stored,
+        "snowball edge does not match its record, cause or chain"
+    );
     Ok(())
 }
 
@@ -285,13 +315,20 @@ pub(crate) fn fold_identity_row(rows: &mut IdentityRows, edge: &SnowballEdge) ->
     let identity = &edge.extra.identity;
     let key = (identity.scope_class.clone(), edge.extra.actor_id.clone());
     let row = rows.entry(key.clone()).or_insert_with(|| IdentityRow {
-        id: compliance_id("idn", &sha256_hex(format!("{}:{}", key.0, key.1).as_bytes())),
+        id: compliance_id(
+            "idn",
+            &sha256_hex(format!("{}:{}", key.0, key.1).as_bytes()),
+        ),
         name: String::new(),
         kind: format!("identity:{}", key.0),
         source_document_id: String::new(),
         version_id: String::new(),
         properties: PublicIdentity::default(),
-        extra: IdentityRowExtra { edges: Vec::new(), edge_count: 0, head: edge_genesis_hash() },
+        extra: IdentityRowExtra {
+            edges: Vec::new(),
+            edge_count: 0,
+            head: edge_genesis_hash(),
+        },
     });
     let head = sha256_hex(format!("{}{}", row.extra.head, edge.extra.edge_hash).as_bytes());
     row.extra.edges.push(EdgeRef {
@@ -306,7 +343,9 @@ pub(crate) fn fold_identity_row(rows: &mut IdentityRows, edge: &SnowballEdge) ->
     row.version_id = head;
     row.source_document_id = edge.source_document_id.clone();
     row.properties = identity.clone();
-    row.name = identity.alias.clone()
+    row.name = identity
+        .alias
+        .clone()
         .or_else(|| identity.instance_name.clone())
         .unwrap_or_else(|| edge.extra.actor_id.clone());
     *row = filtered(row)?;
@@ -319,8 +358,12 @@ pub(crate) fn verify_identity_row(row: &IdentityRow) -> Result<()> {
     for edge in &row.extra.edges {
         head = sha256_hex(format!("{head}{}", edge.edge_hash).as_bytes());
     }
-    ensure!(head == row.extra.head && head == row.version_id
-        && row.extra.edge_count == row.extra.edges.len() as u64, "identity row head differs from its edges");
+    ensure!(
+        head == row.extra.head
+            && head == row.version_id
+            && row.extra.edge_count == row.extra.edges.len() as u64,
+        "identity row head differs from its edges"
+    );
     Ok(())
 }
 
@@ -350,26 +393,53 @@ mod tests {
 
     fn input<'a>(prev: &'a str, identity: PublicIdentity) -> EdgeInput<'a> {
         EdgeInput {
-            episode: "session-a", event_id: 2, event_hash: "ab12", actor_id: "principal-a",
-            plugin_id: "p", method: Some("m"), operation_id: Some("op"),
-            cause: Cause::CausedBy { attempt_hash: "aa01".into() }, identity, prev_edge_hash: prev,
+            episode: "session-a",
+            event_id: 2,
+            event_hash: "ab12",
+            actor_id: "principal-a",
+            plugin_id: "p",
+            method: Some("m"),
+            operation_id: Some("op"),
+            cause: Cause::CausedBy {
+                attempt_hash: "aa01".into(),
+            },
+            identity,
+            prev_edge_hash: prev,
         }
     }
 
     #[test]
     fn edge_mirrors_compliance_columns_and_verifies() {
         let genesis = edge_genesis_hash();
-        let identity = PublicIdentity { session_id: Some("session-a".into()), scope_class: "container".into(), ..Default::default() };
+        let identity = PublicIdentity {
+            session_id: Some("session-a".into()),
+            scope_class: "container".into(),
+            ..Default::default()
+        };
         let edge = build_edge(input(&genesis, identity.clone())).unwrap();
         let value = serde_json::to_value(&edge).unwrap();
         let mut columns: Vec<_> = value.as_object().unwrap().keys().cloned().collect();
         columns.sort();
-        assert_eq!(columns, ["confidence", "extra", "from_id", "id", "provenance", "source_document_id", "to_id", "type"]);
+        assert_eq!(
+            columns,
+            [
+                "confidence",
+                "extra",
+                "from_id",
+                "id",
+                "provenance",
+                "source_document_id",
+                "to_id",
+                "type"
+            ]
+        );
         assert_eq!(edge.kind, "caused_by");
         assert_eq!(edge.to_id, "evt_aa01");
         assert!(edge.id.starts_with("edg_") && edge.id.len() == 28);
-        assert_eq!(edge.extra.point_id, "b788a909-bed9-5755-9596-489b933b6cd2",
-            "uuid5(NAMESPACE, 'snowball_ledger|principal-a|session-a|ab12') per vectorize_compliance.py");
+        assert_eq!(
+            edge.extra.point_id, "b788a909-bed9-5755-9596-489b933b6cd2",
+            "uuid5(NAMESPACE, 'snowball_ledger|principal-a|session-a|ab12') per vectorize_compliance.py"
+        );
         assert_eq!(edge.extra.identity.principal_id, "principal-a");
         verify_edge(&edge, input(&genesis, PublicIdentity::default())).unwrap();
         // A different chain predecessor is refused.
@@ -379,20 +449,31 @@ mod tests {
     #[test]
     fn identity_rows_aggregate_edges_with_a_rolling_head() {
         let genesis = edge_genesis_hash();
-        let identity = PublicIdentity { scope_class: "container".into(), instance_name: Some("box".into()), ..Default::default() };
+        let identity = PublicIdentity {
+            scope_class: "container".into(),
+            instance_name: Some("box".into()),
+            ..Default::default()
+        };
         let first = build_edge(input(&genesis, identity.clone())).unwrap();
         let mut next_input = input(&first.extra.edge_hash, identity);
         next_input.event_id = 3;
         next_input.event_hash = "cd34";
-        next_input.cause = Cause::Follows { previous_hash: Some("ab12".into()) };
+        next_input.cause = Cause::Follows {
+            previous_hash: Some("ab12".into()),
+        };
         let second = build_edge(next_input).unwrap();
         let mut rows = IdentityRows::new();
         fold_identity_row(&mut rows, &first).unwrap();
         fold_identity_row(&mut rows, &second).unwrap();
-        let row = rows.get(&("container".into(), "principal-a".into())).unwrap();
+        let row = rows
+            .get(&("container".into(), "principal-a".into()))
+            .unwrap();
         assert_eq!(row.extra.edge_count, 2);
         assert_eq!(row.extra.edges[1].point_id, second.extra.point_id);
-        assert_eq!((row.name.as_str(), row.kind.as_str()), ("box", "identity:container"));
+        assert_eq!(
+            (row.name.as_str(), row.kind.as_str()),
+            ("box", "identity:container")
+        );
         verify_identity_row(row).unwrap();
         let mut tampered = row.clone();
         tampered.extra.edges.pop();

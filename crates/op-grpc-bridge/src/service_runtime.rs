@@ -64,7 +64,13 @@ impl BridgeService {
             .map_err(runtime_status)?;
         let req = request.into_inner();
         let snapshot = self
-            .selected_snapshot(runtime, &caller, &renderer, &req.plugin_id, &req.object_path)
+            .selected_snapshot(
+                runtime,
+                &caller,
+                &renderer,
+                &req.plugin_id,
+                &req.object_path,
+            )
             .await?
             .ok_or_else(|| Status::not_found("committed state is absent"))?;
         Ok(Response::new(GetStateResponse {
@@ -87,7 +93,13 @@ impl BridgeService {
             .map_err(runtime_status)?;
         let req = request.into_inner();
         let snapshot = self
-            .selected_snapshot(runtime, &caller, &renderer, &req.plugin_id, &req.object_path)
+            .selected_snapshot(
+                runtime,
+                &caller,
+                &renderer,
+                &req.plugin_id,
+                &req.object_path,
+            )
             .await?
             .ok_or_else(|| Status::not_found("committed object is absent"))?;
         let value = snapshot
@@ -414,7 +426,10 @@ impl BridgeService {
                     )));
                     return;
                 }
-                match runtime.can_render_plugin(&renderer, &notice.plugin_id).await {
+                match runtime
+                    .can_render_plugin(&renderer, &notice.plugin_id)
+                    .await
+                {
                     Ok(true) => {}
                     Ok(false) => continue,
                     Err(error) => {

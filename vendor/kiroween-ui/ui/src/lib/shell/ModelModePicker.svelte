@@ -1,12 +1,11 @@
 <script lang="ts">
-  import { isSubsidiary, modeLabel, offeredModes, ownerAgent, type ChatMode } from './modes';
-  import { ZEROCLAW, type Session, type ZeroClawAgent, type ZeroClawProfile } from '../app/session';
+  import { isSubsidiary, modeLabel, offeredModes, type ChatMode } from './modes';
+  import { type Session, type PickerProfile } from '../app/session';
   import type { Receipt } from '../door/types';
-  // The model is native ZeroClaw: the chat answers on a ZeroClaw agent, and the agent answers on
-  // the provider profile it is bound to. In a subsidiary that is its own agent. In the owner's
-  // container it is the selected mode's agent; Developer answers on the control-plane chatbot's
-  // agent. The picker lists ZeroClaw's profiles and binds that agent to one; mode and project come
-  // from the project plugin. A pick is one call and shows its outcome; nothing is retried.
+  // The model is the authenticated profile the sealed picker already offers: anthropic, openai,
+  // opencode, each with its own key and the models configured on that profile. Mode and project
+  // come from the project plugin. A pick is one PickerSelect and shows its outcome; nothing is
+  // retried. The agent a mode answers on stays inside that call — it is not a mode and not shown.
   let { session = null }: { session?: Session | null } = $props();
   type Project = { project_id: string; title: string; status: string };
   let subsidiary = $state(false);
@@ -14,15 +13,24 @@
   let projects = $state<Project[]>([]);
   let projectId = $state('');
   let current = $state('');
-  let profiles = $state<ZeroClawProfile[]>([]);
-  let agents = $state<ZeroClawAgent[]>([]);
-  let agent = $state('');
+  let profiles = $state<PickerProfile[]>([]);
   let reference = $state('');
+  let modelId = $state('');
   let loading = $state(false);
   let note = $state('');
   let modeNote = $state('');
   let modesLoading = $state(false);
   const profile = $derived(profiles.find((entry) => entry.reference === reference));
+  const families = $derived.by(() => {
+    const groups = new Map<string, PickerProfile[]>();
+    for (const entry of profiles) {
+      const family = entry.reference.split('.')[0] || entry.reference;
+      const list = groups.get(family);
+      if (list) list.push(entry);
+      else groups.set(family, [entry]);
+    }
+    return [...groups];
+  });
   function unwrap(r: Receipt): Record<string, unknown> {
     const x = (r.result ?? {}) as Record<string, unknown>;
     return (x.result as Record<string, unknown>) ?? x;
@@ -35,38 +43,37 @@
   $effect(() => {
     const s = session;
     if (!s) return;
-    // The agent to bind depends on the container kind and mode, so modes load first.
     void loadModes(s).then(() => load(s));
   });
-  function selectAgent(s: Session, alias: string) {
-    agent = alias;
-    const bound = agents.find((entry) => entry.alias === alias)?.reference ?? '';
-    const match = profiles.find((entry) => entry.reference === bound);
-    reference = match?.reference ?? '';
-    if (match) s.model = match.model;
-    note = bound && !match ? `This agent is bound to ${bound}, which names no model.` : '';
-  }
-  /** The agents this picker may bind: a subsidiary's own, or the owner's agent for the mode. */
-  function agentFilter(): (alias: string) => boolean {
-    if (subsidiary) return (alias) => alias.startsWith(ZEROCLAW.subsidiaryAgent);
-    const own = ownerAgent(current);
-    return (alias) => alias === own;
+  function onProvider() {
+    if (!profile?.models.includes(modelId)) modelId = '';
   }
   async function load(s: Session) {
     loading = true;
     note = '';
-    agent = '';
     reference = '';
+    modelId = '';
     try {
-      const [listed, bound] = await Promise.all([s.listProfiles(), s.listAgents(agentFilter())]);
+      const listed = await s.pickerProfiles();
       if (session !== s) return;
       profiles = listed;
-      agents = bound;
-      if (profiles.length === 0) note = 'ZeroClaw has no provider profile with a model.';
-      else if (agents.length === 1) selectAgent(s, agents[0].alias);
-      else if (agents.length === 0) note = subsidiary ? 'ZeroClaw has no agent for this container.' : `ZeroClaw has no ${ownerAgent(current)} agent.`;
+      if (profiles.length === 0) {
+        note = 'No authenticated provider profile has a model.';
+        return;
+      }
+      if (!current) return;
+      const selected = await s.pickerSelection(current);
+      if (session !== s) return;
+      const match = profiles.find((entry) => entry.reference === selected.provider);
+      if (!match) {
+        note = selected.provider ? `This mode is bound to ${selected.provider}, which is not an offered profile.` : '';
+        return;
+      }
+      reference = match.reference;
+      modelId = match.models.includes(selected.model) ? selected.model : match.models[0];
+      s.model = modelId;
     } catch (e) {
-      if (session === s) note = `Could not read ZeroClaw: ${(e as Error).message}`;
+      if (session === s) note = `Could not read providers: ${(e as Error).message}`;
     } finally {
       if (session === s) loading = false;
     }
@@ -110,21 +117,18 @@
       const bad = failed(r);
       modeNote = bad ? `Mode not changed: ${bad}` : '';
       if (!bad) {
-        const before = ownerAgent(current);
         current = String(unwrap(r).mode ?? m);
-        // The owner's modes answer on different agents; show the one that now answers.
-        if (!subsidiary && ownerAgent(current) !== before) void load(s);
+        void load(s);
       }
     } catch (e) {
       modeNote = `Mode not changed: ${(e as Error).message}`;
     }
   }
   async function pickModel() {
-    if (!session || !agent || !profile) return;
+    if (!session || !current || !profile || !modelId) return;
     try {
-      await session.bindAgent(agent, profile);
-      agents = agents.map((entry) => (entry.alias === agent ? { ...entry, reference: profile.reference } : entry));
-      note = `Model set to ${profile.model}.`;
+      await session.pickerSelect(current, profile.reference, modelId);
+      note = `Model set to ${modelId}.`;
     } catch (e) {
       note = `Model not changed: ${(e as Error).message}`;
     }
@@ -153,24 +157,28 @@
     {#if modeNote}<p class="note" role="status">{modeNote}</p>{/if}
   </fieldset>
   <fieldset class="group">
-    <legend class="display">Chat model{agent ? ` · ${agent}` : ''}</legend>
-    {#if agents.length > 1}
-      <label>Agent
-        <select value={agent} disabled={!session} onchange={(event) => session && selectAgent(session, event.currentTarget.value)}>
-          <option value="" disabled>Choose an agent</option>
-          {#each agents as entry (entry.alias)}<option value={entry.alias}>{entry.alias}</option>{/each}
-        </select>
-      </label>
-    {/if}
-    <label>Model
-      <select bind:value={reference} disabled={!session || !agent || loading || profiles.length === 0}>
-        <option value="" disabled>{loading ? 'Loading models…' : 'Choose a model'}</option>
-        {#each profiles as entry (entry.reference)}
-          <option value={entry.reference}>{entry.model} ({entry.reference})</option>
+    <legend class="display">Chat model</legend>
+    <label>Provider
+      <select bind:value={reference} disabled={!session || loading || profiles.length === 0} onchange={onProvider}>
+        <option value="" disabled>{loading ? 'Loading providers…' : 'Choose a provider'}</option>
+        {#each families as [family, entries] (family)}
+          <optgroup label={family}>
+            {#each entries as entry (entry.reference)}
+              <option value={entry.reference}>{entry.label}</option>
+            {/each}
+          </optgroup>
         {/each}
       </select>
     </label>
-    <button type="button" class="set display" disabled={!session || !agent || !profile} onclick={pickModel}>Set model</button>
+    <label>Model
+      <select bind:value={modelId} disabled={!session || !profile}>
+        <option value="" disabled>Choose a model</option>
+        {#each profile?.models ?? [] as model (model)}
+          <option value={model}>{model}</option>
+        {/each}
+      </select>
+    </label>
+    <button type="button" class="set display" disabled={!session || !current || !profile || !modelId} onclick={pickModel}>Set model</button>
   </fieldset>
   {#if !session}<p class="note">Not connected yet.</p>{:else if note}<p class="note" role="status">{note}</p>{/if}
 </div>

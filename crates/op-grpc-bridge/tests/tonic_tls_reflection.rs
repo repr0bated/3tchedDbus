@@ -55,7 +55,7 @@ async fn start_tls_server() -> (SocketAddr, String) {
     let blobs = tempfile::tempdir().expect("isolated sealed blob catalog");
     op_blob::BlobStore::open(blobs.path())
         .unwrap()
-        .write(&op_grpc_bridge::chat_router_object_blob::from_plugin_schema())
+        .write(&op_grpc_bridge::threetched_object_blob::from_plugin_schema())
         .unwrap();
     let catalog = op_grpc_bridge::dynamic_reflection::ActiveReflectionCatalog::with_dir(
         blobs.path().to_path_buf(),

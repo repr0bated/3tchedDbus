@@ -97,12 +97,17 @@ pub(crate) struct SnowballLedger {
 }
 
 fn create_dir(path: &Path) -> Result<()> {
-    fs::DirBuilder::new().mode(0o700).recursive(true).create(path)
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(path)
         .with_context(|| format!("create {}", path.display()))
 }
 
 fn sync_dir(path: &Path) -> Result<()> {
-    File::open(path)?.sync_all().with_context(|| format!("sync {}", path.display()))
+    File::open(path)?
+        .sync_all()
+        .with_context(|| format!("sync {}", path.display()))
 }
 
 fn segment_name(first: u64, last: u64) -> String {
@@ -121,7 +126,10 @@ fn last_line_tip(path: &Path, len: u64) -> Result<(u64, String)> {
             pos += 1;
             break;
         }
-        ensure!(len - pos <= 1024 * 1024, "bridge ledger tail line exceeds 1 MiB");
+        ensure!(
+            len - pos <= 1024 * 1024,
+            "bridge ledger tail line exceeds 1 MiB"
+        );
     }
     let body_len = (len - 1 - pos) as usize;
     let mut bytes = vec![0_u8; body_len];
@@ -139,7 +147,10 @@ fn last_line_tip(path: &Path, len: u64) -> Result<(u64, String)> {
         .and_then(|hash| hash.as_str())
         .context("bridge ledger tail has no event hash")?
         .to_owned();
-    ensure!(!event_hash.is_empty(), "bridge ledger tail event hash is empty");
+    ensure!(
+        !event_hash.is_empty(),
+        "bridge ledger tail event hash is empty"
+    );
     Ok((event_id, event_hash))
 }
 
@@ -156,13 +167,22 @@ fn read_checkpoint(path: &Path) -> Result<Option<Checkpoint>> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error).context("read bridge ledger checkpoint"),
     };
-    let split = bytes.iter().position(|byte| *byte == b'\n').context("bridge ledger checkpoint header unterminated")?;
-    let header: CheckpointHeader = serde_json::from_slice(&bytes[..split]).context("decode bridge ledger checkpoint header")?;
+    let split = bytes
+        .iter()
+        .position(|byte| *byte == b'\n')
+        .context("bridge ledger checkpoint header unterminated")?;
+    let header: CheckpointHeader = serde_json::from_slice(&bytes[..split])
+        .context("decode bridge ledger checkpoint header")?;
     let state = bytes[split + 1..].to_vec();
-    ensure!(header.version == CHECKPOINT_VERSION, "bridge ledger checkpoint version unsupported");
-    ensure!(state.len() as u64 == header.state_bytes
-        && blake3::hash(&state).to_hex().as_str() == header.state_digest,
-        "bridge ledger checkpoint state digest invalid");
+    ensure!(
+        header.version == CHECKPOINT_VERSION,
+        "bridge ledger checkpoint version unsupported"
+    );
+    ensure!(
+        state.len() as u64 == header.state_bytes
+            && blake3::hash(&state).to_hex().as_str() == header.state_digest,
+        "bridge ledger checkpoint state digest invalid"
+    );
     Ok(Some(Checkpoint { header, state }))
 }
 
@@ -172,7 +192,9 @@ impl SnowballLedger {
     /// cut off loudly. A checkpoint is returned unverified against the chain.
     /// A damaged checkpoint file is returned as an error in the second slot.
     /// The owner does not replay the ledger.
-    pub(crate) fn open(root: &Path) -> Result<(Self, std::result::Result<Option<Checkpoint>, anyhow::Error>)> {
+    pub(crate) fn open(
+        root: &Path,
+    ) -> Result<(Self, std::result::Result<Option<Checkpoint>, anyhow::Error>)> {
         create_dir(&root.join(CHAIN).join(SEALED))?;
         let owner_lock = OpenOptions::new()
             .create(true)
@@ -193,8 +215,13 @@ impl SnowballLedger {
             Err(error) => return Err(error.into()),
         }
         let current_path = root.join(CHAIN).join(CURRENT);
-        let mut current = OpenOptions::new().create(true).read(true).append(true).mode(0o600)
-            .open(&current_path).context("open bridge ledger segment")?;
+        let mut current = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .append(true)
+            .mode(0o600)
+            .open(&current_path)
+            .context("open bridge ledger segment")?;
         let mut len = current.metadata()?.len();
         if len > 0 {
             let mut tail = [0_u8; 1];
@@ -204,8 +231,14 @@ impl SnowballLedger {
                 let mut bytes = Vec::with_capacity(len as usize);
                 current.seek(SeekFrom::Start(0))?;
                 current.read_to_end(&mut bytes)?;
-                let keep = bytes.iter().rposition(|byte| *byte == b'\n').map_or(0, |at| at + 1) as u64;
-                tracing::error!(cut = len - keep, "bridge ledger ends in an unacknowledged torn record; truncating it");
+                let keep = bytes
+                    .iter()
+                    .rposition(|byte| *byte == b'\n')
+                    .map_or(0, |at| at + 1) as u64;
+                tracing::error!(
+                    cut = len - keep,
+                    "bridge ledger ends in an unacknowledged torn record; truncating it"
+                );
                 current.set_len(keep)?;
                 current.sync_all()?;
                 len = keep;
@@ -213,15 +246,30 @@ impl SnowballLedger {
         }
         sync_dir(&root.join(CHAIN))?;
         let checkpoint = read_checkpoint(&root.join(CHECKPOINT));
-        let header = checkpoint.as_ref().ok().and_then(|cp| cp.as_ref().map(|cp| cp.header.clone()));
-        Ok((Self { state: Arc::new(Mutex::new(State {
-            root: root.to_owned(), current, current_len: len, offsets: BTreeMap::new(),
-            checkpoint: header, since_checkpoint: 0, owner_lock,
-        })) }, checkpoint))
+        let header = checkpoint
+            .as_ref()
+            .ok()
+            .and_then(|cp| cp.as_ref().map(|cp| cp.header.clone()));
+        Ok((
+            Self {
+                state: Arc::new(Mutex::new(State {
+                    root: root.to_owned(),
+                    current,
+                    current_len: len,
+                    offsets: BTreeMap::new(),
+                    checkpoint: header,
+                    since_checkpoint: 0,
+                    owner_lock,
+                })),
+            },
+            checkpoint,
+        ))
     }
 
     fn lock(&self) -> Result<std::sync::MutexGuard<'_, State>> {
-        self.state.lock().map_err(|_| anyhow::anyhow!("bridge ledger owner poisoned"))
+        self.state
+            .lock()
+            .map_err(|_| anyhow::anyhow!("bridge ledger owner poisoned"))
     }
 
     fn sealed(root: &Path) -> Result<Vec<Segment>> {
@@ -230,7 +278,10 @@ impl SnowballLedger {
             let path = entry?.path();
             match parse_segment(path.clone()) {
                 Some(segment) => segments.push(segment),
-                None => bail!("unexpected file in bridge ledger sealed segments: {}", path.display()),
+                None => bail!(
+                    "unexpected file in bridge ledger sealed segments: {}",
+                    path.display()
+                ),
             }
         }
         segments.sort_by_key(|segment| segment.first);
@@ -243,7 +294,10 @@ impl SnowballLedger {
         Ok(match Self::sealed(&state.root)?.first() {
             Some(segment) => segment.first == 1,
             // Without sealed history only a genesis checkpoint (or none) is whole.
-            None => state.checkpoint.as_ref().is_none_or(|checkpoint| checkpoint.last_event_id == 0),
+            None => state
+                .checkpoint
+                .as_ref()
+                .is_none_or(|checkpoint| checkpoint.last_event_id == 0),
         })
     }
 
@@ -258,25 +312,48 @@ impl SnowballLedger {
     /// Visit every record after `after`, in order, across sealed segments and
     /// the open one. `visit` decodes and verifies a line and returns its event
     /// id; ids must be contiguous from `after + 1`.
-    pub(crate) fn visit_after(&self, after: u64, mut visit: impl FnMut(&str) -> Result<u64>) -> Result<u64> {
+    pub(crate) fn visit_after(
+        &self,
+        after: u64,
+        mut visit: impl FnMut(&str) -> Result<u64>,
+    ) -> Result<u64> {
         let mut state = self.lock()?;
-        let mut expected = after.checked_add(1).context("bridge ledger sequence exhausted")?;
+        let mut expected = after
+            .checked_add(1)
+            .context("bridge ledger sequence exhausted")?;
         let mut visited = 0_u64;
         for segment in Self::sealed(&state.root)? {
-            if segment.last < expected { continue; }
-            ensure!(segment.first == expected, "bridge ledger segment gap before {}", segment.path.display());
+            if segment.last < expected {
+                continue;
+            }
+            ensure!(
+                segment.first == expected,
+                "bridge ledger segment gap before {}",
+                segment.path.display()
+            );
             let reader = BufReader::new(File::open(&segment.path)?);
             for line in reader.lines() {
                 let line = line?;
-                ensure!(visit(&line)? == expected, "bridge ledger sealed segment sequence invalid");
+                ensure!(
+                    visit(&line)? == expected,
+                    "bridge ledger sealed segment sequence invalid"
+                );
                 expected += 1;
                 visited += 1;
             }
-            ensure!(expected == segment.last + 1, "bridge ledger sealed segment bounds differ from its name");
+            ensure!(
+                expected == segment.last + 1,
+                "bridge ledger sealed segment bounds differ from its name"
+            );
         }
         // The open segment always starts after the newest checkpoint.
-        ensure!(state.checkpoint.as_ref().is_none_or(|checkpoint| checkpoint.last_event_id < expected),
-            "bridge ledger history before the checkpoint is missing");
+        ensure!(
+            state
+                .checkpoint
+                .as_ref()
+                .is_none_or(|checkpoint| checkpoint.last_event_id < expected),
+            "bridge ledger history before the checkpoint is missing"
+        );
         let mut reader = BufReader::new(File::open(state.root.join(CHAIN).join(CURRENT))?);
         let mut offset = 0_u64;
         let mut line = String::new();
@@ -284,7 +361,10 @@ impl SnowballLedger {
         while offset < state.current_len {
             line.clear();
             let read = reader.read_line(&mut line)? as u64;
-            ensure!(read > 0 && line.ends_with('\n'), "bridge ledger segment ended early");
+            ensure!(
+                read > 0 && line.ends_with('\n'),
+                "bridge ledger segment ended early"
+            );
             let body = &line[..line.len() - 1];
             let id = visit(body)?;
             ensure!(id == expected, "bridge ledger sequence invalid");
@@ -306,10 +386,16 @@ impl SnowballLedger {
         let mut bytes = Vec::with_capacity(line.len() + 1);
         bytes.extend_from_slice(line.as_bytes());
         bytes.push(b'\n');
-        let written = state.current.write_all(&bytes).and_then(|()| state.current.sync_data());
+        let written = state
+            .current
+            .write_all(&bytes)
+            .and_then(|()| state.current.sync_data());
         if let Err(error) = written {
             // Best effort: never leave a partial line behind a live owner.
-            let _ = state.current.set_len(offset).and_then(|()| state.current.sync_data());
+            let _ = state
+                .current
+                .set_len(offset)
+                .and_then(|()| state.current.sync_data());
             return Err(error).context("bridge ledger append or fsync failed");
         }
         state.current_len = offset + bytes.len() as u64;
@@ -348,7 +434,11 @@ impl SnowballLedger {
         let len = fs::metadata(&newest.path)
             .with_context(|| format!("stat {}", newest.path.display()))?
             .len();
-        ensure!(len > 0, "bridge ledger sealed segment is empty: {}", newest.path.display());
+        ensure!(
+            len > 0,
+            "bridge ledger sealed segment is empty: {}",
+            newest.path.display()
+        );
         let (event_id, event_hash) = last_line_tip(&newest.path, len)?;
         ensure!(
             event_id == newest.last,
@@ -369,7 +459,8 @@ impl SnowballLedger {
             return Ok(());
         }
         let mut reader = BufReader::new(
-            File::open(state.root.join(CHAIN).join(CURRENT)).context("open bridge ledger segment")?,
+            File::open(state.root.join(CHAIN).join(CURRENT))
+                .context("open bridge ledger segment")?,
         );
         let mut offset = 0_u64;
         let mut line = String::new();
@@ -377,7 +468,10 @@ impl SnowballLedger {
         while offset < state.current_len {
             line.clear();
             let read = reader.read_line(&mut line)? as u64;
-            ensure!(read > 0 && line.ends_with('\n'), "bridge ledger segment ended early");
+            ensure!(
+                read > 0 && line.ends_with('\n'),
+                "bridge ledger segment ended early"
+            );
             let body = &line[..line.len() - 1];
             let value: serde_json::Value =
                 serde_json::from_str(body).context("bridge ledger open line is not JSON")?;
@@ -419,28 +513,49 @@ impl SnowballLedger {
     /// is renamed into sealed/, then the checkpoint is renamed into place.
     /// Any prefix of that order reopens as the previous checkpoint plus a
     /// tail that includes the newly sealed segment.
-    pub(crate) fn checkpoint(&self, last_event_id: u64, head_hash: &str, state_bytes: Vec<u8>) -> Result<CheckpointHeader> {
+    pub(crate) fn checkpoint(
+        &self,
+        last_event_id: u64,
+        head_hash: &str,
+        state_bytes: Vec<u8>,
+    ) -> Result<CheckpointHeader> {
         self.checkpoint_inner(last_event_id, head_hash, state_bytes, false)
     }
 
     /// Publish a checkpoint at the durable tip. When the open segment is empty
     /// and that tip is already the last line of the newest sealed segment, the
     /// previous checkpoint may be behind it. Does not prune sealed history.
-    pub(crate) fn checkpoint_over_gap(&self, last_event_id: u64, head_hash: &str, state_bytes: Vec<u8>) -> Result<CheckpointHeader> {
+    pub(crate) fn checkpoint_over_gap(
+        &self,
+        last_event_id: u64,
+        head_hash: &str,
+        state_bytes: Vec<u8>,
+    ) -> Result<CheckpointHeader> {
         self.checkpoint_inner(last_event_id, head_hash, state_bytes, true)
     }
 
-    fn checkpoint_inner(&self, last_event_id: u64, head_hash: &str, state_bytes: Vec<u8>, allow_sealed_tip: bool) -> Result<CheckpointHeader> {
+    fn checkpoint_inner(
+        &self,
+        last_event_id: u64,
+        head_hash: &str,
+        state_bytes: Vec<u8>,
+        allow_sealed_tip: bool,
+    ) -> Result<CheckpointHeader> {
         let mut state = self.lock()?;
         let root = state.root.clone();
         let first = state.offsets.keys().next().copied();
         let tail_last = state.offsets.keys().next_back().copied();
-        ensure!(tail_last.is_none_or(|last| last == last_event_id),
-            "bridge ledger checkpoint is not at the durable tip");
+        ensure!(
+            tail_last.is_none_or(|last| last == last_event_id),
+            "bridge ledger checkpoint is not at the durable tip"
+        );
         let sealed_segment = if let Some(first) = first {
             Some(segment_name(first, last_event_id))
         } else if allow_sealed_tip {
-            ensure!(state.current_len == 0, "bridge ledger open segment is not indexed");
+            ensure!(
+                state.current_len == 0,
+                "bridge ledger open segment is not indexed"
+            );
             let newest = Self::sealed(&root)?
                 .into_iter()
                 .next_back()
@@ -466,9 +581,15 @@ impl SnowballLedger {
             )
         } else {
             if let Some(previous) = &state.checkpoint {
-                ensure!(previous.last_event_id == last_event_id, "bridge ledger checkpoint is not at the durable tip");
+                ensure!(
+                    previous.last_event_id == last_event_id,
+                    "bridge ledger checkpoint is not at the durable tip"
+                );
             }
-            state.checkpoint.as_ref().and_then(|previous| previous.sealed_segment.clone())
+            state
+                .checkpoint
+                .as_ref()
+                .and_then(|previous| previous.sealed_segment.clone())
         };
         let header = CheckpointHeader {
             version: CHECKPOINT_VERSION,
@@ -481,7 +602,12 @@ impl SnowballLedger {
         };
         let tmp = root.join(CHECKPOINT_TMP);
         {
-            let mut file = OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(&tmp)?;
+            let mut file = OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&tmp)?;
             file.write_all(&serde_json::to_vec(&header)?)?;
             file.write_all(b"\n")?;
             file.write_all(&state_bytes)?;
@@ -491,7 +617,11 @@ impl SnowballLedger {
             let chain = root.join(CHAIN);
             fs::rename(chain.join(CURRENT), chain.join(SEALED).join(name))?;
             sync_dir(&chain.join(SEALED))?;
-            state.current = OpenOptions::new().create(true).read(true).append(true).mode(0o600)
+            state.current = OpenOptions::new()
+                .create(true)
+                .read(true)
+                .append(true)
+                .mode(0o600)
                 .open(chain.join(CURRENT))?;
             sync_dir(&chain)?;
             state.current_len = 0;
@@ -501,9 +631,19 @@ impl SnowballLedger {
         sync_dir(&root)?;
         state.checkpoint = Some(header.clone());
         state.since_checkpoint = 0;
-        if !allow_sealed_tip && std::env::var("OP_BRIDGE_LEDGER_PRUNE_SEALED").is_ok_and(|value| value.trim() == "1") {
+        if !allow_sealed_tip
+            && std::env::var("OP_BRIDGE_LEDGER_PRUNE_SEALED").is_ok_and(|value| value.trim() == "1")
+        {
             for segment in Self::sealed(&root)? {
-                if segment.last < last_event_id && Some(segment.path.file_name().and_then(|n| n.to_str()).unwrap_or_default()) != sealed_segment.as_deref() {
+                if segment.last < last_event_id
+                    && Some(
+                        segment
+                            .path
+                            .file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or_default(),
+                    ) != sealed_segment.as_deref()
+                {
                     fs::remove_file(&segment.path)?;
                 }
             }
@@ -531,12 +671,23 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (ledger, checkpoint) = SnowballLedger::open(dir.path()).unwrap();
         assert!(checkpoint.unwrap().is_none());
-        for id in 1..=3 { ledger.append(id, &line(id)).unwrap(); }
+        for id in 1..=3 {
+            ledger.append(id, &line(id)).unwrap();
+        }
         assert_eq!(ledger.read_record(2).unwrap(), line(2));
         drop(ledger);
         let (ledger, _) = SnowballLedger::open(dir.path()).unwrap();
         let mut seen = Vec::new();
-        assert_eq!(ledger.visit_after(0, |text| { let id = id_of(text)?; seen.push(id); Ok(id) }).unwrap(), 3);
+        assert_eq!(
+            ledger
+                .visit_after(0, |text| {
+                    let id = id_of(text)?;
+                    seen.push(id);
+                    Ok(id)
+                })
+                .unwrap(),
+            3
+        );
         assert_eq!(seen, vec![1, 2, 3]);
         assert_eq!(ledger.read_record(3).unwrap(), line(3));
     }
@@ -545,24 +696,43 @@ mod tests {
     fn checkpoint_seals_the_tail_and_replay_starts_after_it() {
         let dir = tempfile::tempdir().unwrap();
         let (ledger, _) = SnowballLedger::open(dir.path()).unwrap();
-        for id in 1..=4 { ledger.append(id, &line(id)).unwrap(); }
+        for id in 1..=4 {
+            ledger.append(id, &line(id)).unwrap();
+        }
         let header = ledger.checkpoint(4, "head", b"state".to_vec()).unwrap();
-        assert_eq!(header.sealed_segment.as_deref(), Some(segment_name(1, 4).as_str()));
-        for id in 5..=6 { ledger.append(id, &line(id)).unwrap(); }
+        assert_eq!(
+            header.sealed_segment.as_deref(),
+            Some(segment_name(1, 4).as_str())
+        );
+        for id in 5..=6 {
+            ledger.append(id, &line(id)).unwrap();
+        }
         drop(ledger);
         let (ledger, checkpoint) = SnowballLedger::open(dir.path()).unwrap();
         let checkpoint = checkpoint.unwrap().unwrap();
         assert_eq!(checkpoint.header.last_event_id, 4);
         assert_eq!(checkpoint.state, b"state");
         let mut seen = Vec::new();
-        ledger.visit_after(4, |text| { let id = id_of(text)?; seen.push(id); Ok(id) }).unwrap();
+        ledger
+            .visit_after(4, |text| {
+                let id = id_of(text)?;
+                seen.push(id);
+                Ok(id)
+            })
+            .unwrap();
         assert_eq!(seen, vec![5, 6]);
         // Pre-checkpoint history stays readable from its sealed segment.
         assert_eq!(ledger.read_record(2).unwrap(), line(2));
         assert!(ledger.has_full_history().unwrap());
         // A full replay still walks the sealed history first.
         let mut all = Vec::new();
-        ledger.visit_after(0, |text| { let id = id_of(text)?; all.push(id); Ok(id) }).unwrap();
+        ledger
+            .visit_after(0, |text| {
+                let id = id_of(text)?;
+                all.push(id);
+                Ok(id)
+            })
+            .unwrap();
         assert_eq!(all, (1..=6).collect::<Vec<_>>());
     }
 
@@ -587,7 +757,10 @@ mod tests {
         let (ledger, _) = SnowballLedger::open(dir.path()).unwrap();
         ledger.append(1, &line(1)).unwrap();
         drop(ledger);
-        let mut file = OpenOptions::new().append(true).open(dir.path().join(CHAIN).join(CURRENT)).unwrap();
+        let mut file = OpenOptions::new()
+            .append(true)
+            .open(dir.path().join(CHAIN).join(CURRENT))
+            .unwrap();
         file.write_all(b"{\"id\":2").unwrap();
         drop(file);
         let (ledger, _) = SnowballLedger::open(dir.path()).unwrap();
@@ -600,18 +773,32 @@ mod tests {
     fn interrupted_checkpoint_replays_the_sealed_tail_from_the_previous_one() {
         let dir = tempfile::tempdir().unwrap();
         let (ledger, _) = SnowballLedger::open(dir.path()).unwrap();
-        for id in 1..=2 { ledger.append(id, &line(id)).unwrap(); }
+        for id in 1..=2 {
+            ledger.append(id, &line(id)).unwrap();
+        }
         ledger.checkpoint(2, "h2", b"s2".to_vec()).unwrap();
-        for id in 3..=5 { ledger.append(id, &line(id)).unwrap(); }
+        for id in 3..=5 {
+            ledger.append(id, &line(id)).unwrap();
+        }
         drop(ledger);
         // Crash after sealing 3..=5 but before the new checkpoint replaced the old.
         let chain = dir.path().join(CHAIN);
-        fs::rename(chain.join(CURRENT), chain.join(SEALED).join(segment_name(3, 5))).unwrap();
+        fs::rename(
+            chain.join(CURRENT),
+            chain.join(SEALED).join(segment_name(3, 5)),
+        )
+        .unwrap();
         fs::write(dir.path().join(CHECKPOINT_TMP), b"partial").unwrap();
         let (ledger, checkpoint) = SnowballLedger::open(dir.path()).unwrap();
         assert_eq!(checkpoint.unwrap().unwrap().header.last_event_id, 2);
         let mut seen = Vec::new();
-        ledger.visit_after(2, |text| { let id = id_of(text)?; seen.push(id); Ok(id) }).unwrap();
+        ledger
+            .visit_after(2, |text| {
+                let id = id_of(text)?;
+                seen.push(id);
+                Ok(id)
+            })
+            .unwrap();
         assert_eq!(seen, vec![3, 4, 5]);
     }
 
@@ -619,7 +806,9 @@ mod tests {
     fn a_gap_in_sealed_history_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let (ledger, _) = SnowballLedger::open(dir.path()).unwrap();
-        for id in 1..=2 { ledger.append(id, &line(id)).unwrap(); }
+        for id in 1..=2 {
+            ledger.append(id, &line(id)).unwrap();
+        }
         ledger.checkpoint(2, "h", b"s".to_vec()).unwrap();
         fs::remove_file(dir.path().join(CHAIN).join(SEALED).join(segment_name(1, 2))).unwrap();
         assert!(ledger.visit_after(0, id_of).is_err());

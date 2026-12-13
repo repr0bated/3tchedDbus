@@ -11,14 +11,14 @@ use std::{
 };
 
 use anyhow::{Context, anyhow, bail, ensure};
-use op_agents::dynamic::{TaskContext, ContextBudget, assemble};
+use op_agents::dynamic::{ContextBudget, TaskContext, assemble};
 use op_cognitive::{
     CognitiveServer,
     cognitive_tools::MemoryTool,
     memory_store::{CognitiveMemoryStore, EntryQuery},
 };
-use op_mcp::tool_registry::Tool as _;
 use op_cozo_store::CozoGraphShuttle;
+use op_mcp::tool_registry::Tool as _;
 use op_plugins::state_plugins::{
     cognitive::{SpecialistInput, SpecialistOutput, SpecialistPersona},
     cognitive_agents::{self, CatalogAgentMethod},
@@ -238,7 +238,9 @@ impl CognitiveBackend {
                 self.identity_store
                     .ensure_distinct_from(&server.cozo_shuttle())?;
                 for personal in self.personal.lock().await.values() {
-                    personal.shuttle.ensure_distinct_from(&server.cozo_shuttle())?;
+                    personal
+                        .shuttle
+                        .ensure_distinct_from(&server.cozo_shuttle())?;
                 }
                 Ok(Arc::new(server))
             })
@@ -521,14 +523,13 @@ impl CognitiveBackend {
             return Ok(memory.clone());
         }
         let path = personal_store_path(session).map_err(RuntimeError::before_effect)?;
-        let shuttle = tokio::task::spawn_blocking(move || {
-            CozoGraphShuttle::new_persistent_private(path)
-        })
-        .await
-        .map_err(|error| RuntimeError::backend(error.into()))?
-        .map_err(|error| {
-            RuntimeError::backend(anyhow!("personal memory store unavailable: {error}"))
-        })?;
+        let shuttle =
+            tokio::task::spawn_blocking(move || CozoGraphShuttle::new_persistent_private(path))
+                .await
+                .map_err(|error| RuntimeError::backend(error.into()))?
+                .map_err(|error| {
+                    RuntimeError::backend(anyhow!("personal memory store unavailable: {error}"))
+                })?;
         let shuttle = Arc::new(shuttle);
         self.identity_store.ensure_distinct_from(&shuttle)?;
         if let Some(shared) = self.cognitive.get() {
@@ -689,48 +690,82 @@ impl CognitiveBackend {
         if let Some(context) = args.get("context").and_then(Value::as_str) {
             task.snippets.push(context.chars().take(8000).collect());
         }
-        let recipe_id = catalog.map(|binding| binding.agent_type.as_str())
-            .or_else(|| task.domain_hints.iter().find(|id| op_agents::unified::GLOBAL_REGISTRY.get(id).is_some()).map(String::as_str))
-            .context("specialist requires an exact recipe pin; semantic selection belongs to workstacks")?;
-        let recipes = op_agents::recipes::NATIVE_RECIPES.as_ref().map_err(|error| anyhow!("{error}"))?;
-        let recipe = recipes.get(recipe_id).context("recipe is absent from native registry")?;
-        op_agents::recipes::validate_recipe_pieces(recipe, &library, &BTreeSet::from(["catalog_visible".into()]))?;
-        let pins = recipe.piece_refs.iter().map(|piece| piece.piece_id.clone()).collect::<Vec<_>>();
-        let persona = assemble(&library, &task, ContextBudget {
-            total_bytes: 12_000, reserved_output_bytes: 2_000, reserved_tool_bytes: 0, framing_bytes: 512,
-        }, &pins)?;
+        let recipe_id = catalog
+            .map(|binding| binding.agent_type.as_str())
+            .or_else(|| {
+                task.domain_hints
+                    .iter()
+                    .find(|id| op_agents::unified::GLOBAL_REGISTRY.get(id).is_some())
+                    .map(String::as_str)
+            })
+            .context(
+                "specialist requires an exact recipe pin; semantic selection belongs to workstacks",
+            )?;
+        let recipes = op_agents::recipes::NATIVE_RECIPES
+            .as_ref()
+            .map_err(|error| anyhow!("{error}"))?;
+        let recipe = recipes
+            .get(recipe_id)
+            .context("recipe is absent from native registry")?;
+        op_agents::recipes::validate_recipe_pieces(
+            recipe,
+            &library,
+            &BTreeSet::from(["catalog_visible".into()]),
+        )?;
+        let pins = recipe
+            .piece_refs
+            .iter()
+            .map(|piece| piece.piece_id.clone())
+            .collect::<Vec<_>>();
+        let persona = assemble(
+            &library,
+            &task,
+            ContextBudget {
+                total_bytes: 12_000,
+                reserved_output_bytes: 2_000,
+                reserved_tool_bytes: 0,
+                framing_bytes: 512,
+            },
+            &pins,
+        )?;
         let prompt = persona.system_prompt;
         let name = recipe.name.clone();
-        let sources = persona.sources.iter().map(serde_json::to_string).collect::<Result<Vec<_>, _>>()?;
-        let request = op_plugins::state_plugins::chat_router::ChatInput {
-            messages: vec![
-                op_plugins::state_plugins::chat_router::ChatMessage {
-                    role: "system".into(),
-                    content: prompt,
-                },
-                op_plugins::state_plugins::chat_router::ChatMessage {
-                    role: "user".into(),
-                    content: format!(
-                        "[{}] {}",
-                        operation.as_str().unwrap_or("consult"),
-                        input.question
-                    ),
-                },
-            ],
-            conversation_id: Some(ctx.caller.session_id.clone()),
-            ..Default::default()
-        };
+        let sources = persona
+            .sources
+            .iter()
+            .map(serde_json::to_string)
+            .collect::<Result<Vec<_>, _>>()?;
+        let messages = vec![
+            op_plugins::state_plugins::chat_response_methods::ChatMessage {
+                role: "system".into(),
+                content: prompt,
+            },
+            op_plugins::state_plugins::chat_response_methods::ChatMessage {
+                role: "user".into(),
+                content: format!(
+                    "[{}] {}",
+                    operation.as_str().unwrap_or("consult"),
+                    input.question
+                ),
+            },
+        ];
         revalidate(ctx).await?;
-        let value = nested(ctx, "chat_router", "Chat", serde_json::to_value(request)?).await?;
-        let output: op_plugins::state_plugins::chat_router::ChatOutput =
-            serde_json::from_value(value)?;
-        if output.content.trim().is_empty() {
+        let alias = crate::runtime_chat::chat_agent_alias(
+            ctx,
+            op_plugins::state_plugins::project::ChatMode::Personal,
+        )
+        .await
+        .map_err(RuntimeError::unknown)?;
+        let answer = crate::gateway_chat::complete(&alias, &messages)
+            .await
+            .map_err(|reason| RuntimeError::unknown(anyhow!(reason)))?;
+        if answer.trim().is_empty() {
             return Err(RuntimeError::unknown(anyhow!(
                 "native specialist provider returned an empty answer"
             )));
         }
         Ok(serde_json::to_value(SpecialistOutput {
-            answer: output.content,
+            answer,
             persona: SpecialistPersona {
                 name,
                 domains: persona.domains,
@@ -738,8 +773,8 @@ impl CognitiveBackend {
                 sources,
             },
             context_used: task.snippets.len() + task.activity.len(),
-            provider: output.provider,
-            model: output.model,
+            provider: String::new(),
+            model: String::new(),
         })?)
     }
 
@@ -1042,7 +1077,8 @@ fn bind_memory(
         (_, Some(name)) if personal_root == Some(name) => name.to_owned(),
         (_, Some(name))
             if personal_root.is_some_and(|root| {
-                name.strip_prefix(root).is_some_and(|rest| rest.starts_with('/'))
+                name.strip_prefix(root)
+                    .is_some_and(|rest| rest.starts_with('/'))
             }) =>
         {
             name.to_owned()
@@ -1169,43 +1205,46 @@ async fn execute_agent(
     let implementation = op_agents::unified::GLOBAL_REGISTRY
         .get_normalized(&agent.agent_type)
         .context("native execution implementation is absent")?;
-    let connection = zbus::connection::Builder::system()
-        .map_err(anyhow::Error::from)?
-        .method_timeout(Duration::from_secs(3605))
-        .build()
-        .await
-        .map_err(anyhow::Error::from)?;
-    let proxy = zbus::Proxy::new(
-        &connection,
-        "org.dbusmcp.Agent.UnifiedExecution",
-        "/org/dbusmcp/Agent/UnifiedExecution",
-        "org.dbusmcp.Agent",
+    let role = op_plugins::state_plugins::execution_delegation::CanonicalExecutorRole::parse(
+        implementation.id(),
     )
-    .await
-    .map_err(anyhow::Error::from)?;
-    let request = serde_json::to_string(
-        &json!({"agent_type":implementation.id(),"operation":agent.operation,
-        "arguments":args,"actor_id":ctx.caller.principal_id,"session_id":ctx.caller.session_id,
-        "session_genesis":ctx.caller.session_genesis}),
-    )?;
+    .ok_or_else(|| RuntimeError::denied("catalog executor has no canonical identity role"))?;
+    let plan = op_agents::execution_plan::plan_catalog_execution(
+        implementation.id(),
+        &agent.operation,
+        args,
+    )
+    .map_err(RuntimeError::before_effect)?;
     revalidate(ctx).await?;
-    let response: String = proxy
-        .call("ExecuteCatalog", &(request,))
-        .await
-        .map_err(|error| RuntimeError::unknown(error.into()))?;
-    let value: Value =
-        serde_json::from_str(&response).map_err(|error| RuntimeError::unknown(error.into()))?;
-    let exit_code = value
-        .get("exit_code")
-        .and_then(Value::as_i64)
-        .ok_or_else(|| {
-            RuntimeError::unknown(anyhow!("native executor returned no process exit status"))
-        })?;
-    Ok(
-        json!({"agent_type":agent.agent_type,"operation":agent.operation,"exit_code":exit_code,
-        "stdout":value.get("stdout").or_else(|| value.get("output")).and_then(Value::as_str).unwrap_or_default(),
-        "stderr":value.get("stderr").or_else(|| value.get("errors")).and_then(Value::as_str).unwrap_or_default()}),
+    let op_agents::execution_plan::CatalogExecutionPlan {
+        command,
+        working_directory,
+        resource,
+        timeout_secs,
+        ..
+    } = plan;
+    let delegated = crate::runtime_execution_delegation::execute_command(
+        ctx,
+        role,
+        crate::runtime_execution_delegation::COGNITIVE_PROJECT_ID,
+        &resource,
+        false,
+        command,
+        working_directory.as_deref(),
+        timeout_secs,
     )
+    .await?;
+    let output = delegated.output;
+    let exit_code = i32::try_from(output.exit_code).map_err(|_| {
+        RuntimeError::unknown(anyhow!("delegated executor returned an invalid exit status"))
+    })?;
+    Ok(json!({
+        "agent_type": agent.agent_type,
+        "operation": agent.operation,
+        "exit_code": exit_code,
+        "stdout": output.stdout,
+        "stderr": output.stderr,
+    }))
 }
 
 async fn selected_notebook(ctx: &BackendContext<'_>) -> Result<Option<String>, RuntimeError> {
@@ -1288,6 +1327,21 @@ async fn workflow(
             errors.push(json!({"index":index,"code":"invalid_step","message":error.to_string()}));
         }
     }
+    let mut execution_tail = false;
+    for (index, step) in steps.iter().enumerate() {
+        let Ok(target) = step_target(step) else {
+            continue;
+        };
+        if target.category == "execution" {
+            execution_tail = true;
+        } else if execution_tail {
+            errors.push(json!({
+                "index": index,
+                "code": "post_execution_step",
+                "message": "a one-way delegated execution tail cannot return to an in-process agent"
+            }));
+        }
+    }
     if agent.operation == "validate" {
         return Ok(
             json!({"valid":errors.is_empty(),"workflow_agent":agent.agent_type,"errors":errors,"steps":steps}),
@@ -1347,9 +1401,27 @@ async fn workflow(
                 }
             }
         }
-        let result = nested(ctx, "cognitive", &target.declaration.name, arguments)
-            .await
-            .map_err(|error| {
+        jsonschema::validate(&schema, &arguments).map_err(|error| {
+            RuntimeError::before_effect(anyhow!(
+                "workflow child arguments violate schema after context binding: {error}"
+            ))
+        })?;
+        let result = (if target.category == "execution" {
+            ctx.runtime
+                .require_capability(
+                    ctx.caller,
+                    target
+                        .declaration
+                        .required_capability
+                        .as_deref()
+                        .context("child capability absent")?,
+                )
+                .await?;
+            execute_agent(ctx, target, &arguments).await
+        } else {
+            nested(ctx, "cognitive", &target.declaration.name, arguments).await
+        })
+        .map_err(|error| {
                 if results.is_empty() {
                     error
                 } else {
@@ -1469,7 +1541,8 @@ mod personal_memory_tests {
         let mut args = serde_json::json!({"key": "k", "value": "v", "namespace": "notes"});
         bind_memory("memory_store", &context, &mut args).unwrap();
         assert_eq!(args["namespace"], "session/sess/personal/notes");
-        let mut root = serde_json::json!({"key": "k", "value": "v", "namespace": "session/sess/personal"});
+        let mut root =
+            serde_json::json!({"key": "k", "value": "v", "namespace": "session/sess/personal"});
         bind_memory("memory_store", &context, &mut root).unwrap();
         assert_eq!(root["namespace"], "session/sess/personal");
         let mut plane = serde_json::json!({"key": "k", "value": "v"});

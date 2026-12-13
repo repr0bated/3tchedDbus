@@ -1,14 +1,17 @@
 //! Container-side access to the base's canonical, identity-bound FUSE client.
 //! Every invocation writes once and reads the receipt from the same descriptor.
 //! No socket, credential, subprocess, alternate mount, or automatic replay.
-use std::{collections::BTreeSet, io, path::Path, sync::Arc, time::Duration};
+use crate::{
+    errors::{ErrorKind, TypedError},
+    guard::SecretGuard,
+};
 use _3tched_fs::{
     mounted::{IdentityMode, MountedDiagnostic, MountedNamespace},
     namespace::encode_component,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use crate::{errors::{ErrorKind, TypedError}, guard::SecretGuard};
+use std::{collections::BTreeSet, io, path::Path, sync::Arc, time::Duration};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BoundIdentity {
@@ -27,35 +30,56 @@ impl MountedBackend {
     pub fn open(path: &Path, guard: Arc<SecretGuard>) -> Result<Self, TypedError> {
         // GuestKernel is the kernel-attributed container path. Host-session and
         // credential mounts cannot stand in for a container's own identity.
-        let namespace = MountedNamespace::open_for_identity_mode(path, IdentityMode::GuestKernel, None)
-            .map_err(|error| {
-                let detail = format_anyhow(&error);
-                eprintln!(
-                    "chat-route mount open failure: mount={} detail={detail}",
-                    path.display()
-                );
-                TypedError::new(ErrorKind::MissingMount, "container 3tchedFS").with_detail(detail)
-            })?;
-        let receipt = invoke(&namespace, "identity_sled", "get_own_identity", json!({}), false)?;
+        let namespace =
+            MountedNamespace::open_for_identity_mode(path, IdentityMode::GuestKernel, None)
+                .map_err(|error| {
+                    let detail = format_anyhow(&error);
+                    eprintln!(
+                        "chat-route mount open failure: mount={} detail={detail}",
+                        path.display()
+                    );
+                    TypedError::new(ErrorKind::MissingMount, "container 3tchedFS")
+                        .with_detail(detail)
+                })?;
+        let receipt = invoke(
+            &namespace,
+            "identity_sled",
+            "get_own_identity",
+            json!({}),
+            false,
+        )?;
         let result = &receipt["result"]["result"];
-        let field = |value: &Value| value.as_str().filter(|text| !text.is_empty())
-            .map(str::to_owned).ok_or_else(|| TypedError::new(ErrorKind::Denial, "mounted identity"));
+        let field = |value: &Value| {
+            value
+                .as_str()
+                .filter(|text| !text.is_empty())
+                .map(str::to_owned)
+                .ok_or_else(|| TypedError::new(ErrorKind::Denial, "mounted identity"))
+        };
         let identity = BoundIdentity {
             principal_id: field(&result["principal_id"])?,
             session_id: field(&result["identity"]["session_id"])?,
             genesis: field(&result["identity"]["genesis"])?,
         };
-        Ok(Self { namespace: Arc::new(namespace), identity, guard })
+        Ok(Self {
+            namespace: Arc::new(namespace),
+            identity,
+            guard,
+        })
     }
 
-    pub fn identity(&self) -> &BoundIdentity { &self.identity }
+    pub fn identity(&self) -> &BoundIdentity {
+        &self.identity
+    }
 
     pub fn schema(&self, plugin: &str) -> Result<Value, TypedError> {
-        let schema = self.namespace.schema(plugin)
-            .map_err(|error| {
-                TypedError::new(ErrorKind::Schema, format!("mounted plugin declaration: {plugin}"))
-                    .with_detail(format_anyhow(&error))
-            })?;
+        let schema = self.namespace.schema(plugin).map_err(|error| {
+            TypedError::new(
+                ErrorKind::Schema,
+                format!("mounted plugin declaration: {plugin}"),
+            )
+            .with_detail(format_anyhow(&error))
+        })?;
         serde_json::to_value(schema).map_err(|error| {
             TypedError::new(ErrorKind::Schema, format!("mounted schema: {plugin}"))
                 .with_detail(error.to_string())
@@ -68,27 +92,40 @@ impl MountedBackend {
             eprintln!(
                 "chat-route authoritative state read-back failure: plugin={plugin} detail={detail}"
             );
-            TypedError::new(ErrorKind::UnknownOutcome, format!("authoritative state read-back: {plugin}"))
-                .with_detail(detail)
+            TypedError::new(
+                ErrorKind::UnknownOutcome,
+                format!("authoritative state read-back: {plugin}"),
+            )
+            .with_detail(detail)
         })
     }
 
     pub fn describe(&self) -> Result<Value, TypedError> {
-        let identity = invoke(&self.namespace, "identity_sled", "get_own_identity", json!({}), false)?;
-        let capabilities: BTreeSet<String> = serde_json::from_value(
-            identity["result"]["result"]["held_capabilities"].clone())
-            .map_err(|error| {
-                TypedError::new(ErrorKind::Schema, "held capabilities").with_detail(error.to_string())
-            })?;
-        let mut description = self.namespace.describe(None)
-            .map_err(|error| {
-                TypedError::new(ErrorKind::Schema, "mounted operation declarations")
-                    .with_detail(format_anyhow(&error))
-            })?;
-        let methods = description["methods"].as_array_mut()
+        let identity = invoke(
+            &self.namespace,
+            "identity_sled",
+            "get_own_identity",
+            json!({}),
+            false,
+        )?;
+        let capabilities: BTreeSet<String> =
+            serde_json::from_value(identity["result"]["result"]["held_capabilities"].clone())
+                .map_err(|error| {
+                    TypedError::new(ErrorKind::Schema, "held capabilities")
+                        .with_detail(error.to_string())
+                })?;
+        let mut description = self.namespace.describe(None).map_err(|error| {
+            TypedError::new(ErrorKind::Schema, "mounted operation declarations")
+                .with_detail(format_anyhow(&error))
+        })?;
+        let methods = description["methods"]
+            .as_array_mut()
             .ok_or_else(|| TypedError::new(ErrorKind::Schema, "mounted methods"))?;
-        methods.retain(|method| method["declaration"]["required_capability"].as_str()
-            .is_none_or(|capability| capabilities.contains(capability)));
+        methods.retain(|method| {
+            method["declaration"]["required_capability"]
+                .as_str()
+                .is_none_or(|capability| capabilities.contains(capability))
+        });
         Ok(description)
     }
 
@@ -102,7 +139,10 @@ impl MountedBackend {
             backend.identity.principal_id,
             backend.identity.session_id
         );
-        match backend.call("chat_response", "list_pending_turns", json!({}), false).await {
+        match backend
+            .call("chat_response", "list_pending_turns", json!({}), false)
+            .await
+        {
             Ok(receipt) => {
                 let pending = &receipt["result"]["result"];
                 let count = pending["pending_count"].as_u64().unwrap_or(0);
@@ -128,26 +168,41 @@ impl MountedBackend {
         Ok(backend.identity)
     }
 
-    pub async fn call(&self, plugin: &str, method: &str, arguments: Value, confirmed: bool)
-        -> Result<Value, TypedError>
-    {
-        let schema = self.namespace.schema(plugin)
-            .map_err(|error| {
-                TypedError::new(ErrorKind::Schema, format!("mounted plugin declaration: {plugin}"))
-                    .with_detail(format_anyhow(&error))
-            })?;
-        let declaration = schema.methods.get(method)
-            .ok_or_else(|| TypedError::new(ErrorKind::Denial, format!("operation not offered: {plugin}.{method}")))?;
+    pub async fn call(
+        &self,
+        plugin: &str,
+        method: &str,
+        arguments: Value,
+        confirmed: bool,
+    ) -> Result<Value, TypedError> {
+        let schema = self.namespace.schema(plugin).map_err(|error| {
+            TypedError::new(
+                ErrorKind::Schema,
+                format!("mounted plugin declaration: {plugin}"),
+            )
+            .with_detail(format_anyhow(&error))
+        })?;
+        let declaration = schema.methods.get(method).ok_or_else(|| {
+            TypedError::new(
+                ErrorKind::Denial,
+                format!("operation not offered: {plugin}.{method}"),
+            )
+        })?;
         let capability = declaration.required_capability.clone();
-        let bytes = serde_json::to_vec(&arguments)
-            .map_err(|error| {
-                TypedError::new(ErrorKind::Validation, format!("operation arguments: {plugin}.{method}"))
-                    .with_detail(error.to_string())
-            })?;
+        let bytes = serde_json::to_vec(&arguments).map_err(|error| {
+            TypedError::new(
+                ErrorKind::Validation,
+                format!("operation arguments: {plugin}.{method}"),
+            )
+            .with_detail(error.to_string())
+        })?;
         let namespace = self.namespace.clone();
         let expected = self.identity.clone();
         if !self.guard.check_item(&bytes).is_clean() {
-            return Err(TypedError::new(ErrorKind::Denial, "credential-bearing operation arguments"));
+            return Err(TypedError::new(
+                ErrorKind::Denial,
+                "credential-bearing operation arguments",
+            ));
         }
         let plugin = plugin.to_owned();
         let method = method.to_owned();
@@ -155,20 +210,33 @@ impl MountedBackend {
         let task_plugin = plugin.clone();
         let task_method = method.clone();
         let task = tokio::task::spawn_blocking(move || {
-            let identity = invoke(&namespace, "identity_sled", "get_own_identity", json!({}), false)?;
+            let identity = invoke(
+                &namespace,
+                "identity_sled",
+                "get_own_identity",
+                json!({}),
+                false,
+            )?;
             let actual = &identity["result"]["result"];
             if actual["principal_id"] != expected.principal_id
                 || actual["identity"]["session_id"] != expected.session_id
-                || actual["identity"]["genesis"] != expected.genesis {
-                return Err(TypedError::new(ErrorKind::Denial, "mounted identity changed"));
+                || actual["identity"]["genesis"] != expected.genesis
+            {
+                return Err(TypedError::new(
+                    ErrorKind::Denial,
+                    "mounted identity changed",
+                ));
             }
             if let Some(capability) = capability.as_deref() {
-                let current = actual["held_capabilities"].as_array()
+                let current = actual["held_capabilities"]
+                    .as_array()
                     .ok_or_else(|| TypedError::new(ErrorKind::Schema, "held capabilities"))?;
                 if !current.iter().any(|held| held.as_str() == Some(capability)) {
                     return Err(TypedError::new(
                         ErrorKind::Denial,
-                        format!("operation capability: {task_plugin}.{task_method} needs {capability}"),
+                        format!(
+                            "operation capability: {task_plugin}.{task_method} needs {capability}"
+                        ),
                     ));
                 }
             }
@@ -188,7 +256,9 @@ impl MountedBackend {
             })?
     }
 
-    pub fn guard(&self) -> &SecretGuard { &self.guard }
+    pub fn guard(&self) -> &SecretGuard {
+        &self.guard
+    }
 }
 
 fn call_path(plugin: &str, method: &str) -> String {
@@ -199,11 +269,16 @@ fn call_path(plugin: &str, method: &str) -> String {
     )
 }
 
-fn invoke(namespace: &MountedNamespace, plugin: &str, method: &str, arguments: Value, confirmed: bool)
-    -> Result<Value, TypedError>
-{
+fn invoke(
+    namespace: &MountedNamespace,
+    plugin: &str,
+    method: &str,
+    arguments: Value,
+    confirmed: bool,
+) -> Result<Value, TypedError> {
     let path = call_path(plugin, method);
-    namespace.invoke(&path, arguments, confirmed)
+    namespace
+        .invoke(&path, arguments, confirmed)
         .map_err(|error| map_invoke_error(plugin, method, &path, error))
 }
 
@@ -233,7 +308,8 @@ fn map_invoke_error(plugin: &str, method: &str, path: &str, error: anyhow::Error
     let failing_item = format!("mounted operation receipt: {plugin}.{method}");
     if let Some(diagnostic) = error.downcast_ref::<MountedDiagnostic>() {
         let stage = diagnostic.0["stage"].as_str().unwrap_or("unknown");
-        let message = diagnostic.0["error"].as_str()
+        let message = diagnostic.0["error"]
+            .as_str()
             .map(str::to_owned)
             .unwrap_or_else(|| diagnostic.0.to_string());
         let before_effect = message.contains("method_failed_before_effect");

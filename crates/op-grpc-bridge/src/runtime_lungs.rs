@@ -14,19 +14,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
-use op_state_store::method_receipt::{MAX_METHOD_ARGUMENT_BYTES, MAX_METHOD_RECEIPT_BYTES, MethodExecutionReceipt};
+use op_state_store::method_receipt::{
+    MAX_METHOD_ARGUMENT_BYTES, MAX_METHOD_RECEIPT_BYTES, MethodExecutionReceipt,
+};
 use tokio::sync::{Semaphore, oneshot};
 use tokio::task::{JoinHandle, JoinSet};
 
 use crate::runtime::{Runtime, RuntimeError};
 
-#[path = "runtime_lungs_browser.rs"]
-mod browser;
 #[path = "runtime_lungs_identity.rs"]
 mod identity;
 #[path = "runtime_lungs_shared.rs"]
 mod shared;
-pub(crate) use browser::{BrowserReceivers, DEFAULT_ALIAS_PORT};
 use identity::{LungsIdentity, ProcessIdentity};
 
 pub(crate) const DEFAULT_LUNGS_SOCKET: &str = "/run/opdbus/lungs/lungs.sock";
@@ -37,19 +36,206 @@ const MAX_IN_FLIGHT_CALLS: usize = 64;
 
 struct LungsBootstrap {
     identity: Arc<LungsIdentity>,
-    browser: Arc<browser::BrowserReceivers>,
-    connection_id: u64,
+    runtime: Arc<Runtime>,
+    publication: tokio::sync::Mutex<Option<crate::runtime_publication::Publication>>,
+    waiting: tokio::sync::Mutex<()>,
+    duplex: tokio::sync::Mutex<Option<Arc<crate::runtime_fuse::LungsDuplex>>>,
+    disconnected: tokio::sync::watch::Receiver<()>,
 }
 
 #[zbus::interface(name = "org.opdbus.v1.LungsV1")]
 impl LungsBootstrap {
+    async fn open_publication(&self, catalog: &str, generation: u64) -> i32 {
+        let Ok(mut slot) = self.publication.try_lock() else { return libc::EBUSY };
+        if slot.is_some() { return libc::EALREADY; }
+        let Ok(caller) = self.identity.caller().await else { return libc::EACCES };
+        match crate::runtime_publication::Publication::open(self.runtime.clone(), caller, catalog, generation).await {
+            Ok(reader) => { *slot = Some(reader); 0 }
+            Err(error) => error,
+        }
+    }
+
+    async fn read_publication(&self, request: &str, schema_pin: &str) -> (i32, Vec<u8>) {
+        use _3tched_fs::publication::Source;
+        if request.len() > 256 || schema_pin.len() > 64 { return (libc::EINVAL, vec![]); }
+        let Ok(req) = serde_json::from_str(request) else { return (libc::EINVAL, vec![]) };
+        let Ok(mut slot) = self.publication.try_lock() else { return (libc::EBUSY, vec![]) };
+        let Some(reader) = slot.as_mut() else { return (libc::EBADF, vec![]) };
+        let schema_pin = (!schema_pin.is_empty()).then(|| schema_pin.to_owned());
+        match reader.query(req, schema_pin).await {
+            Ok(bytes) => (0, bytes),
+            Err(error) => { *slot = None; (error, vec![]) }
+        }
+    }
+
+    async fn wait_publication(&self) -> (i32, bool) {
+        use _3tched_fs::publication::Source;
+        let Ok(_one) = self.waiting.try_lock() else { return (libc::EBUSY, false) };
+        let ready = {
+            let slot = self.publication.lock().await;
+            match slot.as_ref().ok_or(libc::EBADF).and_then(Source::readiness) {
+                Ok(ready) => ready,
+                Err(errno) => return (errno, false),
+            }
+        };
+        let mut disconnected = self.disconnected.clone();
+        let result = tokio::select! {
+            biased;
+            _ = disconnected.changed() => Err(libc::EPIPE),
+            result = ready.wait() => result,
+        };
+        match result {
+            Ok(pending) => (0, pending),
+            Err(errno) => { self.publication.lock().await.take(); (errno, false) }
+        }
+    }
+
+    /// Accept a stream declared by the exact sealed plugin schema. This
+    /// connection has already been bound from the kernel peer to one native
+    /// container; none of these arguments can select another identity.
+    async fn open_duplex(&self, plugin: &str, stream: &str, schema_hash: &str) -> i32 {
+        if plugin.len() > 128 || stream.len() > 128 || schema_hash.len() != 64 {
+            return libc::EINVAL;
+        }
+        let Ok(mut slot) = self.duplex.try_lock() else {
+            return libc::EBUSY;
+        };
+        if slot.is_some() {
+            return libc::EALREADY;
+        }
+        let caller = match self.identity.caller().await {
+            Ok(caller) => caller,
+            Err(_) => return libc::EACCES,
+        };
+        let (pinned, declaration) = match self.runtime.pinned_duplex_stream(plugin, stream) {
+            Ok(declaration) => declaration,
+            Err(_) => return libc::ENOENT,
+        };
+        if pinned.schema_hash != schema_hash {
+            return libc::ESTALE;
+        }
+        let declaration = _3tched_fs::model::duplex_from_sealed(declaration);
+        let mut disconnected = self.disconnected.clone();
+        let accepted = tokio::select! {
+            biased;
+            _ = disconnected.changed() => return libc::EPIPE,
+            accepted = crate::runtime_fuse::accept_lungs_duplex(
+                &self.runtime,
+                caller,
+                plugin,
+                stream,
+                schema_hash,
+                &declaration,
+            ) => accepted,
+        };
+        match accepted {
+            Ok(endpoint) => {
+                *slot = Some(endpoint);
+                0
+            }
+            Err(error) => error.errno(),
+        }
+    }
+
+    async fn read_duplex(&self, maximum: u64) -> (i32, Vec<u8>, bool) {
+        let maximum = match usize::try_from(maximum) {
+            Ok(maximum) => maximum,
+            Err(_) => return (libc::EFBIG, Vec::new(), false),
+        };
+        let endpoint = {
+            let Ok(slot) = self.duplex.try_lock() else {
+                return (libc::EBUSY, Vec::new(), false);
+            };
+            let Some(endpoint) = slot.as_ref() else {
+                return (libc::EBADF, Vec::new(), false);
+            };
+            endpoint.clone()
+        };
+        match endpoint.read(maximum).await {
+            Ok((bytes, eof)) => (0, bytes, eof),
+            Err(error) => {
+                endpoint.abort();
+                (error.errno(), Vec::new(), false)
+            }
+        }
+    }
+
+    async fn write_duplex(&self, bytes: Vec<u8>) -> (i32, u64) {
+        let endpoint = {
+            let Ok(slot) = self.duplex.try_lock() else {
+                return (libc::EBUSY, 0);
+            };
+            let Some(endpoint) = slot.as_ref() else {
+                return (libc::EBADF, 0);
+            };
+            endpoint.clone()
+        };
+        match endpoint.write(&bytes).await {
+            Ok(written) => (0, written as u64),
+            Err(error) => {
+                endpoint.abort();
+                (error.errno(), 0)
+            }
+        }
+    }
+
+    async fn shutdown_duplex_write(&self) -> i32 {
+        let endpoint = {
+            let Ok(slot) = self.duplex.try_lock() else {
+                return libc::EBUSY;
+            };
+            let Some(endpoint) = slot.as_ref() else {
+                return libc::EBADF;
+            };
+            endpoint.clone()
+        };
+        match endpoint.shutdown_write().await {
+            Ok(()) => 0,
+            Err(error) => {
+                endpoint.abort();
+                error.errno()
+            }
+        }
+    }
+
+    async fn abort_duplex(&self) -> i32 {
+        let Some(endpoint) = self.duplex.lock().await.take() else {
+            return libc::EBADF;
+        };
+        endpoint.abort();
+        0
+    }
+
+    /// Event-driven revocation/expiry notification for a remote FUSE poller.
+    async fn wait_duplex_end(&self) -> i32 {
+        let endpoint = {
+            let slot = self.duplex.lock().await;
+            let Some(endpoint) = slot.as_ref() else {
+                return libc::EBADF;
+            };
+            endpoint.clone()
+        };
+        let mut disconnected = self.disconnected.clone();
+        tokio::select! {
+            biased;
+            _ = disconnected.changed() => libc::EPIPE,
+            _ = endpoint.wait_ended() => libc::ECONNABORTED,
+        }
+    }
+
     async fn bind(&self, session_id: &str) -> zbus::fdo::Result<bool> {
-        self.identity.bind(session_id).await.map_err(binding_denial)?;
+        self.identity
+            .bind(session_id)
+            .await
+            .map_err(binding_denial)?;
         Ok(true)
     }
 
     async fn bind_current_container(&self) -> zbus::fdo::Result<bool> {
-        self.identity.bind_current_container().await.map_err(binding_denial)?;
+        self.identity
+            .bind_current_container()
+            .await
+            .map_err(binding_denial)?;
         Ok(true)
     }
 
@@ -102,45 +288,6 @@ impl LungsBootstrap {
         Ok(true)
     }
 
-    /// The container's lungs client exports `org.opdbus.v1.BrowserV1` on this
-    /// connection. Returns at once; the host pushes sockets to it from now
-    /// until the connection closes. Also claims the plain-port alias
-    /// (`OP_BROWSER_ALIAS_PORT`, default 8085): first wins; a conflict leaves
-    /// the SNI registration in place and refuses only the alias (logged).
-    async fn register_browser_receiver(
-        &self,
-        #[zbus(connection)] connection: &zbus::Connection,
-    ) -> zbus::fdo::Result<bool> {
-        let session_id = self.identity.browser_session_id().await.map_err(binding_denial)?;
-        self.browser
-            .register(session_id.clone(), self.connection_id, connection.clone())
-            .map_err(|error| zbus::fdo::Error::LimitsExceeded(error.to_string()))?;
-        match browser::BrowserReceivers::alias_claim_port_from_env() {
-            Ok(Some(port)) => {
-                if let Err(error) = self.browser.claim_alias(port, &session_id, self.connection_id) {
-                    tracing::warn!(%error, %session_id, port, "browser plain-port alias not claimed");
-                }
-            }
-            Ok(None) => {}
-            Err(error) => tracing::warn!(%error, "browser alias port setting ignored"),
-        }
-        Ok(true)
-    }
-
-    /// The identity's own UI URI, `https://<label>.<domain>:8080/`, derived
-    /// from its committed `session_id` and the host label key.
-    async fn browser_uri(&self) -> zbus::fdo::Result<String> {
-        let session_id = self.identity.browser_session_id().await.map_err(binding_denial)?;
-        let key_path = std::env::var_os("OP_BROWSER_LABEL_KEY").map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(op_network::browser_label::DEFAULT_LABEL_KEY));
-        let domain = std::env::var("OP_BROWSER_UI_DOMAIN").ok()
-            .filter(|value| !value.trim().is_empty())
-            .unwrap_or_else(|| op_network::browser_label::DEFAULT_UI_DOMAIN.to_owned());
-        let uri = op_network::browser_label::LabelKey::from_root_file(&key_path)
-            .and_then(|key| key.ui_uri(&session_id, domain.trim()))
-            .map_err(|_| zbus::fdo::Error::Failed("UI URI is unavailable".into()))?;
-        Ok(uri)
-    }
 }
 
 fn binding_denial(error: anyhow::Error) -> zbus::fdo::Error {
@@ -171,7 +318,11 @@ impl LungsPlugin {
         if capability.is_empty() || declaration.required_capability.as_deref() != Some(capability) {
             return Ok(false);
         }
-        Ok(self.runtime.authorize_nested(&caller, &self.plugin_id, method).await.is_ok())
+        Ok(self
+            .runtime
+            .authorize_nested(&caller, &self.plugin_id, method)
+            .await
+            .is_ok())
     }
 
     async fn call_with_operation_id(
@@ -182,13 +333,16 @@ impl LungsPlugin {
     ) -> zbus::fdo::Result<String> {
         let operation = canonical_operation_id(operation_id)?;
         if arguments.len() > MAX_METHOD_ARGUMENT_BYTES {
-            return Err(zbus::fdo::Error::InvalidArgs("method arguments exceed byte bound".into()));
+            return Err(zbus::fdo::Error::InvalidArgs(
+                "method arguments exceed byte bound".into(),
+            ));
         }
         let arguments: serde_json::Value = serde_json::from_str(arguments)
             .map_err(|_| zbus::fdo::Error::InvalidArgs("method arguments are not JSON".into()))?;
         let caller = self.identity.caller().await.map_err(binding_denial)?;
-        let permit = self.calls.clone().try_acquire_owned()
-            .map_err(|_| zbus::fdo::Error::LimitsExceeded("lungs runtime is busy or stopping".into()))?;
+        let permit = self.calls.clone().try_acquire_owned().map_err(|_| {
+            zbus::fdo::Error::LimitsExceeded("lungs runtime is busy or stopping".into())
+        })?;
         let runtime = self.runtime.clone();
         let plugin_id = self.plugin_id.clone();
         let method_owned = method.to_owned();
@@ -197,22 +351,36 @@ impl LungsPlugin {
         // shutdown; no timeout/cancellation is certified as before-effect.
         let execution = tokio::spawn(async move {
             let _permit = permit;
-            runtime.call(caller, &plugin_id, &method_owned, arguments, operation).await
+            runtime
+                .call(caller, &plugin_id, &method_owned, arguments, operation)
+                .await
         });
-        let completed = execution.await
+        let completed = execution
+            .await
             .map_err(|_| unknown_outcome(operation, "runtime worker ended"))?
             .map_err(|error| runtime_error(error, operation))?;
-        completed.receipt.validate_attribution(&self.plugin_id, method)
+        completed
+            .receipt
+            .validate_attribution(&self.plugin_id, method)
             .map_err(|_| unknown_outcome(operation, "runtime receipt is invalid"))?;
         if completed.receipt.operation_id != operation_id {
-            return Err(unknown_outcome(operation, "runtime receipt operation mismatch"));
+            return Err(unknown_outcome(
+                operation,
+                "runtime receipt operation mismatch",
+            ));
         }
         // Includes the original native peer proof, an exact committed refresh
         // transition when applicable, and the current sealed-method grant.
-        self.runtime.revalidate_result(&completed, &self.plugin_id, method).await
+        self.runtime
+            .revalidate_result(&completed, &self.plugin_id, method)
+            .await
             .map_err(|error| runtime_error(error, operation))?;
-        receipt_wire(&completed.receipt)
-            .map_err(|_| unknown_outcome(operation, "runtime receipt cannot be encoded within its byte bound"))
+        receipt_wire(&completed.receipt).map_err(|_| {
+            unknown_outcome(
+                operation,
+                "runtime receipt cannot be encoded within its byte bound",
+            )
+        })
     }
 }
 
@@ -226,7 +394,9 @@ fn receipt_wire(receipt: &MethodExecutionReceipt) -> Result<String> {
             self.0.extend_from_slice(bytes);
             Ok(bytes.len())
         }
-        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
     }
     let mut encoded = BoundedJson(Vec::new());
     serde_json::to_writer(&mut encoded, receipt)?;
@@ -237,7 +407,9 @@ fn canonical_operation_id(text: &str) -> zbus::fdo::Result<uuid::Uuid> {
     let id = uuid::Uuid::parse_str(text)
         .map_err(|_| zbus::fdo::Error::InvalidArgs("operation ID is not a UUID".into()))?;
     if id.to_string() != text {
-        return Err(zbus::fdo::Error::InvalidArgs("operation ID is not canonical".into()));
+        return Err(zbus::fdo::Error::InvalidArgs(
+            "operation ID is not canonical".into(),
+        ));
     }
     Ok(id)
 }
@@ -257,9 +429,13 @@ fn runtime_error(error: RuntimeError, operation: uuid::Uuid) -> zbus::fdo::Error
             "outcome_unknown; operation_id={operation}; related_operation_ids={related}; canonical execution did not establish disclosure; do not retry automatically"
         ))
     } else if error.is_denied() {
-        zbus::fdo::Error::AccessDenied(format!("method admission refused; operation_id={operation}"))
+        zbus::fdo::Error::AccessDenied(format!(
+            "method admission refused; operation_id={operation}"
+        ))
     } else if error.failed_before_effect() {
-        zbus::fdo::Error::NotSupported(format!("method_failed_before_effect; operation_id={operation}"))
+        zbus::fdo::Error::NotSupported(format!(
+            "method_failed_before_effect; operation_id={operation}"
+        ))
     } else if error.is_unsupported() {
         zbus::fdo::Error::NotSupported(format!("method not admitted; operation_id={operation}"))
     } else {
@@ -269,8 +445,14 @@ fn runtime_error(error: RuntimeError, operation: uuid::Uuid) -> zbus::fdo::Error
 
 /// Local listeners own their path. Imported listeners are owned by the chatbot.
 enum SocketCustody {
-    Local { dev: u64, ino: u64, _lock: File },
-    Chatbot { creator: tokio::io::unix::AsyncFd<std::os::fd::OwnedFd> },
+    Local {
+        dev: u64,
+        ino: u64,
+        _lock: File,
+    },
+    Chatbot {
+        creator: tokio::io::unix::AsyncFd<std::os::fd::OwnedFd>,
+    },
 }
 
 struct SocketOwner {
@@ -280,37 +462,17 @@ struct SocketOwner {
 
 impl Drop for SocketOwner {
     fn drop(&mut self) {
-        let SocketCustody::Local { dev, ino, .. } = &self.custody else { return; };
+        let SocketCustody::Local { dev, ino, .. } = &self.custody else {
+            return;
+        };
         if let Ok(metadata) = std::fs::symlink_metadata(&self.path) {
-            if metadata.file_type().is_socket() && metadata.dev() == *dev && metadata.ino() == *ino {
+            if metadata.file_type().is_socket() && metadata.dev() == *dev && metadata.ino() == *ino
+            {
                 if let Err(error) = std::fs::remove_file(&self.path) {
                     tracing::warn!(%error, socket = %self.path.display(), "lungs socket cleanup failed");
                 }
             }
         }
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct BrowserHandoff {
-    receivers: Arc<browser::BrowserReceivers>,
-}
-
-impl BrowserHandoff {
-    /// Push the accepted socket to the identity named by `session_id`.
-    pub(crate) async fn push(&self, session_id: &str, stream: tokio::net::TcpStream) -> Result<()> {
-        stream.set_nodelay(true)?;
-        let stream = stream.into_std()?;
-        let fd: std::os::fd::OwnedFd = stream.into();
-        self.receivers.push(session_id, fd).await
-    }
-
-    /// Push by plain-port alias (no SNI). Unknown ports refuse the socket.
-    pub(crate) async fn push_alias(&self, port: u16, stream: tokio::net::TcpStream) -> Result<()> {
-        stream.set_nodelay(true)?;
-        let stream = stream.into_std()?;
-        let fd: std::os::fd::OwnedFd = stream.into();
-        self.receivers.push_alias(port, fd).await
     }
 }
 
@@ -321,16 +483,13 @@ impl BrowserHandoff {
 pub(crate) struct LungsServer {
     socket: Arc<SocketOwner>,
     calls: Arc<Semaphore>,
-    browser: Arc<browser::BrowserReceivers>,
     stop: Option<oneshot::Sender<()>>,
     task: Option<JoinHandle<Result<()>>>,
 }
 
 impl LungsServer {
-    pub(crate) fn socket_path(&self) -> &Path { &self.socket.path }
-
-    pub(crate) fn browser_handoff(&self) -> BrowserHandoff {
-        BrowserHandoff { receivers: self.browser.clone() }
+    pub(crate) fn socket_path(&self) -> &Path {
+        &self.socket.path
     }
 
     pub(crate) fn is_finished(&self) -> bool {
@@ -341,7 +500,9 @@ impl LungsServer {
     /// Keep the handle in the guard while pending; remove it only after its
     /// result is consumed so shutdown never polls a completed handle twice.
     pub(crate) async fn terminated(&mut self) -> Result<()> {
-        let outcome = self.task.as_mut()
+        let outcome = self
+            .task
+            .as_mut()
             .context("lungs server owner has already terminated")?
             .await;
         self.task.take();
@@ -355,7 +516,9 @@ impl LungsServer {
 
     pub(crate) fn begin_shutdown(&mut self) {
         self.calls.close();
-        if let Some(stop) = self.stop.take() { let _ = stop.send(()); }
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
     }
 
     pub(crate) async fn shutdown(mut self) -> Result<()> {
@@ -372,41 +535,68 @@ impl LungsServer {
 impl Drop for LungsServer {
     fn drop(&mut self) {
         self.calls.close();
-        if let Some(stop) = self.stop.take() { let _ = stop.send(()); }
-        if let Some(task) = self.task.take() { task.abort(); }
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
     }
 }
 
 async fn bind_socket(path: &Path) -> Result<(tokio::net::UnixListener, SocketOwner)> {
     ensure!(path.is_absolute(), "lungs socket path must be absolute");
-    let parent = path.parent().context("lungs socket has no parent directory")?;
+    let parent = path
+        .parent()
+        .context("lungs socket has no parent directory")?;
     std::fs::create_dir_all(parent)?;
     let directory = std::fs::symlink_metadata(parent)?;
-    ensure!(directory.is_dir() && !directory.file_type().is_symlink()
-        && directory.uid() == 0 && directory.mode() & 0o022 == 0,
-        "lungs socket directory is not protected");
+    ensure!(
+        directory.is_dir()
+            && !directory.file_type().is_symlink()
+            && directory.uid() == 0
+            && directory.mode() & 0o022 == 0,
+        "lungs socket directory is not protected"
+    );
     let lock_path = path.with_extension("sock.lock");
-    let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false)
-        .mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC).open(&lock_path)?;
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(&lock_path)?;
     let metadata = lock.metadata()?;
-    ensure!(metadata.is_file() && metadata.uid() == 0 && metadata.mode() & 0o077 == 0,
-        "lungs socket owner lock is not protected");
+    ensure!(
+        metadata.is_file() && metadata.uid() == 0 && metadata.mode() & 0o077 == 0,
+        "lungs socket owner lock is not protected"
+    );
     // SAFETY: lock owns a live descriptor; nonblocking flock cannot stall startup.
     if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
         return Err(std::io::Error::last_os_error()).context("lungs socket already has an owner");
     }
     match std::fs::symlink_metadata(path) {
         Ok(metadata) => {
-            ensure!(metadata.file_type().is_socket() && metadata.uid() == 0,
-                "lungs path exists and is not an owned socket");
-            match tokio::time::timeout(Duration::from_secs(1), tokio::net::UnixStream::connect(path)).await {
+            ensure!(
+                metadata.file_type().is_socket() && metadata.uid() == 0,
+                "lungs path exists and is not an owned socket"
+            );
+            match tokio::time::timeout(
+                Duration::from_secs(1),
+                tokio::net::UnixStream::connect(path),
+            )
+            .await
+            {
                 Ok(Err(error)) if error.kind() == std::io::ErrorKind::ConnectionRefused => {}
                 Ok(Err(error)) => return Err(error).context("cannot establish stale lungs socket"),
                 _ => anyhow::bail!("lungs socket already has a listener"),
             }
             let current = std::fs::symlink_metadata(path)?;
-            ensure!(metadata.dev() == current.dev() && metadata.ino() == current.ino(),
-                "lungs socket changed during startup");
+            ensure!(
+                metadata.dev() == current.dev() && metadata.ino() == current.ino(),
+                "lungs socket changed during startup"
+            );
             std::fs::remove_file(path)?;
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -415,33 +605,63 @@ async fn bind_socket(path: &Path) -> Result<(tokio::net::UnixListener, SocketOwn
     let listener = tokio::net::UnixListener::bind(path)
         .with_context(|| format!("bind lungs socket {}", path.display()))?;
     let metadata = std::fs::symlink_metadata(path)?;
-    let owner = SocketOwner { path: path.to_owned(),
-        custody: SocketCustody::Local { dev: metadata.dev(), ino: metadata.ino(), _lock: lock } };
+    let owner = SocketOwner {
+        path: path.to_owned(),
+        custody: SocketCustody::Local {
+            dev: metadata.dev(),
+            ino: metadata.ino(),
+            _lock: lock,
+        },
+    };
     // World access grants negotiation, not identity selection or method access.
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o666))?;
     Ok((listener, owner))
 }
 
 pub(crate) async fn start(runtime: Arc<Runtime>) -> Result<LungsServer> {
-    ensure!(nix::unistd::geteuid().is_root(), "native lungs server requires host root");
+    ensure!(
+        nix::unistd::geteuid().is_root(),
+        "native lungs server requires host root"
+    );
     identity::require_peer_pidfd().context("SO_PEERPIDFD is required for lungs admission")?;
     let host = Arc::new(ProcessIdentity::current()?);
-    let catalog_dir = std::env::var_os("OP_BLOB_CATALOG_DIR").map(PathBuf::from)
+    let catalog_dir = std::env::var_os("OP_BLOB_CATALOG_DIR")
+        .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(op_blob::catalog::DEFAULT_SHM_DIR));
     let state_dir = op_core::projection_shm::shm_state_dir();
     let identity_store = runtime.identity_store().clone();
-    let path = std::env::var_os("OPDBUS_LUNGS_SOCKET").map(PathBuf::from)
+    let path = std::env::var_os("OPDBUS_LUNGS_SOCKET")
+        .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(DEFAULT_LUNGS_SOCKET));
-    let objects: Arc<Vec<(String, String)>> = Arc::new(runtime.catalog().plugins().iter().map(|plugin| {
-        (format!("/org/opdbus/v1/plugins/{}", plugin.id), plugin.id.clone())
-    }).collect());
+    let objects: Arc<Vec<(String, String)>> = Arc::new(
+        runtime
+            .catalog()
+            .plugins()
+            .iter()
+            .map(|plugin| {
+                (
+                    format!("/org/opdbus/v1/plugins/{}", plugin.id),
+                    plugin.id.clone(),
+                )
+            })
+            .collect(),
+    );
     // Validate paths before taking socket ownership; no partial listener is ready.
-    for (path, _) in objects.iter() { zbus::zvariant::ObjectPath::try_from(path.as_str())?; }
+    for (path, _) in objects.iter() {
+        zbus::zvariant::ObjectPath::try_from(path.as_str())?;
+    }
     let (listener, owner) = match std::env::var("OPDBUS_LUNGS_OWNER").as_deref() {
         Ok("chatbot") => {
             let imported = shared::acquire(&runtime, &path).await?;
-            (imported.listener, SocketOwner { path: path.clone(),
-                custody: SocketCustody::Chatbot { creator: imported.creator } })
+            (
+                imported.listener,
+                SocketOwner {
+                    path: path.clone(),
+                    custody: SocketCustody::Chatbot {
+                        creator: imported.creator,
+                    },
+                },
+            )
         }
         Ok("local") | Err(std::env::VarError::NotPresent) => bind_socket(&path).await?,
         _ => anyhow::bail!("OPDBUS_LUNGS_OWNER must be local or chatbot"),
@@ -449,9 +669,7 @@ pub(crate) async fn start(runtime: Arc<Runtime>) -> Result<LungsServer> {
     let socket = Arc::new(owner);
     let owned_socket = socket.clone();
     let calls = Arc::new(Semaphore::new(MAX_IN_FLIGHT_CALLS));
-    let browser = Arc::new(browser::BrowserReceivers::default());
     let active_calls = calls.clone();
-    let active_browser = browser.clone();
     let (stop, mut stopped) = oneshot::channel();
     let task = tokio::spawn(async move {
         let _socket = owned_socket;
@@ -488,10 +706,9 @@ pub(crate) async fn start(runtime: Arc<Runtime>) -> Result<LungsServer> {
                     let runtime = runtime.clone();
                     let objects = objects.clone();
                     let calls = active_calls.clone();
-                    let browser = active_browser.clone();
                     connections.spawn(async move {
                         let _permit = permit;
-                        if let Err(error) = serve_connection(stream, runtime, identity, objects, calls, browser).await {
+                        if let Err(error) = serve_connection(stream, runtime, identity, objects, calls).await {
                             tracing::warn!(%error, "lungs connection ended");
                         }
                     });
@@ -503,7 +720,12 @@ pub(crate) async fn start(runtime: Arc<Runtime>) -> Result<LungsServer> {
         while connections.join_next().await.is_some() {}
         Ok(())
     });
-    Ok(LungsServer { socket, calls, browser, stop: Some(stop), task: Some(task) })
+    Ok(LungsServer {
+        socket,
+        calls,
+        stop: Some(stop),
+        task: Some(task),
+    })
 }
 
 async fn serve_connection(
@@ -512,29 +734,43 @@ async fn serve_connection(
     identity: Arc<LungsIdentity>,
     objects: Arc<Vec<(String, String)>>,
     calls: Arc<Semaphore>,
-    browser: Arc<browser::BrowserReceivers>,
 ) -> Result<()> {
-    static NEXT_CONNECTION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let connection_id = NEXT_CONNECTION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let (_connection_lifetime, disconnected) = tokio::sync::watch::channel(());
     let mut builder = zbus::connection::Builder::unix_stream(stream)
-        .server(zbus::Guid::generate())?.p2p()
+        .server(zbus::Guid::generate())?
+        .p2p()
         .auth_mechanism(zbus::connection::AuthMechanism::Anonymous)
-        .serve_at(LUNGS_OBJECT_PATH, LungsBootstrap {
-            identity: identity.clone(), browser: browser.clone(), connection_id,
-        })?;
+        .serve_at(
+            LUNGS_OBJECT_PATH,
+            LungsBootstrap {
+                identity: identity.clone(),
+                runtime: runtime.clone(),
+                publication: Default::default(),
+                waiting: Default::default(),
+                duplex: Default::default(),
+                disconnected,
+            },
+        )?;
     for (path, plugin_id) in objects.iter() {
-        builder = builder.serve_at(path.clone(), LungsPlugin {
-            plugin_id: plugin_id.clone(), runtime: runtime.clone(), identity: identity.clone(), calls: calls.clone(),
-        })?;
+        builder = builder.serve_at(
+            path.clone(),
+            LungsPlugin {
+                plugin_id: plugin_id.clone(),
+                runtime: runtime.clone(),
+                identity: identity.clone(),
+                calls: calls.clone(),
+            },
+        )?;
     }
     let connection = tokio::time::timeout(NEGOTIATION_TIMEOUT, builder.build())
-        .await.context("lungs D-Bus negotiation timed out")??;
+        .await
+        .context("lungs D-Bus negotiation timed out")??;
     let served = async {
         identity.wait_bound().await?;
         connection.closed().await;
         Ok(())
-    }.await;
-    browser.forget_connection(connection_id);
+    }
+    .await;
     served
 }
 

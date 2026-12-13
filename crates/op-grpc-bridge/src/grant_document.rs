@@ -12,6 +12,7 @@ pub const GRANT_GROUPS: &[&str] = &[
     "$AGENT-L2",
     "$AGENT-L3",
     "$AGENT-L4",
+    "$EXECUTION-AGENT",
 ];
 
 fn legacy_footprint_key(key: &str) -> bool {
@@ -82,9 +83,8 @@ pub fn validated_grant_entries(
             return Err(format!("display_alias for {key} must be a string"));
         }
         if let Some(target) = entry.get("owned_chatbot_principal_id") {
-            let valid_principal = |id: &str| {
-                uuid::Uuid::parse_str(id).is_ok_and(|parsed| parsed.to_string() == id)
-            };
+            let valid_principal =
+                |id: &str| uuid::Uuid::parse_str(id).is_ok_and(|parsed| parsed.to_string() == id);
             let target = target
                 .as_str()
                 .ok_or_else(|| format!("chatbot target for {key} must be a principal ID"))?;
@@ -94,7 +94,9 @@ pub fn validated_grant_entries(
                 || key == target
                 || !entries.contains_key(target)
             {
-                return Err("chatbot ownership requires one distinct owner and target principal".into());
+                return Err(
+                    "chatbot ownership requires one distinct owner and target principal".into(),
+                );
             }
             has_chatbot_owner = true;
         }
@@ -128,9 +130,7 @@ pub fn validated_grant_entries(
     Ok(entries)
 }
 
-pub(crate) fn chatbot_owner(
-    document: &serde_json::Value,
-) -> Result<Option<(&str, &str)>, String> {
+pub(crate) fn chatbot_owner(document: &serde_json::Value) -> Result<Option<(&str, &str)>, String> {
     let entries = validated_grant_entries(document)?;
     Ok(entries.iter().find_map(|(principal, entry)| {
         entry["owned_chatbot_principal_id"]
@@ -252,5 +252,37 @@ mod tests {
         assert!(capabilities_for_principal(&document, "other").is_empty());
         document["*"] = serde_json::json!({"capabilities": ["admin"]});
         assert!(capabilities_for_principal(&document, "person").is_empty());
+    }
+
+    #[test]
+    fn source_chatbot_delegates_execution_without_inheriting_exec() {
+        const EXEC: &str = "cap.service.identity-sled.container.exec@v1";
+        let bytes = include_bytes!("../../../deploy/security/capability-grants.json");
+        assert!(validate_grant_document(bytes).is_ok());
+        let document: serde_json::Value = serde_json::from_slice(bytes).unwrap();
+        assert!(
+            !document["$ROOT"]["capabilities"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|capability| capability.as_str() == Some(EXEC))
+        );
+        let (principal, _) = document
+            .as_object()
+            .unwrap()
+            .iter()
+            .find(|(_, entry)| {
+                entry["display_alias"].as_str() == Some("3tchedChatbot-current-key")
+            })
+            .unwrap();
+        let grants = capabilities_for_principal(&document, principal);
+        assert!(!grants.contains(EXEC));
+        for capability in [
+            "cap.service.execution-delegation.manage@v1",
+            "cap.service.execution-delegation.read@v1",
+            "cap.service.execution-delegation.resolve@v1",
+        ] {
+            assert!(grants.contains(capability));
+        }
     }
 }

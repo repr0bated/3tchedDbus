@@ -6,10 +6,13 @@ opdbus-rundirs
 opdbus-grants
 op-session-bus
 op-grpc-bridge
+# Root host TLS projection remains separate from every identity process.
+op-perspective-tls-projector
+# Signed Decoy carrier -> login-owned browser route; separate from the bridge.
+op-browser-route-adapter
 op-web
-# Plain HTTP on 10.0.0.2:8080 → door :8090 (/compliance* there; rest → container UI door).
-# op-web above stays enabled for host functions; it is not a browser backend.
-op-web-entry
+op-compliance-static
+op-compliance-wireguard
 compliance-cozo
 op-runit-systemctl
 emqx

@@ -4966,11 +4966,17 @@ pub mod types {
             pub status_code: StatusCode,
             /// Affected resources
             /// Example: {"instances": ["/1.0/instances/foo", "/1.0/instances/bar"]}
-            #[serde(default, deserialize_with = "crate::state_plugins::lxd::devices::null_as_default")]
+            #[serde(
+                default,
+                deserialize_with = "crate::state_plugins::lxd::devices::null_as_default"
+            )]
             pub resources: HashMap<String, Vec<String>>,
             /// Operation specific metadata
             /// Example: {"command": ["bash"], "environment": {"HOME": "/root", "LANG": "C.UTF-8", "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "TERM": "xterm", "USER": "root"}, "fds": {"0": "da3046cf02c0116febf4ef3fe4eaecdf308e720c05e5a9c730ce1a6f15417f66", "1": "05896879d8692607bd6e4a09475667da3b5f6714418ab0ee0e5720b4c57f754b"}, "interactive": true}
-            #[serde(default, deserialize_with = "crate::state_plugins::lxd::devices::null_as_default")]
+            #[serde(
+                default,
+                deserialize_with = "crate::state_plugins::lxd::devices::null_as_default"
+            )]
             pub metadata: HashMap<String, JsonValue>,
             /// Whether the operation can be canceled
             /// Example: false
@@ -10285,8 +10291,9 @@ pub mod client_extra {
                 ..Default::default()
             })?;
             let path = format!("/instances/{}/exec", escape(name));
-            let (started, _): (types::Operation, String) =
-                self.call(Method::POST, &path, &[], Some(body), None).await?;
+            let (started, _): (types::Operation, String) = self
+                .call(Method::POST, &path, &[], Some(body), None)
+                .await?;
             let (done, _) = self.get_operation_wait(&started.id, 120).await?;
             if done.status_code.0 != 200 || !done.err.is_empty() {
                 return Err(LxdError::OperationFailed(format!(
@@ -10319,9 +10326,9 @@ pub mod client_extra {
                     })
                     .filter(|(_, file)| {
                         file.starts_with("exec_")
-                            && file
-                                .bytes()
-                                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
+                            && file.bytes().all(|c| {
+                                c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.')
+                            })
                     })
                     .ok_or_else(|| invalid("exec output is outside the target instance"))?;
                 let path = format!("/instances/{}/logs/{dir}{file}", escape(name));
@@ -18502,7 +18509,13 @@ pub mod client {
             // Older servers create an empty volume synchronously and return
             // null metadata instead of an operation.
             let (op, _): (Option<types::Operation>, String) = self
-                .call(Method::POST, &path, &[], Some(serde_json::to_vec(&body)?), None)
+                .call(
+                    Method::POST,
+                    &path,
+                    &[],
+                    Some(serde_json::to_vec(&body)?),
+                    None,
+                )
                 .await?;
             Ok(OperationHandle::new(self.clone(), op.unwrap_or_default()))
         }
@@ -38729,16 +38742,18 @@ pub mod state_plugin {
         }
 
         fn schema(&self) -> Option<op_state_store::PluginSchema> {
-            Some(lxd_schema().subsidiary(|capability| matches!(
-            capability,
-            "cap.lxd.images.get_image@v1"
-                | "cap.lxd.images.get_image_fingerprints@v1"
-                | "cap.lxd.images.get_images@v1"
-                | "cap.lxd.instances.get_instance@v1"
-                | "cap.lxd.instances.get_instance_names@v1"
-                | "cap.lxd.instances.get_instance_state@v1"
-                | "cap.lxd.storage_volumes.get_storage_pool_volume@v1"
-        )))
+            Some(lxd_schema().subsidiary(|capability| {
+                matches!(
+                    capability,
+                    "cap.lxd.images.get_image@v1"
+                        | "cap.lxd.images.get_image_fingerprints@v1"
+                        | "cap.lxd.images.get_images@v1"
+                        | "cap.lxd.instances.get_instance@v1"
+                        | "cap.lxd.instances.get_instance_names@v1"
+                        | "cap.lxd.instances.get_instance_state@v1"
+                        | "cap.lxd.storage_volumes.get_storage_pool_volume@v1"
+                )
+            }))
         }
 
         async fn calculate_diff(

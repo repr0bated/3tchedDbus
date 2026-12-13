@@ -30,7 +30,9 @@ pub fn encode<'a>(chunks: impl IntoIterator<Item = &'a UIMessageChunk>) -> Strin
 pub fn decode(body: &str) -> Result<Vec<UIMessageChunk>, serde_json::Error> {
     let mut chunks = Vec::new();
     for event in body.split("\n\n") {
-        let Some(data) = event.trim_start_matches('\n').strip_prefix("data: ") else { continue };
+        let Some(data) = event.trim_start_matches('\n').strip_prefix("data: ") else {
+            continue;
+        };
         if data == "[DONE]" {
             break;
         }

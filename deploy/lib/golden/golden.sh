@@ -42,6 +42,8 @@ resolve_layout() {
     HOST_MOUNT=$(normalize_path "$(setting GOLDEN_HOST_MOUNT /mnt)")
     WORK=$(normalize_path "$(setting GOLDEN_WORK "$HOST_MOUNT/@opdbus-system-a")")
     ROOT=$(normalize_path "$(setting GOLDEN_ROOT "$HOST_MOUNT/@upper")")
+    # A recovery plan describes saved evidence, not the current boot state.
+    if [[ $VERB == recover && $APPLY != 1 ]]; then return; fi
     FSID=$(setting GOLDEN_FSID)
     WORK_UUID=$(setting GOLDEN_WORK_UUID)
     UPPER_UUID=$(setting GOLDEN_UPPER_UUID)
@@ -92,25 +94,26 @@ Usage: golden.sh [--apply|--dry-run] [--with-build] [--jobs N] [--mount PATH] [-
 Verbs: status plan init build seal cut release rotate rollback catalog-prepare mount-overlay activate activate-fuse deploy project recover
 init verifies the existing writable @opdbus-system-a; it never creates an OS.
 build bind-mounts GOLDEN_SOURCE_REPO (default /srv/git/odbus-verified) at
-/opt/op-build.src, compiles the workspace, then builds the selected GUI
-(default: vendored kiroween pop-art at vendor/kiroween-ui/golden.pin.json;
-explicit fallback GOLDEN_UI_SOURCE=3tched.com) into host+guest asset paths and
-records both on execution-receipt.json. A retained source copy at
+/opt/op-build.src, compiles the workspace, then builds the pinned 3tched.com
+container app into host+guest asset paths and records both on
+execution-receipt.json. Unknown or legacy UI sources are rejected. A retained source copy at
 /opt/op-build.src is kept.
 build preflight (preflight.sh) refuses a non-default source, a source/sealed-catalog
 plugin version mismatch (--allow-catalog-change) and an already-built commit (--force).
 seal separately reviews plugin removals and seals/stages inside the build OS. It stops on
 any removal unless --reviewed-removals names exactly the removed plugin IDs (staged and
 host persisted, combined); the reviewed set is recorded on catalog-seal-receipt.json.
-cut refuses unless the repo digest equals the execution receipt, then creates a
-unique readonly @upper/<release>/os and retains every old release.
+cut refuses unless the source digest and current 3tched.com container UI pin
+match the execution receipt, then stages a unique readonly @upper/<release>/os.
 --stage (activate/deploy) records the release stage the bridge reads from
 /etc/op-dbus/env/OP_RELEASE_STAGE. Human approval of chat mutations is on only
 in production; without the flag the recorded stage is kept (none recorded = development).
-rollback transacts the complete prior owner selection (binaries + UI); recover retries an incomplete restore.
+rollback transacts the complete prior owner selection (binaries + UI).
+recover (default or --dry-run) reports the journal phase, saved prior selection and candidate.
+Only recover --apply retries the guarded restore; the plan does not verify a release or its UI.
 project journals the boot opblob projection and admin-down FUSE pins onto the current live release.
 Settings: /etc/op-dbus/env/GOLDEN_{HOST_MOUNT,WORK,ROOT,FSID,WORK_UUID,UPPER_UUID,SOURCE_REPO,UI_REPO,UI_SOURCE}.
-Dry-run is the default; no Incus/ublk build-root fallback. Cut/activation never seal.
+No Incus/ublk build-root fallback. Cut/activation never seal.
 Build never seals; seal never publishes the host's live or persisted catalog.
 EOF
 }
@@ -198,6 +201,7 @@ do_build() {
     if [[ $APPLY != 1 ]]; then plan_build; return; fi
     require_lifecycle_lock
     assert_no_cargo
+    ui_preflight_build
     [[ -x $WORK/root/.cargo/bin/cargo ]] || die 'retained toolchain absent'
     local commit dirty digest
     commit=$(source_commit) && [[ $commit =~ ^[0-9a-f]{40}$ ]] || die "source repository HEAD unreadable: $SOURCE_REPO"
@@ -242,13 +246,14 @@ do_build() {
     )
     rocksdb_cache_harvest "$rocks_dir"
     record_build_receipt "$digest" "$commit" "$dirty"
-    # GUI is part of the same release: build the selected UI (default kiroween
-    # pop-art; optional 3tched.com fallback) into host dashboard + guest
-    # browser-ui and attach provenance.
+    # Build and record the canonical container app from the preflighted commit.
     do_ui_build
     ui_record_on_receipt
     # Plain-HTTP browser entry (op-web-entry) ships in the same OS snapshot.
     do_web_entry_build
+    # The browser route adapter's immutable runit definition ships in the
+    # release-owned service inventory; live first-install is transactional.
+    do_browser_route_build
 }
 do_cut() {
     if [[ $APPLY != 1 ]]; then
@@ -262,6 +267,7 @@ do_cut() {
     tx_no_pending
     [[ $WITH_BUILD != 1 ]] || do_build
     assert_no_cargo
+    ui_require_current_ui "$WORK"
     verify_release_inputs "$WORK" "$SOURCE_REPO"
     stage_mounted_target_artifacts
     local directory commit digest record previous=null
@@ -285,11 +291,12 @@ do_rollback() {
     [[ -n $LIVE && -n $ROLLBACK ]] || die 'no live/rollback pair'
     if [[ $APPLY != 1 ]]; then would 'stage reverse selection and transact the complete owner transition'; return; fi
     require_lifecycle_lock
+    tx_no_pending
     require_readonly_release "$LIVE"; require_readonly_release "$ROLLBACK"
     jq '.live as $live | .live=.rollback | .rollback=$live' "$STATE" >"$CANDIDATE_STATE.new"
     sync -f "$CANDIDATE_STATE.new"; mv -T "$CANDIDATE_STATE.new" "$CANDIDATE_STATE"
     do_catalog_prepare
-    deploy_candidate
+    deploy_candidate rollback
 }
 mount_one() {
     local target=$1 lower=$2 upper=${2%/os}/upper work=${2%/os}/work options
@@ -314,7 +321,6 @@ do_deploy() {
     if [[ $APPLY != 1 ]]; then do_cut; would 'transact candidate overlay/services/FUSE, then publish boot selection last'; return; fi
     do_cut
     do_catalog_prepare
-    record_stage
     deploy_candidate
 }
 # The release stage is the operator's, given at deployment; the bridge reads it
@@ -336,6 +342,7 @@ record_stage() {
 . "$SCRIPT_DIR/build-receipt.sh"
 . "$SCRIPT_DIR/ui-stage.sh"
 . "$SCRIPT_DIR/web-entry-stage.sh"
+. "$SCRIPT_DIR/browser-route-stage.sh"
 . "$SCRIPT_DIR/preflight.sh"
 . "$SCRIPT_DIR/catalog-transition.sh"
 . "$SCRIPT_DIR/transaction.sh"
@@ -357,7 +364,7 @@ main() {
         catalog-prepare) do_catalog_prepare ;;
         mount-overlay) do_mount_overlay ;;
         activate|activate-fuse)
-            if [[ $APPLY == 1 ]]; then record_stage; deploy_candidate; else print_stage; act_print_plan; fi
+            if [[ $APPLY == 1 ]]; then deploy_candidate; else print_stage; act_print_plan; fi
             ;;
         recover) do_recover ;;
         project) do_project ;;

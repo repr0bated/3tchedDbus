@@ -1,16 +1,15 @@
 //! Container-owned, headless responder. The notification relay launches exactly
 //! one assigned turn. This process binds no listener and has no host fallback.
-use std::{path::PathBuf, sync::Arc};
 use op_chat_interface::{
-    errors::TypedError,
-    guard::SecretGuard,
-    mounted::MountedBackend,
+    errors::TypedError, guard::SecretGuard, mounted::MountedBackend,
     responder::process_pending_turn,
 };
+use std::{path::PathBuf, sync::Arc};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut mount = std::env::var_os("CHAT_ROUTE_MOUNT").map(PathBuf::from)
+    let mut mount = std::env::var_os("CHAT_ROUTE_MOUNT")
+        .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/run/mounts/3tchedFS"));
     let mut turn = None;
     let mut diagnose = false;
@@ -18,7 +17,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--mount" => mount = args.next().ok_or("--mount requires a path")?.into(),
-            "--process-pending-turn" => turn = Some(args.next().ok_or("--process-pending-turn requires a UUID")?),
+            "--process-pending-turn" => {
+                turn = Some(
+                    args.next()
+                        .ok_or("--process-pending-turn requires a UUID")?,
+                )
+            }
             "--diagnose-receipt" => diagnose = true,
             "--help" | "-h" => {
                 println!(
@@ -27,7 +31,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 );
                 return Ok(());
             }
-            _ => return Err("unsupported argument; no standalone host ChatService is available".into()),
+            _ => {
+                return Err(
+                    "unsupported argument; no standalone host ChatService is available".into(),
+                );
+            }
         }
     }
     if diagnose {

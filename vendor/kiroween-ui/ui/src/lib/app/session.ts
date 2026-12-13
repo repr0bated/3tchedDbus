@@ -14,36 +14,9 @@ export type Subscribe = (pluginIds: string[], signal?: AbortSignal) => AsyncIter
 
 export type SessionStatus = 'disconnected' | 'connecting' | 'live' | 'stopped' | 'error';
 
-/** One ZeroClaw provider profile: `providers.models.<type>.<alias>`, referenced as `<type>.<alias>`. */
-export type ZeroClawProfile = { reference: string; model: string };
-/** One subsidiary agent and the profile it is bound to, if any. */
-export type ZeroClawAgent = { alias: string; reference?: string };
-
-/**
- * The pinned ZeroClaw CLI through the threetched plugin (zeroclaw v0.8.4, odbus-verified
- * crates/op-grpc-bridge/threetched-manifests/threetched.json). A threetched method is the CLI's
- * own command words joined by dots; flags keep their spelling, positionals travel as `arguments`,
- * and the reply is `{ stdout, stderr, exit }`. Change these together if the pin moves.
- */
-export const ZEROCLAW = {
-  plugin: 'threetched',
-  list: 'config.list',
-  set: 'config.set',
-  providers: 'providers.models.',
-  agents: 'agents.',
-  subsidiaryAgent: 'subsidiary_'
-} as const;
-
-/** ZeroClaw's `config list` prints one property per line as `name = value (type)`, with an
- * optional marker before the name and after the type. Unset values read as `<unset>`. */
-export function zeroclawProps(stdout: string): Array<[string, string]> {
-  const props: Array<[string, string]> = [];
-  for (const line of stdout.split('\n')) {
-    const m = /(?:^|\s)([a-z][\w-]*(?:\.[\w-]+)+)\s+=\s+(\S+)/.exec(line);
-    if (m) props.push([m[1], m[2] === '<unset>' ? '' : m[2]]);
-  }
-  return props;
-}
+/** One authenticated provider profile the sealed picker offers (`<family>.<alias>`), with the
+ * models already configured on that profile. The key stays in ZeroClaw; this is the reference. */
+export type PickerProfile = { reference: string; label: string; models: string[] };
 
 // The mounted door has four bounded execution workers. Keep one free for an
 // interactive action while hydration, provider discovery and mode discovery
@@ -68,6 +41,8 @@ export class Session {
   components: SealedComponent[] = [];
   /** The model of this container's ZeroClaw profile, once the picker reads or sets it. */
   model: string | undefined = undefined;
+  /** The selected chat mode, once read from or selected through the project plugin. */
+  mode: string | undefined = undefined;
   status: SessionStatus = 'disconnected';
   private reducer = new FeedReducer();
   private listeners = new Set<(s: FeedState) => void>();
@@ -155,55 +130,50 @@ export class Session {
     if (this.status !== 'error') this.status = 'stopped';
   }
 
-  // ---- model and mode (requirement 4) ----
-  // The model is native ZeroClaw: the bridge answers every model request of this container's
-  // ai_sdk command on the container's own ZeroClaw agent (`agents.<alias>.model_provider`,
-  // odbus-verified runtime_chat.rs sdk_model_reply). The picker reads ZeroClaw's provider
-  // profiles and that binding, and sets the binding, through the threetched plugin. Mode and
-  // project stay with the project plugin.
+  /** The sealed ui_surfaces; the Shell entry's purpose is the page skeleton. */
+  async listUiSurfaces(): Promise<unknown> {
+    return inner(await this.call('chat_router', 'ListUiSurfaces', {})).ui_surfaces;
+  }
+  // ---- model and mode ----
+  // Mode and project stay with the project plugin. The model is the authenticated profile the
+  // sealed picker already offers (threetched PickerOptions / PickerSelection / PickerSelect):
+  // anthropic, openai, opencode, each with its own key. Selecting writes that profile onto the
+  // agent for the chosen mode. The picker does not name the agent and does not call config.set.
 
-  /** One ZeroClaw command through the mount: its stdout, or the command's own error. */
-  private async zeroclaw(method: string, args: Record<string, unknown>): Promise<string> {
-    const receipt = await this.call(ZEROCLAW.plugin, method, args);
+  private pickerBody(receipt: Receipt, method: string): Record<string, unknown> {
     const body = inner(receipt);
     if (receipt.success === false) {
-      throw new Error(typeof body.error === 'string' && body.error ? body.error : (receipt.outcome ?? 'refused'));
+      throw new Error(typeof body.error === 'string' && body.error ? body.error : (receipt.outcome ?? `${method} refused`));
     }
-    if (body.exit !== 0) {
-      const stderr = typeof body.stderr === 'string' ? body.stderr.trim() : '';
-      throw new Error(stderr || `zeroclaw ${method} exited ${String(body.exit)}`);
-    }
-    return typeof body.stdout === 'string' ? body.stdout : '';
+    return body;
   }
-  private async zeroclawList(prefix: string): Promise<Array<[string, string]>> {
-    return zeroclawProps(await this.zeroclaw(ZEROCLAW.list, { '--filter': [prefix] }));
-  }
-  /** ZeroClaw's provider profiles (`providers.models.<type>.<alias>`) that name a model. */
-  async listProfiles(): Promise<ZeroClawProfile[]> {
-    const profiles: ZeroClawProfile[] = [];
-    for (const [name, value] of await this.zeroclawList(ZEROCLAW.providers)) {
-      const m = /^providers\.models\.([^.]+)\.([^.]+)\.model$/.exec(name);
-      if (m && value) profiles.push({ reference: `${m[1]}.${m[2]}`, model: value });
+  /** Authenticated profiles the sealed picker offers, each with the models configured on it. */
+  async pickerProfiles(): Promise<PickerProfile[]> {
+    const body = this.pickerBody(await this.call('threetched', 'PickerOptions', {}), 'PickerOptions');
+    const providers = Array.isArray(body.providers) ? body.providers : [];
+    const profiles: PickerProfile[] = [];
+    for (const entry of providers) {
+      if (!entry || typeof entry !== 'object') continue;
+      const record = entry as Record<string, unknown>;
+      const reference = typeof record.ref === 'string' ? record.ref : '';
+      const label = typeof record.label === 'string' ? record.label : reference;
+      const models = Array.isArray(record.models) ? record.models.filter((model): model is string => typeof model === 'string' && model.length > 0) : [];
+      if (reference && models.length) profiles.push({ reference, label, models });
     }
     return profiles;
   }
-  /** ZeroClaw agents whose alias `keep` accepts, and the profile each is bound to
-   * (`agents.<alias>.model_provider`). */
-  async listAgents(keep: (alias: string) => boolean): Promise<ZeroClawAgent[]> {
-    const agents: ZeroClawAgent[] = [];
-    for (const [name, value] of await this.zeroclawList(ZEROCLAW.agents)) {
-      const m = /^agents\.([^.]+)\.model_provider$/.exec(name);
-      if (m && keep(m[1])) agents.push({ alias: m[1], reference: value || undefined });
-    }
-    return agents;
+  /** The profile and model currently bound for a mode. */
+  async pickerSelection(mode: string): Promise<{ provider: string; model: string }> {
+    const body = this.pickerBody(await this.call('threetched', 'PickerSelection', { mode }), 'PickerSelection');
+    return {
+      provider: typeof body.provider === 'string' ? body.provider : '',
+      model: typeof body.model === 'string' ? body.model : ''
+    };
   }
-  /** Bind an agent to a profile. The chat then answers on that profile's model. */
-  async bindAgent(alias: string, profile: ZeroClawProfile): Promise<void> {
-    await this.zeroclaw(ZEROCLAW.set, {
-      '--no-interactive': true,
-      arguments: [`agents.${alias}.model_provider`, profile.reference]
-    });
-    this.model = profile.model;
+  /** Bind the mode's agent to an offered profile. One sealed select; the model must be on that profile. */
+  async pickerSelect(mode: string, provider: string, model: string): Promise<void> {
+    this.pickerBody(await this.call('threetched', 'PickerSelect', { mode, provider, model }), 'PickerSelect');
+    this.model = model;
   }
   /** Offered modes and the current mode and project, from the project plugin. */
   async readContext(): Promise<{ allowed: string[]; mode?: string; project_id?: string }> {
@@ -213,16 +183,22 @@ export class Session {
       throw new Error(typeof body.error === 'string' && body.error ? body.error : (receipt.outcome ?? 'refused'));
     }
     const text = (v: unknown) => (typeof v === 'string' ? v : undefined);
+    this.mode = text(body.mode) ?? this.mode;
     return {
       allowed: Array.isArray(body.allowed_modes) ? body.allowed_modes.filter((m): m is string => typeof m === 'string') : [],
-      mode: text(body.mode),
+      mode: this.mode,
       project_id: text(body.project_id)
     };
   }
   listProjects() {
     return this.call('project', 'list', {});
   }
-  selectContext(mode: string, project_id?: string) {
-    return this.call('project', 'select_context', project_id ? { mode, project_id } : { mode });
+  async selectContext(mode: string, project_id?: string) {
+    const receipt = await this.call('project', 'select_context', project_id ? { mode, project_id } : { mode });
+    if (receipt.success !== false) {
+      const selected = inner(receipt).mode;
+      this.mode = typeof selected === 'string' ? selected : mode;
+    }
+    return receipt;
   }
 }

@@ -2,17 +2,23 @@ use crate::voyage::VoyageClient;
 use anyhow::{Context, Result};
 use op_state_store::{FieldType, PluginSchema};
 use qdrant_client::qdrant::{
-    Condition, CreateFieldIndexCollectionBuilder, DeletePointsBuilder, FieldType as IndexField,
-    Filter, KeywordIndexParamsBuilder, PointStruct, QueryPointsBuilder, RetrievedPoint,
-    ScoredPoint, ScrollPointsBuilder, UpsertPointsBuilder,
+    Condition, CreateCollectionBuilder, CreateFieldIndexCollectionBuilder, DeletePointsBuilder,
+    Distance, FieldType as IndexField, Filter, KeywordIndexParamsBuilder, PointStruct,
+    QueryPointsBuilder, RetrievedPoint, ScoredPoint, ScrollPointsBuilder, UpsertPointsBuilder,
+    VectorParamsBuilder,
 };
-use qdrant_client::{Payload, Qdrant};
+use qdrant_client::{Payload, Qdrant, QdrantError};
 use serde::Serialize;
 
 const DEFAULT_QDRANT_URL: &str = "http://127.0.0.1:6334";
 const DEFAULT_COLLECTION_NAME: &str = "ctl_plane_reasoning_episodes";
 const DEFAULT_USER_MEMORY_COLLECTION: &str = "user_memory";
 const DEFAULT_BLOB_VECTORS_COLLECTION: &str = "blob_vectors";
+/// Other knowledge (notes, docs, operator text) shares the Voyage space with
+/// the sealed blobs. Empty until something writes it.
+const DEFAULT_KNOWLEDGE_COLLECTION: &str = "knowledge_vectors";
+/// Voyage-4 shared space. Every collection this shuttle creates uses it.
+const VECTOR_DIMS: u64 = 1024;
 const DEFAULT_TRACE_LIMIT: u32 = 5;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,6 +34,7 @@ pub struct QdrantSemanticShuttle {
     collection_name: String,
     user_memory_collection: String,
     blob_vectors_collection: String,
+    knowledge_collection: String,
     voyage_client: VoyageClient,
 }
 
@@ -42,6 +49,8 @@ impl QdrantSemanticShuttle {
             .unwrap_or_else(|_| DEFAULT_USER_MEMORY_COLLECTION.into());
         let blob_vectors_collection = std::env::var("COGNITIVE_BLOB_VECTORS_COLLECTION")
             .unwrap_or_else(|_| DEFAULT_BLOB_VECTORS_COLLECTION.into());
+        let knowledge_collection = std::env::var("COGNITIVE_KNOWLEDGE_COLLECTION")
+            .unwrap_or_else(|_| DEFAULT_KNOWLEDGE_COLLECTION.into());
         let voyage_client = VoyageClient::new()?;
 
         Self::new_with_clients(
@@ -49,6 +58,7 @@ impl QdrantSemanticShuttle {
             collection_name,
             user_memory_collection,
             blob_vectors_collection,
+            knowledge_collection,
             voyage_client,
         )
         .await
@@ -59,11 +69,13 @@ impl QdrantSemanticShuttle {
         collection_name: impl Into<String>,
         user_memory_collection: impl Into<String>,
         blob_vectors_collection: impl Into<String>,
+        knowledge_collection: impl Into<String>,
         voyage_client: VoyageClient,
     ) -> Result<Self> {
         let collection_name = collection_name.into();
         let user_memory_collection = user_memory_collection.into();
         let blob_vectors_collection = blob_vectors_collection.into();
+        let knowledge_collection = knowledge_collection.into();
         let client = Qdrant::from_url(qdrant_url)
             .build()
             .with_context(|| format!("failed to build Qdrant client for {qdrant_url}"))?;
@@ -92,11 +104,18 @@ impl QdrantSemanticShuttle {
             }
         }
 
+        // The live Qdrant has no collections yet. Create the two this shuttle
+        // writes so a later vectorize is an upsert into a collection that
+        // already has the Voyage space, not a missing-collection error.
+        ensure_vector_collection(&client, &blob_vectors_collection).await?;
+        ensure_vector_collection(&client, &knowledge_collection).await?;
+
         tracing::info!(
             qdrant_url,
             collection = %collection_name,
             user_memory_collection = %user_memory_collection,
             blob_vectors_collection = %blob_vectors_collection,
+            knowledge_collection = %knowledge_collection,
             "Qdrant Semantic Shuttle linked to the gRPC interface"
         );
 
@@ -105,6 +124,7 @@ impl QdrantSemanticShuttle {
             collection_name,
             user_memory_collection,
             blob_vectors_collection,
+            knowledge_collection,
             voyage_client,
         })
     }
@@ -377,7 +397,14 @@ impl QdrantSemanticShuttle {
             ));
         }
 
+        ensure_vector_collection(&self.client, &self.blob_vectors_collection).await?;
         let embedded = points.len();
+        if embedded == 0 {
+            return Ok(RefreshBlobVectorsSummary {
+                embedded: 0,
+                collection: self.blob_vectors_collection.clone(),
+            });
+        }
         self.client
             .upsert_points(UpsertPointsBuilder::new(
                 self.blob_vectors_collection.clone(),
@@ -406,6 +433,7 @@ impl QdrantSemanticShuttle {
     /// Semantic search over the `blob_vectors` collection. No scoping filter —
     /// unlike user_memory, this is public catalog data, not per-container.
     pub async fn search_blob_vectors(&self, query: &str, limit: u64) -> Result<Vec<ScoredPoint>> {
+        ensure_vector_collection(&self.client, &self.blob_vectors_collection).await?;
         let embedding = self
             .embed_query_text(query)
             .await
@@ -436,11 +464,53 @@ impl QdrantSemanticShuttle {
         Ok(response.result)
     }
 
+    /// Collection for knowledge that is not a sealed plugin blob. Created
+    /// empty, same Voyage space as `blob_vectors`.
+    pub fn knowledge_collection(&self) -> &str {
+        &self.knowledge_collection
+    }
+
     fn active_schema_query_text(&self) -> Result<(SessionTraceContext, String)> {
         let trace = self.current_trace_context()?;
         let schema = read_plugin_schema()?;
         Ok((trace, render_schema_embedding_text(&schema)))
     }
+}
+
+/// Create `name` as a 1024-d cosine collection when it is absent. A race
+/// that creates it first is success.
+async fn ensure_vector_collection(client: &Qdrant, name: &str) -> Result<()> {
+    if client
+        .collection_exists(name)
+        .await
+        .with_context(|| format!("probe Qdrant collection '{name}'"))?
+    {
+        return Ok(());
+    }
+    match client
+        .create_collection(
+            CreateCollectionBuilder::new(name)
+                .vectors_config(VectorParamsBuilder::new(VECTOR_DIMS, Distance::Cosine)),
+        )
+        .await
+    {
+        Ok(_) => {
+            tracing::info!(
+                collection = name,
+                dims = VECTOR_DIMS,
+                "created Qdrant collection"
+            );
+            Ok(())
+        }
+        Err(error) if collection_already_exists(&error) => Ok(()),
+        Err(error) => {
+            Err(anyhow::Error::from(error).context(format!("create Qdrant collection '{name}'")))
+        }
+    }
+}
+
+fn collection_already_exists(error: &QdrantError) -> bool {
+    error.to_string().to_lowercase().contains("already exists")
 }
 
 fn read_plugin_schema() -> Result<PluginSchema> {

@@ -5,7 +5,7 @@
 //! * identity: the same SID1 verification as every door call
 //!   (`BridgeService::authenticate`);
 //! * set variables: forwarded unchanged to the existing sealed methods
-//!   (`project.select_context`, `chat_router.SetSelection`) through
+//!   (`project.select_context`, `threetched.PickerSelect`) through
 //!   `Runtime::call`, so each set is admitted, executed and recorded by the
 //!   execution tracker like any tool call (and reaches the sled only from the
 //!   tracker commit, personal filtered);
@@ -190,7 +190,16 @@ pub(crate) fn selection_calls(
                 args.insert(name.into(), value.clone());
             }
         }
-        calls.push(("chat_router", "SetSelection", Value::Object(args)));
+        if let Some(provider) = args.remove("provider_id") {
+            args.insert("provider".into(), provider);
+        }
+        if let Some(model) = args.remove("model_id") {
+            args.insert("model".into(), model);
+        }
+        if let Some(mode) = fields.get("mode") {
+            args.insert("mode".into(), mode.clone());
+        }
+        calls.push(("threetched", "PickerSelect", Value::Object(args)));
     }
     calls
 }

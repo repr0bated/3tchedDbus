@@ -367,7 +367,10 @@ mod tests {
                 IssueRequest {
                     wireguard_pubkey: pubkey,
                     catalog_hash_hex: catalog,
-                    nextdns: NextDnsContext { profile_id: "689ec7".into(), device_name: "d".into() },
+                    nextdns: NextDnsContext {
+                        profile_id: "689ec7".into(),
+                        device_name: "d".into(),
+                    },
                     schema_version: 1,
                     now: 1,
                 },

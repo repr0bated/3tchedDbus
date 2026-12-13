@@ -22,7 +22,7 @@ use std::task::{Context, Poll};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{mpsc, oneshot, Mutex};
+use tokio::sync::{Mutex, mpsc, oneshot};
 use tonic::transport::server::UdsConnectInfo;
 use tonic::{Request, Response, Status, Streaming};
 
@@ -34,13 +34,9 @@ pub mod proto {
 
 pub use proto::tunnel_client::TunnelClient;
 pub use proto::tunnel_server::{Tunnel, TunnelServer};
-pub use proto::{frame, Frame, Target};
+pub use proto::{Frame, Target, frame};
 
 const CHUNK: usize = 16 * 1024;
-
-/// Browser sockets: the host pushes each one over the identity's lungs
-/// connection (`ReceiveBrowser`). There is no browser waiter here.
-pub mod browser_fd;
 
 struct Waiter {
     tx: oneshot::Sender<TcpStream>,
@@ -52,7 +48,11 @@ struct AcceptQueue<K> {
 }
 
 impl<K> Default for AcceptQueue<K> {
-    fn default() -> Self { Self { inner: Arc::default() } }
+    fn default() -> Self {
+        Self {
+            inner: Arc::default(),
+        }
+    }
 }
 
 impl<K: Hash + Eq> AcceptQueue<K> {
@@ -100,13 +100,20 @@ struct Splices {
 
 impl Default for Splices {
     fn default() -> Self {
-        Self { open: AtomicBool::new(true), next_id: AtomicU64::new(1), active: Default::default() }
+        Self {
+            open: AtomicBool::new(true),
+            next_id: AtomicU64::new(1),
+            active: Default::default(),
+        }
     }
 }
 
 impl Default for Mux {
     fn default() -> Self {
-        Self { accepts: Default::default(), splices: Default::default() }
+        Self {
+            accepts: Default::default(),
+            splices: Default::default(),
+        }
     }
 }
 
@@ -176,7 +183,14 @@ impl Mux {
 
     /// Active splices per owning uid (diagnostics).
     pub fn active_uids(&self) -> Vec<u32> {
-        let mut uids: Vec<u32> = self.splices.active.lock().expect("active map").values().filter_map(|a| a.uid).collect();
+        let mut uids: Vec<u32> = self
+            .splices
+            .active
+            .lock()
+            .expect("active map")
+            .values()
+            .filter_map(|a| a.uid)
+            .collect();
         uids.sort_unstable();
         uids.dedup();
         uids
@@ -193,7 +207,9 @@ fn peer_uid<T>(request: &Request<T>) -> Result<u32, Status> {
 }
 
 fn frame_data(bytes: Vec<u8>) -> Frame {
-    Frame { payload: Some(frame::Payload::Data(bytes)) }
+    Frame {
+        payload: Some(frame::Payload::Data(bytes)),
+    }
 }
 
 fn frame_target(addr: SocketAddr) -> Frame {
@@ -285,7 +301,13 @@ fn spawn_splice(
         writer.shutdown().await.ok();
     });
     let abort = task.abort_handle();
-    (AbortOnDrop { rx, abort: abort.clone() }, abort)
+    (
+        AbortOnDrop {
+            rx,
+            abort: abort.clone(),
+        },
+        abort,
+    )
 }
 
 /// Runs its closure when dropped, including when the splice task is aborted.
@@ -303,12 +325,17 @@ impl<F: FnOnce()> Drop for OnDrop<F> {
 impl Tunnel for Mux {
     type AcceptStream = AbortOnDrop;
 
-    async fn accept(&self, request: Request<Streaming<Frame>>) -> Result<Response<Self::AcceptStream>, Status> {
+    async fn accept(
+        &self,
+        request: Request<Streaming<Frame>>,
+    ) -> Result<Response<Self::AcceptStream>, Status> {
         let uid = peer_uid(&request)?;
         let inbound = request.into_inner();
         let (tx, rx) = oneshot::channel();
         self.accepts.push(uid, Waiter { tx }).await;
-        let tcp = rx.await.map_err(|_| Status::cancelled("inbound splice cancelled"))?;
+        let tcp = rx
+            .await
+            .map_err(|_| Status::cancelled("inbound splice cancelled"))?;
         self.splices.start(Some(uid), inbound, tcp)
     }
 }
@@ -322,14 +349,25 @@ impl Splices {
     fn close_active(&self) -> usize {
         let mut active = self.active.lock().expect("active map");
         let count = active.len();
-        for (_, conn) in active.drain() { conn.abort.abort(); }
+        for (_, conn) in active.drain() {
+            conn.abort.abort();
+        }
         count
     }
 
-    fn start(self: &Arc<Self>, uid: Option<u32>, inbound: Streaming<Frame>, tcp: TcpStream) -> Result<Response<AbortOnDrop>, Status> {
+    fn start(
+        self: &Arc<Self>,
+        uid: Option<u32>,
+        inbound: Streaming<Frame>,
+        tcp: TcpStream,
+    ) -> Result<Response<AbortOnDrop>, Status> {
         let mut active = self.active.lock().expect("active map");
-        if !self.open.load(Ordering::SeqCst) { return Err(Status::unavailable("door is closed")); }
-        let remote = tcp.peer_addr().unwrap_or(SocketAddr::from(([0, 0, 0, 0], 0)));
+        if !self.open.load(Ordering::SeqCst) {
+            return Err(Status::unavailable("door is closed"));
+        }
+        let remote = tcp
+            .peer_addr()
+            .unwrap_or(SocketAddr::from(([0, 0, 0, 0], 0)));
         // Register before the splice can finish, so its untrack always follows.
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let splices = self.clone();
@@ -392,8 +430,8 @@ mod tests {
     use super::*;
     use hyper_util::rt::TokioIo;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio_stream::wrappers::ReceiverStream;
     use tokio_stream::StreamExt;
+    use tokio_stream::wrappers::ReceiverStream;
     use tonic::transport::{Endpoint, Uri};
     use tower::service_fn;
 
@@ -415,10 +453,15 @@ mod tests {
 
     pub(super) async fn client(path: &str) -> TunnelClient<tonic::transport::Channel> {
         let path = path.to_string();
-        let channel = Endpoint::try_from("http://[::]:0").unwrap()
+        let channel = Endpoint::try_from("http://[::]:0")
+            .unwrap()
             .connect_with_connector(service_fn(move |_: Uri| {
                 let path = path.clone();
-                async move { tokio::net::UnixStream::connect(path).await.map(TokioIo::new) }
+                async move {
+                    tokio::net::UnixStream::connect(path)
+                        .await
+                        .map(TokioIo::new)
+                }
             }))
             .await
             .unwrap();
@@ -431,7 +474,10 @@ mod tests {
         let mut api = client(&path).await;
         let (to_mux, from_container) = mpsc::channel(4);
         let accept = tokio::spawn(async move {
-            api.accept(ReceiverStream::new(from_container)).await.unwrap().into_inner()
+            api.accept(ReceiverStream::new(from_container))
+                .await
+                .unwrap()
+                .into_inner()
         });
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         let mut remote = TcpStream::connect(door).await.unwrap();

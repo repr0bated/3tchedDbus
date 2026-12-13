@@ -12,6 +12,8 @@ mod model;
 mod mounted;
 #[path = "../src/namespace.rs"]
 mod namespace;
+#[path = "../src/publication.rs"]
+mod publication;
 #[path = "../generated/plugin_types.rs"]
 mod plugins;
 #[path = "../src/source.rs"]

@@ -23,9 +23,8 @@
 //! router profiles a model needs (another wire format on the same provider,
 //! such as OpenCode Go's Messages or Responses endpoints). Each provider
 //! names its default Control Plane profile and the alternatives it offers,
-//! so a model chosen from the catalog maps to exactly one profile. Choosing
-//! the Control Plane model remains a protected `chat_router` task
-//! (elevation); this plugin never changes a route.
+//! so a model chosen from the catalog maps to exactly one profile. The
+//! `threetched` gateway owns the Control Plane model selection.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -102,7 +101,7 @@ pub const MAX_QUERY_BYTES: usize = 100;
 pub const MAX_ERROR_BYTES: usize = 300;
 const MAX_ALTERNATIVES: usize = 8;
 /// Router provider families a control-plane profile may name
-/// (`providers.models.<family>.<alias>` in the chat_router contract).
+/// (`providers.models.<family>.<alias>` in the threetched config).
 pub const ROUTER_FAMILIES: &[&str] = &[
     "anthropic",
     "custom",
@@ -635,10 +634,9 @@ pub fn bounded_error(message: &str) -> String {
 #[serde(deny_unknown_fields)]
 pub struct ListProvidersInput {}
 
-/// One natively configured provider profile, observed live from the
-/// chat_router runtime. `oauth` distinguishes subscription-native
-/// (`requires_openai_auth`) profiles from keyed HTTP profiles; credential
-/// values themselves are never part of this surface.
+/// One provider profile from the threetched configuration.
+/// `oauth` distinguishes subscription-native (`requires_openai_auth`) profiles
+/// from keyed HTTP profiles. This surface excludes credential values.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NativeProviderProfile {
@@ -1073,10 +1071,7 @@ impl StatePlugin for ModelRegistryPlugin {
     fn schema(&self) -> Option<PluginSchema> {
         let mut schema = model_registry_schema();
         super::common::oscal::ensure_category_metadata_fields(&mut schema);
-        Some(schema.subsidiary(|capability| matches!(
-            capability,
-            "model_registry.read"
-        )))
+        Some(schema.subsidiary(|capability| matches!(capability, "model_registry.read")))
     }
 
     async fn calculate_diff(&self, _current: &Value, _desired: &Value) -> Result<StateDiff> {
