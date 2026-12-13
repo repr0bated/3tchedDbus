@@ -1548,6 +1548,10 @@ pub(super) async fn chat_agent_alias(
             Ok("control_plane".into())
         }
         ChatMode::Accountability => Ok("accountability".into()),
+        ChatMode::UiRender => {
+            let scope = crate::runtime::subsidiary::resolve(ctx).await?;
+            gateway_picker::render_chat_alias(ctx.runtime, ctx.caller, scope).await
+        }
         _ => {
             if let Some(alias) = subsidiary_agent_alias(ctx).await?
                 && crate::gateway_chat::agent_exists(&alias).await?

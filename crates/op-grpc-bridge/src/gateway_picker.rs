@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::chat_mode_policy::{SessionKind, mode_label};
 use crate::gateway_chat::read_config_document;
-use crate::runtime::{BackendContext, RuntimeError};
+use crate::runtime::{BackendContext, Runtime, RuntimeError, VerifiedCaller, subsidiary};
 use crate::runtime_workspace::project;
 
 pub(super) async fn read(
@@ -109,6 +109,10 @@ async fn own_alias(ctx: &BackendContext<'_>, mode: ChatMode) -> Result<String, R
     if !allowed.contains(&mode) {
         return Err(RuntimeError::denied("chat mode is not admitted for this identity"));
     }
+    if mode == ChatMode::UiRender {
+        let scope = subsidiary::resolve(ctx).await?;
+        return render_alias(ctx.runtime, ctx.caller, scope).await;
+    }
     let alias = super::chat_agent_alias(ctx, mode).await.map_err(RuntimeError::before_effect)?;
     let kind = project::session_kind(ctx).await.map_err(RuntimeError::before_effect)?;
     let subsidiary = super::subsidiary_agent_alias(ctx).await.map_err(RuntimeError::before_effect)?;
@@ -118,13 +122,65 @@ async fn own_alias(ctx: &BackendContext<'_>, mode: ChatMode) -> Result<String, R
         (SessionKind::ControlPlaneChatbot, None) => alias == "control_plane",
         (SessionKind::Identity, None) => matches!(
             alias.as_str(),
-            "dashboard" | "control_plane" | "accountability" | "ui_render"
+            "dashboard" | "control_plane" | "accountability"
         ),
         _ => false,
     };
     if !owned {
         return Err(RuntimeError::denied("no own picker agent for this mode"));
     }
+    Ok(alias)
+}
+
+// A native subsidiary binding and the session's parent label must agree.
+// The dedicated host agent additionally requires the bound human owner.
+enum RenderTarget {
+    BoundOwner,
+    Subsidiary(uuid::Uuid),
+}
+
+fn render_target(kind: SessionKind, native: Option<&str>) -> Result<RenderTarget, RuntimeError> {
+    match (kind, native) {
+        (SessionKind::Identity, None) => Ok(RenderTarget::BoundOwner),
+        (SessionKind::Subsidiary, Some(id)) => uuid::Uuid::parse_str(id)
+            .map(RenderTarget::Subsidiary)
+            .map_err(|_| RuntimeError::denied("invalid subsidiary native UUID")),
+        _ => Err(RuntimeError::denied("no own render agent for this identity")),
+    }
+}
+
+async fn render_alias(
+    runtime: &Runtime,
+    caller: &VerifiedCaller,
+    scope: Option<subsidiary::Scope>,
+) -> Result<String, RuntimeError> {
+    let store = runtime.identity_store().clone();
+    let session = caller.session_id.clone();
+    let (kind, _) = tokio::task::spawn_blocking(move || {
+        crate::chat_mode_policy::session_identity(&store, &session)
+    })
+    .await
+    .map_err(RuntimeError::from)?
+    .map_err(RuntimeError::before_effect)?;
+    match render_target(kind, scope.as_ref().map(subsidiary::Scope::native_uuid))? {
+        RenderTarget::BoundOwner => {
+            runtime.require_chatbot_owner(caller).await?;
+            Ok("ui_render".into())
+        }
+        RenderTarget::Subsidiary(id) => Ok(format!("subsidiary_{}", id.simple())),
+    }
+}
+
+/// The picker checks the binding in its own config snapshot. A turn must
+/// check it again: the gateway's alias lookup alone accepts disabled agents.
+pub(super) async fn render_chat_alias(
+    runtime: &Runtime,
+    caller: &VerifiedCaller,
+    scope: Option<subsidiary::Scope>,
+) -> anyhow::Result<String> {
+    let alias = render_alias(runtime, caller, scope).await?;
+    let document = read_config_document().await?;
+    binding(&document, &alias)?;
     Ok(alias)
 }
 
@@ -207,6 +263,19 @@ fn model_id(profile: &Value) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn render_never_substitutes_a_host_agent_for_a_subsidiary_or_service() {
+        let native = "08141551-cf01-4eff-94d1-95794928cb83";
+        assert!(render_target(SessionKind::Subsidiary, None).is_err());
+        assert!(render_target(SessionKind::Subsidiary, Some("ui_render")).is_err());
+        assert!(render_target(SessionKind::Identity, Some(native)).is_err());
+        assert!(render_target(SessionKind::ControlPlaneChatbot, None).is_err());
+        assert!(matches!(
+            render_target(SessionKind::Subsidiary, Some(native)),
+            Ok(RenderTarget::Subsidiary(id)) if id.to_string() == native
+        ));
+    }
 
     #[test]
     fn opencode_subdomains_require_a_forwarded_session_header() {
