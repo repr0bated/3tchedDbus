@@ -511,6 +511,7 @@ backend_error!(
 struct RuntimeInner {
     core: BridgeCore,
     catalog_dir: PathBuf,
+    picker_read_denial_reported: AtomicBool,
     execution: ExecutionAdmission,
     tracker: op_execution_tracker::ExecutionTracker,
     documents: Arc<RuntimeDocuments>,
@@ -616,6 +617,7 @@ impl Runtime {
             inner: Arc::new(RuntimeInner {
                 core,
                 catalog_dir,
+                picker_read_denial_reported: AtomicBool::new(false),
                 execution: ExecutionAdmission::default(),
                 tracker: op_execution_tracker::ExecutionTracker::new(
                     BridgeCore::MAX_ACTIVE_EXECUTION_RECORDS,
@@ -1054,6 +1056,19 @@ impl Runtime {
         method: &str,
         required: &str,
     ) -> Result<(), RuntimeError> {
+        self.authorize_chatbot_access(caller, Some((method, required))).await
+    }
+
+    /// A capability alone never establishes ownership of the configured chatbot.
+    pub(crate) async fn require_chatbot_owner(&self, caller: &VerifiedCaller) -> Result<(), RuntimeError> {
+        self.authorize_chatbot_access(caller, None).await
+    }
+
+    async fn authorize_chatbot_access(
+        &self,
+        caller: &VerifiedCaller,
+        request: Option<(&str, &str)>,
+    ) -> Result<(), RuntimeError> {
         caller
             .authority
             .revalidate()
@@ -1063,17 +1078,22 @@ impl Runtime {
         let session = caller.session_id.clone();
         let genesis = caller.session_genesis.clone();
         let key = caller.claims().wireguard_pubkey.clone();
-        let required = required.to_owned();
-        let owner_only = method == "set_config";
+        let required = request.map(|(_, capability)| capability.to_owned());
+        let owner_only = request.is_none_or(|(method, _)| method == "set_config");
         let store = self.identity_store().clone();
         tokio::task::spawn_blocking(move || {
             let document = crate::admission::read_grant_document()?;
             let link = crate::grant_document::chatbot_owner(&document)
                 .map_err(|_| RuntimeError::denied("invalid chatbot ownership policy"))?;
+            let granted = || required.as_ref().is_some_and(|capability| {
+                crate::grant_document::capabilities_for_principal(&document, &principal)
+                    .contains(capability)
+            });
             let Some((owner, chatbot)) = link else {
-                return if crate::grant_document::capabilities_for_principal(&document, &principal)
-                    .contains(&required)
-                {
+                if required.is_none() {
+                    return Err(RuntimeError::denied("configured chatbot human owner is required"));
+                }
+                return if granted() {
                     Ok(())
                 } else {
                     Err(RuntimeError::denied(
@@ -1096,11 +1116,7 @@ impl Runtime {
             }
             let kind = if principal == owner {
                 "human"
-            } else if principal == chatbot
-                && !owner_only
-                && crate::grant_document::capabilities_for_principal(&document, &principal)
-                    .contains(&required)
-            {
+            } else if principal == chatbot && !owner_only && granted() {
                 "service"
             } else {
                 return Err(RuntimeError::denied(
@@ -1181,13 +1197,34 @@ impl Runtime {
         {
             return Ok(false);
         }
-        Ok(pinned.schema.methods.values().any(|method| {
+        let visible = pinned.schema.methods.values().any(|method| {
             method.side_effect == op_state_store::SideEffect::Read
                 && method
                     .required_capability
                     .as_ref()
                     .is_none_or(|cap| grants.contains(cap))
-        }))
+        });
+        // The catalog omits unreadable plugins. Report one denial per outage
+        // without changing disclosure or repeating it on every observation.
+        if plugin == op_plugins::state_plugins::threetched::PLUGIN_NAME {
+            let reported = &self.inner.picker_read_denial_reported;
+            if visible {
+                reported.store(false, Ordering::Relaxed);
+            } else if let Some(capability) = pinned
+                .schema
+                .methods
+                .get(op_plugins::state_plugins::threetched::PICKER_OPTIONS)
+                .filter(|method| method.side_effect == op_state_store::SideEffect::Read)
+                .and_then(|method| method.required_capability.as_deref())
+                && !reported.swap(true, Ordering::Relaxed)
+            {
+                tracing::warn!(
+                    required_capability = capability,
+                    "threetched schema withheld: check the configured chatbot renderer's picker read grant"
+                );
+            }
+        }
+        Ok(visible)
     }
 
     /// Arguments with their declared integers restored (browser door Values carry every number

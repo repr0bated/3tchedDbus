@@ -1,222 +1,312 @@
-//! Chat picker (`threetched.Picker*`): ZeroClaw's own picker data, passed
-//! through. The provider list is ZeroClaw's configured provider profiles; a
-//! provider's models are ZeroClaw's live catalog for it
-//! (`/api/config/catalog/models`), as ZeroClaw's dashboard shows them.
-//! Selecting is ZeroClaw's two config writes: the profile's `model` and the
-//! mode's agent's `model_provider`.
+//! The native chat picker switches the caller's agent to a configured
+//! profile. It is not the gateway's provider configuration editor.
+
+use std::sync::Arc;
 
 use op_plugins::state_plugins::project::ChatMode;
 use op_plugins::state_plugins::threetched::{
-    self, PICKER_OPTIONS, PICKER_SELECT, PICKER_SELECTION, PickerModeInput, PickerOptionsInput,
-    PickerSelectInput,
+    self, PICKER_OPTIONS, PICKER_SELECT, PICKER_SELECTION, PLUGIN_NAME, PickerModeInput,
+    PickerOptionsInput, PickerSelectInput,
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::runtime::{BackendContext, RuntimeError};
+use crate::chat_mode_policy::{SessionKind, mode_label};
+use crate::gateway_chat::read_config_document;
+use crate::runtime::{BackendContext, Runtime, RuntimeError, VerifiedCaller, subsidiary};
+use crate::runtime_workspace::project;
 
-pub(crate) fn is_picker(method: &str) -> bool {
-    matches!(method, PICKER_OPTIONS | PICKER_SELECTION | PICKER_SELECT)
-}
-
-pub(crate) async fn call(
+pub(super) async fn read(
     ctx: &BackendContext<'_>,
     method: &str,
     args: &Value,
 ) -> Result<Value, RuntimeError> {
-    let decode = |error: serde_json::Error| RuntimeError::before_effect(error.into());
+    let decode = |e: serde_json::Error| RuntimeError::before_effect(e.into());
     match method {
         PICKER_OPTIONS => {
-            serde_json::from_value::<PickerOptionsInput>(args.clone()).map_err(decode)?;
-            options(ctx).await
+            PickerOptionsInput::deserialize(args).map_err(decode)?;
+            let (modes, _) = project::allowed_modes(ctx).await.map_err(RuntimeError::before_effect)?;
+            let kind = project::session_kind(ctx).await.map_err(RuntimeError::before_effect)?;
+            let document = read_config_document().await.map_err(RuntimeError::before_effect)?;
+            let families = document
+                .pointer("/providers/models")
+                .and_then(Value::as_object)
+                .ok_or_else(|| RuntimeError::unsupported_before_effect("picker configuration unavailable"))?;
+            let mut providers = Vec::new();
+            for (family, aliases) in families {
+                let aliases = aliases.as_object().ok_or_else(|| {
+                    RuntimeError::unsupported_before_effect("invalid picker profile configuration")
+                })?;
+                for (name, profile) in aliases {
+                    let Some(model) = eligible_model(family, profile) else { continue };
+                    let reference = format!("{family}.{name}");
+                    if threetched::picker_profile_ref(&reference).is_some() {
+                        providers.push((reference, model));
+                    }
+                }
+            }
+            providers.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            let modes = modes.into_iter().map(|mode| {
+                json!({ "id": mode, "label": mode_label(mode, kind) })
+            }).collect();
+            let providers = providers.into_iter().map(|(reference, model)| {
+                json!({ "ref": reference, "label": reference, "models": [model] })
+            }).collect();
+            let mut result = Value::Object(Default::default());
+            result["modes"] = Value::Array(modes);
+            result["providers"] = Value::Array(providers);
+            Ok(result)
         }
         PICKER_SELECTION => {
-            let input: PickerModeInput = serde_json::from_value(args.clone()).map_err(decode)?;
-            selection(ctx, input.mode).await
+            let PickerModeInput { mode } = PickerModeInput::deserialize(args).map_err(decode)?;
+            let alias = own_alias(ctx, mode).await?;
+            let document = read_config_document().await.map_err(RuntimeError::before_effect)?;
+            let (provider, model) = current_selection(&document, &alias)?;
+            Ok(json!({ "mode": mode, "provider": provider, "model": model }))
         }
-        PICKER_SELECT => {
-            let input: PickerSelectInput = serde_json::from_value(args.clone()).map_err(decode)?;
-            select(ctx, input).await
-        }
-        _ => Err(RuntimeError::unsupported(format!(
-            "unknown picker method {method}"
-        ))),
+        _ => Err(RuntimeError::unsupported("unknown picker read")),
     }
 }
 
-async fn options(ctx: &BackendContext<'_>) -> Result<Value, RuntimeError> {
-    let (modes, _) = crate::runtime_workspace::project::allowed_modes(ctx)
-        .await
-        .map_err(RuntimeError::before_effect)?;
-    let document = config_document().await?;
-    let references = profiles(&document);
-    let catalogs = futures::future::join_all(
-        references
-            .iter()
-            .map(|reference| crate::gateway_chat::read_model_catalog(reference)),
-    )
-    .await;
-    let providers: Vec<Value> = references
-        .iter()
-        .zip(catalogs)
-        .map(|(reference, catalog)| {
-            // ZeroClaw's dashboard falls back to the configured model when the
-            // catalog is unavailable; so does this list.
-            let mut models = catalog.unwrap_or_default();
-            if let Some(model) = profile_model(&document, reference)
-                && !models.contains(&model)
-            {
-                models.insert(0, model);
-            }
-            json!({ "ref": reference, "label": reference, "models": models })
-        })
-        .collect();
-    Ok(json!({
-        "modes": modes.into_iter().map(|mode| json!({
-            "id": mode_id(mode),
-            "label": mode_label(mode),
-        })).collect::<Vec<_>>(),
-        "providers": providers,
-    }))
-}
-
-async fn selection(ctx: &BackendContext<'_>, mode: ChatMode) -> Result<Value, RuntimeError> {
+pub(super) async fn select(
+    ctx: &BackendContext<'_>,
+    args: &Value,
+    operation: Arc<tokio::sync::MutexGuard<'static, ()>>,
+) -> Result<Value, RuntimeError> {
+    let PickerSelectInput { mode, provider, model } = PickerSelectInput::deserialize(args)
+        .map_err(|error| RuntimeError::before_effect(error.into()))?;
+    let document = read_config_document().await.map_err(RuntimeError::before_effect)?;
     let alias = own_alias(ctx, mode).await?;
-    let document = config_document().await?;
-    let provider = bound_profile(&document, &alias);
-    Ok(json!({
-        "mode": mode_id(mode),
-        "model": profile_model(&document, &provider).unwrap_or_default(),
-        "provider": provider,
-    }))
-}
-
-async fn select(ctx: &BackendContext<'_>, input: PickerSelectInput) -> Result<Value, RuntimeError> {
-    let alias = own_alias(ctx, input.mode).await?;
-    let document = config_document().await?;
-    if !profiles(&document).contains(&input.provider) {
-        return Err(RuntimeError::denied(
-            "provider is not a ZeroClaw provider profile",
-        ));
+    let current = binding(&document, &alias)?;
+    if offered_model(&document, &provider) != Some(model.as_str()) {
+        return Err(RuntimeError::denied("model is not an available configured picker choice"));
     }
-    let model_changes =
-        profile_model(&document, &input.provider).as_deref() != Some(input.model.as_str());
-    // A subsidiary changes only its own agent, and only a model no other agent uses.
-    if crate::runtime_chat::subsidiary_agent_alias(ctx)
-        .await
-        .map_err(RuntimeError::before_effect)?
-        .is_some()
-        && (OWNER_AGENTS.contains(&alias.as_str())
-            || (model_changes && other_agents_on(&document, &input.provider, &alias)))
+    if current == provider {
+        return Ok(json!({ "mode": mode, "provider": current, "model": model }));
+    }
+    drop(document);
+    ctx.runtime.authorize_nested(ctx.caller, PLUGIN_NAME, PICKER_SELECT).await?;
+    // Cancellation of this future cannot let another change overlap the PUT.
+    let (alias, provider) = tokio::task::spawn_blocking(move || {
+        let _guard = operation;
+        threetched::put_agent_model_provider(&alias, &provider)?;
+        Ok::<_, anyhow::Error>((alias, provider))
+    })
+    .await
+    .map_err(|error| RuntimeError::unknown(error.into()))?
+    .map_err(RuntimeError::unknown)?;
+    let confirmed = read_config_document().await.map_err(RuntimeError::unknown)?;
+    if binding(&confirmed, &alias).ok() != Some(provider.as_str())
+        || offered_model(&confirmed, &provider) != Some(model.as_str())
     {
-        return Err(RuntimeError::denied("the owner sets this model"));
+        return Err(RuntimeError::unknown(anyhow::anyhow!("picker change not confirmed")));
     }
-    if model_changes {
-        let (profile, model) = (input.provider.clone(), input.model.clone());
-        write(move || threetched::put_profile_model(&profile, &model)).await?;
-    }
-    if bound_profile(&document, &alias) != input.provider {
-        let (agent, profile) = (alias, input.provider.clone());
-        write(move || threetched::put_agent_model_provider(&agent, &profile)).await?;
-    }
-    selection(ctx, input.mode).await
-}
-
-const OWNER_AGENTS: &[&str] = &["dashboard", "accountability", "control_plane", "ui_render"];
-
-async fn write<F>(f: F) -> Result<(), RuntimeError>
-where
-    F: FnOnce() -> anyhow::Result<String> + Send + 'static,
-{
-    tokio::task::spawn_blocking(f)
-        .await
-        .map_err(|error| RuntimeError::unknown(error.into()))?
-        .map(|_| ())
-        .map_err(RuntimeError::unknown)
+    Ok(json!({ "mode": mode, "provider": provider, "model": model }))
 }
 
 async fn own_alias(ctx: &BackendContext<'_>, mode: ChatMode) -> Result<String, RuntimeError> {
-    let (allowed, _) = crate::runtime_workspace::project::allowed_modes(ctx)
-        .await
-        .map_err(RuntimeError::before_effect)?;
+    let (allowed, _) = project::allowed_modes(ctx).await.map_err(RuntimeError::before_effect)?;
     if !allowed.contains(&mode) {
-        return Err(RuntimeError::denied(
-            "chat mode is not admitted for this identity",
+        return Err(RuntimeError::denied("chat mode is not admitted for this identity"));
+    }
+    if mode == ChatMode::UiRender {
+        let scope = subsidiary::resolve(ctx).await?;
+        return render_alias(ctx.runtime, ctx.caller, scope).await;
+    }
+    let alias = super::chat_agent_alias(ctx, mode).await.map_err(RuntimeError::before_effect)?;
+    let kind = project::session_kind(ctx).await.map_err(RuntimeError::before_effect)?;
+    let subsidiary = super::subsidiary_agent_alias(ctx).await.map_err(RuntimeError::before_effect)?;
+    // A chat route can fall back to a shared agent. That is not ownership.
+    let owned = match (kind, subsidiary) {
+        (SessionKind::Subsidiary, Some(own)) => alias == own,
+        (SessionKind::ControlPlaneChatbot, None) => alias == "control_plane",
+        (SessionKind::Identity, None) => matches!(
+            alias.as_str(),
+            "dashboard" | "control_plane" | "accountability"
+        ),
+        _ => false,
+    };
+    if !owned {
+        return Err(RuntimeError::denied("no own picker agent for this mode"));
+    }
+    Ok(alias)
+}
+
+// A native subsidiary binding and the session's parent label must agree.
+// The dedicated host agent additionally requires the bound human owner.
+enum RenderTarget {
+    BoundOwner,
+    Subsidiary(uuid::Uuid),
+}
+
+fn render_target(kind: SessionKind, native: Option<&str>) -> Result<RenderTarget, RuntimeError> {
+    match (kind, native) {
+        (SessionKind::Identity, None) => Ok(RenderTarget::BoundOwner),
+        (SessionKind::Subsidiary, Some(id)) => uuid::Uuid::parse_str(id)
+            .map(RenderTarget::Subsidiary)
+            .map_err(|_| RuntimeError::denied("invalid subsidiary native UUID")),
+        _ => Err(RuntimeError::denied("no own render agent for this identity")),
+    }
+}
+
+async fn render_alias(
+    runtime: &Runtime,
+    caller: &VerifiedCaller,
+    scope: Option<subsidiary::Scope>,
+) -> Result<String, RuntimeError> {
+    let store = runtime.identity_store().clone();
+    let session = caller.session_id.clone();
+    let (kind, _) = tokio::task::spawn_blocking(move || {
+        crate::chat_mode_policy::session_identity(&store, &session)
+    })
+    .await
+    .map_err(RuntimeError::from)?
+    .map_err(RuntimeError::before_effect)?;
+    match render_target(kind, scope.as_ref().map(subsidiary::Scope::native_uuid))? {
+        RenderTarget::BoundOwner => {
+            runtime.require_chatbot_owner(caller).await?;
+            Ok("ui_render".into())
+        }
+        RenderTarget::Subsidiary(id) => Ok(format!("subsidiary_{}", id.simple())),
+    }
+}
+
+/// The picker checks the binding in its own config snapshot. A turn must
+/// check it again: the gateway's alias lookup alone accepts disabled agents.
+pub(super) async fn render_chat_alias(
+    runtime: &Runtime,
+    caller: &VerifiedCaller,
+    scope: Option<subsidiary::Scope>,
+) -> anyhow::Result<String> {
+    let alias = render_alias(runtime, caller, scope).await?;
+    let document = read_config_document().await?;
+    binding(&document, &alias)?;
+    Ok(alias)
+}
+
+fn binding<'a>(document: &'a Value, alias: &str) -> Result<&'a str, RuntimeError> {
+    document["agents"].get(alias)
+        .filter(|agent| agent["enabled"].as_bool() == Some(true))
+        .and_then(|agent| agent["model_provider"].as_str())
+        .ok_or_else(|| RuntimeError::unsupported_before_effect("picker agent unavailable"))
+}
+
+// Only the owned agent's current pair is readable without offer eligibility:
+// a lost credential must not prevent switching to a working profile.
+fn current_selection<'a>(document: &'a Value, alias: &str) -> Result<(&'a str, &'a str), RuntimeError> {
+    let provider = binding(document, alias)?;
+    if provider.is_empty() {
+        return Ok(("", ""));
+    }
+    let model = configured_profile(document, provider)
+        .and_then(|(_, profile)| model_id(profile))
+        .ok_or_else(|| RuntimeError::unsupported_before_effect("configured picker profile unavailable"))?;
+    Ok((provider, model))
+}
+
+fn configured_profile<'a>(document: &'a Value, reference: &'a str) -> Option<(&'a str, &'a Value)> {
+    let (family, alias) = threetched::picker_profile_ref(reference)?;
+    Some((family, document["providers"]["models"].get(family)?.get(alias)?))
+}
+
+fn offered_model<'a>(document: &'a Value, reference: &'a str) -> Option<&'a str> {
+    let (family, profile) = configured_profile(document, reference)?;
+    eligible_model(family, profile)
+}
+
+// GET /api/config serializes the masked native configuration directly. Its
+// SecretField mask denotes a populated value, not proof of external OAuth.
+fn eligible_model<'a>(family: &str, profile: &'a Value) -> Option<&'a str> {
+    const MASKED: &str = "***MASKED***";
+    if profile["api_key"].as_str() != Some(MASKED)
+        || profile.get("enabled").is_some_and(|v| v.as_bool() != Some(true))
+        || profile.get("credential").is_some_and(|v| v.as_str() != Some("key"))
+        || profile.get("requires_openai_auth").is_some_and(|v| v.as_bool() != Some(false))
+        || profile.get("auth_mode").is_some_and(|v| v.as_str() != Some("api_key"))
+    {
+        return None;
+    }
+    let opencode = match profile.get("uri") {
+        Some(value) => {
+            let url = reqwest::Url::parse(value.as_str()?).ok()?;
+            if !matches!(url.scheme(), "http" | "https") { return None; }
+            // HTTP(S) URL parsing already normalizes DNS names to lowercase.
+            let host = url.host_str()?.trim_end_matches('.');
+            family == "opencode" || host == "opencode.ai" || host.ends_with(".opencode.ai")
+        }
+        None if family == "custom" => return None,
+        None => family == "opencode",
+    };
+    if opencode {
+        // These native factories forward extra_headers. In particular the
+        // Anthropic factory cannot send the required OpenCode session tag.
+        let forwards = matches!(family, "opencode" | "custom")
+            || (family == "openai" && profile["wire_api"] == "responses");
+        if !forwards
+            || profile.get("kind").is_some_and(|kind| kind.as_str() != Some(family))
+            || !profile["extra_headers"].as_object()?.iter().any(|(key, value)| {
+                key.eq_ignore_ascii_case("x-opencode-session") && value.as_str() == Some(MASKED)
+            })
+        {
+            return None;
+        }
+    }
+    model_id(profile)
+}
+
+fn model_id(profile: &Value) -> Option<&str> {
+    profile["model"].as_str().filter(|model| {
+        !model.is_empty() && *model == model.trim() && !model.chars().any(char::is_control)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn render_never_substitutes_a_host_agent_for_a_subsidiary_or_service() {
+        let native = "08141551-cf01-4eff-94d1-95794928cb83";
+        assert!(render_target(SessionKind::Subsidiary, None).is_err());
+        assert!(render_target(SessionKind::Subsidiary, Some("ui_render")).is_err());
+        assert!(render_target(SessionKind::Identity, Some(native)).is_err());
+        assert!(render_target(SessionKind::ControlPlaneChatbot, None).is_err());
+        assert!(matches!(
+            render_target(SessionKind::Subsidiary, Some(native)),
+            Ok(RenderTarget::Subsidiary(id)) if id.to_string() == native
         ));
     }
-    crate::runtime_chat::chat_agent_alias(ctx, mode)
-        .await
-        .map_err(RuntimeError::before_effect)
-}
 
-async fn config_document() -> Result<Value, RuntimeError> {
-    crate::gateway_chat::read_config_document()
-        .await
-        .map_err(RuntimeError::before_effect)
-}
+    #[test]
+    fn opencode_subdomains_require_a_forwarded_session_header() {
+        let mut profile = json!({
+            "uri": "https://API.OpenCode.AI./v1",
+            "model": "chat",
+            "api_key": "***MASKED***"
+        });
+        assert_eq!(eligible_model("custom", &profile), None);
+        profile["extra_headers"] = json!({"X-OpenCode-Session": "***MASKED***"});
+        assert_eq!(eligible_model("custom", &profile), Some("chat"));
+        assert_eq!(eligible_model("anthropic", &profile), None);
 
-/// ZeroClaw's configured provider profiles, `<family>.<alias>`.
-fn profiles(document: &Value) -> Vec<String> {
-    let mut references: Vec<String> = document
-        .pointer("/providers/models")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-        .filter_map(|(family, aliases)| aliases.as_object().map(|aliases| (family, aliases)))
-        .flat_map(|(family, aliases)| aliases.keys().map(move |alias| format!("{family}.{alias}")))
-        .collect();
-    references.sort();
-    references
-}
+        profile["uri"] = json!("https://notopencode.ai/v1");
+        assert_eq!(eligible_model("anthropic", &profile), Some("chat"));
+    }
 
-fn profile_model(document: &Value, reference: &str) -> Option<String> {
-    let (family, alias) = reference.split_once('.')?;
-    document
-        .pointer(&format!("/providers/models/{family}/{alias}/model"))
-        .and_then(text)
-        .filter(|model| !model.is_empty())
-}
+    #[test]
+    fn keyless_current_profile_is_readable_but_not_selectable() {
+        let mut document = json!({
+            "agents": {"dashboard": {"enabled": true, "model_provider": "openai.old"}},
+            "providers": {"models": {"openai": {
+                "old": {"model": "old-model"},
+                "new": {"model": "new-model", "api_key": "***MASKED***"}
+            }}}
+        });
+        assert_eq!(current_selection(&document, "dashboard").ok(), Some(("openai.old", "old-model")));
+        assert_eq!(offered_model(&document, "openai.old"), None);
+        assert_eq!(offered_model(&document, "openai.new"), Some("new-model"));
 
-fn bound_profile(document: &Value, alias: &str) -> String {
-    document
-        .pointer(&format!("/agents/{alias}/model_provider"))
-        .and_then(text)
-        .unwrap_or_default()
-}
-
-fn other_agents_on(document: &Value, reference: &str, alias: &str) -> bool {
-    document
-        .get("agents")
-        .and_then(Value::as_object)
-        .is_some_and(|agents| {
-            agents.iter().any(|(other, agent)| {
-                other != alias
-                    && agent.get("model_provider").and_then(text).as_deref() == Some(reference)
-            })
-        })
-}
-
-/// A config leaf, plain or wrapped as `{"value": ...}`.
-fn text(value: &Value) -> Option<String> {
-    value
-        .as_str()
-        .or_else(|| value.get("value").and_then(Value::as_str))
-        .map(str::to_owned)
-}
-
-fn mode_id(mode: ChatMode) -> String {
-    serde_json::to_value(mode)
-        .ok()
-        .and_then(|value| value.as_str().map(str::to_owned))
-        .unwrap_or_default()
-}
-
-fn mode_label(mode: ChatMode) -> &'static str {
-    match mode {
-        ChatMode::Personal => "Personal",
-        ChatMode::Project => "Project",
-        ChatMode::ControlPlane => "Control plane",
-        ChatMode::Accountability => "Accountability",
-        ChatMode::NotebookLm => "NotebookLM",
-        ChatMode::UiRender => "UI render",
+        document["agents"]["dashboard"]["enabled"] = json!(false);
+        assert!(current_selection(&document, "dashboard").is_err());
     }
 }

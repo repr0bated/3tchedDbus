@@ -58,6 +58,20 @@ const INVALID_REPLY: &str = "The chat gateway sent a reply the bridge cannot rea
 const TIMED_OUT: &str = "The turn took too long and was stopped.";
 const TOO_LONG: &str = "The answer exceeded the size limit and was stopped.";
 
+/// The native gateway returns its masked configuration directly. Never log
+/// the document or pass it through to callers.
+pub(crate) async fn read_config_document() -> Result<Value> {
+    let gateway = op_plugins::state_plugins::threetched::gateway_addr()?;
+    let client = HTTP.as_ref().map_err(|_| anyhow!("gateway HTTP client unavailable"))?;
+    let response = client
+        .get(format!("http://{gateway}/api/config"))
+        .send()
+        .await
+        .context("chat gateway is unreachable")?;
+    ensure!(response.status() == reqwest::StatusCode::OK, "gateway config read refused");
+    response.json().await.context("invalid gateway config")
+}
+
 static HTTP: LazyLock<Result<reqwest::Client, String>> = LazyLock::new(|| {
     reqwest::Client::builder()
         .no_proxy()
@@ -141,31 +155,6 @@ pub(crate) async fn turn(
     })
 }
 
-/// The gateway's live config document. `GET /api/config/prop` answers schema
-/// leaves only, and that schema has no `providers.models` path. The coded
-/// profiles live on this document. The body is not logged.
-pub(crate) async fn read_config_document() -> Result<Value> {
-    let gateway = op_plugins::state_plugins::threetched::gateway_addr()?;
-    let client = HTTP
-        .as_ref()
-        .map_err(|error| anyhow!("gateway HTTP client: {error}"))?;
-    let response = client
-        .get(format!("http://{gateway}/api/config"))
-        .send()
-        .await
-        .context("chat gateway is unreachable")?;
-    match response.status().as_u16() {
-        200 => Ok(response
-            .json()
-            .await
-            .context("chat gateway config was not JSON")?),
-        401 | 403 => {
-            bail!("chat gateway requires pairing; chat needs [gateway] require_pairing = false")
-        }
-        status => bail!("chat gateway config read returned HTTP {status}"),
-    }
-}
-
 /// One live config property. The body is not logged. `None` when the path is absent.
 pub(crate) async fn read_config_prop(path: &str) -> Result<Option<Value>> {
     ensure!(
@@ -194,52 +183,6 @@ pub(crate) async fn read_config_prop(path: &str) -> Result<Option<Value>> {
             bail!("chat gateway requires pairing; chat needs [gateway] require_pairing = false")
         }
         status => bail!("chat gateway config read returned HTTP {status}"),
-    }
-}
-
-/// One provider profile's live model catalog, as ZeroClaw lists it
-/// (`GET /api/config/catalog/models`; ZeroClaw caches it in its state dir).
-pub(crate) async fn read_model_catalog(reference: &str) -> Result<Vec<String>> {
-    ensure!(
-        reference
-            .split_once('.')
-            .is_some_and(|(family, alias)| !family.is_empty()
-                && !alias.is_empty()
-                && !alias.contains('.')),
-        "model catalog needs a provider profile reference"
-    );
-    let gateway = op_plugins::state_plugins::threetched::gateway_addr()?;
-    let client = HTTP
-        .as_ref()
-        .map_err(|error| anyhow!("gateway HTTP client: {error}"))?;
-    let response = client
-        .get(format!("http://{gateway}/api/config/catalog/models"))
-        .query(&[("model_provider", reference)])
-        .send()
-        .await
-        .context("chat gateway is unreachable")?;
-    match response.status().as_u16() {
-        200 => {
-            let body: Value = response
-                .json()
-                .await
-                .context("model catalog was not JSON")?;
-            Ok(body["models"]
-                .as_array()
-                .map(|models| {
-                    models
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .filter(|model| !model.is_empty())
-                        .map(str::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default())
-        }
-        401 | 403 => {
-            bail!("chat gateway requires pairing; chat needs [gateway] require_pairing = false")
-        }
-        status => bail!("model catalog read returned HTTP {status}"),
     }
 }
 

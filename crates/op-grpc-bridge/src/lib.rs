@@ -54,7 +54,6 @@ pub mod decoy_network;
 #[path = "exchange_point.rs"]
 pub(crate) mod exchange_point;
 pub(crate) mod gateway_chat;
-pub(crate) mod gateway_picker;
 pub mod grant_document;
 pub mod grpc_client;
 #[cfg(feature = "grpc-preview")]

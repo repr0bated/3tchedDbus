@@ -86,14 +86,99 @@ pub struct PickerSelectInput {
     pub model: String,
 }
 
-fn picker_surfaces() -> Vec<UiSurface> {
-    vec![
+/// Resolve the local definitions emitted by ZeroClaw's `config schema`.
+/// Never follow a reference outside the manifest-verified capture.
+fn picker_node<'a>(config: &'a Value, mut node: &'a Value) -> Result<&'a Value> {
+    let mut remaining = config["$defs"].as_object().map_or(0, |defs| defs.len());
+    while let Some(reference) = node.get("$ref") {
+        ensure!(remaining > 0, "cyclic or missing picker schema definition");
+        remaining -= 1;
+        let pointer = reference
+            .as_str()
+            .and_then(|r| r.strip_prefix('#'))
+            .filter(|path| path.starts_with("/$defs/"))
+            .context("picker schema reference is not local")?;
+        node = config
+            .pointer(pointer)
+            .with_context(|| format!("unresolved picker schema reference #{pointer}"))?;
+    }
+    Ok(node)
+}
+
+/// `agents` and each typed `providers.models` family are alias maps. Keep
+/// field documentation on the property even when its type is a reference.
+fn picker_description<'a>(config: &'a Value, aliases: &'a Value, field: &str) -> Result<&'a str> {
+    let map = picker_node(config, aliases)?;
+    let entry = picker_node(config, &map["additionalProperties"])?;
+    let property = &entry["properties"][field];
+    let leaf = picker_node(config, property)?;
+    let ty = &leaf["type"];
+    ensure!(
+        ty == "string"
+            || (field == "model" && ty.as_array().is_some_and(|types| {
+                types.len() == 2 && types.iter().any(|t| t == "string")
+                    && types.iter().any(|t| t == "null")
+            })),
+        "native picker field {field} is not a string"
+    );
+    property
+        .get("description")
+        .or_else(|| leaf.get("description"))
+        .and_then(Value::as_str)
+        .filter(|text| !text.trim().is_empty())
+        .with_context(|| format!("native picker field {field} has no description"))
+}
+
+fn picker_surfaces(config: &Value) -> Result<Vec<UiSurface>> {
+    let properties = &config["properties"];
+    let provider = picker_description(config, &properties["agents"], "model_provider")?;
+    let providers = picker_node(config, &properties["providers"])?;
+    let models = picker_node(config, &providers["properties"]["models"])?;
+    let families = models["properties"]
+        .as_object()
+        .context("native picker has no typed model provider families")?;
+    // Each family flattens the same ModelProviderConfig into its alias type.
+    // A single control must describe every family, never just the first one.
+    let mut model = None;
+    for (family, aliases) in families {
+        let description = picker_description(config, aliases, "model")
+            .with_context(|| format!("native picker provider family {family}"))?;
+        ensure!(
+            model.is_none_or(|previous| previous == description),
+            "native model descriptions differ for provider family {family}"
+        );
+        model = Some(description);
+    }
+    let model = model.context("native picker has no model field")?;
+    let purpose = serde_json::json!({
+        "picker": 3,
+        "controls": [
+            {"field": "mode", "label": "Chat mode", "source": "modes"},
+            {"field": "project", "label": "Project", "source": "projects"},
+            {
+                "field": "provider", "label": "Provider", "source": "providers",
+                "binding": "agents.<alias>.model_provider", "description": provider
+            },
+            {
+                "field": "model", "label": "Model", "source": "providers[].models",
+                "binding": "providers.models.<type>.<alias>.model", "description": model
+            }
+        ],
+        "actions": {
+            "context": "project.get_context",
+            "projects": "project.list",
+            "mode": "project.select_context",
+            "options": format!("{PLUGIN_NAME}.{PICKER_OPTIONS}"),
+            "selection": format!("{PLUGIN_NAME}.{PICKER_SELECTION}"),
+            "select": format!("{PLUGIN_NAME}.{PICKER_SELECT}")
+        }
+    });
+    Ok(vec![
         UiSurface {
             path: "/chat".into(),
             name: "chat.picker".into(),
             schema: "threetched.chat.picker".into(),
-            purpose: "The one chat picker: mode, provider and model for the caller's own agent."
-                .into(),
+            purpose: purpose.to_string(),
         },
         // The existing promotion gallery. The page opens GalleryPanel when
         // this surface is present.
@@ -103,7 +188,7 @@ fn picker_surfaces() -> Vec<UiSurface> {
             schema: "json_render.gallery".into(),
             purpose: "gallery".into(),
         },
-    ]
+    ])
 }
 
 fn picker_methods() -> Vec<MethodDecl> {
@@ -310,7 +395,7 @@ fn capture() -> Result<Captured> {
         binary_sha256: surface.binary_sha256().to_owned(),
         manifest_sha256,
         surface: serde_json::to_value(surface.snapshot())?,
-        ui_surfaces: picker_surfaces(),
+        ui_surfaces: picker_surfaces(surface.schema_json())?,
     };
     Ok(Captured {
         state,
@@ -805,64 +890,35 @@ fn gateway_refresh_required(before: Option<&str>, after: Option<&str>) -> bool {
     before != after
 }
 
-/// The bridge's gateway: `THREETCHED_RUNTIME_ENDPOINT`, default
-/// `http://127.0.0.1:844`. Config reload and chat turns
-/// (`op-grpc-bridge` `gateway_chat`) both use only this address.
-/// One identity agent's `model_provider`. The path is built here; callers
-/// cannot name `providers.*` or another agent.
-pub fn put_agent_model_provider(alias: &str, reference: &str) -> Result<String> {
+/// Profile references are data, never property paths. Both components must
+/// be usable as picker IDs in the container UI.
+pub fn picker_profile_ref(reference: &str) -> Option<(&str, &str)> {
+    fn valid(part: &str) -> bool {
+        part.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+            && part.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+    }
+    let (family, alias) = reference.split_once('.')?;
+    (valid(family) && valid(alias)).then_some((family, alias))
+}
+
+/// Only the bridge-resolved agent's reference can change. The profile and
+/// its credentials remain untouched.
+pub fn put_agent_model_provider(alias: &str, reference: &str) -> Result<()> {
     ensure!(
-        agent_alias_ok(alias),
-        "model_provider write is not this identity's agent"
+        !alias.is_empty() && alias.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+        "invalid picker agent"
     );
-    ensure!(
-        profile_ref_ok(reference),
-        "model_provider must be an existing profile reference"
-    );
+    ensure!(picker_profile_ref(reference).is_some(), "invalid picker profile");
     put_config_prop(
         &format!("agents.{alias}.model_provider"),
         &Value::String(reference.to_owned()),
     )
+    .map(drop)
 }
 
-/// One provider profile's `model`. The path is built here from a profile
-/// reference; the model is a catalog id (no control characters).
-pub fn put_profile_model(reference: &str, model: &str) -> Result<String> {
-    ensure!(
-        profile_ref_ok(reference),
-        "model write needs an existing profile reference"
-    );
-    ensure!(
-        !model.is_empty() && model.len() <= 256 && !model.chars().any(char::is_control),
-        "model is not a catalog id"
-    );
-    let (family, alias) = reference
-        .split_once('.')
-        .expect("checked by profile_ref_ok");
-    put_config_prop(
-        &format!("providers.models.{family}.{alias}.model"),
-        &Value::String(model.to_owned()),
-    )
-}
-
-fn agent_alias_ok(alias: &str) -> bool {
-    !alias.is_empty()
-        && alias
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-}
-
-fn profile_ref_ok(reference: &str) -> bool {
-    let Some((family, alias)) = reference.split_once('.') else {
-        return false;
-    };
-    !reference[family.len() + 1..].contains('.')
-        && agent_alias_ok(family)
-        && agent_alias_ok(alias)
-        && !reference.starts_with("providers")
-        && !reference.starts_with("agents")
-}
-
+/// The bridge's gateway: `THREETCHED_RUNTIME_ENDPOINT`, default
+/// `http://127.0.0.1:844`. Config reload and chat turns
+/// (`op-grpc-bridge` `gateway_chat`) both use only this address.
 pub fn gateway_addr() -> Result<std::net::SocketAddr> {
     let endpoint = std::env::var("THREETCHED_RUNTIME_ENDPOINT")
         .unwrap_or_else(|_| "http://127.0.0.1:844".to_owned());
@@ -1152,7 +1208,7 @@ esac
                 binary_sha256: surface.binary_sha256().into(),
                 manifest_sha256: "a".repeat(64),
                 surface: serde_json::to_value(surface.snapshot()).unwrap(),
-                ui_surfaces: picker_surfaces(),
+                ui_surfaces: Vec::new(), // The CLI fixture has no agent or provider config.
             },
             surface,
             version: "0.0.1".into(),

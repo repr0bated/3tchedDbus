@@ -27,6 +27,8 @@ static THREETCHED_OPERATION: LazyLock<tokio::sync::Mutex<()>> =
 
 #[path = "runtime_chat_conversations.rs"]
 mod conversations;
+#[path = "gateway_picker.rs"]
+mod gateway_picker;
 #[path = "runtime_chat_ctl.rs"]
 mod ctl;
 pub(crate) struct ChatRuntime {
@@ -316,35 +318,33 @@ impl ChatRuntime {
                 }
                 Ok(unchanged(ctx, result))
             }
-            "threetched" if crate::gateway_picker::is_picker(method) => {
-                ctx.runtime
-                    .authorize_nested(ctx.caller, "threetched", method)
-                    .await?;
-                let result = crate::gateway_picker::call(ctx, method, args).await?;
-                Ok(unchanged(ctx, result))
-            }
             "threetched" => {
-                let source = ctx
-                    .schema
-                    .example
-                    .as_ref()
-                    .context("sealed threetched discovery descriptor is absent")?;
-                let source = serde_json::from_value(serde_json::to_value(source)?)?;
-                let args = &own_agent_threetched_args(ctx, method, args).await?;
+                use op_plugins::state_plugins::threetched;
+                if matches!(method, threetched::PICKER_OPTIONS | threetched::PICKER_SELECTION) {
+                    ctx.runtime.authorize_nested(ctx.caller, plugin, method).await?;
+                    let result = gateway_picker::read(ctx, method, args).await?;
+                    return Ok(unchanged(ctx, result));
+                }
                 let guard = Arc::new(THREETCHED_OPERATION.lock().await);
-                ctx.runtime
-                    .authorize_nested(ctx.caller, "threetched", method)
-                    .await?;
-                let result = op_plugins::state_plugins::threetched::dispatch(
-                    method,
-                    args,
-                    &source,
-                    guard.clone(),
-                )
+                let result = async {
+                    if method == threetched::PICKER_SELECT {
+                        ctx.runtime.authorize_nested(ctx.caller, plugin, method).await?;
+                        return gateway_picker::select(ctx, args, guard.clone()).await;
+                    }
+                    let source = ctx
+                        .schema
+                        .example
+                        .as_ref()
+                        .context("sealed threetched discovery descriptor is absent")?;
+                    let source = serde_json::from_value(serde_json::to_value(source)?)?;
+                    let args = &own_agent_threetched_args(ctx, method, args).await?;
+                    ctx.runtime.authorize_nested(ctx.caller, plugin, method).await?;
+                    threetched::dispatch(method, args, &source, guard.clone())
+                        .await
+                        .map_err(RuntimeError::unknown)
+                }
                 .await
-                .map_err(|error| {
-                    RuntimeError::unknown(error).with_guard(Box::new(guard.clone()))
-                })?;
+                .map_err(|error| error.with_guard(Box::new(guard.clone())))?;
                 // A config.set that changes config.toml restarts the shared
                 // gateway inside the threetched plugin (digest-gated); a second
                 // restart here would drop in-flight turns again.
@@ -572,37 +572,38 @@ pub(super) async fn chat_agent_alias(
     ctx: &BackendContext<'_>,
     mode: op_plugins::state_plugins::project::ChatMode,
 ) -> Result<String> {
+    agent_alias_for_caller(ctx.runtime, ctx.caller, mode).await
+}
+
+async fn agent_alias_for_caller(
+    runtime: &Runtime,
+    caller: &VerifiedCaller,
+    mode: op_plugins::state_plugins::project::ChatMode,
+) -> Result<String> {
     use op_plugins::state_plugins::project::ChatMode;
-    match mode {
-        ChatMode::ControlPlane => {
-            if let Some(alias) = subsidiary_agent_alias(ctx).await? {
-                if crate::gateway_chat::agent_exists(&alias).await? {
-                    return Ok(alias);
-                }
-                anyhow::bail!(
-                    "subsidiary control-plane mode has no native agent; refusing host control_plane"
-                );
-            }
-            Ok("control_plane".into())
+    if mode == ChatMode::Accountability {
+        return Ok("accountability".into());
+    }
+    let scope = crate::runtime::subsidiary::caller_scope(runtime, caller).await?;
+    if mode == ChatMode::UiRender {
+        return gateway_picker::render_chat_alias(runtime, caller, scope).await;
+    }
+    if let Some(scope) = scope {
+        let id = uuid::Uuid::parse_str(scope.native_uuid()).context("invalid subsidiary native UUID")?;
+        let alias = format!("subsidiary_{}", id.simple());
+        if crate::gateway_chat::agent_exists(&alias).await? {
+            return Ok(alias);
         }
-        ChatMode::Accountability => Ok("accountability".into()),
-        // Its own agent, so Personal keeps the dashboard agent and no shell.
-        ChatMode::UiRender => {
-            if let Some(alias) = subsidiary_agent_alias(ctx).await?
-                && crate::gateway_chat::agent_exists(&alias).await?
-            {
-                return Ok(alias);
-            }
-            Ok("ui_render".into())
-        }
-        _ => {
-            if let Some(alias) = subsidiary_agent_alias(ctx).await?
-                && crate::gateway_chat::agent_exists(&alias).await?
-            {
-                return Ok(alias);
-            }
-            Ok("dashboard".into())
-        }
+        // A subsidiary's Admin mode is root for its own container only.
+        ensure!(
+            mode != ChatMode::ControlPlane,
+            "subsidiary control-plane mode has no native agent; refusing host control_plane"
+        );
+    }
+    if mode == ChatMode::ControlPlane {
+        Ok("control_plane".into())
+    } else {
+        Ok("dashboard".into())
     }
 }
 
@@ -748,56 +749,6 @@ async fn stored_chat_mode(
     let selection: op_plugins::state_plugins::project::ChatContextSelection =
         serde_json::from_str(document).ok()?;
     Some(selection.mode)
-}
-
-async fn agent_alias_for_caller(
-    runtime: &Runtime,
-    caller: &VerifiedCaller,
-    mode: op_plugins::state_plugins::project::ChatMode,
-) -> Result<String> {
-    use op_plugins::state_plugins::project::ChatMode;
-    let subsidiary = match crate::runtime::subsidiary::caller_scope(runtime, caller).await {
-        Ok(scope) => scope.map(|scope| {
-            uuid::Uuid::parse_str(scope.native_uuid())
-                .map(|id| format!("subsidiary_{}", id.simple()))
-        }),
-        Err(error) => return Err(anyhow::anyhow!("{error}")),
-    };
-    let subsidiary = match subsidiary {
-        Some(Ok(alias)) => Some(alias),
-        Some(Err(error)) => return Err(error.into()),
-        None => None,
-    };
-    match mode {
-        ChatMode::ControlPlane => {
-            if let Some(alias) = subsidiary {
-                if crate::gateway_chat::agent_exists(&alias).await? {
-                    return Ok(alias);
-                }
-                anyhow::bail!(
-                    "subsidiary control-plane mode has no native agent; refusing host control_plane"
-                );
-            }
-            Ok("control_plane".into())
-        }
-        ChatMode::Accountability => Ok("accountability".into()),
-        ChatMode::UiRender => {
-            if let Some(alias) = subsidiary
-                && crate::gateway_chat::agent_exists(&alias).await?
-            {
-                return Ok(alias);
-            }
-            Ok("ui_render".into())
-        }
-        _ => {
-            if let Some(alias) = subsidiary
-                && crate::gateway_chat::agent_exists(&alias).await?
-            {
-                return Ok(alias);
-            }
-            Ok("dashboard".into())
-        }
-    }
 }
 
 pub(crate) fn is_checkpointed_chat_entry(plugin: &str, method: &str) -> bool {
