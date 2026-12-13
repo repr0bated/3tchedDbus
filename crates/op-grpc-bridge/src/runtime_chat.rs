@@ -25,6 +25,8 @@ use std::{path::PathBuf, sync::Arc};
 
 #[path = "runtime_chat_conversations.rs"]
 mod conversations;
+#[path = "gateway_picker.rs"]
+mod gateway_picker;
 #[path = "runtime_chat_ctl.rs"]
 mod ctl;
 #[path = "runtime_chat_generations.rs"]
@@ -261,27 +263,32 @@ impl ChatRuntime {
                 Ok(unchanged(ctx, result))
             }
             "threetched" => {
-                let source = ctx
-                    .schema
-                    .example
-                    .as_ref()
-                    .context("sealed threetched discovery descriptor is absent")?;
-                let source = serde_json::from_value(serde_json::to_value(source)?)?;
-                let args = &own_agent_threetched_args(ctx, method, args).await?;
+                use op_plugins::state_plugins::threetched;
+                if matches!(method, threetched::PICKER_OPTIONS | threetched::PICKER_SELECTION) {
+                    ctx.runtime.authorize_nested(ctx.caller, plugin, method).await?;
+                    let result = gateway_picker::read(ctx, method, args).await?;
+                    return Ok(unchanged(ctx, result));
+                }
                 let guard = Arc::new(ChatRouterRuntimeClient::selection_guard().await);
-                ctx.runtime
-                    .authorize_nested(ctx.caller, "threetched", method)
-                    .await?;
-                let result = op_plugins::state_plugins::threetched::dispatch(
-                    method,
-                    args,
-                    &source,
-                    guard.clone(),
-                )
+                let result = async {
+                    if method == threetched::PICKER_SELECT {
+                        ctx.runtime.authorize_nested(ctx.caller, plugin, method).await?;
+                        return gateway_picker::select(ctx, args, guard.clone()).await;
+                    }
+                    let source = ctx
+                        .schema
+                        .example
+                        .as_ref()
+                        .context("sealed threetched discovery descriptor is absent")?;
+                    let source = serde_json::from_value(serde_json::to_value(source)?)?;
+                    let args = &own_agent_threetched_args(ctx, method, args).await?;
+                    ctx.runtime.authorize_nested(ctx.caller, plugin, method).await?;
+                    threetched::dispatch(method, args, &source, guard.clone())
+                        .await
+                        .map_err(RuntimeError::unknown)
+                }
                 .await
-                .map_err(|error| {
-                    RuntimeError::unknown(error).with_guard(Box::new(guard.clone()))
-                })?;
+                .map_err(|error| error.with_guard(Box::new(guard.clone())))?;
                 // A config.set that changes config.toml restarts the shared
                 // gateway inside the threetched plugin (digest-gated); a second
                 // restart here would drop in-flight turns again.

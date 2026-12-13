@@ -58,6 +58,20 @@ const INVALID_REPLY: &str = "The chat gateway sent a reply the bridge cannot rea
 const TIMED_OUT: &str = "The turn took too long and was stopped.";
 const TOO_LONG: &str = "The answer exceeded the size limit and was stopped.";
 
+/// The native gateway returns its masked configuration directly. Never log
+/// the document or pass it through to callers.
+pub(crate) async fn read_config_document() -> Result<Value> {
+    let gateway = op_plugins::state_plugins::threetched::gateway_addr()?;
+    let client = HTTP.as_ref().map_err(|_| anyhow!("gateway HTTP client unavailable"))?;
+    let response = client
+        .get(format!("http://{gateway}/api/config"))
+        .send()
+        .await
+        .context("chat gateway is unreachable")?;
+    ensure!(response.status() == reqwest::StatusCode::OK, "gateway config read refused");
+    response.json().await.context("invalid gateway config")
+}
+
 static HTTP: LazyLock<Result<reqwest::Client, String>> = LazyLock::new(|| {
     reqwest::Client::builder()
         .no_proxy()

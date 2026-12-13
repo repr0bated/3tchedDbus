@@ -879,6 +879,32 @@ fn gateway_refresh_required(before: Option<&str>, after: Option<&str>) -> bool {
     before != after
 }
 
+/// Profile references are data, never property paths. Both components must
+/// be usable as picker IDs in the container UI.
+pub fn picker_profile_ref(reference: &str) -> Option<(&str, &str)> {
+    fn valid(part: &str) -> bool {
+        part.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+            && part.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+    }
+    let (family, alias) = reference.split_once('.')?;
+    (valid(family) && valid(alias)).then_some((family, alias))
+}
+
+/// Only the bridge-resolved agent's reference can change. The profile and
+/// its credentials remain untouched.
+pub fn put_agent_model_provider(alias: &str, reference: &str) -> Result<()> {
+    ensure!(
+        !alias.is_empty() && alias.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'),
+        "invalid picker agent"
+    );
+    ensure!(picker_profile_ref(reference).is_some(), "invalid picker profile");
+    put_config_prop(
+        &format!("agents.{alias}.model_provider"),
+        &Value::String(reference.to_owned()),
+    )
+    .map(drop)
+}
+
 /// The bridge's gateway: `THREETCHED_RUNTIME_ENDPOINT`, default
 /// `http://127.0.0.1:844`. Config reload and chat turns
 /// (`op-grpc-bridge` `gateway_chat`) both use only this address.
