@@ -353,6 +353,8 @@ pinned archive at `vendor/3tched-json-render-ui` stays retired.
 
 ## Conventional commits
 
+Commit each completed task separately on the permitted branch. Include only that task’s changes. Push only when explicitly requested.
+
 `feat` / `fix` / `docs` / etc. with scoped `(<crate>)` and `!` for breaking changes (e.g., `feat(op-plugins)!:`, `fix(mcp):`). Convention only — no enforced hook.
 
 ## Verification and testing — manual/on-request
