@@ -19,6 +19,7 @@ op-mcp-compact
 op-cognitive-mcp
 op-waypipe-grpc
 op-chat
+op-chat-responder
 uds-cozo-chat
 nm-api-tls
 uds-netmaker-api

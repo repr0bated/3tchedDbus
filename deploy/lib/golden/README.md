@@ -100,13 +100,10 @@ service health check rolls the GUI back with the binaries.
 
 Guest seed finalize (`17-finalize-golden-runtime.sh`) copies the same guest
 tree into a new seed's `/usr/local/share/op-browser-ui` and writes
-`CHAT_UI_DIR` when the Golden UI stage is present. It requires
-`chat-route` in the release artifact dir (workspace
-`crates/op-chat-interface`) and installs `/usr/local/bin/chat-route` for the
-chatbot guest. Host golden `bin/` staging deliberately excludes `chat-route`
-(guest-only; host `op-chat-responder` Incus-execs that path). Existing guests
-are never rewritten by import/stage/finalize — refresh with
-`deploy/provisioning/35-refresh-binaries.sh` (installs `BIN_CHAT_ROUTE`).
+`CHAT_UI_DIR` after verifying the container SPA against the same Golden build
+and catalog seal. Browser chat streams via
+`chat_sdk.Turn`. New builds exclude the legacy guest runner and its host
+relay. Existing guests are not rewritten.
 
 The execution owner records original export SHA in
 `/opt/op-build/source-origin.json` (`source_commit`, 40 hex characters).
@@ -164,8 +161,8 @@ Existing seeds and guests are never changed by this import.
 guest integrations and per-setting configuration. It intentionally does not
 seal or publish a final seed. After the fresh same-source build and explicit
 catalog seal, `17-finalize-golden-runtime.sh` accepts exact artifact/catalog
-digests, assembles the unused candidate (including the pinned GUI guest tree
-and optional `chat-route` when present), and seals it. Only then may the
+digests, assembles the unused candidate including the pinned GUI guest tree,
+and seals it. Only then may the
 director configure its seed UUID/name for identity operation plan generation.
 An imported/staged seed is not evidence of guest admission or readiness.
 

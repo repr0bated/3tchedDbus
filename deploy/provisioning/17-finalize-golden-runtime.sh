@@ -17,6 +17,35 @@ uuid_of() { btrfs subvolume show "$1" | awk '$1=="UUID:" {print $2}'; }
 case $artifacts in /mnt/@opdbus-system-a/opt/op-build/target/release|/mnt/@opdbus-system-a/opt/op-build/target/x86_64-unknown-linux-gnu/release) ;; *) exit 1;; esac
 [[ $(findmnt -rn -T "$artifacts" -o UUID) == 69ee351a-e4a4-44db-a318-b4574a2439ae ]] || exit 1
 [[ $(sha256sum "$artifacts/op-grpc-bridge" | cut -d' ' -f1) == "$bridge_sha" && -f $catalog/.manifest.json && ! -L $catalog/.manifest.json && $(sha256sum "$catalog/.manifest.json" | cut -d' ' -f1) == "$catalog_sha" ]] || exit 1
+die() { printf 'golden seed finalize: %s\n' "$*" >&2; exit 1; }
+golden_lib=$(dirname -- "$(readlink -f -- "$0")")/../lib/golden
+source "$golden_lib/ui-stage.sh"
+work=${artifacts%%/opt/op-build/target/*}
+ui_require_container_ui "$work"
+verify_ui_stage "$work"
+ui_validate_guest_tree "$work$UI_GUEST_STAGE"
+ui_manifest=$(ui_release_manifest "$work")
+ui_tree_sha=$(jq -er .artifact.tree_sha256 "$ui_manifest")
+build_receipt=$work/opt/op-build/execution-receipt.json
+seal_receipt=$work/opt/op-build/catalog-seal-receipt.json
+[[ -f $build_receipt && ! -L $build_receipt && -f $seal_receipt && ! -L $seal_receipt ]] ||
+  die 'regular Golden execution and seal receipts required'
+artifact_pins=$(jq -e --arg bridge "$bridge_sha" --arg catalog "$catalog_sha" --arg dir "${artifacts#"$work"}" --slurpfile build "$build_receipt" '
+  .exit == 0 and .catalog_manifest_sha256 == $catalog
+  and $build[0].exit == 0 and $build[0].artifact_dir == $dir
+  and .source_commit == $build[0].source_commit and .source_digest == $build[0].source_digest
+  and (.source_commit | test("^[0-9a-f]{40}$")) and (.source_digest | test("^[0-9a-f]{64}$"))
+  and $build[0].artifacts["op-grpc-bridge"] == $bridge
+  | select(.) | $build[0].artifacts
+' "$seal_receipt") || die 'bridge, catalog and container UI must come from the same receipted Golden build'
+declare -A abi_sha=()
+for binary in 3tched-fs op-grpc-bridge op-tunnel-door op-identity-accept; do
+  abi_sha[$binary]=$(jq -er --arg name "$binary" '.[$name] | select(test("^[0-9a-f]{64}$"))' <<<"$artifact_pins")
+  [[ -f $artifacts/$binary && -x $artifacts/$binary && ! -L $artifacts/$binary &&
+     $(sha256sum "$artifacts/$binary" | cut -d' ' -f1) == "${abi_sha[$binary]}" ]] ||
+    die "$binary does not match the same Golden execution receipt"
+done
+
 # A seed already referenced by any retained native root must never be changed.
 for instance in $(incus --force-local list --format csv -c n); do
   root=$pool/containers/$instance
@@ -26,12 +55,15 @@ install -d -m 0700 "$receipt_dir"
 exec 9>"$receipt_dir/lock"; flock -n 9
 R=$seed/rootfs
 [[ -f $R/usr/share/op-dbus/golden-runtime.json ]] || exit 1
+id=$(btrfs inspect-internal rootid "$seed")
+[[ $id =~ ^[0-9]+$ ]] && (( id >= 256 )) || die 'seed is not a native identity subvolume'
+[[ $(realpath -e "$R/usr/local/bin") == "$R/usr/local/bin" ]] || exit 1
 manifest='{}'
 for binary in 3tched-fs op-grpc-bridge op-tunnel-door op-identity-accept; do
   [[ -f $artifacts/$binary && -x $artifacts/$binary && ! -L $artifacts/$binary ]] || exit 1
   case $binary in op-identity-accept) path=/usr/local/bin/$binary;; *) path=/usr/local/libexec/op-dbus/bin/$binary;; esac
   install -m 0755 "$artifacts/$binary" "$R$path.new"
-  sha=$(sha256sum "$artifacts/$binary" | cut -d' ' -f1)
+  sha=${abi_sha[$binary]}
   [[ $(sha256sum "$R$path.new" | cut -d' ' -f1) == "$sha" ]] || exit 1
   mv -T "$R$path.new" "$R$path"
   manifest=$(jq -c --arg name "$binary" --arg path "$path" --arg sha "$sha" '. + {($name):{path:$path,sha256:$sha}}' <<<"$manifest")
@@ -45,72 +77,31 @@ while IFS= read -r -d '' file; do
   case ${file##*/} in .manifest.json|*.blob) install -m 0644 "$file" "$staged/";; *) echo 'unexpected catalog member' >&2; exit 1;; esac
 done < <(find "$catalog" -mindepth 1 -maxdepth 1 -print0)
 [[ $(sha256sum "$staged/.manifest.json" | cut -d' ' -f1) == "$catalog_sha" ]] || exit 1
-# Guest browser UI: same SPA Golden staged into the build OS. Prefer the
-# kiroween pop-art manifest; accept the 3tched.com fallback name when present.
-# The container door serves CHAT_UI_DIR=/usr/local/share/op-browser-ui.
-ui_src=${GOLDEN_WORK:-/mnt/@opdbus-system-a}/usr/local/share/op-browser-ui
-ui_manifests=${GOLDEN_WORK:-/mnt/@opdbus-system-a}/usr/share/op-dbus/ui-manifests
-ui_manifest=
-ui_manifest_name=
-if [[ -f $ui_manifests/kiroween-ui.json ]]; then
-  ui_manifest=$ui_manifests/kiroween-ui.json
-  ui_manifest_name=kiroween-ui.json
-elif [[ -f $ui_manifests/3tched-ui.json ]]; then
-  ui_manifest=$ui_manifests/3tched-ui.json
-  ui_manifest_name=3tched-ui.json
-fi
-ui_tree_sha=
-if [[ -f $ui_src/index.html && -d $ui_src/assets && -n $ui_manifest ]]; then
-  jq -e '
-    (.format=="opdbus.kiroween-ui-repo.v1"
-      and .source.provider=="vendored"
-      and (.source.lockfile_sha256|test("^[0-9a-f]{64}$"))
-      and (.artifact.tree_sha256|test("^[0-9a-f]{64}$")))
-    or
-    (.format=="opdbus.3tched-ui-repo.v1"
-      and (.source.commit|test("^[0-9a-f]{40}$"))
-      and (.artifact.tree_sha256|test("^[0-9a-f]{64}$")))
-  ' "$ui_manifest" >/dev/null || { echo 'UI manifest failed schema contract' >&2; exit 1; }
-  install -d -m 0755 "$R/usr/local/share/op-browser-ui" "$R/usr/share/op-dbus/ui-manifests"
-  find "$R/usr/local/share/op-browser-ui" -mindepth 1 -maxdepth 1 -print0 2>/dev/null |
-    while IFS= read -r -d '' old; do rm -rf -- "$old"; done
-  cp -a -- "$ui_src/." "$R/usr/local/share/op-browser-ui/"
-  install -m 0644 "$ui_manifest" "$R/usr/share/op-dbus/ui-manifests/$ui_manifest_name"
-  ui_tree_sha=$(
-    CDPATH='' cd -- "$R/usr/local/share/op-browser-ui" &&
-      find . -type f ! -path './compliance' ! -path './compliance/*' -print | sort |
-      while IFS= read -r rel; do sha256sum -- "$rel"; done |
-      sha256sum | cut -d' ' -f1
-  )
-  [[ $ui_tree_sha == "$(jq -er .artifact.tree_sha256 "$ui_manifest")" ]] || {
-    echo 'guest UI tree differs from Golden manifest' >&2; exit 1
-  }
-  printf '%s\n' /usr/local/share/op-browser-ui >"$R/etc/op-dbus/env/CHAT_UI_DIR"
-  chmod 0600 "$R/etc/op-dbus/env/CHAT_UI_DIR"
-fi
-# chat-route: required guest responder binary (workspace crates/op-chat-interface).
-# Host Golden bin staging excludes it; this seed path is the delivery into Incus.
-[[ -x $artifacts/chat-route && ! -L $artifacts/chat-route ]] || {
-  echo 'chat-route missing from ARTIFACT_DIR; rebuild workspace with op-chat-interface' >&2
-  exit 1
-}
-install -m 0755 "$artifacts/chat-route" "$R/usr/local/bin/chat-route.new"
-chat_route_sha=$(sha256sum "$artifacts/chat-route" | cut -d' ' -f1)
-[[ $(sha256sum "$R/usr/local/bin/chat-route.new" | cut -d' ' -f1) == "$chat_route_sha" ]] || exit 1
-mv -T "$R/usr/local/bin/chat-route.new" "$R/usr/local/bin/chat-route"
-manifest=$(jq -c --arg sha "$chat_route_sha" '. + {"chat-route":{path:"/usr/local/bin/chat-route",sha256:$sha}}' <<<"$manifest")
+# The same receipted canonical SPA is mandatory for every new guest seed.
+ui_dest=$R$UI_GUEST_STAGE
+[[ $(realpath -m "$ui_dest") == "$ui_dest" ]] || die 'unsafe guest UI destination'
+install -d -m 0755 "$ui_dest" "$(dirname -- "$R$UI_MANIFEST_PATH")"
+ui_sync_tree "$work$UI_GUEST_STAGE" "$ui_dest"
+ui_validate_guest_tree "$ui_dest"
+[[ $(ui_tree_sha256 "$ui_dest") == "$ui_tree_sha" ]] || die 'guest UI tree differs from the Golden receipt'
+install -m 0644 "$ui_manifest" "$R$UI_MANIFEST_PATH"
+printf '%s\n' "$UI_GUEST_STAGE" >"$R/etc/op-dbus/env/CHAT_UI_DIR"
+chmod 0600 "$R/etc/op-dbus/env/CHAT_UI_DIR"
+# A private successor can inherit the old runner from its base seed.
+rm -f -- "$R/usr/local/bin/chat-route" "$R/usr/local/bin/chat-route.new"
 jq --argjson binaries "$manifest" --arg catalog_sha "$catalog_sha" --arg at "$(date -u +%FT%TZ)" \
-  --arg ui_tree "${ui_tree_sha:-}" --arg chat_route "${chat_route_sha:-}" \
+  --arg ui_tree "$ui_tree_sha" --arg ui_format "$UI_MANIFEST_FORMAT" \
   '.binaries=$binaries | .catalog_manifest_sha256=$catalog_sha | .runtime_staged=true | .payload_prepared=true | .finalized_at=$at | .guest_readiness_verified=false
-   | if $ui_tree != "" then .ui={guest_browser_ui:"/usr/local/share/op-browser-ui",tree_sha256:$ui_tree} else . end
-   | if $chat_route != "" then .chat_route={path:"/usr/local/bin/chat-route",sha256:$chat_route} else . end' \
+   | .ui={format:$ui_format,guest_browser_ui:"/usr/local/share/op-browser-ui",tree_sha256:$ui_tree}
+   | del(.chat_route)' \
   "$R/usr/share/op-dbus/golden-runtime.json" >"$R/usr/share/op-dbus/golden-runtime.json.new"
 mv -T "$R/usr/share/op-dbus/golden-runtime.json.new" "$R/usr/share/op-dbus/golden-runtime.json"
 sync -f "$seed"
 btrfs property set -ts "$seed" ro true
 [[ $(btrfs property get -ts "$seed" ro) == ro=true ]] || exit 1
-jq -n --arg name "$name" --arg path "$seed" --arg uuid "$uuid" --arg id "$(btrfs inspect-internal rootid "$seed")" \
+jq -n --arg name "$name" --arg path "$seed" --arg uuid "$uuid" --argjson id "$id" \
   --arg manifest_sha "$(sha256sum "$R/usr/share/op-dbus/golden-runtime.json" | cut -d' ' -f1)" --arg catalog_sha "$catalog_sha" --arg metadata_sha "$(sha256sum "$seed/metadata.yaml" | cut -d' ' -f1)" --argjson binaries "$manifest" \
-  '{phase:"finalized",seed:$path,seed_id:$id,seed_uuid:$uuid,seed_metadata_sha256:$metadata_sha,pool_fsid:"b6a13d79-ed2d-4057-8d0c-252fb7947f94",seed_location:{incus_dir:"/var/lib/incus",pool:"3tched-pool",seed_dir:"images",seed_name:$name},runtime_staged:true,runtime_manifest_sha256:$manifest_sha,catalog_manifest_sha256:$catalog_sha,binaries:$binaries,guest_readiness_verified:false}' >"$receipt_dir/receipt.json"
+  --arg ui_tree "$ui_tree_sha" \
+  '{phase:"finalized",seed:$path,seed_id:$id,seed_uuid:$uuid,seed_metadata_sha256:$metadata_sha,pool_fsid:"b6a13d79-ed2d-4057-8d0c-252fb7947f94",seed_location:{incus_dir:"/var/lib/incus",pool:"3tched-pool",seed_dir:"images",seed_name:$name},runtime_staged:true,runtime_manifest_sha256:$manifest_sha,catalog_manifest_sha256:$catalog_sha,binaries:$binaries,ui_tree_sha256:$ui_tree,guest_readiness_verified:false}' >"$receipt_dir/receipt.json"
 sync -f "$receipt_dir/receipt.json"; sync -f "$receipt_dir"
 cat "$receipt_dir/receipt.json"

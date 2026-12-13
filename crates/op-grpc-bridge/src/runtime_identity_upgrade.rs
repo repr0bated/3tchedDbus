@@ -250,7 +250,17 @@ fn parse_release_receipt(
     )?;
     let accept_sha256 =
         required_binary(&value, "op-identity-accept", "/usr/local/bin/op-identity-accept")?;
-    let chat_route_sha256 = required_binary(&value, "chat-route", "/usr/local/bin/chat-route")?;
+    let mut binaries = vec![
+        ("/usr/local/libexec/op-dbus/bin/3tched-fs".into(), fuse_sha256),
+        ("/usr/local/libexec/op-dbus/bin/op-grpc-bridge".into(), bridge_sha256),
+        ("/usr/local/libexec/op-dbus/bin/op-tunnel-door".into(), tunnel_sha256),
+        ("/usr/local/bin/op-identity-accept".into(), accept_sha256),
+    ];
+    // Verify the old pin only when reconciling a receipt that declared it.
+    if value["binaries"].get("chat-route").is_some() {
+        let path = "/usr/local/bin/chat-route";
+        binaries.push((path.into(), required_binary(&value, "chat-route", path)?));
+    }
     Ok(GoldenReceiptPins {
         path: path
             .to_str()
@@ -265,19 +275,7 @@ fn parse_release_receipt(
         runtime_manifest_sha256: runtime_manifest.to_owned(),
         catalog_manifest_sha256: catalog_manifest.to_owned(),
         ui_tree_sha256: ui_tree.to_owned(),
-        binaries: vec![
-            ("/usr/local/libexec/op-dbus/bin/3tched-fs".into(), fuse_sha256),
-            (
-                "/usr/local/libexec/op-dbus/bin/op-grpc-bridge".into(),
-                bridge_sha256,
-            ),
-            (
-                "/usr/local/libexec/op-dbus/bin/op-tunnel-door".into(),
-                tunnel_sha256,
-            ),
-            ("/usr/local/bin/op-identity-accept".into(), accept_sha256),
-            ("/usr/local/bin/chat-route".into(), chat_route_sha256),
-        ],
+        binaries,
     })
 }
 

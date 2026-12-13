@@ -13,6 +13,8 @@ op-mcp-compact
 op-mcp-server
 op-waypipe-grpc
 op-chat
+chat-route
+op-chat-responder
 op-mcp-shim
 zeroclaw-gui
 # Native runtime renamed to threetched; keep the old executable out of releases.

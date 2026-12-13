@@ -23,7 +23,7 @@ setup() {
     mkdir -p "$h/sv" "$h/enabled" "$h/root/slots/live/usr" "$h/root/slots/live/opt/op-build/target/x86_64-unknown-linux-gnu/release" \
         "$h/prefix/usr/local/bin" "$h/prefix/usr/local/libexec/op-dbus/bin" "$h/lib"
     local rel=$h/root/slots/live/opt/op-build/target/x86_64-unknown-linux-gnu/release
-    for b in op-mcp-door op-chat-responder op-web-server 3tched-fs op-grpc-bridge cozo-ublk opblob; do
+    for b in op-mcp-door op-fixture-worker op-web-server 3tched-fs op-grpc-bridge cozo-ublk opblob; do
         printf 'new %s\n' "$b" > "$rel/$b"; chmod 0755 "$rel/$b"
     done
     # Minimal pinned GUI tree on the live slot (same contract as Golden cut).
@@ -99,17 +99,17 @@ esac
 MAT
     chmod 0755 "$rel/op-grants-materializer"
     printf 'old door\n' > "$h/prefix/usr/local/bin/op-mcp-door"
-    printf 'old responder\n' > "$h/prefix/usr/local/bin/op-chat-responder"
+    printf 'old worker\n' > "$h/prefix/usr/local/bin/op-fixture-worker"
     printf 'old fuse\n' > "$h/prefix/usr/local/libexec/op-dbus/bin/3tched-fs"
     chmod 0755 "$h/prefix/usr/local/bin/"* "$h/prefix/usr/local/libexec/op-dbus/bin/"*
     mk() { mkdir -p "$h/sv/$1/log"; printf '#!/bin/sh\nexec %s\n' "$2" > "$h/sv/$1/run"; }
     mk op-mcp-door /usr/local/bin/op-mcp-door
-    mk op-chat-responder /usr/local/bin/op-chat-responder
+    mk op-fixture-worker /usr/local/bin/op-fixture-worker
     mk op-web /usr/local/libexec/op-dbus/bin/op-web-server
     mk 3tched-fs /usr/local/libexec/op-dbus/bin/3tched-fs
     mk cozo-ublk-500g /opt/cozo-ublk/cozo-ublk
     mk op-of-controller /usr/local/bin/op-of-controller-other
-    for s in op-mcp-door op-chat-responder 3tched-fs cozo-ublk-500g op-of-controller; do
+    for s in op-mcp-door op-fixture-worker 3tched-fs cozo-ublk-500g op-of-controller; do
         ln -s "$h/sv/$s" "$h/enabled/$s"
     done
     # op-web is installed but not enabled.
@@ -139,7 +139,7 @@ JSON
     cat > "$h/table.tsv" <<'T'
 # test table
 op-mcp-door	op-mcp-door	/usr/local/bin/op-mcp-door	stable:0
-op-chat-responder	op-chat-responder	/usr/local/bin/op-chat-responder	stable:0
+op-fixture-worker	op-fixture-worker	/usr/local/bin/op-fixture-worker	stable:0
 op-web	op-web-server	/usr/local/libexec/op-dbus/bin/op-web-server	stable:0
 op-of-controller	op-of-controller	/usr/local/bin/op-of-controller	stable:0
 3tched-fs	3tched-fs	/usr/local/libexec/op-dbus/bin/3tched-fs	stable:0
@@ -172,7 +172,7 @@ h=$TMP/h
 out=$(run_golden activate 2>&1) || true
 check "plan is read-only" has "plan: activate" "$out"
 check "door swaps" has "service op-mcp-door: swap" "$out"
-check "responder swaps" has "service op-chat-responder: swap" "$out"
+check "worker swaps" has "service op-fixture-worker: swap" "$out"
 check "op-web skipped: not enabled" has "installed in $h/sv but not enabled" "$out"
 check "run-script mismatch skipped" has "does not exec /usr/local/bin/op-of-controller" "$out"
 check "3tched-fs excluded" has "service 3tched-fs: excluded" "$out"
@@ -196,11 +196,11 @@ check "door points at the versioned release" test "$(readlink "$d")" = "$h/relea
 check "door content is new" test "$(cat "$d")" = "new op-mcp-door"
 check "previous door preserved" grep -rqx "old door" "$h/releases" --include=op-mcp-door
 check "swapped binaries staged" test -f "$h/releases/879e7d7f556d-261/bin/op-mcp-door" -a \
-    -f "$h/releases/879e7d7f556d-261/bin/op-chat-responder" -a \
+    -f "$h/releases/879e7d7f556d-261/bin/op-fixture-worker" -a \
     -f "$h/releases/879e7d7f556d-261/bin/opblob"
 check "UI tree staged beside binaries" test -f "$h/releases/879e7d7f556d-261/ui/index.html" -a \
     -f "$h/releases/879e7d7f556d-261/ui-manifest.json"
-check "no unexpected release bin members" test "$(ls "$h/releases/879e7d7f556d-261/bin" | LC_ALL=C sort | tr '\n' ' ')" = "op-chat-responder op-mcp-door opblob "
+check "no unexpected release bin members" test "$(ls "$h/releases/879e7d7f556d-261/bin" | LC_ALL=C sort | tr '\n' ' ')" = "op-fixture-worker op-mcp-door opblob "
 ob=$h/prefix/usr/local/libexec/op-dbus/bin/opblob
 check "boot opblob projected onto live release" test "$(readlink "$ob")" = "$h/releases/879e7d7f556d-261/bin/opblob"
 check "ledger records boot opblob projection" test "$(jq -r .active.projections.opblob.target "$h/golden-activation.json")" = "$h/releases/879e7d7f556d-261/bin/opblob"
@@ -227,23 +227,23 @@ check "re-activate preserves absent prior release" test "$(jq -r .previous "$h/g
 printf 'activate: resumes services quiesced for catalog publication\n'
 setup
 "$h/sv-fake" -w 1 down "$h/sv/op-mcp-door"
-"$h/sv-fake" -w 1 down "$h/sv/op-chat-responder"
+"$h/sv-fake" -w 1 down "$h/sv/op-fixture-worker"
 if run_golden --apply activate >"$TMP/quiesced" 2>&1; then ok "quiesced activation succeeds"; else cat "$TMP/quiesced"; bad "quiesced activation succeeds"; fi
 check "quiesced door resumed" test ! -e "$h/sv/op-mcp-door/.down"
-check "quiesced responder resumed" test ! -e "$h/sv/op-chat-responder/.down"
+check "quiesced worker resumed" test ! -e "$h/sv/op-fixture-worker/.down"
 
 printf 'activate: failure delegates aggregate catalog-safe rollback\n'
 setup
-r=$h/prefix/usr/local/bin/op-chat-responder
-echo "$r" > "$h/sv/op-chat-responder/.binpath"
-echo "/nonexistent" > "$h/sv/op-chat-responder/.goodtarget"
-touch "$h/sv/op-chat-responder/.fail"
+r=$h/prefix/usr/local/bin/op-fixture-worker
+echo "$r" > "$h/sv/op-fixture-worker/.binpath"
+echo "/nonexistent" > "$h/sv/op-fixture-worker/.goodtarget"
+touch "$h/sv/op-fixture-worker/.fail"
 if run_golden --apply activate >"$TMP/out3" 2>&1; then bad "failing activation exited zero"; else ok "failing activation exits non-zero"; fi
-check "failure reported" has "activation failed (service: op-chat-responder)" "$(cat "$TMP/out3")"
+check "failure reported" has "activation failed (service: op-fixture-worker)" "$(cat "$TMP/out3")"
 check "door pin remains for aggregate restore" test "$(cat "$h/prefix/usr/local/bin/op-mcp-door")" = "new op-mcp-door"
-check "responder pin remains for aggregate restore" test "$(cat "$r")" = "new op-chat-responder"
+check "worker pin remains for aggregate restore" test "$(cat "$r")" = "new op-fixture-worker"
 check "ledger has no active release" test "$(jq -r '.active' "$h/golden-activation.json")" = null
-check "ledger requests aggregate rollback" test "$(jq -r .last_attempt.result "$h/golden-activation.json")" = "rollback-required:op-chat-responder"
+check "ledger requests aggregate rollback" test "$(jq -r .last_attempt.result "$h/golden-activation.json")" = "rollback-required:op-fixture-worker"
 check "old door never restarted against new catalog" test "$(wc -l < "$h/sv/op-mcp-door/.restarts")" = 1
 
 printf 'activate: invalid existing grants abort before service flips\n'

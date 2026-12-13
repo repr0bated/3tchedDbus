@@ -37,6 +37,7 @@ act_excluded_service() {
     case "$1" in
         3tched-fs|3tched-fs-*|threetched*|*3tchedfs*|*3tched-fs*) return 0 ;;
         op-grpc-bridge-*) return 0 ;;
+        op-chat-responder) return 0 ;;
         cozo-ublk|cozo-ublk-*|cozo-ublk*) return 0 ;;
         zeroclaw|zeroclaw-*|*zeroclaw*) return 0 ;;
         sddm|sddm-*) return 0 ;;
@@ -48,6 +49,7 @@ act_excluded_service() {
 act_excluded_binary() {
     case "$1" in
         3tched-fs|cozo-ublk|threetched|op-identity-accept|zeroclaw*) return 0 ;;
+        chat-route|op-chat-responder) return 0 ;;
     esac
     return 1
 }

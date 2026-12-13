@@ -18,10 +18,20 @@ cp -a -- "$real_repo/vendor/kiroween-ui/golden.pin.json" "$SOURCE_REPO/vendor/ki
 cp -a -- "$real_repo/vendor/kiroween-ui/ui/package-lock.json" "$SOURCE_REPO/vendor/kiroween-ui/ui/package-lock.json"
 cp -a -- "$real_repo/deploy/config/kiroween-ui-source.schema.json" "$SOURCE_REPO/deploy/config/"
 cp -a -- "$real_repo/deploy/config/kiroween-ui-manifest.schema.json" "$SOURCE_REPO/deploy/config/"
-for binary in op-grpc-bridge 3tched-fs opblob chat-route; do printf '#!/bin/sh\nexit 0\n' >"$WORK$NATIVE_ARTIFACT_DIR/$binary"; chmod 0755 "$WORK$NATIVE_ARTIFACT_DIR/$binary"; done
+for binary in op-grpc-bridge 3tched-fs opblob; do printf '#!/bin/sh\nexit 0\n' >"$WORK$NATIVE_ARTIFACT_DIR/$binary"; chmod 0755 "$WORK$NATIVE_ARTIFACT_DIR/$binary"; done
 digest=$(source_digest "$SOURCE_REPO")
 commit=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 record_build_receipt "$digest" "$commit" false
+verify_build_receipt "$WORK" "$SOURCE_REPO"
+# Reused Cargo targets can retain the retired guest runner and its host relay.
+for old in chat-route op-chat-responder; do
+    cp "$WORK$NATIVE_ARTIFACT_DIR/opblob" "$WORK$NATIVE_ARTIFACT_DIR/$old"
+done
+record_build_receipt "$digest" "$commit" false
+for old in chat-route op-chat-responder; do
+    [[ ! -e $WORK$NATIVE_ARTIFACT_DIR/$old ]]
+    jq -e --arg old "$old" '.artifacts | has($old) | not' "$WORK/opt/op-build/execution-receipt.json" >/dev/null
+done
 printf '{"plugins":{}}\n' >"$WORK/usr/share/op-dbus/plugin-blobs/.manifest.json"
 catsha=$(sha256sum "$WORK/usr/share/op-dbus/plugin-blobs/.manifest.json" | cut -d' ' -f1)
 jq -n --arg commit "$commit" --arg digest "$digest" --arg hash "$catsha" '{exit:0,source_commit:$commit,source_digest:$digest,catalog_manifest_sha256:$hash}' >"$WORK/opt/op-build/catalog-seal-receipt.json"

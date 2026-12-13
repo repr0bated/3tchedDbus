@@ -190,11 +190,14 @@ rocksdb_cache_harvest() {
     mv -T "$dir/.librocksdb.a.tmp" "$dir/librocksdb.a"
     log "cached RocksDB archive for cozorocks $version at $1/librocksdb.a (from ${newest#"$WORK"})"
 }
+# The browser streams through chat_sdk.Turn. Neither the old guest runner
+# nor the host relay that launches it belongs in the release.
+GOLDEN_EXCLUDES=(--exclude op-chat-interface --exclude op-chat-responder)
 plan_build() {
     plan_preflight
     would "bind $SOURCE_REPO at $WORK/opt/op-build.src (retained copy renamed once, kept); chroot $WORK; cd /opt/op-build.src"
     would "build caches in nested subvolume $WORK$BUILD_CACHE: ccache gcc/g++ (installed into the build OS if absent); target librocksdb.a harvested first, then linked via ROCKSDB_LIB_DIR"
-    would "paired retained schema capture; native --target x86_64-unknown-linux-gnu; CXXFLAGS='$BUILD_CXXFLAGS'; cargo build --workspace --release -j$JOBS"
+    would "paired retained schema capture; native --target x86_64-unknown-linux-gnu; CXXFLAGS='$BUILD_CXXFLAGS'; cargo build --workspace ${GOLDEN_EXCLUDES[*]} --release -j$JOBS"
     plan_ui_build
 }
 do_build() {
@@ -242,7 +245,8 @@ do_build() {
             THREETCHED_CAPTURE_BIN="$CAPTURE_BIN" THREETCHED_CAPTURE_MANIFEST="$CAPTURE_MANIFEST" \
             THREETCHED_CONFIG_DIR="$CAPTURE_CONFIG" "${cache_env[@]}" \
             HOME=/root PATH=/root/.cargo/bin:/usr/local/bin:/usr/bin:/bin \
-            sh -c 'cd /opt/op-build.src && exec /root/.cargo/bin/cargo build --workspace --release --target x86_64-unknown-linux-gnu -j"$1"' sh "$JOBS"
+            sh -c 'cd /opt/op-build.src && exec /root/.cargo/bin/cargo build --workspace "$@"' sh \
+                "${GOLDEN_EXCLUDES[@]}" --release --target x86_64-unknown-linux-gnu -j"$JOBS"
     )
     rocksdb_cache_harvest "$rocks_dir"
     record_build_receipt "$digest" "$commit" "$dirty"

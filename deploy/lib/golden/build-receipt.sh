@@ -72,14 +72,20 @@ capture_pair() {
     CAPTURE_CONFIG=${THREETCHED_CONFIG_DIR:-/opt/op-build/owner-capture/config}
     [[ $CAPTURE_CONFIG == /opt/op-build/* && $CAPTURE_CONFIG != *..* ]] || die 'capture config must remain isolated inside the build OS'
 }
+# Cargo --exclude does not clean prior builds. Both the visible target and
+# the directory under its bind mount can survive across Golden releases.
+RETIRED_CHAT_BINARIES=(chat-route op-chat-responder)
 record_build_receipt() {
     local digest=$1 commit=$2 dirty=$3 artifacts='{}' path name sha tmp
     [[ $(source_digest "$SOURCE_REPO") == "$digest" ]] || die 'source changed during the build; receipt refused'
+    for name in "${RETIRED_CHAT_BINARIES[@]}"; do
+        rm -f -- "$WORK$NATIVE_ARTIFACT_DIR/$name" || die "cannot retire $name"
+    done
     while IFS= read -r -d '' path; do
         name=${path##*/}; sha=$(sha256sum "$path" | cut -d' ' -f1)
         artifacts=$(jq -c --arg name "$name" --arg sha "$sha" '. + {($name):$sha}' <<<"$artifacts")
     done < <(find "$WORK$NATIVE_ARTIFACT_DIR" -maxdepth 1 -type f -executable -print0)
-    jq -e 'has("op-grpc-bridge") and has("3tched-fs") and has("opblob") and has("chat-route")' <<<"$artifacts" >/dev/null || die 'required build artifacts absent'
+    jq -e 'has("op-grpc-bridge") and has("3tched-fs") and has("opblob")' <<<"$artifacts" >/dev/null || die 'required build artifacts absent'
     tmp=$(mktemp "$WORK/opt/op-build/.execution-receipt.XXXXXX")
     jq -n --arg commit "$commit" --argjson dirty "$dirty" --arg repo "$SOURCE_REPO" --arg digest "$digest" \
         --arg artifact_dir "$NATIVE_ARTIFACT_DIR" --arg at "$(date -u +%FT%TZ)" --argjson artifacts "$artifacts" \
@@ -91,7 +97,15 @@ record_build_receipt() {
 verify_build_receipt() {
     local base=$1 source_root=${2:-} receipt=$1/opt/op-build/execution-receipt.json name sha
     [[ -f $receipt && ! -L $receipt ]] || die 'successful execution receipt required'
-    jq -e --arg dir "$NATIVE_ARTIFACT_DIR" '.exit==0 and (.source_commit|test("^[0-9a-f]{40}$")) and (.source_digest|test("^[0-9a-f]{64}$")) and .artifact_dir==$dir and (.artifacts|type=="object") and (.artifacts|has("op-grpc-bridge") and has("3tched-fs") and has("opblob") and has("chat-route"))' "$receipt" >/dev/null || die 'invalid execution provenance'
+    jq -e --arg dir "$NATIVE_ARTIFACT_DIR" '.exit==0 and (.source_commit|test("^[0-9a-f]{40}$")) and (.source_digest|test("^[0-9a-f]{64}$")) and .artifact_dir==$dir and (.artifacts|type=="object") and (.artifacts|has("op-grpc-bridge") and has("3tched-fs") and has("opblob"))' "$receipt" >/dev/null || die 'invalid execution provenance'
+    # Historical snapshots still verify every original pin. A new seal or
+    # cut must not accept a pre-retirement build or a repopulated target.
+    if [[ -n $source_root ]]; then
+        for name in "${RETIRED_CHAT_BINARIES[@]}"; do
+            [[ ! -e $base$NATIVE_ARTIFACT_DIR/$name && ! -L $base$NATIVE_ARTIFACT_DIR/$name ]] ||
+                die "retired artifact in build target: $name"
+        done
+    fi
     [[ -z $source_root || $(source_digest "$source_root") == "$(jq -er .source_digest "$receipt")" ]] ||
         die "source $source_root differs from execution receipt"
     while IFS=$'\t' read -r name sha; do
@@ -142,6 +156,8 @@ stage_mounted_target_artifacts() {
         parent=$1 release=$2 stage=$3
         umount -- "$parent"
         mkdir -p -- "$release"
+        shift 3
+        for name in "$@"; do rm -f -- "$release/$name"; done
         shopt -s nullglob
         for path in "$stage"/*; do
             name=${path##*/}
@@ -149,7 +165,7 @@ stage_mounted_target_artifacts() {
             mv -T -- "$release/.$name.tmp" "$release/$name"
         done
         sync -f "$release"
-    ' bash "$parent" "$release" "$stage" || die 'could not copy receipt artifacts under the target bind'
+    ' bash "$parent" "$release" "$stage" "${RETIRED_CHAT_BINARIES[@]}" || die 'could not copy receipt artifacts under the target bind'
     rm -rf -- "$stage"
     log "copied receipt artifacts onto the directory under the target bind"
 }

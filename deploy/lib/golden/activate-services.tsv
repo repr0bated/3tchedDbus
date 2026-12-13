@@ -9,7 +9,6 @@
 # Hard exclusions (3tched-fs, threetched*, cozo-ublk*,
 # zeroclaw*, sddm*, XanMod kernel) are enforced in activate.sh, not here.
 op-mcp-door	op-mcp-door	/usr/local/bin/op-mcp-door	stable:5
-op-chat-responder	op-chat-responder	/usr/local/bin/op-chat-responder	stable:5
 op-of-controller	op-of-controller	/usr/local/bin/op-of-controller	stable:5
 op-grpc-bridge	op-grpc-bridge	/usr/local/libexec/op-dbus/bin/op-grpc-bridge	stable:5
 op-web	op-web-server	/usr/local/libexec/op-dbus/bin/op-web-server	stable:5
