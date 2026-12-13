@@ -14,6 +14,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
+use super::common::llm_projection::UiSurface;
 use _3tched_fs::threetched_surface::{SurfaceSnapshot, ThreetchedSurface};
 use anyhow::{Context, Result, bail, ensure};
 use async_trait::async_trait;
@@ -30,6 +31,193 @@ pub const PLUGIN_NAME: &str = "threetched";
 const VERSION: &str = "1.0.0";
 const MANIFEST_FORMAT: &str = "opdbus.threetched.v2";
 
+pub const PICKER_OPTIONS: &str = "PickerOptions";
+pub const PICKER_SELECTION: &str = "PickerSelection";
+pub const PICKER_SELECT: &str = "PickerSelect";
+pub const PICKER_READ_CAPABILITY: &str = "cap.software.threetched.picker.read@v1";
+pub const PICKER_SELECT_CAPABILITY: &str = "cap.software.threetched.picker.select@v1";
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PickerOptionsInput {}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PickerMode {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PickerProvider {
+    #[serde(rename = "ref")]
+    pub ref_: String,
+    pub label: String,
+    pub models: Vec<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PickerOptionsOutput {
+    pub modes: Vec<PickerMode>,
+    pub providers: Vec<PickerProvider>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PickerModeInput {
+    pub mode: super::project::ChatMode,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PickerSelection {
+    pub mode: String,
+    pub provider: String,
+    pub model: String,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PickerSelectInput {
+    pub mode: super::project::ChatMode,
+    pub provider: String,
+    pub model: String,
+}
+
+/// Resolve the local definitions emitted by ZeroClaw's `config schema`.
+/// Never follow a reference outside the manifest-verified capture.
+fn picker_node<'a>(config: &'a Value, mut node: &'a Value) -> Result<&'a Value> {
+    let mut remaining = config["$defs"].as_object().map_or(0, |defs| defs.len());
+    while let Some(reference) = node.get("$ref") {
+        ensure!(remaining > 0, "cyclic or missing picker schema definition");
+        remaining -= 1;
+        let pointer = reference
+            .as_str()
+            .and_then(|r| r.strip_prefix('#'))
+            .filter(|path| path.starts_with("/$defs/"))
+            .context("picker schema reference is not local")?;
+        node = config
+            .pointer(pointer)
+            .with_context(|| format!("unresolved picker schema reference #{pointer}"))?;
+    }
+    Ok(node)
+}
+
+/// `agents` and each typed `providers.models` family are alias maps. Keep
+/// field documentation on the property even when its type is a reference.
+fn picker_description<'a>(config: &'a Value, aliases: &'a Value, field: &str) -> Result<&'a str> {
+    let map = picker_node(config, aliases)?;
+    let entry = picker_node(config, &map["additionalProperties"])?;
+    let property = &entry["properties"][field];
+    let leaf = picker_node(config, property)?;
+    let ty = &leaf["type"];
+    ensure!(
+        ty == "string"
+            || (field == "model" && ty.as_array().is_some_and(|types| {
+                types.len() == 2 && types.iter().any(|t| t == "string")
+                    && types.iter().any(|t| t == "null")
+            })),
+        "native picker field {field} is not a string"
+    );
+    property
+        .get("description")
+        .or_else(|| leaf.get("description"))
+        .and_then(Value::as_str)
+        .filter(|text| !text.trim().is_empty())
+        .with_context(|| format!("native picker field {field} has no description"))
+}
+
+fn picker_surfaces(config: &Value) -> Result<Vec<UiSurface>> {
+    let properties = &config["properties"];
+    let provider = picker_description(config, &properties["agents"], "model_provider")?;
+    let providers = picker_node(config, &properties["providers"])?;
+    let models = picker_node(config, &providers["properties"]["models"])?;
+    let families = models["properties"]
+        .as_object()
+        .context("native picker has no typed model provider families")?;
+    // Each family flattens the same ModelProviderConfig into its alias type.
+    // A single control must describe every family, never just the first one.
+    let mut model = None;
+    for (family, aliases) in families {
+        let description = picker_description(config, aliases, "model")
+            .with_context(|| format!("native picker provider family {family}"))?;
+        ensure!(
+            model.is_none_or(|previous| previous == description),
+            "native model descriptions differ for provider family {family}"
+        );
+        model = Some(description);
+    }
+    let model = model.context("native picker has no model field")?;
+    let purpose = serde_json::json!({
+        "picker": 3,
+        "controls": [
+            {"field": "mode", "label": "Chat mode", "source": "modes"},
+            {"field": "project", "label": "Project", "source": "projects"},
+            {
+                "field": "provider", "label": "Provider", "source": "providers",
+                "binding": "agents.<alias>.model_provider", "description": provider
+            },
+            {
+                "field": "model", "label": "Model", "source": "providers[].models",
+                "binding": "providers.models.<type>.<alias>.model", "description": model
+            }
+        ],
+        "actions": {
+            "context": "project.get_context",
+            "projects": "project.list",
+            "mode": "project.select_context",
+            "options": format!("{PLUGIN_NAME}.{PICKER_OPTIONS}"),
+            "selection": format!("{PLUGIN_NAME}.{PICKER_SELECTION}"),
+            "select": format!("{PLUGIN_NAME}.{PICKER_SELECT}")
+        }
+    });
+    Ok(vec![
+        UiSurface {
+            path: "/chat".into(),
+            name: "chat.picker".into(),
+            schema: "threetched.chat.picker".into(),
+            purpose: purpose.to_string(),
+        },
+        // The existing promotion gallery. The page opens GalleryPanel when
+        // this surface is present.
+        UiSurface {
+            path: "/gallery".into(),
+            name: "gallery".into(),
+            schema: "json_render.gallery".into(),
+            purpose: "gallery".into(),
+        },
+    ])
+}
+
+fn picker_methods() -> Vec<MethodDecl> {
+    use super::plugin_scaffold_helpers::method_decl_from_schemars_with_output;
+    vec![
+        method_decl_from_schemars_with_output::<PickerOptionsInput, PickerOptionsOutput>(
+            PICKER_OPTIONS,
+            SideEffect::Read,
+            true,
+            PICKER_READ_CAPABILITY,
+            "obs.service.threetched.picker.options@v1",
+        ),
+        method_decl_from_schemars_with_output::<PickerModeInput, PickerSelection>(
+            PICKER_SELECTION,
+            SideEffect::Read,
+            true,
+            PICKER_READ_CAPABILITY,
+            "obs.service.threetched.picker.selection@v1",
+        ),
+        method_decl_from_schemars_with_output::<PickerSelectInput, PickerSelection>(
+            PICKER_SELECT,
+            SideEffect::Mutation,
+            true,
+            PICKER_SELECT_CAPABILITY,
+            "obs.service.threetched.picker.select@v1",
+        ),
+    ]
+}
+
 /// Immutable discovery evidence, never a copy of the running configuration.
 /// Capture selectors are build/seal inputs; these paths select the installed
 /// runtime and stay identical when the candidate is staged into a release.
@@ -42,6 +230,10 @@ pub struct ThreetchedState {
     pub binary_sha256: String,
     pub manifest_sha256: String,
     pub surface: Value,
+    /// The one chat picker. Empty on a previously sealed descriptor; capture
+    /// fills the `chat.picker` entry.
+    #[serde(default)]
+    pub ui_surfaces: Vec<UiSurface>,
 }
 
 struct Captured {
@@ -194,6 +386,7 @@ fn capture() -> Result<Captured> {
         binary_sha256: surface.binary_sha256().to_owned(),
         manifest_sha256,
         surface: serde_json::to_value(surface.snapshot())?,
+        ui_surfaces: picker_surfaces(surface.schema_json())?,
     };
     Ok(Captured {
         state,
@@ -289,6 +482,23 @@ fn schema_from_capture(captured: &Captured) -> Result<PluginSchema> {
                 subid,
             },
         );
+    }
+    for method in picker_methods() {
+        let capability = method
+            .required_capability
+            .clone()
+            .expect("picker method capability");
+        schema.capabilities.insert(
+            capability.clone(),
+            CapabilityDecl {
+                id: capability,
+                description: format!("Chat picker method {}.", method.name),
+            },
+        );
+        schema
+            .subids
+            .insert(method.name.clone(), method.subid.clone());
+        schema.methods.insert(method.name.clone(), method);
     }
     ensure!(
         !schema.methods.is_empty(),
@@ -510,8 +720,14 @@ fn prepare_command(method: &str, value: &Value, source: &ThreetchedState) -> Res
     Ok(command)
 }
 
-fn subsidiary_config_capabilities() -> [String; 3] {
-    ["config.get", "config.list", "config.set"].map(|method| command_policy(method).0)
+fn subsidiary_config_capabilities() -> [String; 5] {
+    [
+        command_policy("config.get").0,
+        command_policy("config.list").0,
+        command_policy("config.set").0,
+        PICKER_READ_CAPABILITY.to_owned(),
+        PICKER_SELECT_CAPABILITY.to_owned(),
+    ]
 }
 
 /// `config.set` and `config.patch` write the file and leave the gateway's
@@ -952,6 +1168,7 @@ esac
                 binary_sha256: surface.binary_sha256().into(),
                 manifest_sha256: "a".repeat(64),
                 surface: serde_json::to_value(surface.snapshot()).unwrap(),
+                ui_surfaces: Vec::new(), // The CLI fixture has no agent or provider config.
             },
             surface,
             version: "0.0.1".into(),
