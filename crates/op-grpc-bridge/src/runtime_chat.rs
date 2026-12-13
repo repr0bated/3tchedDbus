@@ -1532,34 +1532,38 @@ pub(super) async fn chat_agent_alias(
     ctx: &BackendContext<'_>,
     mode: op_plugins::state_plugins::project::ChatMode,
 ) -> Result<String> {
+    agent_alias_for_caller(ctx.runtime, ctx.caller, mode).await
+}
+
+async fn agent_alias_for_caller(
+    runtime: &Runtime,
+    caller: &VerifiedCaller,
+    mode: op_plugins::state_plugins::project::ChatMode,
+) -> Result<String> {
     use op_plugins::state_plugins::project::ChatMode;
-    match mode {
-        ChatMode::ControlPlane => {
-            // A subsidiary's Admin mode (guest root) is root for this container
-            // only: use its native agent, never the host control_plane route.
-            if let Some(alias) = subsidiary_agent_alias(ctx).await? {
-                if crate::gateway_chat::agent_exists(&alias).await? {
-                    return Ok(alias);
-                }
-                anyhow::bail!(
-                    "subsidiary control-plane mode has no native agent; refusing host control_plane"
-                );
-            }
-            Ok("control_plane".into())
+    if mode == ChatMode::Accountability {
+        return Ok("accountability".into());
+    }
+    let scope = crate::runtime::subsidiary::caller_scope(runtime, caller).await?;
+    if mode == ChatMode::UiRender {
+        return gateway_picker::render_chat_alias(runtime, caller, scope).await;
+    }
+    if let Some(scope) = scope {
+        let id = uuid::Uuid::parse_str(scope.native_uuid()).context("invalid subsidiary native UUID")?;
+        let alias = format!("subsidiary_{}", id.simple());
+        if crate::gateway_chat::agent_exists(&alias).await? {
+            return Ok(alias);
         }
-        ChatMode::Accountability => Ok("accountability".into()),
-        ChatMode::UiRender => {
-            let scope = crate::runtime::subsidiary::resolve(ctx).await?;
-            gateway_picker::render_chat_alias(ctx.runtime, ctx.caller, scope).await
-        }
-        _ => {
-            if let Some(alias) = subsidiary_agent_alias(ctx).await?
-                && crate::gateway_chat::agent_exists(&alias).await?
-            {
-                return Ok(alias);
-            }
-            Ok("dashboard".into())
-        }
+        // A subsidiary's Admin mode is root for its own container only.
+        ensure!(
+            mode != ChatMode::ControlPlane,
+            "subsidiary control-plane mode has no native agent; refusing host control_plane"
+        );
+    }
+    if mode == ChatMode::ControlPlane {
+        Ok("control_plane".into())
+    } else {
+        Ok("dashboard".into())
     }
 }
 

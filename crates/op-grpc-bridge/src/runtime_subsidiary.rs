@@ -102,6 +102,14 @@ pub(crate) async fn resolve(ctx: &BackendContext<'_>) -> Result<Option<Scope>, R
     resolve_caller(ctx.runtime, ctx.caller).await
 }
 
+/// The caller's subsidiary scope, when this identity is a subsidiary container.
+pub(crate) async fn caller_scope(
+    runtime: &Runtime,
+    caller: &VerifiedCaller,
+) -> Result<Option<Scope>, RuntimeError> {
+    resolve_caller(runtime, caller).await
+}
+
 async fn resolve_caller(runtime: &Runtime, caller: &VerifiedCaller) -> Result<Option<Scope>, RuntimeError> {
     let store = runtime.identity_store().clone();
     let session = caller.session_id.clone();
