@@ -10,6 +10,8 @@ The prior runtime9 selector pair was restored byte-for-byte, with projection opt
 
 Local annotated source snapshots only: `archive/od-130-native-reversal-before-20261213T085653Z` → tree `2d5145c0bf04128b5b36b1763a29d865a1684b56` (12 originals); `archive/od-130-native-reversal-20261213T085653Z` → tree `3d323ce0035e4ff5cd554853b42f7d52bb74ffb6` (same paths plus the two reversal modules). Compare these partial trees for the recovery changes. Neither is a checkout or release. The targeted maintenance build used uncommitted prerequisites including `browser_login_owner.rs` and projection support absent from dev; this handoff does not integrate the Rust changes or install the maintenance binary.
 
+The reviewable recovery source delta is [`.archive/od-130-native-reversal.diff`](.archive/od-130-native-reversal.diff). It includes only the changes between those two trees, not the pre-existing local prerequisites. This is a source archive, not standalone Rust integrated on dev.
+
 ## 2026-12-13 07:38:20Z — Codex OD-130 — authorized recovery blocked by missing inverse
 
 Supersedes only the earlier pending authorization: the owner authorized Jeremy recovery and rollback to Golden 450. Do not request that approval again. Bridge and adapter running; Jeremy STOPPED; Golden 452 active, 450 prior, transaction committed. Read-only `3tched-fs describe --container-bound` via the 452 chatbot namespace succeeded. No deployed inverse or abort covers the failed post-exchange journal. Cozo `identity_transactions/native_upgrade.rs` (`next_phase`, `check_fence`) permits forward recovery, not reversal. No live changes or checks beyond readiness.

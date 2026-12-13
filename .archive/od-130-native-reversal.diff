@@ -1,0 +1,1745 @@
+diff --git a/crates/op-container/src/lib.rs b/crates/op-container/src/lib.rs
+index c6aba3a8a8f2b2ec2cda3fd802120444b0f91c2d..e75bd389534dbcfa81e80e5eaae21e52626ef7a5 100644
+--- a/crates/op-container/src/lib.rs
++++ b/crates/op-container/src/lib.rs
+@@ -12,6 +12,9 @@
+ mod btrfs;
+ pub mod seed;
+ mod upgrade;
+-pub use upgrade::{RootUpgradeReceipt, inspect_upgrade, upgrade_from_seed};
++pub use upgrade::{
++    ProjectedExchangePins, ProjectedExchangeState, RootUpgradeReceipt, inspect_projected_exchange,
++    inspect_upgrade, restore_projected_exchange, upgrade_from_seed,
++};
+ 
+ pub use seed::{SeedContainer, SeedLocation, create_from_seed, inspect_container, inspect_seed};
+diff --git a/crates/op-container/src/upgrade.rs b/crates/op-container/src/upgrade.rs
+index 503731eb30aab0de790ec15be2f1027b7f4689e9..83c318c78c16a21d9dfbe5d8c0121d364ed04c10 100644
+--- a/crates/op-container/src/upgrade.rs
++++ b/crates/op-container/src/upgrade.rs
+@@ -4,6 +4,7 @@ use crate::{
+     seed::{SeedContainer, SeedLocation, inspect_seed, read_backup, write_new_file},
+ };
+ use anyhow::{Context, Result, ensure};
++use std::fs::File;
+ use std::io::Read;
+ use std::os::fd::FromRawFd as _;
+ use std::os::fd::AsRawFd as _;
+@@ -253,6 +254,190 @@ pub fn inspect_upgrade(
+     })
+ }
+ 
++/// Both identities come from the original exchange journal and its pinned
++/// plan. The rollback name is evidence to compare, not a path selector.
++#[derive(Clone, Debug)]
++pub struct ProjectedExchangePins {
++    pub name: String,
++    pub operation_digest: String,
++    pub rollback_name: String,
++    pub old_root_id: u64,
++    pub old_root_uuid: uuid::Uuid,
++    pub old_parent_uuid: uuid::Uuid,
++    pub new_root_id: u64,
++    pub new_root_uuid: uuid::Uuid,
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
++pub enum ProjectedExchangeState {
++    Exchanged,
++    Restored,
++}
++
++struct HeldExchange {
++    containers: File,
++    old: File,
++    new: File,
++    rollback: String,
++}
++
++const WRAPPER_IDENTITY: &str = "projected exchange wrapper identity failed";
++const ANCESTRY: &str = "projected exchange ancestry failed";
++const ROOTFS: &str = "projected exchange rootfs failed";
++
++fn exchange_wrapper(parent: &File, name: &str, location: &SeedLocation) -> Result<File> {
++    // Incus may protect each wrapper as host root or as the isolated UID.
++    // Reapply the same ownership and mode policy on every named reopen.
++    btrfs::open_volume(parent, name.as_bytes(), location.expected_container_uid)
++        .context(WRAPPER_IDENTITY)?
++        .context(WRAPPER_IDENTITY)
++}
++
++fn exchange_directory(location: &SeedLocation) -> Result<File> {
++    let state = btrfs::open_absolute_dir(&location.incus_dir)?;
++    let pools = btrfs::open_dir(&state, b"storage-pools")?.context("Incus storage-pools absent")?;
++    let pool = btrfs::open_dir(&pools, location.pool.as_bytes())?.context("native pool absent")?;
++    let mount = btrfs::mount_id(&pool)?;
++    let containers = btrfs::open_dir(&pool, b"containers")?.context("containers absent")?;
++    ensure!(
++        mount != btrfs::mount_id(&pools)?
++            && pool.metadata()?.ino() == btrfs::SUBVOL_ROOT_INO
++            && Some(uuid::Uuid::from_bytes(btrfs::fsid(&pool)?)) == location.expected_pool_fsid
++            && btrfs::mount_id(&containers)? == mount,
++        "projected exchange pool, FSID or containers mount changed"
++    );
++    Ok(containers)
++}
++
++fn same_directory(held: &File, named: &File) -> Result<bool> {
++    let a = held.metadata()?;
++    let b = named.metadata()?;
++    Ok(a.dev() == b.dev() && a.ino() == b.ino() && btrfs::mount_id(held)? == btrfs::mount_id(named)?)
++}
++
++impl HeldExchange {
++    fn open(
++        location: &SeedLocation,
++        pins: &ProjectedExchangePins,
++        exclusive: bool,
++    ) -> Result<(Self, ProjectedExchangeState)> {
++        let rollback = rollback_name(&pins.name, &pins.operation_digest)?;
++        ensure!(
++            rollback == pins.rollback_name
++                && location.incus_dir == std::path::Path::new("/var/lib/incus")
++                && location.pool == "3tched-pool"
++                && location.seed_dir == "images"
++                && location.expected_pool_fsid.is_some_and(|id| !id.is_nil())
++                && location.expected_container_uid.is_some_and(|uid| uid >= 65536)
++                && location.expected_seed_uuid.is_some_and(|id| !id.is_nil() && id != pins.old_parent_uuid)
++                && location.expected_seed_treeid.is_some_and(|id| id >= 256)
++                && location.expected_metadata_sha256.is_some()
++                && pins.old_root_id >= 256 && pins.new_root_id >= 256
++                && pins.old_root_id != pins.new_root_id
++                && !pins.old_parent_uuid.is_nil()
++                && !pins.old_root_uuid.is_nil() && !pins.new_root_uuid.is_nil()
++                && pins.old_root_uuid != pins.new_root_uuid,
++            "incomplete or inconsistent projected exchange pins"
++        );
++        let containers = exchange_directory(location).context(WRAPPER_IDENTITY)?;
++        if exclusive {
++            // Serialize the observation and the one possible rename, not just
++            // the rename: a concurrent replay must never toggle the pair back.
++            containers.try_lock().context("native exchange directory is busy")?;
++        }
++        let current = exchange_wrapper(&containers, &pins.name, location)?;
++        let retained = exchange_wrapper(&containers, &rollback, location)?;
++        let active = btrfs::subvolume_info(&current).context(WRAPPER_IDENTITY)?;
++        let (old, new, state) = if active.uuid == *pins.old_root_uuid.as_bytes() {
++            (current, retained, ProjectedExchangeState::Restored)
++        } else {
++            (retained, current, ProjectedExchangeState::Exchanged)
++        };
++        let pair = Self { containers, old, new, rollback };
++        pair.prove(location, pins, state)?;
++        Ok((pair, state))
++    }
++
++    fn prove(
++        &self,
++        location: &SeedLocation,
++        pins: &ProjectedExchangePins,
++        state: ProjectedExchangeState,
++    ) -> Result<()> {
++        inspect_seed(location).context(ANCESTRY)?;
++        let seed = location.expected_seed_uuid.context(ANCESTRY)?;
++        let named = exchange_directory(location).context(WRAPPER_IDENTITY)?;
++        ensure!(
++            same_directory(&self.containers, &named)?
++                && btrfs::open_dir(&named, format!(".{}.seed", pins.name).as_bytes())?.is_none(),
++            "native containers directory changed or seed creation is unresolved"
++        );
++        let mount = btrfs::mount_id(&named)?;
++        let fsid = btrfs::fsid(&named)?;
++        let (old_name, new_name) = match state {
++            ProjectedExchangeState::Exchanged => (&self.rollback, &pins.name),
++            ProjectedExchangeState::Restored => (&pins.name, &self.rollback),
++        };
++        for (root, name, id, uuid, parent) in [
++            (&self.old, old_name, pins.old_root_id, pins.old_root_uuid, pins.old_parent_uuid),
++            (&self.new, new_name, pins.new_root_id, pins.new_root_uuid, seed),
++        ] {
++            let path = exchange_wrapper(&named, name, location)?;
++            let info = btrfs::subvolume_info(root).context(WRAPPER_IDENTITY)?;
++            let meta = root.metadata().context(WRAPPER_IDENTITY)?;
++            ensure!(
++                same_directory(root, &path).context(WRAPPER_IDENTITY)?
++                    && btrfs::mount_id(root).context(WRAPPER_IDENTITY)? == mount
++                    && btrfs::fsid(root).context(WRAPPER_IDENTITY)? == fsid
++                    && meta.ino() == btrfs::SUBVOL_ROOT_INO
++                    && info.treeid == id && info.uuid == *uuid.as_bytes()
++                    && info.flags & btrfs::SUBVOL_RDONLY == 0,
++                WRAPPER_IDENTITY
++            );
++            ensure!(info.parent_uuid == *parent.as_bytes(), ANCESTRY);
++            // A completed inverse can be observed after the owner has
++            // restarted the prior guest. Prove its host wrapper, not the
++            // running guest's interior. Only the retained root has a marker.
++            if state == ProjectedExchangeState::Restored && id == pins.old_root_id {
++                continue;
++            }
++            let rootfs = btrfs::open_dir(root, b"rootfs").context(ROOTFS)?.context(ROOTFS)?;
++            ensure!(
++                btrfs::mount_id(&rootfs).context(ROOTFS)? == mount
++                    && rootfs.metadata().context(ROOTFS)?.dev() == meta.dev(),
++                ROOTFS
++            );
++        }
++        guest_transport(&self.new, false).context("projected exchange marker failed")
++    }
++}
++
++/// Read-only: prove both original writable roots in exactly one orientation.
++/// The identity owner checks power separately, including on post-start replay.
++pub fn inspect_projected_exchange(
++    location: &SeedLocation,
++    pins: &ProjectedExchangePins,
++) -> Result<ProjectedExchangeState> {
++    Ok(HeldExchange::open(location, pins, false)?.1)
++}
++
++/// Only the identity recovery owner, after durable inverse intent and a
++/// fresh stopped-UUID proof, may restore this pair. Neither root is deleted.
++pub fn restore_projected_exchange(
++    location: &SeedLocation,
++    pins: &ProjectedExchangePins,
++) -> Result<ProjectedExchangeState> {
++    let (pair, state) = HeldExchange::open(location, pins, true)?;
++    if state == ProjectedExchangeState::Exchanged {
++        btrfs::exchange(&pair.containers, pair.rollback.as_bytes(), pins.name.as_bytes())?;
++    }
++    // A previous attempt may have returned an error after the rename. Never
++    // swap on error; even a restored replay must cross the durability barrier.
++    btrfs::syncfs(&pair.containers)?;
++    pair.prove(location, pins, ProjectedExchangeState::Restored)?;
++    Ok(ProjectedExchangeState::Restored)
++}
++
+ #[cfg(test)]
+ mod tests {
+     #[test]
+diff --git a/crates/op-cozo-store/src/identity_transactions.rs b/crates/op-cozo-store/src/identity_transactions.rs
+index 2eb1b2f71f03992d6c16ce858237143d2e57eb7f..c5fbd9b308f979bebca6584f4a4d72811827fc1d 100644
+--- a/crates/op-cozo-store/src/identity_transactions.rs
++++ b/crates/op-cozo-store/src/identity_transactions.rs
+@@ -439,6 +439,44 @@ fn options_mismatch_expected(root: &File, expected: &[u8]) -> std::result::Resul
+ }
+ 
+ impl PersistentIdentityBoundary {
++    pub(super) fn existing(path: &Path, private: bool) -> std::result::Result<Self, CozoError> {
++        if !path.is_absolute() {
++            return Err(err("offline identity maintenance requires an absolute store path"));
++        }
++        let boundary = Self {
++            path: path.into(),
++            root: open_directory(path, false)?,
++            data: open_directory(&path.join("data"), false)?,
++            custom_options: false,
++            private,
++            expected_options: SPARSE_ROCKSDB_OPTIONS,
++        };
++        // Cozo derives create_if_missing from the *absence* of its manifest.
++        // Require the existing engine as well as that manifest and our options.
++        for (dir, name) in [(&boundary.root, "manifest"), (&boundary.data, "CURRENT")] {
++            let raw = nix::fcntl::openat(
++                Some(dir.as_raw_fd()),
++                name,
++                OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC,
++                Mode::empty(),
++            )
++            .map_err(native)?;
++            // SAFETY: openat returned a newly owned descriptor.
++            let marker = unsafe { File::from_raw_fd(raw) };
++            let metadata = marker.metadata().map_err(native)?;
++            if !metadata.is_file()
++                || metadata.len() == 0
++                || metadata.uid() != nix::unistd::geteuid().as_raw()
++                || metadata.mode() & 0o022 != 0
++                || metadata.nlink() != 1
++            {
++                return Err(err("offline identity store marker is not a protected regular file"));
++            }
++        }
++        boundary.require_default_layout()?;
++        Ok(boundary)
++    }
++
+     pub(super) fn open(path: &Path) -> std::result::Result<Self, CozoError> {
+         Self::open_with_profile(path, false, SPARSE_ROCKSDB_OPTIONS)
+     }
+@@ -1077,6 +1115,7 @@ impl CozoGraphShuttle {
+         }
+         let tx = self.db.multi_transaction(true);
+         let (actual, _) = read_one(&tx, session_id)?;
++        native_upgrade::require_settled(&tx, session_id)?;
+         let previous = read_seed_provision_journal_in_tx(&tx, session_id)?;
+         if actual != *expected_identity {
+             return Err(err("seed provision identity revision changed"));
+@@ -1253,6 +1292,7 @@ impl CozoGraphShuttle {
+         }
+         let tx = self.db.multi_transaction(true);
+         let (actual_identity, _) = read_one(&tx, session_id)?;
++        native_upgrade::require_settled(&tx, session_id)?;
+         if actual_identity.record.is_none() || &actual_identity != expected_identity {
+             return Err(err("root repair identity revision changed"));
+         }
+diff --git a/crates/op-cozo-store/src/identity_transactions/native_upgrade.rs b/crates/op-cozo-store/src/identity_transactions/native_upgrade.rs
+index ef7b732ff65e294904d01ebc276fbb80e6703db0..10d935aa5f8055baa2b99cc5970e298944fe2c80 100644
+--- a/crates/op-cozo-store/src/identity_transactions/native_upgrade.rs
++++ b/crates/op-cozo-store/src/identity_transactions/native_upgrade.rs
+@@ -2,6 +2,8 @@
+ use super::*;
+ use sha2::{Digest, Sha256};
+ 
++mod reversal;
++
+ #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+ #[serde(deny_unknown_fields)]
+ pub struct NativeRootUpgradeJournal {
+@@ -25,7 +27,14 @@ pub struct NativeRootUpgradeJournal {
+ /// Projection is an opt-in on the signed-in human's exact receipt plan,
+ /// never inferred from an observed device or an incidental guest setting.
+ fn valid(journal: &NativeRootUpgradeJournal) -> std::result::Result<bool, CozoError> {
+-    let plan: Value = serde_json::from_str(&journal.plan_json)?;
++    validate_plan(journal, &serde_json::from_str(&journal.plan_json)?, false)
++}
++
++fn validate_plan(
++    journal: &NativeRootUpgradeJournal,
++    plan: &Value,
++    require_pinned_human: bool,
++) -> std::result::Result<bool, CozoError> {
+     let project = match plan.get("project_human_ui") {
+         None => false,
+         Some(Value::Bool(value)) => *value,
+@@ -86,7 +95,7 @@ fn valid(journal: &NativeRootUpgradeJournal) -> std::result::Result<bool, CozoEr
+     {
+         return Err(err("invalid own-native-root upgrade journal"));
+     }
+-    if project {
++    if project || require_pinned_human {
+         let current = &plan["current"];
+         let sid = &journal.expected.session_id;
+         if !human_self || !receipt_pinned || !old.active || old.session_id != *sid
+@@ -104,7 +113,7 @@ fn valid(journal: &NativeRootUpgradeJournal) -> std::result::Result<bool, CozoEr
+             || current["instance_etag"].as_str().is_none_or(|etag| etag.trim().is_empty())
+             || hex::encode(Sha256::digest(journal.plan_json.as_bytes())) != journal.plan_sha256
+             || !clean_provision_instance_binding_matches(&old.instance_json, &journal.native_before_json)
+-            || !projection_pin_matches(&current["instance"], &journal.native_before_json, &plan, false)
++            || !projection_pin_matches(&current["instance"], &journal.native_before_json, plan, false)
+         {
+             return Err(err("projection requires a pinned active human self upgrade"));
+         }
+@@ -147,7 +156,7 @@ fn valid(journal: &NativeRootUpgradeJournal) -> std::result::Result<bool, CozoEr
+                 return Err(err("projected mount requires stopped native proof"));
+             }
+             if matches!(journal.phase.as_str(), "running" | "identity-committed")
+-                && (!projection_pin_matches(&hardened, &journal.native_after_json, &plan, true)
++                && (!projection_pin_matches(&hardened, &journal.native_after_json, plan, true)
+                     || !native_root_policy_transition_matches_for_upgrade(
+                         &old.instance_json,
+                         &journal.native_after_json,
+@@ -216,6 +225,16 @@ pub(super) fn read(
+     latest(tx, sid, None).map(|(journal, _)| journal)
+ }
+ 
++pub(super) fn require_settled(
++    tx: &MultiTransaction,
++    sid: &str,
++) -> std::result::Result<(), CozoError> {
++    if read(tx, sid)?.is_some_and(|journal| journal.committed_revision == 0) {
++        return Err(err("storage maintenance blocked by unresolved native root upgrade"));
++    }
++    Ok(())
++}
++
+ fn latest(
+     tx: &MultiTransaction,
+     sid: &str,
+@@ -327,7 +346,11 @@ impl CozoGraphShuttle {
+             .identity_transaction
+             .lock()
+             .map_err(|_| err("identity owner poisoned"))?;
++        let has_archive = reversal::archive_exists(self)?;
+         let tx = self.db.multi_transaction(true);
++        if has_archive {
++            reversal::reject_rearm(&tx, &journal)?;
++        }
+         if let Some(old) = read(&tx, &journal.expected.session_id)? {
+             if old.operation_id == journal.operation_id {
+                 if old.plan_json != journal.plan_json
+diff --git a/crates/op-cozo-store/src/identity_transactions/native_upgrade/reversal.rs b/crates/op-cozo-store/src/identity_transactions/native_upgrade/reversal.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..11a58bb5a91f265748c57279b8b0b76df77c59c6
+--- /dev/null
++++ b/crates/op-cozo-store/src/identity_transactions/native_upgrade/reversal.rs
+@@ -0,0 +1,448 @@
++//! Explicit offline compensation only. Both pending phases are intentionally
++//! invalid for forward readers, including the previously deployed owner.
++use super::*;
++
++// One private archive per session. The original document contains a credential;
++// it never goes in the receipt. The selected prior journal stays in place.
++const CREATE_ARCHIVE: &str = ":create identity_native_root_reversals {
++    session_id: String => operation_id: String, document: String,
++    prior_sha256: String, stopped_sha256: String, receipt: String
++}";
++
++type OwnerResult<T> = std::result::Result<T, CozoError>;
++type Journal = NativeRootUpgradeJournal;
++
++fn digest(text: &str) -> String {
++    hex::encode(Sha256::digest(text.as_bytes()))
++}
++
++fn canonical_uuid(text: &str) -> bool {
++    uuid::Uuid::parse_str(text).is_ok_and(|id| !id.is_nil() && id.to_string() == text)
++}
++
++// The current root is the previous operation's *output*, not its seed or
++// rollback root. A projection that was already present is not ours to remove.
++fn pinned_plan(journal: &Journal, projected: bool) -> OwnerResult<Value> {
++    let plan: Value = serde_json::from_str(&journal.plan_json)?;
++    if validate_plan(journal, &plan, true)? != projected {
++        return Err(err("native reversal projection intent differs"));
++    }
++    let current = &plan["current"];
++    let instance = &current["instance"];
++    let name = instance["name"].as_str().ok_or_else(|| err("native name absent"))?;
++    let hardened: Value = serde_json::from_str(&journal.hardened_native_raw_json)?;
++    let record = journal.expected.record.as_ref().ok_or_else(|| err("native identity absent"))?;
++    validate_pair(&journal.expected.session_id, Some(record), journal.expected.genesis.as_ref())?;
++    if !record.org_relation_json.is_empty()
++        || journal.expected.operation_id.is_empty()
++        || journal.expected.operation_id == journal.operation_id
++        || !instance["devices"].is_object()
++        || instance["devices"] != instance["expanded_devices"]
++        || instance["devices"].get("opdbus-views").is_some()
++        || hardened["status"] != "Stopped"
++        || !projection_pin_matches(&hardened, &journal.native_after_json, &plan, !projected)
++        || !native_root_policy_transition_matches_for_upgrade(
++            &record.instance_json,
++            &journal.native_after_json,
++            &journal.expected.session_id,
++            projected,
++        )
++        || name.is_empty() || name.len() > 63
++        || !name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
++        || journal.rollback_name != format!(".{name}.upgrade-{}", journal.plan_sha256)
++        || !canonical_uuid(&journal.old_root_uuid) || !canonical_uuid(&journal.new_root_uuid)
++        || journal.old_root_uuid == journal.new_root_uuid
++        || current["root"]["uuid"] != journal.old_root_uuid
++        || current["root"]["id"].as_u64().is_none_or(|id| id < 256 || id == journal.new_root_id)
++        || journal.new_root_id < 256
++        || !current["pool_fsid"].as_str().is_some_and(canonical_uuid)
++        || !current["sled"]["uuid"].as_str().is_some_and(canonical_uuid)
++        || current["sled"]["id"].as_u64().is_none_or(|id| id < 256)
++        || !current["golden_subvolume_uuid"].as_str().is_some_and(canonical_uuid)
++        || !plan["new_seed_uuid"].as_str().is_some_and(canonical_uuid)
++        || current["golden_subvolume_uuid"] == plan["new_seed_uuid"]
++    {
++        return Err(err("native reversal lacks exact human, device or root pins"));
++    }
++    Ok(plan)
++}
++
++impl NativeRootUpgradeJournal {
++    /// Check the journal preimage only. This does not authorize an effect;
++    /// the owner must also re-read the pending reversal and live native pins.
++    pub fn validate_reversal_preimage(&self) -> OwnerResult<()> {
++        reversal_plan(self).map(|_| ())
++    }
++}
++
++fn reversal_plan(failed: &Journal) -> OwnerResult<Value> {
++    if failed.phase != "start-intent" || failed.committed_revision != 0 {
++        return Err(err("only an uncommitted start intent can be reversed"));
++    }
++    let plan = pinned_plan(failed, true)?;
++    // validate_plan pinned the raw status to native_before_json.
++    if plan["current"]["instance"]["status"] != "Running" {
++        return Err(err("native reversal requires a previously running identity"));
++    }
++    Ok(plan)
++}
++
++#[derive(serde::Serialize, serde::Deserialize, PartialEq, Eq)]
++#[serde(deny_unknown_fields)]
++struct Receipt {
++    restored_root_uuid: String,
++    restored_root_id: u64,
++    retained_root_uuid: String,
++    retained_root_id: u64,
++    running_sha256: String,
++}
++
++impl Receipt {
++    fn validate(&self, failed: &Journal, previous: &Journal) -> OwnerResult<()> {
++        if self.restored_root_uuid != previous.new_root_uuid
++            || self.restored_root_id != previous.new_root_id
++            || self.retained_root_uuid != failed.new_root_uuid
++            || self.retained_root_id != failed.new_root_id
++            || !valid_root_repair_digest(&self.running_sha256)
++        {
++            return Err(err("native reversal receipt differs from the exchanged root pair"));
++        }
++        Ok(())
++    }
++}
++
++enum Phase {
++    Ready(DataValue), // exact original document, not a reconstruction
++    Reversing,
++    RestoringPower(String), // digest of the stopped native proof
++    Restored(Receipt),
++}
++
++impl Phase {
++    fn name(&self) -> &'static str {
++        match self {
++            Self::Ready(_) => "ready",
++            Self::Reversing => "reversing",
++            Self::RestoringPower(_) => "restoring-power",
++            Self::Restored(_) => "restored",
++        }
++    }
++}
++
++// ::relations is a system operation, not a MultiTransaction query. Inspect it
++// under the same identity-owner mutex as creation; never seed during a plan.
++pub(super) fn archive_exists(store: &CozoGraphShuttle) -> OwnerResult<bool> {
++    let relations = store.db.run_script("::relations", Params::new(), ScriptMutability::Immutable)
++        .map_err(native)?;
++    Ok(relations.rows.iter().any(|row| {
++        row.first().and_then(dv_as_str) == Some("identity_native_root_reversals")
++    }))
++}
++
++pub(super) fn reject_rearm(tx: &MultiTransaction, journal: &Journal) -> OwnerResult<()> {
++    let rows = query(tx,
++        "?[operation_id] := *identity_native_root_reversals{session_id,operation_id}, session_id = $sid",
++        sid_params(&journal.expected.session_id),
++    )?;
++    for row in &rows.rows {
++        if string(row, 0)? == journal.operation_id {
++            return Err(err("a reversed root upgrade cannot be rearmed"));
++        }
++    }
++    Ok(())
++}
++
++struct Reversal {
++    failed: Journal,
++    previous: Journal,
++    prior_sha256: String,
++    phase: Phase,
++}
++
++fn text(value: &DataValue) -> OwnerResult<&str> {
++    dv_as_str(value).ok_or_else(|| err("invalid native reversal column"))
++}
++
++fn load(
++    tx: &MultiTransaction,
++    has_archive: bool,
++    sid: &str,
++    plan_sha256: &str,
++    previous_receipt_sha256: Option<&str>,
++) -> OwnerResult<Reversal> {
++    let rows = query(tx,
++        "?[operation_id,document] := *identity_native_root_upgrades{session_id,operation_id,document}, session_id = $sid",
++        sid_params(sid),
++    )?;
++    let mut active = None;
++    let mut previous: Option<(Journal, DataValue)> = None;
++    let mut revisions = std::collections::BTreeSet::new();
++    for row in rows.rows {
++        let [key, document]: [DataValue; 2] = row.try_into().map_err(|_| err("invalid upgrade row"))?;
++        let journal: Journal = serde_json::from_str(text(&document)?)?;
++        if journal.expected.session_id != sid || journal.operation_id != text(&key)?
++            || !revisions.insert(journal.expected.revision)
++        {
++            return Err(err("ambiguous native root upgrade history"));
++        }
++        if journal.committed_revision == 0 {
++            if active.replace((journal, document)).is_some() {
++                return Err(err("multiple open native root upgrades"));
++            }
++            continue;
++        }
++        // Legacy readers validate every retained row, not just the winner.
++        // Earlier human plans need not have used a Golden receipt.
++        if valid(&journal)? || journal.phase != "identity-committed"
++            || journal.expected.revision.checked_add(1) != Some(journal.committed_revision)
++        {
++            return Err(err("native upgrade history is incompatible with the previous owner"));
++        }
++        if previous.as_ref().is_none_or(|(old, _)| old.committed_revision < journal.committed_revision) {
++            previous = Some((journal, document));
++        }
++    }
++    let (previous, document) = previous.ok_or_else(|| err("prior native upgrade absent"))?;
++    let prior_sha256 = digest(text(&document)?);
++    let archive = if has_archive {
++        let rows = query(tx,
++            "?[operation_id,document,prior_sha256,stopped_sha256,receipt] := *identity_native_root_reversals{session_id,operation_id,document,prior_sha256,stopped_sha256,receipt}, session_id = $sid",
++            sid_params(sid),
++        )?;
++        match rows.rows.as_slice() {
++            [] => None,
++            [row] => {
++                let [op, original, prior, stopped, receipt] = row.as_slice() else {
++                    return Err(err("malformed native reversal archive"));
++                };
++                let failed: Journal = serde_json::from_str(text(original)?)?;
++                if text(op)? != failed.operation_id || text(prior)? != prior_sha256 {
++                    return Err(err("native reversal archive or prior authority changed"));
++                }
++                let phase = match (text(stopped)?, text(receipt)?) {
++                    ("", "") => Phase::Reversing,
++                    (sha, "") if valid_root_repair_digest(sha) => Phase::RestoringPower(sha.into()),
++                    (sha, proof) if valid_root_repair_digest(sha) => {
++                        let receipt: Receipt = serde_json::from_str(proof)?;
++                        receipt.validate(&failed, &previous)?;
++                        Phase::Restored(receipt)
++                    }
++                    _ => return Err(err("invalid native reversal proof sequence")),
++                };
++                Some((failed, phase))
++            }
++            _ => return Err(err("multiple native reversal archives")),
++        }
++    } else {
++        None
++    };
++    let (failed, phase) = match (active, archive) {
++        (Some((failed, document)), None) => (failed, Phase::Ready(document)),
++        (Some((mut fence, _)), Some((original, phase))) if fence.phase == phase.name()
++            && matches!(phase, Phase::Reversing | Phase::RestoringPower(_)) => {
++            fence.phase = "start-intent".into();
++            if fence != original {
++                return Err(err("native reversal fence differs from original intent"));
++            }
++            (original, phase)
++        }
++        (None, Some((original, phase @ Phase::Restored(_)))) if !plan_sha256.is_empty() => {
++            (original, phase)
++        }
++        _ => return Err(err("native reversal active journal and archive do not agree")),
++    };
++    if failed.expected.session_id != sid || (!plan_sha256.is_empty() && failed.plan_sha256 != plan_sha256) {
++        return Err(err("native reversal plan or session mismatch"));
++    }
++    let plan = reversal_plan(&failed)?;
++    let prior = pinned_plan(&previous, false)?;
++    let (identity, metadata) = read_one(tx, sid)?;
++    let row = identity.record.as_ref().ok_or_else(|| err("native reversal identity absent"))?;
++    if identity != failed.expected || identity.operation_id == failed.operation_id
++        || previous.committed_revision > identity.revision
++        || (previous.committed_revision == identity.revision
++            && (previous.operation_id != identity.operation_id || metadata.kind != "native-root-upgrade"
++                || metadata.value as u64 != previous.expected.revision
++                || previous.native_after_json != row.instance_json
++                || previous.expected.record.as_ref().is_none_or(|old| {
++                    !clean_provision::attachment_preserves_identity(old, row)
++                })))
++        || (previous.committed_revision < identity.revision
++            && (previous.operation_id == identity.operation_id || metadata.kind == "native-root-upgrade"))
++        || previous_receipt_sha256.is_some_and(|sha| prior["release_receipt_sha256"] != sha)
++        || prior["release_receipt_sha256"] == plan["release_receipt_sha256"]
++        || prior["new_seed_uuid"] != plan["current"]["golden_subvolume_uuid"]
++        || prior["current"]["pool_fsid"] != plan["current"]["pool_fsid"]
++        || prior["current"]["sled"] != plan["current"]["sled"]
++        || prior["native_uuid"] != plan["native_uuid"]
++        || previous.new_root_uuid != failed.old_root_uuid
++        || plan["current"]["root"]["id"] != previous.new_root_id
++        || !clean_provision_instance_binding_matches(&previous.native_after_json, &row.instance_json)
++        || !clean_provision_instance_binding_matches(&previous.hardened_native_raw_json, &failed.stopped_native_raw_json)
++    {
++        return Err(err("native reversal prior receipt, binding or active revision differs"));
++    }
++    validate_binding(&previous.expected, Some(row), identity.genesis.as_ref())?;
++    if read_seed_provision_journal_in_tx(tx, sid)?.is_some_and(|j| j.phase != "identity-committed")
++        || read_root_repair_journal_in_tx(tx, sid)?.is_some_and(|j| j.phase != "identity-committed")
++        || container_rename::read(tx, sid)?.is_some_and(|j| j.committed_revision == 0)
++    {
++        return Err(err("another storage operation is unresolved"));
++    }
++    if let Some(binding) = clean_provision::read(tx, sid)? {
++        let original = container_rename::current_instance(tx, sid, &binding.instance_json)?;
++        if binding.committed_revision > previous.expected.revision
++            || serde_json::from_str::<Value>(&binding.provenance_json)?["version"] != 5
++            || !native_root_policy_transition_matches(&original, &previous.native_after_json)
++        {
++            return Err(err("previous upgrade does not preserve the original native attachment"));
++        }
++    }
++    Ok(Reversal { failed, previous, prior_sha256, phase })
++}
++
++fn verify_native(failed: &Journal, restored: &str, status: &str) -> OwnerResult<()> {
++    let raw: Value = serde_json::from_str(restored)?;
++    let stopped: Value = serde_json::from_str(&failed.stopped_native_raw_json)?;
++    if raw["status"] != status
++        || raw["status_code"] != (if status == "Running" { 103 } else { 102 })
++        || ["config", "expanded_config"].iter().any(|&field| {
++            ["volatile.idmap.current", "volatile.idmap.next", "volatile.last_state.idmap"]
++                .iter()
++                .any(|&key| raw[field][key] != stopped[field][key])
++        })
++        || !clean_provision_instance_binding_matches(&failed.stopped_native_raw_json, restored)
++        || !native_root_policy_transition_matches(&failed.stopped_native_raw_json, restored)
++    {
++        return Err(err("restored native power, UUID or original policy differs"));
++    }
++    Ok(())
++}
++
++enum Action<'a> {
++    Begin,
++    MarkStart(&'a str),
++    Complete(&'a str, Receipt),
++}
++
++impl CozoGraphShuttle {
++    /// Read only. Empty plan digest discovers an open intent, never a settled archive.
++    pub fn native_root_reversal(
++        &self,
++        sid: &str,
++        plan_sha256: &str,
++        previous_receipt_sha256: &str,
++    ) -> OwnerResult<(Journal, Journal, String)> {
++        let _guard = self.identity_transaction.lock().map_err(|_| err("identity owner poisoned"))?;
++        let has_archive = archive_exists(self)?;
++        let tx = self.db.multi_transaction(false);
++        let state = load(&tx, has_archive, sid, plan_sha256, Some(previous_receipt_sha256))?;
++        commit_checked(&tx)?;
++        Ok((state.failed, state.previous, state.phase.name().into()))
++    }
++
++    pub fn begin_native_root_reversal(&self, failed: &Journal, previous: &Journal) -> OwnerResult<()> {
++        self.transition_reversal(failed, previous, Action::Begin)
++    }
++
++    /// The caller has already checked both restored subvolumes under exclusion.
++    /// Only a durable stopped readback may precede the single native start.
++    pub fn mark_native_root_reversal_start(
++        &self,
++        failed: &Journal,
++        previous: &Journal,
++        restored_native_raw_json: &str,
++    ) -> OwnerResult<()> {
++        self.transition_reversal(failed, previous, Action::MarkStart(restored_native_raw_json))
++    }
++
++    pub fn complete_native_root_reversal(
++        &self,
++        failed: &Journal,
++        previous: &Journal,
++        restored_native_raw_json: &str,
++        restored_root_uuid: &str,
++        restored_root_id: u64,
++        retained_root_uuid: &str,
++        retained_root_id: u64,
++    ) -> OwnerResult<()> {
++        let receipt = Receipt {
++            restored_root_uuid: restored_root_uuid.into(),
++            restored_root_id,
++            retained_root_uuid: retained_root_uuid.into(),
++            retained_root_id,
++            running_sha256: digest(restored_native_raw_json),
++        };
++        self.transition_reversal(failed, previous, Action::Complete(restored_native_raw_json, receipt))
++    }
++
++    fn transition_reversal(&self, failed: &Journal, previous: &Journal, action: Action<'_>) -> OwnerResult<()> {
++        let _guard = self.identity_transaction.lock().map_err(|_| err("identity owner poisoned"))?;
++        self.identity_directory.as_ref().filter(|dir| dir.private)
++            .ok_or_else(|| err("native reversal requires private persistent identity storage"))?
++            .require_default_layout()?;
++        let sid = &failed.expected.session_id;
++        let has_archive = archive_exists(self)?;
++        let tx = self.db.multi_transaction(true);
++        let mut state = load(&tx, has_archive, sid, &failed.plan_sha256, None)?;
++        if state.failed != *failed || state.previous != *previous {
++            return Err(err("native reversal journal compare/exchange conflict"));
++        }
++        let mut params = sid_params(sid);
++        match (action, state.phase) {
++            (Action::Begin, Phase::Ready(original)) => {
++                if !has_archive {
++                    query(&tx, CREATE_ARCHIVE, Params::new())?;
++                }
++                params.insert("op".into(), DataValue::Str(failed.operation_id.as_str().into()));
++                params.insert("doc".into(), original);
++                params.insert("prior".into(), DataValue::Str(state.prior_sha256.into()));
++                query(&tx,
++                    "?[session_id,operation_id,document,prior_sha256,stopped_sha256,receipt] <- [[$sid,$op,$doc,$prior,'','']] :insert identity_native_root_reversals {session_id => operation_id,document,prior_sha256,stopped_sha256,receipt}",
++                    params,
++                )?;
++                state.failed.phase = "reversing".into();
++                put(&tx, &state.failed)?;
++            }
++            (Action::Begin, Phase::Reversing) => {}
++            (Action::MarkStart(raw), Phase::Reversing) => {
++                verify_native(failed, raw, "Stopped")?;
++                params.insert("proof".into(), DataValue::Str(digest(raw).into()));
++                query(&tx,
++                    "?[session_id,stopped_sha256] <- [[$sid,$proof]] :update identity_native_root_reversals {session_id => stopped_sha256}",
++                    params,
++                )?;
++                state.failed.phase = "restoring-power".into();
++                put(&tx, &state.failed)?;
++            }
++            (Action::MarkStart(raw), Phase::RestoringPower(sha)) if digest(raw) == sha => {
++                verify_native(failed, raw, "Stopped")?;
++            }
++            (Action::Complete(raw, proof), Phase::RestoringPower(_)) => {
++                verify_native(failed, raw, "Running")?;
++                proof.validate(failed, previous)?;
++                params.insert("receipt".into(), DataValue::Str(serde_json::to_string(&proof)?.into()));
++                query(&tx,
++                    "?[session_id,receipt] <- [[$sid,$receipt]] :update identity_native_root_reversals {session_id => receipt}",
++                    params,
++                )?;
++                let mut key = sid_params(sid);
++                key.insert("op".into(), DataValue::Str(failed.operation_id.as_str().into()));
++                query(&tx,
++                    "?[session_id,operation_id] <- [[$sid,$op]] :delete identity_native_root_upgrades {session_id,operation_id}",
++                    key,
++                )?;
++                if read(&tx, sid)?.as_ref() != Some(previous) {
++                    return Err(err("previous native upgrade did not become the sole authority"));
++                }
++            }
++            (Action::Complete(raw, proof), Phase::Restored(saved)) if saved == proof => {
++                verify_native(failed, raw, "Running")?;
++            }
++            _ => return Err(err("native reversal phase or readback changed")),
++        }
++        commit_checked(&tx)?;
++        // Retry the durability barrier even for exact replays after an unknown result.
++        self.sync_identity_store()
++    }
++}
+diff --git a/crates/op-cozo-store/src/lib.rs b/crates/op-cozo-store/src/lib.rs
+index ae06f1583087d0c004709b26eede3e6b1fec53de..9eeb32ec1a0c6783b7875dde88c2e66d082e8614 100644
+--- a/crates/op-cozo-store/src/lib.rs
++++ b/crates/op-cozo-store/src/lib.rs
+@@ -288,19 +288,37 @@ impl CozoGraphShuttle {
+         Self::open_persistent(path, true)
+     }
+ 
++    /// Offline owner maintenance only. Use the ordinary exclusive RocksDB open,
++    /// but never create, chmod, adopt, bootstrap or migrate a store on discovery.
++    pub fn open_existing_for_native_reversal(
++        path: PathBuf,
++        private: bool,
++    ) -> std::result::Result<Self, CozoError> {
++        Self::open_at_boundary(&path, |path| {
++            identity_transactions::PersistentIdentityBoundary::existing(path, private)
++        })
++    }
++
+     fn open_persistent(path: PathBuf, private: bool) -> std::result::Result<Self, CozoError> {
++        let store = Self::open_at_boundary(&path, if private {
++            identity_transactions::PersistentIdentityBoundary::open_private
++        } else {
++            identity_transactions::PersistentIdentityBoundary::open
++        })?;
++        store.seed_schema().map_err(CozoError::from)?;
++        Ok(store)
++    }
++
++    fn open_at_boundary(
++        path: &std::path::Path,
++        open: impl FnOnce(&std::path::Path) -> std::result::Result<identity_transactions::PersistentIdentityBoundary, CozoError>,
++    ) -> std::result::Result<Self, CozoError> {
+         let ps = path
+             .to_str()
+-            .ok_or_else(|| CozoError::Other("Cozo database path must be valid UTF-8".into()))?
+-            .to_string();
+-        let directory = if private {
+-            identity_transactions::PersistentIdentityBoundary::open_private(&path)?
+-        } else {
+-            identity_transactions::PersistentIdentityBoundary::open(&path)?
+-        };
+-        // The held boundary installs the native allocation options before
+-        // opening RocksDB; Cozo0.7.6 ignores JSON options for this engine.
+-        let db = DbInstance::new("rocksdb", &ps, Default::default())
++            .ok_or_else(|| CozoError::Other("Cozo database path must be valid UTF-8".into()))?;
++        // Cozo0.7.6 ignores JSON options; the held boundary controls the layout.
++        let directory = open(path)?;
++        let db = DbInstance::new("rocksdb", ps, Default::default())
+             .map_err(|e| CozoError::Other(format!("failed to open CozoDB at {ps}: {e}")))?;
+         directory.verify()?;
+         let s = Self {
+@@ -312,7 +330,6 @@ impl CozoGraphShuttle {
+             episode_transaction: Arc::new(std::sync::Mutex::new(())),
+             system_graph_transaction: Arc::new(std::sync::Mutex::new(())),
+         };
+-        s.seed_schema().map_err(CozoError::from)?;
+         Ok(s)
+     }
+ 
+diff --git a/crates/op-grpc-bridge/src/bin/op-grpc-bridge.rs b/crates/op-grpc-bridge/src/bin/op-grpc-bridge.rs
+index 3afc52524b8a67a1c23dcd3e4fcdd87003fa910a..de0c701208cc2f7c684210c68c22c8d7ad0ab339 100755
+--- a/crates/op-grpc-bridge/src/bin/op-grpc-bridge.rs
++++ b/crates/op-grpc-bridge/src/bin/op-grpc-bridge.rs
+@@ -7,6 +7,20 @@ async fn main() -> anyhow::Result<()> {
+     let mut args = std::env::args();
+     let _argv0 = args.next();
+     let mode = args.next();
++    if mode.as_deref() == Some("--offline-native-root-reversal") {
++        let action = args.next();
++        let previous = args.next();
++        let digest = args.next();
++        let (Some(action), Some(previous), None) = (action, previous, args.next()) else {
++            anyhow::bail!("expected ready|plan PREVIOUS_SHA256 or apply PREVIOUS_SHA256 PLAN_SHA256");
++        };
++        let report = op_grpc_bridge::offline_native_root_reversal(
++            &action, &previous, digest.as_deref(),
++        )
++        .await?;
++        println!("{report}");
++        return Ok(());
++    }
+     if mode.as_deref() == Some("--prepare-identity-views") {
+         let (Some(sid), None) = (args.next(), args.next()) else {
+             anyhow::bail!("--prepare-identity-views requires one canonical session ID");
+@@ -15,7 +29,7 @@ async fn main() -> anyhow::Result<()> {
+     }
+     if mode.as_deref() == Some("acknowledge-omitted") {
+         let path = args.next();
+-        if args.next().is_some() {
++        if path.as_deref().is_some_and(|value| value.starts_with("--")) || args.next().is_some() {
+             anyhow::bail!("acknowledge-omitted takes at most one ledger path");
+         }
+         let ack = op_grpc_bridge::core::acknowledge_omitted_ledger(
+diff --git a/crates/op-grpc-bridge/src/browser_login_owner.rs b/crates/op-grpc-bridge/src/browser_login_owner.rs
+index d235a019d0ec8be2488e7018f5735bbd5dda57ab..66c2d186ce69a1e7e014c554769b3c37a4e2274c 100644
+--- a/crates/op-grpc-bridge/src/browser_login_owner.rs
++++ b/crates/op-grpc-bridge/src/browser_login_owner.rs
+@@ -61,7 +61,7 @@ pub(crate) fn configured_root_upgrade() -> Result<Option<(String, String, bool)>
+     root_upgrade_selection(session, receipt, projection)
+ }
+ 
+-fn root_upgrade_selection(
++pub(crate) fn root_upgrade_selection(
+     session: Option<String>,
+     receipt: Option<String>,
+     projection: Option<String>,
+diff --git a/crates/op-grpc-bridge/src/human_principal_registry.rs b/crates/op-grpc-bridge/src/human_principal_registry.rs
+index fa6054cc0cc9d1c658cea52fa671309d5bc8070c..b5a42196de4dfe8328263defdd5766c003e90e2a 100644
+--- a/crates/op-grpc-bridge/src/human_principal_registry.rs
++++ b/crates/op-grpc-bridge/src/human_principal_registry.rs
+@@ -12,6 +12,16 @@ fn stores() -> &'static Mutex<HashMap<PathBuf, CozoGraphShuttle>> {
+     STORES.get_or_init(|| Mutex::new(HashMap::new()))
+ }
+ 
++/// The offline owner must never initialize or migrate the principal registry.
++pub(crate) fn open_existing_for_native_reversal() -> anyhow::Result<()> {
++    let path = human_principal_cozo_db_path();
++    let mut map = stores().lock().map_err(|_| anyhow!("registry lock poisoned"))?;
++    anyhow::ensure!(map.is_empty(), "principal registry is already in use");
++    let store = CozoGraphShuttle::open_existing_for_native_reversal(path.clone(), false)?;
++    map.insert(path, store);
++    Ok(())
++}
++
+ pub(crate) fn store() -> Option<CozoGraphShuttle> {
+     let path = human_principal_cozo_db_path();
+     let mut map = stores()
+diff --git a/crates/op-grpc-bridge/src/lib.rs b/crates/op-grpc-bridge/src/lib.rs
+index 454120f256e2a51a071c355e9040b6f0ac06bb4a..66af0897485d1a88671a0e718340c84139fe27df 100644
+--- a/crates/op-grpc-bridge/src/lib.rs
++++ b/crates/op-grpc-bridge/src/lib.rs
+@@ -160,6 +160,7 @@ pub use decoy_network::run_decoy;
+ pub use container_ui_door::run_guest_ui;
+ pub use runtime_bootstrap::run_from_env;
+ pub use runtime_fuse::prepare_identity_views;
++pub use runtime_identity_owner::offline_native_root_reversal;
+ 
+ /// Generated protobuf types for `package operation.v1`.
+ pub mod proto {
+diff --git a/crates/op-grpc-bridge/src/runtime_identity_owner.rs b/crates/op-grpc-bridge/src/runtime_identity_owner.rs
+index 3744614539fb114b00656aaf2086ecdee47f3738..e3be567685c15c02c9fa18608e5e1bc1646ee34a 100644
+--- a/crates/op-grpc-bridge/src/runtime_identity_owner.rs
++++ b/crates/op-grpc-bridge/src/runtime_identity_owner.rs
+@@ -59,6 +59,8 @@ mod root_repair;
+ #[path = "runtime_identity_seed.rs"]
+ mod seed_provision;
+ 
++pub use native_upgrade::offline_native_root_reversal;
++
+ const MAX_EVENTS_IN_STATE: usize = 256;
+ const MAX_HISTORY_LIMIT: usize = 4096;
+ const OWN_IDENTITY_READ_CAPABILITY: &str = "cap.identity.sled.self.read@v1";
+diff --git a/crates/op-grpc-bridge/src/runtime_identity_reversal.rs b/crates/op-grpc-bridge/src/runtime_identity_reversal.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..db9174f1ab651918a90900cdc41cb9a4c31e53c5
+--- /dev/null
++++ b/crates/op-grpc-bridge/src/runtime_identity_reversal.rs
+@@ -0,0 +1,488 @@
++//! Offline continuation of one already-authorized projected human upgrade.
++//! No runtime bootstrap, listeners, new dispatch or identity write.
++use super::*;
++use op_container::{ProjectedExchangePins, ProjectedExchangeState};
++
++const IDENTITY_DB: &str = "/var/lib/incus/storage-pools/3tched-pool/identity-cozo";
++const METHOD: &str = "upgrade_own_native_root";
++
++fn selection() -> anyhow::Result<(String, String)> {
++    let directory = Path::new("/etc/op-dbus/env");
++    for path in directory.ancestors() {
++        let meta = fs::symlink_metadata(path)?;
++        ensure!(meta.is_dir() && meta.uid() == 0 && meta.mode() & 0o022 == 0,
++            "untrusted login selector directory");
++    }
++    let setting = |name: &str| -> anyhow::Result<Option<String>> {
++        let file = OpenOptions::new().read(true)
++            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
++            .open(directory.join(name))?;
++        let meta = file.metadata()?;
++        ensure!(meta.is_file() && meta.uid() == 0 && meta.gid() == 0
++            && meta.nlink() == 1 && meta.mode() & 0o7777 == 0o600 && meta.len() <= 128,
++            "untrusted login selector");
++        let mut value = String::new();
++        file.take(129).read_to_string(&mut value)?;
++        ensure!(value.len() as u64 == meta.len(), "login selector changed");
++        if value.ends_with('\n') {
++            value.pop();
++        }
++        Ok(Some(value))
++    };
++    let Some((sid, receipt, true)) = crate::browser_login_owner::root_upgrade_selection(
++        setting("OP_BROWSER_LOGIN_UPGRADE_SESSION_ID")?,
++        setting("OP_BROWSER_LOGIN_UPGRADE_RECEIPT_SHA256")?,
++        setting("OP_BROWSER_LOGIN_UPGRADE_PROJECT_UI")?,
++    )? else {
++        anyhow::bail!("projected login upgrade is not configured");
++    };
++    Ok((sid, receipt))
++}
++
++fn method_grant(principal: &str) -> anyhow::Result<String> {
++    let pinned = strict_identity_contract()?;
++    let required = pinned.schema.methods.get(METHOD)
++        .and_then(|method| method.required_capability.as_deref())
++        .filter(|cap| !cap.is_empty()).context("upgrade method has no capability")?;
++    crate::method_contract_admission::admit_pinned_compiled_method(
++        &pinned, "identity_sled", METHOD, Some(required),
++    )?;
++    let grants = crate::admission::read_grant_document()?;
++    ensure!(crate::grant_document::capabilities_for_principal(&grants, principal).contains(required),
++        "missing exact principal grant for upgrade_own_native_root");
++    Ok(pinned.schema_hash)
++}
++
++fn verified_release(digest: &str) -> anyhow::Result<GoldenReceiptPins> {
++    let receipt = find_release_receipt(digest)?;
++    op_container::inspect_seed(&op_container::SeedLocation {
++        seed_name: receipt.seed_name.clone(),
++        expected_seed_uuid: Some(receipt.seed_uuid.parse()?),
++        expected_seed_treeid: Some(receipt.seed_id),
++        expected_pool_fsid: Some(receipt.pool_fsid.parse()?),
++        expected_metadata_sha256: Some(hex::decode(&receipt.seed_metadata_sha256)?
++            .try_into().map_err(|_| anyhow::anyhow!("invalid seed digest"))?),
++        ..Default::default()
++    })?;
++    verify_receipted_seed_files(&receipt)?;
++    Ok(receipt)
++}
++
++// Only our static stages may cross the CLI. Never forward backend chains,
++// which can include credentials, full records or the body of an Incus error.
++#[derive(Debug, thiserror::Error)]
++#[error("{0}")]
++struct Check(&'static str);
++
++fn refusal(stage: &'static str, error: anyhow::Error) -> anyhow::Error {
++    let check = error.downcast_ref::<Check>().map(|check| check.0)
++        .or_else(|| error.downcast_ref::<&'static str>().copied())
++        .unwrap_or("proof unavailable");
++    anyhow::anyhow!("{stage}: {check}")
++}
++
++fn exchange_error(error: anyhow::Error) -> anyhow::Error {
++    const SAFE: &[&str] = &[
++        "projected exchange wrapper identity failed",
++        "projected exchange ancestry failed",
++        "projected exchange rootfs failed",
++        "projected exchange marker failed",
++        "projected exchange pool, FSID or containers mount changed",
++        "incomplete or inconsistent projected exchange pins",
++        "native exchange directory is busy",
++        "journaled native root absent",
++        "journaled native root vanished",
++        "native containers directory changed or seed creation is unresolved",
++        "container wrapper no longer matches the exact isolated native root",
++        "seed identity, mount or readonly pin differs",
++        "native rootfs covered by a mount or nested subvolume",
++    ];
++    // Match whole labels only. Return the literal, never the source text.
++    let leaf = error.chain().take(8).find_map(|cause| {
++        let text = cause.to_string();
++        SAFE.iter().copied().find(|label| *label == text)
++    });
++    anyhow::Error::new(Check(leaf.unwrap_or("native exchange proof unavailable")))
++}
++
++// Readiness deliberately stops short of opening either live Cozo store. It
++// proves neither revocation status nor a journal, and cannot authorize effects.
++async fn readiness(sid: &str, receipt: &GoldenReceiptPins) -> anyhow::Result<JsonValue> {
++    for root in [IDENTITY_DB, op_cozo_store::DEFAULT_HUMAN_PRINCIPAL_COZO_DB_PATH] {
++        let path = Path::new(root).join("data");
++        open_absolute_directory(&path).context("durable store directory unavailable")?;
++        let meta = fs::symlink_metadata(path.join("CURRENT")).context("durable store marker absent")?;
++        ensure!(meta.is_file() && meta.uid() == 0 && meta.gid() == 0 && meta.nlink() == 1
++            && meta.mode() & 0o7777 == 0o600, "untrusted durable store marker");
++    }
++    let sled = strict_private_state().context("private identity projection unavailable")?
++        .sleds.into_iter().find(|sled| sled.session_id == sid)
++        .context("configured human absent")?;
++    let bound = crate::identity_receiver::bound_session_for_id_in(
++        Path::new(op_blob::catalog::DEFAULT_SHM_DIR), &projection_shm::shm_state_dir(), sid, now(),
++    ).context("authored SID1 is not bound and valid")?;
++    ensure!(sled.active && sled.is_anchored() && sled.principal_kind.as_deref() == Some("human")
++        && bound.claims().session_id == sid && bound.claims().wireguard_pubkey == sled.wireguard_pubkey
++        && bound.claims().principal_id == op_identity::session::derive_principal_id(&sled.wireguard_pubkey),
++        "configured human credential mismatch");
++    method_grant(&bound.claims().principal_id).context("sealed method or principal grant unavailable")?;
++    let instance = sled.instance.as_ref().context("native identity absent")?;
++    native_attachment::validate_name(&instance.name)?;
++    let (raw, etag) = IncusRootRepairBackend::local().instance(&instance.name).await
++        .context("bound native instance unavailable")?;
++    native_attachment::validate_instance(&raw, sid, &sled.wireguard_pubkey, None)
++        .context("native instance isolation failed")?;
++    ensure!(raw["status"] == "Stopped" && !etag.is_empty() && raw["devices"].get("opdbus-views").is_some(),
++        "projected guest is not stopped");
++    let observed = IncusPlugin::instance_from_native_metadata(raw)?;
++    ensure!(identity_instance_matches(&sled, &observed)
++        && op_cozo_store::native_root_policy_transition_matches_for_upgrade(
++            &serde_json::to_string(instance)?, &serde_json::to_string(&observed)?, sid, true,
++        ), "native policy differs from projected human");
++    let storage = inspect_native_storage(&instance.name, sid).context("active root or sled proof failed")?;
++    ensure!(storage.pool_fsid == receipt.pool_fsid && storage.root_parent_uuid == receipt.seed_uuid,
++        "live root is not the selected seed's child");
++    Ok(serde_json::json!({"phase":"preflight", "stopped":true,
++        "root_uuid":storage.root.uuid, "root_id":storage.root.id,
++        "parent_uuid":storage.root_parent_uuid, "sled_uuid":storage.sled.uuid,
++        "sled_id":storage.sled.id, "pool_fsid":storage.pool_fsid}))
++}
++
++// Pin both original documents, not just their operation names. The reversing
++// fence intentionally makes the ordinary forward journal reader unavailable.
++pub(super) struct Continuation {
++    failed: NativeRootUpgradeJournal,
++    previous: NativeRootUpgradeJournal,
++    phase: String,
++    receipt: String,
++    prior_receipt: String,
++    schema_hash: String,
++}
++
++impl Continuation {
++    pub(super) fn revision(&self) -> &IdentityRevision {
++        &self.failed.expected
++    }
++
++    pub(super) fn admit(&self, binding: &UpgradeRecoveryBinding) -> anyhow::Result<()> {
++        let (sid, receipt) = selection().context(Check("trusted login selector unavailable"))?;
++        (sid == binding.session_id && receipt == self.receipt).then_some(())
++            .context(Check("configured session or projected receipt changed"))?;
++        let schema = method_grant(&binding.principal_id)
++            .context(Check("sealed upgrade method or exact principal grant unavailable"))?;
++        (schema == self.schema_hash).then_some(()).context(Check("identity seal changed"))?;
++        Ok(())
++    }
++
++    pub(super) fn revalidate(&self, cozo: &CozoGraphShuttle, binding: &UpgradeRecoveryBinding)
++        -> anyhow::Result<()> {
++        let (failed, previous, phase) = cozo.native_root_reversal(
++            &binding.session_id, &self.failed.plan_sha256, &self.prior_receipt,
++        ).context(Check("durable reversal journal revalidation refused"))?;
++        (failed == self.failed && previous == self.previous && phase == self.phase)
++            .then_some(()).context(Check("original journals or durable fence changed"))?;
++        let (journal, receipt) = if phase == "restored" {
++            (cozo.read_native_root_upgrade(&binding.session_id)
++                .context(Check("legacy journal read failed"))?.as_ref() == Some(&previous))
++                .then_some(()).context(Check("legacy journal was not restored"))?;
++            (&previous, &self.prior_receipt)
++        } else {
++            (&failed, &self.receipt)
++        };
++        ensure!(binding.plan_sha256 == journal.plan_sha256 && binding.plan_json == journal.plan_json
++            && &binding.receipt_sha256 == receipt && binding.expected == failed.expected,
++            "recovery binding changed");
++        Ok(())
++    }
++}
++
++fn journal_plan(journal: &NativeRootUpgradeJournal, receipt: &GoldenReceiptPins, projected: bool)
++    -> anyhow::Result<UpgradePlan> {
++    let plan: UpgradePlan = serde_json::from_str(&journal.plan_json)?;
++    plan.validate()?;
++    ensure!(plan.authority()? == UpgradeAuthority::HumanSelf && plan.project_human_ui == projected
++        && plan.current.instance["devices"].get("opdbus-views").is_none()
++        && plan.session_id == journal.expected.session_id
++        && plan.current.expected_revision == journal.expected.revision
++        && plan.current.expected_revision_operation_id == journal.expected.operation_id
++        && journal.operation_id == format!("native-upgrade-{}", journal.plan_sha256)
++        && journal.plan_sha256 == hex::encode(Sha256::digest(journal.plan_json.as_bytes()))
++        && journal.plan_json == serde_json::to_string(&plan)?
++        && journal.old_root_uuid == plan.current.root.uuid && journal.new_root_id >= 256
++        && plan.release_receipt_sha256.as_ref() == Some(&receipt.sha256)
++        && plan.release_receipt_path.as_ref() == Some(&receipt.path)
++        && op_cozo_store::native_root_policy_transition_matches_for_upgrade(
++            &journal.stopped_native_raw_json, &journal.hardened_native_raw_json,
++            &plan.session_id, projected,
++        ), "upgrade journal does not prove a receipt-bound human self upgrade");
++    reread_release_receipt(&plan)?.context("missing release pins")?;
++    Ok(plan)
++}
++
++fn exchange_pins(failed: &NativeRootUpgradeJournal, previous: &NativeRootUpgradeJournal,
++    plan: &UpgradePlan, prior: &UpgradePlan) -> anyhow::Result<ProjectedExchangePins> {
++    let name = native_attachment::native_name(&plan.current.instance)?;
++    let before: IncusInstance = serde_json::from_str(&failed.native_before_json)?;
++    ensure!(failed.phase == "start-intent" && failed.committed_revision == 0
++        && before.status == "Running" && before.name == name
++        && instance_uuid(&before) == Some(plan.native_uuid.as_str())
++        && plan.current.instance["status"] == "Running"
++        && previous.phase == "identity-committed" && previous.committed_revision > previous.expected.revision
++        && previous.committed_revision <= failed.expected.revision
++        && prior.session_id == plan.session_id && prior.caller_principal_id == plan.caller_principal_id
++        && prior.caller_genesis == plan.caller_genesis && prior.current.wireguard_pubkey == plan.current.wireguard_pubkey
++        && prior.native_uuid == plan.native_uuid && prior.isolated_host_uid == plan.isolated_host_uid
++        && native_attachment::native_name(&prior.current.instance)? == name
++        && prior.current.pool_fsid == plan.current.pool_fsid
++        && same_subvolume_pin(&prior.current.sled, &plan.current.sled)
++        && previous.new_root_uuid == failed.old_root_uuid && previous.new_root_id == plan.current.root.id
++        && prior.new_seed_uuid == plan.current.golden_subvolume_uuid
++        && clean_provision::binding_matches(&previous.native_after_json, &failed.native_before_json)
++        && clean_provision::binding_matches(&previous.hardened_native_raw_json, &failed.stopped_native_raw_json),
++        "previous committed upgrade does not own the original root and policy");
++    // The prior guard also needs its own retained predecessor, even before
++    // the current exchange can be undone and the full guard can run.
++    ensure!(previous.rollback_name == format!(".{name}.upgrade-{}", previous.plan_sha256),
++        "prior rollback name changed");
++    let pool = open_absolute_directory(Path::new("/var/lib/incus/storage-pools/3tched-pool"))?;
++    let containers = open_child_directory(&pool, "containers")?;
++    let retained = open_child_directory(&containers, &previous.rollback_name)?;
++    let (pin, parent) = btrfs_subvolume_pin(&retained)?;
++    ensure!(same_subvolume_pin(&pin, &prior.current.root)
++        && uuid::Uuid::from_bytes(parent).to_string() == prior.current.golden_subvolume_uuid
++        && btrfs_fsid(&retained)? == btrfs_fsid(&pool)?, "prior rollback proof changed");
++    Ok(ProjectedExchangePins {
++        name: name.to_owned(), operation_digest: failed.plan_sha256.clone(),
++        rollback_name: failed.rollback_name.clone(), old_root_id: plan.current.root.id,
++        old_root_uuid: failed.old_root_uuid.parse()?, old_parent_uuid: prior.new_seed_uuid.parse()?,
++        new_root_id: failed.new_root_id, new_root_uuid: failed.new_root_uuid.parse()?,
++    })
++}
++
++fn inspect_exchange(plan: &UpgradePlan, pins: &ProjectedExchangePins) -> anyhow::Result<bool> {
++    let storage = inspect_native_storage(&pins.name, &plan.session_id)
++        .context(Check("inspect_native_storage: active root or sled unavailable"))?;
++    (storage.pool_fsid == plan.current.pool_fsid && same_subvolume_pin(&storage.sled, &plan.current.sled))
++        .then_some(()).context(Check("inspect_native_storage: pool FSID or sled pin differs"))?;
++    let location = plan.location(false).context(Check("plan.location: seed pins invalid"))?;
++    let restored = matches!(op_container::inspect_projected_exchange(&location, pins)
++        .map_err(exchange_error)?, ProjectedExchangeState::Restored);
++    let same_root = if restored {
++        same_subvolume_pin(&storage.root, &plan.current.root)
++            && storage.root_parent_uuid == plan.current.golden_subvolume_uuid
++    } else {
++        storage.root.uuid == pins.new_root_uuid.to_string() && storage.root.id == pins.new_root_id
++            && storage.root_parent_uuid == plan.new_seed_uuid
++    };
++    same_root.then_some(()).context(Check("root comparison: active UUID, tree ID or parent differs"))?;
++    Ok(restored)
++}
++
++enum Outcome {
++    Advance(&'static str),
++    Planned { running: bool },
++    Restored,
++}
++
++async fn reconcile(store: &IdentitySledStore, inverse: Arc<Continuation>, plan: &UpgradePlan,
++    prior: &UpgradePlan, pins: &ProjectedExchangePins, apply: bool) -> anyhow::Result<Outcome> {
++    let settled = inverse.phase == "restored";
++    let (authority_plan, authority_journal) = if settled {
++        (prior, &inverse.previous)
++    } else {
++        (plan, &inverse.failed)
++    };
++    let caller = recovery_caller(Path::new(op_blob::catalog::DEFAULT_SHM_DIR), &store.cozo,
++        authority_plan, authority_journal, Some(inverse.clone())).await
++        .context("authenticated recovery caller or journal binding rejected")?;
++    let revision = load_revision(store, &plan.session_id).await.context("active revision unavailable")?;
++    ensure!(&revision == inverse.revision(), "identity revision changed");
++    let sled = revision_sled(&revision)?.context("identity absent")?;
++    verify_own_binding(&caller, &sled)?;
++    ensure!(caller.sealed_identity.as_deref() == sled.sealed_id.as_deref(), "credential changed");
++    preflight_native_identity_effect().await.context("identity publication pending or seal changed")?;
++    require_published_identity(store).await.context("published and durable identity state differ")?;
++    let native = IncusRootRepairBackend::local();
++    let restored = inspect_exchange(plan, pins).context("inspect_projected_exchange")?;
++    if settled || inverse.phase == "restoring-power" {
++        ensure!(restored, "power recovery requires the restored prior root");
++        let (raw, etag) = native.instance(&pins.name).await.context("restored instance read failed")?;
++        verify_native(prior, &inverse.previous, &raw).context("restored native policy differs")?;
++        let running = raw["status"] == "Running";
++        ensure!(!etag.is_empty() && (!settled || running)
++            && clean_provision::binding_matches(&inverse.failed.stopped_native_raw_json,
++                &serde_json::to_string(&raw)?), "restored native preimage differs");
++        let guard = if settled {
++            guard_start(store, &revision, &sled).await.context("legacy guard_start rejected restored root")?
++        } else {
++            guard_committed_root(inverse.previous.clone(), &revision, &sled).await
++                .context("prior root guard rejected power restoration")?
++        }.context("prior root proof absent")?;
++        ensure!(guard.should_start == !running, "power state changed during proof");
++        caller.authority.revalidate().await?;
++        if !running {
++            ensure!(raw["status"] == "Stopped" && !settled, "unexpected native power state");
++            let stopped = native.inspect_projection_inverse(&inverse.failed).await
++                .context("stopped policy recheck before power failed")?;
++            ensure!(!stopped.projected && stopped.raw == raw && stopped.etag == etag,
++                "original policy changed before power restoration");
++            if !apply {
++                return Ok(Outcome::Planned { running: false });
++            }
++            // The durable restoring-power fence belongs to this exact previous
++            // Running binding. Even a failed PUT may have taken effect: observe
++            // the UUID and init process below, never retry the request here.
++            let effect = IncusPlugin::set_bound_identity_session_power_state(
++                &plan.session_id, &pins.name, IdentitySessionPowerState::Running,
++            ).await;
++            if effect.is_err() {
++                let (observed, _) = native.instance(&pins.name).await
++                    .context("power request outcome unknown; instance read failed")?;
++                verify_native(prior, &inverse.previous, &observed)
++                    .context("power request outcome unknown; native proof differs")?;
++                ensure!(observed["status"] == "Running", "power restoration outcome unresolved");
++            }
++        }
++        let (live, _) = native.instance(&pins.name).await.context("running instance readback failed")?;
++        verify_native(prior, &inverse.previous, &live).context("running native policy differs")?;
++        ensure!(live["status"] == "Running" && live["status_code"] == 103
++            && live["devices"].get("opdbus-views").is_none()
++            && native.instance_init_pid(&pins.name).await.context("native init PID unavailable")? > 0
++            && inspect_exchange(plan, pins)?, "running restored root proof failed");
++        caller.authority.revalidate().await?;
++        require_published_identity(store).await.context("running identity publication differs")?;
++        if settled {
++            return Ok(Outcome::Restored);
++        }
++        if !apply {
++            return Ok(Outcome::Planned { running: true });
++        }
++        store.cozo.complete_native_root_reversal(&inverse.failed, &inverse.previous,
++            &serde_json::to_string(&live)?, &inverse.failed.old_root_uuid, pins.old_root_id,
++            &inverse.failed.new_root_uuid, pins.new_root_id)
++            .context("running reversal commit outcome unknown; reconcile original digest")?;
++        return Ok(Outcome::Advance("restored"));
++    }
++    let mut policy = native.inspect_projection_inverse(&inverse.failed).await
++        .context("stopped native UUID, ETag or projection proof failed")?;
++    ensure!(!policy.etag.is_empty() && policy.raw["status"] == "Stopped"
++        && match inverse.phase.as_str() {
++            "ready" => policy.projected && !restored,
++            "reversing" => !policy.projected || !restored,
++            _ => false,
++        }, "native state is inconsistent with durable reversal phase");
++    if policy.projected {
++        verify_native(plan, &inverse.failed, &policy.raw).context("projected stopped policy differs")?;
++    } else {
++        verify_native(prior, &inverse.previous, &policy.raw)?;
++    }
++    caller.authority.revalidate().await?;
++    if !apply {
++        return Ok(Outcome::Planned { running: false });
++    }
++    if inverse.phase == "ready" {
++        store.cozo.begin_native_root_reversal(&inverse.failed, &inverse.previous)
++            .context("reversal intent commit outcome unknown; reconcile original digest")?;
++        return Ok(Outcome::Advance("reversing"));
++    }
++    // Inverse ordering is fixed: remove only the journaled policy change,
++    // then exchange the retained roots. Never adopt either change in ready.
++    if policy.projected {
++        policy = native.restore_projection_inverse(&inverse.failed, &policy.etag).await
++            .context("policy restoration outcome unknown; reconcile original digest")?;
++    }
++    ensure!(!policy.projected && policy.raw["status"] == "Stopped", "policy was not restored");
++    verify_native(prior, &inverse.previous, &policy.raw)?;
++    ensure!(inspect_exchange(plan, pins)? == restored, "unexpected root change");
++    caller.authority.revalidate().await?;
++    let stopped = native.inspect_projection_inverse(&inverse.failed).await?;
++    ensure!(!stopped.projected && stopped.etag == policy.etag && stopped.raw == policy.raw,
++        "stopped policy changed before exchange");
++    // A previous exchange may have been interrupted before syncfs.
++    let location = plan.location(false).context(Check("plan.location: seed pins invalid"))?;
++    ensure!(matches!(op_container::restore_projected_exchange(&location, pins)
++        .map_err(exchange_error).context("root restore or sync outcome unknown")?,
++        ProjectedExchangeState::Restored), "root exchange not restored");
++    ensure!(inspect_exchange(plan, pins)?, "prior root not restored");
++    let guard = guard_committed_root(inverse.previous.clone(), &revision, &sled).await
++        .context("prior root guard rejected stopped readback")?.context("prior root guard absent")?;
++    ensure!(guard.should_start, "guest did not remain stopped");
++    require_published_identity(store).await.context("pre-start identity publication differs")?;
++    caller.authority.revalidate().await?;
++    let stopped = native.inspect_projection_inverse(&inverse.failed).await?;
++    ensure!(!stopped.projected && stopped.etag == policy.etag && stopped.raw == policy.raw,
++        "stopped policy changed before commit");
++    store.cozo.mark_native_root_reversal_start(&inverse.failed, &inverse.previous,
++        &serde_json::to_string(&stopped.raw)?)
++        .context("power intent commit outcome unknown; reconcile original digest")?;
++    Ok(Outcome::Advance("restoring-power"))
++}
++
++/// Invoked only by the explicit one-shot CLI. An empty environment rules out
++/// alternate catalogs, grant projections, identity stores and native backends.
++pub async fn offline_native_root_reversal(action: &str, previous: &str, digest: Option<&str>)
++    -> anyhow::Result<JsonValue> {
++    ensure!(root_repair::valid_digest(previous) && match (action, digest) {
++        ("ready" | "plan", None) => true,
++        ("apply", Some(hash)) => root_repair::valid_digest(hash),
++        _ => false,
++    }, "expected ready|plan PREVIOUS_SHA256 or apply PREVIOUS_SHA256 PLAN_SHA256");
++    ensure!(nix::unistd::Uid::current().is_root() && nix::unistd::Uid::effective().is_root()
++        && std::env::vars_os().next().is_none(), "maintenance requires root and env -i");
++    let (sid, selected) = selection().map_err(|error| refusal("trusted login selector unavailable", error))?;
++    ensure!(selected != previous, "prior receipt must be distinct");
++    let receipt = verified_release(&selected).map_err(|_| anyhow::anyhow!("projected seed proof failed"))?;
++    let prior_receipt = verified_release(previous).map_err(|_| anyhow::anyhow!("prior seed proof failed"))?;
++    ensure!(receipt.projected_runners && receipt.pool_fsid == prior_receipt.pool_fsid
++        && receipt.seed_uuid != prior_receipt.seed_uuid && receipt.seed_id != prior_receipt.seed_id,
++        "release pins do not prove distinct same-pool seeds");
++    preflight_native_identity_effect().await.map_err(|_| anyhow::anyhow!("identity publication unavailable"))?;
++    if action == "ready" {
++        return readiness(&sid, &receipt).await
++            .map_err(|error| refusal("readiness failed", error));
++    }
++    // Existing-only RocksDB opens hold the same exclusive locks as the service.
++    let cozo = CozoGraphShuttle::open_existing_for_native_reversal(IDENTITY_DB.into(), true)
++        .map_err(|_| anyhow::anyhow!("exclusive identity store unavailable"))?;
++    crate::human_principal_registry::open_existing_for_native_reversal()
++        .map_err(|_| anyhow::anyhow!("exclusive principal registry unavailable"))?;
++    let store = IdentitySledStore { cozo: Arc::new(cozo), lifetime: Arc::default(), allow_pending_rename: false };
++    let _lock = store.lifecycle_lock(&sid).await.lock_owned().await;
++    let (failed, previous_journal, phase) = store.cozo.native_root_reversal(&sid, digest.unwrap_or(""), previous)
++        .map_err(|_| anyhow::anyhow!("native_root_reversal: journal, prior receipt or active revision rejected"))?;
++    let plan = journal_plan(&failed, &receipt, true).map_err(|_| anyhow::anyhow!("failed upgrade proof rejected"))?;
++    let prior = journal_plan(&previous_journal, &prior_receipt, false)
++        .map_err(|_| anyhow::anyhow!("prior upgrade proof rejected"))?;
++    ensure!(sid == plan.session_id && digest.is_none_or(|hash| hash == failed.plan_sha256),
++        "journal differs from selected login or approved plan");
++    let pins = exchange_pins(&failed, &previous_journal, &plan, &prior)
++        .map_err(|_| anyhow::anyhow!("committed predecessor or root pins differ"))?;
++    let mut inverse = Arc::new(Continuation { failed, previous: previous_journal, phase,
++        receipt: selected, prior_receipt: previous.to_owned(), schema_hash: plan.schema_hash.clone() });
++    loop {
++        let next = reconcile(&store, inverse.clone(), &plan, &prior, &pins, digest.is_some()).await
++            .map_err(|error| refusal("native reversal failed", error))
++            .context(match inverse.phase.as_str() {
++                "ready" => "ready phase: retain both roots and fence",
++                "reversing" => "reversing phase: reconcile the original digest",
++                "restoring-power" => "restoring-power phase: reconcile the original digest",
++                "restored" => "restored phase: legacy proof or running readback failed",
++                _ => "unknown reversal phase",
++            })?;
++        let (phase, running) = match next {
++            Outcome::Advance(phase) => {
++                Arc::get_mut(&mut inverse).context("reversal caller still held")?.phase = phase.to_owned();
++                continue;
++            }
++            Outcome::Planned { running } => ("planned", running),
++            Outcome::Restored => ("restored", true),
++        };
++        return Ok(serde_json::json!({"phase":phase, "journal_phase":inverse.phase,
++                "plan_sha256":inverse.failed.plan_sha256, "revision":inverse.revision().revision,
++                "old_root_uuid":inverse.failed.old_root_uuid, "old_root_id":pins.old_root_id,
++                "new_root_uuid":inverse.failed.new_root_uuid, "new_root_id":pins.new_root_id,
++                "old_parent_uuid":prior.new_seed_uuid, "new_parent_uuid":plan.new_seed_uuid,
++                "pool_fsid":plan.current.pool_fsid, "sled_uuid":plan.current.sled.uuid,
++                "sled_id":plan.current.sled.id, "running":running}));
++    }
++}
+diff --git a/crates/op-grpc-bridge/src/runtime_identity_upgrade.rs b/crates/op-grpc-bridge/src/runtime_identity_upgrade.rs
+index aec0a24230de4831ef13157466c41f1eddd7e129..582ebed44a652ecc8f494245e30d170c79f2fa71 100644
+--- a/crates/op-grpc-bridge/src/runtime_identity_upgrade.rs
++++ b/crates/op-grpc-bridge/src/runtime_identity_upgrade.rs
+@@ -20,6 +20,10 @@ use std::{
+     path::{Component, Path},
+ };
+ 
++#[path = "runtime_identity_reversal.rs"]
++mod reversal;
++pub use reversal::offline_native_root_reversal;
++
+ const LEGACY_PLAN_DIR: &str = "/var/lib/op-dbus/identity-provision-plans";
+ const RELEASE_RECEIPT_ROOT: &str = "/var/lib/opdbus-release";
+ const MAX_RELEASE_RECEIPTS: usize = 128;
+@@ -1150,6 +1154,7 @@ struct UpgradeRecoveryBinding {
+     plan_json: String,
+     receipt_sha256: String,
+     expected: IdentityRevision,
++    reversal: Option<Arc<reversal::Continuation>>,
+ }
+ 
+ struct UpgradeRecoveryAuthority {
+@@ -1207,8 +1212,10 @@ impl CallerAuthority for UpgradeRecoveryAuthority {
+                 && self.identity.claims().wireguard_pubkey == self.binding.wireguard_pubkey,
+             "native-root recovery identity changed"
+         );
+-        match self.binding.authority {
+-            UpgradeAuthority::HumanSelf => {
++        match (&self.binding.reversal, self.binding.authority) {
++            (Some(inverse), UpgradeAuthority::HumanSelf) => inverse.admit(&self.binding)?,
++            (Some(_), _) => anyhow::bail!("only human self upgrades can be reversed"),
++            (None, UpgradeAuthority::HumanSelf) => {
+                 let configured = crate::browser_login_owner::configured_root_upgrade()?;
+                 ensure!(
+                     configured.as_ref().is_some_and(|(session, receipt, _)| {
+@@ -1218,7 +1225,7 @@ impl CallerAuthority for UpgradeRecoveryAuthority {
+                     "human native-root recovery is no longer configured"
+                 );
+             }
+-            UpgradeAuthority::ControlPlaneServiceSelf => ensure!(
++            (None, UpgradeAuthority::ControlPlaneServiceSelf) => ensure!(
+                 configured_chatbot_key().as_deref()
+                     == Some(self.binding.wireguard_pubkey.as_str())
+                     && control_plane_chatbot_session_id().as_deref()
+@@ -1236,16 +1243,20 @@ impl CallerAuthority for UpgradeRecoveryAuthority {
+                 current == binding.expected,
+                 "native-root recovery identity revision changed"
+             );
+-            let journal = cozo
+-                .read_native_root_upgrade(&binding.session_id)?
+-                .context("native-root recovery journal disappeared")?;
+-            ensure!(
+-                journal.committed_revision == 0
+-                    && journal.expected == binding.expected
+-                    && journal.plan_sha256 == binding.plan_sha256
+-                    && journal.plan_json == binding.plan_json,
+-                "native-root recovery journal changed"
+-            );
++            if let Some(inverse) = &binding.reversal {
++                inverse.revalidate(&cozo, &binding)?;
++            } else {
++                let journal = cozo
++                    .read_native_root_upgrade(&binding.session_id)?
++                    .context("native-root recovery journal disappeared")?;
++                ensure!(
++                    journal.committed_revision == 0
++                        && journal.expected == binding.expected
++                        && journal.plan_sha256 == binding.plan_sha256
++                        && journal.plan_json == binding.plan_json,
++                    "native-root recovery journal changed"
++                );
++            }
+             let mut matching = crate::identity_receiver::committed_sessions_in(
+                 &catalog_dir,
+                 &state_dir,
+@@ -1272,11 +1283,14 @@ impl CallerAuthority for UpgradeRecoveryAuthority {
+ }
+ 
+ async fn recovery_caller(
+-    runtime: &Runtime,
++    catalog_dir: &Path,
++    cozo: &Arc<CozoGraphShuttle>,
+     plan: &UpgradePlan,
+     journal: &NativeRootUpgradeJournal,
++    reversal: Option<Arc<reversal::Continuation>>,
+ ) -> anyhow::Result<VerifiedCaller> {
+-    let expected = revision_sled(&journal.expected)?
++    let revision = reversal.as_ref().map_or(&journal.expected, |inverse| inverse.revision());
++    let expected = revision_sled(revision)?
+         .context("native-root recovery identity is absent")?;
+     let native_name = native_attachment::native_name(&plan.current.instance)?.to_owned();
+     let sealed_id = expected
+@@ -1298,13 +1312,14 @@ async fn recovery_caller(
+             .release_receipt_sha256
+             .clone()
+             .context("native-root recovery receipt digest is absent")?,
+-        expected: journal.expected.clone(),
++        expected: revision.clone(),
++        reversal,
+     };
+     ensure!(
+         sled_matches_recovery(&expected, &binding),
+         "open upgrade is not bound to its exact committed identity"
+     );
+-    let catalog_dir = runtime.catalog_dir().to_path_buf();
++    let catalog_dir = catalog_dir.to_path_buf();
+     let state_dir = projection_shm::shm_state_dir();
+     let sid = binding.session_id.clone();
+     let bound = tokio::task::spawn_blocking({
+@@ -1325,7 +1340,7 @@ async fn recovery_caller(
+         catalog_dir,
+         state_dir,
+         identity: identity.clone(),
+-        cozo: runtime.identity_store().clone(),
++        cozo: cozo.clone(),
+         binding,
+     });
+     authority.revalidate().await?;
+@@ -1488,7 +1503,10 @@ async fn recover_candidate(
+         // must resume it; startup authority cannot manufacture user intent.
+         return Ok(false);
+     }
+-    let caller = recovery_caller(runtime, &plan, &journal).await?;
++    let caller = recovery_caller(
++        runtime.catalog_dir(), runtime.identity_store(), &plan, &journal, None,
++    )
++    .await?;
+     let engine = NativeOwner {
+         runtime: runtime.clone(),
+         caller,
+@@ -2058,6 +2076,14 @@ pub(super) async fn guard_start(
+     let Some(journal) = read_journal(store, &sled.session_id).await? else {
+         return Ok(None);
+     };
++    guard_committed_root(journal, revision, sled).await
++}
++
++async fn guard_committed_root(
++    journal: NativeRootUpgradeJournal,
++    revision: &IdentityRevision,
++    sled: &ContainerIdentitySled,
++) -> anyhow::Result<Option<clean_provision::CleanRootGuard>> {
+     ensure!(
+         journal.phase == "identity-committed"
+             && journal.committed_revision != 0
+diff --git a/crates/op-plugins/src/state_plugins/incus.rs b/crates/op-plugins/src/state_plugins/incus.rs
+index ca45ed75e494f4736dbad5588649db9471c66783..d6cb70c4e93dadc42cd432e6678146a339ffae7d 100644
+--- a/crates/op-plugins/src/state_plugins/incus.rs
++++ b/crates/op-plugins/src/state_plugins/incus.rs
+@@ -1780,6 +1780,20 @@ pub struct IncusRootRepairBackend {
+     state_dir: std::path::PathBuf,
+ }
+ 
++/// Stopped raw readback for the identity owner. This is not a plugin method
++/// result; the native definition must stay inside the recovery boundary.
++pub struct ProjectionInverseProof {
++    pub raw: serde_json::Value,
++    pub etag: String,
++    pub projected: bool,
++}
++
++fn strong_instance_etag(etag: &str) -> bool {
++    etag.strip_prefix('"')
++        .and_then(|tag| tag.strip_suffix('"'))
++        .is_some_and(|tag| !tag.is_empty() && tag.bytes().all(|b| b.is_ascii_graphic() && b != b'"'))
++}
++
+ impl IncusRootRepairBackend {
+     pub fn local() -> Self {
+         Self {
+@@ -2107,6 +2121,104 @@ impl IncusRootRepairBackend {
+         Ok(())
+     }
+ 
++    /// Only the two exact stopped images of this journal are reconcilable.
++    /// The preimage must already be hardened: removing the projection must
++    /// neither undo syscall policy nor introduce a new native policy change.
++    pub async fn inspect_projection_inverse(
++        &self,
++        journal: &op_cozo_store::NativeRootUpgradeJournal,
++    ) -> Result<ProjectionInverseProof> {
++        journal.validate_reversal_preimage()?;
++        let stopped: serde_json::Value = serde_json::from_str(&journal.stopped_native_raw_json)?;
++        let name = stopped["name"].as_str().context("native identity name absent")?;
++        let uuid = stopped["config"]["volatile.uuid"].as_str().context("native UUID absent")?;
++        let human = journal.expected.record.as_ref().context("journal identity absent")?;
++        anyhow::ensure!(
++            uuid::Uuid::parse_str(uuid).is_ok_and(|id| !id.is_nil() && id.to_string() == uuid)
++                && ["devices", "expanded_devices"].iter().all(|key| {
++                    stopped[*key].as_object().is_some_and(|map| !map.contains_key("opdbus-views"))
++                }),
++            "native UUID invalid or projection predates this upgrade"
++        );
++        let (raw, etag) = self.instance(name).await?;
++        anyhow::ensure!(strong_instance_etag(&etag), "invalid native projection ETag");
++        for instance in [&stopped, &raw] {
++            anyhow::ensure!(
++                instance["name"] == name && instance["type"] == "container"
++                    && instance.get("project").is_none_or(|p| p == "default" || p == "")
++                    && instance["status"] == "Stopped" && instance["status_code"] == 102
++                    && instance["stateful"] == false && instance["ephemeral"] == false
++                    && instance["profiles"].as_array().is_some_and(Vec::is_empty)
++                    && instance["devices"].is_object() && instance["devices"] == instance["expanded_devices"],
++                "projection inverse requires the same stopped, profile-free native container"
++            );
++            for field in ["config", "expanded_config"] {
++                let cfg = &instance[field];
++                anyhow::ensure!(
++                    cfg["volatile.uuid"] == uuid
++                        && cfg["user.opdbus.session_id"] == human.session_id
++                        && cfg["user.opdbus.wireguard_public_key"] == human.wireguard_pubkey
++                        && cfg.get("user.opdbus.parent_principal_id").is_none()
++                        && cfg.get("user.opdbus.principal_kind").is_none_or(|kind| kind == "human")
++                        && cfg["security.privileged"] == "false" && cfg["security.nesting"] == "false"
++                        && cfg["security.idmap.isolated"] == "true" && cfg.get("raw.idmap").is_none()
++                        && cfg.get("raw.seccomp").is_none() && cfg.get("raw.apparmor").is_none()
++                        && cfg.get("security.syscalls.allow").is_none()
++                        && cfg.get("security.syscalls.whitelist").is_none()
++                        && cfg["security.syscalls.deny_default"] == "true"
++                        && cfg["security.syscalls.deny"] == IDENTITY_STORAGE_SYSCALL_DENY
++                        && ["volatile.idmap.base", "volatile.idmap.current", "volatile.idmap.next",
++                            "volatile.last_state.idmap"].iter().all(|key| {
++                            cfg[*key].is_string() && cfg[*key] == stopped["config"][*key]
++                        }),
++                    "projection inverse native identity, mapping or hardening differs"
++                );
++            }
++        }
++        let projected = raw["devices"].get("opdbus-views").is_some();
++        let pin = if projected {
++            &journal.hardened_native_raw_json
++        } else {
++            &journal.stopped_native_raw_json
++        };
++        // The journal validator proved the exact readonly session disk was
++        // the only addition. Ignore only the owner's lifecycle observations.
++        anyhow::ensure!(
++            op_cozo_store::clean_provision_instance_binding_matches(pin, &serde_json::to_string(&raw)?),
++            "native definition is neither the projected nor restored journal image"
++        );
++        Ok(ProjectionInverseProof { raw, etag, projected })
++    }
++
++    /// The identity owner retains exclusion and the durable inverse intent.
++    /// Never replay an old InstancePut: retain the live volatile fields and
++    /// remove only the instance-local device proved by this same journal.
++    pub async fn restore_projection_inverse(
++        &self,
++        journal: &op_cozo_store::NativeRootUpgradeJournal,
++        expected_etag: &str,
++    ) -> Result<ProjectionInverseProof> {
++        let mut current = self.inspect_projection_inverse(journal).await?;
++        if !current.projected {
++            return Ok(current);
++        }
++        anyhow::ensure!(current.etag == expected_etag, "projection inverse ETag changed");
++        for field in ["devices", "expanded_devices"] {
++            current.raw[field].as_object_mut().context("native device map absent")?
++                .remove("opdbus-views").context("journaled projection absent")?;
++        }
++        let name = current.raw["name"].as_str().context("native identity name absent")?;
++        // Incus PATCH merges devices; omission removes a device only on PUT.
++        // Keep the full expected image for exact comparison after the write.
++        self.api.update(name, current.raw.clone(), &current.etag).await?;
++        let (raw, etag) = self.instance(name).await?;
++        anyhow::ensure!(
++            strong_instance_etag(&etag) && etag != current.etag && raw == current.raw,
++            "projection inverse readback differs from the exact stopped device removal"
++        );
++        Ok(ProjectionInverseProof { raw, etag, projected: false })
++    }
++
+     /// Incus 7.4 honors If-Match for this PATCH (unlike rebuild/move POSTs).
+     /// The owner must still verify the complete stopped native readback.
+     pub async fn redirect_persist_source(
