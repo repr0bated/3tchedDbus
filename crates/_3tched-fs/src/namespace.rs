@@ -611,11 +611,13 @@ impl Namespace {
             .context("data directory absent")?
             .clear();
         let object = store.object_for_view(&view, &plugin)?;
+        // The sealed directory exists independently of a live observation.
+        // Leave it empty on absence, but propagate failed or pending reads.
         let snapshot = match self.read_public_for_view(&view, &plugin, &object.schema) {
-            Ok(snapshot) => snapshot,
-            Err(error) => {
+            Ok(Some(snapshot)) => snapshot,
+            unavailable => {
                 self.unavailable_plugins.insert(plugin);
-                return Err(error);
+                return unavailable.map(|_| ());
             }
         };
         let mut builder = NamespaceBuilder {
@@ -695,7 +697,9 @@ impl Namespace {
             };
             let view = store.read_view(id)?;
             let schema = store.object_for_view(&view, plugin_id)?.schema;
-            let snapshot = self.read_public_for_view(&view, plugin_id, &schema)?;
+            let snapshot = self
+                .read_public_for_view(&view, plugin_id, &schema)?
+                .context("committed plugin state is absent or deleted")?;
             let value = snapshot
                 .value
                 .pointer(pointer)
@@ -722,13 +726,13 @@ impl Namespace {
             let raw = object(plugin_id)?;
             if workspace.is_none() && self.state_dir.is_some() {
                 return match self.read_public_for_view(&view, plugin_id, &raw.schema) {
-                    Ok(snapshot) => crate::model::TypedObjectBlob::new_public(
+                    Ok(Some(snapshot)) => crate::model::TypedObjectBlob::new_public(
                         raw.plugin_id,
                         raw.source_schema_hash,
                         raw.schema,
                         snapshot.value,
                     ),
-                    Err(_) => crate::model::TypedObjectBlob::schema_only(
+                    Ok(None) | Err(_) => crate::model::TypedObjectBlob::schema_only(
                         raw.plugin_id,
                         raw.source_schema_hash,
                         raw.schema,
@@ -835,7 +839,7 @@ impl Namespace {
         view: &ViewManifest,
         plugin: &str,
         schema: &PluginSchema,
-    ) -> Result<crate::source::CommittedPublicValue> {
+    ) -> Result<Option<crate::source::CommittedPublicValue>> {
         let schemas = BTreeMap::from([(plugin.to_owned(), schema.clone())]);
         let hashes = BTreeMap::from([(
             plugin.to_owned(),
@@ -851,7 +855,7 @@ impl Namespace {
             &hashes,
             &schemas,
         )?;
-        let snapshot = crate::source::read_committed_public_value(
+        let snapshot = crate::source::find_committed_public_value(
             self.state_dir
                 .as_deref()
                 .context("live state directory is absent")?,
@@ -1548,8 +1552,12 @@ mod tests {
             })
             .unwrap();
         };
+        let data = inode_for_path("/plugins/demo/data");
+        namespace.refresh_for_inode(&store, data).unwrap();
+        assert!(namespace.children(data).unwrap().is_empty());
+        assert!(namespace.unavailable_plugins.contains("demo"));
         publish(serde_json::json!([1, 2]));
-        let _ = namespace.refresh_for_inode(&store, inode_for_path("/plugins/demo/data"));
+        namespace.refresh_for_inode(&store, data).unwrap();
         assert!(namespace.unavailable_plugins.is_empty());
         assert!(
             namespace
@@ -1557,8 +1565,13 @@ mod tests {
                 .values()
                 .any(|node| node.path == "/plugins/demo/data/items/00000001")
         );
+        op_core::projection_shm::update_projection_in(state.to_str().unwrap(), "demo", |_| Ok(None))
+            .unwrap();
+        namespace.refresh_for_inode(&store, data).unwrap();
+        assert!(namespace.children(data).unwrap().is_empty());
+        assert!(namespace.unavailable_plugins.contains("demo"));
         publish(serde_json::json!({"shown":true}));
-        let _ = namespace.refresh_for_inode(&store, inode_for_path("/plugins/demo/data"));
+        namespace.refresh_for_inode(&store, data).unwrap();
         assert!(
             namespace
                 .nodes
@@ -1576,7 +1589,7 @@ mod tests {
             b"{\"generation\":3,\"publishing\":true}",
         )
         .unwrap();
-        let _ = namespace.refresh_for_inode(&store, inode_for_path("/plugins/demo/data"));
+        assert!(namespace.refresh_for_inode(&store, data).is_err());
         assert!(namespace.unavailable_plugins.contains("demo"));
         assert!(
             !namespace

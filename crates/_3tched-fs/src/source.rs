@@ -123,6 +123,17 @@ pub fn read_committed_public_value(
     schema: &PluginSchema,
     maximum_bytes: u64,
 ) -> Result<CommittedPublicValue> {
+    find_committed_public_value(state_dir, plugin_id, schema, maximum_bytes)?
+        .context("committed plugin state is absent or deleted")
+}
+
+/// Discovery distinguishes a missing observation from a failed snapshot.
+pub(crate) fn find_committed_public_value(
+    state_dir: &Path,
+    plugin_id: &str,
+    schema: &PluginSchema,
+    maximum_bytes: u64,
+) -> Result<Option<CommittedPublicValue>> {
     ensure!(schema.name == plugin_id, "pinned schema identity mismatch");
     let snapshot = op_core::projection_shm::read_projection_snapshot_bounded_in(
         state_dir
@@ -131,20 +142,19 @@ pub fn read_committed_public_value(
         &[plugin_id.to_owned()],
         maximum_bytes.min(MAX_SNAPSHOT_BYTES),
     )?;
+    let Some(bytes) = snapshot.states.get(plugin_id) else {
+        return Ok(None);
+    };
     ensure!(
         snapshot.generation > 0,
         "no committed state generation exists"
     );
-    let bytes = snapshot
-        .states
-        .get(plugin_id)
-        .context("committed plugin state is absent or deleted")?;
     let raw: serde_json::Value =
         serde_json::from_slice(bytes).context("decode committed plugin state")?;
-    Ok(CommittedPublicValue {
+    Ok(Some(CommittedPublicValue {
         generation: snapshot.generation,
         value: schema.project_public_value(&raw)?,
-    })
+    }))
 }
 
 #[derive(Debug, Clone)]
