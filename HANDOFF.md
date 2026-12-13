@@ -2,6 +2,12 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-13 07:38:20Z — Codex OD-130 — authorized recovery blocked by missing inverse
+
+Supersedes only the earlier pending authorization: the owner authorized Jeremy recovery and rollback to Golden 450. Do not request that approval again. Bridge and adapter running; Jeremy STOPPED; Golden 452 active, 450 prior, transaction committed. Read-only `3tched-fs describe --container-bound` via the 452 chatbot namespace succeeded. No deployed inverse or abort covers the failed post-exchange journal. Cozo `identity_transactions/native_upgrade.rs` (`next_phase`, `check_fence`) permits forward recovery, not reversal. No live changes or checks beyond readiness.
+
+Next: obtain approval for a scoped identity-owner maintenance mode that validates the exact open journal and existing authenticated authority, reconciles both native root pins and stopped device policy, preserves all identity records and both roots, and settles the fence with a durable receipt readable by 450. No manual device, pin or database changes. Do not activate an intermediate release: it would displace 450 as rollback.
+
 ## 2026-12-13 — Codex OD-130 — pre-Grok source restored; Golden rollback BLOCKED
 
 On base `69621910`, reversed 24 OMP changes after the `2026-12-13T01:14:15.006Z` cutoff in `crates/_3tched-fs/src/fuse_publication.rs`, `crates/op-grpc-bridge/src/chat_stream.rs`, `deploy/lib/golden/activate.sh` and `deploy/runit/op-grpc-bridge/run`. Private reversible receipt: `/var/tmp/odbus-pre-grok-cJhjYs/receipt.json`. Local annotated tag `archive/od-130-pre-grok-20261213T011415Z` contains only those four recovered files, not a whole checkout. Source only; no tests, build, restart or deployment.
