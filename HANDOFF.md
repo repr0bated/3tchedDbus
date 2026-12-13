@@ -2,6 +2,12 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-13 — Codex OD-130 — sealed chat picker inventory
+
+Historical `chat_router` `/models` used the v1 JSON picker (`cf8fd86c`: read, allowed, set), then v2 agent profiles (`0aecfc1a`). In generation 79, `threetched.918d7dd7d9f2042d.blob` declares `fields.ui_surfaces.default[0]`: `/chat`, `chat.picker`, schema `threetched.chat.picker` and a prose purpose. `PickerOptions`, `PickerSelection` and `PickerSelect` are separate typed methods, not a layout.
+
+Golden host UI `c0e776e6` uses `builtInSkeleton` and `ModelModePicker` in the container `ChatCanvas`, not v1 `pickerFrom`. It filters `project.get_context` locally, ignores `PickerOptions.modes` and gates rendering on `json_render.list_components`. This read-only comparison does not diagnose the current browser issue.
+
 ## 2026-12-13 08:56:53Z — Codex OD-130 — Jeremy recovered; Golden 450 active
 
 Supersedes the rollback holds below. The authorized one-shot owner restored runtime9 root 364, retained failed root 367 and sled 277, and settled the original journal at revision 26. The first apply stopped at `restoring-power`: Jeremy started while the owner was checking stopped policy. Read-only reconciliation proved the original running binding, then settlement confirmed `restored` at 08:52:19Z with the same guest PID. Coordinate the per-guest `incus-ct-Jeremy` runit supervisor **before** future stopped exchanges; stopping ingress and the bridge alone does not exclude guest starts. Follow `open_volume` for wrapper ownership: a protected stopped wrapper can be root-owned and the running wrapper mapped. Keep checking both roots’ identity, ancestry, mount and permissions.
