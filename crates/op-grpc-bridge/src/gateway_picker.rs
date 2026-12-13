@@ -61,14 +61,7 @@ pub(super) async fn read(
             let PickerModeInput { mode } = PickerModeInput::deserialize(args).map_err(decode)?;
             let alias = own_alias(ctx, mode).await?;
             let document = read_config_document().await.map_err(RuntimeError::before_effect)?;
-            let provider = binding(&document, &alias)?;
-            let model = if provider.is_empty() {
-                ""
-            } else {
-                configured_model(&document, provider).ok_or_else(|| {
-                    RuntimeError::unsupported_before_effect("configured picker profile unavailable")
-                })?
-            };
+            let (provider, model) = current_selection(&document, &alias)?;
             Ok(json!({ "mode": mode, "provider": provider, "model": model }))
         }
         _ => Err(RuntimeError::unsupported("unknown picker read")),
@@ -85,7 +78,7 @@ pub(super) async fn select(
     let document = read_config_document().await.map_err(RuntimeError::before_effect)?;
     let alias = own_alias(ctx, mode).await?;
     let current = binding(&document, &alias)?;
-    if configured_model(&document, &provider) != Some(model.as_str()) {
+    if offered_model(&document, &provider) != Some(model.as_str()) {
         return Err(RuntimeError::denied("model is not an available configured picker choice"));
     }
     if current == provider {
@@ -104,7 +97,7 @@ pub(super) async fn select(
     .map_err(RuntimeError::unknown)?;
     let confirmed = read_config_document().await.map_err(RuntimeError::unknown)?;
     if binding(&confirmed, &alias).ok() != Some(provider.as_str())
-        || configured_model(&confirmed, &provider) != Some(model.as_str())
+        || offered_model(&confirmed, &provider) != Some(model.as_str())
     {
         return Err(RuntimeError::unknown(anyhow::anyhow!("picker change not confirmed")));
     }
@@ -142,9 +135,27 @@ fn binding<'a>(document: &'a Value, alias: &str) -> Result<&'a str, RuntimeError
         .ok_or_else(|| RuntimeError::unsupported_before_effect("picker agent unavailable"))
 }
 
-fn configured_model<'a>(document: &'a Value, reference: &str) -> Option<&'a str> {
+// Only the owned agent's current pair is readable without offer eligibility:
+// a lost credential must not prevent switching to a working profile.
+fn current_selection<'a>(document: &'a Value, alias: &str) -> Result<(&'a str, &'a str), RuntimeError> {
+    let provider = binding(document, alias)?;
+    if provider.is_empty() {
+        return Ok(("", ""));
+    }
+    let model = configured_profile(document, provider)
+        .and_then(|(_, profile)| model_id(profile))
+        .ok_or_else(|| RuntimeError::unsupported_before_effect("configured picker profile unavailable"))?;
+    Ok((provider, model))
+}
+
+fn configured_profile<'a>(document: &'a Value, reference: &'a str) -> Option<(&'a str, &'a Value)> {
     let (family, alias) = threetched::picker_profile_ref(reference)?;
-    eligible_model(family, document["providers"]["models"].get(family)?.get(alias)?)
+    Some((family, document["providers"]["models"].get(family)?.get(alias)?))
+}
+
+fn offered_model<'a>(document: &'a Value, reference: &'a str) -> Option<&'a str> {
+    let (family, profile) = configured_profile(document, reference)?;
+    eligible_model(family, profile)
 }
 
 // GET /api/config serializes the masked native configuration directly. Its
@@ -182,7 +193,33 @@ fn eligible_model<'a>(family: &str, profile: &'a Value) -> Option<&'a str> {
             return None;
         }
     }
+    model_id(profile)
+}
+
+fn model_id(profile: &Value) -> Option<&str> {
     profile["model"].as_str().filter(|model| {
         !model.is_empty() && *model == model.trim() && !model.chars().any(char::is_control)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keyless_current_profile_is_readable_but_not_selectable() {
+        let mut document = json!({
+            "agents": {"dashboard": {"enabled": true, "model_provider": "openai.old"}},
+            "providers": {"models": {"openai": {
+                "old": {"model": "old-model"},
+                "new": {"model": "new-model", "api_key": "***MASKED***"}
+            }}}
+        });
+        assert_eq!(current_selection(&document, "dashboard").ok(), Some(("openai.old", "old-model")));
+        assert_eq!(offered_model(&document, "openai.old"), None);
+        assert_eq!(offered_model(&document, "openai.new"), Some("new-model"));
+
+        document["agents"]["dashboard"]["enabled"] = json!(false);
+        assert!(current_selection(&document, "dashboard").is_err());
+    }
 }
