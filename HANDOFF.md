@@ -2,6 +2,14 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-13 09:25Z — Codex OD-130 — schema-defined chat picker
+
+Local `dev` commits: verified `b5cad49f5ac2085bd8577b1497420097fcb23b5b` (`crates/op-plugins/src/state_plugins/threetched.rs`) and 3tched.com `436b54c161fffa88071dfa74e753a807c6f50fc3` (container Svelte picker). The `/chat` surface now declares picker v3 in its `purpose` string, with ordered mode, project, provider and model controls. The UI reads `threetched.fields.ui_surfaces.default` from the mounted schema subscription. No new method or browser endpoint for discovery. The seal uses the existing pinned ZeroClaw `config schema` capture for the agent provider and typed provider-family model descriptions, not another config schema. Source: `vendor/threetched/source.tar.gz` v0.8.4, `crates/zeroclaw-config/src/{schema,providers}.rs`, `web/src/components/sections/FieldForm.tsx`.
+
+The verified commit includes only the picker schema prerequisites, existing subsidiary policy annotations and purpose derivation. **Not a standalone gateway integration.** The working `gateway_picker.rs`, `gateway_chat.rs`, dispatch wiring, gateway writers and upstream manifest-mode changes predate this task and remain outside the commit. The schema requires the configured renderer’s existing picker read authority; method admission remains the caller’s. No grants changed. No push, publisher or Golden pin advancement, tests, build, probes, seal or deployment. Runtime and browser behavior unverified; this does not change the Golden 450 recovery status below.
+
+Next: owner review of the canonical 3tched.com `origin/dev` source and reconciliation of the pre-existing bridge prerequisites before release preparation. Do not select a local-only UI commit for Golden. A new seal is needed for the v3 declaration; the older prose-only declaration is not that contract.
+
 ## 2026-12-13 — Codex OD-130 — sealed chat picker inventory
 
 Historical `chat_router` `/models` used the v1 JSON picker (`cf8fd86c`: read, allowed, set), then v2 agent profiles (`0aecfc1a`). In generation 79, `threetched.918d7dd7d9f2042d.blob` declares `fields.ui_surfaces.default[0]`: `/chat`, `chat.picker`, schema `threetched.chat.picker` and a prose purpose. `PickerOptions`, `PickerSelection` and `PickerSelect` are separate typed methods, not a layout.
