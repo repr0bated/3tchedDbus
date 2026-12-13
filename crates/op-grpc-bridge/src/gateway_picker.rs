@@ -174,7 +174,9 @@ fn eligible_model<'a>(family: &str, profile: &'a Value) -> Option<&'a str> {
         Some(value) => {
             let url = reqwest::Url::parse(value.as_str()?).ok()?;
             if !matches!(url.scheme(), "http" | "https") { return None; }
-            family == "opencode" || url.host_str()?.trim_end_matches('.') == "opencode.ai"
+            // HTTP(S) URL parsing already normalizes DNS names to lowercase.
+            let host = url.host_str()?.trim_end_matches('.');
+            family == "opencode" || host == "opencode.ai" || host.ends_with(".opencode.ai")
         }
         None if family == "custom" => return None,
         None => family == "opencode",
@@ -205,6 +207,22 @@ fn model_id(profile: &Value) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opencode_subdomains_require_a_forwarded_session_header() {
+        let mut profile = json!({
+            "uri": "https://API.OpenCode.AI./v1",
+            "model": "chat",
+            "api_key": "***MASKED***"
+        });
+        assert_eq!(eligible_model("custom", &profile), None);
+        profile["extra_headers"] = json!({"X-OpenCode-Session": "***MASKED***"});
+        assert_eq!(eligible_model("custom", &profile), Some("chat"));
+        assert_eq!(eligible_model("anthropic", &profile), None);
+
+        profile["uri"] = json!("https://notopencode.ai/v1");
+        assert_eq!(eligible_model("anthropic", &profile), Some("chat"));
+    }
 
     #[test]
     fn keyless_current_profile_is_readable_but_not_selectable() {
