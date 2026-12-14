@@ -355,6 +355,8 @@ pinned archive at `vendor/3tched-json-render-ui` stays retired.
 
 Commit each completed task separately on the permitted branch. Include only that task’s changes. Push the permitted branch to origin after every completed task.
 
+No stubs or placeholders are allowed anywhere: no stub pages, empty or link-only docs, TODO/placeholder text, `todo!()`/`unimplemented!()` or mock code standing in for real behaviour. Finish the real thing or leave it out.
+
 `feat` / `fix` / `docs` / etc. with scoped `(<crate>)` and `!` for breaking changes (e.g., `feat(op-plugins)!:`, `fix(mcp):`). Convention only — no enforced hook.
 
 ## Verification and testing — manual/on-request
