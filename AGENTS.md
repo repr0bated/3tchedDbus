@@ -353,7 +353,7 @@ pinned archive at `vendor/3tched-json-render-ui` stays retired.
 
 ## Conventional commits
 
-Commit each completed task separately on the permitted branch. Include only that task’s changes. Push only when explicitly requested.
+Commit each completed task separately on the permitted branch. Include only that task’s changes. Push the permitted branch to origin after every completed task.
 
 `feat` / `fix` / `docs` / etc. with scoped `(<crate>)` and `!` for breaking changes (e.g., `feat(op-plugins)!:`, `fix(mcp):`). Convention only — no enforced hook.
 
@@ -493,7 +493,7 @@ runs in the sibling `3tchedDbus-feature` worktree, leaving `dev` available.
 Exit the foreground agent to release the reservation. Preserve existing work
 for the next handoff. Do not check out `feature` directly or reuse a previous
 approval. The lock coordinates worktrees of this clone, not independent clones.
-Push permission is always separate.
+Push to origin after every completed task on the permitted branch.
 
 Before starting work, run `scripts/branch-policy.sh`. If it reports a violation, stop and report it
 instead of working around it. Archiving a branch to a tag is safe. Deleting a local off-policy branch
