@@ -7,7 +7,7 @@
 | Path | `crates/op-plugins` |
 | Package | `op-plugins` |
 | Workspace member | yes |
-| Source lines | 170389 |
+| Source lines | 169601 |
 | Entry | `crates/op-plugins/src/lib.rs` |
 
 ## Crate documentation
@@ -38,7 +38,7 @@ Features:
 ## Source files
 
 Each file's first `//!` line and its top-level `pub` items, read from the source.
-The first 60 of 177 files, in path order.
+The first 60 of 176 files, in path order.
 
 - `crates/op-plugins/src/auto_create.rs`: Auto-Discovery and Creation of Plugins Public: struct `SystemdAutoCreator`, struct `AutoPlugin`.
 - `crates/op-plugins/src/bin/op-guest-backend.rs`: One native operation inside an identity-owned guest. The host admits and

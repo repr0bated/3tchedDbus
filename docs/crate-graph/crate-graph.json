@@ -591,7 +591,7 @@
         ],
         "has_lib": true,
         "rs_files": 32,
-        "loc": 12522,
+        "loc": 12516,
         "tests": 57,
         "unsafe_refs": 9,
         "todo": 10,
@@ -801,9 +801,9 @@
           "op-perspective-tls-projector"
         ],
         "has_lib": true,
-        "rs_files": 288,
-        "loc": 173996,
-        "tests": 980,
+        "rs_files": 289,
+        "loc": 173936,
+        "tests": 979,
         "unsafe_refs": 316,
         "todo": 144,
         "unwrap_expect": 2460
@@ -1027,12 +1027,12 @@
           "opblob"
         ],
         "has_lib": true,
-        "rs_files": 182,
-        "loc": 171035,
-        "tests": 622,
+        "rs_files": 181,
+        "loc": 170247,
+        "tests": 619,
         "unsafe_refs": 22,
         "todo": 1,
-        "unwrap_expect": 1537
+        "unwrap_expect": 1503
       }
     },
     {
@@ -2377,8 +2377,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-14T12:29:00Z",
-        "commit": "613f07db231c815ba85389f27bedbaca47b6fb4c",
+        "generated_at": "2026-12-14T12:56:58Z",
+        "commit": "0e3aacbb1efc8802549963249c6e73168c40c393",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -5111,7 +5111,7 @@
       "props": {
         "crate": "op-cognitive",
         "kind": "bin",
-        "loc": 284
+        "loc": 277
       }
     },
     {
@@ -5264,7 +5264,7 @@
       "props": {
         "crate": "op-cognitive",
         "kind": "src",
-        "loc": 800
+        "loc": 801
       }
     },
     {
@@ -6627,6 +6627,15 @@
       }
     },
     {
+      "id": "mod:crates/op-grpc-bridge/src/chat_end.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-grpc-bridge",
+        "kind": "src",
+        "loc": 111
+      }
+    },
+    {
       "id": "mod:crates/op-grpc-bridge/src/chat_link.rs",
       "label": "module",
       "props": {
@@ -7100,7 +7109,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 374
+        "loc": 370
       }
     },
     {
@@ -7136,7 +7145,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1090
+        "loc": 1093
       }
     },
     {
@@ -7199,7 +7208,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 6352
+        "loc": 6343
       }
     },
     {
@@ -7469,7 +7478,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 178
+        "loc": 179
       }
     },
     {
@@ -7613,7 +7622,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 8001
+        "loc": 7949
       }
     },
     {
@@ -7973,7 +7982,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1181
+        "loc": 1154
       }
     },
     {
@@ -7982,7 +7991,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1437
+        "loc": 1436
       }
     },
     {
@@ -8234,7 +8243,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 321
+        "loc": 291
       }
     },
     {
@@ -8729,7 +8738,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "test",
-        "loc": 451
+        "loc": 414
       }
     },
     {
@@ -8846,7 +8855,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "test",
-        "loc": 3455
+        "loc": 3440
       }
     },
     {
@@ -11456,7 +11465,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 179
+        "loc": 178
       }
     },
     {
@@ -11892,21 +11901,12 @@
       }
     },
     {
-      "id": "mod:crates/op-plugins/src/state_plugins/snowball_methods.rs",
-      "label": "module",
-      "props": {
-        "crate": "op-plugins",
-        "kind": "src",
-        "loc": 480
-      }
-    },
-    {
       "id": "mod:crates/op-plugins/src/state_plugins/snowball_plugin.rs",
       "label": "module",
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 643
+        "loc": 336
       }
     },
     {
@@ -14214,7 +14214,7 @@
       "label": "plugin",
       "props": {
         "file": "crates/op-plugins/src/state_plugins/snowball_plugin.rs",
-        "line": 642,
+        "line": 335,
         "declared": true,
         "dbus_path": "/org/opdbus/v1/plugins/snowball"
       }
@@ -21757,6 +21757,12 @@
     {
       "src": "crate:op-grpc-bridge",
       "rel": "contains",
+      "dst": "mod:crates/op-grpc-bridge/src/chat_end.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-grpc-bridge",
+      "rel": "contains",
       "dst": "mod:crates/op-grpc-bridge/src/chat_link.rs",
       "props": {}
     },
@@ -28528,12 +28534,6 @@
       "src": "crate:op-plugins",
       "rel": "contains",
       "dst": "mod:crates/op-plugins/src/state_plugins/shared_unix_socket_methods.rs",
-      "props": {}
-    },
-    {
-      "src": "crate:op-plugins",
-      "rel": "contains",
-      "dst": "mod:crates/op-plugins/src/state_plugins/snowball_methods.rs",
       "props": {}
     },
     {
@@ -36299,7 +36299,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 146
+        "refs": 143
       }
     },
     {
@@ -41687,26 +41687,10 @@
       }
     },
     {
-      "src": "mod:crates/op-plugins/src/state_plugins/snowball_methods.rs",
-      "rel": "imports",
-      "dst": "crate:op-snowball",
-      "props": {
-        "refs": 1
-      }
-    },
-    {
       "src": "mod:crates/op-plugins/src/state_plugins/snowball_plugin.rs",
       "rel": "defines_plugin",
       "dst": "plugin:snowball",
       "props": {}
-    },
-    {
-      "src": "mod:crates/op-plugins/src/state_plugins/snowball_plugin.rs",
-      "rel": "imports",
-      "dst": "crate:op-snowball",
-      "props": {
-        "refs": 1
-      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/snowball_plugin.rs",
@@ -41721,7 +41705,7 @@
       "rel": "imports",
       "dst": "crate:op-state-store",
       "props": {
-        "refs": 5
+        "refs": 4
       }
     },
     {
