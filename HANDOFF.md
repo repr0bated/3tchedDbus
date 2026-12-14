@@ -2,6 +2,12 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-14 09:29Z — Codex `picker-label-461` — Jeremy on 461, label correction published
+
+Jeremy switched to root 373 (parent 372), sled 277, unchanged native UUID, active UI tree and bridge matching 461. The outer login operation reported unknown at 08:21:07Z and a second attempt did not start. Do not equate the running root with a completed journal. Checked the release selector, live guest identity and artifact pins, restored normal `incus-ct-Jeremy` supervision at 09:26:51Z and retired the waiting watcher. See `supervision-restored` beside the receipt.
+
+Jeremy's live and durable picker grants include read and select. The UI Render `PickerSelection` log instead denies missing chatbot human ownership. Neither live document has the owner link in `deploy/security/capability-grants.json`; the other grant differences are unrelated. Do not import that document or confer ownership implicitly. Selection stays Personal only. `3tched.com` dev `42774667` waits for the identity label rather than showing Control plane while Developer or Admin is loading. Pin updated for Golden. Secret guard found no findings in the ten post-459 commits through `9c7b3d0e`; initial publication remains blocked by inherited history.
+
 ## 2026-12-14 07:34Z — Codex `picker-release-v4` — OD-130 Golden 461 live; Jeremy login pending
 
 Supersedes the workspace hold below. Owner authorized publishing, building and deploying requested changes without repeat approval unless excluded. Native Golden workspace and UI `20fcdf09` built from `3tchedDbus` `6909df4a`. Isolate the pre-existing `odbus-verified` bind in a private mount namespace for build and seal only, never for the host activation. Host journal `/mnt/@upper/golden-transition.jPWXGe` committed 461 / 459 rollback. The 79-plugin seal changed only `threetched`; live and persisted manifest `ffc43ae3f5b1fafd9e9e303bddf90a869deab82571c123db61e35d0f3e439414`. The host `threetched` FUSE view declares picker 4, mode/provider/model and PickerModels. Grants unchanged. Release receipts and logs: `/var/tmp/3tcheddbus-picker-7a02d6c3.GONUZDw4/`. No manual tests or browser verification.
@@ -585,7 +591,8 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
-| Codex `picker-release-v4` | OD-130 Golden v4 picker release | Host 461 committed. WAITING for Jeremy login-owned cutover; watcher armed. Backend GitHub push BLOCKED by secret guard. | 2026-12-14 07:34Z |
+| Codex `picker-label-461` | OD-130 chat picker identity label and login reconciliation | ACTIVE — correct the transient Control plane label, retain Personal-only writes; no grant/ownership changes. | 2026-12-14 09:28Z |
+| Codex `picker-release-v4` | OD-130 Golden v4 picker release | 461 live on host and Jeremy root 373, supervision restored. Outer login result unknown. Backend publication blocked by inherited history. | 2026-12-14 09:29Z |
 | Codex `picker-native-mode` | OD-130 unstyled ZeroClaw configuration picker plus Mode | Local source only; Developer label restored, Personal-only writes. Matched release and receipt checks outstanding. | 2026-12-14 06:27Z |
 | Codex `picker-switch-back` | OD-130 picker advisor follow-up | Local only — preserve owned binding on switch-back and check multi-connection catalogs. Native picker choice needs owner clarification before release. | 2026-12-14 06:03Z |
 | Codex `picker-native-catalog` | OD-130 ZeroClaw provider and model discovery | Local source complete — v4 picker and 3tched.com must ship together. No publication or deployment. | 2026-12-14 05:56Z |
