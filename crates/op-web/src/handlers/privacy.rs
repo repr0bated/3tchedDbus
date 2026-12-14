@@ -148,6 +148,8 @@ pub async fn signup(
     Json(request): Json<SignupRequest>,
 ) -> (StatusCode, Json<SignupResponse>) {
     let email = request.email.trim().to_lowercase();
+    let retention = state.user_store.retention();
+    let rate_key = retention.rate_limit_key(&email);
 
     // 1. Basic Rate Limiting: Prevent magic link spam
     // In production, use Redis or a proper rate limiting crate.
@@ -165,7 +167,7 @@ pub async fn signup(
         }
 
         if let Some(ref mut map) = *map_guard {
-            if let Some(last_time) = map.get(&email)
+            if let Some(last_time) = map.get(&rate_key)
                 && last_time.elapsed().as_secs() < 60
             {
                 return (
@@ -177,7 +179,7 @@ pub async fn signup(
                     }),
                 );
             }
-            map.insert(email.clone(), std::time::Instant::now());
+            map.insert(rate_key.clone(), std::time::Instant::now());
 
             // Periodically clean up old entries
             if map.len() > 1000 {
@@ -251,7 +253,11 @@ pub async fn signup(
                     {
                         error!("Failed to send magic link email: {}", e);
                     }
-                    info!("New privacy user registered: {}", email);
+                    info!(
+                        "New privacy user registered: {} ({})",
+                        user.id,
+                        retention.for_log(&email)
+                    );
                     (
                         StatusCode::OK,
                         Json(SignupResponse {

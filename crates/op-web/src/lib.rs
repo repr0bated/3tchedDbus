@@ -41,6 +41,7 @@ pub mod privacy_container;
 pub mod privacy_network;
 pub mod privacy_openflow;
 pub mod privacy_routes;
+pub mod retention;
 pub mod routes;
 pub mod sse;
 pub mod state;

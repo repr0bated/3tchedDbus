@@ -13,6 +13,8 @@ use lettre::{
 };
 use tracing::info;
 
+use crate::retention::EmailRetention;
+
 /// Email configuration from environment
 #[derive(Debug, Clone)]
 pub struct EmailConfig {
@@ -64,15 +66,16 @@ impl EmailSender {
     /// Send a magic link email
     pub async fn send_magic_link(&self, to_email: &str, token: &str) -> Result<()> {
         let magic_url = format!("{}/privacy/verify?token={}", self.config.base_url, token);
+        let shown_to = EmailRetention::from_env().for_log(to_email);
 
         if !self.config.is_configured() {
             // For testing: show magic link in console when email is not configured
             info!("🔗 MAGIC LINK (no SMTP configured):");
-            info!("   To: {}", to_email);
+            info!("   To: {}", shown_to);
             info!("   URL: {}", magic_url);
             info!("   Token: {}", token);
             println!("\n=== MAGIC LINK FOR TESTING ===");
-            println!("Email: {}", to_email);
+            println!("Email: {}", shown_to);
             println!("Link: {}", magic_url);
             println!("==============================\n");
             return Ok(());
@@ -147,7 +150,7 @@ impl EmailSender {
 
         info!(
             "Sent magic link email to {} via {}:{}",
-            to_email, self.config.smtp_host, self.config.smtp_port
+            shown_to, self.config.smtp_host, self.config.smtp_port
         );
         Ok(())
     }

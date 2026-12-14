@@ -13,6 +13,8 @@ use std::path::PathBuf;
 use tokio::sync::RwLock;
 use tracing::{info, warn};
 
+use crate::retention::EmailRetention;
+
 /// A privacy router user account
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PrivacyUser {
@@ -71,6 +73,8 @@ pub struct UserStore {
     cozo: CozoGraphShuttle,
     magic_links: RwLock<HashMap<String, MagicLink>>,
     next_ip: RwLock<u8>, // Last octet for IP assignment (10.100.0.x)
+    /// How much of a sign-up address this instance keeps.
+    retention: EmailRetention,
 }
 
 fn default_privacy_quota_bytes() -> u64 {
@@ -219,6 +223,14 @@ fn user_to_cozo_fields(
 impl UserStore {
     /// Create a new user store backed by CozoDB.
     pub async fn new(cozo_db_path: impl Into<String>) -> Result<Self> {
+        Self::with_retention(cozo_db_path, EmailRetention::from_env()).await
+    }
+
+    /// Create a store with an explicit email-retention policy.
+    pub async fn with_retention(
+        cozo_db_path: impl Into<String>,
+        retention: EmailRetention,
+    ) -> Result<Self> {
         let path = cozo_db_path.into();
         let cozo = if path.is_empty() {
             CozoGraphShuttle::new_in_memory()?
@@ -229,6 +241,7 @@ impl UserStore {
             cozo,
             magic_links: RwLock::new(HashMap::new()),
             next_ip: RwLock::new(2),
+            retention,
         };
         // Load highest IP from existing users
         store.load_next_ip().await.ok();
@@ -335,14 +348,16 @@ impl UserStore {
         wg_public_key: String,
         wg_private_key_encrypted: String,
     ) -> Result<PrivacyUser> {
-        if self.get_user_by_email(email).await.is_some() {
+        if self.retention.keeps_email() && self.get_user_by_email(email).await.is_some() {
             anyhow::bail!("Email already registered");
         }
+        // At the private end the address is never written to the store.
+        let stored_email = if self.retention.keeps_email() { email } else { "" };
 
         let ip = self.allocate_ip().await;
         let user = PrivacyUser {
             id: uuid::Uuid::new_v4().to_string(),
-            email: email.to_string(),
+            email: stored_email.to_string(),
             email_verified: false,
             created_at: Utc::now(),
             wg_public_key,
@@ -409,9 +424,14 @@ impl UserStore {
 
     /// Get user by email
     pub async fn get_user_by_email(&self, email: &str) -> Option<PrivacyUser> {
+        // At the private end nothing is stored by address, so nothing matches.
+        if !self.retention.keeps_email() {
+            return None;
+        }
         let c = self.cozo_clone();
         let email = email.to_string();
-        let row = tokio::task::spawn_blocking(move || c.get_privacy_user_by_email(&email))
+        let lookup = email.clone();
+        let row = tokio::task::spawn_blocking(move || c.get_privacy_user_by_email(&lookup))
             .await
             .ok()?;
         let (id, row) = row.ok()?.and_then(|mut r| {
@@ -419,6 +439,9 @@ impl UserStore {
                 return None;
             }
             let id = dv_str(&r.remove(0))?.to_string();
+            // The query binds email rather than returning it; put it back
+            // where parse_user_row expects it.
+            r.insert(0, DataValue::Str(email.into()));
             Some((id, r))
         })?;
         parse_user_row(&id, &row)
@@ -465,7 +488,11 @@ impl UserStore {
         let ip = self.allocate_ip().await;
         let user = PrivacyUser {
             id: uuid::Uuid::new_v4().to_string(),
-            email: google_email.to_string(),
+            email: if self.retention.keeps_email() {
+                google_email.to_string()
+            } else {
+                String::new()
+            },
             email_verified: true,
             created_at: Utc::now(),
             wg_public_key,
@@ -478,13 +505,21 @@ impl UserStore {
             privacy_network_connected: false,
             privacy_network_connected_at: None,
             google_id: Some(google_id.to_string()),
-            google_email: Some(google_email.to_string()),
+            google_email: self
+                .retention
+                .keeps_email()
+                .then(|| google_email.to_string()),
             api_credentials: None,
         };
 
         self.upsert_in_cozo(&user).await?;
         info!("Created new user {} with Google identity", user.id);
         Ok(user)
+    }
+
+    /// The email-retention policy this store runs under.
+    pub fn retention(&self) -> EmailRetention {
+        self.retention
     }
 
     /// Clean up expired magic links
@@ -664,5 +699,69 @@ mod privacy_token_tests {
                 .as_deref(),
             Some("provider-secret")
         );
+    }
+}
+
+#[cfg(test)]
+mod email_retention_tests {
+    use super::*;
+
+    const ADDR: &str = "gnoppix-retention-probe@example.test";
+
+    /// Every byte the store wrote under `dir`, searched for the address.
+    fn dir_contains(dir: &std::path::Path, needle: &[u8]) -> bool {
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(path) = stack.pop() {
+            if path.is_dir() {
+                for entry in std::fs::read_dir(&path).unwrap() {
+                    stack.push(entry.unwrap().path());
+                }
+            } else if let Ok(bytes) = std::fs::read(&path)
+                && bytes.windows(needle.len()).any(|w| w == needle)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    async fn sign_up_and_verify(retention: EmailRetention) -> (tempfile::TempDir, UserStore, String) {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("users").to_string_lossy().to_string();
+        let store = UserStore::with_retention(path, retention).await.unwrap();
+        let user = store
+            .create_user(ADDR, "public".into(), "private".into())
+            .await
+            .unwrap();
+        let link = store.create_magic_link(&user.id).await.unwrap();
+        store.verify_magic_link(&link.token).await.unwrap();
+        (directory, store, user.id)
+    }
+
+    #[tokio::test]
+    async fn enterprise_end_keeps_the_address() {
+        let (dir, store, id) = sign_up_and_verify(EmailRetention::Store).await;
+        assert_eq!(store.get_user(&id).await.unwrap().email, ADDR);
+        assert_eq!(store.get_user_by_email(ADDR).await.unwrap().id, id);
+        drop(store);
+        assert!(dir_contains(dir.path(), ADDR.as_bytes()));
+    }
+
+    #[tokio::test]
+    async fn private_end_keeps_no_address() {
+        let (dir, store, id) = sign_up_and_verify(EmailRetention::None).await;
+        let user = store.get_user(&id).await.unwrap();
+        assert!(user.email.is_empty());
+        assert!(user.email_verified);
+        assert!(store.get_user_by_email(ADDR).await.is_none());
+        // A second sign-up with the same address is a new identity.
+        let again = store
+            .create_user(ADDR, "public2".into(), "private2".into())
+            .await
+            .unwrap();
+        assert_ne!(again.id, id);
+        drop(store);
+        assert!(!dir_contains(dir.path(), ADDR.as_bytes()));
+        assert!(!dir_contains(dir.path(), b"gnoppix-retention-probe"));
     }
 }
