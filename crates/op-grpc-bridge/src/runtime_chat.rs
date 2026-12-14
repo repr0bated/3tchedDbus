@@ -585,6 +585,15 @@ async fn agent_alias_for_caller(
     mode: op_plugins::state_plugins::project::ChatMode,
 ) -> Result<String> {
     use op_plugins::state_plugins::project::ChatMode;
+    // An identity with its own agent (an evaluation instance) chats there,
+    // never in the owner's shared dashboard or accountability workspace.
+    if !matches!(mode, ChatMode::ControlPlane | ChatMode::UiRender) {
+        if let Some(alias) = identity_agent_alias(&caller.session_id) {
+            if crate::gateway_chat::agent_exists(&alias).await? {
+                return Ok(alias);
+            }
+        }
+    }
     if mode == ChatMode::Accountability {
         return Ok("accountability".into());
     }
@@ -608,6 +617,31 @@ async fn agent_alias_for_caller(
         Ok("control_plane".into())
     } else {
         Ok("dashboard".into())
+    }
+}
+
+/// `identity_<session simple hex>`, the agent alias an identity owns when the
+/// gateway config gives it one. The identity MCP resolves it back.
+fn identity_agent_alias(session_id: &str) -> Option<String> {
+    let id = uuid::Uuid::parse_str(session_id).ok()?;
+    Some(format!("identity_{}", id.simple()))
+}
+
+#[cfg(test)]
+mod identity_agent_alias_tests {
+    use super::identity_agent_alias;
+
+    #[test]
+    fn session_uuid_maps_to_simple_hex_alias() {
+        assert_eq!(
+            identity_agent_alias("c56fdfc5-8e90-9f48-cdf0-427472a1b3b3").as_deref(),
+            Some("identity_c56fdfc58e909f48cdf0427472a1b3b3")
+        );
+    }
+
+    #[test]
+    fn non_uuid_session_has_no_alias() {
+        assert_eq!(identity_agent_alias("not-a-session"), None);
     }
 }
 

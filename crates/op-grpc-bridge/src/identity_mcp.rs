@@ -204,13 +204,22 @@ struct AliasScope {
 /// - `control_plane` acts as the control-plane chatbot (owner, 2026-12-07:
 ///   developer mode sends commands as control plane through 3tchedChatbot).
 ///   The owner's developer-mode turn or the chatbot's own turn admits it.
-/// - `dashboard` and `accountability` act as the single non-subsidiary owner,
-///   the chatbot not counted, for that owner's turns.
+/// - `identity_<32 hex>` acts as that non-subsidiary identity (an evaluation
+///   instance with its own agent), for its own turns.
+/// - `dashboard` and `accountability` act as the configured owner, else the
+///   single non-subsidiary owner, the chatbot not counted, for its turns.
 ///
 /// Anything else, or an identity that does not resolve, is unknown.
 async fn resolve_scope(runtime: &Runtime, alias: &str) -> Option<AliasScope> {
     if let Some(hex) = alias.strip_prefix("subsidiary_") {
         let actor = subsidiary_caller(runtime, hex).await?;
+        return Some(AliasScope {
+            requesters: vec![actor.clone()],
+            actor,
+        });
+    }
+    if let Some(hex) = alias.strip_prefix("identity_") {
+        let actor = identity_caller(runtime, hex).await?;
         return Some(AliasScope {
             requesters: vec![actor.clone()],
             actor,
@@ -280,17 +289,65 @@ async fn owner_caller(runtime: &Runtime, exclude: Option<&str>) -> Option<Verifi
     .await
     .ok()?
     .ok()?;
-    let mut owners = sleds.into_iter().filter(|sled| {
-        sled.active
-            && sled.is_anchored()
-            && !subsidiary_sessions.contains(&sled.session_id)
-            && exclude != Some(sled.session_id.as_str())
-    });
-    let owner = owners.next()?;
-    if owners.next().is_some() {
+    let owners: Vec<String> = sleds
+        .into_iter()
+        .filter(|sled| {
+            sled.active
+                && sled.is_anchored()
+                && !subsidiary_sessions.contains(&sled.session_id)
+                && exclude != Some(sled.session_id.as_str())
+        })
+        .map(|sled| sled.session_id)
+        .collect();
+    let configured = std::env::var(CONFIGURED_OWNER_ENV).ok();
+    let owner = pick_owner(owners, configured.as_deref())?;
+    session_caller(runtime, &owner).await
+}
+
+/// The browser-login owner session the bridge is configured with.
+const CONFIGURED_OWNER_ENV: &str = "OP_BROWSER_LOGIN_UPGRADE_SESSION_ID";
+
+/// With an owner configured, that session if it is among the candidates.
+/// Without one, the single candidate; more than one is unknown. A second
+/// anchored identity on the host (an evaluation instance) then no longer
+/// hides the owner.
+fn pick_owner(candidates: Vec<String>, configured: Option<&str>) -> Option<String> {
+    if let Some(configured) = configured.map(str::trim).filter(|value| !value.is_empty()) {
+        return candidates.into_iter().find(|session| session == configured);
+    }
+    let mut candidates = candidates.into_iter();
+    let owner = candidates.next()?;
+    candidates.next().is_none().then_some(owner)
+}
+
+/// `identity_<32 hex>` → that non-subsidiary identity's own session. The
+/// control-plane chatbot is never an identity alias.
+async fn identity_caller(runtime: &Runtime, hex: &str) -> Option<VerifiedCaller> {
+    let id = (hex.len() == 32 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .then(|| Uuid::parse_str(hex).ok())
+        .flatten()?;
+    let session = id.hyphenated().to_string();
+    let store = runtime.identity_store().clone();
+    let subsidiaries = tokio::task::spawn_blocking(move || store.lxd_subsidiaries())
+        .await
+        .ok()?
+        .ok()?;
+    if subsidiaries.iter().any(|row| row.session_id == session) {
         return None;
     }
-    session_caller(runtime, &owner.session_id).await
+    let catalog = runtime.catalog_dir().to_path_buf();
+    let state = op_core::projection_shm::shm_state_dir();
+    let chatbot = crate::runtime_fuse::resolve_container_caller(
+        &catalog,
+        &state,
+        crate::identity_binding::CONTROL_PLANE_CHATBOT_CONTAINER,
+    )
+    .await
+    .ok();
+    if chatbot.is_some_and(|bot| bot.session_id == session) {
+        return None;
+    }
+    session_caller(runtime, &session).await
 }
 
 async fn session_caller(runtime: &Runtime, session: &str) -> Option<VerifiedCaller> {
@@ -600,4 +657,36 @@ each one props that satisfy its props schema (include every required prop; use n
 Never put JSON, code or instructions for the user outside the spec fence, and never explain the JSON. \
 Do not tell the user how to build anything: draw it."
     ))
+}
+
+#[cfg(test)]
+mod owner_tests {
+    use super::pick_owner;
+
+    fn sessions(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn configured_owner_wins_over_a_second_identity() {
+        let picked = pick_owner(sessions(&["gnoppix", "jeremy"]), Some("jeremy"));
+        assert_eq!(picked.as_deref(), Some("jeremy"));
+    }
+
+    #[test]
+    fn configured_owner_absent_is_unknown() {
+        assert_eq!(pick_owner(sessions(&["gnoppix"]), Some("jeremy")), None);
+    }
+
+    #[test]
+    fn without_configuration_one_candidate_is_the_owner() {
+        assert_eq!(pick_owner(sessions(&["jeremy"]), None).as_deref(), Some("jeremy"));
+        assert_eq!(pick_owner(sessions(&["jeremy"]), Some("  ")).as_deref(), Some("jeremy"));
+    }
+
+    #[test]
+    fn without_configuration_two_candidates_are_unknown() {
+        assert_eq!(pick_owner(sessions(&["gnoppix", "jeremy"]), None), None);
+        assert_eq!(pick_owner(Vec::new(), None), None);
+    }
 }
