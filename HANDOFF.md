@@ -2,6 +2,10 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-14 06:36Z — Codex `picker-release-v4` — OD-130 UI published, build pending
+
+Published the three 3tched.com picker/reconnect commits by fast-forward; canonical `origin/dev` returned `20fcdf096494ca8232e2792e3c8c99106cc765d3`. `3tchedDbus` dev `7a02d6c3` pins that commit. There is no backend remote. Golden's old work receipt is `building` for `21cda736`, not a successful build; no active Cargo process or Golden lock owner was present. Predecessor receipts are retained in `/var/tmp/3tcheddbus-picker-7a02d6c3.GONUZDw4/`. Golden journal committed, 459 live and 457 rollback. No build, seal, activation, guest changes or tests this step. Next: explicit workspace approval for Golden's build, then `seal` with removal review and `deploy`, using `/srv/git/3tchedDbus` as `GOLDEN_SOURCE_REPO` with `GOLDEN_ALLOW_SOURCE_OVERRIDE=1`. Confirm the owner-scoped guest upgrade separately.
+
 ## 2026-12-14 06:27Z — Codex `picker-native-mode` — OD-130 ZeroClaw configuration picker and Developer
 
 Owner clarified the provider-first **configuration** picker, not AgentChat's configured profile dropdown. This supersedes `picker-switch-back`'s per-connection discovery and pending question. From `3tchedDbus` dev `dcc670f595` with `3tched.com` dev `20fcdf096494ca8232e2792e3c8c99106cc765d3`: sealed v4 Mode, Provider, Model; native `providers.models` section and one provider's suggestions, including typed IDs. A write requires selection access, requested and committed Personal, and an eligible existing owned-agent binding. No key files, symlinks, live grants or identities changed.
@@ -573,7 +577,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
-| Codex `picker-release-v4` | OD-130 Golden v4 picker release | ACTIVE — 3tched.com dev published at `20fcdf09`; pin the matched release in 3tchedDbus. Preserve Golden 459 until the build, seal and transaction succeed. | 2026-12-14 |
+| Codex `picker-release-v4` | OD-130 Golden v4 picker release | WAITING for explicit workspace scope. UI pushed, pin committed; no backend remote. Live 459 unchanged. | 2026-12-14 06:36Z |
 | Codex `picker-native-mode` | OD-130 unstyled ZeroClaw configuration picker plus Mode | Local source only; Developer label restored, Personal-only writes. Matched release and receipt checks outstanding. | 2026-12-14 06:27Z |
 | Codex `picker-switch-back` | OD-130 picker advisor follow-up | Local only — preserve owned binding on switch-back and check multi-connection catalogs. Native picker choice needs owner clarification before release. | 2026-12-14 06:03Z |
 | Codex `picker-native-catalog` | OD-130 ZeroClaw provider and model discovery | Local source complete — v4 picker and 3tched.com must ship together. No publication or deployment. | 2026-12-14 05:56Z |
