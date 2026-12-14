@@ -127,6 +127,8 @@ impl ConversationBackend {
                 })
                 .await
                 .map_err(RuntimeError::unknown)?;
+                // A new conversation ends this session's open chat (`chat_end`).
+                crate::chat_end::activity(ctx.runtime, ctx.caller, &summary.conversation_id);
                 return Ok(observed(
                     ctx,
                     serde_json::to_value(StartConversationOutput {
@@ -467,16 +469,12 @@ impl ConversationBackend {
             started_at: now,
             ended_at: now,
         })?;
-        let episode_id = episode.episode_id.clone();
+        // Not vectorized per turn: the whole chat is one mutation, vectorized
+        // from the session's Snowball ledger when the chat ends (`chat_end`).
         ctx.runtime
             .chat()
             .commit_episode(ctx.runtime, owner, episode)
             .await?;
-        super::ChatRuntime::schedule_episode_vectorize(
-            ctx.runtime.clone(),
-            owner.for_background(),
-            episode_id,
-        );
         Ok(())
     }
 
@@ -493,6 +491,7 @@ impl ConversationBackend {
         validate_content(&ResponseContent::HumanMessage {
             message: input.message.clone(),
         })?;
+        crate::chat_end::activity(ctx.runtime, ctx.caller, &input.conversation_id);
         let responder = ctx.runtime.configured_responder(ctx.caller).await?;
         ctx.runtime
             .authorize_nested(&responder, "chat_response", "respond_to_user")

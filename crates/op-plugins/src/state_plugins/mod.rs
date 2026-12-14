@@ -105,7 +105,6 @@ pub mod service;
 pub mod sessdecl;
 pub mod shared_unix_socket;
 pub mod shared_unix_socket_methods;
-pub mod snowball_methods;
 pub mod snowball_plugin;
 pub mod software;
 pub mod threetched;

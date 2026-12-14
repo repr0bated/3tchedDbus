@@ -63,8 +63,6 @@ enum Cmd {
         #[arg(long)]
         since_block: Option<u64>,
     },
-    /// Create a logical recovery snapshot of the three chain data directories.
-    Snapshot,
     /// Transfer one explicitly prepared read-only Btrfs snapshot; create no snapshots.
     Replicate {
         /// Absolute path of the prepared read-only filesystem snapshot.
@@ -129,11 +127,6 @@ async fn main() -> Result<()> {
             let index = ChainVectorIndex::open_replica().await?;
             let summary = index.ingest_received(since_block).await?;
             println!("{}", serde_json::to_string_pretty(&summary)?);
-            Ok(())
-        }
-        Cmd::Snapshot => {
-            let chain = open_chain().await?;
-            println!("{}", chain.create_snapshot().await?);
             Ok(())
         }
         Cmd::Replicate {

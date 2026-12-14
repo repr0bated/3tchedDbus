@@ -200,45 +200,6 @@ async fn verify_chain_reports_integrity() {
 }
 
 #[tokio::test]
-async fn snowball_methods_require_the_initialized_shared_backend() {
-    let _catalog = catalog();
-    let engine = engine();
-
-    for (method, args, capability) in [
-        ("list_snapshots", "{}", "snowball.read"),
-        (
-            "get_snapshot",
-            "{\"snapshot_name\":\"SNP-state-00000000000000000001\"}",
-            "snowball.read",
-        ),
-        ("create_snapshot", "{}", "snowball.invoke"),
-        (
-            "rollback",
-            "{\"snapshot_name\":\"SNP-state-00000000000000000001\"}",
-            "snowball.invoke",
-        ),
-        ("get_current_state", "{}", "snowball.read"),
-        (
-            "set_retention",
-            "{\"hourly\":1,\"daily\":1,\"weekly\":1,\"quarterly\":1}",
-            "snowball.invoke",
-        ),
-        ("get_stats", "{}", "snowball.read"),
-    ] {
-        let error = engine
-            .dispatch_method_call("snowball", method, args, Some(capability), "test-actor")
-            .await
-            .expect_err("method requires initialized durable backend");
-        assert!(
-            error
-                .to_string()
-                .contains("durable Snowball backend is not initialized"),
-            "unexpected error for {method}: {error}"
-        );
-    }
-}
-
-#[tokio::test]
 async fn undeclared_method_is_rejected_and_its_attempt_remains_auditable() {
     let _catalog = catalog();
     let engine = engine();
@@ -298,7 +259,7 @@ async fn audit_methods_are_declared_in_the_plugin_schema() {
         assert!(decl.returns.is_some(), "{name} must declare a typed output");
     }
 
-    // Snapshot methods retain their declared, separately gated surface.
+    // The ledger has no snapshots: the retired surface stays undeclared.
     for name in [
         "create_snapshot",
         "list_snapshots",
@@ -307,12 +268,14 @@ async fn audit_methods_are_declared_in_the_plugin_schema() {
         "get_current_state",
         "set_retention",
         "get_stats",
+        "get_projector_stats",
     ] {
         assert!(
-            schema.methods.contains_key(name),
-            "{name} disappeared from the schema"
+            !schema.methods.contains_key(name),
+            "{name} is retired and must not be declared"
         );
     }
+    assert!(!schema.capabilities.contains_key("snowball.invoke"));
 }
 
 /// FR-6: timing records alone are sufficient to rebuild the audit chain after

@@ -3276,6 +3276,7 @@ async fn event_chain_rpc_rejects_missing_grants_and_unbacked_private_aliases() {
         .unwrap();
 
     let head = srv.engine.event_chain.read().await.last_hash().to_owned();
+    // The ledger has no snapshots: both legacy RPCs are unimplemented.
     assert_eq!(
         client
             .get_snapshot(audit_request(
@@ -3290,7 +3291,7 @@ async fn event_chain_rpc_rejects_missing_grants_and_unbacked_private_aliases() {
             .await
             .unwrap_err()
             .code(),
-        Code::FailedPrecondition
+        Code::Unimplemented
     );
     assert_eq!(
         client
@@ -3306,23 +3307,7 @@ async fn event_chain_rpc_rejects_missing_grants_and_unbacked_private_aliases() {
             .await
             .unwrap_err()
             .code(),
-        Code::PermissionDenied
-    );
-    assert_eq!(
-        client
-            .create_snapshot(audit_request(
-                &env,
-                &pubkey,
-                0xcb,
-                Some("snowball.invoke"),
-                CreateSnapshotRequest {
-                    plugin_id: "identity_sled".into()
-                }
-            ))
-            .await
-            .unwrap_err()
-            .code(),
-        Code::FailedPrecondition
+        Code::Unimplemented
     );
     assert_eq!(
         client

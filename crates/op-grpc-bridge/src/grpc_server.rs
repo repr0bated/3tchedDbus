@@ -2409,25 +2409,16 @@ impl EventChainService for OperationGrpcServer {
 
     async fn get_snapshot(
         &self,
-        request: Request<GetSnapshotRequest>,
+        _request: Request<GetSnapshotRequest>,
     ) -> Result<Response<GetSnapshotResponse>, Status> {
-        let _access =
-            AuditAccess::admit(&self.mutation_engine, &request, AuditMethod::GetSnapshot).await?;
-        Err(Status::failed_precondition(
-            "legacy EventChain snapshot hashes and state are not a canonical Snowball snapshot contract; use snowball.get_snapshot",
-        ))
+        Err(Status::unimplemented("the Snowball ledger has no snapshots"))
     }
 
     async fn create_snapshot(
         &self,
-        request: Request<CreateSnapshotRequest>,
+        _request: Request<CreateSnapshotRequest>,
     ) -> Result<Response<CreateSnapshotResponse>, Status> {
-        let _access =
-            AuditAccess::admit(&self.mutation_engine, &request, AuditMethod::CreateSnapshot)
-                .await?;
-        Err(Status::failed_precondition(
-            "legacy EventChain snapshot creation bypasses canonical Snowball mutation; use snowball.create_snapshot",
-        ))
+        Err(Status::unimplemented("the Snowball ledger has no snapshots"))
     }
 
     async fn search_semantic_trace(

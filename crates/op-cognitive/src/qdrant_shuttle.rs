@@ -768,6 +768,7 @@ mod tests {
             fields,
             public_state: Default::default(),
             field_writes: std::collections::HashMap::new(),
+            duplex_streams: std::collections::HashMap::new(),
             dependencies: vec!["op-grpc-bridge".into(), "op-state-store".into()],
             example: None,
             immutable_paths: vec!["/episode_id".into()],

@@ -27,17 +27,7 @@ use crate::{
 pub(super) fn supports(method: &str) -> bool {
     matches!(
         method,
-        "query_events"
-            | "verify_chain"
-            | "search_own_events"
-            | "create_snapshot"
-            | "list_snapshots"
-            | "get_snapshot"
-            | "rollback"
-            | "get_current_state"
-            | "get_stats"
-            | "set_retention"
-            | "get_projector_stats"
+        "query_events" | "verify_chain" | "search_own_events"
     )
 }
 
@@ -50,26 +40,6 @@ pub(super) async fn dispatch(
         "query_events" => query(ctx, decode(args)?).await?,
         "verify_chain" => verify(ctx, decode(args)?).await?,
         "search_own_events" => search(ctx, decode(args)?).await?,
-        "create_snapshot" | "list_snapshots" | "get_snapshot" | "rollback" => {
-            return Err(RuntimeError::unsupported(
-                "stale Snowball snapshot contract: the session-ledger owner neither creates snapshots nor rolls them back; retire and reseal this declaration",
-            ));
-        }
-        "get_current_state" => {
-            return Err(RuntimeError::unsupported(
-                "Snowball get_current_state declares a DR state-image result; no session-ledger DR-image owner exists, and a journal page is not that result",
-            ));
-        }
-        "get_stats" | "set_retention" => {
-            return Err(RuntimeError::unsupported(
-                "Snowball snapshot counts and hourly/daily/weekly/quarterly retention have no session-ledger owner; the sealed contract requires retirement or replacement",
-            ));
-        }
-        "get_projector_stats" => {
-            return Err(RuntimeError::unsupported(
-                "no end-of-session ledger vectorization owner is installed in the fresh runtime; continuous snapshot-projector counters are not session-finalization statistics",
-            ));
-        }
         _ => return Err(RuntimeError::unsupported("undeclared Snowball method")),
     };
     super::revalidate(ctx).await?;

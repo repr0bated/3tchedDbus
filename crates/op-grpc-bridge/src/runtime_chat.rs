@@ -117,33 +117,6 @@ impl ChatRuntime {
             .await
     }
 
-    /// After an episode is committed, invoke the plugin's existing `vectorize`
-    /// path without blocking the turn. The method embeds via `embedding_model`,
-    /// writes the vector onto the identity-scoped Cozo episode row, and submits
-    /// a schema-filtered compliance input (with `actor_id` and deterministic
-    /// `vector_id`) to Cozo `cc_relationships` plus the existing Qdrant HTTP
-    /// client. `plan_vectorization` and `filter_to_schema` omit PII-class fields
-    /// when `pii_flagged`. Failures are logged and never fail the chat turn.
-    pub(crate) fn schedule_episode_vectorize(
-        runtime: Runtime,
-        caller: VerifiedCaller,
-        episode_id: String,
-    ) {
-        tokio::spawn(async move {
-            let args = json!({ "episode_id": episode_id.clone() });
-            if let Err(error) = runtime
-                .call_nested(&caller, "ctl_plane_chatbot", "vectorize", args)
-                .await
-            {
-                tracing::warn!(
-                    %error,
-                    episode_id,
-                    "control-plane chat episode vectorize failed"
-                );
-            }
-        });
-    }
-
     pub(crate) async fn dispatch(
         &self,
         ctx: &BackendContext<'_>,

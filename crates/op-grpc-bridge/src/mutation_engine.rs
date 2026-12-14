@@ -316,7 +316,6 @@ pub struct MutationEngine {
     memory_methods: Arc<OnceCell<op_plugins::state_plugins::memory_methods::MemoryMethods>>,
     sess_decl_methods: Arc<OnceCell<op_plugins::state_plugins::sessdecl::SessDeclMethods>>,
     notebook_queries: Arc<crate::notebooklm_queries::NotebookQueries>,
-    snowball_methods: Arc<OnceCell<op_plugins::state_plugins::snowball_methods::SnowballMethods>>,
     /// One process-shared durable/private publication owner. It has no global
     /// state cache or broadcast path.
     ui_workspace: Arc<OnceCell<Arc<crate::ui_workspace_dispatch::UiWorkspacePublisher>>>,
@@ -368,13 +367,6 @@ enum AuditSink {
 }
 
 impl AuditSink {
-    fn streaming_snowball(&self) -> Arc<StreamingSnowball> {
-        match self {
-            Self::Optimized(sink) => sink.snowball().clone(),
-            Self::TimingOnly(sink) => sink.clone(),
-        }
-    }
-
     async fn add_footprint(&self, footprint: PluginFootprint) -> anyhow::Result<String> {
         match self {
             Self::Optimized(sink) => sink.add_footprint(footprint).await,
@@ -1169,7 +1161,6 @@ impl MutationEngine {
             memory_methods: Arc::new(OnceCell::new()),
             sess_decl_methods: Arc::new(OnceCell::new()),
             notebook_queries: Arc::new(crate::notebooklm_queries::NotebookQueries::default()),
-            snowball_methods: Arc::new(OnceCell::new()),
             ui_workspace: Arc::new(OnceCell::new()),
             routing_store: Arc::new(OnceCell::new()),
             chatbot_episodes: Arc::new(OnceCell::new()),
@@ -5156,49 +5147,6 @@ impl MutationEngine {
                 }
                 "verify_chain" => {
                     dispatch_snowball_verify_chain(&self.event_chain, &parsed_value).await?
-                }
-                "get_projector_stats" => {
-                    let stats = match self.vector_projector.get() {
-                        Some(projector) => projector.stats().await,
-                        None => crate::chain_vector_projector::ProjectorStats::default(),
-                    };
-                    serde_json::to_value(&stats)?
-                }
-                "create_snapshot" | "get_current_state" | "get_snapshot" | "get_stats"
-                | "list_snapshots" | "rollback" | "set_retention" => {
-                    let sink = self
-                        .audit_sink
-                        .get()
-                        .context("durable Snowball backend is not initialized")?;
-                    let methods = self.snowball_methods.get_or_init(|| async {
-                        op_plugins::state_plugins::snowball_methods::SnowballMethods::from_shared(sink.streaming_snowball())
-                    }).await;
-                    let dispatch_result = methods
-                        .dispatch(method, &serde_json::to_value(&parsed_value)?)
-                        .await?;
-                    // This plugin never gets a mutate()-path special case (it's
-                    // dispatched here, through the typed interface, which does
-                    // not otherwise commit to the SHM projection), so it would
-                    // never appear as observed-runtime state without this.
-                    match op_plugins::state_plugins::snowball_plugin::current_state().await {
-                        Ok(state) => {
-                            if let Err(error) = self
-                                .publish_plugin_projection_state(
-                                    "snowball",
-                                    simd_json::serde::to_owned_value(state)?,
-                                    ChangeType::PropertySet,
-                                    true,
-                                )
-                                .await
-                            {
-                                tracing::warn!(%error, "snowball state read but projection publish failed");
-                            }
-                        }
-                        Err(error) => {
-                            tracing::warn!(%error, "snowball method completed but current state could not be read for projection")
-                        }
-                    }
-                    dispatch_result
                 }
                 _ => anyhow::bail!(
                     "unsupported plugin method '{}.{}': no canonical backend dispatch",

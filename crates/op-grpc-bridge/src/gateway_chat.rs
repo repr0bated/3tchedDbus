@@ -148,6 +148,9 @@ pub(crate) async fn turn(
             "chat mode is not admitted for this identity"
         )));
     }
+    // A turn in another chat ends this session's open chat; this one's idle
+    // clock restarts (`chat_end`).
+    crate::chat_end::activity(ctx.runtime, ctx.caller, &input.chat_id);
     let live = crate::chat_stream::open(ctx.operation_id);
     let mut progress = Progress::default();
     let end = match target(ctx, &input, chat).await {

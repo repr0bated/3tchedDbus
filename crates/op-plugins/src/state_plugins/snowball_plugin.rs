@@ -8,13 +8,13 @@
 //! capabilities register here as plugins; the served gRPC surface stays the one
 //! shared route-builder.
 //!
-//! Every canonical method uses the bridge-owned shared Snowball handle. The
-//! legacy `StatePlugin` view can read the configured chain, but refuses writes
-//! so it cannot create a competing writer lifecycle.
+//! The ledger has no snapshots (owner, 2026-12-14): snapshot, rollback,
+//! retention, DR current-state, stats and projector-stats methods are retired.
+//! The legacy `StatePlugin` view reports whether the chain exists, and refuses
+//! writes so it cannot create a competing writer lifecycle.
 
 use anyhow::Result;
 use async_trait::async_trait;
-use op_snowball::StreamingSnowball;
 use op_state::{
     ApplyResult, Checkpoint, DiffMetadata, PluginCapabilities, StateAction, StateDiff, StatePlugin,
 };
@@ -26,108 +26,6 @@ use std::path::PathBuf;
 /// Default on-disk location of the streaming snowball when
 /// `$OPDBUS_SNOWBALL_PATH` is unset.
 const DEFAULT_BASE_PATH: &str = "/var/lib/opdbus/snowball";
-
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct RetentionView {
-    /// Hourly retention count.
-    #[schemars(extend("x-oscal-subid" = "obs.software.snowball.retention.hourly@v1"))]
-    pub hourly: usize,
-    /// Daily retention count.
-    #[schemars(extend("x-oscal-subid" = "obs.software.snowball.retention.daily@v1"))]
-    pub daily: usize,
-    /// Weekly retention count.
-    #[schemars(extend("x-oscal-subid" = "obs.software.snowball.retention.weekly@v1"))]
-    pub weekly: usize,
-    /// Quarterly retention count.
-    #[schemars(extend("x-oscal-subid" = "obs.software.snowball.retention.quarterly@v1"))]
-    pub quarterly: usize,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct SnapshotEntry {
-    /// Snapshot name.
-    #[schemars(extend("x-oscal-subid" = "exp.software.snowball.snapshot.name@v1"))]
-    pub name: String,
-    /// Snapshot creation timestamp.
-    #[schemars(extend("x-oscal-subid" = "exp.software.snowball.snapshot.created@v1"))]
-    pub created: String,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct SnowballEmptyInput {}
-
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct SnapshotInput {
-    pub snapshot_name: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct SnapshotRecord {
-    pub name: String,
-    pub counter: u64,
-    pub created: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub state: Option<serde_json::Value>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct CreateSnapshotOutput {
-    pub snapshot: SnapshotRecord,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct ListSnapshotsOutput {
-    pub snapshots: Vec<SnapshotRecord>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct GetSnapshotOutput {
-    pub snapshot: SnapshotRecord,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct GetCurrentStateOutput {
-    pub initialized: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub state: Option<serde_json::Value>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct SnowballStatsOutput {
-    /// Timing records that parsed as complete Snowball blocks.
-    pub readable_block_count: u64,
-    pub vectorized_block_count: u64,
-    pub snapshot_count: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub latest_block_number: Option<u64>,
-    pub retention: RetentionView,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct RollbackOutput {
-    /// The Snowball state-directory snapshot used as the source.
-    pub snapshot_name: String,
-    /// Restored disaster-recovery image only. This does not apply state to any
-    /// live provider; provider restoration must use that plugin's own method.
-    pub restored_current_state: serde_json::Value,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct SetRetentionInput {
-    pub hourly: u32,
-    pub daily: u32,
-    pub weekly: u32,
-    pub quarterly: u32,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-pub struct SetRetentionOutput {
-    pub retention: RetentionView,
-    pub remaining_snapshots: u64,
-}
 
 // ── Audit-trail query surface (accountability-audit-trail spec) ──────────────
 //
@@ -248,28 +146,6 @@ pub struct VerifyChainOutput {
     pub errors: Vec<String>,
 }
 
-/// Input for `get_projector_stats` — no arguments.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, Default)]
-#[schemars(extend("x-oscal-subid" = "sch.service.snowball.projector-stats-input@v1"))]
-pub struct GetProjectorStatsInput {}
-
-/// Output for `get_projector_stats` — status of the OD-64 chain-vectorization
-/// background loop (`ChainVectorProjector`), previously visible only as a
-/// private struct inside `op-grpc-bridge`'s tokio task.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-#[schemars(extend("x-oscal-subid" = "sch.service.snowball.projector-stats-output@v1"))]
-pub struct ProjectorStatsOutput {
-    /// Completed projection passes since the bridge started.
-    pub passes: u64,
-    /// Chain blocks embedded and written to the vector subvolume so far.
-    pub embedded: u64,
-    /// Passes that errored (index open failure or a failed embed/write).
-    pub failures: u64,
-    /// The most recent pass failure, if any pass has failed since start.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub last_error: Option<String>,
-}
-
 /// Snowball plugin state schema.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[schemars(extend("x-oscal-subid" = "sch.software.plugin.snowball.schema@v1"))]
@@ -281,22 +157,6 @@ pub struct SnowballState {
     /// Snowball base path.
     #[schemars(extend("x-oscal-subid" = "exp.software.snowball.base-path@v1"))]
     pub base_path: String,
-    /// Snowball snapshot interval.
-    #[schemars(extend("x-oscal-subid" = "mut.service.snowball.snapshot-interval@v1"))]
-    pub snapshot_interval: String,
-    /// Snowball retention policy.
-    #[schemars(extend("x-oscal-subid" = "obs.service.snowball.retention@v1"))]
-    pub retention: RetentionView,
-    /// Number of snapshots.
-    #[schemars(extend("x-oscal-subid" = "exp.software.snowball.snapshot-count@v1"))]
-    pub snapshot_count: usize,
-    /// List of snapshots.
-    #[schemars(extend("x-oscal-subid" = "exp.software.snowball.snapshots@v1"))]
-    pub snapshots: Vec<SnapshotEntry>,
-    /// Current snowball state.
-    #[schemars(skip)]
-    #[schemars(extend("x-oscal-subid" = "obs.software.snowball.current-state@v1"))]
-    pub current_state: Option<Value>,
 }
 
 pub struct SnowballPlugin {
@@ -317,94 +177,17 @@ impl SnowballPlugin {
         Self { base_path }
     }
 
-    /// Open the on-disk chain. `StreamingSnowball::new` is idempotent: it only
-    /// (re)creates subvolumes that do not already exist, so opening an existing
-    /// chain is non-destructive. Callers that must not create the chain should
-    /// gate on `base_path.exists()` first (see [`read_live`]).
-    async fn open(&self) -> Result<StreamingSnowball> {
-        StreamingSnowball::new(&self.base_path).await
-    }
-
-    /// Read the live chain state. If the chain has not been initialized on disk
-    /// yet, report an honest `uninitialized` state rather than creating it as a
-    /// side effect of a read.
+    /// Report whether the chain exists on disk. Reading never creates it.
     async fn read_live(&self) -> Result<SnowballState> {
-        if !self.base_path.exists() {
-            return Ok(SnowballState {
-                status: "uninitialized".to_string(),
-                base_path: self.base_path.display().to_string(),
-                snapshot_interval: String::new(),
-                retention: RetentionView {
-                    hourly: 0,
-                    daily: 0,
-                    weekly: 0,
-                    quarterly: 0,
-                },
-                snapshot_count: 0,
-                snapshots: Vec::new(),
-                current_state: None,
-            });
-        }
-
-        let chain = self.open().await?;
-
-        let snapshots: Vec<SnapshotEntry> = chain
-            .list_snapshots()
-            .await?
-            .into_iter()
-            .map(|(name, created)| SnapshotEntry { name, created })
-            .collect();
-
-        let current_state = chain.current_state().await?;
-
-        let retention = chain.retention_policy().await;
-
+        let status = if tokio::fs::try_exists(&self.base_path).await? {
+            "active"
+        } else {
+            "uninitialized"
+        };
         Ok(SnowballState {
-            status: "active".to_string(),
-            base_path: chain.base_path().display().to_string(),
-            snapshot_interval: chain.snapshot_interval().to_string(),
-            retention: RetentionView {
-                hourly: retention.hourly,
-                daily: retention.daily,
-                weekly: retention.weekly,
-                quarterly: retention.quarterly,
-            },
-            snapshot_count: snapshots.len(),
-            snapshots,
-            current_state,
+            status: status.to_string(),
+            base_path: self.base_path.display().to_string(),
         })
-    }
-}
-
-/// Read-live wrapper for callers outside this module (the bridge's typed
-/// dispatch, which has no other way to fetch this plugin's current state to
-/// publish into the SHM projection after a successful call).
-pub async fn current_state() -> Result<SnowballState> {
-    SnowballPlugin::new().read_live().await
-}
-
-impl SnowballPlugin {
-    /// Synchronous shape exemplar used only to derive the [`PluginSchema`]. The
-    /// schema describes the *shape* of the plugin's live state output (field
-    /// names + types); the data path itself is always live.
-    fn schema_exemplar() -> SnowballState {
-        SnowballState {
-            status: "active".to_string(),
-            base_path: DEFAULT_BASE_PATH.to_string(),
-            snapshot_interval: "every-15-minutes".to_string(),
-            retention: RetentionView {
-                hourly: 24,
-                daily: 7,
-                weekly: 4,
-                quarterly: 4,
-            },
-            snapshot_count: 0,
-            snapshots: vec![SnapshotEntry {
-                name: "state-000001".to_string(),
-                created: "1970-01-01 00:00:00 UTC".to_string(),
-            }],
-            current_state: None,
-        }
     }
 }
 
@@ -415,7 +198,7 @@ impl StatePlugin for SnowballPlugin {
     }
 
     fn version(&self) -> &str {
-        "2.1.0"
+        "3.0.0"
     }
 
     fn schema(&self) -> Option<PluginSchema> {
@@ -488,8 +271,8 @@ pub(crate) fn snowball_schema() -> PluginSchema {
         .expect("schemars schema serializes to JSON");
     let mut schema = super::schemars_adapter::plugin_schema_from_json(
         "snowball",
-        "2.1.0",
-        "Streaming snowball audit chain — snapshots, DR current-state, retention/interval",
+        "3.0.0",
+        "Streaming snowball audit chain — event query, chain verification and own-session search",
         &root,
     );
 
@@ -497,79 +280,8 @@ pub(crate) fn snowball_schema() -> PluginSchema {
     use super::plugin_scaffold_helpers::method_decl_from_schemars_with_output;
     use op_state_store::SideEffect;
 
-    schema.methods.insert(
-        "create_snapshot".to_string(),
-        method_decl_from_schemars_with_output::<SnowballEmptyInput, CreateSnapshotOutput>(
-            "create_snapshot",
-            SideEffect::Mutation,
-            false,
-            "snowball.invoke",
-            "mut.service.snowball.snapshot.create@v1",
-        ),
-    );
-    schema.methods.insert(
-        "list_snapshots".to_string(),
-        method_decl_from_schemars_with_output::<SnowballEmptyInput, ListSnapshotsOutput>(
-            "list_snapshots",
-            SideEffect::Read,
-            true,
-            "snowball.read",
-            "obs.service.snowball.snapshot.list@v1",
-        ),
-    );
-    schema.methods.insert(
-        "get_snapshot".to_string(),
-        method_decl_from_schemars_with_output::<SnapshotInput, GetSnapshotOutput>(
-            "get_snapshot",
-            SideEffect::Read,
-            true,
-            "snowball.read",
-            "obs.service.snowball.snapshot.get@v1",
-        ),
-    );
-    schema.methods.insert(
-        "rollback".to_string(),
-        method_decl_from_schemars_with_output::<SnapshotInput, RollbackOutput>(
-            "rollback",
-            SideEffect::Mutation,
-            true,
-            "snowball.invoke",
-            "mut.service.snowball.rollback@v1",
-        ),
-    );
-    schema.methods.insert(
-        "get_current_state".to_string(),
-        method_decl_from_schemars_with_output::<SnowballEmptyInput, GetCurrentStateOutput>(
-            "get_current_state",
-            SideEffect::Read,
-            true,
-            "snowball.read",
-            "obs.service.snowball.state.get@v1",
-        ),
-    );
-    schema.methods.insert(
-        "set_retention".to_string(),
-        method_decl_from_schemars_with_output::<SetRetentionInput, SetRetentionOutput>(
-            "set_retention",
-            SideEffect::Mutation,
-            false,
-            "snowball.invoke",
-            "mut.service.snowball.retention.set@v1",
-        ),
-    );
-    schema.methods.insert(
-        "get_stats".to_string(),
-        method_decl_from_schemars_with_output::<SnowballEmptyInput, SnowballStatsOutput>(
-            "get_stats",
-            SideEffect::Read,
-            true,
-            "snowball.read",
-            "obs.service.snowball.stats@v1",
-        ),
-    );
-
-    // Audit-trail query surface. MutationEngine dispatches these two through
-    // EventChain and the seven native methods above through SnowballMethods.
+    // Audit-trail query surface, read from the same EventChain the gRPC
+    // EventChainService serves.
     schema.methods.insert(
         "query_events".to_string(),
         method_decl_from_schemars_with_output::<QueryEventsInput, QueryEventsOutput>(
@@ -591,17 +303,6 @@ pub(crate) fn snowball_schema() -> PluginSchema {
         ),
     );
     schema.methods.insert(
-        "get_projector_stats".to_string(),
-        method_decl_from_schemars_with_output::<GetProjectorStatsInput, ProjectorStatsOutput>(
-            "get_projector_stats",
-            SideEffect::Read,
-            true,
-            "snowball.read",
-            "obs.service.snowball.projector-stats@v1",
-        ),
-    );
-
-    schema.methods.insert(
         "search_own_events".to_string(),
         method_decl_from_schemars_with_output::<SearchOwnEventsInput, SearchOwnEventsOutput>(
             "search_own_events",
@@ -622,17 +323,9 @@ pub(crate) fn snowball_schema() -> PluginSchema {
         "snowball.read".to_string(),
         op_state_store::CapabilityDecl {
             id: "snowball.read".to_string(),
-            description: "Grants: list_snapshots, get_snapshot, get_current_state, get_stats, query_events, verify_chain, get_projector_stats.".to_string(),
+            description: "Grants: query_events, verify_chain.".to_string(),
         },
     );
-    schema.capabilities.insert(
-        "snowball.invoke".to_string(),
-        op_state_store::CapabilityDecl {
-            id: "snowball.invoke".to_string(),
-            description: "Grants: create_snapshot, rollback, set_retention.".to_string(),
-        },
-    );
-
     schema
 }
 

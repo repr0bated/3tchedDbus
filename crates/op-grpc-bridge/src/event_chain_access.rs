@@ -20,8 +20,6 @@ use crate::{
 pub(crate) enum AuditMethod {
     QueryEvents,
     VerifyChain,
-    GetSnapshot,
-    CreateSnapshot,
 }
 
 impl AuditMethod {
@@ -29,8 +27,6 @@ impl AuditMethod {
         match self {
             Self::QueryEvents => "query_events",
             Self::VerifyChain => "verify_chain",
-            Self::GetSnapshot => "get_snapshot",
-            Self::CreateSnapshot => "create_snapshot",
         }
     }
 }

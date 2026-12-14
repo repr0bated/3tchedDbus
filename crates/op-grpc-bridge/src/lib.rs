@@ -39,6 +39,7 @@ pub(crate) mod chat_link;
 pub(crate) mod chat_mode_policy;
 #[path = "chat_response_turns.rs"]
 pub(crate) mod chat_response_turns;
+pub(crate) mod chat_end;
 pub(crate) mod chat_stream;
 pub mod cockpit;
 pub mod compliance_http;
