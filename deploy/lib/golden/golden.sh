@@ -199,7 +199,7 @@ GOLDEN_EXCLUDES=(--exclude op-chat-interface --exclude op-chat-responder)
 plan_build() {
     plan_preflight
     would "bind $SOURCE_REPO at $WORK/opt/op-build.src (retained copy renamed once, kept); chroot $WORK; cd /opt/op-build.src"
-    would "build caches in nested subvolume $WORK$BUILD_CACHE: ccache gcc/g++ (installed into the build OS if absent); target librocksdb.a harvested first, then linked via ROCKSDB_LIB_DIR"
+    would "build caches in nested subvolume $WORK$BUILD_CACHE: ccache gcc/g++ and sccache rustc (installed into the build OS if absent); target librocksdb.a harvested first, then linked via ROCKSDB_LIB_DIR"
     would "paired retained schema capture; native --target x86_64-unknown-linux-gnu; CXXFLAGS='$BUILD_CXXFLAGS'; cargo build --workspace ${GOLDEN_EXCLUDES[*]} --release -j$JOBS"
     plan_ui_build
 }
@@ -233,6 +233,16 @@ do_build() {
           chroot "$WORK" env DEBIAN_FRONTEND=noninteractive PATH=/usr/sbin:/usr/bin:/sbin:/bin \
               apt-get install -y --no-install-recommends ccache )
         [[ -x $WORK/usr/bin/ccache ]] || die 'ccache install into the build OS failed'
+    fi
+    # Owner (2026-12-14): sccache must be on. It caches rustc for dependency crates;
+    # workspace crates build incrementally (profile.release incremental = true), which
+    # sccache does not cache, so the two together cover the whole tree.
+    if [[ ! -x $WORK/usr/bin/sccache && ! -x $WORK/root/.cargo/bin/sccache ]]; then
+        log 'installing sccache into the build OS only'
+        ( build_mounts_enter
+          chroot "$WORK" env DEBIAN_FRONTEND=noninteractive PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+              apt-get install -y --no-install-recommends sccache )
+        [[ -x $WORK/usr/bin/sccache ]] || die 'sccache install into the build OS failed'
     fi
     cache_env+=(CC='ccache gcc' CXX='ccache g++' CCACHE_DIR="$BUILD_CACHE/ccache"
         CCACHE_MAXSIZE=20G CCACHE_COMPILERCHECK=content)

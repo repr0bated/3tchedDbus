@@ -65,7 +65,7 @@ preflight_caches() {
     local rocks_dir=$1
     if [[ -f $WORK$rocks_dir/librocksdb.a ]]; then log "cache: RocksDB archive $rocks_dir"; else log "cache: no RocksDB archive yet ($rocks_dir); harvested after this build"; fi
     log "cache: ccache CC/CXX in $BUILD_CACHE/ccache"
-    if [[ -x $WORK/usr/bin/sccache || -x $WORK/root/.cargo/bin/sccache ]]; then log "cache: sccache RUSTC_WRAPPER in $BUILD_CACHE/sccache"; else log 'cache: sccache not installed in the build OS (rustc uncached; incremental target dir retained)'; fi
+    if [[ -x $WORK/usr/bin/sccache || -x $WORK/root/.cargo/bin/sccache ]]; then log "cache: sccache RUSTC_WRAPPER in $BUILD_CACHE/sccache"; else log 'cache: sccache not yet in the build OS (installed before the build; incremental target dir retained)'; fi
 }
 sccache_env() {
     local bin
