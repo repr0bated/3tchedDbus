@@ -989,8 +989,15 @@ async fn nested(
 }
 
 async fn selected_context(ctx: &BackendContext<'_>) -> Result<ResolvedChatContext, RuntimeError> {
-    let value = nested(ctx, "project", "get_context", json!({})).await?;
-    let context: ResolvedChatContext = serde_json::from_value(value)?;
+    // Read the asking session's context in process. A nested project.get_context
+    // call starts a new checkpointed operation inside this admitted one, which
+    // Runtime::call refuses ("new operation requires persisted continuation"),
+    // so every memory method failed with outcome_unknown. Same authorization
+    // and resolution as get_context; no nested effect root.
+    revalidate(ctx).await?;
+    let context = crate::runtime_workspace::project::current_chat_context(ctx)
+        .await
+        .map_err(RuntimeError::before_effect)?;
     if context.session_id != ctx.caller.session_id {
         return Err(RuntimeError::denied(
             "project context is not bound to the verified session",

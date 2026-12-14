@@ -1478,6 +1478,10 @@ impl Runtime {
                     method = %method,
                     event_id = ctx.operation.attempt().event_id,
                     event_hash = %ctx.operation.attempt().event_hash,
+                    // Kind and transport-safe message only, as at the owner's
+                    // own warning; the cause chain is never logged.
+                    kind = ?error.kind,
+                    message = %error.message,
                     "native dispatch failed for admitted operation"
                 );
                 let nested = execution.nested_after(dispatch_index);
