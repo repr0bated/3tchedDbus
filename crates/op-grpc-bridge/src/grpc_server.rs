@@ -612,7 +612,26 @@ mod legacy_route_admission_tests {
             "operation.registration.v1.RegistrationService",
             "SendMagicLink",
         ));
-        assert!(compatibility_registration_interceptor(bootstrap).is_ok());
+        assert!(compatibility_registration_gate(bootstrap, None).is_ok());
+        for private in ["none", "NONE ", "typo"] {
+            let mut req = Request::new(());
+            req.extensions_mut().insert(tonic::GrpcMethod::new(
+                "operation.registration.v1.RegistrationService",
+                "SendMagicLink",
+            ));
+            assert_eq!(
+                compatibility_registration_gate(req, Some(private))
+                    .unwrap_err()
+                    .code(),
+                tonic::Code::FailedPrecondition,
+            );
+        }
+        let mut stored = Request::new(());
+        stored.extensions_mut().insert(tonic::GrpcMethod::new(
+            "operation.registration.v1.RegistrationService",
+            "VerifyMagicLink",
+        ));
+        assert!(compatibility_registration_gate(stored, Some("store")).is_ok());
         let mut admin = Request::new(());
         admin.extensions_mut().insert(tonic::GrpcMethod::new(
             "operation.registration.v1.RegistrationService",
@@ -638,12 +657,42 @@ fn unsupported_legacy_domain(_: Request<()>) -> Result<Request<()>, Status> {
 // Tonic interceptors require this exact Status-bearing signature.
 #[allow(clippy::result_large_err)]
 fn compatibility_registration_interceptor(req: Request<()>) -> Result<Request<()>, Status> {
+    compatibility_registration_gate(
+        req,
+        std::env::var("OP_PRIVACY_EMAIL_RETENTION").ok().as_deref(),
+    )
+}
+
+/// Same scale as op-web's `EmailRetention`: unset, empty or `store` keeps the
+/// address; any other value is the private end and fails closed.
+fn email_retention_keeps_address(value: Option<&str>) -> bool {
+    match value.map(|v| v.trim().to_ascii_lowercase()) {
+        None => true,
+        Some(v) => v.is_empty() || v == "store",
+    }
+}
+
+// Tonic interceptors require this exact Status-bearing signature.
+#[allow(clippy::result_large_err)]
+fn compatibility_registration_gate(
+    req: Request<()>,
+    retention: Option<&str>,
+) -> Result<Request<()>, Status> {
     match req.extensions().get::<tonic::GrpcMethod<'_>>() {
         Some(method)
             if method.service() == "operation.registration.v1.RegistrationService"
                 && matches!(method.method(), "SendMagicLink" | "VerifyMagicLink") =>
         {
-            Ok(req)
+            // This legacy path logs the address and, when its D-Bus backend is
+            // missing, writes it into the receipt chain. A private instance
+            // registers through op-web, which keeps nothing, so refuse here.
+            if email_retention_keeps_address(retention) {
+                Ok(req)
+            } else {
+                Err(Status::failed_precondition(
+                    "this instance keeps no email; register through the web page",
+                ))
+            }
         }
         _ => unsupported_legacy_domain(req),
     }
