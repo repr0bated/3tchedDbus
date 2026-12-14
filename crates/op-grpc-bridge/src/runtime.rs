@@ -2035,8 +2035,8 @@ mod tests {
         let execution = admission.admit().await.unwrap();
         let root = Uuid::new_v4();
         let child = Uuid::new_v4();
-        let root_index = execution.dispatch(root, false);
-        let child_index = execution.dispatch(child, true);
+        let root_index = execution.dispatch(root, false).unwrap();
+        let child_index = execution.dispatch(child, true).unwrap();
         assert!(execution.nested_after(child_index).is_empty());
         let nested = execution.nested_after(root_index);
         assert_eq!(nested, vec![child]);
