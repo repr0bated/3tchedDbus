@@ -87,7 +87,12 @@ impl QdrantSemanticShuttle {
                 format!("failed to reach Qdrant gRPC health endpoint at {qdrant_url}")
             })?;
 
-        if client.collection_exists(&user_memory_collection).await? {
+        // memory_store and memory_delete clear prior mirrors in user_memory
+        // before touching Cozo, and semantic_query searches it. With the
+        // collection absent every one of them failed (outcome unknown), so
+        // create it in the same Voyage space as the other collections.
+        ensure_vector_collection(&client, &user_memory_collection).await?;
+        {
             for field in ["identity_id", "container_id"] {
                 client
                     .create_field_index(
