@@ -1,8 +1,10 @@
 //! ZeroClaw's catalog supplies the choices. Native bindings are private:
 //! only the caller's agent reference can change, never provider configuration.
 
-use std::collections::{HashMap, hash_map::Entry};
+use std::collections::{BTreeMap, HashMap, hash_map::Entry};
 use std::sync::Arc;
+
+use futures::StreamExt;
 
 use op_plugins::state_plugins::project::ChatMode;
 use op_plugins::state_plugins::threetched::{
@@ -41,8 +43,7 @@ pub(super) async fn read(
             let PickerModelsInput { mode, provider } = PickerModelsInput::deserialize(args).map_err(decode)?;
             let alias = own_alias(ctx, mode).await?;
             let document = read_config_document().await.map_err(RuntimeError::before_effect)?;
-            let current = binding(&document, &alias)?;
-            let offers = model_offers(&document, current, &provider).await?;
+            let offers = model_offers(&document, &alias, &provider, None).await?;
             let models: Vec<_> = offers.into_iter().map(|(id, route)| {
                 json!({ "id": id, "available": route.is_some() })
             }).collect();
@@ -69,7 +70,7 @@ pub(super) async fn select(
     let alias = own_alias(ctx, mode).await?;
     let document = read_config_document().await.map_err(RuntimeError::before_effect)?;
     let current = binding(&document, &alias)?;
-    let target = model_offers(&document, current, &provider).await?
+    let target = model_offers(&document, &alias, &provider, Some(&model)).await?
         .into_iter()
         .find(|(id, _)| id == &model)
         .and_then(|(_, reference)| reference)
@@ -207,12 +208,14 @@ fn offered_model<'a>(document: &'a Value, reference: &'a str) -> Option<&'a str>
     eligible_model(family, profile)
 }
 
-// A model can have several bindings with different credentials. Preserve an
-// already selected one, but never choose a credential by iteration order.
+// The runit owner provisions opencode.go_<agent> once and preserves it when
+// the agent switches away. Prefer the current binding, then that agent's own
+// provisioned binding; ties between other credentials remain unselectable.
 fn model_bindings<'a>(
     document: &'a Value,
     current: &str,
     family: &str,
+    provisioned: &str,
 ) -> HashMap<&'a str, Option<String>> {
     let mut routes: HashMap<&str, Option<String>> = HashMap::new();
     let Some(aliases) = document["providers"]["models"][family].as_object() else {
@@ -226,28 +229,51 @@ fn model_bindings<'a>(
         }
         match routes.entry(model) {
             Entry::Vacant(slot) => { slot.insert(Some(reference)); }
-            Entry::Occupied(mut slot) if reference == current => { slot.insert(Some(reference)); }
-            Entry::Occupied(mut slot) if slot.get().as_deref() != Some(current) => { slot.insert(None); }
-            Entry::Occupied(_) => {}
+            Entry::Occupied(mut slot) => {
+                let previous = slot.get().as_deref();
+                if previous == Some(current) || (previous == Some(provisioned) && reference != current) {
+                    continue;
+                }
+                slot.insert((reference == current || reference == provisioned).then_some(reference));
+            }
         }
     }
     routes
 }
 
+type ModelOffers = Vec<(String, Option<String>)>;
+
 async fn model_offers(
     document: &Value,
-    current: &str,
+    agent: &str,
     family: &str,
-) -> Result<Vec<(String, Option<String>)>, RuntimeError> {
+    requested: Option<&str>,
+) -> Result<ModelOffers, RuntimeError> {
+    let current = binding(document, agent)?;
     let provider = catalog_providers().await.map_err(RuntimeError::before_effect)?
         .into_iter().find(|entry| entry.name == family)
         .ok_or_else(|| RuntimeError::denied("unknown ZeroClaw provider"))?;
-    let mut routes = model_bindings(document, current, family);
+    let provisioned = format!("opencode.go_{agent}");
+    let mut routes = model_bindings(document, current, family, &provisioned);
+    if let Some(model) = requested {
+        // Revalidate the exact prospective binding, never another
+        // connection's answer, before changing the agent.
+        let reference = routes.remove(model).flatten()
+            .ok_or_else(|| RuntimeError::denied("model has no unambiguous admitted ZeroClaw binding"))?;
+        let ids = catalog_models(&reference).await.map_err(RuntimeError::before_effect)?;
+        let id = ids.into_iter().find(|id| id == model)
+            .ok_or_else(|| RuntimeError::denied("model not listed by the configured connection"))?;
+        return Ok(vec![(id, Some(reference))]);
+    }
+    if (provider.local || family == "custom") && routes.len() > 1 {
+        return connection_offers(routes).await;
+    }
     // The pinned gateway's find_by_name resolves a dotted selector to the
     // configured endpoint. A bare selector may instead match an alias in ANY
     // family. Never let a user-supplied alias choose an endpoint.
     let connection = routes.values().flatten()
-        .find(|route| routes.len() == 1 || route.as_str() == current);
+        .find(|route| routes.len() == 1 || route.as_str() == current)
+        .or_else(|| routes.values().flatten().find(|route| *route == &provisioned));
     let selector = if let Some(reference) = connection {
         reference.as_str()
     } else {
@@ -260,17 +286,62 @@ async fn model_offers(
         }
         family
     };
-    let mut ids = catalog_models(selector).await.map_err(RuntimeError::before_effect)?;
-    // ZeroClaw sorts by chat rank and ID. Collapse repeated IDs without
-    // changing its order or presenting the same model twice.
-    ids.dedup();
-    ids.into_iter().map(|id| {
-        if id.is_empty() || id.trim() != id || id.chars().any(char::is_control) {
-            return Err(RuntimeError::unsupported_before_effect("invalid ZeroClaw model ID"));
-        }
+    let ids = catalog_models(selector).await.map_err(RuntimeError::before_effect)?;
+    Ok(ids.into_iter().map(|id| {
         let route = routes.remove(id.as_str()).flatten();
-        Ok((id, route))
-    }).collect()
+        (id, route)
+    }).collect())
+}
+
+// Discover only the selected family's eligible connections. A model reported
+// by connection A cannot authorize a binding on B. No configured model ID is
+// used as an option unless ZeroClaw returned it.
+async fn connection_offers(routes: HashMap<&str, Option<String>>) -> Result<ModelOffers, RuntimeError> {
+    let mut requests = Vec::new();
+    for (model, reference) in routes {
+        let Some(reference) = reference else { continue };
+        requests.push(async move {
+            let ids = catalog_models(&reference).await;
+            (model, reference, ids)
+        });
+    }
+    if requests.is_empty() {
+        return Err(RuntimeError::unsupported_before_effect(
+            "this provider requires an unambiguous configured connection",
+        ));
+    }
+    let mut pending = futures::stream::iter(requests).buffered(4);
+    let mut offers = BTreeMap::new();
+    let mut failure = None;
+    while let Some((model, reference, result)) = pending.next().await {
+        match result {
+            Ok(ids) => merge_connection(&mut offers, model, reference, ids),
+            Err(error) => failure = Some(error),
+        }
+    }
+    if let Some(error) = failure {
+        if offers.is_empty() {
+            return Err(RuntimeError::before_effect(error));
+        }
+        tracing::warn!("one or more ZeroClaw connections could not list models");
+    }
+    Ok(offers.into_iter().collect())
+}
+
+fn merge_connection(
+    offers: &mut BTreeMap<String, Option<String>>,
+    model: &str,
+    reference: String,
+    ids: Vec<String>,
+) {
+    let mut target = Some(reference);
+    for id in ids {
+        if id == model {
+            offers.insert(id, target.take());
+        } else {
+            offers.entry(id).or_default();
+        }
+    }
 }
 
 // GET /api/config serializes the masked native configuration directly. Its
@@ -360,11 +431,44 @@ mod tests {
             "other": {"model": "different", "api_key": "***MASKED***"}
         }}}});
         for current in ["example.accountability", "example.dashboard"] {
-            let routes = model_bindings(&document, current, "example");
+            let routes = model_bindings(&document, current, "example", "opencode.go_dashboard");
             assert_eq!(routes["same"].as_deref(), Some(current));
             assert_eq!(routes["different"].as_deref(), Some("example.other"));
         }
-        assert!(model_bindings(&document, "example.other", "example")["same"].is_none());
+        assert!(model_bindings(&document, "example.other", "example", "opencode.go_dashboard")["same"].is_none());
+    }
+
+    #[test]
+    fn switching_back_resolves_the_agents_own_default_not_a_sibling() {
+        let profile = json!({
+            "model": "shared", "api_key": "***MASKED***",
+            "extra_headers": {"x-opencode-session": "***MASKED***"}
+        });
+        let document = json!({"providers": {"models": {"opencode": {
+            "go_accountability": profile, "go_dashboard": profile,
+            "go_control_plane": profile, "go_cp_route_shared": profile
+        }}}});
+        for agent in ["dashboard", "accountability", "control_plane"] {
+            let own = format!("opencode.go_{agent}");
+            let routes = model_bindings(&document, "custom.other", "opencode", &own);
+            assert_eq!(routes["shared"].as_deref(), Some(own.as_str()));
+            let current = "opencode.go_cp_route_shared";
+            let routes = model_bindings(&document, current, "opencode", &own);
+            assert_eq!(routes["shared"].as_deref(), Some(current));
+        }
+        let other = model_bindings(&document, "custom.other", "opencode", "opencode.go_ui_render");
+        assert!(other["shared"].is_none());
+    }
+
+    #[test]
+    fn only_a_connections_own_catalog_can_enable_its_binding() {
+        let mut offers = BTreeMap::new();
+        merge_connection(&mut offers, "qwen", "custom.a".into(), vec!["qwen".into(), "other".into()]);
+        merge_connection(&mut offers, "other", "custom.b".into(), vec!["qwen".into()]);
+        assert_eq!(offers["qwen"].as_deref(), Some("custom.a"));
+        assert!(offers["other"].is_none());
+        merge_connection(&mut offers, "other", "custom.b".into(), vec!["other".into()]);
+        assert_eq!(offers["other"].as_deref(), Some("custom.b"));
     }
 
     #[test]

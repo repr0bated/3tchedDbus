@@ -2,6 +2,12 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-14 06:03Z — Codex `picker-switch-back` — OD-130 native picker distinction
+
+From dev `7f829c740714`: `gateway_picker.rs` keeps the current eligible binding or prefers the agent's provisioned `opencode.go_<agent>` when returning to a shared model. For multiple custom/local connections only a model listed by the corresponding ZeroClaw connection can be selected. No fabricated catalog fallback. Manual cases: switch away and back to the shared default, refuse an unrelated ambiguous binding, and confirm that one connection cannot authorize another's model. No build, tests, publication or deployment.
+
+Host mounted `/run/mounts/threetched/plugins/threetched/` generation 79: `config.schema.json` has no picker or `ui_surfaces` keys; `schema.json` has 3tched's `chat.picker` v3 purpose plus native `providers.list` and `models.list --model-provider`. Pinned ZeroClaw's `web/src/pages/AgentChat.tsx` shows one dropdown of configured references from `AgentContext.tsx`; its provider-first picker is in configuration. Owner wants an unmodified native picker plus modes; clarify which control before publishing the local v4 implementation. Personal's actual tool manifest wasn't in the supplied transcript. The reference specs here are under `3tched.com/references/operation-dashboard-ui-07/specs/` (plural).
+
 ## 2026-12-14 05:56Z — Codex `picker-native-catalog` — OD-130 provider-first picker
 
 3tchedDbus dev from `21cda7366a42` and 3tched.com dev `7f9ae25dbe7048180912c94dccad7b4dfd68ebaa`. Pinned ZeroClaw `a56c345d51dd` uses `model_providers` in `crates/zeroclaw-runtime/src/rpc/types.rs`, not the web helper's `providers`. Its `crates/zeroclaw-gateway/src/api_sections.rs` serves provider and model discovery separately. `gateway_picker.rs` uses the masked configuration only for connection resolution, readiness and exact owned-agent binding. Picker v4 replaces the profile-derived names; the container ignores stale model replies. No change to credentials, grants or active routing.
@@ -561,6 +567,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
+| Codex `picker-switch-back` | OD-130 picker advisor follow-up | Local only — preserve owned binding on switch-back and check multi-connection catalogs. Native picker choice needs owner clarification before release. | 2026-12-14 06:03Z |
 | Codex `picker-native-catalog` | OD-130 ZeroClaw provider and model discovery | Local source complete — v4 picker and 3tched.com must ship together. No publication or deployment. | 2026-12-14 05:56Z |
 | Claude (Opus 5.5, Duet thread) | `wiki-book-20261214` docs/wiki mdBook | Done — docs only on dev, not pushed. | 2026-12-14 02:16Z |
 | Codex `picker-reconnect-459` | OD-130 subscription recovery | Local source complete — publication and Golden upgrade not performed. | 2026-12-14 02:03Z |

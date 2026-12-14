@@ -362,8 +362,11 @@ shape from `llm_projection.rs:250`: path, name, schema, purpose) named
   Never fall back to listing profiles when catalog discovery fails.
 - A model is not an agent field in ZeroClaw: `agents.<a>.model_provider` names
   a profile `model_providers.<type>.<alias>`, and the profile holds the model.
-  The bridge marks a catalog model available only when it can keep the
-  existing eligible binding or resolve a unique eligible binding. No
+  The bridge keeps an eligible current binding, then prefers the selected
+  agent's provisioned OpenCode connection, otherwise requires a unique
+  eligible binding. Where a custom or local family contains distinct
+  connections, each must list its own model. Selection checks the exact
+  target again before changing the caller's agent. No
   profile is copied or edited, so no provider secret is duplicated and no
   shared profile changes (this ends the 2026-12-02 side effect where a
   subsidiary selection rewrote a shared profile's model). The OpenCode

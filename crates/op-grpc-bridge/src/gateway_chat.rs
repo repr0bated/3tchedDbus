@@ -108,7 +108,15 @@ pub(super) async fn catalog_models(selector: &str) -> Result<Vec<String>> {
     let result = response.json::<Models>().await.map_err(|_| anyhow!("invalid ZeroClaw model catalog"))?;
     ensure!(result.model_provider == selector, "ZeroClaw returned a different provider");
     ensure!(result.live, "ZeroClaw could not retrieve this provider's models");
-    Ok(result.models)
+    let mut ids = result.models;
+    ensure!(
+        ids.iter().all(|id| !id.is_empty() && id.trim() == id && !id.chars().any(char::is_control)),
+        "invalid ZeroClaw model ID"
+    );
+    // The pinned sort_model_catalog_for_chat sorts by rank, lowercase ID,
+    // then exact ID. Identical IDs are adjacent in every native response.
+    ids.dedup();
+    Ok(ids)
 }
 
 static HTTP: LazyLock<Result<reqwest::Client, String>> = LazyLock::new(|| {
