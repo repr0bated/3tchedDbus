@@ -301,10 +301,12 @@ pickers the schema declares, so that the UI never invents its own options.
 1. The pickers SHALL be declared as a UI surface in the sealed `threetched`
    plugin schema (owner, 2026-12-06). There SHALL be exactly one picker. Every option and setter SHALL be a
    declared method.
-2. The sealed `threetched` picker SHALL read ZeroClaw's provider catalog,
-   then look up models for the selected provider. Agent aliases SHALL NOT
-   supply provider or model names. A catalog entry alone does not grant use.
-3. Setting a provider and model SHALL point only the caller's own identity
+2. The sealed `threetched` picker SHALL use ZeroClaw's `providers.models`
+   configuration section, then look up suggestions for the selected provider.
+   It SHALL allow typing a model ID. Agent aliases SHALL NOT supply provider
+   or model names. A catalog entry alone does not grant use.
+3. Only a caller with selection access in a committed Personal context SHALL
+   be able to change a model. Setting it SHALL point only the caller's own identity
    agent's `model_provider` at an existing ZeroClaw provider profile (which
    holds the model), through the sealed `threetched` plugin. No caller SHALL
    change, copy or create a shared profile through the picker.
@@ -312,11 +314,14 @@ pickers the schema declares, so that the UI never invents its own options.
    (A3). Personal mode SHALL keep its ledger exclusion.
 5. The UI SHALL render the pickers only from the declared surface. Every
    visible element SHALL be in the active json-render catalog.
-6. Only models with an unambiguous binding whose credential is present for
-   its family's authentication type (D1.5) SHALL be selectable. A profile without one, or a
-   provider whose `credential` is `off`, SHALL NOT be offered. A profile
-   on `opencode.ai` whose family does not send `extra_headers` SHALL NOT
-   be offered (Requirement 2.9).
+6. Discovery SHALL NOT expose credentials or profile aliases. Only a model
+   with an unambiguous eligible binding and the required credential (D1.5)
+   SHALL be applied. A disabled credential or an `opencode.ai` profile
+   whose family does not send `extra_headers` SHALL NOT be used (Req 2.9).
+7. Mode SHALL be the only addition to the unstyled provider and model
+   controls. Visibility and labels SHALL come from identity admission.
+   Developer SHALL retain the existing `control_plane` wire value and
+   `3tchedChatbot` actor, distinct from subsidiary Admin.
 
 ### Requirement 8: The chatbot renders its own interface (`chat-ui`)
 

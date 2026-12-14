@@ -2,6 +2,12 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-14 06:27Z — Codex `picker-native-mode` — OD-130 ZeroClaw configuration picker and Developer
+
+Owner clarified the provider-first **configuration** picker, not AgentChat's configured profile dropdown. This supersedes `picker-switch-back`'s per-connection discovery and pending question. From `3tchedDbus` dev `dcc670f595` with `3tched.com` dev `20fcdf096494ca8232e2792e3c8c99106cc765d3`: sealed v4 Mode, Provider, Model; native `providers.models` section and one provider's suggestions, including typed IDs. A write requires selection access, requested and committed Personal, and an eligible existing owned-agent binding. No key files, symlinks, live grants or identities changed.
+
+Developer was labeled Control plane. `chat_mode_policy::mode_label` now distinguishes Developer, subsidiary Admin and the chatbot's own Control plane without changing `control_plane` on the wire. Retained `runtime_chat::agent_alias_for_caller` and `identity_mcp::{resolve_scope,requester_turn,tools_call}` resolve 3tchedChatbot as actor and link to the requester's running turn; not verified live. No tests, builds, timing, publication, seal or deployment. After publication, pin and release the UI, bridge and catalog together. Manual: confirm Developer's harmless admitted read has a 3tchedChatbot receipt parented to the owner turn, Admin stays local, only Personal can set a model, and a delayed catalog reply cannot overwrite a different provider or typed model.
+
 ## 2026-12-14 06:03Z — Codex `picker-switch-back` — OD-130 native picker distinction
 
 From dev `7f829c740714`: `gateway_picker.rs` keeps the current eligible binding or prefers the agent's provisioned `opencode.go_<agent>` when returning to a shared model. For multiple custom/local connections only a model listed by the corresponding ZeroClaw connection can be selected. No fabricated catalog fallback. Manual cases: switch away and back to the shared default, refuse an unrelated ambiguous binding, and confirm that one connection cannot authorize another's model. No build, tests, publication or deployment.
@@ -567,6 +573,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
+| Codex `picker-native-mode` | OD-130 unstyled ZeroClaw configuration picker plus Mode | Local source only; Developer label restored, Personal-only writes. Matched release and receipt checks outstanding. | 2026-12-14 06:27Z |
 | Codex `picker-switch-back` | OD-130 picker advisor follow-up | Local only — preserve owned binding on switch-back and check multi-connection catalogs. Native picker choice needs owner clarification before release. | 2026-12-14 06:03Z |
 | Codex `picker-native-catalog` | OD-130 ZeroClaw provider and model discovery | Local source complete — v4 picker and 3tched.com must ship together. No publication or deployment. | 2026-12-14 05:56Z |
 | Claude (Opus 5.5, Duet thread) | `wiki-book-20261214` docs/wiki mdBook | Done — docs only on dev, not pushed. | 2026-12-14 02:16Z |

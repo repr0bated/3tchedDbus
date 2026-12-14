@@ -265,7 +265,8 @@ pub(crate) fn mode_label(mode: ChatMode, kind: SessionKind) -> &'static str {
         (ChatMode::Personal, _) => "Personal",
         (ChatMode::Project, _) => "Project",
         (ChatMode::ControlPlane, SessionKind::Subsidiary) => "Admin",
-        (ChatMode::ControlPlane, _) => "Control plane",
+        (ChatMode::ControlPlane, SessionKind::Identity) => "Developer",
+        (ChatMode::ControlPlane, SessionKind::ControlPlaneChatbot) => "Control plane",
         (ChatMode::Accountability, _) => "Accountability",
         (ChatMode::NotebookLm, _) => "Notebook",
         (ChatMode::UiRender, _) => "Render a view",
@@ -423,6 +424,11 @@ mod tests {
         assert_eq!(
             mode_label(ChatMode::ControlPlane, SessionKind::Subsidiary),
             "Admin"
+        );
+        assert_eq!(mode_label(ChatMode::ControlPlane, SessionKind::Identity), "Developer");
+        assert_eq!(
+            mode_label(ChatMode::ControlPlane, SessionKind::ControlPlaneChatbot),
+            "Control plane"
         );
         assert_eq!(
             default_mode(&cp, SessionKind::Subsidiary),

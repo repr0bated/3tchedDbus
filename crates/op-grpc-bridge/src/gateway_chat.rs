@@ -73,26 +73,25 @@ fn config_request(suffix: &str) -> Result<reqwest::RequestBuilder> {
 }
 
 #[derive(serde::Deserialize)]
-pub(super) struct CatalogProvider {
-    pub name: String,
-    pub display_name: String,
-    pub local: bool,
+pub(super) struct ProviderSection {
+    section: String,
+    pub items: Vec<op_plugins::state_plugins::threetched::PickerProvider>,
+    pub help: String,
 }
 
-#[derive(serde::Deserialize)]
-struct Catalog {
-    model_providers: Vec<CatalogProvider>,
+/// The native configuration screen's provider picker, including its labels,
+/// help and setup badges. No local registry or profile enumeration.
+pub(super) async fn catalog_providers() -> Result<ProviderSection> {
+    let response = config_request("/sections/providers.models")?.send().await
+        .map_err(|_| anyhow!("ZeroClaw provider picker unavailable"))?;
+    ensure!(response.status() == reqwest::StatusCode::OK, "ZeroClaw provider picker refused");
+    let section = response.json::<ProviderSection>().await
+        .map_err(|_| anyhow!("invalid ZeroClaw provider picker"))?;
+    ensure!(section.section == "providers.models", "unexpected ZeroClaw section");
+    Ok(section)
 }
 
-pub(super) async fn catalog_providers() -> Result<Vec<CatalogProvider>> {
-    let response = config_request("/catalog")?.send().await
-        .map_err(|_| anyhow!("ZeroClaw provider catalog unavailable"))?;
-    ensure!(response.status() == reqwest::StatusCode::OK, "ZeroClaw provider catalog refused");
-    Ok(response.json::<Catalog>().await
-        .map_err(|_| anyhow!("invalid ZeroClaw provider catalog"))?.model_providers)
-}
-
-pub(super) async fn catalog_models(selector: &str) -> Result<Vec<String>> {
+pub(super) async fn catalog_models(provider: &str) -> Result<op_plugins::state_plugins::threetched::PickerModelsOutput> {
     #[derive(serde::Deserialize)]
     struct Models {
         model_provider: String,
@@ -100,23 +99,18 @@ pub(super) async fn catalog_models(selector: &str) -> Result<Vec<String>> {
         live: bool,
     }
 
-    // Only the gateway resolves configured credentials and contacts providers.
-    // Do not surface the URL (which can include a private binding) or upstream errors.
-    let response = config_request("/catalog/models")?.query(&[("provider", selector)])
+    // Just as in ZeroClaw's config editor, query by provider type, not an
+    // agent alias. An empty non-live catalog still permits manual ID entry.
+    let response = config_request("/catalog/models")?.query(&[("provider", provider)])
         .send().await.map_err(|_| anyhow!("ZeroClaw model catalog unavailable"))?;
     ensure!(response.status() == reqwest::StatusCode::OK, "ZeroClaw model catalog refused");
     let result = response.json::<Models>().await.map_err(|_| anyhow!("invalid ZeroClaw model catalog"))?;
-    ensure!(result.model_provider == selector, "ZeroClaw returned a different provider");
-    ensure!(result.live, "ZeroClaw could not retrieve this provider's models");
-    let mut ids = result.models;
-    ensure!(
-        ids.iter().all(|id| !id.is_empty() && id.trim() == id && !id.chars().any(char::is_control)),
-        "invalid ZeroClaw model ID"
-    );
-    // The pinned sort_model_catalog_for_chat sorts by rank, lowercase ID,
-    // then exact ID. Identical IDs are adjacent in every native response.
-    ids.dedup();
-    Ok(ids)
+    ensure!(result.model_provider == provider, "ZeroClaw returned a different provider");
+    Ok(op_plugins::state_plugins::threetched::PickerModelsOutput {
+        provider: result.model_provider,
+        models: result.models,
+        live: result.live,
+    })
 }
 
 static HTTP: LazyLock<Result<reqwest::Client, String>> = LazyLock::new(|| {

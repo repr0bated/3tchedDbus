@@ -52,9 +52,12 @@ pub struct PickerMode {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PickerProvider {
-    #[serde(rename = "ref")]
-    pub ref_: String,
+    pub key: String,
     pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub badge: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
@@ -62,28 +65,22 @@ pub struct PickerProvider {
 pub struct PickerOptionsOutput {
     pub modes: Vec<PickerMode>,
     pub providers: Vec<PickerProvider>,
+    pub help: String,
+    pub can_select: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PickerModelsInput {
-    pub mode: super::project::ChatMode,
     pub provider: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct PickerModel {
-    pub id: String,
-    pub available: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PickerModelsOutput {
-    pub mode: super::project::ChatMode,
     pub provider: String,
-    pub models: Vec<PickerModel>,
+    pub models: Vec<String>,
+    pub live: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
@@ -151,14 +148,15 @@ fn picker_description<'a>(config: &'a Value, aliases: &'a Value, field: &str) ->
         .with_context(|| format!("native picker field {field} has no description"))
 }
 
-fn picker_surfaces(config: &Value) -> Result<Vec<UiSurface>> {
-    let properties = &config["properties"];
-    let provider = picker_description(config, &properties["agents"], "model_provider")?;
-    let providers = picker_node(config, &properties["providers"])?;
+fn provider_families(config: &Value) -> Result<&serde_json::Map<String, Value>> {
+    let providers = picker_node(config, &config["properties"]["providers"])?;
     let models = picker_node(config, &providers["properties"]["models"])?;
-    let families = models["properties"]
-        .as_object()
-        .context("native picker has no typed model provider families")?;
+    models["properties"].as_object().context("native picker has no typed model provider families")
+}
+
+fn picker_surfaces(config: &Value) -> Result<Vec<UiSurface>> {
+    let provider = picker_description(config, &config["properties"]["agents"], "model_provider")?;
+    let families = provider_families(config)?;
     // Each family flattens the same ModelProviderConfig into its alias type.
     // A single control must describe every family, never just the first one.
     let mut model = None;
@@ -176,7 +174,6 @@ fn picker_surfaces(config: &Value) -> Result<Vec<UiSurface>> {
         "picker": 4,
         "controls": [
             {"field": "mode", "label": "Chat mode", "source": "modes"},
-            {"field": "project", "label": "Project", "source": "projects"},
             {
                 "field": "provider", "label": "Provider", "source": "providers",
                 "binding": "agents.<alias>.model_provider", "description": provider
@@ -188,7 +185,6 @@ fn picker_surfaces(config: &Value) -> Result<Vec<UiSurface>> {
         ],
         "actions": {
             "context": "project.get_context",
-            "projects": "project.list",
             "mode": "project.select_context",
             "options": format!("{PLUGIN_NAME}.{PICKER_OPTIONS}"),
             "models": format!("{PLUGIN_NAME}.{PICKER_MODELS}"),
@@ -522,7 +518,17 @@ fn schema_from_capture(captured: &Captured) -> Result<PluginSchema> {
             },
         );
     }
-    for method in picker_methods() {
+    for mut method in picker_methods() {
+        if matches!(method.name.as_str(), PICKER_MODELS | PICKER_SELECT) {
+            // Derive the permitted family keys at seal. No config parse,
+            // profile scan or extra gateway fetch on the model-list path.
+            let families = provider_families(captured.surface.schema_json())?;
+            let mut args = serde_json::to_value(&method.args)?;
+            args["properties"]["provider"]["enum"] = Value::Array(
+                families.keys().cloned().map(Value::String).collect()
+            );
+            method.args = simd_json::serde::to_owned_value(args)?;
+        }
         let capability = method
             .required_capability
             .clone()
@@ -573,11 +579,8 @@ impl StatePlugin for ThreetchedPlugin {
         VERSION
     }
     fn schema(&self) -> Option<PluginSchema> {
-        // The picker (owner, 2026-12-04): a subsidiary may list the model
-        // profiles and read or set its own agent's `model_provider`; the host
-        // scopes those calls to the caller's own agent (`runtime_chat`). Every
-        // other discovered command stays off the subsidiary purpose; a grant
-        // alone cannot admit it.
+        // Subsidiaries have no Personal mode. Their projected picker and
+        // scoped configuration commands are read-only.
         let allowed = subsidiary_config_capabilities();
         Some(
             threetched_schema()
@@ -760,13 +763,11 @@ fn prepare_command(method: &str, value: &Value, source: &ThreetchedState) -> Res
     Ok(command)
 }
 
-fn subsidiary_config_capabilities() -> [String; 5] {
+fn subsidiary_config_capabilities() -> [String; 3] {
     [
         command_policy("config.get").0,
         command_policy("config.list").0,
-        command_policy("config.set").0,
         PICKER_READ_CAPABILITY.to_owned(),
-        PICKER_SELECT_CAPABILITY.to_owned(),
     ]
 }
 
@@ -1410,11 +1411,13 @@ esac
     }
 
     #[test]
-    fn subsidiaries_may_list_and_set_zeroclaw_config_only() {
+    fn subsidiaries_without_personal_mode_have_read_only_picker_access() {
         let allowed = subsidiary_config_capabilities();
         assert!(allowed.contains(&command_policy("config.get").0));
         assert!(allowed.contains(&command_policy("config.list").0));
-        assert!(allowed.contains(&command_policy("config.set").0));
+        assert!(!allowed.contains(&command_policy("config.set").0));
+        assert!(allowed.iter().any(|cap| cap == PICKER_READ_CAPABILITY));
+        assert!(!allowed.iter().any(|cap| cap == PICKER_SELECT_CAPABILITY));
         assert!(!allowed.contains(&command_policy("config.patch").0));
         assert!(!allowed.contains(&command_policy("gateway.restart").0));
         assert!(!allowed.contains(&command_policy("plugin.install").0));

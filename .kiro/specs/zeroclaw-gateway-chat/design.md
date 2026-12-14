@@ -350,23 +350,27 @@ shape from `llm_projection.rs:250`: path, name, schema, purpose) named
 
 | Method | Input | Output | Effect |
 |---|---|---|---|
-| `PickerOptions` | `{}` | `{modes:[{id,label}], providers:[{ref,label}]}` | Read |
-| `PickerModels` | `{mode, provider}` | `{mode, provider, models:[{id,available}]}` | Read |
+| `PickerOptions` | `{}` | `{modes:[{id,label}], providers:[{key,label,badge?,description?}], help, can_select}` | Read |
+| `PickerModels` | `{provider}` | `{provider, models:[string], live}` | Read |
 | `PickerSelection` | `{mode}` | `{mode, provider, model}` | Read |
-| `PickerSelect` | `{mode, provider, model}` | `{mode, provider, model}` | Write (own agent only) |
+| `PickerSelect` | `{mode, provider, model}` | `{mode, provider, model}` | Write (own Personal agent only) |
 
-- `modes`: the declared `ChatMode` values the caller may use.
-- Provider IDs and display names come from ZeroClaw `GET /api/config/catalog`
-  (`model_providers`). `GET /api/config/catalog/models` returns the chosen
-  provider's model IDs. The gateway resolves the connection, not the browser.
-  Never fall back to listing profiles when catalog discovery fails.
+- `modes` and `can_select` describe the verified identity's access. When
+  admitted, `control_plane` appears as Developer for the owner, Admin for a
+  subsidiary, and Control plane for the chatbot. Developer retains the
+  requesting turn as parent; the resolved `3tchedChatbot` is the tool actor.
+  A subsidiary's Admin turn never selects the host chatbot.
+- ZeroClaw's configuration section `GET /api/config/sections/providers.models`
+  supplies provider items and help. The bridge calls
+  `GET /api/config/catalog/models` once with the selected provider key, not
+  with a profile alias. Suggestions are not an authorization decision. Keep
+  manual ID entry available even when native discovery returns no models.
 - A model is not an agent field in ZeroClaw: `agents.<a>.model_provider` names
   a profile `model_providers.<type>.<alias>`, and the profile holds the model.
   The bridge keeps an eligible current binding, then prefers the selected
   agent's provisioned OpenCode connection, otherwise requires a unique
-  eligible binding. Where a custom or local family contains distinct
-  connections, each must list its own model. Selection checks the exact
-  target again before changing the caller's agent. No
+  eligible binding. Selection checks the requested and committed modes
+  are both Personal before changing the caller's agent. No
   profile is copied or edited, so no provider secret is duplicated and no
   shared profile changes (this ends the 2026-12-02 side effect where a
   subsidiary selection rewrote a shared profile's model). The OpenCode
@@ -379,11 +383,13 @@ shape from `llm_projection.rs:250`: path, name, schema, purpose) named
   already selected.
 
 ### D5.2 UI
-The 3tched.com container picker reads `threetched.PickerOptions` and
-`PickerSelection`, then `PickerModels` for the selected provider. Changing
-providers clears the model list; late results cannot replace a newer choice.
-Only `PickerSelect` changes the binding. The selected `mode` goes
-in the `/api/chat` body (D2.2).
+The container renders the sealed Mode, Provider and Model controls without
+a picker theme. `project.get_context` and `threetched.PickerOptions` load
+independently. Provider browsing does not wait for `PickerSelection`.
+Changing providers clears stale suggestions; delayed responses must not
+replace a newer choice. `PickerSelect` requires the selection grant and
+Personal context. Browsing in other modes never changes a binding. The
+committed `mode` goes in the `/api/chat` body (D2.2).
 
 The owner named 3tched.com as the UI (2026-12-06). Its chat path
 (`src/chat/door-chat-adapter.ts`, `native-routing.ts`,

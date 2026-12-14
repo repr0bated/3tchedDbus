@@ -209,8 +209,12 @@ Rules for every task:
 - [ ] 10. Picker on `threetched` (Req 7; D5)
   - `threetched.rs`: `ui_surfaces` entry `chat.picker`; bridge methods
     `PickerOptions`, `PickerModels`, `PickerSelection`, `PickerSelect`
-    (ZeroClaw providers, then models for one provider; select points the
-    caller's agent at an eligible binding via task 4; skip unchanged).
+    (ZeroClaw configuration providers, then one provider's suggestions;
+    selection requires the grant and committed Personal mode, points the
+    caller's own agent at an eligible binding via task 4, and skips unchanged).
+  - Manual: compare Developer and subsidiary Admin labels and actor receipts,
+    try a delayed provider switch and a typed model, then confirm a forged
+    Personal write in a non-Personal context is refused with no binding change.
   - Verify: `cargo check -p op-plugins -p op-grpc-bridge`.
 
 - [ ] 11. Chatbot-rendered interface (Req 8; D5.2, D6)

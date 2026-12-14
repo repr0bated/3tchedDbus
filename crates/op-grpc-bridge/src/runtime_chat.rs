@@ -515,8 +515,7 @@ pub(crate) async fn subsidiary_agent_alias(ctx: &BackendContext<'_>) -> Result<O
 
 /// The picker's native ZeroClaw calls name the caller's own agent `@self`. The
 /// host substitutes the agent that answers this identity's SDK chat. A
-/// subsidiary may only list the model profiles and read or set its own agent's
-/// `model_provider`.
+/// subsidiary has no Personal mode and may only list and read its own binding.
 async fn own_agent_threetched_args(
     ctx: &BackendContext<'_>,
     method: &str,
@@ -537,15 +536,18 @@ async fn own_agent_threetched_args(
             }
         }
     }
-    if subsidiary.is_none() {
-        return Ok(args);
-    }
     let arguments = args.get("arguments").and_then(Value::as_array);
     let first = arguments
         .and_then(|items| items.first())
         .and_then(Value::as_str)
         .unwrap_or("");
     let own_provider = format!("agents.{own}.model_provider");
+    if method == "config.set" && first.starts_with("agents.") && first.ends_with(".model_provider") {
+        return Err(RuntimeError::denied("use the Personal picker to change a chat model"));
+    }
+    if subsidiary.is_none() {
+        return Ok(args);
+    }
     let profiles = json!(["providers.models"]);
     let admitted = match method {
         "config.list" => {
@@ -558,12 +560,11 @@ async fn own_agent_threetched_args(
                 && (first == own_provider
                     || (first.starts_with("providers.models.") && first.ends_with(".model")))
         }
-        "config.set" => arguments.is_some_and(|items| items.len() == 2) && first == own_provider,
         _ => false,
     };
     if !admitted {
         return Err(RuntimeError::denied(
-            "a subsidiary may list model profiles and read or set only its own agent's model_provider",
+            "a subsidiary may list model profiles and read only its own agent's model_provider",
         ));
     }
     Ok(args)
