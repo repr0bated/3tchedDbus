@@ -2,6 +2,14 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-14 09:42Z — Codex `picker-label-461` — Golden 463 active, guest login pending
+
+Host transaction `/mnt/@upper/golden-transition.wiiMJ6` committed `1c4361700292-463` (rollback 461). Local `main` fast-forwarded to the release. All 79 plugin pins, the manifest and native artifact hashes match 461. The UI is published `3tched.com` dev `42774667`, tree `a101fa1d…`. See `/var/tmp/3tcheddbus-label-1c436170.hCtK9tS7/`. The private backend push remains blocked by the inherited history guard. No browser check or test run.
+
+The host bridge reached readiness with the prior selector first, then with the new one at 09:39:52Z. Jeremy was still on root 373 (461) at 09:41:59Z. Only the next real admitted login may switch it. Seed 374 is an immutable successor of 372, not a copy of the running guest. `/var/lib/opdbus-release/golden-runtime-461-label-1c436170/` holds `receipt.json` (`7aabc686…`), `prior-selector`, `armed` and the watcher records. `incus-ct-Jeremy` is set to once. The detached watcher (PID 21853 at launch) listens for Jeremy's Incus start, checks release, parent, session, native UUID, runtime, bridge and sled 277 before restoring supervision. Reconcile `supervision.result`, `supervision-restored` and the login owner's receipt separately. Do not retry an uncertain swap.
+
+Both Incus public-key derivations matched their lifetime sessions and the exact Jeremy → 3tchedChatbot pair in the tracked grant document. The live document has zero owner links. Jeremy has picker read and select; 3tchedChatbot has read. `gateway_picker::render_alias` requires the owner link even to read UI Render. No change to grants, keys or the Personal-only write rule. Restoring the persistent link would also restrict configuration access for other principals; obtain explicit approval before applying that single change, preserve the prior grant document for rollback and verify materialized parity and the owner's UI Render receipt.
+
 ## 2026-12-14 09:29Z — Codex `picker-label-461` — Jeremy on 461, label correction published
 
 Jeremy switched to root 373 (parent 372), sled 277, unchanged native UUID, active UI tree and bridge matching 461. The outer login operation reported unknown at 08:21:07Z and a second attempt did not start. Do not equate the running root with a completed journal. Checked the release selector, live guest identity and artifact pins, restored normal `incus-ct-Jeremy` supervision at 09:26:51Z and retired the waiting watcher. See `supervision-restored` beside the receipt.
@@ -591,7 +599,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
-| Codex `picker-label-461` | OD-130 chat picker identity label and login reconciliation | ACTIVE — correct the transient Control plane label, retain Personal-only writes; no grant/ownership changes. | 2026-12-14 09:28Z |
+| Codex `picker-label-461` | OD-130 chat picker identity label and login reconciliation | WAITING — 463 active, Jeremy on 461 pending normal login. Reconcile the watcher and upgrade receipt before another change. No grant changes. | 2026-12-14 09:42Z |
 | Codex `picker-release-v4` | OD-130 Golden v4 picker release | 461 live on host and Jeremy root 373, supervision restored. Outer login result unknown. Backend publication blocked by inherited history. | 2026-12-14 09:29Z |
 | Codex `picker-native-mode` | OD-130 unstyled ZeroClaw configuration picker plus Mode | Local source only; Developer label restored, Personal-only writes. Matched release and receipt checks outstanding. | 2026-12-14 06:27Z |
 | Codex `picker-switch-back` | OD-130 picker advisor follow-up | Local only — preserve owned binding on switch-back and check multi-connection catalogs. Native picker choice needs owner clarification before release. | 2026-12-14 06:03Z |
