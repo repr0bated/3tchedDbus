@@ -573,6 +573,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
+| Codex `picker-release-v4` | OD-130 Golden v4 picker release | ACTIVE — 3tched.com dev published at `20fcdf09`; pin the matched release in 3tchedDbus. Preserve Golden 459 until the build, seal and transaction succeed. | 2026-12-14 |
 | Codex `picker-native-mode` | OD-130 unstyled ZeroClaw configuration picker plus Mode | Local source only; Developer label restored, Personal-only writes. Matched release and receipt checks outstanding. | 2026-12-14 06:27Z |
 | Codex `picker-switch-back` | OD-130 picker advisor follow-up | Local only — preserve owned binding on switch-back and check multi-connection catalogs. Native picker choice needs owner clarification before release. | 2026-12-14 06:03Z |
 | Codex `picker-native-catalog` | OD-130 ZeroClaw provider and model discovery | Local source complete — v4 picker and 3tched.com must ship together. No publication or deployment. | 2026-12-14 05:56Z |
