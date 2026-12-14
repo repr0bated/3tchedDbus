@@ -1,10 +1,6 @@
 #!/bin/sh
-# Only main, dev and hackathon/kiroween may receive commits
-# (hackathon/kiroween: Kiroween hackathon work only, owner 2026-11-26).
-b=$(git symbolic-ref --short HEAD 2>/dev/null)
-case "$b" in
-  main|dev|hackathon/kiroween) ;;
-  *) echo "commit refused: branch '$b' is not allowed (only main, dev and hackathon/kiroween)." >&2; exit 1 ;;
-esac
+set -eu
+b=$(git symbolic-ref --quiet HEAD) || { echo 'commit refused: detached HEAD' >&2; exit 1; }
+"$(dirname "$0")/../scripts/branch-policy.sh" --authorize "${b#refs/heads/}"
 # No secret may be committed (owner rule 2026-11-22).
 exec "$(git rev-parse --show-toplevel)/scripts/secret-guard.sh" --staged

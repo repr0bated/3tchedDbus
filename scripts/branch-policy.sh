@@ -1,11 +1,22 @@
 #!/bin/sh
-# Branch policy: only main, dev and hackathon/kiroween may be used
-# (hackathon/kiroween: Kiroween hackathon work only, owner 2026-11-26).
+# Single branch allowlist for hooks, worktrees and session reconciliation.
 #   scripts/branch-policy.sh           check and report (exit 1 on violations)
 #   scripts/branch-policy.sh --apply   archive off-policy branches as tags and delete
 #                                      those with no worktree; worktrees are never removed
 set -eu
-ALLOWED="main dev hackathon/kiroween"
+ALLOWED="main dev event feature"
+allowed() {
+  case " $ALLOWED " in *" $1 "*) return 0 ;; *) return 1 ;; esac
+}
+case ${1:-} in
+  --allow|--authorize)
+    [ "$#" = 2 ] || exit 2
+    allowed "$2" || { echo "branch '$2' is not allowed (only $ALLOWED)" >&2; exit 1; }
+    if [ "$1" = --authorize ] && [ "$2" = feature ]; then
+      exec "$(dirname "$0")/feature-session.sh" --check
+    fi
+    exit 0 ;;
+esac
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 apply=0; [ "${1:-}" = "--apply" ] && apply=1
@@ -15,8 +26,8 @@ case "$hooks" in */.githooks|.githooks) ;; *) echo "WARN: core.hooksPath is '$ho
 
 worktree_branches=$(git worktree list --porcelain | awk '/^branch /{sub("refs/heads/","",$2); print $2}')
 bad=0
-for b in $(git for-each-ref --format='%(refname:short)' refs/heads); do
-  case " $ALLOWED " in *" $b "*) continue ;; esac
+for b in $(git for-each-ref --format='%(refname:strip=2)' refs/heads); do
+  allowed "$b" && continue
   bad=$((bad+1))
   if echo "$worktree_branches" | grep -qx "$b"; then
     wt=$(git worktree list --porcelain | awk -v ref="refs/heads/$b" '/^worktree /{p=substr($0,10)} $0=="branch "ref{print p; exit}')
@@ -41,7 +52,7 @@ for b in $(git for-each-ref --format='%(refname:short)' refs/heads); do
 done
 for r in $(git for-each-ref --format='%(refname)' refs/remotes/origin); do r=${r#refs/remotes/}; case "$r" in */HEAD) continue ;; esac
   name=${r#origin/}; [ "$name" = HEAD ] && continue
-  case " $ALLOWED " in *" $name "*) continue ;; esac
+  allowed "$name" && continue
   echo "REMOTE VIOLATION: origin/$name (remote deletion needs an explicit approval)"
   bad=$((bad+1))
 done

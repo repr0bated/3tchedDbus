@@ -476,9 +476,25 @@ For non-Cargo delegation, choose the appropriate agent role:
 - The Cloud Agent kernel has no `btrfs` filesystem and no `/lib/modules`. Snowball is a session ledger vectorized at the end of the session, so do not add a btrfs fixture to satisfy snapshot tests. These `op-plugins` tests still call `btrfs subvolume create` and fail here: `failed_unknown_rollback_preserves_state_and_retained_snapshots_after_reopen`, `rejects_missing_invalid_and_unsafe_requests`, and `seven_methods_use_persistent_snapshot_state`. Leave them in place until the ledger model replaces that surface.
 - Do not start the control plane here. `op-web`, the gRPC bridge, OVS, catalog seal, and runit need the Artix host, the sealed blob catalog, and identity state. `op-plugin-lint` can read plugin source without those services.
 
-## Branch policy (owner, 2026-11-08)
+## 3tchedDbus branch policy (owner, 2026-12-14)
 
-Only three branches may be used: `main`, `dev` and `hackathon/kiroween` (owner, 2026-11-26: Kiroween hackathon work only; every commit there carries the trailer `Hackathon: kiroween`; worktree `/srv/git/odbus-verified-wt/kiroween`). Do not create, commit to, or push any other branch. The GitHub rulesets `branch-policy-protect-main-dev` and `branch-policy-restrict-others` allow the same three.
+This independent repository has exactly four branch roles. The old repository's
+Kiroween branch name and rulesets do not apply here.
+
+- `main` — authoritative release line. Keep `golden-459` pinned to the original release.
+- `dev` — default checkout for everyday development and integration.
+- `event` — hackathons only. Do not create per-event branches.
+- `feature` — isolated feature development or debugging. The owner must approve
+  each session. One LLM at a time; no parallel agents or delegated work there.
+
+The owner launches `scripts/feature-session.sh AGENT [ARG ...]` from `dev` and
+confirms the prompt personally. Agents must not approve themselves. The command
+runs in the sibling `3tchedDbus-feature` worktree, leaving `dev` available.
+Exit the foreground agent to release the reservation. Preserve existing work
+for the next handoff. Do not check out `feature` directly or reuse a previous
+approval. The lock coordinates worktrees of this clone, not independent clones.
+Push permission is always separate.
+
 Before starting work, run `scripts/branch-policy.sh`. If it reports a violation, stop and report it
 instead of working around it. Archiving a branch to a tag is safe. Deleting a local off-policy branch
 in use by another worktree is allowed (owner, 2026-11-09): archive it as `archive/<branch>`, detach that

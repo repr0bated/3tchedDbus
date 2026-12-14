@@ -1,5 +1,5 @@
 #!/bin/sh
-# Reconcile every worktree of this repository to the main/dev branch policy.
+# Reconcile every worktree of this repository to the shared branch policy.
 #   scripts/reconcile-all-agents.sh                  report only (default)
 #   scripts/reconcile-all-agents.sh --apply          archive and delete off-policy local branches with no worktree
 #   scripts/reconcile-all-agents.sh --owner-approve  owner-approved run: also removes CLEAN off-policy
@@ -16,8 +16,7 @@ case "${1:-}" in
   "") ;;
   *) echo "usage: $0 [--apply|--owner-approve]"; exit 2 ;;
 esac
-ALLOWED="main dev"
-on_policy() { case " $ALLOWED " in *" $1 "*) return 0 ;; esac; return 1; }
+on_policy() { "$root/scripts/branch-policy.sh" --allow "$1" 2>/dev/null; }
 
 git config core.hooksPath "$root/.githooks"
 case "$(git config core.hooksPath)" in */.githooks) ;; *) echo "hooksPath not set"; exit 1 ;; esac
@@ -27,7 +26,7 @@ echo "== worktrees"
 git worktree list --porcelain | awk '/^worktree /{w=$2} /^branch /{b=$2; sub("refs/heads/","",b); print w"\t"b} /^detached/{print w"\t(detached)"}' > /tmp/claude-1000/wt-list.$$
 while IFS="$(printf '\t')" read -r wt br; do
   dirty=$(git -C "$wt" status --short 2>/dev/null | wc -l)
-  if on_policy "$br"; then state="ok"; else state="OFF-POLICY"; fi
+  if [ "$br" = "(detached)" ] || on_policy "$br"; then state="ok"; else state="OFF-POLICY"; fi
   echo "$state  $br  dirty=$dirty  $wt"
   if [ "$mode" = owner ] && [ "$state" = "OFF-POLICY" ] && [ "$br" != "(detached)" ]; then
     if [ "$dirty" -ne 0 ]; then echo "  skip removal: uncommitted changes"; continue; fi

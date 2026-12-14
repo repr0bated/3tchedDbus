@@ -1,0 +1,22 @@
+#!/bin/sh
+# Cover fast-forwards and direct updates as well as ordinary commits.
+set -eu
+[ "$1" = prepared ] || exit 0
+policy=$(dirname "$0")/../scripts/branch-policy.sh
+while read -r old new ref; do
+  case "$ref" in
+    HEAD|worktrees/*/HEAD|main-worktree/HEAD)
+      [ "$new" != ref:refs/heads/feature ] || "$policy" --authorize feature
+      ;;
+    refs/heads/feature)
+      # Initial setup may only point an absent feature branch at dev.
+      if ! git show-ref --verify --quiet "$ref" && [ "$new" = "$(git rev-parse --verify refs/heads/dev)" ]; then
+        continue
+      fi
+      "$policy" --authorize feature
+      ;;
+    refs/heads/*)
+      case "$new" in *[!0]*) "$policy" --allow "${ref#refs/heads/}" ;; esac
+      ;;
+  esac
+done
