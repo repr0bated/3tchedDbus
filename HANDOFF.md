@@ -2,6 +2,12 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-14 02:03Z — Codex `picker-reconnect-459` — OD-130 mounted chat subscription
+
+Golden 459 (`cd5ba56098de`, UI `bc4e773a4dcf`) was active at diagnosis. The route closed at 00:41:39Z and the guest UI bridge started at 00:42:18Z, the second the failure was reported. The old browser discarded the exception; the restart is a likely trigger, not a confirmed status or proof that the FUSE backing transport failed.
+
+Local 3tched.com `dev` `e32f6172d2abe7e5ac8b5d102bfba429f2c16d99` recovers the read-only subscription after network interruption. 3tchedDbus `dev` from `feba0bf43a04` reports interrupted descriptors as unavailable, keeps authorization failures terminal and logs errno and code. Regression cases added; no tests, builds, publication or deployment. Next: obtain explicit approval to push the UI commit, pin that published commit in `vendor/3tched-ui/source.pin.json`, and release the matched guest UI and bridge through Golden. No change to grants, mount routing or the active release.
+
 ## 2026-12-14 01:11Z — Codex `branch-workflow-459` — 3tchedDbus branch roles
 
 This repository starts at Golden 459 (`cd5ba56098de`, tag `golden-459`); older entries describe the predecessor and are not active assignments in this clone. Everyday work stays on `dev`, releases on `main`, hackathons on `event`. Only the owner starts an isolated `feature` session with `scripts/feature-session.sh AGENT [ARG ...]`. One foreground agent per clone; no self-approval. Guard changes only, no deployment, remote configuration or manual test run.
@@ -545,6 +551,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
+| Codex `picker-reconnect-459` | OD-130 subscription recovery | Local source complete — publication and Golden upgrade not performed. | 2026-12-14 02:03Z |
 | Codex `branch-workflow-459` | 3tchedDbus branch policy | Implemented — local branch rules and exclusive feature launcher. | 2026-12-14 01:11Z |
 | Claude (Opus 5.5) — BUILT, NOT DEPLOYED: push-only system graph refresh as 3tchedChatbot | `system-graph-refresh-20261206` | Owner (2026-12-06): graph must be automated, as the control-plane chatbot; "no watchers. this is a push only system"; "all system and dev call should be made as control plane chatbot" (now in AGENTS.md). Spec `.kiro/specs/system-graph-refresh/`. Owns new `crates/op-grpc-bridge/src/system_graph_auto.rs`, its `lib.rs` mod line, the push in `runtime.rs` `call` (after `Completed`), one push in `runtime_bootstrap.rs`, `runtime_fuse::resolve_container_caller`. | 2026-12-06 | `cargo check -p op-grpc-bridge --lib` passes. Not tested, not deployed. Open: chatbot grant check for `cap.data.cozo.system-graph.{read,refresh}@v1` (grants file root-only); receipt origin is log-only in V1; dev access as the chatbot from the host has no route for `jeremy` yet (`/run/mounts/by-container/3tchedChatbot/3tchedFS` EACCES). Ships with the next normal release. |
 | Codex Main + `picker-release` + `picker-flow` + `picker-startup` | OD-130 picker runtime readiness | ACTIVE — owner authorized `picker-startup` to publish only 3tched.com dev, `picker-release` to reconcile isolated Golden inputs from verified `021d9559`, pin the published UI and prepare a workspace build and isolated seal for review, `picker-flow` to trace provenance. No verified push, cut, activation, guest or authority changes. | 2026-12-13 13:37Z |

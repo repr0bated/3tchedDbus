@@ -215,6 +215,22 @@ fn only_the_dedicated_guest_address_is_accepted() {
 }
 
 #[test]
+fn interrupted_publications_can_reopen_but_authorization_failures_stop_the_feed() {
+    for errno in [libc::ESTALE, libc::EBADF, libc::EPIPE] {
+        let error = || std::io::Error::from_raw_os_error(errno).into();
+        assert_eq!(publication_failed(error()).code(), tonic::Code::Unavailable);
+        assert_eq!(mount_unavailable(error()).code(), tonic::Code::Unavailable);
+        assert_eq!(read_failed(error()).code(), tonic::Code::Unavailable);
+    }
+    for errno in [libc::EACCES, libc::EPERM] {
+        let status = publication_failed(std::io::Error::from_raw_os_error(errno).into());
+        assert_eq!(status.code(), tonic::Code::PermissionDenied);
+    }
+    let status = mount_unavailable(anyhow::anyhow!("publication belongs to another native container"));
+    assert_eq!(status.code(), tonic::Code::FailedPrecondition);
+}
+
+#[test]
 fn state_frames_carry_only_the_mounts_projection() {
     let (_, calls) = service(completed);
     let namespace = Fake(calls, completed);

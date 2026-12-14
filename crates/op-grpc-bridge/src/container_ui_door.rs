@@ -224,6 +224,9 @@ impl UiService {
 }
 
 fn mount_unavailable(error: anyhow::Error) -> Status {
+    if interrupted_mount(&error) {
+        return publication_failed(error);
+    }
     tracing::warn!(error = %format!("{error:#}"), "container mount binding unavailable");
     Status::failed_precondition("container mount binding is unavailable")
 }
@@ -281,6 +284,9 @@ impl PinnedUi {
 }
 
 fn read_failed(error: anyhow::Error) -> Status {
+    if interrupted_mount(&error) {
+        return publication_failed(error);
+    }
     tracing::warn!(error = %format!("{error:#}"), "container mount read failed");
     Status::failed_precondition("container mount read failed")
 }
@@ -319,13 +325,28 @@ pub(crate) fn enforces(sealed: Option<&Value>, mounted: &Value) -> bool {
         .is_some_and(|sealed| sealed == *mounted)
 }
 
+fn mount_errno(error: &anyhow::Error) -> Option<i32> {
+    error.downcast_ref::<std::io::Error>().and_then(std::io::Error::raw_os_error)
+}
+
+fn interrupted_mount(error: &anyhow::Error) -> bool {
+    matches!(mount_errno(error), Some(
+        libc::ESTALE | libc::EBADF | libc::EPIPE | libc::ENOTCONN |
+        libc::ECONNRESET | libc::ECONNREFUSED | libc::ETIMEDOUT | libc::EIO
+    ))
+}
+
 fn publication_failed(error: anyhow::Error) -> Status {
-    match error.downcast_ref::<std::io::Error>().and_then(std::io::Error::raw_os_error) {
+    let errno = mount_errno(&error);
+    let status = match errno {
         Some(libc::EOVERFLOW) => Status::data_loss("committed state stream lagged; hydrate again, do not replay calls"),
-        Some(libc::EACCES) => Status::permission_denied("mounted publication no longer authorized"),
-        Some(libc::ESTALE | libc::EBADF | libc::EPIPE) => Status::failed_precondition("mounted publication closed or replaced"),
+        Some(libc::EACCES | libc::EPERM) => Status::permission_denied("mounted publication no longer authorized"),
+        // Discard the descriptor. A new Subscribe must pin and authorize a fresh mount.
+        Some(libc::ESTALE | libc::EBADF | libc::EPIPE) => Status::unavailable("mounted publication closed or replaced"),
         _ => Status::unavailable("committed public state unavailable"),
-    }
+    };
+    tracing::warn!(?errno, code = ?status.code(), "mounted publication failed");
+    status
 }
 
 /// Caller identity metadata is never accepted on the mounted UI door.
