@@ -116,7 +116,7 @@ lxc.init.cmd = /sbin/runit-init";; esac
     -c security.privileged=false -c security.nesting=false -c security.idmap.isolated=true \
     -c "user.opdbus.session_id=$SESSION" -c "user.opdbus.wireguard_public_key=$KEY" \
     -c "raw.lxc=lxc.uts.name = $SESSION
-lxc.mount.auto = cgroup2:force$INIT"
+lxc.mount.auto = cgroup2:force$INIT" </dev/null   # incus reads stdin as config when it is not a tty
   if [ "$SEED_NAME" = @seed ]; then
     "$BIN_OP_CONTAINER" from-seed "$NAME"
   else
@@ -127,6 +127,12 @@ lxc.mount.auto = cgroup2:force$INIT"
     btrfs subvolume snapshot "$SEED_DIR" "$C" >/dev/null
     [ -f "/tmp/$NAME.backup.yaml" ] && cp -a "/tmp/$NAME.backup.yaml" "$C/backup.yaml"
     echo "$SESSION" >"$C/rootfs/etc/hostname"
+    # The hostname is the session id; resolve it and localhost locally.
+    H=$C/rootfs/etc/hosts
+    if ! grep -qE '^127\.0\.0\.1[[:space:]]+localhost' "$H" 2>/dev/null; then
+      { echo "127.0.0.1 localhost"; cat "$H" 2>/dev/null; } >"$H.new" && mv "$H.new" "$H"
+    fi
+    grep -q "[[:space:]]$SESSION\$" "$H" || echo "127.0.1.1 $SESSION" >>"$H"
   fi
   SLED=identity-$SESSION
   incus storage volume create "$POOL" "$SLED" >/dev/null
