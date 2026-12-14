@@ -91,7 +91,7 @@ atomic_state() {
 usage() {
     cat <<'EOF'
 Usage: golden.sh [--apply|--dry-run] [--with-build] [--jobs N] [--mount PATH] [--force] [--allow-catalog-change] [--reviewed-removals ID[,ID...]] [--stage development|production] VERB
-Verbs: status plan init build seal cut release rotate rollback catalog-prepare mount-overlay activate activate-fuse deploy project recover
+Verbs: status plan init build seal cut release rotate rollback catalog-prepare mount-overlay activate activate-fuse deploy project recover prune
 init verifies the existing writable @opdbus-system-a; it never creates an OS.
 build bind-mounts GOLDEN_SOURCE_REPO (default /srv/git/odbus-verified) at
 /opt/op-build.src, compiles the workspace, then builds the pinned 3tched.com
@@ -109,10 +109,13 @@ match the execution receipt, then stages a unique readonly @upper/<release>/os.
 /etc/op-dbus/env/OP_RELEASE_STAGE. Human approval of chat mutations is on only
 in production; without the flag the recorded stage is kept (none recorded = development).
 rollback transacts the complete prior owner selection (binaries + UI).
+Every committed deploy/rollback then keeps only the live and rollback releases
+(plus ids in GOLDEN_PINNED_RELEASES) and the selected catalog-before plus one
+other; prune shows (default) or applies (--apply) the same retention.
 recover (default or --dry-run) reports the journal phase, saved prior selection and candidate.
 Only recover --apply retries the guarded restore; the plan does not verify a release or its UI.
 project journals the boot opblob projection and admin-down FUSE pins onto the current live release.
-Settings: /etc/op-dbus/env/GOLDEN_{HOST_MOUNT,WORK,ROOT,FSID,WORK_UUID,UPPER_UUID,SOURCE_REPO,UI_REPO,UI_SOURCE}.
+Settings: /etc/op-dbus/env/GOLDEN_{HOST_MOUNT,WORK,ROOT,FSID,WORK_UUID,UPPER_UUID,SOURCE_REPO,UI_REPO,UI_SOURCE,PINNED_RELEASES}.
 No Incus/ublk build-root fallback. Cut/activation never seal.
 Build never seals; seal never publishes the host's live or persisted catalog.
 EOF
@@ -139,7 +142,7 @@ parse_args() {
     [[ -n $JOBS ]] || JOBS=$(setting GOLDEN_CARGO_JOBS 2)
     [[ $JOBS =~ ^[1-9][0-9]*$ ]] || die 'jobs must be positive'
     case $STAGE in ''|development|production) ;; *) die 'stage must be development or production';; esac
-    case $VERB in status|plan|init|build|seal|cut|release|rotate|rollback|catalog-prepare|mount-overlay|activate|activate-fuse|deploy|project|recover) ;; *) die "unknown verb: $VERB";; esac
+    case $VERB in status|plan|init|build|seal|cut|release|rotate|rollback|catalog-prepare|mount-overlay|activate|activate-fuse|deploy|project|recover|prune) ;; *) die "unknown verb: $VERB";; esac
 }
 print_status() {
     printf 'work=%s\nrelease_root=%s\nstate=%s\nlive=%s\nrollback=%s\n' "$WORK" "$ROOT" "$STATE" "$LIVE" "$ROLLBACK"
@@ -302,6 +305,35 @@ do_rollback() {
     do_catalog_prepare
     deploy_candidate rollback
 }
+# Two slots only: after a committed transition the live release and its
+# rollback stay and every other @upper/golden-release-* goes, its readonly os
+# subvolume first, then its retired overlay upper/work. A release the state
+# names, one any mount still references, or one whose subvolume id is listed in
+# GOLDEN_PINNED_RELEASES (comma-separated, e.g. the golden-459 pin) is kept.
+prune_releases() {
+    local keep_live keep_rollback dir id pinned kept=0 deleted=0
+    [[ -f $STATE ]] || { warn 'release retention skipped: no boot selection'; return 0; }
+    keep_live=$(jq -er '.live.path' "$STATE") || { warn 'release retention skipped: live unreadable'; return 0; }
+    keep_rollback=$(jq -r '.rollback.path // empty' "$STATE")
+    pinned=,$(setting GOLDEN_PINNED_RELEASES | tr -d ' '),
+    for dir in "$ROOT"/golden-release-*; do
+        [[ -d $dir && ! -L $dir && $dir == "$(normalize_path "$dir")" ]] || continue
+        if [[ $dir/os == "$keep_live" || $dir/os == "$keep_rollback" ]]; then kept=$((kept + 1)); continue; fi
+        if is_subvolume "$dir/os" && id=$(subvol_id "$dir/os") && [[ $pinned == *",$id,"* ]]; then
+            log "kept pinned release $id: ${dir#"$ROOT/"}"; kept=$((kept + 1)); continue
+        fi
+        if findmnt -rn -o TARGET,SOURCE,OPTIONS | grep -qF -- "$dir/"; then
+            warn "retained mounted release: ${dir#"$ROOT/"}"; kept=$((kept + 1)); continue
+        fi
+        if [[ $APPLY != 1 ]]; then would "delete retired release ${dir#"$ROOT/"}"; deleted=$((deleted + 1)); continue; fi
+        if is_subvolume "$dir/os" && ! btrfs subvolume delete "$dir/os" >/dev/null; then
+            warn "could not delete release subvolume: ${dir#"$ROOT/"}/os"; kept=$((kept + 1)); continue
+        fi
+        rm -rf --one-file-system -- "$dir" || { warn "could not remove release directory: ${dir#"$ROOT/"}"; kept=$((kept + 1)); continue; }
+        log "deleted retired release ${dir#"$ROOT/"}"; deleted=$((deleted + 1))
+    done
+    log "release retention: kept=$kept deleted=$deleted (live + rollback only)"
+}
 mount_one() {
     local target=$1 lower=$2 upper=${2%/os}/upper work=${2%/os}/work options
     case $target in /run/opdbus-os-golden|/run/opdbus-os-live|/run/opdbus-os-stage.*) ;; *) die "unsupported target: $target";; esac
@@ -322,7 +354,7 @@ do_mount_overlay() {
     mount_one "${MOUNT_POINT:-/run/opdbus-os-golden}" "$LIVE"
 }
 do_deploy() {
-    if [[ $APPLY != 1 ]]; then do_cut; would 'transact candidate overlay/services/FUSE, then publish boot selection last'; return; fi
+    if [[ $APPLY != 1 ]]; then do_cut; would 'transact candidate overlay/services/FUSE, then publish boot selection last'; would 'after commit, delete releases other than live/rollback/pinned and catalog-befores other than selected + one'; return; fi
     do_cut
     do_catalog_prepare
     deploy_candidate
@@ -373,6 +405,7 @@ main() {
         recover) do_recover ;;
         project) do_project ;;
         deploy) do_deploy ;;
+        prune) [[ $APPLY != 1 ]] || { require_lifecycle_lock; tx_no_pending; }; prune_releases; prune_catalog_befores ;;
     esac
 }
 if [[ ${GOLDEN_LIB:-0} != 1 ]]; then main "$@"; fi

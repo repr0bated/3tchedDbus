@@ -108,6 +108,32 @@ do_catalog_prepare() {
     sync -f "$tmp"; mv -T "$tmp" "$ROOT/golden-catalog-before.json"; sync -f "$ROOT"
     log "immutable catalog-before: $data/receipt.json"
 }
+# After a committed transition keep the selected catalog-before (the restore
+# source for the next transition) and the newest other one; delete the rest,
+# readonly data subvolume first. One still mounted is kept and reported.
+prune_catalog_befores() {
+    local selected dir data kept=0 deleted=0 spare=''
+    selected=$(jq -er .directory "$ROOT/golden-catalog-before.json" 2>/dev/null) || selected=
+    while read -r _ dir; do
+        [[ $dir/data == "$selected" ]] && continue
+        spare=$dir; break
+    done < <(find "$ROOT" -mindepth 1 -maxdepth 1 -type d -name 'catalog-before.*' -printf '%T@ %p\n' | sort -rn)
+    for dir in "$ROOT"/catalog-before.*; do
+        [[ -d $dir && ! -L $dir && $dir == "$(normalize_path "$dir")" ]] || continue
+        data=$dir/data
+        if [[ $data == "$selected" || $dir == "$spare" ]]; then kept=$((kept + 1)); continue; fi
+        if findmnt -rn -o TARGET,SOURCE,OPTIONS | grep -qF -- "$dir/"; then
+            warn "retained mounted catalog-before: ${dir#"$ROOT/"}"; kept=$((kept + 1)); continue
+        fi
+        if [[ $APPLY != 1 ]]; then would "delete retired ${dir#"$ROOT/"}"; deleted=$((deleted + 1)); continue; fi
+        if is_subvolume "$data" && ! btrfs subvolume delete "$data" >/dev/null; then
+            warn "could not delete catalog-before subvolume: ${dir#"$ROOT/"}/data"; kept=$((kept + 1)); continue
+        fi
+        rm -rf --one-file-system -- "$dir" || { warn "could not remove ${dir#"$ROOT/"}"; kept=$((kept + 1)); continue; }
+        log "deleted retired ${dir#"$ROOT/"}"; deleted=$((deleted + 1))
+    done
+    log "catalog-before retention: kept=$kept deleted=$deleted (selected + one other)"
+}
 tx_validate_catalog() {
     catalog_select_before "$ROOT/golden-catalog-before.json" "$STATE" || die 'immutable catalog-before receipt required; run catalog-prepare BEFORE any live publication'
     catalog_current_known live "$CATALOG_LIVE" && catalog_current_known persisted "$CATALOG_PERSISTED" || die 'live/persisted catalog differs from both retained release inputs'

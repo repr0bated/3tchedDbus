@@ -289,6 +289,9 @@ deploy_candidate() (
     tx_phase committed
     committed=1
     tx_mount_cleanup
+    # Retention runs only after commit; a failure here never undoes the release.
+    prune_releases || warn 'release retention failed; rerun golden.sh --apply prune'
+    prune_catalog_befores || warn 'catalog-before retention failed; rerun golden.sh --apply prune'
 )
 # Plan inputs are fixed filenames in the pinned working directory. Do not follow
 # a replacement symlink at open, and never emit raw journal or state contents.
