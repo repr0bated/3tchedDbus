@@ -1,0 +1,25 @@
+[book]
+title = "3tched: Book and Wiki"
+description = "Guide, architecture wiki, crate reference and operations for 3tched (3tchedDbus / op-dbus)."
+authors = ["Jeremy Hobson", "3tched LLC"]
+language = "en"
+src = "src"
+
+[build]
+# Kept out of the source tree; docs/wiki/build/ is gitignored.
+build-dir = "build"
+create-missing = false
+
+[output.html]
+default-theme = "light"
+preferred-dark-theme = "navy"
+# Local repository only (owner rule): no remote repository or edit links.
+
+[output.html.search]
+enable = true
+limit-results = 30
+teaser-word-count = 30
+
+[output.html.fold]
+enable = true
+level = 1

@@ -149,3 +149,6 @@ mcp_token
 
 # Session transcript with partial Voyage key fragments; never commit (kiroween)
 /crates/op-plugins/src/state_plugins/plugin-struct.txt
+
+# mdBook output for docs/wiki
+docs/wiki/build/

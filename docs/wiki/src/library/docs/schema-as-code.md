@@ -1,0 +1,1 @@
+../../../../schema-as-code.md

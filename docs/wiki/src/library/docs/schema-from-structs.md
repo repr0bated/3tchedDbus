@@ -1,0 +1,1 @@
+../../../../schema-from-structs.md
