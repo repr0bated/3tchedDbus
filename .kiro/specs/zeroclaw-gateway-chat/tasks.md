@@ -208,8 +208,9 @@ Rules for every task:
 
 - [ ] 10. Picker on `threetched` (Req 7; D5)
   - `threetched.rs`: `ui_surfaces` entry `chat.picker`; bridge methods
-    `PickerOptions`, `PickerSelection`, `PickerSelect` (profiles as options;
-    select points own agent's `model_provider` via task 4; skip unchanged).
+    `PickerOptions`, `PickerModels`, `PickerSelection`, `PickerSelect`
+    (ZeroClaw providers, then models for one provider; select points the
+    caller's agent at an eligible binding via task 4; skip unchanged).
   - Verify: `cargo check -p op-plugins -p op-grpc-bridge`.
 
 - [ ] 11. Chatbot-rendered interface (Req 8; D5.2, D6)

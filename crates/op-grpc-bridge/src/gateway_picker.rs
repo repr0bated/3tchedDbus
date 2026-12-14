@@ -1,18 +1,19 @@
-//! The native chat picker switches the caller's agent to a configured
-//! profile. It is not the gateway's provider configuration editor.
+//! ZeroClaw's catalog supplies the choices. Native bindings are private:
+//! only the caller's agent reference can change, never provider configuration.
 
+use std::collections::{HashMap, hash_map::Entry};
 use std::sync::Arc;
 
 use op_plugins::state_plugins::project::ChatMode;
 use op_plugins::state_plugins::threetched::{
-    self, PICKER_OPTIONS, PICKER_SELECT, PICKER_SELECTION, PLUGIN_NAME, PickerModeInput,
-    PickerOptionsInput, PickerSelectInput,
+    self, PICKER_MODELS, PICKER_OPTIONS, PICKER_SELECT, PICKER_SELECTION, PLUGIN_NAME,
+    PickerModeInput, PickerModelsInput, PickerOptionsInput, PickerSelectInput,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::chat_mode_policy::{SessionKind, mode_label};
-use crate::gateway_chat::read_config_document;
+use crate::gateway_chat::{catalog_models, catalog_providers, read_config_document};
 use crate::runtime::{BackendContext, Runtime, RuntimeError, VerifiedCaller, subsidiary};
 use crate::runtime_workspace::project;
 
@@ -27,35 +28,25 @@ pub(super) async fn read(
             PickerOptionsInput::deserialize(args).map_err(decode)?;
             let (modes, _) = project::allowed_modes(ctx).await.map_err(RuntimeError::before_effect)?;
             let kind = project::session_kind(ctx).await.map_err(RuntimeError::before_effect)?;
-            let document = read_config_document().await.map_err(RuntimeError::before_effect)?;
-            let families = document
-                .pointer("/providers/models")
-                .and_then(Value::as_object)
-                .ok_or_else(|| RuntimeError::unsupported_before_effect("picker configuration unavailable"))?;
-            let mut providers = Vec::new();
-            for (family, aliases) in families {
-                let aliases = aliases.as_object().ok_or_else(|| {
-                    RuntimeError::unsupported_before_effect("invalid picker profile configuration")
-                })?;
-                for (name, profile) in aliases {
-                    let Some(model) = eligible_model(family, profile) else { continue };
-                    let reference = format!("{family}.{name}");
-                    if threetched::picker_profile_ref(&reference).is_some() {
-                        providers.push((reference, model));
-                    }
-                }
-            }
-            providers.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-            let modes = modes.into_iter().map(|mode| {
+            let providers = catalog_providers().await.map_err(RuntimeError::before_effect)?;
+            let providers: Vec<_> = providers.into_iter().map(|provider| {
+                json!({ "ref": provider.name, "label": provider.display_name })
+            }).collect();
+            let modes: Vec<_> = modes.into_iter().map(|mode| {
                 json!({ "id": mode, "label": mode_label(mode, kind) })
             }).collect();
-            let providers = providers.into_iter().map(|(reference, model)| {
-                json!({ "ref": reference, "label": reference, "models": [model] })
+            Ok(json!({ "modes": modes, "providers": providers }))
+        }
+        PICKER_MODELS => {
+            let PickerModelsInput { mode, provider } = PickerModelsInput::deserialize(args).map_err(decode)?;
+            let alias = own_alias(ctx, mode).await?;
+            let document = read_config_document().await.map_err(RuntimeError::before_effect)?;
+            let current = binding(&document, &alias)?;
+            let offers = model_offers(&document, current, &provider).await?;
+            let models: Vec<_> = offers.into_iter().map(|(id, route)| {
+                json!({ "id": id, "available": route.is_some() })
             }).collect();
-            let mut result = Value::Object(Default::default());
-            result["modes"] = Value::Array(modes);
-            result["providers"] = Value::Array(providers);
-            Ok(result)
+            Ok(json!({ "mode": mode, "provider": provider, "models": models }))
         }
         PICKER_SELECTION => {
             let PickerModeInput { mode } = PickerModeInput::deserialize(args).map_err(decode)?;
@@ -75,29 +66,31 @@ pub(super) async fn select(
 ) -> Result<Value, RuntimeError> {
     let PickerSelectInput { mode, provider, model } = PickerSelectInput::deserialize(args)
         .map_err(|error| RuntimeError::before_effect(error.into()))?;
-    let document = read_config_document().await.map_err(RuntimeError::before_effect)?;
     let alias = own_alias(ctx, mode).await?;
+    let document = read_config_document().await.map_err(RuntimeError::before_effect)?;
     let current = binding(&document, &alias)?;
-    if offered_model(&document, &provider) != Some(model.as_str()) {
-        return Err(RuntimeError::denied("model is not an available configured picker choice"));
-    }
-    if current == provider {
-        return Ok(json!({ "mode": mode, "provider": current, "model": model }));
+    let target = model_offers(&document, current, &provider).await?
+        .into_iter()
+        .find(|(id, _)| id == &model)
+        .and_then(|(_, reference)| reference)
+        .ok_or_else(|| RuntimeError::denied("model has no unambiguous admitted ZeroClaw binding"))?;
+    if current == target {
+        return Ok(json!({ "mode": mode, "provider": provider, "model": model }));
     }
     drop(document);
     ctx.runtime.authorize_nested(ctx.caller, PLUGIN_NAME, PICKER_SELECT).await?;
     // Cancellation of this future cannot let another change overlap the PUT.
-    let (alias, provider) = tokio::task::spawn_blocking(move || {
+    let (alias, target) = tokio::task::spawn_blocking(move || {
         let _guard = operation;
-        threetched::put_agent_model_provider(&alias, &provider)?;
-        Ok::<_, anyhow::Error>((alias, provider))
+        threetched::put_agent_model_provider(&alias, &target)?;
+        Ok::<_, anyhow::Error>((alias, target))
     })
     .await
     .map_err(|error| RuntimeError::unknown(error.into()))?
     .map_err(RuntimeError::unknown)?;
     let confirmed = read_config_document().await.map_err(RuntimeError::unknown)?;
-    if binding(&confirmed, &alias).ok() != Some(provider.as_str())
-        || offered_model(&confirmed, &provider) != Some(model.as_str())
+    if binding(&confirmed, &alias).ok() != Some(target.as_str())
+        || offered_model(&confirmed, &target) != Some(model.as_str())
     {
         return Err(RuntimeError::unknown(anyhow::anyhow!("picker change not confirmed")));
     }
@@ -198,10 +191,10 @@ fn current_selection<'a>(document: &'a Value, alias: &str) -> Result<(&'a str, &
     if provider.is_empty() {
         return Ok(("", ""));
     }
-    let model = configured_profile(document, provider)
-        .and_then(|(_, profile)| model_id(profile))
+    let (family, model) = configured_profile(document, provider)
+        .and_then(|(family, profile)| Some((family, model_id(profile)?)))
         .ok_or_else(|| RuntimeError::unsupported_before_effect("configured picker profile unavailable"))?;
-    Ok((provider, model))
+    Ok((family, model))
 }
 
 fn configured_profile<'a>(document: &'a Value, reference: &'a str) -> Option<(&'a str, &'a Value)> {
@@ -212,6 +205,72 @@ fn configured_profile<'a>(document: &'a Value, reference: &'a str) -> Option<(&'
 fn offered_model<'a>(document: &'a Value, reference: &'a str) -> Option<&'a str> {
     let (family, profile) = configured_profile(document, reference)?;
     eligible_model(family, profile)
+}
+
+// A model can have several bindings with different credentials. Preserve an
+// already selected one, but never choose a credential by iteration order.
+fn model_bindings<'a>(
+    document: &'a Value,
+    current: &str,
+    family: &str,
+) -> HashMap<&'a str, Option<String>> {
+    let mut routes: HashMap<&str, Option<String>> = HashMap::new();
+    let Some(aliases) = document["providers"]["models"][family].as_object() else {
+        return routes;
+    };
+    for (name, profile) in aliases {
+        let Some(model) = eligible_model(family, profile) else { continue };
+        let reference = format!("{family}.{name}");
+        if threetched::picker_profile_ref(&reference).is_none() {
+            continue;
+        }
+        match routes.entry(model) {
+            Entry::Vacant(slot) => { slot.insert(Some(reference)); }
+            Entry::Occupied(mut slot) if reference == current => { slot.insert(Some(reference)); }
+            Entry::Occupied(mut slot) if slot.get().as_deref() != Some(current) => { slot.insert(None); }
+            Entry::Occupied(_) => {}
+        }
+    }
+    routes
+}
+
+async fn model_offers(
+    document: &Value,
+    current: &str,
+    family: &str,
+) -> Result<Vec<(String, Option<String>)>, RuntimeError> {
+    let provider = catalog_providers().await.map_err(RuntimeError::before_effect)?
+        .into_iter().find(|entry| entry.name == family)
+        .ok_or_else(|| RuntimeError::denied("unknown ZeroClaw provider"))?;
+    let mut routes = model_bindings(document, current, family);
+    // The pinned gateway's find_by_name resolves a dotted selector to the
+    // configured endpoint. A bare selector may instead match an alias in ANY
+    // family. Never let a user-supplied alias choose an endpoint.
+    let connection = routes.values().flatten()
+        .find(|route| routes.len() == 1 || route.as_str() == current);
+    let selector = if let Some(reference) = connection {
+        reference.as_str()
+    } else {
+        let collision = document["providers"]["models"].as_object()
+            .is_some_and(|families| families.values().any(|aliases| aliases.get(family).is_some()));
+        if provider.local || family == "custom" || collision {
+            return Err(RuntimeError::unsupported_before_effect(
+                "this provider requires an unambiguous configured connection",
+            ));
+        }
+        family
+    };
+    let mut ids = catalog_models(selector).await.map_err(RuntimeError::before_effect)?;
+    // ZeroClaw sorts by chat rank and ID. Collapse repeated IDs without
+    // changing its order or presenting the same model twice.
+    ids.dedup();
+    ids.into_iter().map(|id| {
+        if id.is_empty() || id.trim() != id || id.chars().any(char::is_control) {
+            return Err(RuntimeError::unsupported_before_effect("invalid ZeroClaw model ID"));
+        }
+        let route = routes.remove(id.as_str()).flatten();
+        Ok((id, route))
+    }).collect()
 }
 
 // GET /api/config serializes the masked native configuration directly. Its
@@ -294,6 +353,21 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_model_bindings_keep_only_an_already_owned_choice() {
+        let document = json!({"providers": {"models": {"example": {
+            "accountability": {"model": "same", "api_key": "***MASKED***"},
+            "dashboard": {"model": "same", "api_key": "***MASKED***"},
+            "other": {"model": "different", "api_key": "***MASKED***"}
+        }}}});
+        for current in ["example.accountability", "example.dashboard"] {
+            let routes = model_bindings(&document, current, "example");
+            assert_eq!(routes["same"].as_deref(), Some(current));
+            assert_eq!(routes["different"].as_deref(), Some("example.other"));
+        }
+        assert!(model_bindings(&document, "example.other", "example")["same"].is_none());
+    }
+
+    #[test]
     fn keyless_current_profile_is_readable_but_not_selectable() {
         let mut document = json!({
             "agents": {"dashboard": {"enabled": true, "model_provider": "openai.old"}},
@@ -302,7 +376,7 @@ mod tests {
                 "new": {"model": "new-model", "api_key": "***MASKED***"}
             }}}
         });
-        assert_eq!(current_selection(&document, "dashboard").ok(), Some(("openai.old", "old-model")));
+        assert_eq!(current_selection(&document, "dashboard").ok(), Some(("openai", "old-model")));
         assert_eq!(offered_model(&document, "openai.old"), None);
         assert_eq!(offered_model(&document, "openai.new"), Some("new-model"));
 

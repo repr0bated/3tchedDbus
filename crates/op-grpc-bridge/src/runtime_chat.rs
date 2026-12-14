@@ -320,7 +320,10 @@ impl ChatRuntime {
             }
             "threetched" => {
                 use op_plugins::state_plugins::threetched;
-                if matches!(method, threetched::PICKER_OPTIONS | threetched::PICKER_SELECTION) {
+                if matches!(
+                    method,
+                    threetched::PICKER_OPTIONS | threetched::PICKER_MODELS | threetched::PICKER_SELECTION
+                ) {
                     ctx.runtime.authorize_nested(ctx.caller, plugin, method).await?;
                     let result = gateway_picker::read(ctx, method, args).await?;
                     return Ok(unchanged(ctx, result));
@@ -396,7 +399,7 @@ impl ChatRuntime {
             )?,
             "native_list_providers" => {
                 anyhow::bail!(
-                    "provider inventory is the gateway config, read through threetched.PickerOptions"
+                    "read the ZeroClaw catalog through threetched.PickerOptions and threetched.PickerModels"
                 )
             }
             _ => anyhow::bail!("unknown model_registry method {method}"),

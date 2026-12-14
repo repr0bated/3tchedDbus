@@ -61,15 +61,54 @@ const TOO_LONG: &str = "The answer exceeded the size limit and was stopped.";
 /// The native gateway returns its masked configuration directly. Never log
 /// the document or pass it through to callers.
 pub(crate) async fn read_config_document() -> Result<Value> {
-    let gateway = op_plugins::state_plugins::threetched::gateway_addr()?;
-    let client = HTTP.as_ref().map_err(|_| anyhow!("gateway HTTP client unavailable"))?;
-    let response = client
-        .get(format!("http://{gateway}/api/config"))
-        .send()
-        .await
-        .context("chat gateway is unreachable")?;
+    let response = config_request("")?.send().await.context("chat gateway is unreachable")?;
     ensure!(response.status() == reqwest::StatusCode::OK, "gateway config read refused");
     response.json().await.context("invalid gateway config")
+}
+
+fn config_request(suffix: &str) -> Result<reqwest::RequestBuilder> {
+    let gateway = op_plugins::state_plugins::threetched::gateway_addr()?;
+    let client = HTTP.as_ref().map_err(|_| anyhow!("gateway HTTP client unavailable"))?;
+    Ok(client.get(format!("http://{gateway}/api/config{suffix}")))
+}
+
+#[derive(serde::Deserialize)]
+pub(super) struct CatalogProvider {
+    pub name: String,
+    pub display_name: String,
+    pub local: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct Catalog {
+    model_providers: Vec<CatalogProvider>,
+}
+
+pub(super) async fn catalog_providers() -> Result<Vec<CatalogProvider>> {
+    let response = config_request("/catalog")?.send().await
+        .map_err(|_| anyhow!("ZeroClaw provider catalog unavailable"))?;
+    ensure!(response.status() == reqwest::StatusCode::OK, "ZeroClaw provider catalog refused");
+    Ok(response.json::<Catalog>().await
+        .map_err(|_| anyhow!("invalid ZeroClaw provider catalog"))?.model_providers)
+}
+
+pub(super) async fn catalog_models(selector: &str) -> Result<Vec<String>> {
+    #[derive(serde::Deserialize)]
+    struct Models {
+        model_provider: String,
+        models: Vec<String>,
+        live: bool,
+    }
+
+    // Only the gateway resolves configured credentials and contacts providers.
+    // Do not surface the URL (which can include a private binding) or upstream errors.
+    let response = config_request("/catalog/models")?.query(&[("provider", selector)])
+        .send().await.map_err(|_| anyhow!("ZeroClaw model catalog unavailable"))?;
+    ensure!(response.status() == reqwest::StatusCode::OK, "ZeroClaw model catalog refused");
+    let result = response.json::<Models>().await.map_err(|_| anyhow!("invalid ZeroClaw model catalog"))?;
+    ensure!(result.model_provider == selector, "ZeroClaw returned a different provider");
+    ensure!(result.live, "ZeroClaw could not retrieve this provider's models");
+    Ok(result.models)
 }
 
 static HTTP: LazyLock<Result<reqwest::Client, String>> = LazyLock::new(|| {

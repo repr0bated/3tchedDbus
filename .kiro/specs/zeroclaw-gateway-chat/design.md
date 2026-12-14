@@ -346,21 +346,24 @@ called in-process (as `sdk-plugins-20261203` already does with
 ### D5.1 Declaration
 `threetched`'s sealed schema gains a `ui_surfaces` entry (the `UiSurface`
 shape from `llm_projection.rs:250`: path, name, schema, purpose) named
-`chat.picker`, plus three bridge methods (bridge-served, like D2.1):
+`chat.picker`, with four bridge methods in picker version 4:
 
 | Method | Input | Output | Effect |
 |---|---|---|---|
-| `PickerOptions` | `{}` | `{modes:[{id,label}], providers:[{ref,label,models:[…]}]}` | Read |
+| `PickerOptions` | `{}` | `{modes:[{id,label}], providers:[{ref,label}]}` | Read |
+| `PickerModels` | `{mode, provider}` | `{mode, provider, models:[{id,available}]}` | Read |
 | `PickerSelection` | `{mode}` | `{mode, provider, model}` | Read |
 | `PickerSelect` | `{mode, provider, model}` | `{mode, provider, model}` | Write (own agent only) |
 
 - `modes`: the declared `ChatMode` values the caller may use.
-- `providers`/`models`: ZeroClaw `providers.models` through the gateway's
-  `GET /api/config/prop`.
+- Provider IDs and display names come from ZeroClaw `GET /api/config/catalog`
+  (`model_providers`). `GET /api/config/catalog/models` returns the chosen
+  provider's model IDs. The gateway resolves the connection, not the browser.
+  Never fall back to listing profiles when catalog discovery fails.
 - A model is not an agent field in ZeroClaw: `agents.<a>.model_provider` names
   a profile `model_providers.<type>.<alias>`, and the profile holds the model.
-  So the options are the existing profiles (provider = type, model = the
-  profile's model), and selecting one points the caller's agent at it. No
+  The bridge marks a catalog model available only when it can keep the
+  existing eligible binding or resolve a unique eligible binding. No
   profile is copied or edited, so no provider secret is duplicated and no
   shared profile changes (this ends the 2026-12-02 side effect where a
   subsidiary selection rewrote a shared profile's model). The OpenCode
@@ -373,9 +376,10 @@ shape from `llm_projection.rs:250`: path, name, schema, purpose) named
   already selected.
 
 ### D5.2 UI
-`vendor/kiroween-ui/ui/src/lib/shell/ModelModePicker.svelte` and
-`app/session.ts` read `threetched.PickerOptions` / `PickerSelection` and call
-`PickerSelect`; every `chat_router` call is removed. The selected `mode` goes
+The 3tched.com container picker reads `threetched.PickerOptions` and
+`PickerSelection`, then `PickerModels` for the selected provider. Changing
+providers clears the model list; late results cannot replace a newer choice.
+Only `PickerSelect` changes the binding. The selected `mode` goes
 in the `/api/chat` body (D2.2).
 
 The owner named 3tched.com as the UI (2026-12-06). Its chat path

@@ -32,6 +32,7 @@ const VERSION: &str = "1.0.0";
 const MANIFEST_FORMAT: &str = "opdbus.threetched.v2";
 
 pub const PICKER_OPTIONS: &str = "PickerOptions";
+pub const PICKER_MODELS: &str = "PickerModels";
 pub const PICKER_SELECTION: &str = "PickerSelection";
 pub const PICKER_SELECT: &str = "PickerSelect";
 pub const PICKER_READ_CAPABILITY: &str = "cap.software.threetched.picker.read@v1";
@@ -54,7 +55,6 @@ pub struct PickerProvider {
     #[serde(rename = "ref")]
     pub ref_: String,
     pub label: String,
-    pub models: Vec<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
@@ -62,6 +62,28 @@ pub struct PickerProvider {
 pub struct PickerOptionsOutput {
     pub modes: Vec<PickerMode>,
     pub providers: Vec<PickerProvider>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PickerModelsInput {
+    pub mode: super::project::ChatMode,
+    pub provider: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PickerModel {
+    pub id: String,
+    pub available: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PickerModelsOutput {
+    pub mode: super::project::ChatMode,
+    pub provider: String,
+    pub models: Vec<PickerModel>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
@@ -151,7 +173,7 @@ fn picker_surfaces(config: &Value) -> Result<Vec<UiSurface>> {
     }
     let model = model.context("native picker has no model field")?;
     let purpose = serde_json::json!({
-        "picker": 3,
+        "picker": 4,
         "controls": [
             {"field": "mode", "label": "Chat mode", "source": "modes"},
             {"field": "project", "label": "Project", "source": "projects"},
@@ -160,7 +182,7 @@ fn picker_surfaces(config: &Value) -> Result<Vec<UiSurface>> {
                 "binding": "agents.<alias>.model_provider", "description": provider
             },
             {
-                "field": "model", "label": "Model", "source": "providers[].models",
+                "field": "model", "label": "Model", "source": "models",
                 "binding": "providers.models.<type>.<alias>.model", "description": model
             }
         ],
@@ -169,6 +191,7 @@ fn picker_surfaces(config: &Value) -> Result<Vec<UiSurface>> {
             "projects": "project.list",
             "mode": "project.select_context",
             "options": format!("{PLUGIN_NAME}.{PICKER_OPTIONS}"),
+            "models": format!("{PLUGIN_NAME}.{PICKER_MODELS}"),
             "selection": format!("{PLUGIN_NAME}.{PICKER_SELECTION}"),
             "select": format!("{PLUGIN_NAME}.{PICKER_SELECT}")
         }
@@ -200,6 +223,13 @@ fn picker_methods() -> Vec<MethodDecl> {
             true,
             PICKER_READ_CAPABILITY,
             "obs.service.threetched.picker.options@v1",
+        ),
+        method_decl_from_schemars_with_output::<PickerModelsInput, PickerModelsOutput>(
+            PICKER_MODELS,
+            SideEffect::Read,
+            true,
+            PICKER_READ_CAPABILITY,
+            "obs.service.threetched.picker.models@v1",
         ),
         method_decl_from_schemars_with_output::<PickerModeInput, PickerSelection>(
             PICKER_SELECTION,
@@ -890,8 +920,8 @@ fn gateway_refresh_required(before: Option<&str>, after: Option<&str>) -> bool {
     before != after
 }
 
-/// Profile references are data, never property paths. Both components must
-/// be usable as picker IDs in the container UI.
+/// Native profile references are private binding data, never property paths
+/// or public provider IDs.
 pub fn picker_profile_ref(reference: &str) -> Option<(&str, &str)> {
     fn valid(part: &str) -> bool {
         part.as_bytes().first().is_some_and(u8::is_ascii_lowercase)

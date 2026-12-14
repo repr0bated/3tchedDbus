@@ -301,8 +301,9 @@ pickers the schema declares, so that the UI never invents its own options.
 1. The pickers SHALL be declared as a UI surface in the sealed `threetched`
    plugin schema (owner, 2026-12-06). There SHALL be exactly one picker. Every option and setter SHALL be a
    declared method.
-2. Providers and models SHALL be read from ZeroClaw's own config
-   (`providers.models`) through the sealed `threetched` plugin.
+2. The sealed `threetched` picker SHALL read ZeroClaw's provider catalog,
+   then look up models for the selected provider. Agent aliases SHALL NOT
+   supply provider or model names. A catalog entry alone does not grant use.
 3. Setting a provider and model SHALL point only the caller's own identity
    agent's `model_provider` at an existing ZeroClaw provider profile (which
    holds the model), through the sealed `threetched` plugin. No caller SHALL
@@ -311,8 +312,8 @@ pickers the schema declares, so that the UI never invents its own options.
    (A3). Personal mode SHALL keep its ledger exclusion.
 5. The UI SHALL render the pickers only from the declared surface. Every
    visible element SHALL be in the active json-render catalog.
-6. The picker SHALL offer only profiles whose credential is present for
-   their family's authentication type (D1.5); a profile without one, or a
+6. Only models with an unambiguous binding whose credential is present for
+   its family's authentication type (D1.5) SHALL be selectable. A profile without one, or a
    provider whose `credential` is `off`, SHALL NOT be offered. A profile
    on `opencode.ai` whose family does not send `extra_headers` SHALL NOT
    be offered (Requirement 2.9).
