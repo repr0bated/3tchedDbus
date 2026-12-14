@@ -1,0 +1,89 @@
+# gitleaks false positives in dev history, reviewed 2026-12-14 (owner asked to clear the
+# secret scan and push). Each entry is commit:file:rule:line. No real secret is listed here;
+# real secrets are never allowlisted (scripts/secret-guard.sh, owner rule 2026-11-22).
+
+# WireGuard public keys (compared against user.opdbus.wireguard_public_key / test fixtures); public by design
+1f128d41c92a501675ce5fd6d65f08717765492b:deploy/scripts/prepare-chatbot-adoption.sh:generic-api-key:10
+4cfd4468b5b8e1484d2b90d4cc603ffd161d127d:crates/op-grpc-bridge/src/identity_binding.rs:generic-api-key:120
+92152552116f8835095ba26e376087dfc7bc8b6d:deploy/runit/libexec-3tched/restore-chatbot-root:generic-api-key:14
+92152552116f8835095ba26e376087dfc7bc8b6d:deploy/scripts/bind-instance-root.sh:generic-api-key:20
+92152552116f8835095ba26e376087dfc7bc8b6d:deploy/scripts/provision-workspace-subscriber.sh:generic-api-key:63
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/provisioning-fusion-20261019/overlay-only-run/agent.jsonl:generic-api-key:166
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/provisioning-fusion-20261019/overlay-only-run/agent.jsonl:generic-api-key:167
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/provisioning-fusion-20261019/overlay-only-run/agent.jsonl:generic-api-key:169
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/provisioning-fusion-20261019/overlay-only-run/agent.jsonl:generic-api-key:170
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/provisioning-fusion-20261019/overlay-only-run/agent.jsonl:generic-api-key:171
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/provisioning-fusion-20261019/overlay-only-run/agent.jsonl:generic-api-key:172
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/provisioning-fusion-20261019/overlay-only-run/agent.jsonl:generic-api-key:173
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/provisioning-fusion-20261019/overlay-only-run/agent.jsonl:generic-api-key:174
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/provisioning-fusion-20261019/overlay-only-run/agent.jsonl:generic-api-key:175
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/provisioning-fusion-20261019/overlay-only-run/agent.jsonl:generic-api-key:176
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/provisioning-fusion-20261019/overlay-only-run/agent.jsonl:generic-api-key:181
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/provisioning-fusion-20261019/seed-correction-retry-run/sessions/2026-10-19T05-36-05-082Z_01a152a8-edda-7481-9dce-0733eddbaf8f.jsonl:generic-api-key:157
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/provisioning-fusion-20261019/seed-correction-retry-run/sessions/2026-10-19T05-36-05-082Z_01a152a8-edda-7481-9dce-0733eddbaf8f.jsonl:generic-api-key:158
+c75e53132dbc220468d98b5e01062fdaf984ac83:codex-session-01a1a37e-e613-7193-8003-af4057eca6ff.md:generic-api-key:6323
+c75e53132dbc220468d98b5e01062fdaf984ac83:codex-session-01a1a37e-e613-7193-8003-af4057eca6ff.md:generic-api-key:9003
+c75e53132dbc220468d98b5e01062fdaf984ac83:codex-session-01a1a37e-e613-7193-8003-af4057eca6ff.md:generic-api-key:9577
+c75e53132dbc220468d98b5e01062fdaf984ac83:codex-session-01a1a60a-032c-7a61-9856-845a58a4c2ed.md:generic-api-key:27697
+c75e53132dbc220468d98b5e01062fdaf984ac83:codex-session-01a1a60a-032c-7a61-9856-845a58a4c2ed.md:generic-api-key:28561
+
+# Prose matched as "key" (identifiers, sentences), not credentials
+430fc3887f49b50db46220c268817da97d26fb68:crates/op-plugins/src/state_plugins/lxd.rs:generic-api-key:9104
+56380c8683ad50d1aa52b115c577f27c7849a431:crates/op-plugins/src/state_plugins/lxd.rs:generic-api-key:8469
+71fa23240b09c75cacfe0cff536a5e62e08f03eb:.kiro/specs/identity-bound-fuse-application-migration/requirements.md:generic-api-key:734
+8d01947e497be9ab66e7bdd15717494c60b031d1:WISHLIST.md:generic-api-key:179
+8d01947e497be9ab66e7bdd15717494c60b031d1:crates/op-plugins/src/state_plugins/incus_device.rs:generic-api-key:6
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/provisioning-fusion-20261019/analysis/packets/history-182.txt:generic-api-key:13
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/provisioning-fusion-20261019/evidence/hermes/20261018_195323_fe08d0.jsonl:generic-api-key:118
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/provisioning-fusion-20261019/evidence/hermes/20261018_195323_fe08d0.jsonl:generic-api-key:74
+a87473ce23031d6b604e505af61c3d13318e082f:crates/op-agents/src/historical_sources.rs:generic-api-key:100
+a87473ce23031d6b604e505af61c3d13318e082f:crates/op-agents/src/historical_sources.rs:generic-api-key:110
+a87473ce23031d6b604e505af61c3d13318e082f:crates/op-agents/src/historical_sources.rs:generic-api-key:125
+a87473ce23031d6b604e505af61c3d13318e082f:crates/op-agents/src/historical_sources.rs:generic-api-key:335
+a87473ce23031d6b604e505af61c3d13318e082f:crates/op-agents/src/historical_sources.rs:generic-api-key:340
+a87473ce23031d6b604e505af61c3d13318e082f:crates/op-agents/src/historical_sources.rs:generic-api-key:345
+a87473ce23031d6b604e505af61c3d13318e082f:crates/op-agents/src/historical_sources.rs:generic-api-key:375
+a87473ce23031d6b604e505af61c3d13318e082f:crates/op-agents/src/historical_sources.rs:generic-api-key:380
+a87473ce23031d6b604e505af61c3d13318e082f:crates/op-agents/src/historical_sources.rs:generic-api-key:405
+a87473ce23031d6b604e505af61c3d13318e082f:crates/op-agents/src/historical_sources.rs:generic-api-key:420
+a87473ce23031d6b604e505af61c3d13318e082f:crates/op-agents/src/historical_sources.rs:generic-api-key:425
+a87473ce23031d6b604e505af61c3d13318e082f:crates/op-agents/src/historical_sources.rs:generic-api-key:85
+a87473ce23031d6b604e505af61c3d13318e082f:crates/op-agents/src/historical_sources.rs:generic-api-key:90
+a87473ce23031d6b604e505af61c3d13318e082f:crates/op-agents/src/historical_sources.rs:generic-api-key:95
+de919de5b214e2db400fc81670d5649c11010c9d:crates/crates.md:generic-api-key:315926
+
+# native-token receipt digest, not a token
+71fa23240b09c75cacfe0cff536a5e62e08f03eb:reports/native-line-audit-20261024/crates/op-dbus-root/judgments.md:generic-api-key:3
+
+# 64-hex UAPI/content hashes, not tokens
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/provisioning-fusion-20261019/analysis/packets/history-047.txt:generic-api-key:70
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/provisioning-fusion-20261019/analysis/packets/history-085.txt:generic-api-key:46
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/provisioning-fusion-20261019/evidence/hermes/20261018_190519_b780ef.jsonl:generic-api-key:1511
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/provisioning-fusion-20261019/evidence/hermes/20261018_190519_b780ef.jsonl:generic-api-key:1615
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/provisioning-fusion-20261019/evidence/hermes/20261018_230033_491b87.jsonl:generic-api-key:52
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/threetched-overlap-map-20261018.txt:jfrog-identity-token:768
+
+# date(1) format string in a curl example
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/provisioning-fusion-20261019/analysis/packets/history-053.txt:curl-auth-user:29
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/provisioning-fusion-20261019/evidence/hermes/20261018_190519_b780ef.jsonl:curl-auth-user:1758
+
+# PRIVATE_KEY_SENTINEL placeholder text
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/provisioning-fusion-20261019/analysis/packets/history-165.txt:generic-api-key:7
+92152552116f8835095ba26e376087dfc7bc8b6d:reports/provisioning-fusion-20261019/evidence/hermes/20261018_201619_759491.jsonl:generic-api-key:28
+ae33304aa829e46b3695f0ca9d211f8d0bd8484a:crates/op-cozo-store/src/identity_inventory.rs:generic-api-key:385
+
+# git commit/blob SHAs
+8d01947e497be9ab66e7bdd15717494c60b031d1:vendor/tched-router/README.md:generic-api-key:105
+ae33304aa829e46b3695f0ca9d211f8d0bd8484a:reports/identity-replacement/20260930/handoff-history-through-2237.md:sourcegraph-access-token:127
+ae33304aa829e46b3695f0ca9d211f8d0bd8484a:reports/identity-replacement/20260930/handoff-history-through-2237.md:sourcegraph-access-token:136
+ae33304aa829e46b3695f0ca9d211f8d0bd8484a:reports/identity-replacement/20260930/handoff-history-through-2237.md:sourcegraph-access-token:144
+ae33304aa829e46b3695f0ca9d211f8d0bd8484a:reports/identity-replacement/20260930/handoff-history-through-2237.md:sourcegraph-access-token:151
+ae33304aa829e46b3695f0ca9d211f8d0bd8484a:reports/identity-replacement/20260930/handoff-history-through-2237.md:sourcegraph-access-token:161
+ae33304aa829e46b3695f0ca9d211f8d0bd8484a:reports/identity-replacement/20260930/handoff-history-through-2237.md:sourcegraph-access-token:67
+
+# Grafana's published default secret_key from the upstream sample config
+8d01947e497be9ab66e7bdd15717494c60b031d1:deploy/netmaker/grafana/grafana.ini:generic-api-key:251
+
+# documentation example id 123456789012345678
+8d01947e497be9ab66e7bdd15717494c60b031d1:crates/op-plugins/src/state_plugins/tched_router_contract.rs:discord-client-id:1123
+de919de5b214e2db400fc81670d5649c11010c9d:crates/crates.md:discord-client-id:361019
