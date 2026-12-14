@@ -14,6 +14,13 @@
 
 `models`
 
+## Source files
+
+Each file's first `//!` line and its top-level `pub` items, read from the source.
+
+- `crates/op-dbus-model/src/lib.rs`: Public: mod `models`, enum `ModelError`, struct `PluginCatalog`.
+- `crates/op-dbus-model/src/models.rs`: Public: struct `Plugin`, struct `Schema`, struct `PluginCatalogDocument`.
+
 ## Path dependencies
 
 - [op-state-store](op-state-store.md)

@@ -46,8 +46,7 @@ a btrfs subvolume.
 ## Public record
 
 `op-state-store` has the binary `op-public-record`, which builds and verifies a
-public record with a hash-chain entry. It replaces the older
-`ui/scripts/record.ts` in the subsidiary repository.
+public record with a hash-chain entry.
 
 ## Event chain
 
@@ -58,5 +57,3 @@ MutationEngine records changes in the Event Chain, read through
 
 - [OSCAL sub-ids](schema-and-blobs.md#sub-identifiers) name what each receipt
   is about.
-- The Kiroween hash-anchor work (`keccak.ts`, `EtchedAnchor`) lived in another
-  repository and is unproven; see [unconfirmed](../unconfirmed.md).

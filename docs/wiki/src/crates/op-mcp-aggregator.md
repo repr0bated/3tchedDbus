@@ -88,6 +88,19 @@ let all_tools = aggregator.get_mcp_tools(ToolMode::Full).await?;
 
 `aggregator`, `cache`, `client`, `compact`, `config`, `groups`, `profile`
 
+## Source files
+
+Each file's first `//!` line and its top-level `pub` items, read from the source.
+
+- `crates/op-mcp-aggregator/src/aggregator.rs`: Main Aggregator - ties together clients, cache, and profiles Public: struct `Aggregator`, struct `ClientInfo`, struct `ToolCallResult`, struct `AggregatorStats`, struct `HealthStatus`, struct `ServerHealth`, struct `McpToolDefinition`.
+- `crates/op-mcp-aggregator/src/cache.rs`: Tool Schema Cache with TTL and LRU eviction Public: struct `ToolCache`, struct `CacheStats`, fn `cache_maintenance_loop`.
+- `crates/op-mcp-aggregator/src/client.rs`: MCP Client for connecting to upstream servers Public: struct `McpRequest`, struct `McpResponse`, struct `McpRpcError`, struct `ToolDefinition`, struct `McpClient`, struct `ClientManager`.
+- `crates/op-mcp-aggregator/src/compact.rs`: Compact Mode - Reduces 750+ tools to 4-5 meta-tools Public: struct `CompactModeConfig`, fn `create_compact_tools`, struct `ListToolsTool`, struct `ExecuteToolTool`, struct `GetToolSchemaTool`, struct `SearchToolsTool`, struct `BatchExecuteTool`, fn `compact_mode_summary`.
+- `crates/op-mcp-aggregator/src/config.rs`: Configuration for MCP Aggregator Public: struct `AggregatorConfig`, struct `AggregatorConfigBuilder`, struct `UpstreamServer`, enum `TransportType`, enum `ServerAuth`, struct `ProfileConfig`, struct `CacheConfig`, struct `ClientDetectionConfig`, enum `ToolMode`.
+- `crates/op-mcp-aggregator/src/groups.rs`: Tool Groups - Granular, domain-specific tool sets Public: struct `ToolGroup`, struct `ToolGroups`, struct `GroupStatus`, fn `builtin_groups`, fn `builtin_presets`, struct `GroupPreset`.
+- `crates/op-mcp-aggregator/src/lib.rs`: op-mcp-aggregator: MCP Server Aggregator Public: mod `aggregator`, mod `cache`, mod `client`, mod `compact`, mod `config`, mod `groups`, mod `profile`, mod `prelude`.
+- `crates/op-mcp-aggregator/src/profile.rs`: Profile Manager for tool selection Public: struct `ProfileManager`, struct `ProfileStats`, fn `create_default_profiles`.
+
 ## Used by
 
 - [op-web](op-web.md)

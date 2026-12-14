@@ -12,8 +12,6 @@ Source: `AGENTS.md`, "3tchedDbus branch policy (owner, 2026-12-14)" and
 | `event` | Hackathons only. No per-event branches. |
 | `feature` | Isolated feature work or debugging. The owner approves each session. One agent at a time; no parallel or delegated work there. |
 
-The old repository's Kiroween branch names and rulesets do not apply here.
-
 ## The feature branch
 
 The owner launches `scripts/feature-session.sh AGENT [ARG ...]` from `dev` and

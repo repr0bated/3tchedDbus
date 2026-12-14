@@ -53,5 +53,5 @@ The tag `golden-459` stays pinned on `main` to the original release.
    `opblob seal-shm` and `opblob persist`, or an isolated catalog via
    `OP_PERSISTED_CATALOG_SOURCE`.
 2. Check that the live and persisted catalogs match after activation.
-3. The UI source is chosen with `GOLDEN_UI_SOURCE` (`kiroween` by default,
+3. The UI source is chosen with `GOLDEN_UI_SOURCE` (the vendored pop-art canvas by default,
    `3tched.com` as fallback). See [Chat and UI](../architecture/chat-and-ui.md).

@@ -46,7 +46,6 @@
 - [Repository README](library/repo/README.md)
 - [AGENTS.md](library/repo/AGENTS.md)
 - [HANDOFF.md](library/repo/HANDOFF.md)
-- [KIROWEEN.md](library/repo/KIROWEEN.md)
 - [DELEGATION_CONTRACT.md](library/repo/DELEGATION_CONTRACT.md)
 - [ACCOUNTABILITY_CMS_SCOPE.md](library/repo/ACCOUNTABILITY_CMS_SCOPE.md)
 - [WISHLIST.md](library/repo/WISHLIST.md)

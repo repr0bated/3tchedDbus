@@ -53,6 +53,14 @@ Environment:
 
 `cache`
 
+## Source files
+
+Each file's first `//!` line and its top-level `pub` items, read from the source.
+
+- `crates/cozo-ublk/src/bin/cblk-recover.rs`: Offline recovery for CBLK-wrapped ublk chunks.
+- `crates/cozo-ublk/src/cache.rs`: Bounded write-back cache of decoded 64 KiB chunks. Public: STRIPES `usize`, struct `ChunkCache`.
+- `crates/cozo-ublk/src/main.rs`: Foreground ublk target backed by the op-cozo-store block store.
+
 ## API documentation
 
 Built by `sh docs/wiki/build.sh --api`: [`cozo_ublk` rustdoc](../api/cozo_ublk/index.html).

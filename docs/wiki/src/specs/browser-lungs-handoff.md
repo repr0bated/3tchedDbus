@@ -1,9 +1,17 @@
-# Spec: browser-lungs-handoff
+# Requirements — `browser-lungs-handoff`
 
-Folder: `.kiro/specs/browser-lungs-handoff/`
+Spec `browser-lungs-handoff`, source `.kiro/specs/browser-lungs-handoff/` (design.md, requirements.md, tasks.md).
 
-- [requirements.md](kiro/browser-lungs-handoff/requirements.md)
-- [design.md](kiro/browser-lungs-handoff/design.md)
-- [tasks.md](kiro/browser-lungs-handoff/tasks.md)
+## Design sections
 
-Requirements title: Requirements — `browser-lungs-handoff`
+- Path (live on host release 381 / `1d0e7db`)
+- Decisions
+- Found while reading
+
+## Tasks: 8 of 10 done
+
+Open tasks (first line of each, up to 20):
+
+- 6. Golden deploy and live check — **owner OK only**; not this session.
+- 7. Remove retired relay/waiter/identity-port paths (D5) once push-to-router is the only live browser path. PoW: `07-retire-relay-paths.md`.
+

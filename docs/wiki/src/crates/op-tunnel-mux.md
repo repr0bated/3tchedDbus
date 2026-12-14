@@ -32,6 +32,13 @@ this socket.
 
 - `op-tunnel-door`
 
+## Source files
+
+Each file's first `//!` line and its top-level `pub` items, read from the source.
+
+- `crates/op-tunnel-mux/src/bin/op-tunnel-door.rs`: `op-tunnel-door [--socket PATH] [--door ADDR] [--waiters N]`
+- `crates/op-tunnel-mux/src/lib.rs`: Host tonic mux delivering the door into the container that owns it. Public: mod `proto`, struct `Mux`, struct `MuxStatus`, struct `AbortOnDrop`, fn `serve`.
+
 ## Used by
 
 - [op-grpc-bridge](op-grpc-bridge.md)

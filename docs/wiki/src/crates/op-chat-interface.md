@@ -52,6 +52,22 @@ is a different component and stays.
 
 `errors`, `gate`, `guard`, `mounted`, `responder`, `types`
 
+## Source files
+
+Each file's first `//!` line and its top-level `pub` items, read from the source.
+
+- `crates/op-chat-interface/src/bin/chat-route.rs`: Container-owned, headless responder. The notification relay launches exactly
+- `crates/op-chat-interface/src/errors.rs`: Typed errors (spec task 2.2, D-19): exactly one of eight kinds, Public: enum `ErrorKind`, struct `TypedError`.
+- `crates/op-chat-interface/src/gate/confirmation_gate.rs`: Confirmation_Gate (spec task 8.1): mutations are held server-side Public: CONFIRM_TTL_SECS `u64`, DIGEST_DOMAIN `&str`, fn `digest`, enum `FailedCheck`, struct `ConfirmationGate`.
+- `crates/op-chat-interface/src/gate/mod.rs`: Confirmation_Gate (spec task 8.1). Property tests 8.2/8.3 deferred Public: mod `confirmation_gate`.
+- `crates/op-chat-interface/src/guard/credential_registry.rs`: Partition-local held credential values (spec task 3.1). Public: struct `CredentialRegistry`.
+- `crates/op-chat-interface/src/guard/mod.rs`: Secret_Guard (spec task 3): fails closed on credential material in Public: mod `credential_registry`, mod `secret_guard`.
+- `crates/op-chat-interface/src/guard/secret_guard.rs`: `checkItem` detection (spec tasks 3.1, 3.5, 3.7): held values, Public: CHECK_LIMIT `Duration`, enum `OutputChannel`, enum `GuardVerdict`, enum `GuardErrorKind`, struct `SecretGuard`.
+- `crates/op-chat-interface/src/lib.rs`: Identity-bound chat interface backend (Chat_Route). Public: mod `errors`, mod `gate`, mod `guard`, mod `mounted`, mod `responder`, mod `types`.
+- `crates/op-chat-interface/src/mounted.rs`: Container-side access to the base's canonical, identity-bound FUSE client. Public: struct `BoundIdentity`, struct `MountedBackend`.
+- `crates/op-chat-interface/src/responder.rs`: One container-owned turn, awakened out of band. The base owns assignment, Public: fn `process_pending_turn`.
+- `crates/op-chat-interface/src/types.rs`: Shared types for the identity chat interface (spec task 2.2). Public: enum `ToolCallStatus`, struct `PendingToolCall`, enum `CredentialClass`.
+
 ## Path dependencies
 
 - [_3tched-fs](_3tched-fs.md)

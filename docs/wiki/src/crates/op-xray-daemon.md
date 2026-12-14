@@ -25,6 +25,15 @@ can dial the commander client directly without spawning the D-Bus daemon.
 
 `commander_client`, `dbus`
 
+## Source files
+
+Each file's first `//!` line and its top-level `pub` items, read from the source.
+
+- `crates/op-xray-daemon/src/commander_client.rs`: Client for xray-core's own commander API (StatsService/RoutingService/ Public: mod `xray`, DEFAULT_API_SOCKET `&str`, fn `connect`, fn `handler_client`, fn `stats_client`, fn `routing_client`, fn `logger_client`.
+- `crates/op-xray-daemon/src/dbus.rs`: D-Bus service implementation for Xray daemon management Public: struct `XrayProcessState`, struct `XrayService`.
+- `crates/op-xray-daemon/src/lib.rs`: Library surface for op-xray-daemon — exposed so throwaway examples/tests Public: mod `commander_client`.
+- `crates/op-xray-daemon/src/main.rs`: Xray D-Bus Daemon
+
 ## Used by
 
 - [op-grpc-bridge](op-grpc-bridge.md)

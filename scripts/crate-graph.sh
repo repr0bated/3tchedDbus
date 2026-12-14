@@ -12,9 +12,8 @@
 #                                 runs_bin                                        runit_service -> bin
 #
 # Usage: scripts/crate-graph.sh [out-dir]   (default docs/crate-graph)
-# scripts/hooks/pre-commit runs this when a commit stages crates, manifests,
-# or deploy/runit. Install it with:
-#   ln -sfn ../../scripts/hooks/pre-commit .git/hooks/pre-commit
+# scripts/docs-refresh.sh (from .githooks/post-commit) runs this in the background
+# after a dev commit that changes crates, manifests or deploy/runit.
 # The legacy .cozo export is additive; do not use it to refresh a live graph.
 # Convert the JSON to a typed snapshot with system_graph_inventory --source-graph,
 # then use cozo.replace_system_graph with the current namespace revision.

@@ -18,7 +18,7 @@ Artix (see [unconfirmed](../unconfirmed.md)).
   op-browser-route-adapter, op-web, op-compliance-static,
   op-compliance-wireguard, compliance-cozo, op-runit-systemctl, emqx,
   threetched, unified-execution, notebook-sources-sync, identity-roots,
-  chatbot-identity, subsidiary-hackathon-3tchedfs, ovsdb-server,
+  chatbot-identity, ovsdb-server,
   op-warp-endpoint, qdrant.
 - `retired-services`: Netmaker and its relays, the old MCP services
   (`op-mcp-cognitive`, `op-cognitive-mcp`, `op-mcp-compact`,
@@ -34,10 +34,10 @@ Linked in `/etc/runit/runsvdir/default` (linked is not the same as healthy).
 | Area | Services |
 | --- | --- |
 | Door and control plane | op-grpc-bridge, op-web, op-runit-systemctl, opdbus-grants, opdbus-rundirs, opdbus-vip-door-8080, opdbus-vip-door-8090 |
-| 3tchedFS | 3tched-fs, threetched-fs, subsidiary-kiroween-3tchedfs |
+| 3tchedFS | 3tched-fs, threetched-fs |
 | Identity and TLS | op-perspective-tls-projector, perspective-cert-renew, op-browser-route-adapter, browser-ingress-bpf |
 | Containers | incus, incus-ct-3tchedChatbot, incus-ct-Jeremy, lxd, lxcfs |
-| Per-identity egress | ct-egress-bpf-3tchedChatbot, ct-egress-bpf-Jeremy, ct-egress-bpf-kiroween |
+| Per-identity egress | ct-egress-bpf-3tchedChatbot, ct-egress-bpf-Jeremy |
 | Networking | openvswitch-switch, ovsdb-server, ovsbr0-host, ovsbr0-mesh-gw, ovsbr0-warp-port, op-warp-vip-ports, warp-svc, xray-egress-client, threetched-gateway |
 | Storage and search | cozo-ublk-500g, cozo-ublk-lxd, qdrant, golden-mount |
 | Compliance | compliance-cozo, op-compliance-static, op-compliance-wireguard |

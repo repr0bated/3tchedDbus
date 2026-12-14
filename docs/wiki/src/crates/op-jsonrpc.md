@@ -25,6 +25,15 @@ This crate provides:
 
 `ovsdb`, `protocol`, `server`
 
+## Source files
+
+Each file's first `//!` line and its top-level `pub` items, read from the source.
+
+- `crates/op-jsonrpc/src/lib.rs`: op-jsonrpc: JSON-RPC server with OVSDB and NonNet support Public: mod `ovsdb`, mod `protocol`, mod `server`, mod `prelude`.
+- `crates/op-jsonrpc/src/ovsdb.rs`: OVSDB JSON-RPC client for Open vSwitch integration Public: struct `OvsdbDbusClient`.
+- `crates/op-jsonrpc/src/protocol.rs`: JSON-RPC 2.0 protocol types Public: struct `JsonRpcRequest`, struct `JsonRpcResponse`, struct `JsonRpcError`, mod `error_codes`, fn `parse_request`.
+- `crates/op-jsonrpc/src/server.rs`: JSON-RPC server implementation Public: type `HandlerFn`, struct `JsonRpcServerConfig`, struct `JsonRpcServer`.
+
 ## API documentation
 
 Built by `sh docs/wiki/build.sh --api`: [`op_jsonrpc` rustdoc](../api/op_jsonrpc/index.html).

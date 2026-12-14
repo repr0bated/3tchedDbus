@@ -26,6 +26,16 @@ Complements existing MCP tool loading by adding:
 
 `dynamic_registry`, `error`, `execution_aware_loader`, `loading_strategy`
 
+## Source files
+
+Each file's first `//!` line and its top-level `pub` items, read from the source.
+
+- `crates/op-dynamic-loader/src/dynamic_registry.rs`: Public: struct `DynamicToolRegistry`, trait `EnhancedToolRegistry`.
+- `crates/op-dynamic-loader/src/error.rs`: Public: enum `DynamicLoaderError`.
+- `crates/op-dynamic-loader/src/execution_aware_loader.rs`: Public: struct `ExecutionAwareLoader`, trait `ExecutionAwareToolRegistry`.
+- `crates/op-dynamic-loader/src/lib.rs`: OP Dynamic Loader - Intelligent Tool Loading Enhancement Public: mod `dynamic_registry`, mod `error`, mod `execution_aware_loader`, mod `loading_strategy`.
+- `crates/op-dynamic-loader/src/loading_strategy.rs`: Public: trait `LoadingStrategy`, struct `SmartLoadingStrategy`.
+
 ## Path dependencies
 
 - [op-execution-tracker](op-execution-tracker.md)

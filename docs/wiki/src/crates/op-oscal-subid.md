@@ -36,6 +36,12 @@ human-readable `subid` operational taxonomy key (AGENTS.md §4a):
 The paired immutable `uuid` and compliance mappings live in metadata, never
 in the subid string.
 
+## Source files
+
+Each file's first `//!` line and its top-level `pub` items, read from the source.
+
+- `crates/op-oscal-subid/src/lib.rs`: OSCAL subid registry taxonomy — the single source of truth. Public: enum `OscalSubidCategory`, struct `UnknownSubidCategory`, SUBID_CATEGORIES `&[&str]`, OSCAL_COMPONENT_TYPES `&[&str]`, INTERNAL_COMPONENT_TYPES `&[&str]`, COMPONENT_TYPE_ALIASES `&[`, COMPONENT_TYPES `&[&str]`, fn `canonical_category`, fn `component_types`, fn `is_component_type`, fn `subid_regex`, fn `validate_subid`, and 1 more.
+
 ## API documentation
 
 Built by `sh docs/wiki/build.sh --api`: [`op_oscal_subid` rustdoc](../api/op_oscal_subid/index.html).

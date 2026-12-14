@@ -28,6 +28,14 @@ reconnect loop, automatic effect replay, D-Bus shim, or host chat fallback.
 
 `identity`, `launcher`
 
+## Source files
+
+Each file's first `//!` line and its top-level `pub` items, read from the source.
+
+- `crates/op-chat-responder/src/identity.rs`: Forward the configured service's authored MQTT credential; never mint identity.
+- `crates/op-chat-responder/src/launcher.rs`: Fixed host maintenance launcher for the already provisioned responder.
+- `crates/op-chat-responder/src/main.rs`: Authenticated MQTT wake relay for the existing responder identity container.
+
 ## Path dependencies
 
 - [op-identity](op-identity.md)

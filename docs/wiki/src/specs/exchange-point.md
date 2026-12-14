@@ -1,8 +1,9 @@
-# Spec: exchange-point
+# Moved
 
-Folder: `.kiro/specs/exchange-point/`
+Spec `exchange-point`, source `.kiro/specs/exchange-point/` (design.md, requirements.md).
 
-- [requirements.md](kiro/exchange-point/requirements.md)
-- [design.md](kiro/exchange-point/design.md)
+## Introduction
 
-Requirements title: Moved
+Folded into `.kiro/specs/identity-chat-interface` (Requirement 34, design section "Exchange Point and
+chat-mode storage routing", task 27) on 2026-11-22.
+

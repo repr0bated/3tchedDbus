@@ -1,0 +1,4 @@
+#!/bin/sh
+# Refresh the wiki and the crate graph in the background after each commit
+# on dev; the commit never waits (owner, 2026-12-14). See scripts/docs-refresh.sh.
+exec "$(git rev-parse --show-toplevel)/scripts/docs-refresh.sh" --spawn

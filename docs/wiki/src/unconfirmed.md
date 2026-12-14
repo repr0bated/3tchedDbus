@@ -17,14 +17,11 @@ two sources disagree. Nothing here was changed to make it agree.
 4. **The Qdrant change `5ff2b72`** and the "489 documents on chunk v3" status
    of the compliance corpus come from project notes. `5ff2b72` is not a
    3tchedDbus object.
-5. **Kiroween work** (streaming through 3tchedFS, `keccak.ts`, `EtchedAnchor`,
-   the door/3tchedFS path in the subsidiary repository) is not established,
-   per the owner on 2026-12-09.
-6. **Service health.** Pages list services that are linked or enabled. None
+5. **Service health.** Pages list services that are linked or enabled. None
    were checked for health.
-7. **Identity injection.** `AGENTS.md` said on 2026-09-25 that the interceptor
+6. **Identity injection.** `AGENTS.md` said on 2026-09-25 that the interceptor
    still minted genesis server-side. Not re-checked.
-8. **`op-mcp`, `op-mcp-aggregator` and the cognitive hot-10 on `op-mcp-door`**
+7. **`op-mcp`, `op-mcp-aggregator` and the cognitive hot-10 on `op-mcp-door`**
    were not checked against the MCP retirement and its one exception.
 
 ## Sources that disagree

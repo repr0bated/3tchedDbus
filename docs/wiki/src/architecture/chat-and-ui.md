@@ -37,7 +37,7 @@ json-render's Svelte renderer. Every visible element must be declared in the
 active catalog and implemented in its registry. No React, JSX or Next.js.
 
 - The production UI repository is `/srv/git/3tched.com`.
-- Golden's default GUI is the vendored pop-art canvas at `vendor/kiroween-ui/`
+- Golden's default GUI is the vendored pop-art canvas under `vendor/`
   (owner, 2026-11-29); `GOLDEN_UI_SOURCE=3tched.com` builds the external
   checkout instead.
 - `op-web` serves the deployed static files at `/usr/local/share/op-dbus/dashboard/`.
@@ -45,10 +45,3 @@ active catalog and implemented in its registry. No React, JSX or Next.js.
 - The UI talks only to the `:8090` door through `PluginService/CallMethod`.
 - There is no pairing. Pairing codes, `crates/op-web/ui/` and `zeroclaw-gui`
   are deleted.
-
-## Kiroween work
-
-The Kiroween chat work (streaming through 3tchedFS to SSE, the picker fix) was
-done in the separate subsidiary repository. The owner said on 2026-12-09 that
-nothing from Kiroween is established. This book does not describe it as
-working. See [unconfirmed](../unconfirmed.md).

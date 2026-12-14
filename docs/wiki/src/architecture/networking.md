@@ -35,7 +35,7 @@ dated log whose sections are superseded; it is not the current map.
   `:8090`; incusd on `100.96.0.5:8443`. Inside a container, `10.0.0.2:8090` is
   the identity door.
 - Running, not the design: `op-tunnel-door` splices to `127.0.0.1:8443` in the
-  kiroween and Jeremy containers, and `3tchedChatbot` splices to
+  user identity containers, and `3tchedChatbot` splices to
   `10.0.0.2:8090`. A splice delivers bytes; it does not find the container.
 - Target, not built: OpenFlow on `ovsbr0` into the container network namespace,
   with no container NIC. Linux drops `127.0.0.0/8` arriving on a non-`lo`

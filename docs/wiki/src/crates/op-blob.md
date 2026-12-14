@@ -61,6 +61,22 @@ Divergences from the full workspace (documented, deliberate):
 
 `adapter`, `blob`, `btrfs`, `catalog`, `demo`, `descriptor`, `identity`, `json_schema_proto`, `schema`, `subid`
 
+## Source files
+
+Each file's first `//!` line and its top-level `pub` items, read from the source.
+
+- `crates/op-blob/src/adapter.rs`: Translator layer: schemars-derived JSON Schema 2020-12 -> `PluginSchema`. Public: fn `plugin_schema_from_json`, fn `try_plugin_schema_from_json`, fn `apply_state_defaults`, fn `method_decl_from_schemars_with_output`, struct `AckOutput`, struct `EmptyInput`, fn `schema_diffs`.
+- `crates/op-blob/src/blob.rs`: `PluginObjectBlob` — the sealed, self-describing projection of one Public: MAGIC `&[u8`, FORMAT_VERSION `u16`, SECTION_SCHEMA_JSON `u32`, SECTION_MANIFEST_JSON `u32`, SECTION_DESCRIPTOR_SET `u32`, SECTION_META_JSON `u32`, fn `state_contract_hash`, struct `DbusIdentity`, struct `GrpcIdentity`, struct `MethodManifest`, struct `BlobManifest`, struct `PluginObjectBlob`, and 8 more.
+- `crates/op-blob/src/btrfs.rs`: Btrfs filesystem **in** the blob artifact. Public: struct `BtrfsImageReport`, fn `seal_blobs_into_btrfs_image`, fn `verify_btrfs_image`, fn `which_mkfs`.
+- `crates/op-blob/src/catalog.rs`: `ActiveReflectionCatalog` — the bridge-owned mutable layer that Public: DEFAULT_SHM_DIR `&str`, MANIFEST_FILENAME `&str`, struct `ActiveReflectionCatalog`, struct `BlobStore`, fn `read_plugin_state_store_schema`, fn `read_plugin_schema_shm`, fn `read_manifest_plugin_ids`, fn `read_manifest_plugin_ids_shm`.
+- `crates/op-blob/src/demo.rs`: Reference plugins proving "the plugin is the schema pipeline" end-to-end. Public: struct `SocketEndpoint`, struct `UnixSocketState`, struct `BindInput`, struct `CloseInput`, fn `unix_socket_schema`, struct `WireGuardPeer`, struct `WireGuardInterface`, struct `WireGuardState`, struct `SetDeviceInput`, struct `AddPeerInput`, fn `wireguard_schema`.
+- `crates/op-blob/src/descriptor.rs`: Typed gRPC reflection descriptors synthesized from `PluginSchema.methods` Public: struct `MethodDescriptor`, fn `descriptor_set_for_plugin`, fn `try_descriptor_set_for_plugin`, fn `method_file_descriptor`, fn `try_method_file_descriptor`, fn `proto_field_name`, fn `validate_proto_field_aliases`, fn `validate_json_schema_field_aliases`, fn `pascal_case`, fn `snake_case`, struct `FileSummary`, fn `decode_file_summaries`.
+- `crates/op-blob/src/identity.rs`: WireGuard keypair as the object identity. Public: struct `BlobIdentity`, struct `SessionBinding`, enum `SessionLifespan`, struct `WgKeypair`, fn `b64_encode`, fn `b64_decode`.
+- `crates/op-blob/src/json_schema_proto.rs`: Shared JSON Schema field mapping for sealing, build and runtime gRPC adapters. Public: fn `needs_scalar_presence`, fn `json_schema_type_to_proto`.
+- `crates/op-blob/src/lib.rs`: Implements the pipeline defined in Public: mod `adapter`, mod `blob`, mod `btrfs`, mod `catalog`, mod `demo`, mod `descriptor`, mod `identity`, mod `json_schema_proto`, mod `schema`, mod `subid`, type `BlobMethod`, type `DbusObjectIdentity`, and 5 more.
+- `crates/op-blob/src/schema.rs`: `PluginSchema` — the published single source of truth for a plugin's Public: DIALECT_2020_12 `&str`, enum `FieldType`, enum `Constraint`, struct `FieldSchema`, enum `SideEffect`, struct `MethodDecl`, struct `PluginSchema`, struct `PluginSchemaBuilder`, fn `hex`.
+- `crates/op-blob/src/subid.rs`: OSCAL subid validation per `subid-taxonomy.md`:
+
 ## Used by
 
 - [op-grpc-bridge](op-grpc-bridge.md)

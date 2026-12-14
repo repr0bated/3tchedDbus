@@ -30,6 +30,18 @@ Serialize/Deserialize for easy JSON conversion in the RPC layer.
 
 `cache`, `indexer`, `indexer_manager`, `parser`, `projection`, `scanner`
 
+## Source files
+
+Each file's first `//!` line and its top-level `pub` items, read from the source.
+
+- `crates/op-introspection/src/cache.rs`: Introspection caching Public: struct `IntrospectionCache`.
+- `crates/op-introspection/src/indexer.rs`: Persistent D-Bus introspection index backed by CozoDB. Public: struct `IndexStatistics`, struct `SearchResult`, struct `DbusIndexer`.
+- `crates/op-introspection/src/indexer_manager.rs`: Async access to a single shared Cozo-backed D-Bus index handle. Public: struct `IndexerManager`.
+- `crates/op-introspection/src/lib.rs`: op-introspection: DBus introspection capabilities Public: mod `cache`, mod `indexer`, mod `indexer_manager`, mod `parser`, mod `projection`, mod `scanner`, struct `IntrospectionService`, mod `prelude`.
+- `crates/op-introspection/src/parser.rs`: Introspection XML parser Public: struct `IntrospectionParser`.
+- `crates/op-introspection/src/projection.rs`: Public: struct `DbusProjection`.
+- `crates/op-introspection/src/scanner.rs`: DBus service scanning Public: struct `ServiceScanner`.
+
 ## Path dependencies
 
 - [op-snowball](op-snowball.md)

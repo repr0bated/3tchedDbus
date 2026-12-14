@@ -53,6 +53,14 @@ Per AGENTS.md D-Bus-first rules:
 
 `dbus`
 
+## Source files
+
+Each file's first `//!` line and its top-level `pub` items, read from the source.
+
+- `crates/op-runit-systemctl/src/bin/svd.rs`: s6d — D-Bus wrapper for the canonical runit control-plane service.
+- `crates/op-runit-systemctl/src/dbus.rs`: D-Bus service for systemctl-to-runit command mapping on Artix Linux. Public: struct `RunitSystemctlService`.
+- `crates/op-runit-systemctl/src/main.rs`: runit-systemctl D-Bus Daemon
+
 ## Path dependencies
 
 - [op-core](op-core.md)

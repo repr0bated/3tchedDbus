@@ -24,6 +24,17 @@ snapshots; this crate neither executes tools nor establishes semantic approval.
 
 `execution_context`, `execution_tracker`, `metrics`, `record`, `telemetry`
 
+## Source files
+
+Each file's first `//!` line and its top-level `pub` items, read from the source.
+
+- `crates/op-execution-tracker/src/execution_context.rs`: Public: struct `ExecutionContext`, struct `DelegationAttribution`, struct `ExecutionResult`.
+- `crates/op-execution-tracker/src/execution_tracker.rs`: Public: struct `ExecutionStats`, enum `ExecutionEvent`, struct `ExecutionTracker`.
+- `crates/op-execution-tracker/src/lib.rs`: Scoped execution-control records and receipt-proof materialization. Public: mod `execution_context`, mod `execution_tracker`, mod `metrics`, mod `telemetry`, mod `record`.
+- `crates/op-execution-tracker/src/metrics.rs`: Public: struct `ExecutionMetrics`.
+- `crates/op-execution-tracker/src/record.rs`: Safe control projection; native effect proofs remain in BridgeCore. Public: enum `ExecutionStatus`, struct `ExecutionProof`, struct `ExecutionRecord`.
+- `crates/op-execution-tracker/src/telemetry.rs`: Public: struct `ExecutionTelemetry`.
+
 ## Used by
 
 - [op-chat](op-chat.md)

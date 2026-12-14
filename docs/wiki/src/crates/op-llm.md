@@ -56,6 +56,29 @@ export HF_TOKEN=hf_xxx              # HuggingFace
 
 `anthropic`, `antigravity`, `assistant`, `chat`, `factory`, `gcloud_adc`, `gemini`, `gemini_cli`, `graph_turn_manager_tests`, `graph_turn_reminder`, `headless_oauth`, `huggingface`, `openclaw`, `perplexity`, `provider`, `pty_bridge`, `salad`, `schema`
 
+## Source files
+
+Each file's first `//!` line and its top-level `pub` items, read from the source.
+
+- `crates/op-llm/src/anthropic.rs`: Anthropic Claude API Client Public: mod `endpoints`, struct `AnthropicClient`.
+- `crates/op-llm/src/antigravity.rs`: Native Google/Antigravity provider and its durable control-plane owner. Public: struct `AntigravityRuntimeConfig`, struct `GoogleCredentialOwner`, fn `google_credential_owner`, fn `auth_status_for_config`, fn `load_runtime_config_from`, fn `load_runtime_config`, fn `configure_runtime_with_documents`, fn `configure_safety_with_documents`, fn `record_usage_with_documents`, fn `usage_report_with_documents`, fn `usage_report`, fn `bridge_status_with_config`, and 4 more.
+- `crates/op-llm/src/assistant.rs`: Assistant LLM Provider (Thin Wrapper) Public: struct `AssistantProvider`.
+- `crates/op-llm/src/chat.rs`: Chat Manager - Manages provider switching and chat sessions Public: struct `ChatManager`.
+- `crates/op-llm/src/factory.rs`: Factory LLM Provider Public: struct `FactoryProvider`.
+- `crates/op-llm/src/gcloud_adc.rs`: Google Cloud ADC Provider - Uses gcloud application-default credentials Public: struct `GCloudADCProvider`.
+- `crates/op-llm/src/gemini.rs`: Google Gemini API Client Public: mod `endpoints`, enum `GeminiAuth`, struct `ServiceAccountCredentials`, struct `OAuthCredentials`, enum `GeminiCategory`, struct `GeminiModel`, struct `GeminiClient`.
+- `crates/op-llm/src/gemini_cli.rs`: Gemini CLI Integration via PTY Bridge Public: struct `GeminiCliProvider`, fn `create_gemini_cli_provider`, fn `create_gemini_cli_provider_with_webhook`.
+- `crates/op-llm/src/graph_turn_reminder.rs`: One lightweight reminder on each repository-managed inference request. Public: SYSTEM_GRAPH_TURN_REMINDER `&str`, fn `with_system_graph_reminder`.
+- `crates/op-llm/src/headless_oauth.rs`: Headless OAuth Token Provider Public: struct `OAuthToken`, struct `HeadlessOAuthProvider`.
+- `crates/op-llm/src/huggingface.rs`: HuggingFace LLM Provider with FORCED tool support Public: struct `HuggingFaceClient`.
+- `crates/op-llm/src/lib.rs`: op-llm: Multi-Provider LLM Integration Public: mod `anthropic`, mod `antigravity`, mod `assistant`, mod `chat`, mod `factory`, mod `gcloud_adc`, mod `gemini`, mod `gemini_cli`, mod `graph_turn_reminder`, mod `headless_oauth`, mod `huggingface`, mod `openclaw`, and 6 more.
+- `crates/op-llm/src/openclaw.rs`: OpenClaw LLM Provider Public: struct `OpenClawProvider`.
+- `crates/op-llm/src/perplexity.rs`: Perplexity API Client Public: mod `endpoints`, struct `PerplexityClient`.
+- `crates/op-llm/src/provider.rs`: LLM Provider Traits and Types Public: enum `ProviderType`, struct `ChatMessage`, struct `ToolCallInfo`, struct `ToolDefinition`, enum `ToolChoice`, struct `ChatRequest`, struct `TokenUsage`, struct `ProviderConfig`, struct `ChatResponse`, struct `ModelInfo`, type `BoxedProvider`, struct `ProviderCapabilities`, and 2 more.
+- `crates/op-llm/src/pty_bridge.rs`: PTY Authentication Bridge Public: struct `AuthRequirement`, enum `AuthType`, struct `PtyExecutionResult`, trait `AuthNotificationHandler`, struct `PtyAuthBridge`, struct `WebhookNotificationHandler`, struct `LogNotificationHandler`.
+- `crates/op-llm/src/salad.rs`: Salad AI Gateway LLM Provider Public: struct `SaladProvider`.
+- `crates/op-llm/src/schema.rs`: Provider and tool shapes shared with plugin schemas.
+
 ## Path dependencies
 
 - [op-plugins](op-plugins.md)
