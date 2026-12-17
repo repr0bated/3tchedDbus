@@ -2,6 +2,14 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-17 16:36Z — Claude `gnoppix-crd-review` — Gnoppix CRD retired (second run, completed)
+
+- Owner said "So do it now" (16:34Z) to the grant, approval file and one run. Checked first: chatbot and Gnoppix native UUIDs and session ids unchanged, Gnoppix running, CRD unit active, guest `/run` 0755 root.
+- Grant `cap.service.identity-sled.gnoppix-crd.retire@v1` added back to chatbot principal `00ecf0e9…` (backup `capability-grants.json.pre-crd-retire-2-20261217T1634Z`; `/dev/shm` copy rematerialized). Approval file `29145484-3f19-4dc4-8120-9f754343edeb.json` written 16:35:13Z, root 0600, 900 s, sha256 `22c12985…b928`.
+- One call through the chatbot's 3tchedFS `retire_gnoppix_crd/call`, 16:35:13Z to 16:35:37Z: success, outcome completed, operation `f5d38dfb-eac1-4c9f-a6a2-b86b37b5fc57`, ledger events 10194 (`ef157164…b871`) to 10196 (`0cd06261…075f`), result `service_stopped`, `boot_disabled`, `package_removed` all true. Receipt `/tmp/claude-crd/retire_receipt2.json`.
+- Guest after: `chrome-remote-desktop@gnoppix.service` inactive and not found, package `deinstall ok config-files` (config files left; purge not part of the op), no remoting process, no logind session.
+- Grant and approval file are still in place (the file expires 16:50:13Z; the reservation is spent). Removing them waits for the owner.
+
 ## 2026-12-17 16:40Z — Claude `gnoppix-crd-review` — Golden release 480 (`8fc74cfa`) live
 
 - Owner said "Build the release" (16:01Z). Built, sealed and deployed from a clean clone `/srv/git/3tchedDbus-build-8fc74cfa`; `activate-golden.sh` exit 0 each step. Live `8fc74cfaa74d-480`, previous binaries `b6ee8f384ae4-478`. op-grpc-bridge, op-web, op-runit-systemctl and opdbus-grants healthy; 3tched-fs swapped, health ok. Sealed catalog unchanged in substance: `identity_sled` v4.14.0 still carries `retire_gnoppix_crd`. Logs `/tmp/claude-crd/golden-{build,seal,deploy}-8fc74cfa.log`.
@@ -856,7 +864,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
-| Claude `gnoppix-crd-review` | Review of e04ba209: `runtime_identity_retirement.rs`, `runtime_fuse.rs` retirement mount, `op-guest-backend` retire_crd/crd_systemd/crd_packagekit, FUSEFS.md runbook | HANDED — review done, fixes 4b93d984, 2968397b, 34a5f11e and 53414421 pushed. First run 14:34Z: outcome unknown, reservation `c789fa52…` spent, CRD unchanged (guest `/run` 1777). Grant and approval file removed 15:37Z. Second attempt on dev 8fc74cfa (new reservation `29145484…`); Golden release 480 live (16:40Z entry; preflight fix 1cb29d3d). Grant, approval file and run each wait for the owner. | 2026-12-17 16:40Z |
+| Claude `gnoppix-crd-review` | Review of e04ba209: `runtime_identity_retirement.rs`, `runtime_fuse.rs` retirement mount, `op-guest-backend` retire_crd/crd_systemd/crd_packagekit, FUSEFS.md runbook | HANDED — review done, fixes pushed. First run 14:34Z outcome unknown (`c789fa52…` spent). Release 480 (`8fc74cfa`) live. Second run 16:35Z completed: CRD stopped, disabled and removed on Gnoppix (operation `f5d38dfb…`, events 10194–10196; 16:36Z entry). Grant and approval file still present; removal waits for the owner. | 2026-12-17 16:36Z |
 | Codex `gnoppix-crd-retire` | RuntimeAdmission: identity_sled schema, bridge owner/admission, operator instructions and shared record. ProvisioningIntegration: op-plugins guest runner. | ACTIVE — host source handed to Main; coordinated review and publication pending. No approval file, grants, deployment or guest actions. | 2026-12-17 09:27Z |
 | Codex `browser-desktop-v1` | `.kiro/specs/browser-desktop/`, `op-plugins`, `op-cozo-store`, `_3tched-fs`, `op-grpc-bridge`, 3tched.com container chat | BLOCKED — 13/38 implemented in source only, not tested or deployed. Task 13 awaits approval for restricted D-Bus service and guest policy/packaging. | 2026-12-17 09:02Z |
 | Claude `wiki-refresh-20261214` | Wiki and crate graph refresh after every dev commit | DONE — post-commit background refresh, stub-free generator, event references removed from the book. | 2026-12-14 12:28Z |
