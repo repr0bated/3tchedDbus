@@ -2,6 +2,11 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-17 17:58Z — Claude `gnoppix-crd-review` — `cap.desktop.view@v1` granted to Gnoppix
+
+- Jeremy (17:56Z, "Add the view grant"): `cap.desktop.view@v1` added to Gnoppix principal `43eb4baa…` (`gnoppix-evaluation-wg`) in `/etc/opdbus/capability-grants.json` (backup `capability-grants.json.pre-desktop-view-20261217T1756Z`); `/dev/shm` copy rematerialized with it; no other principal or capability changed. Gnoppix now holds view and start; control and configure are held by no one.
+- Effect on release 480: view allows reading desktop state and asking to open, but an open binds only to a live guest agent, and none exists until tasks 13–14, so nothing can start or attach yet. No desktop started. Spec deltas and the SIGNALS row updated.
+
 ## 2026-12-17 17:58Z — Claude `gnoppix-crd-review` — `cap.desktop.start@v1` granted to Gnoppix
 
 - Jeremy (17:54Z, "add the grant for me"): `cap.desktop.start@v1` added to Gnoppix principal `43eb4baa…` (`gnoppix-evaluation-wg`) in `/etc/opdbus/capability-grants.json` (backup `capability-grants.json.pre-desktop-start-20261217T1755Z`); `/dev/shm` copy rematerialized with it; no other principal or capability changed. `cap.desktop.view@v1` is held by no one.

@@ -74,7 +74,7 @@ The source baseline is `dev` at `108c85d`, not a claim about a live installation
   still exist; they are leftovers, **not** evidence of a session or a launch path.
   There is no live session for task 12's resolver to bind to: **Open desktop**
   now needs the [owner-approved on-demand cold start](#approval-record) (task 14).
-At Jeremy's ask, `cap.desktop.start@v1` was granted to the Gnoppix principal `43eb4baa…` (`gnoppix-evaluation-wg`) at 17:55Z. It starts nothing yet: opening needs `cap.desktop.view@v1`, which is not granted, and a start happens only when the guest agent asks for one, so runtime start authorization takes effect only once tasks 13–14 implement the restricted guest agent and launch path.
+At Jeremy's ask, `cap.desktop.start@v1` (17:55Z) and `cap.desktop.view@v1` (17:56Z) were granted to the Gnoppix principal `43eb4baa…` (`gnoppix-evaluation-wg`); `cap.desktop.control@v1` and `cap.desktop.configure@v1` are not granted. They start nothing yet: an open binds only to a live guest agent and a start happens only when that agent asks for one, so runtime start authorization takes effect only once tasks 13–14 implement the restricted guest agent and launch path.
   **Gnoppix launch session (settled):** Jeremy chose XFCE on Xorg
   (`xfce.desktop` → `startxfce4`), the only installed session offered to him.
   `xfce-wayland.desktop` has no
