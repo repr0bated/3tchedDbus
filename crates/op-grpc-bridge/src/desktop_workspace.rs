@@ -47,14 +47,24 @@ trait LoginManager {
 #[zbus::proxy(interface = "org.freedesktop.systemd1.Manager",
     default_path = "/org/freedesktop/systemd1", gen_blocking = false)]
 trait ServiceManager {
+    #[zbus(no_autostart)]
+    fn get_unit(&self, name: &str) -> zbus::Result<OwnedObjectPath>;
     #[zbus(name = "GetUnitByPID", no_autostart)]
     fn unit_by_pid(&self, pid: u32) -> zbus::Result<OwnedObjectPath>;
+    #[zbus(no_autostart)]
+    fn get_unit_processes(&self, name: &str) -> zbus::Result<Vec<(String, u32, String)>>;
 }
 
 #[zbus::proxy(interface = "org.freedesktop.systemd1.Service", assume_defaults = false, gen_blocking = false)]
 trait UserService {
     #[zbus(property, name = "MainPID")]
     fn main_pid(&self) -> zbus::Result<u32>;
+    #[zbus(property)]
+    fn user(&self) -> zbus::Result<String>;
+    #[zbus(property)]
+    fn dynamic_user(&self) -> zbus::Result<bool>;
+    #[zbus(property, name = "PAMName")]
+    fn pam_name(&self) -> zbus::Result<String>;
 }
 
 // GetAll returns a{sv}. Require each field, including false-valued lock and
@@ -84,6 +94,8 @@ struct Session {
     remote: bool,
     #[serde(with = "zvariant::as_value")]
     locked_hint: bool,
+    #[serde(with = "zvariant::as_value")]
+    service: String,
     #[serde(with = "zvariant::as_value")]
     leader: u32,
     #[serde(with = "zvariant::as_value")]
@@ -115,11 +127,63 @@ struct Unit {
     #[serde(with = "zvariant::as_value", rename = "InvocationID")]
     invocation: Vec<u8>,
     #[serde(with = "zvariant::as_value")]
+    load_state: String,
+    #[serde(with = "zvariant::as_value")]
     active_state: String,
     #[serde(with = "zvariant::as_value")]
     sub_state: String,
     #[serde(with = "zvariant::as_value")]
     job: (u32, OwnedObjectPath),
+}
+
+impl Unit {
+    fn running(&self, expected: &str) -> Result<Uuid> {
+        ensure!(self.id == expected && self.load_state == "loaded" && self.active_state == "active"
+            && self.sub_state == "running" && self.job.0 == 0, "inactive or changing session unit");
+        let invocation = Uuid::from_slice(&self.invocation)?;
+        ensure!(!invocation.is_nil(), "missing session invocation");
+        Ok(invocation)
+    }
+}
+
+// Chromium's remoting/host/installer/linux/chrome-remote-desktop@.service
+// uses User=%i and PAMName=chrome-remote-desktop. Only observe that existing
+// template. Not a default desktop, launch target, or authorization to stop it.
+const REMOTE_PAM: &str = "chrome-remote-desktop";
+
+fn remote_unit(name: &str) -> Result<String> {
+    ensure!(name != "root" && name.len() <= 64
+        && name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && name.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'.')),
+        "invalid session account");
+    Ok(format!("{REMOTE_PAM}@{name}.service"))
+}
+
+fn service_owner(name: &str, user: &str, main: u32, dynamic: bool) -> Result<()> {
+    ensure!(!dynamic && name == user && main > 1, "wrong remote service owner");
+    Ok(())
+}
+
+#[derive(PartialEq, Eq)]
+struct External {
+    path: OwnedObjectPath,
+    invocation: Uuid,
+    main: u32,
+}
+
+fn login_protocol(
+    main: Option<u32>, service: &str, leader: u32, class: &str, kind: &str, display: &str,
+) -> Result<Option<Protocol>> {
+    if service != REMOTE_PAM {
+        let protocol = native_protocol(class, kind, display)?;
+        ensure!(main.is_none() || protocol.is_none(), "competing remote desktop invocation");
+        return Ok(protocol);
+    }
+    // Chromium creates PAM before it knows the X display. Permit the missing
+    // display only on that invocation's own X11 login. The peer must still
+    // be the native Xorg server in this scope, even with a display hint.
+    ensure!(main == Some(leader) && class == "user" && kind == "x11", "unverified remote login scope");
+    if display.is_empty() { Ok(Some(Protocol::X11)) } else { native_protocol(class, kind, display) }
 }
 
 trait Properties: serde::de::DeserializeOwned + Type {
@@ -279,6 +343,7 @@ struct Guest {
 struct Login {
     path: OwnedObjectPath,
     session: Session,
+    external: Option<External>,
     protocol: Protocol,
     runtime: String,
     user_service: String,
@@ -307,26 +372,53 @@ impl Guest {
             .destination(self.login.unique.as_str())?.build().await?)
     }
 
+    async fn services(&self) -> Result<ServiceManagerProxy<'_>> {
+        Ok(ServiceManagerProxy::builder(&self.bus.connection)
+            .destination(self.system.unique.as_str())?.build().await?)
+    }
+
+    async fn service<'a>(&'a self, path: &'a OwnedObjectPath) -> Result<UserServiceProxy<'a>> {
+        Ok(UserServiceProxy::builder(&self.bus.connection)
+            .destination(self.system.unique.as_str())?.path(path.as_str())?
+            .cache_properties(CacheProperties::No).build().await?)
+    }
+
     async fn invocation(&self, pid: u32, expected: &str, user_manager: bool) -> Result<Uuid> {
-        let manager = ServiceManagerProxy::builder(&self.bus.connection)
-            .destination(self.system.unique.as_str())?.build().await?;
-        let path = manager.unit_by_pid(pid).await?;
+        let path = self.services().await?.unit_by_pid(pid).await?;
         let unit: Unit = self.system.properties(&self.bus, &path).await?;
-        ensure!(unit.id == expected && unit.active_state == "active" && unit.sub_state == "running"
-            && unit.job.0 == 0, "inactive or changing session unit");
+        let id = unit.running(expected)?;
         if user_manager {
-            let service = UserServiceProxy::builder(&self.bus.connection)
-                .destination(self.system.unique.as_str())?.path(path.as_str())?
-                .cache_properties(CacheProperties::No).build().await?;
-            ensure!(service.main_pid().await? == pid, "unverified user manager");
+            ensure!(self.service(&path).await?.main_pid().await? == pid, "unverified user manager");
         }
-        let id = Uuid::from_slice(&unit.invocation)?;
-        ensure!(!id.is_nil(), "missing session invocation");
         Ok(id)
+    }
+
+    async fn external(&self, user: &User) -> Result<Option<External>> {
+        let name = remote_unit(&user.name)?;
+        let path = match self.services().await?.get_unit(&name).await {
+            Ok(path) => path,
+            Err(zbus::Error::MethodError(error, _, _))
+                if error.as_str() == "org.freedesktop.systemd1.NoSuchUnit" => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
+        let unit: Unit = self.system.properties(&self.bus, &path).await?;
+        if unit.id == name && unit.job.0 == 0 && unit.active_state == "inactive" {
+            return Ok(None);
+        }
+        let invocation = unit.running(&name)?;
+        let service = self.service(&path).await?;
+        let main = service.main_pid().await?;
+        service_owner(&user.name, &service.user().await?, main, service.dynamic_user().await?)?;
+        ensure!(service.pam_name().await? == REMOTE_PAM, "wrong remote service PAM stack");
+        Ok(Some(External { path, invocation, main }))
     }
 
     async fn snapshot(&self) -> Result<Option<Login>> {
         let manager = self.manager().await?;
+        let user_path = manager.get_user(self.uid).await?;
+        let user: User = self.login.properties(&self.bus, &user_path).await?;
+        ensure!(user.uid == self.uid, "wrong login account");
+        let external = self.external(&user).await?;
         let rows = manager.list_sessions().await?;
         ensure!(rows.len() <= 128, "login inventory exceeds bound");
         let mut selected: Option<(Protocol, Session, OwnedObjectPath)> = None;
@@ -339,28 +431,36 @@ impl Guest {
             let session: Session = self.login.properties(&self.bus, &path).await?;
             ensure!(session.id == id && session.name == name && session.user.0 == uid,
                 "login session changed");
-            let Some(protocol) = native_protocol(&session.class, &session.kind, &session.display)?
-                else { continue };
+            let Some(protocol) = login_protocol(
+                external.as_ref().map(|owner| owner.main), &session.service, session.leader,
+                &session.class, &session.kind, &session.display,
+            )? else { continue };
             select_graphical(selected.as_ref().map(|row| row.0), session.active,
                 session.locked_hint, session.remote, &session.state)?;
             selected = Some((protocol, session, path));
         }
-        let Some((protocol, session, path)) = selected else { return Ok(None) };
+        let Some((protocol, session, path)) = selected else {
+            ensure!(external.is_none(), "remote service has no verifiable login scope");
+            return Ok(None);
+        };
         ensure!(session.leader > 1 && session.timestamp_monotonic > 0
             && session.scope.ends_with(".scope")
             && manager.session_by_pid(session.leader).await? == path,
             "invalid graphical session leader");
-        let user_path = manager.get_user(self.uid).await?;
-        ensure!(session.user.1 == user_path, "session user changed");
-        let user: User = self.login.properties(&self.bus, &user_path).await?;
-        ensure!(user.uid == self.uid && user.name == session.name && user.state == "active"
-            && user.display.0 == session.id && user.display.1 == path
+        // PAMName can migrate the service's MainPID into a login1 scope.
+        // Match both authorities: the exact service still owns MainPID, and
+        // login1 plus GetUnitByPID identify its actual current scope.
+        let primary = user.display.0 == session.id && user.display.1 == path;
+        let unassigned = external.is_some() && session.display.is_empty()
+            && user.display.0.is_empty() && user.display.1.as_str() == "/";
+        ensure!(session.user.1 == user_path && user.name == session.name && user.state == "active"
+            && (primary || unassigned)
             && user.service == format!("user@{}.service", self.uid),
             "unverified graphical session user");
         runtime_path(self.uid, &user.runtime_path)?;
         let invocation = self.invocation(session.leader, &session.scope, false).await?;
         Ok(Some(Login {
-            path, session, protocol, invocation,
+            path, session, external, protocol, invocation,
             runtime: user.runtime_path, user_service: user.service,
         }))
     }
@@ -471,8 +571,14 @@ impl Candidate {
     /// kernel and manager evidence is necessary, not a protocol handshake.
     pub(crate) async fn bind<'peer>(self, peer: NativePeer<'peer>) -> Result<Workspace<'peer>> {
         let process = self.joined.during_prepare(async {
+            let display = &self.login.session.display;
+            let expected = if self.login.external.is_some() && display.is_empty() {
+                None
+            } else {
+                Some(display.as_str())
+            };
             peer.pin(self.guest.uid, self.leader.pid, self.protocol(),
-                &self.login.session.display, Path::new(&self.login.runtime))
+                expected, Path::new(&self.login.runtime))
         }).await?;
         let workspace = Workspace { candidate: self, peer, process };
         workspace.revalidate().await?;
@@ -501,6 +607,10 @@ impl Workspace<'_> {
             ensure!(manager.session_by_pid(self.process.pid).await? == login.path
                 && guest.invocation(self.process.pid, &login.session.scope, false).await? == login.invocation,
                 "display peer outside the login invocation");
+            if login.external.is_some() {
+                let rows = guest.services().await?.get_unit_processes(&login.session.scope).await?;
+                adapter::verify_xorg(&self.process, &rows)?;
+            }
             let user = &current.user_manager;
             user.check(&current.user_bus, guest.uid).await?;
             ensure!(guest.invocation(user.process.pid, &login.user_service, true).await? == current.user_invocation,
@@ -510,7 +620,7 @@ impl Workspace<'_> {
             current.user_bus.check(&Path::new(&login.runtime).join("bus"), guest.uid)?;
             current.leader.check()?;
             self.peer.revalidate(&self.process)?;
-            Ok(login.invocation)
+            Ok(login.external.as_ref().map_or(login.invocation, |owner| owner.invocation))
         }).await
     }
 }
@@ -518,6 +628,58 @@ impl Workspace<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_remote_service_is_bound_to_the_designated_account_not_a_unit_argument() {
+        assert_eq!(remote_unit("gnoppix").unwrap(), "chrome-remote-desktop@gnoppix.service");
+        assert_eq!(remote_unit("other_2").unwrap(), "chrome-remote-desktop@other_2.service");
+        for name in ["", "root", "alice@bob", "../bob", "bob\n", "a\\x2fb", "1000"] {
+            assert!(remote_unit(name).is_err());
+        }
+        assert!(service_owner("alice", "other", 72, false).is_err());
+        assert!(service_owner("alice", "alice", 0, false).is_err());
+        assert!(service_owner("alice", "alice", 72, true).is_err());
+    }
+
+    #[test]
+    fn job_reload_or_replacement_invalidates_a_live_service() {
+        let mut unit = Unit {
+            id: "desktop.service".into(),
+            load_state: "loaded".into(),
+            active_state: "active".into(),
+            sub_state: "running".into(),
+            invocation: vec![1; 16],
+            job: (0, "/".try_into().unwrap()),
+        };
+        let original = unit.running("desktop.service").unwrap();
+        assert!(unit.running("some-alias.service").is_err());
+        unit.job.0 = 8;
+        assert!(unit.running("desktop.service").is_err());
+        unit.job.0 = 0;
+        unit.load_state = "masked".into();
+        assert!(unit.running("desktop.service").is_err());
+        unit.load_state = "loaded".into();
+        unit.invocation.fill(0);
+        assert!(unit.running("desktop.service").is_err());
+        unit.invocation[0] = 2;
+        assert_ne!(original, unit.running("desktop.service").unwrap());
+    }
+
+    #[test]
+    fn pam_requires_the_main_pid_and_matching_login_service_not_just_a_shared_uid() {
+        let live = Some(41);
+        assert_eq!(login_protocol(live, REMOTE_PAM, 41, "user", "x11", "").unwrap(),
+            Some(Protocol::X11));
+        assert!(login_protocol(None, REMOTE_PAM, 41, "user", "x11", ":2").is_err());
+        assert!(login_protocol(live, REMOTE_PAM, 42, "user", "x11", "").is_err());
+        assert!(login_protocol(live, REMOTE_PAM, 41, "user", "x11", "other:2").is_err());
+        assert!(login_protocol(live, "login", 41, "user", "x11", ":3").is_err());
+        assert!(login_protocol(None, "login", 41, "user", "x11", "").is_err());
+        assert!(login_protocol(live, REMOTE_PAM, 41, "user", "wayland", ":2").is_err());
+        assert!(login_protocol(live, REMOTE_PAM, 41, "background", "unspecified", "").is_err());
+        assert_eq!(login_protocol(None, "login", 41, "user", "wayland", ":3").unwrap(),
+            Some(Protocol::Wayland));
+    }
 
     #[test]
     fn an_xwayland_display_is_not_a_second_protocol() {
