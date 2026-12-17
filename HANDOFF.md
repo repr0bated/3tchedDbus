@@ -2,6 +2,12 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-17 14:01Z — Claude `gnoppix-crd-review` — login upgrade settings restored
+
+- Owner approved. `/etc/op-dbus/env/OP_BROWSER_LOGIN_UPGRADE_SESSION_ID` and `OP_BROWSER_LOGIN_UPGRADE_RECEIPT_SHA256` are back to their pre-Gnoppix values (owner's session `fb86888e…`, release-461 receipt `7aabc686…`, already finished 2026-12-14), root 0:0 0600, nlink 1. The Gnoppix values are kept as `*.gnoppix-20261217T1400Z`; the earlier `*.bak-gnoppix-20261217T1145Z` copies stay.
+- Bridge restarted once at 13:59:21Z (pid 23881, environment carries the restored values); route adapter ready again at 13:59:49Z. Gnoppix sign-ins no longer start the upgrade.
+- Still open: settle operation `9eeb95e4…`; remove `gnx`; then the retire grant, root approval file and the one run, each waiting for the owner.
+
 ## 2026-12-17 14:00Z — Claude `gnoppix-crd-review` — Gnoppix root upgraded; operation outcome unknown
 
 - 12:00:06Z: a Gnoppix (`c56fdfc5…`) browser sign-in, sent from the off-design antix1 netns `gnx`/`wgx` (10.0.0.20), ran `upgrade_own_native_root` once. On disk it took effect: `containers/Gnoppix` is subvol 381, parent `6b132c7f…` (`images/@gnoppix-successor-20261217`); the old root is kept as `containers/.Gnoppix.upgrade-2052dccb…`; Gnoppix RUNNING with chrome-remote-desktop running.
@@ -806,7 +812,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
-| Claude `gnoppix-crd-review` | Review of e04ba209: `runtime_identity_retirement.rs`, `runtime_fuse.rs` retirement mount, `op-guest-backend` retire_crd/crd_systemd/crd_packagekit, FUSEFS.md runbook | HANDED — review done, fixes 4b93d984, 2968397b, 34a5f11e and 53414421 pushed. Golden release 478 (`b6ee8f38`) live; Gnoppix root upgraded at 12:00Z onto `@gnoppix-successor-20261217`, operation `9eeb95e4…` outcome unknown (14:00Z entry). Next: settle that record, point the login upgrade back; then retire grant, approval file and the one run, each waiting for the owner. | 2026-12-17 14:00Z |
+| Claude `gnoppix-crd-review` | Review of e04ba209: `runtime_identity_retirement.rs`, `runtime_fuse.rs` retirement mount, `op-guest-backend` retire_crd/crd_systemd/crd_packagekit, FUSEFS.md runbook | HANDED — review done, fixes 4b93d984, 2968397b, 34a5f11e and 53414421 pushed. Golden release 478 (`b6ee8f38`) live; Gnoppix root upgraded at 12:00Z onto `@gnoppix-successor-20261217`, operation `9eeb95e4…` outcome unknown; login upgrade settings restored 13:59Z (14:01Z entry). Next: settle that record; then retire grant, approval file and the one run, each waiting for the owner. | 2026-12-17 14:01Z |
 | Codex `gnoppix-crd-retire` | RuntimeAdmission: identity_sled schema, bridge owner/admission, operator instructions and shared record. ProvisioningIntegration: op-plugins guest runner. | ACTIVE — host source handed to Main; coordinated review and publication pending. No approval file, grants, deployment or guest actions. | 2026-12-17 09:27Z |
 | Codex `browser-desktop-v1` | `.kiro/specs/browser-desktop/`, `op-plugins`, `op-cozo-store`, `_3tched-fs`, `op-grpc-bridge`, 3tched.com container chat | BLOCKED — 13/38 implemented in source only, not tested or deployed. Task 13 awaits approval for restricted D-Bus service and guest policy/packaging. | 2026-12-17 09:02Z |
 | Claude `wiki-refresh-20261214` | Wiki and crate graph refresh after every dev commit | DONE — post-commit background refresh, stub-free generator, event references removed from the book. | 2026-12-14 12:28Z |
