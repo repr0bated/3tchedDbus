@@ -1,5 +1,13 @@
 # Agent handoff
 
+## 2026-12-17 22:30Z — Claude `turn-tracked-canvas` — the chat canvas comes from the tracker
+
+Cause: Gnoppix asked to "render the xfce gnoppix desktop". The live `ui_render` agent (and `control_plane`, `subsidiary_25b5523c…`) has `risk_profile = "shell"` in `/var/lib/zeroclaw/config.toml` (hand change, backups `config.toml.pre-shell-20261209T061654Z`, `…pre-shell-allow-all-20261209T135503Z`), so ZeroClaw's own shell ran as root on the host outside the identity MCP, tracker, JEV and receipts. The model then wrote a ```spec fence describing a desktop, the door passed it straight to the browser as `data-spec`, and the UI saved it as a candidate. No desktop was running.
+
+Source on dev: identity MCP records each completed tracked call on its running turn (`chat_stream::record_call`). `chat_sdk.Turn` returns `tracked` (operation id, tool, outcome, ledger hash) and `view`: a canvas `turn_view` builds from those calls (a card and result table per call), with the model's drawing above only when the turn made a tracked call and the sealed canvas rules admit it. A drawing with no tracked call becomes a "Nothing was drawn" card. The door no longer draws fences from text; it sends the receipt's `view` as `data-spec` patches. `identity-gateway-config.sh` now puts `ui_render` and `identity_<hex>` agents on `identity_mcp_only`.
+
+Not done (Jeremy's yes): reseal and release (the `TurnOutput` schema changed); the live gateway config change of those three agents from `shell` to `identity_mcp_only`, which needs the gateway stopped. `cargo check -p op-plugins -p op-grpc-bridge --tests` passes for this change, run in a throwaway worktree because dev itself does not compile (browser-desktop work, not touched here): `_3tched-fs/src/mounted/stop.rs` lacks `anyhow::Context`; in `op-grpc-bridge`, `container_ui_door.rs` `router` lacks its closing brace, `desktop_agent.rs` lacks `uuid::Uuid` and its confirm block's `Ok(())`, `desktop_socket.rs:107` has one `?` too many, and `desktop_stop.rs` builds `BOARD` with non-const `HashMap::new` in a static. The build script also needs a readable `THREETCHED_CONFIG_DIR` (the default is root-only).
+
 ## 2026-12-17 20:20Z — Grok `browser-desktop-21` — door binds open, no frames
 
 The guest `/api/desktop` upgrade now discovers `browser_desktop.open`, binds that call and its guard to the carrier, and submits `{}`. The agent receives the guard only after Prepare. Receipt confirmation requires the matching operation, and a failed confirm is no longer discarded. Denied, Off, busy, already in use, unavailable and unknown are separate wire states. Startup and consent share the 30-second Open deadline. The socket emits no frames.
@@ -955,6 +963,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
+| Claude `turn-tracked-canvas` | Chat turn canvas from tracked calls: `op-plugins` chat_sdk `TurnOutput`, `op-grpc-bridge` chat_stream, identity_mcp, gateway_chat, turn_view, container_ui_door; `deploy/provisioning/identity-gateway-config.sh` agent list | WAITING — source committed on dev, `cargo check` clean. Reseal/release and the live gateway config change wait for Jeremy's yes. | 2026-12-17 22:50Z |
 | Codex `browser-desktop-16` | DesktopWire: guest door, mounted settings and host stop evidence. | ACTIVE — task 16 only. Source and regression definitions; no checks, live changes, guest packaging or permissions. | 2026-12-17 19:10Z |
 | Codex `browser-desktop-15` | DesktopWire: `op-grpc-bridge`, `_3tched-fs` and `op-cozo-store` mode mutation, confirmation and admission fence. | HANDED — 16/38 in source only. No checks, configuration or live changes. Next: task 16. | 2026-12-17 19:08Z |
 | Codex `browser-desktop-14` | DesktopWire: `crates/op-grpc-bridge` and `_3tched-fs` guarded launch/lifetime; GuestPolicy: guest owner and fixed-unit boundary. | HANDED — 15/38 in source only. No checks, installation or live changes. Next: task 15. | 2026-12-17 18:54Z |

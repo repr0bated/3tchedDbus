@@ -1138,6 +1138,8 @@ struct Ending {
     status: TurnStatus,
     text: String,
     metadata: Value,
+    /// The canvas the turn built from its tracked calls (`turn_view`).
+    view: Option<Value>,
 }
 
 /// The turn's end from its `chat_sdk.Turn` receipt, or the error the browser
@@ -1175,15 +1177,19 @@ fn turn_ending(
             "input_tokens": count("input_tokens"),
             "output_tokens": count("output_tokens"),
             "status": result["status"],
+            "tracked": result.get("tracked").cloned().unwrap_or_else(|| json!([])),
         }),
+        view: result.get("view").filter(|view| view.is_object()).cloned(),
     })
 }
 
 /// The chat turn as one ordered AI SDK UI message stream: `start`; then, as
 /// the turn's live view grows, its parts, with the answer text through the
-/// fenced-spec transform (spec lines arrive as `data-spec` patches), and this
+/// fenced-spec transform (spec lines are taken out of the prose), and this
 /// container's committed SHM plugin state as `data-state` frames (re-read
-/// from the mount, as `Subscribe` does); then the end its receipt records.
+/// from the mount, as `Subscribe` does); then the canvas the turn's receipt
+/// carries, built from its tracked calls, as `data-spec` patches; then the
+/// end its receipt records.
 /// When the browser goes away first, the call is asked to stop.
 async fn render_turn(
     pinned: PinnedUi,
@@ -1347,8 +1353,9 @@ impl LiveTurn {
         }
     }
 
-    /// Answer text through the fenced-spec transform: prose as `text-*`, spec
-    /// lines as `data-spec` patches.
+    /// Answer text through the fenced-spec transform: prose as `text-*`. Spec
+    /// lines are not drawn from the text: the canvas is the receipt's view,
+    /// which the turn builds from its tracked calls (`finish`).
     fn text(&mut self, text: &str, out: &mut Vec<Value>) {
         if text.is_empty() {
             return;
@@ -1373,12 +1380,7 @@ impl LiveTurn {
                     }
                     out.push(json!({ "type": "text-delta", "id": format!("text-{}", self.text_id), "delta": text }));
                 }
-                RenderEvent::Patch(patch) => {
-                    self.close_text(out);
-                    out.push(
-                        json!({ "type": "data-spec", "data": { "type": "patch", "patch": patch } }),
-                    );
-                }
+                RenderEvent::Patch(_) => self.close_text(out),
             }
         }
     }
@@ -1405,16 +1407,18 @@ impl LiveTurn {
     }
 
     /// The rest of the answer the live view did not show (it is a prefix of
-    /// the receipt's answer), then how the turn ended.
+    /// the receipt's answer), the receipt's canvas, then how the turn ended.
     fn finish(mut self, ending: Result<Ending, String>) -> Vec<Value> {
         let mut out = Vec::new();
+        let mut view = None;
         let last = match ending {
-            Ok(ending) => match ending.status {
+            Ok(mut ending) => match ending.status {
                 TurnStatus::Complete | TurnStatus::Aborted => {
                     if let Some(rest) = ending.text.strip_prefix(self.raw.as_str()) {
                         self.text(rest, &mut out);
                     }
                     if ending.status == TurnStatus::Complete {
+                        view = ending.view.take();
                         json!({ "type": "finish", "messageMetadata": ending.metadata })
                     } else {
                         json!({ "type": "abort" })
@@ -1432,6 +1436,9 @@ impl LiveTurn {
         };
         self.settle_text(&mut out);
         self.close_reasoning(&mut out);
+        for patch in view.iter().flat_map(crate::turn_view::patches) {
+            out.push(json!({ "type": "data-spec", "data": { "type": "patch", "patch": patch } }));
+        }
         out.push(last);
         out
     }

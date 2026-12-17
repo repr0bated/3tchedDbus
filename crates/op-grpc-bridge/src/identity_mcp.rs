@@ -487,6 +487,16 @@ async fn tools_call(
         .await
     {
         Ok(completed) => {
+            // The turn draws its canvas from the calls the tracker ran for it.
+            let record = op_plugins::state_plugins::chat_sdk::TrackedCall {
+                operation_id: completed.receipt.operation_id.clone(),
+                tool: format!("{plugin}.{method}"),
+                outcome: completed.receipt.outcome.clone(),
+                event_hash: completed.receipt.terminal_event_hash.clone(),
+            };
+            if !crate::chat_stream::record_call(parent, record, &completed.result) {
+                tracing::debug!(tool = %format!("{plugin}.{method}"), "tracked call is not drawn on its turn");
+            }
             let text = serde_json::to_string(&completed.result).unwrap_or_else(|_| "null".into());
             Ok(tool_result(&text, false))
         }
@@ -656,7 +666,10 @@ operation per line (no other text) that builds a json-render spec {{\"root\":\"<
 Every element has type, props and children (ids of other elements). Use only these components, and give \
 each one props that satisfy its props schema (include every required prop; use null where allowed):\n{catalog}\n\
 Never put JSON, code or instructions for the user outside the spec fence, and never explain the JSON. \
-Do not tell the user how to build anything: draw it."
+Do not tell the user how to build anything: draw it.\n\
+The canvas stands on tracked calls only. Get every fact you draw from a tool call first: the bridge draws \
+each tracked call's result under your drawing, and a drawing made in a turn with no tool call is not shown. \
+Draw only what those results say; never draw an illustration of something no result returned."
     ))
 }
 

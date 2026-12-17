@@ -158,6 +158,7 @@ pub mod tls_door;
 #[cfg(test)]
 #[path = "tracker_hub_tests.rs"]
 mod tracker_hub_tests;
+pub(crate) mod turn_view;
 pub(crate) mod ui_render_stream;
 #[path = "xray_methods.rs"]
 pub(crate) mod xray_methods;

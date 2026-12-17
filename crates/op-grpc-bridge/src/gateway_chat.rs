@@ -189,7 +189,15 @@ pub(crate) async fn turn(
             }
         }
     };
-    let output = progress.finish(end, &live);
+    let mut output = progress.finish(end, &live);
+    // The turn returns what the tracker ran for it: the record of each tracked
+    // call and, for a complete answer, the canvas drawn from their results.
+    let calls = live.calls();
+    output.tracked = calls.iter().map(|call| call.record.clone()).collect();
+    if output.status == TurnStatus::Complete {
+        let validator = canvas_validator(ctx);
+        output.view = crate::turn_view::build(&output.text, &calls, validator.as_ref());
+    }
     Ok(BackendOutcome {
         result: serde_json::to_value(output)?,
         state: BackendStateUpdate::Unchanged,
@@ -379,6 +387,20 @@ pub(crate) async fn agent_exists(alias: &str) -> Result<bool> {
         }
         status => bail!("chat gateway config read returned HTTP {status}"),
     }
+}
+
+/// The sealed chat canvas rules. `None` when the renderer is not sealed here;
+/// the turn then draws only its tracked calls, never the model's drawing.
+fn canvas_validator(
+    ctx: &BackendContext<'_>,
+) -> Option<op_plugins::state_plugins::json_render::chat_canvas::ChatCanvasValidator> {
+    let renderer =
+        crate::catalog::Catalog::sealed_plugin(ctx.runtime.catalog_dir(), "json_render").ok()?;
+    op_plugins::state_plugins::json_render::chat_canvas::ChatCanvasValidator::from_pinned_schema_json(
+        renderer.sealed_schema_json.as_deref()?,
+    )
+    .map_err(|error| tracing::warn!(error = %format!("{error:#}"), "chat canvas rules unavailable"))
+    .ok()
 }
 
 /// The loopback gateway, the agent for this identity and mode, and the
@@ -887,6 +909,8 @@ impl Progress {
             output_tokens: 0,
             tool_calls: self.tool_calls,
             status: TurnStatus::Complete,
+            view: None,
+            tracked: Vec::new(),
         };
         let failed = |output: &mut TurnOutput, reason: String| {
             live.push(json!({ "type": "error", "errorText": reason }));
@@ -956,8 +980,8 @@ fn shown(value: &Value) -> Value {
 }
 
 /// Sent once when a render turn stops on a shell fence. Not a user message.
-const SPEC_RETRY: &str = "That bash block did not run. Call the shell tool with the command. Do not paste a bash fence and stop. \
-When the view is ready, write a ```spec fence of JSON Patch lines from the catalog.";
+const SPEC_RETRY: &str = "That bash block did not run. There is no shell here: get the facts by calling your tools, which the tracker runs. \
+Do not paste a bash fence and stop. When the view is ready, write a ```spec fence of JSON Patch lines from the catalog.";
 
 /// The text the turn would show: streamed chunks, or the gateway's full reply.
 fn answer_text<'a>(progress: &'a Progress, end: &'a End) -> &'a str {

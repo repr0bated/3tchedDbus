@@ -64,6 +64,29 @@ pub struct TurnOutput {
     /// Tool calls the agent made in this turn.
     pub tool_calls: u32,
     pub status: TurnStatus,
+    /// The turn's canvas, a json-render spec of chat canvas components that
+    /// the bridge builds from the calls the tracker ran for this turn. A
+    /// canvas the model drew is part of it only when the turn made a tracked
+    /// call. Absent when the turn made no tracked call and drew nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<serde_json::Value>,
+    /// The tracked calls the turn made, in the order they completed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tracked: Vec<TrackedCall>,
+}
+
+/// One call the tracker ran for a turn (a child operation of the turn).
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TrackedCall {
+    /// The call's operation id.
+    pub operation_id: String,
+    /// `plugin.method`.
+    pub tool: String,
+    /// The receipt's outcome.
+    pub outcome: String,
+    /// The receipt's terminal ledger event hash.
+    pub event_hash: String,
 }
 
 static KIND: SdkCliKind = SdkCliKind {

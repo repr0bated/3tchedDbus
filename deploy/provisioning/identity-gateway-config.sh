@@ -50,11 +50,13 @@ gateway_listening() {
     grep -q . "$T/ss.out"
 }
 
+# Every chat agent: its tools are the identity MCP only, so each tool call
+# goes through the execution tracker and the turn's canvas is drawn from it.
 is_identity_agent() {
     case "$1" in
-        dashboard|accountability|control_plane) return 0 ;;
+        dashboard|accountability|control_plane|ui_render) return 0 ;;
     esac
-    printf '%s' "$1" | grep -Eq '^subsidiary_[0-9a-fA-F]{32}$'
+    printf '%s' "$1" | grep -Eq '^(subsidiary|identity)_[0-9a-fA-F]{32}$'
 }
 
 require_secret_file() {

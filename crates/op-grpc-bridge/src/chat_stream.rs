@@ -19,6 +19,7 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use op_plugins::state_plugins::chat_sdk::TrackedCall;
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -28,6 +29,17 @@ const LIVE_TURNS: usize = 256;
 const STALE: Duration = Duration::from_secs(15 * 60);
 /// Bound on one turn's parts as JSON, well under the 1 MiB a mount reads.
 const LIVE_BYTES: usize = 256 * 1024;
+/// Tracked calls one turn keeps; later calls still run but are not drawn.
+const TURN_CALLS: usize = 64;
+/// Bound on one call's result as JSON; a larger one is kept as its size.
+const CALL_RESULT_BYTES: usize = 64 * 1024;
+
+/// A call the tracker ran for a turn, with its result as the model got it.
+#[derive(Debug, Clone)]
+pub(crate) struct TurnCall {
+    pub(crate) record: TrackedCall,
+    pub(crate) result: Value,
+}
 
 struct Turn {
     parts: Vec<Value>,
@@ -39,6 +51,7 @@ struct Turn {
     /// The document for `revision`, built on the first read after a change.
     document: Option<(u64, Vec<u8>)>,
     cancel: watch::Sender<bool>,
+    calls: Vec<TurnCall>,
 }
 
 static TURNS: LazyLock<Mutex<HashMap<Uuid, Turn>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -79,6 +92,7 @@ pub(crate) fn open(operation: Uuid) -> TurnGuard {
                 touched: Instant::now(),
                 document: None,
                 cancel,
+                calls: Vec::new(),
             },
         );
     }
@@ -129,6 +143,15 @@ impl TurnGuard {
         turn.touched = Instant::now();
     }
 
+    /// The calls the tracker ran for this turn so far, in completion order.
+    pub(crate) fn calls(&self) -> Vec<TurnCall> {
+        TURNS
+            .lock()
+            .ok()
+            .and_then(|turns| turns.get(&self.operation).map(|turn| turn.calls.clone()))
+            .unwrap_or_default()
+    }
+
     /// Resolves once the turn's caller cancels it.
     pub(crate) async fn cancelled(&self) {
         let mut cancelled = self.cancelled.clone();
@@ -161,6 +184,29 @@ fn escaped_len(text: &str) -> usize {
             .filter(|byte| *byte < 0x20 || matches!(byte, b'"' | b'\\'))
             .count()
             * 5
+}
+
+/// Keep one completed tracked call on its running turn. `false` when no turn
+/// with this operation id runs here or it already keeps `TURN_CALLS`.
+pub(crate) fn record_call(turn: Uuid, record: TrackedCall, result: &Value) -> bool {
+    let Ok(mut turns) = TURNS.lock() else {
+        return false;
+    };
+    let Some(open) = turns.get_mut(&turn) else {
+        return false;
+    };
+    if open.calls.len() >= TURN_CALLS {
+        return false;
+    }
+    let size = serde_json::to_string(result).map_or(usize::MAX, |text| text.len());
+    let result = if size <= CALL_RESULT_BYTES {
+        result.clone()
+    } else {
+        Value::String(format!("[{size} bytes, not shown]"))
+    };
+    open.calls.push(TurnCall { record, result });
+    open.touched = Instant::now();
+    true
 }
 
 /// Cancel a running turn. `false` when no turn with this operation id runs.
@@ -234,6 +280,27 @@ mod tests {
         let live = parts(operation);
         assert_eq!(live.as_array().unwrap().len(), 1);
         assert!(!live[0]["delta"].as_str().unwrap().ends_with('b'));
+    }
+
+    #[test]
+    fn calls_are_kept_on_their_turn_only() {
+        let operation = Uuid::new_v4();
+        let record = |id: &str| TrackedCall {
+            operation_id: id.into(),
+            tool: "incus.list".into(),
+            outcome: "completed".into(),
+            event_hash: "ab".repeat(32),
+        };
+        assert!(!record_call(operation, record("a"), &json!({})));
+        let turn = open(operation);
+        assert!(record_call(operation, record("a"), &json!({"n": 1})));
+        assert!(record_call(operation, record("b"), &json!("x".repeat(CALL_RESULT_BYTES))));
+        let calls = turn.calls();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(calls[0].result["n"], 1);
+        assert!(calls[1].result.as_str().unwrap().ends_with("not shown]"));
+        drop(turn);
+        assert!(!record_call(operation, record("c"), &json!({})));
     }
 
     #[tokio::test]
