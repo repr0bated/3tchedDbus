@@ -801,12 +801,12 @@
           "op-perspective-tls-projector"
         ],
         "has_lib": true,
-        "rs_files": 294,
-        "loc": 177390,
-        "tests": 1020,
-        "unsafe_refs": 326,
+        "rs_files": 296,
+        "loc": 178143,
+        "tests": 1026,
+        "unsafe_refs": 331,
         "todo": 144,
-        "unwrap_expect": 2556
+        "unwrap_expect": 2562
       }
     },
     {
@@ -2377,8 +2377,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-17T07:36:54Z",
-        "commit": "aa2c333eb98a5c6c811bffdb439f070bf12a437c",
+        "generated_at": "2026-12-17T07:51:10Z",
+        "commit": "6fb4fefbbb73c7144d692f2b5703b3f9ce5d671d",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -7104,6 +7104,15 @@
       }
     },
     {
+      "id": "mod:crates/op-grpc-bridge/src/desktop_adapter.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-grpc-bridge",
+        "kind": "src",
+        "loc": 201
+      }
+    },
+    {
       "id": "mod:crates/op-grpc-bridge/src/desktop_authority.rs",
       "label": "module",
       "props": {
@@ -7128,6 +7137,15 @@
         "crate": "op-grpc-bridge",
         "kind": "src",
         "loc": 875
+      }
+    },
+    {
+      "id": "mod:crates/op-grpc-bridge/src/desktop_workspace.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-grpc-bridge",
+        "kind": "src",
+        "loc": 551
       }
     },
     {
@@ -7532,7 +7550,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 183
+        "loc": 184
       }
     },
     {
@@ -22166,6 +22184,12 @@
     {
       "src": "crate:op-grpc-bridge",
       "rel": "contains",
+      "dst": "mod:crates/op-grpc-bridge/src/desktop_adapter.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-grpc-bridge",
+      "rel": "contains",
       "dst": "mod:crates/op-grpc-bridge/src/desktop_authority.rs",
       "props": {}
     },
@@ -22179,6 +22203,12 @@
       "src": "crate:op-grpc-bridge",
       "rel": "contains",
       "dst": "mod:crates/op-grpc-bridge/src/desktop_wire.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-grpc-bridge",
+      "rel": "contains",
+      "dst": "mod:crates/op-grpc-bridge/src/desktop_workspace.rs",
       "props": {}
     },
     {
