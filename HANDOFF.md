@@ -1,5 +1,13 @@
 # Agent handoff
 
+## 2026-12-17 19:55Z — Grok `browser-desktop-18` — door binary and charges
+
+The stop check now compares the caller with `/proc/<init pid>/root/usr/local/libexec/op-dbus/bin/op-grpc-bridge` and requires the caller's pid namespace to be that init's, not the host bridge's. The host copy of the binary is not the pin. `d37b69e9` compared those inodes and rejected the real door.
+
+[Task 18](.kiro/specs/browser-desktop/tasks.md) keeps a committed generation when guest evidence is missing. A proven exit releases only that generation, once. A different live generation does not replace it, and disconnect does not drop the workspace charge. Counters are totals only. No tests or builds were run.
+
+Next: task 20. Do not free a charge because the bridge restarted.
+
 ## 2026-12-17 19:45Z — Grok `browser-desktop-17` — settings UI, source only
 
 [Task 17](.kiro/specs/browser-desktop/tasks.md) is 18/38 in source only. `session.watchDesktop()` subscribes with plugin id `browser_desktop` only. `DesktopSettings.svelte` shows committed mode, phase and revision from that feed, asks before turn-off, and does not show a saved state until a later frame matches the receipt. Disconnect does not call `set_mode`. Open stays disabled while Off, unknown, stopping, or stop pending, and enabling on demand does not open. The UI files are in `/srv/git/3tched.com` and are not committed: that repository’s pre-commit checks were not approved. No tests or builds were run.

@@ -5,8 +5,8 @@ Use the [requirements](requirements.md) and [design](design.md) together.
 Target the desktop **already installed in Gnoppix**. No separate browser page,
 replacement desktop, second login or automatic graphical startup.
 
-**Integration status:** 18/38 implemented in source only, not tested or deployed.
-Next: task 18. Tasks 20–38 await their prerequisites. No viewer route
+**Integration status:** 19/38 implemented in source only, not tested or deployed.
+Next: task 20. Tasks 21–38 await their prerequisites. No viewer route
 is registered. The guest agent uses `desktop_workspace` and `desktop_adapter`;
 the door handoff, `desktop_wire` and `desktop_socket` still need tasks 21 and
 25 to connect running chat to the guest. Unused-code warnings are possible
@@ -159,7 +159,8 @@ approval. Updating the release pin is a later, separate gate.
   - **Verify:** Cover keyboard access, read-only callers, changing revisions, cancelled confirmation, pending shutdown, authoritative refresh and enable without auto-open. Preserve the conversation and draft.
   - _Requirements: 3.3, 5.1, 7.1–7.5_
 
-- [ ] 18. Reconcile resident and pending charges after failure or restart.
+- [x] 18. Reconcile resident and pending charges after failure or restart.
+  - **Source only:** Restart reloads committed generations and treats missing guest evidence as unknown, so it does not free them. `Gone` releases only the named generation and a repeat does not release another. A different live generation is not adopted. Disconnect still drops only the viewer. Counters are resident, start, and viewer totals. No tests were run.
   - **After:** 14, 16. **Files:** `B/{runtime_desktop,desktop_capacity,desktop_workspace,desktop_policy}.rs`.
   - **Accept:** Reconstruct resident workspaces and uncertain jobs from committed ownership and guest lifecycle evidence before reopening admission. Track exits after a viewer disconnects. Free only the corresponding resource by generation. Publish only bounded counters and refusal classes.
   - **Verify:** Restart accounting during a start, detached session and pending stop. Simulate duplicate exits, missing evidence and reduced limits. No double release, uncharged workspace, silent eviction or disclosure across identities.
