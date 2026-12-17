@@ -141,7 +141,8 @@ replacement desktop, second login or automatic graphical startup.
 
 ## Stream one display protocol at a time
 
-- [ ] 19. Implement the shared bounded desktop wire format.
+- [x] 19. Implement the shared bounded desktop wire format.
+  - **Source only:** The paired TypeScript codec and tests in 3tched.com remain uncommitted pending approval for that repository’s required pre-commit checks.
   - **After:** 7. **Files:** `B/{lib,desktop_wire}.rs`, `UI/desktop/{wire,wire.test}.ts`.
   - **Accept:** Implement matching Rust and TypeScript codecs for `3tched.desktop.v1`. Validate kind, direction, sequence, epoch, geometry, cursor mode, length and overflow before allocation. Limit messages to 64 KiB outbound and 4 KiB inbound within carrier bounds. No protocol or desktop selector.
   - **Verify:** Use common byte vectors for fragmented reads, truncated headers, size edges, wrong direction, wrap, unknown kinds, invalid dimensions and out-of-order events. Reject before effects.
