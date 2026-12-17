@@ -7,7 +7,7 @@
 | Path | `crates/op-plugins` |
 | Package | `op-plugins` |
 | Workspace member | yes |
-| Source lines | 170037 |
+| Source lines | 171010 |
 | Entry | `crates/op-plugins/src/lib.rs` |
 
 ## Crate documentation
@@ -38,10 +38,13 @@ Features:
 ## Source files
 
 Each file's first `//!` line and its top-level `pub` items, read from the source.
-The first 60 of 177 files, in path order.
+The first 60 of 180 files, in path order.
 
 - `crates/op-plugins/src/auto_create.rs`: Auto-Discovery and Creation of Plugins Public: struct `SystemdAutoCreator`, struct `AutoPlugin`.
 - `crates/op-plugins/src/bin/opblob.rs`: opblob — drive the schema→blob→catalog→btrfs pipeline from the shell.
+- `crates/op-plugins/src/bin/op-guest-backend/crd_packagekit.rs`: One installed package, with the exact ID returned by the guest. The
+- `crates/op-plugins/src/bin/op-guest-backend/crd_systemd.rs`: The Debian prerm stops both CRD template families, plus the service
+- `crates/op-plugins/src/bin/op-guest-backend/retire_crd.rs`: Fixed guest half of the single-use host admission. No unit, user,
 - `crates/op-plugins/src/bin/op-guest-backend.rs`: One native operation inside an identity-owned guest. The host admits and
 - `crates/op-plugins/src/bin/op-guest-backend/service.rs`: The subsidiary boots systemd; only its own system bus is reachable here.
 - `crates/op-plugins/src/bin/op-mail-admin.rs`: Private Postfix/Dovecot administration D-Bus peer for `mail-3tched`.
@@ -94,9 +97,6 @@ The first 60 of 177 files, in path order.
 - `crates/op-plugins/src/state_plugins/execution_delegation.rs`: Schema-owned authority for delegating an admitted requestor operation to Public: PLUGIN_NAME `&str`, MANAGE_CAPABILITY `&str`, READ_CAPABILITY `&str`, RESOLVE_CAPABILITY `&str`, enum `CanonicalExecutorRole`, struct `BindExecutorInput`, struct `RevokeExecutorInput`, struct `ListExecutorsInput`, struct `ResolveExecutorInput`, struct `DelegationOwnerProof`, struct `ExecutionDelegationBinding`, struct `BindExecutorOutput`, and 6 more.
 - `crates/op-plugins/src/state_plugins/fail2ban_methods.rs`: Native Fail2ban control-socket adapter. Public: struct `Fail2banMethods`.
 - `crates/op-plugins/src/state_plugins/fail2ban.rs`: Fail2ban control-plane schema. Public: struct `Fail2banState`, struct `JailInput`, struct `BanIpInput`, enum `MonitorSourceKind`, struct `JailStatusOutput`, struct `BanIpOutput`, struct `UnbanIpOutput`, struct `ReloadOutput`, struct `Fail2banPlugin`.
-- `crates/op-plugins/src/state_plugins/freedesktop.rs`: FreeDesktop Plugin Public: struct `GetManagedObjectsInput`, struct `GetPropertyInput`, struct `GetAllPropertiesInput`, struct `SetPropertyInput`, struct `IntrospectInput`, struct `PingInput`, struct `GetMachineIdInput`, struct `ManagedPluginObject`, struct `GetManagedObjectsOutput`, struct `GetPropertyOutput`, struct `GetAllPropertiesOutput`, struct `SetPropertyOutput`, and 10 more.
-- `crates/op-plugins/src/state_plugins/full_system.rs`: Full System State Plugin Public: struct `FullSystemState`, struct `SystemInfo`, struct `NetworkState`, struct `InterfaceInfo`, struct `RouteInfo`, struct `BridgeInfo`, struct `ServiceState`, struct `PackageInfo`, struct `UserInfo`, struct `StorageState`, struct `MountInfo`, struct `BlockDeviceInfo`, and 4 more.
-- `crates/op-plugins/src/state_plugins/fuse.rs`: fuse.rs — the libfuse plugin as ONE file. Public: enum `FuseError`, struct `StrBool`, struct `StrInt`, FUSE_KERNEL_VERSION `u32`, FUSE_KERNEL_MINOR_VERSION `u32`, FUSE_ROOT_ID `u64`, FUSE_MIN_READ_BUFFER `u32`, enum `FuseExtType`, enum `FuseOpcode`, enum `FuseNotifyCode`, enum `FuseUringCmd`, struct `FuseAttr`, and 440 more.
 
 ## Path dependencies
 
