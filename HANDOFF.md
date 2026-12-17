@@ -2,6 +2,14 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-17 10:55Z — Claude `gnoppix-crd-review` — release path for the Gnoppix runner
+
+- Owner approved the release (10:34Z) and chose a successor root for the guest (10:46Z). Stopped before any build, seal or live change.
+- Running `Gnoppix` (subvolume 378) was snapshotted on 2026-12-14 from image `@gnoppix-26-20261214` (376). Both hold the same pre-retirement `op-guest-backend` (`96170a39…`). `chrome-remote-desktop` is installed only in the running root, not in the image.
+- `deploy/provisioning/16-stage-golden-runtime.sh` and `17-…` make successors of an imported seed only, never install `op-guest-backend` (the successor inherits the base seed's runner) and pin a fixed bridge digest (`0baa6b9f…`) that a new build will not match. A Gnoppix image comes from `prepare-gnoppix-template.sh` (untracked, another agent's) plus `finish-resolute-template.sh`. Any seed-based successor therefore lacks CRD: switching Gnoppix to it would remove CRD without the operation and leave nothing for it to retire.
+- Golden still defaults `GOLDEN_SOURCE_REPO` to `odbus-verified`; build 3tchedDbus with the override from a clean worktree, since the working tree carries other agents' uncommitted edits.
+- Next: owner choice between a successor snapshot of the running Gnoppix root with the new runner and an installation receipt (new tooling, one guest restart), or an in-place installer (new tooling, runbook rule change). Either needs code review before use.
+
 ## 2026-12-17 10:02Z — Claude `gnoppix-crd-review` — review of e04ba209
 
 - Fixed `4b93d984`: the guest runner refused to activate PackageKit, which exits when idle, so `Guest::open` would fail after the host had spent the one-use reservation and recorded `unknown` for a run that changed nothing. `retire_crd.rs` now starts only `org.freedesktop.PackageKit` through the guest system bus, then pins and checks its root owner as before; systemd and login1 are never activated. [Runbook](docs/FUSEFS.md#one-use-gnoppix-chrome-remote-desktop-retirement) step 2 now asks for an installed, activatable PackageKit service, not a running daemon.
@@ -755,7 +763,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
-| Claude `gnoppix-crd-review` | Review of e04ba209: `runtime_identity_retirement.rs`, `runtime_fuse.rs` retirement mount, `op-guest-backend` retire_crd/crd_systemd/crd_packagekit, FUSEFS.md runbook | HANDED — review done, fixes 4b93d984 and 2968397b pushed, retirement regressions pass (43). Release, grants, approval file and the one run wait for the owner. | 2026-12-17 10:33Z |
+| Claude `gnoppix-crd-review` | Review of e04ba209: `runtime_identity_retirement.rs`, `runtime_fuse.rs` retirement mount, `op-guest-backend` retire_crd/crd_systemd/crd_packagekit, FUSEFS.md runbook | HANDED — review done, fixes 4b93d984 and 2968397b pushed, retirement regressions pass (43). Release stopped before build: no route installs the new runner into the running Gnoppix root (see 10:55Z entry). Grants, approval file and the one run wait for the owner. | 2026-12-17 10:55Z |
 | Codex `gnoppix-crd-retire` | RuntimeAdmission: identity_sled schema, bridge owner/admission, operator instructions and shared record. ProvisioningIntegration: op-plugins guest runner. | ACTIVE — host source handed to Main; coordinated review and publication pending. No approval file, grants, deployment or guest actions. | 2026-12-17 09:27Z |
 | Codex `browser-desktop-v1` | `.kiro/specs/browser-desktop/`, `op-plugins`, `op-cozo-store`, `_3tched-fs`, `op-grpc-bridge`, 3tched.com container chat | BLOCKED — 13/38 implemented in source only, not tested or deployed. Task 13 awaits approval for restricted D-Bus service and guest policy/packaging. | 2026-12-17 09:02Z |
 | Claude `wiki-refresh-20261214` | Wiki and crate graph refresh after every dev commit | DONE — post-commit background refresh, stub-free generator, event references removed from the book. | 2026-12-14 12:28Z |
