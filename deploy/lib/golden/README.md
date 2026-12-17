@@ -170,7 +170,9 @@ An imported/staged seed is not evidence of guest admission or readiness.
 guest whose root holds state its image lacks (Gnoppix's installed
 `chrome-remote-desktop`): it snapshots that guest's running root into a new
 read-only seed, replaces only the receipted `op-guest-backend`, and writes a
-receipt with the seed pins for that guest's own `upgrade_own_native_root`. It
+`running-root-successor` receipt that pins the seed for that guest's own
+`upgrade_own_native_root` (by `release_receipt_sha256`), bound to that guest
+and its current root, without touching the bridge-wide seed policy. It
 never touches the running guest; the cutover is the guest's own sealed call.
 
 The retained native identity owner creates an admitted empty placeholder

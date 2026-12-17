@@ -319,9 +319,10 @@ simulation and removal; if exclusivity or that result is uncertain, stop.
    `deploy/provisioning/18-stage-running-root-seed.sh`: a read-only seed
    snapshotted from the running root (so the installed `chrome-remote-desktop`
    survives) with only the receipted runner replaced, plus `receipt.json` under
-   `/var/lib/opdbus-release/`. Its `upgrade_policy` values feed the human
-   upgrade plan and the bridge seed policy; each live step waits for the
-   owner. Never swap a root subvolume by hand: the retirement checks the
+   `/var/lib/opdbus-release/`. The guest's own session passes that receipt's
+   digest as `release_receipt_sha256`; the bridge binds it to that guest and
+   its current root and never changes the bridge-wide `OP_IDENTITY_GOLDEN_*`
+   seed policy. Each live step waits for the owner. Never swap a root subvolume by hand: the retirement checks the
    committed native storage provenance and root receipt. Read
    `target_root_plan_sha256` for the approval only after the upgrade.
 2. Use authorized read-only inventory and release receipts to confirm the

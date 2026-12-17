@@ -5,6 +5,11 @@
 # this script never stops, starts, swaps or edits the running guest or its
 # root, writes no upgrade plan, grant or policy, and changes no other file.
 #
+# The receipt is the upgrade's seed authority: the guest's own session calls
+# upgrade_own_native_root with release_receipt_sha256 = the digest printed
+# last. The bridge binds it to INSTANCE and ROOT_UUID and never reads the
+# bridge-wide OP_IDENTITY_GOLDEN_* seed policy for it.
+#
 # Usage (root):
 #   18-stage-running-root-seed.sh INSTANCE ROOT_UUID NEW_SEED RECEIPT_DIR [BUILD]
 # INSTANCE     native instance name, e.g. Gnoppix
@@ -115,10 +120,8 @@ jq -n --arg instance "$instance" --arg source_root_uuid "$root_uuid" --arg snaps
     seed_location:{incus_dir:"/var/lib/incus",pool:"3tched-pool",seed_dir:"images",seed_name:$name},
     source_commit:$commit,
     changed:{($runner_path):{from_sha256:$old_runner_sha,sha256:$runner_sha}},
-    removed:["backup.yaml","credentials (empty)"],
-    upgrade_policy:{OP_IDENTITY_GOLDEN_SEED_NAME:$name,OP_IDENTITY_GOLDEN_SUBVOLUME_UUID:$uuid,
-      OP_IDENTITY_GOLDEN_SUBVOLUME_ID:($id|tostring),OP_IDENTITY_POOL_FSID:$pool_fsid,
-      OP_IDENTITY_GOLDEN_METADATA_SHA256:$metadata_sha}}' >"$receipt_dir/receipt.json.new"
+    removed:["backup.yaml","credentials (empty)"]}' >"$receipt_dir/receipt.json.new"
 sync -f "$receipt_dir/receipt.json.new"
 mv -T "$receipt_dir/receipt.json.new" "$receipt_dir/receipt.json"; sync -f "$receipt_dir"
 cat "$receipt_dir/receipt.json"
+printf 'release_receipt_sha256 %s\n' "$(sha256sum "$receipt_dir/receipt.json" | cut -d' ' -f1)"

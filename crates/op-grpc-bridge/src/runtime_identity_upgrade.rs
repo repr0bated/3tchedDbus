@@ -1,6 +1,9 @@
 //! Explicit own-native-root cutover. Credentials, sled and the entire old root survive.
 //! Human plans remain externally digest-pinned; the configured service derives
-//! its self-only plan from one finalized, digest-pinned Golden receipt.
+//! its self-only plan from one finalized, digest-pinned Golden receipt. A human
+//! may instead select one root-staged running-root successor receipt, which
+//! pins its own seed and binds to that guest's instance and current root, so
+//! the bridge-wide `OP_IDENTITY_GOLDEN_*` seed policy never changes.
 use super::*;
 use crate::runtime::CallerAuthority;
 use op_cozo_store::NativeRootUpgradeJournal;
@@ -22,6 +25,9 @@ use std::{
 
 const LEGACY_PLAN_DIR: &str = "/var/lib/op-dbus/identity-provision-plans";
 const RELEASE_RECEIPT_ROOT: &str = "/var/lib/opdbus-release";
+/// Written by `deploy/provisioning/18-stage-running-root-seed.sh`.
+const RUNNING_ROOT_RECEIPT_KIND: &str = "running-root-successor";
+const GUEST_RUNNER_PATH: &str = "/usr/local/libexec/op-dbus/op-guest-backend";
 const MAX_RELEASE_RECEIPTS: usize = 128;
 const MAX_RELEASE_RECEIPT_BYTES: u64 = 128 * 1024;
 const BTRFS_STATFS_MAGIC: libc::c_long = 0x9123_683e;
@@ -147,7 +153,7 @@ fn trusted_release_receipt_bytes(path: &Path) -> anyhow::Result<Vec<u8>> {
 }
 
 #[derive(Clone, Debug)]
-struct GoldenReceiptPins {
+struct ReleaseReceiptPins {
     path: String,
     sha256: String,
     seed_name: String,
@@ -155,10 +161,98 @@ struct GoldenReceiptPins {
     seed_id: u64,
     seed_metadata_sha256: String,
     pool_fsid: String,
-    runtime_manifest_sha256: String,
-    catalog_manifest_sha256: String,
-    ui_tree_sha256: String,
+    kind: ReceiptKind,
     binaries: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ReceiptKind {
+    /// Finalized Golden guest release: the whole Ubuntu Golden layout.
+    Golden {
+        runtime_manifest_sha256: String,
+        catalog_manifest_sha256: String,
+        ui_tree_sha256: String,
+    },
+    /// Snapshot of one running human root with only the guest runner replaced.
+    RunningRootSuccessor {
+        instance: String,
+        source_root_uuid: String,
+    },
+}
+
+fn canonical_uuid(value: &str) -> bool {
+    uuid::Uuid::parse_str(value).is_ok_and(|uuid| uuid.to_string() == value)
+}
+
+fn safe_seed_name(value: &str) -> bool {
+    value.len() <= 128
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'@'))
+}
+
+fn parse_running_root_receipt(
+    path: &Path,
+    expected_digest: &str,
+    value: &JsonValue,
+) -> anyhow::Result<ReleaseReceiptPins> {
+    let seed_name = required_text(value, "/seed_location/seed_name")?;
+    let seed_uuid = required_text(value, "/seed_uuid")?;
+    let seed_metadata = required_text(value, "/seed_metadata_sha256")?;
+    let pool_fsid = required_text(value, "/pool_fsid")?;
+    let instance = required_text(value, "/instance")?;
+    let source_root_uuid = required_text(value, "/source_root_uuid")?;
+    let seed_id = value["seed_id"]
+        .as_u64()
+        .context("running-root receipt seed ID is absent")?;
+    let changed = value["changed"]
+        .as_object()
+        .context("running-root receipt change list is absent")?;
+    let runner_sha256 = changed
+        .get(GUEST_RUNNER_PATH)
+        .and_then(|entry| entry["sha256"].as_str())
+        .context("running-root receipt runner digest is absent")?;
+    let seed_path = format!("/var/lib/incus/storage-pools/3tched-pool/images/{seed_name}");
+    ensure!(
+        value["version"].as_u64() == Some(1)
+            && value["phase"].as_str() == Some("staged")
+            && value["crash_consistent"].as_bool() == Some(true)
+            && value["seed"].as_str() == Some(seed_path.as_str())
+            && value["seed_location"]["incus_dir"].as_str() == Some("/var/lib/incus")
+            && value["seed_location"]["pool"].as_str() == Some("3tched-pool")
+            && value["seed_location"]["seed_dir"].as_str() == Some("images")
+            && seed_name.starts_with('@')
+            && !seed_name.starts_with("@golden-")
+            && safe_seed_name(seed_name)
+            && native_attachment::native_name(&serde_json::json!({ "name": instance }))
+                .is_ok()
+            && canonical_uuid(seed_uuid)
+            && canonical_uuid(pool_fsid)
+            && canonical_uuid(source_root_uuid)
+            && seed_uuid != source_root_uuid
+            && seed_id >= 256
+            && changed.len() == 1
+            && root_repair::valid_digest(seed_metadata)
+            && root_repair::valid_digest(runner_sha256),
+        "running-root receipt is not one staged same-pool runner-only successor"
+    );
+    Ok(ReleaseReceiptPins {
+        path: path
+            .to_str()
+            .context("running-root receipt path is not UTF-8")?
+            .to_owned(),
+        sha256: expected_digest.to_owned(),
+        seed_name: seed_name.to_owned(),
+        seed_uuid: seed_uuid.to_owned(),
+        seed_id,
+        seed_metadata_sha256: seed_metadata.to_owned(),
+        pool_fsid: pool_fsid.to_owned(),
+        kind: ReceiptKind::RunningRootSuccessor {
+            instance: instance.to_owned(),
+            source_root_uuid: source_root_uuid.to_owned(),
+        },
+        binaries: vec![(GUEST_RUNNER_PATH.into(), runner_sha256.to_owned())],
+    })
 }
 
 fn required_text<'a>(value: &'a JsonValue, pointer: &str) -> anyhow::Result<&'a str> {
@@ -195,13 +289,20 @@ fn parse_release_receipt(
     path: &Path,
     expected_digest: &str,
     bytes: &[u8],
-) -> anyhow::Result<GoldenReceiptPins> {
+) -> anyhow::Result<ReleaseReceiptPins> {
     ensure!(
         root_repair::valid_digest(expected_digest)
             && hex::encode(Sha256::digest(bytes)) == expected_digest,
         "Golden receipt digest mismatch"
     );
     let value: JsonValue = serde_json::from_slice(bytes)?;
+    match value.get("kind") {
+        None => {}
+        Some(kind) if kind.as_str() == Some(RUNNING_ROOT_RECEIPT_KIND) => {
+            return parse_running_root_receipt(path, expected_digest, &value);
+        }
+        Some(_) => anyhow::bail!("release receipt kind is not supported"),
+    }
     let seed_name = required_text(&value, "/seed_location/seed_name")?;
     let seed_uuid = required_text(&value, "/seed_uuid")?;
     let seed_metadata = required_text(&value, "/seed_metadata_sha256")?;
@@ -221,12 +322,9 @@ fn parse_release_receipt(
             && value["seed_location"]["pool"].as_str() == Some("3tched-pool")
             && value["seed_location"]["seed_dir"].as_str() == Some("images")
             && seed_name.starts_with("@golden-")
-            && seed_name.len() <= 128
-            && seed_name
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'@'))
-            && uuid::Uuid::parse_str(seed_uuid).is_ok_and(|uuid| uuid.to_string() == seed_uuid)
-            && uuid::Uuid::parse_str(pool_fsid).is_ok_and(|uuid| uuid.to_string() == pool_fsid)
+            && safe_seed_name(seed_name)
+            && canonical_uuid(seed_uuid)
+            && canonical_uuid(pool_fsid)
             && seed_id >= 256
             && [seed_metadata, runtime_manifest, catalog_manifest, ui_tree]
                 .into_iter()
@@ -261,7 +359,7 @@ fn parse_release_receipt(
         let path = "/usr/local/bin/chat-route";
         binaries.push((path.into(), required_binary(&value, "chat-route", path)?));
     }
-    Ok(GoldenReceiptPins {
+    Ok(ReleaseReceiptPins {
         path: path
             .to_str()
             .context("Golden receipt path is not UTF-8")?
@@ -272,14 +370,16 @@ fn parse_release_receipt(
         seed_id,
         seed_metadata_sha256: seed_metadata.to_owned(),
         pool_fsid: pool_fsid.to_owned(),
-        runtime_manifest_sha256: runtime_manifest.to_owned(),
-        catalog_manifest_sha256: catalog_manifest.to_owned(),
-        ui_tree_sha256: ui_tree.to_owned(),
+        kind: ReceiptKind::Golden {
+            runtime_manifest_sha256: runtime_manifest.to_owned(),
+            catalog_manifest_sha256: catalog_manifest.to_owned(),
+            ui_tree_sha256: ui_tree.to_owned(),
+        },
         binaries,
     })
 }
 
-fn find_release_receipt(digest: &str) -> anyhow::Result<GoldenReceiptPins> {
+fn find_release_receipt(digest: &str) -> anyhow::Result<ReleaseReceiptPins> {
     ensure!(
         root_repair::valid_digest(digest),
         "release_receipt_sha256 must be 64 lowercase hex digits"
@@ -321,7 +421,7 @@ fn find_release_receipt(digest: &str) -> anyhow::Result<GoldenReceiptPins> {
     Ok(matches.pop().expect("one Golden receipt"))
 }
 
-fn reread_release_receipt(plan: &UpgradePlan) -> anyhow::Result<Option<GoldenReceiptPins>> {
+fn reread_release_receipt(plan: &UpgradePlan) -> anyhow::Result<Option<ReleaseReceiptPins>> {
     plan.authority()?;
     let Some(receipt_path) = plan.release_receipt_path.as_deref() else {
         ensure!(
@@ -345,6 +445,20 @@ fn reread_release_receipt(plan: &UpgradePlan) -> anyhow::Result<Option<GoldenRec
             && receipt.pool_fsid == plan.current.pool_fsid,
         "upgrade plan differs from its finalized Golden receipt"
     );
+    if let ReceiptKind::RunningRootSuccessor {
+        instance,
+        source_root_uuid,
+    } = &receipt.kind
+    {
+        // A running-root seed is one guest's own state: only that guest's
+        // human self-upgrade, from the very root it was snapshotted from.
+        ensure!(
+            plan.authority()? == UpgradeAuthority::HumanSelf
+                && native_attachment::native_name(&plan.current.instance)? == instance
+                && plan.current.root.uuid == *source_root_uuid,
+            "running-root receipt belongs to another guest, root or authority"
+        );
+    }
     Ok(Some(receipt))
 }
 
@@ -420,7 +534,7 @@ fn read_seed_file(root: &File, path: &str, max_bytes: u64) -> anyhow::Result<Vec
     Ok(bytes)
 }
 
-fn verify_receipted_seed_files(receipt: &GoldenReceiptPins) -> anyhow::Result<()> {
+fn verify_receipted_seed_files(receipt: &ReleaseReceiptPins) -> anyhow::Result<()> {
     let root = open_absolute_directory(&Path::new(
         "/var/lib/incus/storage-pools/3tched-pool/images",
     )
@@ -432,18 +546,25 @@ fn verify_receipted_seed_files(receipt: &GoldenReceiptPins) -> anyhow::Result<()
             "Golden guest binary {path} differs from its finalized receipt"
         );
     }
+    let ReceiptKind::Golden {
+        runtime_manifest_sha256,
+        catalog_manifest_sha256,
+        ui_tree_sha256,
+    } = &receipt.kind
+    else {
+        return Ok(());
+    };
     let runtime_path = "/usr/share/op-dbus/golden-runtime.json";
     let runtime_bytes = read_seed_file(&root, runtime_path, 1024 * 1024)?;
     ensure!(
-        hex::encode(Sha256::digest(&runtime_bytes)) == receipt.runtime_manifest_sha256,
+        hex::encode(Sha256::digest(&runtime_bytes)) == *runtime_manifest_sha256,
         "Golden guest runtime manifest digest differs"
     );
     let runtime: JsonValue = serde_json::from_slice(&runtime_bytes)?;
     ensure!(
         runtime["catalog_manifest_sha256"].as_str()
-            == Some(receipt.catalog_manifest_sha256.as_str())
-            && runtime["ui"]["tree_sha256"].as_str()
-                == Some(receipt.ui_tree_sha256.as_str()),
+            == Some(catalog_manifest_sha256.as_str())
+            && runtime["ui"]["tree_sha256"].as_str() == Some(ui_tree_sha256.as_str()),
         "Golden guest runtime manifest differs from its release receipt"
     );
     for (path, expected) in &receipt.binaries {
@@ -459,7 +580,7 @@ fn verify_receipted_seed_files(receipt: &GoldenReceiptPins) -> anyhow::Result<()
             &root,
             "/usr/share/op-dbus/plugin-blobs/.manifest.json",
             16 * 1024 * 1024,
-        )? == receipt.catalog_manifest_sha256,
+        )? == *catalog_manifest_sha256,
         "Golden guest catalog manifest differs from its finalized receipt"
     );
     Ok(())
@@ -698,8 +819,8 @@ impl UpgradePlan {
 
     fn location(&self, require_current_policy: bool) -> anyhow::Result<op_container::SeedLocation> {
         // Legacy human plans are selected by the configured seed policy. A
-        // receipt-pinned self plan is selected by that private finalized
-        // receipt instead; continuation must retain the exact same bytes even
+        // receipt-pinned self plan (Golden or running-root successor) is
+        // selected by that private root-owned receipt instead; continuation must retain the exact same bytes even
         // when the host has since staged a newer Golden policy.
         if require_current_policy
             && self.authority()? == UpgradeAuthority::HumanSelf
@@ -969,6 +1090,10 @@ async fn build_receipt_plan(
         inspect_native_storage(&native_name, &session_id)
     })
     .await??;
+    ensure!(
+        !service_self || matches!(receipt.kind, ReceiptKind::Golden { .. }),
+        "the configured service upgrades only from a finalized Golden receipt"
+    );
     ensure!(
         storage.pool_fsid == receipt.pool_fsid
             && storage.root_parent_uuid != receipt.seed_uuid,
@@ -2021,6 +2146,88 @@ pub(super) async fn guard_start(
 
 #[cfg(test)]
 mod tests {
+    fn running_root_receipt() -> serde_json::Value {
+        serde_json::json!({
+            "version": 1, "phase": "staged", "kind": "running-root-successor",
+            "instance": "Gnoppix",
+            "source_root_uuid": "75523d06-4cb2-af48-8b3b-7af2d507b7f4",
+            "snapshot_at": "2026-12-17T12:00:00Z", "crash_consistent": true,
+            "seed": "/var/lib/incus/storage-pools/3tched-pool/images/@gnoppix-successor-20261217",
+            "seed_id": 400,
+            "seed_uuid": "11111111-2222-4333-8444-555555555555",
+            "seed_metadata_sha256": "c".repeat(64),
+            "pool_fsid": "b6a13d79-ed2d-4057-8d0c-252fb7947f94",
+            "seed_location": {
+                "incus_dir": "/var/lib/incus", "pool": "3tched-pool", "seed_dir": "images",
+                "seed_name": "@gnoppix-successor-20261217"
+            },
+            "source_commit": "a".repeat(40),
+            "changed": {
+                "/usr/local/libexec/op-dbus/op-guest-backend":
+                    { "from_sha256": "d".repeat(64), "sha256": "e".repeat(64) }
+            },
+            "removed": ["backup.yaml", "credentials (empty)"]
+        })
+    }
+
+    fn parse(value: &serde_json::Value) -> anyhow::Result<super::ReleaseReceiptPins> {
+        use sha2::Digest as _;
+        let bytes = serde_json::to_vec(value).unwrap();
+        let digest = hex::encode(sha2::Sha256::digest(&bytes));
+        super::parse_release_receipt(
+            std::path::Path::new("/var/lib/opdbus-release/gnoppix/receipt.json"),
+            &digest,
+            &bytes,
+        )
+    }
+
+    #[test]
+    fn running_root_receipt_pins_its_seed_runner_guest_and_source_root() {
+        let pins = parse(&running_root_receipt()).unwrap();
+        assert_eq!(pins.seed_name, "@gnoppix-successor-20261217");
+        assert_eq!(pins.seed_id, 400);
+        assert_eq!(
+            pins.binaries,
+            vec![(super::GUEST_RUNNER_PATH.to_owned(), "e".repeat(64))]
+        );
+        assert_eq!(
+            pins.kind,
+            super::ReceiptKind::RunningRootSuccessor {
+                instance: "Gnoppix".into(),
+                source_root_uuid: "75523d06-4cb2-af48-8b3b-7af2d507b7f4".into(),
+            }
+        );
+    }
+
+    #[test]
+    fn running_root_receipt_rejects_golden_names_extra_changes_and_other_kinds() {
+        let mut golden = running_root_receipt();
+        golden["seed_location"]["seed_name"] = "@golden-500".into();
+        golden["seed"] = "/var/lib/incus/storage-pools/3tched-pool/images/@golden-500".into();
+        assert!(parse(&golden).is_err());
+
+        let mut extra = running_root_receipt();
+        extra["changed"]["/usr/local/bin/op-identity-accept"] =
+            serde_json::json!({ "sha256": "f".repeat(64) });
+        assert!(parse(&extra).is_err());
+
+        let mut unstaged = running_root_receipt();
+        unstaged["phase"] = "snapshotted".into();
+        assert!(parse(&unstaged).is_err());
+
+        let mut same_root = running_root_receipt();
+        same_root["seed_uuid"] = "75523d06-4cb2-af48-8b3b-7af2d507b7f4".into();
+        assert!(parse(&same_root).is_err());
+
+        let mut unknown = running_root_receipt();
+        unknown["kind"] = "other".into();
+        assert!(parse(&unknown).is_err());
+
+        let mut digest = running_root_receipt();
+        digest["seed_metadata_sha256"] = "C".repeat(64).into();
+        assert!(parse(&digest).is_err());
+    }
+
     #[test]
     fn native_idmap_requires_exact_isolated_uid_and_gid_ranges() {
         let mapping = r#"[{"Isuid":true,"Isgid":false,"Hostid":1196608,"Nsid":0,"Maprange":65536},{"Isuid":false,"Isgid":true,"Hostid":1196608,"Nsid":0,"Maprange":65536}]"#;
