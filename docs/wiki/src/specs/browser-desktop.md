@@ -22,11 +22,10 @@ It does not grant access, change a running identity or authorize deployment.
 - Failures, deadlines and privacy (R1–R6)
 - Validation and release boundaries
 
-## Tasks: 12 of 38 done
+## Tasks: 13 of 38 done
 
 Open tasks (first line of each, up to 20):
 
-- 12. Resolve the real Gnoppix session without selecting a desktop brand.
 - 13. Activate an isolated guest agent through a restricted D-Bus handoff.
 - 14. Start only the guest's approved installed session and observe its lifetime.
 - 15. Implement the authorized `set_mode` mutation and stop confirmation.
@@ -46,4 +45,5 @@ Open tasks (first line of each, up to 20):
 - 30. Enforce the focus handshake and validate batches in the guest.
 - 31. Implement X11 control and safe release.
 - 32. Implement consent-bound Wayland control.
+- 33. Make chat and desktop input mutually exclusive.
 
