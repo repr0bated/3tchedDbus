@@ -419,6 +419,19 @@ impl RuntimeError {
             }
         }
     }
+    /// For a native owner's read-only preflight: every refusal there precedes
+    /// any write, so a denial is a refusal before effect, not an unknown
+    /// outcome. An error that carries nested or observed evidence keeps its
+    /// kind; only the owner's own refusal is reclassified.
+    pub(crate) fn refused_before_effect(mut self) -> Self {
+        let own = self.related_operation_ids.is_empty()
+            && self.observed.is_none()
+            && self.additional.is_empty();
+        if own && matches!(self.kind, ErrorKind::Denied | ErrorKind::Unsupported | ErrorKind::BeforeEffect) {
+            self.kind = ErrorKind::BeforeEffect;
+        }
+        self
+    }
     pub(crate) fn unknown(error: anyhow::Error) -> Self {
         let mut result = match error.downcast::<Self>() {
             Ok(error) => error,
@@ -2097,6 +2110,23 @@ mod tests {
         let mut caller = VerifiedCaller::new(&identity, Arc::new(RefusedAuthority));
         caller.sealed_identity = Some(inline);
         caller
+    }
+
+    #[test]
+    fn a_preflight_refusal_proves_no_effect_unless_it_carries_nested_evidence() {
+        let operation = Uuid::new_v4();
+        let refusal = RuntimeError::denied("no unique configured connection").refused_before_effect();
+        assert!(refusal.proves_before_effect(operation, false));
+        assert!(!refusal.proves_before_effect(operation, true));
+
+        let nested = RuntimeError::denied("nested refusal")
+            .with_nested_operations(vec![Uuid::new_v4()])
+            .refused_before_effect();
+        assert!(nested.is_denied());
+        assert!(!nested.proves_before_effect(operation, false));
+
+        let unknown = RuntimeError::unknown(anyhow::anyhow!("lost reply")).refused_before_effect();
+        assert!(unknown.outcome_unknown());
     }
 
     #[test]

@@ -304,7 +304,8 @@ impl ChatRuntime {
                 let guard = Arc::new(THREETCHED_OPERATION.lock().await);
                 let result = async {
                     if method == threetched::PICKER_SELECT {
-                        ctx.runtime.authorize_nested(ctx.caller, plugin, method).await?;
+                        ctx.runtime.authorize_nested(ctx.caller, plugin, method).await
+                            .map_err(RuntimeError::refused_before_effect)?;
                         return gateway_picker::select(ctx, args, guard.clone()).await;
                     }
                     let source = ctx

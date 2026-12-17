@@ -78,21 +78,31 @@ pub(super) async fn select(
 ) -> Result<Value, RuntimeError> {
     let PickerSelectInput { mode, provider, model } = PickerSelectInput::deserialize(args)
         .map_err(|error| RuntimeError::before_effect(error.into()))?;
-    let context = project::current_chat_context(ctx).await.map_err(RuntimeError::before_effect)?;
-    require_personal(mode, context.mode)?;
-    require_provider(ctx, PICKER_SELECT, &provider)?;
-    let alias = own_alias(ctx, mode).await?;
-    let document = read_config_document().await.map_err(RuntimeError::before_effect)?;
-    let current = binding(&document, &alias)?;
-    let target = selection_target(&document, current, &alias, &provider, &model)
-        .ok_or_else(|| RuntimeError::denied("no unique configured connection for this provider and model"))?;
-    if current == target {
-        return Ok(json!({ "mode": mode, "provider": provider, "model": model }));
+    // Nothing below writes until the PUT. A refusal here leaves ZeroClaw's
+    // configuration untouched, so it must not be reported as outcome unknown.
+    let prepared = async {
+        let context = project::current_chat_context(ctx).await.map_err(RuntimeError::before_effect)?;
+        require_committed(mode, context.mode)?;
+        require_provider(ctx, PICKER_SELECT, &provider)?;
+        let alias = own_alias(ctx, mode).await?;
+        let document = read_config_document().await.map_err(RuntimeError::before_effect)?;
+        let current = binding(&document, &alias)?;
+        let target = selection_target(&document, current, &alias, &provider, &model)
+            .ok_or_else(|| RuntimeError::denied("no unique configured connection for this provider and model"))?;
+        if current == target {
+            return Ok(None);
+        }
+        drop(document);
+        ctx.runtime.authorize_nested(ctx.caller, PLUGIN_NAME, PICKER_SELECT).await?;
+        let context = project::current_chat_context(ctx).await.map_err(RuntimeError::before_effect)?;
+        require_committed(mode, context.mode)?;
+        Ok::<_, RuntimeError>(Some((alias, target)))
     }
-    drop(document);
-    ctx.runtime.authorize_nested(ctx.caller, PLUGIN_NAME, PICKER_SELECT).await?;
-    let context = project::current_chat_context(ctx).await.map_err(RuntimeError::before_effect)?;
-    require_personal(mode, context.mode)?;
+    .await
+    .map_err(RuntimeError::refused_before_effect)?;
+    let Some((alias, target)) = prepared else {
+        return Ok(json!({ "mode": mode, "provider": provider, "model": model }));
+    };
     // Cancellation of this future cannot let another change overlap the PUT.
     let (alias, target) = tokio::task::spawn_blocking(move || {
         let _guard = operation;
@@ -221,9 +231,12 @@ fn offered_model<'a>(document: &'a Value, reference: &'a str) -> Option<&'a str>
     eligible_model(family, profile)
 }
 
-fn require_personal(requested: ChatMode, committed: ChatMode) -> Result<(), RuntimeError> {
-    if requested != ChatMode::Personal || committed != ChatMode::Personal {
-        return Err(RuntimeError::denied("models can only be changed in Personal"));
+// Any admitted mode may change its own agent's model (own_alias checks
+// admission and ownership). The request must name the committed mode, so a
+// stale page cannot rebind the agent of a mode the session has left.
+fn require_committed(requested: ChatMode, committed: ChatMode) -> Result<(), RuntimeError> {
+    if requested != committed {
+        return Err(RuntimeError::denied("model changes apply to the committed chat mode"));
     }
     Ok(())
 }
@@ -345,10 +358,11 @@ mod tests {
     }
 
     #[test]
-    fn changing_models_requires_both_requested_and_committed_personal_mode() {
-        for mode in crate::chat_mode_policy::ALL_MODES {
-            assert_eq!(require_personal(mode, ChatMode::Personal).is_ok(), mode == ChatMode::Personal);
-            assert_eq!(require_personal(ChatMode::Personal, mode).is_ok(), mode == ChatMode::Personal);
+    fn changing_models_is_allowed_in_any_mode_but_only_the_committed_one() {
+        for requested in crate::chat_mode_policy::ALL_MODES {
+            for committed in crate::chat_mode_policy::ALL_MODES {
+                assert_eq!(require_committed(requested, committed).is_ok(), requested == committed);
+            }
         }
     }
 
