@@ -59,6 +59,26 @@ possible, never deletes a seed or a container, and starts nothing unless `START=
 
 ## Steps
 
+### Approve Desktop for an existing human container
+
+For `attach_existing_human`, the authorized host operator prepares the private
+V5 plan **outside the browser and bridge**. Neither preflight nor
+`prepare_container` writes the plan or issues its digest. The chatbot adoption
+script is not a human plan writer.
+
+1. Review the human's choice against the preflight revision and native instance.
+   To approve **On demand**, include `"desktop_mode": "on_demand"` at the top
+   level of the V5 plan **before hashing it**. `"desktop_mode": "off"` or an
+   omitted field means **Off**. Leave historical plans unchanged.
+2. Keep the approved plan in the root-owned file
+   `/var/lib/op-dbus/identity-provision-plans/<session>.json`. Compute SHA-256
+   over its **exact bytes**, including any final newline. Supply only the digest
+   as `plan_sha256` for confirmation, not the private plan or instance data.
+3. Confirm `provision_container` with the same `desktop_mode` as the plan.
+   A mismatch is rejected. If the choice changes after approval but before
+   attachment, review a fresh plan and supply its new digest. Replaying a
+   committed attachment does not change the current desktop policy.
+
 ### LXD subsidiary from the golden snapshot
 
 ```sh
