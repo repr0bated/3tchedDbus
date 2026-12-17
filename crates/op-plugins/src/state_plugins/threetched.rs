@@ -207,7 +207,36 @@ fn picker_surfaces(config: &Value) -> Result<Vec<UiSurface>> {
             schema: "json_render.gallery".into(),
             purpose: "gallery".into(),
         },
+        desktop_surface(),
     ])
+}
+
+/// The desktop frame is a host catalog member. Its props schema is sealed
+/// here; the chatbot draws that member across the canvas background only
+/// while the admitted workspace is attached.
+fn desktop_surface() -> UiSurface {
+    let purpose = serde_json::json!({
+        "desktop": 1,
+        "member": {
+            "name": "desktopFrame",
+            "category": "host",
+            "props": [],
+            "props_schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {}
+            },
+            "slots": [],
+            "events": [],
+            "description": "Admitted desktop. Fills the chatbot canvas background while the workspace is attached."
+        }
+    });
+    UiSurface {
+        path: "/canvas".into(),
+        name: "browser.desktop".into(),
+        schema: "browser_desktop.frame".into(),
+        purpose: purpose.to_string(),
+    }
 }
 
 fn picker_methods() -> Vec<MethodDecl> {
@@ -256,8 +285,8 @@ pub struct ThreetchedState {
     pub binary_sha256: String,
     pub manifest_sha256: String,
     pub surface: Value,
-    /// The one chat picker. Empty on a previously sealed descriptor; capture
-    /// fills the `chat.picker` entry.
+    /// Sealed UI surfaces. Empty on a previously sealed descriptor; capture
+    /// fills the chat picker, the gallery, and the desktop frame.
     #[serde(default)]
     pub ui_surfaces: Vec<UiSurface>,
 }
