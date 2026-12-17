@@ -4,43 +4,46 @@ Spec `browser-desktop`, source `.kiro/specs/browser-desktop/` (design.md, requir
 
 ## Introduction
 
-**Status:** Approved by the owner, 2026-12-17. Spec ID: `browser-desktop`.
-Approval covers the requirements and [design](design.md) work only. It does not grant access, change a running identity or authorize deployment.
+**Status:** Revised for owner review, 2026-12-17. Spec ID: `browser-desktop`.
+This revision supersedes the XFCE-only assumption in the unshipped V1.
+It does not grant access, change a running identity or authorize deployment.
 
 ## Design sections
 
 - Decision
 - Architecture and trust boundaries
+- Provisioning and the Desktop switch (R7)
+- Capacity and isolation (R8)
 - Connection and admission (R1, R2, R6)
-- Workspace ownership (R2, R5)
+- Resolve the installed workspace (R2, R5)
 - State and revocation model (R1, R4–R6)
 - Display transport (R3, R5)
 - Browser and input behavior (R3–R5)
 - Failures, deadlines and privacy (R1–R6)
 - Validation and release boundaries
 
-## Tasks: 0 of 27 done
+## Tasks: 0 of 38 done
 
 Open tasks (first line of each, up to 20):
 
-- 1. Declare the sealed `browser_desktop.open` operation.
-- 2. Preserve proof of the accepted browser stream through a TLS upgrade.
-- 3. Bind a prepared mounted call to that exact carrier.
-- 4. Give the guest agent a restricted, pollable guard descriptor.
-- 5. Admit only the current human login and atomically claim its workspace.
-- 6. Revoke active claims without waiting for another operation.
-- 7. Complete the tracked handoff without holding the execution gate open.
-- 8. Publish private lifecycle state and redact diagnostic paths.
-- 9. Package the optional headless display and XFCE unit group.
-- 10. Authenticate the guest door and transfer only the bound resource.
-- 11. Start or reuse only the designated workspace.
-- 12. Track guest readiness, lock transitions and workspace lifetime.
-- 13. Implement the bounded desktop record codec.
-- 14. Restrict the WebSocket upgrade to the mounted workspace origin.
-- 15. Connect the door, mounted receipt and guest agent.
-- 16. Capture changed tiles and the pointer inside the admitted guest.
-- 17. Bound frame delivery and detect silent disconnects.
-- 18. Decode and present complete, current frames only.
-- 19. Register a trusted view-only desktop surface and accessible controls.
-- 20. Switch backgrounds without remounting the conversation.
+- 1. Define the sealed mode and desktop operations.
+- 2. Carry the provisioning choice through the active human owner.
+- 3. Persist initial policy and subsequent revisions atomically.
+- 4. Expose the provisioning switch to authorized operators.
+- 5. Preserve exact mounted-stream provenance through TLS upgrade.
+- 6. Bind the prepared call to one live carrier.
+- 7. Implement a restricted, pollable guard descriptor.
+- 8. Gate admission on the current human, policy and single-viewer claim.
+- 9. Reserve host capacity before expensive work.
+- 10. Fence grants, mode changes and native ownership loss immediately.
+- 11. Complete a short tracked handoff and publish private lifecycle state.
+- 12. Resolve the real Gnoppix session without selecting a desktop brand.
+- 13. Activate an isolated guest agent through a restricted D-Bus handoff.
+- 14. Start only the guest's approved installed session and observe its lifetime.
+- 15. Implement the authorized `set_mode` mutation and stop confirmation.
+- 16. Stop only the confirmed managed desktop and report actual completion.
+- 17. Add the post-provision workspace setting and safe recovery UI.
+- 18. Reconcile resident and pending charges after failure or restart.
+- 19. Implement the shared bounded desktop wire format.
+- 20. Restrict the WebSocket upgrade to the mounted workspace origin.
 
