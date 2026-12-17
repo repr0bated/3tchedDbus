@@ -34,8 +34,8 @@ impl Selected {
         }
         let plugin = req.plugin().map(str::to_owned);
         let schema_pin = self.pin(plugin.as_deref())?;
-        let list = matches!(req, Select::Catalog | Select::Next);
-        let subscribing = matches!(req, Select::Subscribe);
+        let list = matches!(req, Select::Catalog | Select::Next | Select::SubscribeDesktop);
+        let subscribing = matches!(req, Select::Subscribe | Select::SubscribeDesktop);
         self.bytes = None;
         // Charge the retained response, not the 16 MiB ceiling across the
         // source round trip: holding DOCUMENT_LIMIT per in-flight query let

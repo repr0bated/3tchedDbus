@@ -1504,7 +1504,14 @@ struct FuseExecutor {
 impl LocalExecutor for FuseExecutor {
     fn publication<'a>(&'a self, catalog: &'a str, generation: u64) -> _3tched_fs::publication::Pending<'a, Box<dyn _3tched_fs::publication::Source>> {
         Box::pin(async move {
-            let source = crate::runtime_publication::Publication::open(self.runtime.clone(), self.caller.clone(), catalog, generation).await?;
+            let calls = self.runtime.fuse_calls();
+            let workspace = calls.binding_for_mount(self.mount)
+                .and_then(|binding| calls.select(&binding).ok())
+                .filter(|mount| mount.key == self.mount)
+                .map(|mount| (mount.binding.native_uuid, mount.detached.subscribe()));
+            let source = crate::runtime_publication::Publication::open_mounted(
+                self.runtime.clone(), self.caller.clone(), catalog, generation, workspace,
+            ).await?;
             Ok(Box::new(source) as Box<dyn _3tched_fs::publication::Source>)
         })
     }

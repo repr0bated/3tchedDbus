@@ -720,11 +720,53 @@ impl UiService {
     }
 }
 
+const DESKTOP_STATE: &str = op_plugins::state_plugins::browser_desktop::PLUGIN_NAME;
+
+fn private_desktop_selection(req: &SubscribeRequest, mounted: bool) -> Result<bool, Status> {
+    if !req.plugin_ids.iter().any(|id| id == DESKTOP_STATE) {
+        return Ok(false);
+    }
+    if !mounted || req.plugin_ids.len() != 1 {
+        return Err(Status::permission_denied("desktop state requires an exclusive mounted subscription"));
+    }
+    Ok(true)
+}
+
+#[test]
+fn desktop_subscription_is_not_a_wildcard_or_loopback_audience() {
+    let mut req = SubscribeRequest::default();
+    assert!(!private_desktop_selection(&req, true).unwrap());
+    req.plugin_ids.push(DESKTOP_STATE.into());
+    assert!(private_desktop_selection(&req, false).is_err());
+    assert!(private_desktop_selection(&req, true).unwrap());
+    req.plugin_ids.push("chat_sdk".into());
+    assert!(private_desktop_selection(&req, true).is_err());
+    req.plugin_ids[1] = DESKTOP_STATE.into();
+    assert!(private_desktop_selection(&req, true).is_err());
+}
+
 impl PinnedUi {
     async fn subscribe_public(&self) -> Result<Value, Status> {
         self.on_mount(|ns| {
             ns.publication(Select::Subscribe).map_err(publication_failed)?;
             ns.view().map_err(read_failed)
+        }).await
+    }
+
+    async fn subscribe_desktop(&self) -> Result<Value, Status> {
+        self.on_mount(|ns| {
+            let pins: PluginPins = serde_json::from_slice(
+                &ns.publication(Select::SubscribeDesktop).map_err(publication_failed)?,
+            ).map_err(|_| Status::data_loss("invalid private publication pin"))?;
+            let mut view = ns.call_view().map_err(read_failed)?;
+            let objects = view["objects"].as_object_mut().ok_or_else(|| Status::unavailable("mounted catalog absent"))?;
+            if pins.len() != 1 || !pins.contains_key(DESKTOP_STATE) || !objects.contains_key(DESKTOP_STATE) {
+                return Err(Status::permission_denied("private publication outside pinned view"));
+            }
+            objects.retain(|p, _| p == DESKTOP_STATE);
+            view["publication_schema_hashes"] = serde_json::to_value(pins)
+                .map_err(|_| Status::internal("private publication pin unavailable"))?;
+            Ok(view)
         }).await
     }
 
@@ -821,10 +863,16 @@ impl StateSync for UiService {
         &self,
         request: Request<SubscribeRequest>,
     ) -> Result<Response<Self::SubscribeStream>, Status> {
+        let mounted = request.extensions().get::<crate::tls_door::MountedBrowser>().is_some();
         let req = request.into_inner();
+        let desktop = private_desktop_selection(&req, mounted)?;
         let pinned = self.pin().await?;
         // Subscribe before reading so no commit falls between the two.
-        let view = Arc::new(pinned.subscribe_public().await?);
+        let view = Arc::new(if desktop {
+            pinned.subscribe_desktop().await?
+        } else {
+            pinned.subscribe_public().await?
+        });
         let (tx, rx) = mpsc::channel(128);
         tokio::spawn(async move {
             if let Err(status) = pinned.forward(req, view, tx.clone()).await {

@@ -87,7 +87,7 @@ replacement desktop, second login or automatic graphical startup.
   - **Verify:** Replace grants atomically, lose a watcher, disable while opening, detach a mount and change generation without changing lifetime ID. Invalidate while the root gate is held. A control-only downgrade keeps only valid capture.
   - _Requirements: 1.2, 1.4, 4.1, 5.3, 5.4, 7.4, 8.3_
 
-- [ ] 11. Complete a short tracked handoff and publish private lifecycle state.
+- [x] 11. Complete a short tracked handoff and publish private lifecycle state.
   - **After:** 10. **Files:** `B/{runtime,runtime_desktop,runtime_fuse,mutation_engine,tracker_hub_tests}.rs`.
   - **Accept:** Issue `prepare` only after `Running`. Bound the exchange to two seconds. Acknowledge an existing session or accepted job; never wait for consent or frames under the root gate. Activate only after tracker completion, matching door confirmation and fresh authority. Commit private SHM before publishing; preserve ledger coupling and Personal exclusions.
   - **Verify:** Interrupt before `Running`, after submission and before confirmation. No stream on a missing or mismatched receipt. Reconcile uncertainty without duplicate starts. Exercise chat during a stalled viewer; verify redacted state and one receipt.

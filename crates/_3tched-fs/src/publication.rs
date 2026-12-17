@@ -21,10 +21,16 @@ pub const HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(15);
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
     Binding, Check, Catalog, Schema(String), Initial(String), Current(String), Subscribe, Next,
+    /// An isolated subscription, never part of Catalog or Subscribe.
+    SubscribeDesktop,
 }
 impl Request {
     pub fn plugin(&self) -> Option<&str> {
-        match self { Self::Schema(p) | Self::Initial(p) | Self::Current(p) => Some(p), _ => None }
+        match self {
+            Self::Schema(p) | Self::Initial(p) | Self::Current(p) => Some(p),
+            Self::SubscribeDesktop => Some("browser_desktop"),
+            _ => None,
+        }
     }
 }
 
