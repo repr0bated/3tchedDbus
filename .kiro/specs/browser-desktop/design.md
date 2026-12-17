@@ -1,7 +1,9 @@
 # Design — Browser Desktop — V1
 
-**Status:** Proposed for review. The [requirements](requirements.md) are approved.
-This document defines the design, not an installed service, a grant or a release.
+**Status:** Approved 2026-12-17, including the chatbot background canvas.
+The [implementation tasks](tasks.md) follow the [requirements](requirements.md)
+and this design. Approval does not install a service, change grants or authorize
+a release.
 
 ## Decision
 

@@ -2,6 +2,10 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-17 05:58Z — Codex `browser-desktop-v1` — tasks awaiting review
+
+Owner approved the background-canvas design at `245229fcdf` on `dev`, superseding the design review wait. Recorded approval in [requirements](.kiro/specs/browser-desktop/requirements.md) and [design](.kiro/specs/browser-desktop/design.md); [27 implementation tasks](.kiro/specs/browser-desktop/tasks.md) take the feature through view-only, separately authorized control and integration coverage. No implementation, tests, builds, live changes or deployment. Next: owner task-list review; start task 1 only on explicit request.
+
 ## 2026-12-17 05:47Z — Codex `browser-desktop-v1` — desktop in the chatbot canvas
 
 Owner confirmed the existing workspace background instead of the standalone page proposed in `fa2bb34821`. [Requirements R3.5–3.7](.kiro/specs/browser-desktop/requirements.md) and [design](.kiro/specs/browser-desktop/design.md) now preserve the floating dock, focus isolation and XFCE across canvas switches. Source baseline `dev` `33bd38e` and `3tched.com/src/container-chat/shell/{ChatCanvas,ChatDock}.svelte`. Documentation only; no tests, build, deployment or sealed calls. Next: review the updated design before tasks.
@@ -615,7 +619,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
-| Codex `browser-desktop-v1` | `.kiro/specs/browser-desktop/` | WAITING — owner selected the workspace background. Revised V1 design ready for review before tasks. | 2026-12-17 05:47Z |
+| Codex `browser-desktop-v1` | `.kiro/specs/browser-desktop/` | WAITING — design approved; 27 Kiro tasks ready for owner review. No implementation started. | 2026-12-17 05:58Z |
 | Claude `wiki-refresh-20261214` | Wiki and crate graph refresh after every dev commit | DONE — post-commit background refresh, stub-free generator, event references removed from the book. | 2026-12-14 12:28Z |
 | Codex `picker-label-461` | OD-130 chat picker identity label and login reconciliation | WAITING — 463 active, Jeremy on 461 pending normal login. Reconcile the watcher and upgrade receipt before another change. No grant changes. | 2026-12-14 09:42Z |
 | Codex `picker-release-v4` | OD-130 Golden v4 picker release | 461 live on host and Jeremy root 373, supervision restored. Outer login result unknown. Backend publication blocked by inherited history. | 2026-12-14 09:29Z |

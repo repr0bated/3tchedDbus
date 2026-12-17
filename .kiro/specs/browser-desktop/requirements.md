@@ -297,6 +297,6 @@ npm run build:container
 The owner approved all three scope decisions on 2026-12-17: the user's own
 container with XFCE, keyboard and mouse control alongside view-only access,
 and applications surviving viewer disconnect under workspace lifetime policy.
-The owner then confirmed the chatbot background canvas as the default desktop
-surface, with floating chat and in-place switching (R3.5–3.7). Design approval
-is separate.
+The owner confirmed the chatbot background canvas as the default desktop
+surface, with floating chat and in-place switching (R3.5–3.7), and approved
+the [revised design](design.md) on 2026-12-17 for [task breakdown](tasks.md).
