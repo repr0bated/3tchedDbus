@@ -1,5 +1,13 @@
 # Agent handoff
 
+## 2026-12-17 23:30Z — Claude `gnoppix-chat-isolation` — an identity's own agent holds every mode
+
+`agent_alias_for_caller` in `crates/op-grpc-bridge/src/runtime_chat.rs` sent an identity with its own `identity_<hex>` agent to that agent only outside Developer and Render, so in those two modes an evaluation identity (Gnoppix) reached the host `control_plane` and `ui_render` agents, which run with `risk_profile = "shell"`. It now stays on its own agent in every mode, as a subsidiary's Admin stays in its container. With no own agent the old routing still applies.
+
+Live, not changed (Jeremy's yes): Gnoppix has no `identity_<hex>` agent in `/var/lib/zeroclaw/config.toml`, so this source change does nothing for Gnoppix until that agent is deployed; the only `owned_chatbot_principal_id` link in `/etc/opdbus/capability-grants.json` is on Gnoppix (added for CRD retirement, finished 16:35Z), so Gnoppix passes `require_chatbot_owner` and the picker's bound Render path; reseal and release.
+
+For the picker owner (`gateway_picker.rs`, not touched): `own_alias` for an identity accepts only `dashboard`, `control_plane` and `accountability`, so an identity's own agent is refused as "no own picker agent", and the picker's Render path reads host `ui_render`.
+
 ## 2026-12-17 22:30Z — Claude `turn-tracked-canvas` — the chat canvas comes from the tracker
 
 Cause: Gnoppix asked to "render the xfce gnoppix desktop". The live `ui_render` agent (and `control_plane`, `subsidiary_25b5523c…`) has `risk_profile = "shell"` in `/var/lib/zeroclaw/config.toml` (hand change, backups `config.toml.pre-shell-20261209T061654Z`, `…pre-shell-allow-all-20261209T135503Z`), so ZeroClaw's own shell ran as root on the host outside the identity MCP, tracker, JEV and receipts. The model then wrote a ```spec fence describing a desktop, the door passed it straight to the browser as `data-spec`, and the UI saved it as a candidate. No desktop was running.
@@ -963,7 +971,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
-| Claude `gnoppix-chat-isolation` | Gnoppix chat routing: `crates/op-grpc-bridge/src/runtime_chat.rs` `agent_alias_for_caller` only. Not the browser desktop (OMP, tasks 13–38), not the slow chat page (OMP), not `gateway_picker.rs` (picker owner). | ACTIVE — source only on dev. No grants, gateway config, reseal, release or live changes. | 2026-12-17 22:20Z |
+| Claude `gnoppix-chat-isolation` | Gnoppix chat routing: `crates/op-grpc-bridge/src/runtime_chat.rs` `agent_alias_for_caller` only. Not the browser desktop (OMP, tasks 13–38), not the slow chat page (OMP), not `gateway_picker.rs` (picker owner). | DONE on dev (`f464c909`). Waits on Jeremy: Gnoppix's own agent in the gateway config, the Gnoppix chatbot-owner link, reseal and release. | 2026-12-17 22:20Z |
 | Claude `turn-tracked-canvas` | Chat turn canvas from tracked calls: `op-plugins` chat_sdk `TurnOutput`, `op-grpc-bridge` chat_stream, identity_mcp, gateway_chat, turn_view, container_ui_door; `deploy/provisioning/identity-gateway-config.sh` agent list | WAITING — source committed on dev, `cargo check` clean. Reseal/release and the live gateway config change wait for Jeremy's yes. | 2026-12-17 22:50Z |
 | Codex `browser-desktop-16` | DesktopWire: guest door, mounted settings and host stop evidence. | ACTIVE — task 16 only. Source and regression definitions; no checks, live changes, guest packaging or permissions. | 2026-12-17 19:10Z |
 | Codex `browser-desktop-15` | DesktopWire: `op-grpc-bridge`, `_3tched-fs` and `op-cozo-store` mode mutation, confirmation and admission fence. | HANDED — 16/38 in source only. No checks, configuration or live changes. Next: task 16. | 2026-12-17 19:08Z |
