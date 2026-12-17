@@ -2,8 +2,9 @@
 //! door is the only process that may answer, and only as itself.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     fs,
+    os::unix::fs::MetadataExt,
     sync::{Mutex, mpsc},
     time::{Duration, Instant},
 };
@@ -14,9 +15,9 @@ use uuid::Uuid;
 
 struct Slot {
     pid: u32,
+    started: u64,
     operation: Option<Uuid>,
     reply: Option<ReplyIoctl>,
-    parked: Option<Vec<u8>>,
     result: Option<mpsc::Sender<Vec<u8>>>,
 }
 
@@ -24,51 +25,77 @@ struct Slot {
 struct Board {
     by_fh: HashMap<(Uuid, u64), Slot>,
     by_op: HashMap<Uuid, (Uuid, u64)>,
+    finished: VecDeque<(Uuid, u64)>,
 }
 
 static BOARD: Mutex<Board> = Mutex::new(Board {
     by_fh: HashMap::new(),
     by_op: HashMap::new(),
+    finished: VecDeque::new(),
 });
 
 fn board() -> std::sync::MutexGuard<'static, Board> {
     BOARD.lock().unwrap_or_else(|error| error.into_inner())
 }
 
-fn door_thread(pid: u32) -> bool {
-    if pid == 0 { return false; }
-    let Ok(exe) = fs::read_link(format!("/proc/{pid}/exe")) else { return false };
-    if exe.file_name().and_then(|name| name.to_str()) != Some("op-grpc-bridge") { return false; }
-    let Ok(command) = fs::read(format!("/proc/{pid}/cmdline")) else { return false };
-    command.split(|byte| *byte == 0).any(|arg| arg == b"guest-ui")
+const BRIDGE: &str = "/usr/local/libexec/op-dbus/bin/op-grpc-bridge";
+const DOOR_UNIT: &str = "op-grpc-bridge.service";
+const SLOT_LIMIT: usize = 32;
+
+fn start_ticks(pid: u32) -> Option<u64> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let rest = stat.rsplit_once(')')?.1;
+    rest.split_whitespace().nth(19)?.parse().ok()
+}
+
+/// The caller must be the pinned bridge binary, running as guest-ui, inside
+/// the door unit. A copied binary with the same filename is not the door.
+fn door_thread(pid: u32) -> Option<u64> {
+    if pid == 0 { return None; }
+    let pinned = fs::metadata(BRIDGE).ok()?;
+    let actual = fs::metadata(format!("/proc/{pid}/exe")).ok()?;
+    if (pinned.dev(), pinned.ino()) != (actual.dev(), actual.ino()) { return None; }
+    let command = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+    if !command.split(|byte| *byte == 0).any(|arg| arg == b"guest-ui") { return None; }
+    let cgroup = fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
+    if !cgroup.split(['/', '\n']).any(|part| part == DOOR_UNIT) { return None; }
+    start_ticks(pid)
 }
 
 pub(crate) fn arm(mount: Uuid, fh: u64, pid: u32, reply: ReplyIoctl) -> bool {
-    if !door_thread(pid) {
+    let Some(started) = door_thread(pid) else {
         reply.error(libc::EACCES);
         return false;
-    }
+    };
     let mut board = board();
+    if board.finished.iter().any(|key| *key == (mount, fh)) {
+        drop(board);
+        reply.ioctl(0, &[0; stop::SIZE]);
+        return true;
+    }
+    if !board.by_fh.contains_key(&(mount, fh)) && board.by_fh.len() >= SLOT_LIMIT {
+        drop(board);
+        reply.error(libc::EBUSY);
+        return false;
+    }
     let slot = board.by_fh.entry((mount, fh)).or_insert(Slot {
-        pid: 0, operation: None, reply: None, parked: None, result: None,
+        pid: 0, started: 0, operation: None, reply: None, result: None,
     });
-    if slot.pid != 0 && slot.pid != pid {
+    if slot.pid != 0 && (slot.pid != pid || slot.started != started) {
         reply.error(libc::EACCES);
         return false;
     }
     slot.pid = pid;
-    if let Some(request) = slot.parked.take() {
-        reply.ioctl(0, &request);
-        return true;
-    }
+    slot.started = started;
     slot.reply = Some(reply);
     true
 }
 
 pub(crate) fn bind(mount: Uuid, fh: u64, operation: Uuid) {
     let mut board = board();
+    if board.by_fh.len() >= SLOT_LIMIT && !board.by_fh.contains_key(&(mount, fh)) { return; }
     let slot = board.by_fh.entry((mount, fh)).or_insert(Slot {
-        pid: 0, operation: None, reply: None, parked: None, result: None,
+        pid: 0, started: 0, operation: None, reply: None, result: None,
     });
     slot.operation = Some(operation);
     board.by_op.insert(operation, (mount, fh));
@@ -77,7 +104,9 @@ pub(crate) fn bind(mount: Uuid, fh: u64, operation: Uuid) {
 pub(crate) fn finish(mount: Uuid, fh: u64, pid: u32, data: &[u8]) -> bool {
     let mut board = board();
     let Some(slot) = board.by_fh.get_mut(&(mount, fh)) else { return false };
-    if slot.pid != pid { return false; }
+    if slot.pid != pid || start_ticks(pid) != Some(slot.started) || door_thread(pid) != Some(slot.started) {
+        return false;
+    }
     let Some(sender) = slot.result.take() else { return false };
     sender.send(data.to_vec()).is_ok()
 }
@@ -105,13 +134,7 @@ pub(crate) fn exchange(mount: Uuid, operation: Uuid, request: &[u8]) -> StopResu
     let reply = loop {
         if let Some(reply) = take_reply(mount, operation) { break reply; }
         if Instant::now() >= deadline {
-            let mut board = board();
-            if let Some(&(mount_key, fh)) = board.by_op.get(&operation)
-                && mount_key == mount
-                && let Some(slot) = board.by_fh.get_mut(&(mount, fh))
-            {
-                slot.parked = Some(request.to_vec());
-            }
+            retire(mount, operation);
             return StopResult::Pending;
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -120,6 +143,7 @@ pub(crate) fn exchange(mount: Uuid, operation: Uuid, request: &[u8]) -> StopResu
     let (sender, receiver) = mpsc::channel();
     if wait && !park_sender(mount, operation, sender) {
         reply.error(libc::EIO);
+        retire(mount, operation);
         return StopResult::Pending;
     }
     reply.ioctl(0, request);
@@ -131,9 +155,15 @@ pub(crate) fn exchange(mount: Uuid, operation: Uuid, request: &[u8]) -> StopResu
             Err(_) => StopResult::Pending,
         }
     };
-    let mut board = board();
-    if let Some((mount_key, fh)) = board.by_op.remove(&operation) {
-        if mount_key == mount { board.by_fh.remove(&(mount, fh)); }
-    }
+    retire(mount, operation);
     result
+}
+
+fn retire(mount: Uuid, operation: Uuid) {
+    let mut board = board();
+    let Some((mount_key, fh)) = board.by_op.remove(&operation) else { return };
+    if mount_key != mount { return; }
+    board.by_fh.remove(&(mount, fh));
+    board.finished.push_back((mount, fh));
+    while board.finished.len() > 64 { board.finished.pop_front(); }
 }
