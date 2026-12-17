@@ -18,6 +18,7 @@ or startup authority. **Delta 2026-12-17:** guest CRD is retired (operation
 Task 12's attach path has nothing to bind to; **Open desktop** needs a cold
 start through task 14. Jeremy [approved on-demand cold startup](requirements.md#approval-record)
 of his chosen XFCE on Xorg session in his bound Gnoppix guest.
+No `cap.desktop.start@v1` grant is issued, and runtime start authorization is not enforceable until tasks 13–14 implement the restricted guest agent and launch path.
 Task 12's CRD/Xorg case is now a test fixture only. Leftover CRD config files (`deinstall ok
 config-files`) are not evidence of a session. Next: owner approval for task 13’s restricted D-Bus
 service and guest policy/packaging. Native dependencies, optional guest packaging, live

@@ -74,6 +74,7 @@ The source baseline is `dev` at `108c85d`, not a claim about a live installation
   still exist; they are leftovers, **not** evidence of a session or a launch path.
   There is no live session for task 12's resolver to bind to: **Open desktop**
   now needs the [owner-approved on-demand cold start](#approval-record) (task 14).
+No `cap.desktop.start@v1` grant is issued, and runtime start authorization is not enforceable until tasks 13–14 implement the restricted guest agent and launch path.
   **Gnoppix launch session (settled):** Jeremy chose XFCE on Xorg
   (`xfce.desktop` → `startxfce4`), the only installed session offered to him.
   `xfce-wayland.desktop` has no

@@ -2,6 +2,10 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-17 17:55Z — Claude `gnoppix-crd-review` — no start grant issued
+
+- Jeremy (17:47Z): no live grant was issued; tasks 13–14 must implement the restricted guest agent and launch path before runtime authorization can be enforced. The browser-desktop delta (`requirements.md`, `tasks.md`) and the SIGNALS row now say so: no `cap.desktop.start@v1` grant is issued and start authorization is not enforceable until tasks 13–14. Live grants checked: no `cap.desktop.start` entry. No grant or live change.
+
 ## 2026-12-17 17:05Z — Claude `gnoppix-crd-review` — browser-desktop spec delta: CRD retired, no guest session
 
 - Read-only on Gnoppix after the retirement: no logind session, no Xorg/Xvfb/Wayland process, default `multi-user.target`, LightDM and `display-manager.service` masked, no linger, no enabled unit or cron that starts a desktop. Installed: `xfce.desktop` (`startxfce4`), `xfce-wayland.desktop` (no `labwc`/`wayfire` compositor), `lightdm-xsession.desktop` (default session), `xserver-xorg-core`, `xvfb`. CRD leftovers `/etc/chrome-remote-desktop-session` and `~gnoppix/.config/chrome-remote-desktop` (package `deinstall ok config-files`).
