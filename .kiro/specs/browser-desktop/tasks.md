@@ -51,19 +51,19 @@ replacement desktop, second login or automatic graphical startup.
 
 ## Bind the viewer and bound the host workload
 
-- [ ] 5. Preserve exact mounted-stream provenance through TLS upgrade.
+- [x] 5. Preserve exact mounted-stream provenance through TLS upgrade.
   - **After:** 1. **Files:** `F/{duplex,mounted}.rs`, `B/{tls_door,container_ui_door}.rs`.
   - **Accept:** Only the mounted `browser_carrier.browser_tls` accept branch supplies a private reference to its actual file description. Retain the permit and shutdown signal through the upgraded connection.
   - **Verify:** Compare mounted and loopback requests with identical headers. Close the carrier during upgrade; authority and permit must be released. Chat still works.
   - _Requirements: 1.1, 1.3, 1.4, 6.1_
 
-- [ ] 6. Bind the prepared call to one live carrier.
+- [x] 6. Bind the prepared call to one live carrier.
   - **After:** 5. **Files:** `F/{fuse_duplex,fuse_fs,mounted,dispatch}.rs`, `B/runtime_fuse.rs`.
   - **Accept:** Extend the prepared-call mechanism before the first write. Pin carrier, lease, mount, caller, operation ID, target and schema. Consume once; expire after five seconds or carrier close. Never put the binding in JSON or browser data.
   - **Verify:** Swap carriers, mounts and targets, write before binding, replay, expire or close mid-bind. Require zero guest effects and unchanged ordinary mounted calls.
   - _Requirements: 1.2, 1.3, 2.4, 5.2, 6.2, 6.3_
 
-- [ ] 7. Implement a restricted, pollable guard descriptor.
+- [x] 7. Implement a restricted, pollable guard descriptor.
   - **After:** 6. **Files:** `F/{fuse_fs,fuse_desktop,mounted,dispatch}.rs`, `B/runtime_fuse.rs`.
   - **Accept:** Bind one separate guard FD to the operation. Allow only preparation, resource and authority decisions, wakeups and release. Enforce rights at the mount, independent of blocking write/`fsync`. Charge existing handle and byte budgets. Unsupported mounts refuse.
   - **Verify:** Withhold the receipt while cancelling. Reject a second guard, guessed operation, receipt read, method write and carrier access. A retained copy cannot revive a closed operation. Reclaim every charge exactly once.

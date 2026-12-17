@@ -9,6 +9,51 @@
 use super::*;
 
 use std::sync::Arc;
+use std::time::Instant;
+use uuid::Uuid;
+
+use crate::mounted::{BEGIN_DESKTOP, BIND_DESKTOP};
+
+/// A challenge must go from the accepted carrier to the empty call and
+/// back to the *same* carrier. The response is not the operation ID.
+#[derive(Default)]
+enum Pairing {
+    #[default]
+    Unused,
+    Issued { challenge: Uuid, deadline: Instant },
+    Paired { challenge: Uuid, deadline: Instant, call: u64 },
+    Spent,
+}
+
+impl Pairing {
+    fn begin(&mut self, now: Instant) -> Result<Uuid, i32> {
+        if !matches!(self, Self::Unused) {
+            return Err(EACCES);
+        }
+        let challenge = Uuid::new_v4();
+        *self = Self::Issued { challenge, deadline: now + Duration::from_secs(5) };
+        Ok(challenge)
+    }
+
+    fn pair(&mut self, presented: Uuid, call: u64, now: Instant) -> Result<Uuid, i32> {
+        let Self::Issued { challenge, deadline } = *self else { return Err(EACCES) };
+        if challenge != presented || now >= deadline {
+            return Err(EACCES);
+        }
+        let challenge = Uuid::new_v4();
+        *self = Self::Paired { challenge, deadline, call };
+        Ok(challenge)
+    }
+
+    fn finish(&mut self, presented: Uuid, now: Instant) -> Result<(u64, Instant), i32> {
+        let Self::Paired { challenge, deadline, call } = *self else { return Err(EACCES) };
+        if challenge != presented || now >= deadline {
+            return Err(EACCES);
+        }
+        *self = Self::Spent;
+        Ok((call, deadline))
+    }
+}
 
 struct Entry {
     ino: u64,
@@ -20,6 +65,7 @@ struct Entry {
     endpoint: Arc<dyn BoundDuplexStream>,
     read_eof: bool,
     write_shutdown: bool,
+    desktop: Pairing,
     _buffers: Charge,
     _slot: Charge,
 }
@@ -206,6 +252,7 @@ impl TypedFuse {
                     endpoint: Arc::from(endpoint),
                     read_eof: false,
                     write_shutdown: false,
+                    desktop: Pairing::Unused,
                     _buffers: buffers,
                     _slot: slot,
                 },
@@ -317,6 +364,87 @@ impl TypedFuse {
         }
     }
 
+    pub(super) fn pair_desktop(
+        &self,
+        ino: u64,
+        fh: u64,
+        uid: u32,
+        flags: u32,
+        input: &[u8],
+        out_size: u32,
+    ) -> Result<Uuid, i32> {
+        if flags != 0 || out_size != 16 {
+            return Err(EINVAL);
+        }
+        let challenge = Uuid::from_slice(input).map_err(|_| EINVAL)?;
+        // Same order as the final carrier ioctl: table, then call, then gate.
+        let mut table = self.duplex.table.lock();
+        let mut file = self.open_files.get(&fh).ok_or(EBADF)?.lock();
+        if file.node.ino != ino || file.uid != uid || !file.desktop_pairable() {
+            return Err(EACCES);
+        }
+        let entry = table.values_mut().find(|entry| {
+            matches!(entry.desktop, Pairing::Issued { challenge: issued, .. } if challenge == issued)
+        }).ok_or(EACCES)?;
+        if entry.uid != uid || entry.write_shutdown || entry.read_eof {
+            return Err(EACCES);
+        }
+        entry.endpoint.authorize().map_err(|_| EACCES)?;
+        let response = entry.desktop.pair(challenge, fh, Instant::now())?;
+        file.desktop_paired = true;
+        Ok(response)
+    }
+
+    fn desktop_ioctl(
+        &self,
+        entry: &mut Entry,
+        cmd: u32,
+        input: &[u8],
+        out_size: u32,
+    ) -> Result<Uuid, i32> {
+        if entry.plugin != "browser_carrier" || entry.stream != "browser_tls"
+            || entry.read_eof || entry.write_shutdown || entry.executor.is_none()
+            || self.namespace.surface != crate::namespace::Surface::Our
+        {
+            return Err(libc::EOPNOTSUPP);
+        }
+        if out_size != 16 {
+            return Err(EINVAL);
+        }
+        if cmd == BEGIN_DESKTOP && input.is_empty() {
+            return entry.desktop.begin(Instant::now());
+        }
+        if cmd != BIND_DESKTOP {
+            return Err(EINVAL);
+        }
+        let challenge = Uuid::from_slice(input).map_err(|_| EINVAL)?;
+        let (fh, deadline) = entry.desktop.finish(challenge, Instant::now())?;
+        let mut file = self.open_files.get(&fh).ok_or(EBADF)?.lock();
+        if !file.desktop_open() || file.uid != entry.uid || !file.desktop_paired
+            || file.dirty || file.bound_call.is_some() || file.completed.is_some()
+            || file.running || !file.bytes.bytes.is_empty()
+        {
+            return Err(EACCES);
+        }
+        let instance = Uuid::parse_str(self.mount_instance_uuid().ok_or(ESTALE)?)
+            .map_err(|_| ESTALE)?;
+        let hash = self.namespace.source_schema_hashes.get(dispatch::DESKTOP_PLUGIN).ok_or(ESTALE)?;
+        let declaration = dispatch::method_decl(
+            &self.store, &self.namespace.target, dispatch::DESKTOP_PLUGIN, dispatch::DESKTOP_OPEN,
+        ).map_err(|_| ESTALE)?;
+        let exchange = DesktopExchange::charged(deadline, &self.budget)?;
+        let prepared = entry.endpoint.prepare_desktop(instance, hash, &declaration, exchange.clone())
+            .map_err(|error| error.errno())?;
+        let operation = exchange.operation_id();
+        if prepared.operation_id() != operation || !exchange.live() {
+            exchange.close();
+            return Err(EACCES);
+        }
+        file.bound_call = Some(prepared);
+        file.desktop = Some(exchange);
+        Ok(operation)
+    }
+
     pub(super) fn duplex_ioctl(
         &self,
         ino: u64,
@@ -328,7 +456,9 @@ impl TypedFuse {
         out_size: u32,
         reply: ReplyIoctl,
     ) {
-        if flags != 0 || !input.is_empty() || out_size != 0 {
+        if flags != 0 || (!matches!(cmd, BEGIN_DESKTOP | BIND_DESKTOP)
+            && (!input.is_empty() || out_size != 0))
+        {
             reply.error(EINVAL);
             return;
         }
@@ -343,6 +473,10 @@ impl TypedFuse {
             return;
         }
         match cmd {
+            BEGIN_DESKTOP | BIND_DESKTOP => match self.desktop_ioctl(entry, cmd, input, out_size) {
+                Ok(value) => reply.ioctl(0, value.as_bytes()),
+                Err(error) => reply.error(error),
+            },
             SHUT_WR_STREAM_IOCTL if !entry.write_shutdown => {
                 match entry.endpoint.shutdown_write() {
                     Ok(()) => {
@@ -406,6 +540,29 @@ impl TypedFuse {
             entry.endpoint.abort();
         }
         reply.ok();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn desktop_binding_requires_both_original_descriptions_and_expires() {
+        let now = Instant::now();
+        let mut a = Pairing::Unused;
+        let mut b = Pairing::Unused;
+        let challenge = a.begin(now).unwrap();
+        let other = b.begin(now).unwrap();
+        assert!(a.begin(now).is_err());
+        assert!(b.pair(challenge, 5, now).is_err());
+        let reply = a.pair(challenge, 5, now).unwrap();
+        assert!(a.pair(challenge, 6, now).is_err());
+        assert!(b.finish(reply, now).is_err());
+        assert_eq!(a.finish(reply, now).unwrap().0, 5);
+        assert!(a.finish(reply, now).is_err());
+        let late = b.pair(other, 7, now).unwrap();
+        assert!(b.finish(late, now + Duration::from_secs(5)).is_err());
     }
 }
 

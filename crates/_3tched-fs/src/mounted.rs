@@ -16,6 +16,12 @@ use crate::dispatch;
 use crate::model::{MethodDecl, PluginSchema, TypedObjectBlob};
 use crate::namespace::{MountIdentity, Surface, encode_component};
 
+pub(crate) mod desktop;
+pub use desktop::{
+    DesktopCommand, DesktopDecision, DesktopGuard, DesktopPhase, DesktopRefusal, DesktopReport,
+    DesktopRight, DesktopStatus,
+};
+
 const MAX_DOCUMENT: u64 = 16 * 1024 * 1024;
 const MAX_RECEIPT: u64 = 16 * 1024 * 1024;
 
@@ -24,6 +30,23 @@ const MAX_RECEIPT: u64 = 16 * 1024 * 1024;
 pub const BIND_CALL_IOCTL: u32 = (1 << 30) | (16 << 16) | ((b'3' as u32) << 8) | 0x41;
 /// Linux _IO('3', 0x42): ask the operation running on this descriptor to stop.
 pub const CANCEL_CALL_IOCTL: u32 = ((b'3' as u32) << 8) | 0x42;
+
+// Linux _IOR and _IOWR with a single 16-byte challenge. These never enter
+// method arguments, progress, diagnostic text or the receipt.
+const DESKTOP_IOCTL: u32 = (16 << 16) | ((b'3' as u32) << 8);
+pub(super) const BEGIN_DESKTOP: u32 = (2 << 30) | DESKTOP_IOCTL | 0x50;
+pub(super) const PAIR_DESKTOP: u32 = (3 << 30) | DESKTOP_IOCTL | 0x51;
+pub(super) const BIND_DESKTOP: u32 = (3 << 30) | DESKTOP_IOCTL | 0x52;
+
+fn exchange_id(file: &File, command: u32, input: uuid::Uuid) -> std::io::Result<uuid::Uuid> {
+    let mut bytes = input.into_bytes();
+    // SAFETY: every command sent here transfers exactly this initialized
+    // 16-byte array, which outlives ioctl together with the borrowed file.
+    if unsafe { libc::ioctl(file.as_raw_fd(), command as libc::c_ulong, bytes.as_mut_ptr()) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(uuid::Uuid::from_bytes(bytes))
+}
 
 type MountProbe = Arc<dyn Fn(&Path, &File) -> Result<String> + Send + Sync>;
 
@@ -79,6 +102,82 @@ impl IdentityMode {
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 pub struct MountedDiagnostic(pub Value);
+
+/// Produced only by accepting the declared browser TLS stream. Unlike a
+/// general `Duplex`, this can supply provenance for the guest HTTP service.
+pub struct BrowserTls {
+    stream: crate::duplex::Duplex,
+    carrier: BrowserCarrier,
+}
+
+impl BrowserTls {
+    pub fn into_parts(self) -> (crate::duplex::Duplex, BrowserCarrier) {
+        (self.stream, self.carrier)
+    }
+}
+
+/// Private link to the original open file description, never an fd number,
+/// browser-visible credential, or a way to read or write TLS bytes.
+#[derive(Clone)]
+pub struct BrowserCarrier {
+    file: std::sync::Weak<tokio::io::unix::AsyncFd<File>>,
+    instance: uuid::Uuid,
+    max_chunk_bytes: u64,
+    buffer_bytes: u64,
+}
+
+impl BrowserCarrier {
+    pub fn limits(&self) -> (u64, u64) {
+        (self.max_chunk_bytes, self.buffer_bytes)
+    }
+}
+
+/// Single-use, already paired `browser_desktop.open` description.
+pub struct DesktopCall {
+    namespace: MountedNamespace,
+    file: File,
+    operation: uuid::Uuid,
+    declaration: MethodDecl,
+}
+
+impl DesktopCall {
+    pub fn operation_id(&self) -> uuid::Uuid {
+        self.operation
+    }
+
+    /// Run on a blocking worker, independently of the guard event loop.
+    pub fn submit(self) -> Result<DesktopReceipt> {
+        self.namespace.verify()?;
+        let response = execute_descriptor(
+            &self.file, b"{}", dispatch::DESKTOP_PLUGIN, dispatch::DESKTOP_OPEN, &self.declaration,
+        );
+        self.namespace.verify().context("mount changed during desktop open")?;
+        let mut envelope = response?;
+        let receipt: op_state_store::method_receipt::MethodExecutionReceipt =
+            serde_json::from_value(envelope["result"].take())?;
+        ensure!(
+            receipt.operation_id == self.operation.to_string(),
+            "desktop terminal receipt is for another operation"
+        );
+        Ok(DesktopReceipt { call: self, receipt })
+    }
+}
+
+/// Only the submitting door retains the call FD and its terminal proof.
+pub struct DesktopReceipt {
+    call: DesktopCall,
+    receipt: op_state_store::method_receipt::MethodExecutionReceipt,
+}
+
+impl DesktopReceipt {
+    pub fn operation_id(&self) -> uuid::Uuid {
+        self.call.operation
+    }
+
+    pub fn result(&self) -> &Value {
+        &self.receipt.result
+    }
+}
 
 pub struct MountedNamespace {
     path: PathBuf,
@@ -405,6 +504,25 @@ impl MountedNamespace {
     /// stream declaration and mount binding are checked on both sides; no
     /// identity, route, or conversation selector is supplied through this API.
     pub fn accept_duplex(&self, plugin: &str, stream: &str) -> Result<crate::duplex::Duplex> {
+        self.accept_stream(plugin, stream).map(|(stream, _)| stream)
+    }
+
+    pub fn accept_browser_tls(&self) -> Result<BrowserTls> {
+        let (stream, declaration) = self.accept_stream("browser_carrier", "browser_tls")?;
+        let carrier = BrowserCarrier {
+            file: stream.description(),
+            instance: self.instance_uuid()?,
+            max_chunk_bytes: declaration.max_chunk_bytes,
+            buffer_bytes: declaration.buffer_bytes,
+        };
+        Ok(BrowserTls { stream, carrier })
+    }
+
+    fn accept_stream(
+        &self,
+        plugin: &str,
+        stream: &str,
+    ) -> Result<(crate::duplex::Duplex, crate::model::DuplexStreamDecl)> {
         self.verify()?;
         let declaration = self
             .schema(plugin)?
@@ -448,8 +566,9 @@ impl MountedNamespace {
             )?)? == metadata,
             "mounted duplex declaration changed while accepting"
         );
-        crate::duplex::Duplex::new(file, declaration.max_chunk_bytes)
-            .context("initialize mounted duplex descriptor")
+        let stream = crate::duplex::Duplex::new(file, declaration.max_chunk_bytes)
+            .context("initialize mounted duplex descriptor")?;
+        Ok((stream, declaration))
     }
 
     /// Fresh discovery for native clients. These are the mounted declarations,
@@ -571,7 +690,7 @@ impl MountedNamespace {
                         return Err(std::io::Error::last_os_error())
                             .context("bind mounted call descriptor before write");
                     }
-                    let receipt = execute_descriptor(file, bytes, plugin, method, declaration)?;
+                    let receipt = execute_descriptor(&file, bytes, plugin, method, declaration)?;
                     ensure!(
                         receipt["result"]["operation_id"].as_str()
                             == Some(operation_id.to_string().as_str()),
@@ -636,7 +755,7 @@ impl MountedNamespace {
         arguments: Value,
     ) -> Result<Value> {
         self.call_with(plugin, method, decl, arguments, |file, bytes| {
-            execute_descriptor(file, bytes, plugin, method, decl)
+            execute_descriptor(&file, bytes, plugin, method, decl)
         })
     }
 
@@ -651,6 +770,16 @@ impl MountedNamespace {
         dispatch::validate_arguments(decl, &arguments)?;
         let bytes = crate::store::render_arguments(&arguments)
             .context("mounted operation arguments exceed 1 MiB")?;
+        let file = self.open_call(plugin, method, decl)?;
+        let result = operation(file, &bytes);
+        // An effect may already have occurred: mismatch is an explicit failure,
+        // never justification for automatically submitting the call again.
+        self.verify()
+            .context("mount changed during operation; do not retry automatically")?;
+        result
+    }
+
+    fn open_call(&self, plugin: &str, method: &str, decl: &MethodDecl) -> Result<File> {
         self.verify()?;
         ensure!(
             self.view["objects"].get(plugin).is_some(),
@@ -680,17 +809,31 @@ impl MountedNamespace {
         );
         let file = open_relative(&self.root, &format!("{prefix}/call"), true)?;
         self.verify()?;
-        let result = operation(file, &bytes);
-        // An effect may already have occurred: mismatch is an explicit failure,
-        // never justification for automatically submitting the call again.
-        self.verify()
-            .context("mount changed during operation; do not retry automatically")?;
-        result
+        Ok(file)
+    }
+
+    fn pair_desktop(self, carrier: &BrowserCarrier) -> Result<DesktopCall> {
+        ensure!(
+            self.instance_uuid()? == carrier.instance
+                && self.metadata["mount_identity"] == serde_json::to_value(MountIdentity::ContainerBound)?,
+            "desktop requires its own prepared-call mount"
+        );
+        let declaration = self.method_decl(dispatch::DESKTOP_PLUGIN, dispatch::DESKTOP_OPEN)?;
+        dispatch::validate_arguments(&declaration, &serde_json::json!({}))?;
+        let file = self.open_call(dispatch::DESKTOP_PLUGIN, dispatch::DESKTOP_OPEN, &declaration)?;
+        let stream = carrier.file.upgrade().context("browser carrier already closed")?;
+        let stream = stream.get_ref();
+        ensure!(fd_mount_id(stream)? == self.mount_id, "desktop carrier mount changed");
+        let challenge = exchange_id(stream, BEGIN_DESKTOP, uuid::Uuid::nil())?;
+        let response = exchange_id(&file, PAIR_DESKTOP, challenge)?;
+        let operation = exchange_id(stream, BIND_DESKTOP, response)?;
+        self.verify_binding()?;
+        Ok(DesktopCall { namespace: self, file, operation, declaration })
     }
 }
 
 fn execute_descriptor(
-    mut file: File,
+    mut file: &File,
     bytes: &[u8],
     plugin: &str,
     method: &str,

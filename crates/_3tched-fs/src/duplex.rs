@@ -4,6 +4,7 @@ use std::fs::File;
 use std::io;
 use std::os::fd::AsRawFd;
 use std::pin::Pin;
+use std::sync::{Arc, Weak};
 use std::task::{Context, Poll, ready};
 
 use tokio::io::unix::AsyncFd;
@@ -24,7 +25,7 @@ pub struct Unsupported {
 
 /// One accepted, non-seekable 3tchedFS byte stream.
 pub struct Duplex {
-    file: AsyncFd<File>,
+    file: Arc<AsyncFd<File>>,
     max_chunk_bytes: usize,
     write_shutdown: bool,
 }
@@ -51,10 +52,16 @@ impl Duplex {
             ));
         }
         Ok(Self {
-            file: AsyncFd::new(file)?,
+            file: Arc::new(AsyncFd::new(file)?),
             max_chunk_bytes,
             write_shutdown: false,
         })
+    }
+
+    /// The HTTP service may outlive its stream. Never keep it open on behalf
+    /// of an extension, and never cache a numeric fd that the OS can reuse.
+    pub(crate) fn description(&self) -> Weak<AsyncFd<File>> {
+        Arc::downgrade(&self.file)
     }
 
     fn ioctl(fd: i32, command: u32) -> io::Result<()> {
@@ -190,5 +197,32 @@ impl Drop for Duplex {
         if !self.write_shutdown {
             let _ = Self::ioctl(self.file.get_ref().as_raw_fd(), ABORT_IOCTL);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
+
+    #[tokio::test]
+    async fn carrier_reference_is_per_stream_and_cannot_keep_a_closed_stream_alive() {
+        let (one, _peer) = UnixStream::pair().unwrap();
+        let (two, _other_peer) = UnixStream::pair().unwrap();
+        one.set_nonblocking(true).unwrap();
+        two.set_nonblocking(true).unwrap();
+        let one = Duplex::new(File::from(OwnedFd::from(one)), 100).unwrap();
+        let two = Duplex::new(File::from(OwnedFd::from(two)), 100).unwrap();
+        let first = one.description();
+        let second = two.description();
+        assert_eq!(
+            first.upgrade().unwrap().get_ref().as_raw_fd(),
+            one.file.get_ref().as_raw_fd()
+        );
+        assert!(!first.ptr_eq(&second));
+        drop(one);
+        assert!(first.upgrade().is_none());
+        assert!(second.upgrade().is_some());
     }
 }

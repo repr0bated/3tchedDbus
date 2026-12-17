@@ -8,6 +8,8 @@ use std::fs::OpenOptions;
 use std::io::{BufReader, Read};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::task::{Context, Poll};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -17,7 +19,7 @@ use axum::extract::connect_info::ConnectInfo;
 use hyper::body::Incoming;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio_rustls::TlsAcceptor;
@@ -263,10 +265,79 @@ pub(crate) struct TcpMetadata {
     pub(crate) local_addr: std::net::SocketAddr,
 }
 
+/// Only the mounted accept branch can construct this request extension.
+/// The carrier itself is weak: retaining a request cannot retain authority.
+#[derive(Clone)]
+pub(crate) struct MountedBrowser {
+    carrier: _3tched_fs::mounted::BrowserCarrier,
+    shutdown: ConnectionShutdown,
+}
+
+impl MountedBrowser {
+    pub(crate) async fn cancelled(&mut self) {
+        self.shutdown.cancelled().await;
+    }
+
+    pub(crate) fn limits(&self) -> (u64, u64) {
+        self.carrier.limits()
+    }
+
+    /// Discovery and the descriptor rendezvous are blocking mount work.
+    pub(crate) fn bind_desktop(&self) -> anyhow::Result<(
+        _3tched_fs::mounted::DesktopCall,
+        _3tched_fs::mounted::DesktopGuard,
+    )> {
+        let mount = crate::container_ui::open_own_mount(Path::new(crate::container_ui::UI_MOUNT))?;
+        anyhow::ensure!(!*self.shutdown.0.borrow() && self.shutdown.0.has_changed().is_ok(),
+            "mounted connection shutting down");
+        mount.bind_desktop(&self.carrier)
+    }
+}
+
+enum Accepted {
+    Tcp(TcpMetadata),
+    Mounted(_3tched_fs::mounted::BrowserCarrier),
+}
+
+/// Hyper moves the transport, not the request, into `Upgraded`. Account for
+/// it until the last byte stream is actually gone, even on failed upgrades.
+struct PermittedIo<I> {
+    inner: I,
+    _permit: Arc<tokio::sync::OwnedSemaphorePermit>,
+}
+
+impl<I: AsyncRead + Unpin> AsyncRead for PermittedIo<I> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_read(cx, buffer)
+    }
+}
+
+impl<I: AsyncWrite + Unpin> AsyncWrite for PermittedIo<I> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.inner).poll_write(cx, bytes)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.inner).poll_shutdown(cx)
+    }
+}
+
 /// Serve one accepted duplex stream through the door's TLS and HTTP stack.
-pub(crate) async fn serve_upgradeable_stream<I>(
+async fn serve_upgradeable_stream<I>(
     stream: I,
-    tcp: Option<TcpMetadata>,
+    accepted: Accepted,
     acceptor: TlsAcceptor,
     app: Router,
     permit: Arc<tokio::sync::OwnedSemaphorePermit>,
@@ -282,14 +353,13 @@ pub(crate) async fn serve_upgradeable_stream<I>(
             _ => return,
         },
     };
+    let tls = PermittedIo { inner: tls, _permit: permit.clone() };
     let request_shutdown = shutdown.clone();
     let service = hyper::service::service_fn(move |request: hyper::Request<Incoming>| {
         let mut app = app.clone();
-        let permit = permit.clone();
-        let shutdown = request_shutdown.clone();
-        async move {
-            let mut request = request.map(Body::new);
-            if let Some(tcp) = tcp {
+        let mut request = request.map(Body::new);
+        match &accepted {
+            Accepted::Tcp(tcp) => {
                 request.extensions_mut().insert(ConnectInfo(tcp.peer));
                 // tonic::Request::remote_addr() does not inspect Axum ConnectInfo.
                 request.extensions_mut().insert(TcpConnectInfo {
@@ -297,8 +367,16 @@ pub(crate) async fn serve_upgradeable_stream<I>(
                     remote_addr: Some(tcp.peer),
                 });
             }
-            request.extensions_mut().insert(permit);
-            request.extensions_mut().insert(shutdown);
+            Accepted::Mounted(carrier) => {
+                request.extensions_mut().insert(MountedBrowser {
+                    carrier: carrier.clone(),
+                    shutdown: request_shutdown.clone(),
+                });
+            }
+        }
+        request.extensions_mut().insert(permit.clone());
+        request.extensions_mut().insert(request_shutdown.clone());
+        async move {
             let response = app.call(request).await?;
             Ok::<_, Infallible>(response)
         }
@@ -353,7 +431,7 @@ pub(crate) async fn serve_upgradeable_tcp_and_duplex_with_shutdown<F>(
     listener: tokio::net::TcpListener,
     tls: Arc<rustls::ServerConfig>,
     app: Router,
-    duplex: tokio::sync::mpsc::Receiver<anyhow::Result<_3tched_fs::duplex::Duplex>>,
+    duplex: tokio::sync::mpsc::Receiver<anyhow::Result<_3tched_fs::mounted::BrowserTls>>,
     shutdown: F,
 ) -> anyhow::Result<()>
 where
@@ -374,7 +452,7 @@ async fn serve_upgradeable_tcp_and_optional_duplex_with_shutdown<F>(
     tls: Arc<rustls::ServerConfig>,
     app: Router,
     mut duplex: Option<
-        tokio::sync::mpsc::Receiver<anyhow::Result<_3tched_fs::duplex::Duplex>>,
+        tokio::sync::mpsc::Receiver<anyhow::Result<_3tched_fs::mounted::BrowserTls>>,
     >,
     shutdown: F,
 ) -> anyhow::Result<()>
@@ -418,9 +496,10 @@ where
                 let app = app.clone();
                 let shutdown = ConnectionShutdown::new(stopped.clone());
                 connections.spawn(async move {
+                    let (stream, carrier) = stream.into_parts();
                     serve_upgradeable_stream(
                         stream,
-                        None,
+                        Accepted::Mounted(carrier),
                         acceptor,
                         app,
                         Arc::new(permit),
@@ -444,7 +523,7 @@ where
                 connections.spawn(async move {
                     serve_upgradeable_stream(
                         stream,
-                        Some(TcpMetadata { peer, local_addr }),
+                        Accepted::Tcp(TcpMetadata { peer, local_addr }),
                         acceptor,
                         app,
                         Arc::new(permit),
@@ -491,6 +570,7 @@ mod tests {
         let app = Router::new().route(
             "/peer",
             axum::routing::get(|request: axum::extract::Request| async move {
+                assert!(request.extensions().get::<MountedBrowser>().is_none());
                 let request = tonic::Request::from_http(request);
                 let assertion = request
                     .metadata()
@@ -559,6 +639,19 @@ mod tests {
             .unwrap()
             .unwrap();
         client.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn transport_retains_permit_even_after_the_upgrade_request_is_dropped() {
+        let limit = Arc::new(tokio::sync::Semaphore::new(1));
+        let permit = Arc::new(limit.clone().acquire_owned().await.unwrap());
+        let (inner, peer) = tokio::io::duplex(16);
+        let transport = PermittedIo { inner, _permit: permit.clone() };
+        drop(permit);
+        assert!(limit.try_acquire().is_err());
+        drop(peer);
+        drop(transport);
+        assert_eq!(limit.available_permits(), 1);
     }
 
     #[tokio::test]

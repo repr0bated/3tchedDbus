@@ -12,6 +12,13 @@ use crate::store::ObjectStore;
 
 pub const DEFAULT_BUS_ADDRESS: &str = "unix:path=/run/opdbus/session-bus.sock";
 
+pub(super) const DESKTOP_PLUGIN: &str = "browser_desktop";
+pub(super) const DESKTOP_OPEN: &str = "open";
+
+pub(super) fn desktop_open(plugin: &str, method: &str) -> bool {
+    plugin == DESKTOP_PLUGIN && method == DESKTOP_OPEN
+}
+
 pub(super) const PLUGIN_BUS_NAME: &str = "org.opdbus.v1.plugins";
 const PLUGIN_INTERFACE: &str = "org.opdbus.v1.PluginV1";
 /// The bridge's D-Bus identity bootstrap. A sender that registers a SID1

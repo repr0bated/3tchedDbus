@@ -37,8 +37,6 @@ use crate::proto::{
 };
 
 const MAX_BLOCKING_MOUNT_WORK: usize = 32;
-const BROWSER_CARRIER_PLUGIN: &str = "browser_carrier";
-const BROWSER_CARRIER_STREAM: &str = "browser_tls";
 
 fn guest_address(setting: Option<&str>) -> Result<SocketAddr> {
     let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 8443));
@@ -1504,7 +1502,7 @@ async fn require_mount_identity(
 /// own mounted carrier.  A fresh namespace is opened for each connection so a
 /// remount can never silently move a waiting accept to another generation.
 fn mounted_browser_carrier(
-) -> Result<tokio::sync::mpsc::Receiver<Result<_3tched_fs::duplex::Duplex>>> {
+) -> Result<tokio::sync::mpsc::Receiver<Result<_3tched_fs::mounted::BrowserTls>>> {
     let (sender, receiver) = tokio::sync::mpsc::channel(1);
     // `Duplex` registers its descriptor with Tokio's reactor; the blocking
     // accept thread must run inside the guest UI's runtime to construct it.
@@ -1518,7 +1516,7 @@ fn mounted_browser_carrier(
                     let namespace = crate::container_ui::open_own_mount(std::path::Path::new(
                         crate::container_ui::UI_MOUNT,
                     ))?;
-                    namespace.accept_duplex(BROWSER_CARRIER_PLUGIN, BROWSER_CARRIER_STREAM)
+                    namespace.accept_browser_tls()
                 })();
                 let terminal = accepted.is_err();
                 if sender.blocking_send(accepted).is_err() || terminal {

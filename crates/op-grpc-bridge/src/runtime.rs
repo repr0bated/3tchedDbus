@@ -46,6 +46,15 @@ pub(crate) mod guest;
 #[async_trait::async_trait]
 pub(crate) trait CallerAuthority: Send + Sync {
     async fn revalidate(&self) -> anyhow::Result<()>;
+    /// Only the one-use authority installed by the prepared mounted call
+    /// can supply this. Neither SID1 nor an operation identifier is a ticket.
+    fn take_desktop(
+        &self,
+        _caller: &VerifiedCaller,
+        _operation: Uuid,
+    ) -> Option<crate::runtime_fuse::DesktopBinding> {
+        None
+    }
     /// Only a completed native-owned refresh may request this transition.
     /// Authorities with additional peer proofs must retain and recheck them.
     async fn refreshed(

@@ -40,6 +40,9 @@ use crate::runtime::{
     CallerAuthority, CheckpointTarget, Runtime, RuntimeError, RuntimeResult, VerifiedCaller,
 };
 
+mod desktop;
+pub(crate) use desktop::DesktopBinding;
+
 const MAX_PREPARED_CALLS: usize = 1024;
 const MAX_PREPARED_DUPLEX: usize = 128;
 const BROWSER_CARRIER_PLUGIN: &str = "browser_carrier";
@@ -78,13 +81,43 @@ struct MountRecord {
     path: PathBuf,
     surface: Surface,
     binding: ContainerBinding,
+    detached: tokio::sync::watch::Sender<bool>,
 }
 struct PreparedCall {
     mount: uuid::Uuid,
     caller: VerifiedCaller,
     target: CheckpointTarget,
     state: Arc<CallState>,
-    completed: tokio::sync::oneshot::Sender<Result<RuntimeResult, RuntimeError>>,
+    completed: PreparedCompletion,
+}
+enum PreparedCompletion {
+    Private(tokio::sync::oneshot::Sender<Result<RuntimeResult, RuntimeError>>),
+    Desktop(_3tched_fs::fuse_fs::DesktopExchange, tokio::runtime::Handle),
+}
+impl PreparedCompletion {
+    fn send(self, result: Result<RuntimeResult, RuntimeError>) -> bool {
+        match self {
+            Self::Private(sender) => sender.send(result).is_ok(),
+            Self::Desktop(exchange, _) => {
+                use op_plugins::state_plugins::browser_desktop::{
+                    DesktopAccess, OpenDesktopOutput, OpenDisposition,
+                };
+                use serde::Deserialize as _;
+                if let Ok(result) = result
+                    && let Ok(output) = OpenDesktopOutput::deserialize(&result.receipt.result)
+                    && exchange.complete(
+                        &result.receipt,
+                        output.disposition == OpenDisposition::StartAccepted,
+                        output.access == DesktopAccess::ControlPermitted,
+                    )
+                {
+                    return true;
+                }
+                exchange.close();
+                false
+            }
+        }
+    }
 }
 struct PreparedDuplex {
     id: uuid::Uuid,
@@ -144,7 +177,14 @@ impl FuseCalls {
     }
     fn unregister(&self, key: uuid::Uuid) {
         if let Ok(mut mounts) = self.mounts.lock() {
-            mounts.retain(|mount| mount.key != key);
+            mounts.retain(|mount| {
+                if mount.key == key {
+                    mount.detached.send_replace(true);
+                    false
+                } else {
+                    true
+                }
+            });
         }
         self.duplex_ready.notify_waiters();
     }
@@ -983,6 +1023,7 @@ async fn lease_ended(lease: crate::browser_route_generation::Lease) {
 
 struct RuntimeDuplex {
     socket: Arc<std::net::TcpStream>,
+    desktop: Option<Arc<desktop::Carrier>>,
     lease: crate::browser_route_generation::Lease,
     aborted: AtomicBool,
     lifetime: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -1005,6 +1046,7 @@ impl RuntimeDuplex {
         socket: std::net::TcpStream,
         lease: crate::browser_route_generation::Lease,
         handle: tokio::runtime::Handle,
+        desktop: Option<Arc<desktop::Carrier>>,
     ) -> std::io::Result<Self> {
         socket.set_nonblocking(true)?;
         let socket = Arc::new(socket);
@@ -1025,11 +1067,18 @@ impl RuntimeDuplex {
         };
         let pump_waiter = poll_waiter.clone();
         let pump_lease = lease.clone();
+        let pump_desktop = desktop.clone();
         let readiness = handle.spawn(async move {
             loop {
                 tokio::select! {
                     guard = edge_socket.readable() => match guard {
                         Ok(mut guard) => {
+                            if let Some(carrier) = &pump_desktop
+                                && (guard.ready().is_read_closed() || guard.ready().is_error())
+                            {
+                                carrier.close();
+                                break;
+                            }
                             notify_poll_waiter(&pump_waiter);
                             guard.clear_ready();
                         }
@@ -1045,10 +1094,14 @@ impl RuntimeDuplex {
                     _ = lease_ended(pump_lease.clone()) => break,
                 }
             }
+            if let Some(carrier) = &pump_desktop {
+                carrier.close();
+            }
             notify_poll_waiter(&pump_waiter);
         });
         Ok(Self {
             socket,
+            desktop,
             lease,
             aborted: AtomicBool::new(false),
             lifetime: Mutex::new(Some(lifetime)),
@@ -1084,6 +1137,9 @@ impl RuntimeDuplex {
     }
 
     fn stop(&self) {
+        if let Some(carrier) = &self.desktop {
+            carrier.close();
+        }
         if !self.aborted.swap(true, Ordering::AcqRel) {
             let _ = self.socket.shutdown(Shutdown::Both);
         }
@@ -1097,6 +1153,19 @@ impl RuntimeDuplex {
 }
 
 impl BoundDuplexStream for RuntimeDuplex {
+    fn prepare_desktop(
+        &self,
+        instance: uuid::Uuid,
+        schema_hash: &str,
+        declaration: &MethodDecl,
+        exchange: _3tched_fs::fuse_fs::DesktopExchange,
+    ) -> Result<Box<dyn BoundLocalCall>, LungsError> {
+        self.require_active().map_err(|_| LungsError::Refused("browser carrier ended".into()))?;
+        self.desktop.as_ref()
+            .ok_or_else(|| LungsError::Unsupported("no mounted browser authority".into()))?
+            .bind(instance, schema_hash, declaration, exchange)
+    }
+
     fn authorize(&self) -> std::io::Result<()> {
         self.require_active()
     }
@@ -1104,7 +1173,13 @@ impl BoundDuplexStream for RuntimeDuplex {
     fn read(&self, output: &mut [u8]) -> std::io::Result<usize> {
         self.require_active()?;
         let mut socket = self.socket.as_ref();
-        socket.read(output)
+        let read = socket.read(output)?;
+        if read == 0 && !output.is_empty()
+            && let Some(carrier) = &self.desktop
+        {
+            carrier.close();
+        }
+        Ok(read)
     }
 
     fn write(&self, input: &[u8]) -> std::io::Result<usize> {
@@ -1115,6 +1190,9 @@ impl BoundDuplexStream for RuntimeDuplex {
 
     fn shutdown_write(&self) -> std::io::Result<()> {
         self.require_active()?;
+        if let Some(carrier) = &self.desktop {
+            carrier.close();
+        }
         self.socket.shutdown(Shutdown::Write)
     }
 
@@ -1397,6 +1475,7 @@ pub(crate) async fn accept_lungs_duplex(
                     prepared.socket,
                     prepared.lease,
                     tokio::runtime::Handle::current(),
+                    None,
                 )
                 .map_err(|error| LungsError::Executor(error.to_string()))?,
             );
@@ -1543,10 +1622,13 @@ impl LocalExecutor for FuseExecutor {
                                 "current exact browser carrier grant denied".into(),
                             )
                         })?;
+                    let desktop = (plugin == BROWSER_CARRIER_PLUGIN && stream == BROWSER_CARRIER_STREAM)
+                        .then(|| desktop::Carrier::new(self, &prepared));
                     let endpoint = RuntimeDuplex::new(
                         prepared.socket,
                         prepared.lease,
                         self.handle.clone(),
+                        desktop,
                     )
                     .map_err(|error| LungsError::Executor(error.to_string()))?;
                     let endpoint: Box<dyn BoundDuplexStream> = Box::new(endpoint);
@@ -1758,7 +1840,12 @@ impl BoundLocalCall for PreparedExecutor {
         declaration: MethodDecl,
         arguments: Value,
     ) -> Pin<Box<dyn Future<Output = Result<Value, LungsError>> + Send>> {
-        Box::pin(async move {
+        let bridge = match &self.call.completed {
+            PreparedCompletion::Desktop(_, handle) => Some(handle.clone()),
+            PreparedCompletion::Private(_) => None,
+        };
+        let mounted_desktop = bridge.is_some();
+        let execute = async move {
             let Self {
                 runtime,
                 mount_caller,
@@ -1825,7 +1912,11 @@ impl BoundLocalCall for PreparedExecutor {
                     }
                     match serde_json::to_value(&completed.receipt) {
                         Ok(wire) => {
-                            let _ = call.completed.send(Ok(completed));
+                            if !call.completed.send(Ok(completed)) && mounted_desktop {
+                                return Err(LungsError::OutcomeUnknown(format!(
+                                    "operation_id={operation}; mounted completion was not confirmed"
+                                )));
+                            }
                             Ok(wire)
                         }
                         Err(_) => {
@@ -1845,7 +1936,15 @@ impl BoundLocalCall for PreparedExecutor {
                     Err(diagnostic)
                 }
             }
-        })
+        };
+        match bridge {
+            None => Box::pin(execute),
+            Some(handle) => Box::pin(async move {
+                handle.spawn(execute).await.map_err(|_| {
+                    LungsError::OutcomeUnknown("desktop execution owner ended".into())
+                })?
+            }),
+        }
     }
 }
 
@@ -2016,6 +2115,7 @@ async fn start_identity_mounts(runtime: Arc<Runtime>, spec: &FuseMountSpec) -> R
             path: std::fs::canonicalize(mountpoint)?,
             surface,
             binding: binding.clone(),
+            detached: tokio::sync::watch::channel(false).0,
         })?;
     }
     Ok(served)
@@ -2216,7 +2316,7 @@ pub(crate) async fn invoke_bound(
                 caller: caller.clone(),
                 target: target.clone(),
                 state: state.clone(),
-                completed: sender,
+                completed: PreparedCompletion::Private(sender),
             },
         );
     }

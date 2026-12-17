@@ -29,6 +29,9 @@ use serde_json::Value;
 mod publication_files;
 #[path = "fuse_duplex.rs"]
 mod duplex_files;
+#[path = "fuse_desktop.rs"]
+mod desktop_files;
+pub use desktop_files::{DesktopExchange, DesktopRequest};
 
 const TTL: Duration = Duration::ZERO;
 const JOB_LIMIT: usize = 4;
@@ -82,6 +85,8 @@ struct OpenFile {
     waiters: Vec<PendingReply>,
     _target_guard: Option<TargetGuard>,
     bound_call: Option<Box<dyn BoundLocalCall>>,
+    desktop_paired: bool,
+    desktop: Option<DesktopExchange>,
     /// The operation this descriptor submitted, fixed before dispatch so a
     /// read while it runs can name it to the hosting executor.
     operation: Option<uuid::Uuid>,
@@ -90,6 +95,22 @@ struct OpenFile {
     _slot: Charge,
 }
 impl OpenFile {
+    fn desktop_open(&self) -> bool {
+        matches!(&self.node.kind, NodeKind::CallFile { plugin_id, method }
+            if dispatch::desktop_open(plugin_id, method))
+    }
+
+    fn desktop_pairable(&self) -> bool {
+        self.desktop_open()
+            && self.access == libc::O_RDWR
+            && !self.desktop_paired
+            && !self.running
+            && !self.dirty
+            && self.bytes.bytes.is_empty()
+            && self.completed.is_none()
+            && self.bound_call.is_none()
+    }
+
     fn check(&self, ino: u64, uid: u32, write: bool) -> Result<(), i32> {
         if self.node.ino != ino {
             return Err(EBADF);
@@ -105,6 +126,11 @@ impl OpenFile {
         }
         if write && self.completed.is_some() {
             return Err(EINVAL);
+        }
+        if write && self.desktop_open()
+            && (self.bound_call.is_none() || !self.desktop.as_ref().is_some_and(DesktopExchange::writable))
+        {
+            return Err(EACCES);
         }
         Ok(())
     }
@@ -251,6 +277,17 @@ pub trait LocalExecutor: Send + Sync {
 /// One accepted raw byte transport.  Implementations are nonblocking: a lack
 /// of readiness is `WouldBlock`, and `poll` arranges a one-shot kernel wake.
 pub trait BoundDuplexStream: Send + Sync {
+    /// Bind an empty desktop operation to this stream. Only a hosted
+    /// browser endpoint can supply the corresponding prepared executor.
+    fn prepare_desktop(
+        &self,
+        _instance: uuid::Uuid,
+        _schema_hash: &str,
+        _declaration: &crate::model::MethodDecl,
+        _exchange: DesktopExchange,
+    ) -> Result<Box<dyn BoundLocalCall>, LungsError> {
+        Err(LungsError::Unsupported("no mounted desktop binding".into()))
+    }
     /// Fail closed when the transport has learned that its bound route or
     /// authority ended. Local executors perform their exact grant check next
     /// to this hook; remote transports revalidate at the bridge on every RPC.
@@ -300,6 +337,7 @@ pub struct TypedFuse {
     open_files: HashMap<u64, Arc<Mutex<OpenFile>>>,
     publications: publication_files::Files,
     duplex: duplex_files::Files,
+    desktop_guards: HashMap<u64, desktop_files::Guard>,
     directories: HashMap<u64, OpenDirectory>,
     next_fh: u64,
     uid: u32,
@@ -399,6 +437,7 @@ impl TypedFuse {
             open_files: HashMap::new(),
             publications: publication_files::Files::new(),
             duplex: duplex_files::Files::new(),
+            desktop_guards: HashMap::new(),
             directories: HashMap::new(),
             next_fh: 1,
             uid,
@@ -474,6 +513,21 @@ impl TypedFuse {
         self.next_fh = self.next_fh.wrapping_add(1).max(1);
         fh
     }
+    /// Never fall back to inode lookup: the same call inode supports both
+    /// ordinary data descriptions and guards with no data-plane rights.
+    fn data_access(
+        &self, ino: u64, fh: u64, uid: u32, write: bool,
+    ) -> Result<parking_lot::MutexGuard<'_, OpenFile>, i32> {
+        let handle = self.open_files.get(&fh).ok_or(EBADF)?.lock();
+        match handle.check(ino, uid, write) {
+            // The one readable running descriptor exposes live progress.
+            Err(EAGAIN) if !write && matches!(handle.node.kind, NodeKind::CallFile { .. }) => {}
+            Err(error) => return Err(error),
+            Ok(()) => {}
+        }
+        Ok(handle)
+    }
+
     fn node_bytes(&self, node: &Node) -> Result<Buffer, i32> {
         Buffer::load(&self.budget, || {
             self.namespace.file_bytes(&self.store, node)
@@ -616,6 +670,8 @@ impl TypedFuse {
                 bytes,
                 dirty,
                 bound_call: None,
+                desktop_paired: false,
+                desktop: None,
                 operation: None,
                 progress_authorized: None,
                 running: false,
@@ -644,6 +700,9 @@ impl TypedFuse {
         }
         if release {
             self.open_files.remove(&fh);
+            if let Some(exchange) = &handle.desktop {
+                exchange.abandon();
+            }
         }
         if let Some(completed) = &handle.completed {
             reply_result(
@@ -662,6 +721,12 @@ impl TypedFuse {
         }
         if !handle.dirty {
             reply.ok();
+            return;
+        }
+        if handle.desktop_open() && !handle.desktop.as_ref().is_some_and(DesktopExchange::writable) {
+            handle.dirty = false;
+            handle.bytes = Buffer::empty(&self.budget);
+            reply.error(EACCES);
             return;
         }
         if let Err(error) = authorize_node(
@@ -772,6 +837,7 @@ impl TypedFuse {
 impl Drop for TypedFuse {
     fn drop(&mut self) {
         self.cancelled.store(true, Ordering::Release);
+        self.desktop_guards.clear();
         self.duplex.abort_all();
     }
 }
@@ -1118,6 +1184,11 @@ fn run_lungs_call(
     operation: Option<uuid::Uuid>,
 ) -> Result<CallReceipt, LungsError> {
     let lungs = lungs.ok_or_else(|| LungsError::Transport("not a lungs mount".into()))?;
+    if dispatch::desktop_open(plugin_id, method_name)
+        && (!matches!(lungs, Lungs::Local(_)) || bound_call.is_none())
+    {
+        return Err(LungsError::Refused("desktop requires its own live browser carrier".into()));
+    }
     let arguments: Value =
         serde_json::from_slice(bytes).map_err(|error| LungsError::Json(error.to_string()))?;
     let method = dispatch::method_decl(store, target, plugin_id, method_name)
@@ -1228,6 +1299,29 @@ impl Filesystem for TypedFuse {
             }
             return;
         }
+        if self.desktop_guards.contains_key(&fh) {
+            self.guard_ioctl(ino, fh, request.uid(), flags, cmd, in_data, out_size, reply);
+            return;
+        }
+        if matches!(cmd, crate::mounted::desktop::OFFER_GUARD | crate::mounted::desktop::CONFIRM) {
+            if flags != 0 {
+                reply.error(EINVAL);
+                return;
+            }
+            match self.desktop_call_ioctl(ino, fh, request.uid(), cmd, in_data, out_size) {
+                Ok(Some(challenge)) => reply.ioctl(0, challenge.as_bytes()),
+                Ok(None) => reply.ioctl(0, &[]),
+                Err(error) => reply.error(error),
+            }
+            return;
+        }
+        if cmd == crate::mounted::PAIR_DESKTOP {
+            match self.pair_desktop(ino, fh, request.uid(), flags, in_data, out_size) {
+                Ok(challenge) => reply.ioctl(0, challenge.as_bytes()),
+                Err(error) => reply.error(error),
+            }
+            return;
+        }
         if cmd == CANCEL_CALL_IOCTL {
             if flags != 0 || out_size != 0 || !in_data.is_empty() {
                 reply.error(EINVAL);
@@ -1271,7 +1365,8 @@ impl Filesystem for TypedFuse {
             reply.error(error);
             return;
         }
-        if handle.access != libc::O_RDWR
+        if handle.desktop_open()
+            || handle.access != libc::O_RDWR
             || handle.dirty
             || !handle.bytes.bytes.is_empty()
             || handle.bound_call.is_some()
@@ -1323,6 +1418,7 @@ impl Filesystem for TypedFuse {
     }
     fn destroy(&mut self) {
         self.cancelled.store(true, Ordering::Release);
+        self.desktop_guards.clear();
         self.duplex.abort_all();
     }
     fn init(&mut self, _request: &Request<'_>, config: &mut KernelConfig) -> Result<(), i32> {
@@ -1361,6 +1457,13 @@ impl Filesystem for TypedFuse {
         if let Some(fh) = fh {
             if self.duplex.contains(ino, fh) {
                 self.duplex_getattr(ino, fh, request.uid(), reply);
+                return;
+            }
+            if self.desktop_guards.get(&fh).is_some_and(|guard| guard.ino == ino) {
+                match self.namespace.node(ino).ok_or(ESTALE).and_then(|node| self.attr(node, Some(0))) {
+                    Ok(attr) => reply.attr(&TTL, &attr),
+                    Err(error) => reply.error(error),
+                }
                 return;
             }
             let Some(state) = self.open_files.get(&fh) else {
@@ -1422,15 +1525,10 @@ impl Filesystem for TypedFuse {
             reply.error(EACCES);
             return;
         };
-        let Some(state) = self.open_files.get(&fh) else {
-            reply.error(EBADF);
-            return;
+        let mut handle = match self.data_access(ino, fh, request.uid(), true) {
+            Ok(handle) => handle,
+            Err(error) => return reply.error(error),
         };
-        let mut handle = state.lock();
-        if let Err(error) = handle.check(ino, request.uid(), true) {
-            reply.error(error);
-            return;
-        }
         if !node_writable(&handle.node) {
             reply.error(EROFS);
             return;
@@ -1494,6 +1592,13 @@ impl Filesystem for TypedFuse {
             self.duplex_open(ino, request.uid(), flags, reply);
             return;
         }
+        if self.guard_mode(ino, flags) {
+            match self.open_guard(ino, request.uid()) {
+                Ok(fh) => reply.opened(fh, fuser::consts::FOPEN_DIRECT_IO | fuser::consts::FOPEN_NONSEEKABLE),
+                Err(error) => reply.error(error),
+            }
+            return;
+        }
         match self.open_handle(ino, flags, request.uid()) {
             Ok(fh) => reply.opened(fh, fuser::consts::FOPEN_DIRECT_IO),
             Err(error) => reply.error(error),
@@ -1527,22 +1632,13 @@ impl Filesystem for TypedFuse {
             }
             return;
         }
-        let Some(state) = self.open_files.get(&fh) else {
-            reply.error(EBADF);
-            return;
+        let mut handle = match self.data_access(ino, fh, request.uid(), false) {
+            Ok(handle) => handle,
+            Err(error) => return reply.error(error),
         };
-        let mut handle = state.lock();
-        if handle.running && matches!(handle.node.kind, NodeKind::CallFile { .. }) {
+        if handle.running {
             // A read while the call runs returns what the operation has
             // published so far; the receipt is read after fsync, as before.
-            if handle.node.ino != ino || handle.access == libc::O_WRONLY {
-                reply.error(EBADF);
-                return;
-            }
-            if handle.uid != request.uid() {
-                reply.error(EACCES);
-                return;
-            }
             let (Some(Lungs::Local(executor)), Some(operation)) = (&self.lungs, handle.operation)
             else {
                 reply.error(EAGAIN);
@@ -1574,10 +1670,6 @@ impl Filesystem for TypedFuse {
             reply.data(&bytes[start..end]);
             return;
         }
-        if let Err(error) = handle.check(ino, request.uid(), false) {
-            reply.error(error);
-            return;
-        }
         if matches!(handle.completed, Some(Ok(_))) {
             if let Err(error) = authorize_node(
                 &self.store,
@@ -1585,8 +1677,6 @@ impl Filesystem for TypedFuse {
                 self.lungs.as_ref(),
                 &handle.node,
             ) {
-                drop(handle);
-                let mut handle = state.lock();
                 let body = diagnostic(
                     &self.budget,
                     &handle.node,
@@ -1632,15 +1722,10 @@ impl Filesystem for TypedFuse {
             }
             return;
         }
-        let Some(state) = self.open_files.get(&fh) else {
-            reply.error(EBADF);
-            return;
+        let mut handle = match self.data_access(ino, fh, request.uid(), true) {
+            Ok(handle) => handle,
+            Err(error) => return reply.error(error),
         };
-        let mut handle = state.lock();
-        if let Err(error) = handle.check(ino, request.uid(), true) {
-            reply.error(error);
-            return;
-        }
         if !node_writable(&handle.node) {
             reply.error(EROFS);
             return;
@@ -1703,6 +1788,11 @@ impl Filesystem for TypedFuse {
             return;
         }
         if self.is_publication(ino) { reply.ok(); return; }
+        if self.desktop_guards.get(&fh).is_some_and(|guard| guard.ino == ino) {
+            // Each dup closes independently; only RELEASE closes the last.
+            reply.ok();
+            return;
+        }
         if let Some(state) = self.open_files.get(&fh) {
             let handle = state.lock();
             if matches!(handle.node.kind, NodeKind::CallFile { .. }) && handle.dirty {
@@ -1728,6 +1818,11 @@ impl Filesystem for TypedFuse {
         }
         if self.is_publication(ino) {
             self.publication_release(ino, fh, reply);
+            return;
+        }
+        if self.desktop_guards.get(&fh).is_some_and(|guard| guard.ino == ino) {
+            self.desktop_guards.remove(&fh);
+            reply.ok();
             return;
         }
         if let Some(state) = self.open_files.get(&fh) {
@@ -1778,8 +1873,11 @@ impl Filesystem for TypedFuse {
                 flags,
                 reply,
             );
+        } else if let Some(guard) = self.desktop_guards.get(&fh).filter(|guard| guard.ino == ino) {
+            guard.poll(handle, events, flags, reply);
         } else {
-            reply.error(libc::ENOSYS);
+            // ENOSYS permanently disables FUSE_POLL for the whole mount.
+            reply.error(libc::EOPNOTSUPP);
         }
     }
     fn opendir(&mut self, request: &Request<'_>, ino: u64, flags: i32, reply: ReplyOpen) {
@@ -2075,6 +2173,28 @@ mod tests {
     fn handle_json(fs: &TypedFuse, fh: u64) -> Value {
         serde_json::from_slice(fs.open_files[&fh].lock().readable_bytes()).unwrap()
     }
+    #[test]
+    fn ordinary_calls_cannot_be_substituted_for_a_bound_desktop() {
+        let (_directory, mut fs) = lungs_fixture("/nonexistent/sid1".into());
+        let fh = stage_call(&mut fs, b"");
+        let mut file = fs.open_files[&fh].lock();
+        let ino = file.node.ino;
+        assert!(file.check(ino, fs.uid, true).is_ok());
+        assert!(!file.desktop_pairable());
+        file.node.kind = NodeKind::CallFile {
+            plugin_id: "browser_desktop".into(),
+            method: "open".into(),
+        };
+        assert_eq!(file.check(ino, fs.uid, true), Err(EACCES));
+        assert!(file.desktop_pairable());
+        file.dirty = true;
+        assert!(!file.desktop_pairable());
+        file.dirty = false;
+        file.desktop_paired = true;
+        assert!(!file.desktop_pairable());
+        assert_eq!(file.check(ino, fs.uid, true), Err(EACCES));
+    }
+
     #[test]
     fn zero_ttl_private_calls_and_public_schema() {
         let (_directory, fs) = lungs_fixture("/nonexistent/sid1".into());
@@ -2374,6 +2494,31 @@ mod tests {
             true
         }
     }
+    #[test]
+    fn restricted_description_cannot_read_or_submit_its_sibling_calls_receipt() {
+        let (_directory, mut fs) = lungs_fixture(PathBuf::from("non-hosted"));
+        let ino = method_node(&fs, "call").ino;
+        let uid = fs.uid;
+        assert!(matches!(fs.open_guard(ino, uid), Err(EACCES)));
+        let call = fs.open_handle(ino, libc::O_RDONLY, uid).unwrap();
+        let receipt = Buffer::load(&fs.budget, || Ok(b"private receipt".to_vec())).unwrap();
+        fs.open_files[&call].lock().completed = Some(Ok(receipt));
+        let guard = desktop_files::Guard::new(ino, uid, &fs.slots, &fs.budget).unwrap();
+        let fh = fs.next_handle();
+        fs.desktop_guards.insert(fh, guard);
+        assert_eq!(fs.data_access(ino, call, uid, false).unwrap().readable_bytes(), b"private receipt");
+        assert!(matches!(fs.data_access(ino, fh, uid, false), Err(EBADF)));
+        assert!(matches!(fs.data_access(ino, fh, uid, true), Err(EBADF)));
+        let proof = [0; crate::mounted::desktop::PROOF_SIZE];
+        assert!(matches!(fs.desktop_call_ioctl(
+            ino, fh, uid, crate::mounted::desktop::CONFIRM, &proof, 0,
+        ), Err(EBADF)));
+        assert!(matches!(fs.pair_desktop(ino, fh, uid, 0, &[1; 16], 16), Err(EBADF)));
+        let (reply, result) = reply();
+        fs.submit(ino, fh, uid, reply, false);
+        assert_eq!(result.recv().unwrap(), EBADF);
+    }
+
     fn reply() -> (PendingReply, std::sync::mpsc::Receiver<i32>) {
         let (sender, receiver) = std::sync::mpsc::channel();
         (PendingReply::Test(sender), receiver)
