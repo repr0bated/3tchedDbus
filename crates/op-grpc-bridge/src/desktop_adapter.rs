@@ -2,7 +2,9 @@
 //! authenticate its protocol and establish an output; no socket is opened here.
 
 use std::{
+    collections::HashSet,
     fs,
+    io::Read,
     mem::size_of_val,
     os::{
         fd::{AsFd, AsRawFd, FromRawFd, OwnedFd},
@@ -35,13 +37,14 @@ impl NativePeer<'_> {
         }
     }
 
-    fn check_endpoint(&self, protocol: Protocol, display: Option<&str>, runtime: &Path) -> Result<()> {
+    fn check_endpoint(&self, protocol: Protocol, display: &str, runtime: &Path) -> Result<()> {
         let address = self.socket().peer_addr()?;
         match (self, protocol) {
             (Self::X11(_), Protocol::X11) => {
                 let endpoint = address.as_pathname().map(|p| p.as_os_str().as_encoded_bytes())
                     .or_else(|| address.as_abstract_name()).context("unnamed display socket")?;
-                x_endpoint(endpoint, display)?;
+                ensure!(display.strip_prefix(':') == Some(x_number(endpoint)?),
+                    "socket does not match the resolved X display");
             }
             (Self::Wayland(_), Protocol::Wayland) => {
                 let path = address.as_pathname().context("missing local compositor endpoint")?;
@@ -54,7 +57,7 @@ impl NativePeer<'_> {
     }
 
     pub(super) fn pin(
-        &self, uid: u32, leader: u32, protocol: Protocol, display: Option<&str>, runtime: &Path,
+        &self, uid: u32, leader: u32, protocol: Protocol, display: &str, runtime: &Path,
     ) -> Result<Process> {
         self.check_endpoint(protocol, display, runtime)?;
         let process = Process::socket(self.socket(), uid)?;
@@ -71,45 +74,99 @@ impl NativePeer<'_> {
     }
 }
 
-fn x_endpoint(endpoint: &[u8], display: Option<&str>) -> Result<()> {
+fn x_number(endpoint: &[u8]) -> Result<&str> {
     let number = std::str::from_utf8(endpoint)?.strip_prefix("/tmp/.X11-unix/X")
         .context("non-local X endpoint")?;
-    ensure!(number.parse::<u16>().is_ok_and(|n| n.to_string() == number)
-        && display.is_none_or(|d| d.strip_prefix(':') == Some(number)),
-        "socket does not match the login display");
-    Ok(())
+    ensure!(number.parse::<u16>().is_ok_and(|n| n.to_string() == number), "invalid X endpoint");
+    Ok(number)
 }
 
-fn unique_server(pids: impl IntoIterator<Item = Result<Option<u32>>>, peer: u32) -> Result<()> {
-    let mut matched = false;
+fn unique_server(pids: impl IntoIterator<Item = Result<Option<u32>>>) -> Result<u32> {
+    let mut matched = None;
     for pid in pids {
         if let Some(pid) = pid? {
-            ensure!(!matched && pid == peer, "ambiguous or foreign X server");
-            matched = true;
+            ensure!(matched.replace(pid).is_none(), "multiple X servers");
         }
     }
-    ensure!(matched, "native X server not in session");
-    Ok(())
+    matched.context("native X server not in session")
+}
+
+// Linux proc_pid_net(5), AF_UNIX: Flags, Type, St, Inode, optional Path.
+// Only consider stream listeners belonging to the already pinned server.
+// Do not probe a range of displays or retain other processes' socket names.
+fn listening_display(rows: &[u8], sockets: &HashSet<u64>) -> Result<String> {
+    let mut selected = None;
+    for line in rows.split(|&b| b == b'\n').skip(1) {
+        let mut fields = line.split(u8::is_ascii_whitespace).filter(|s| !s.is_empty());
+        if fields.nth(3) != Some(b"00010000".as_slice())
+            || fields.next() != Some(b"0001".as_slice()) || fields.next() != Some(b"01".as_slice()) {
+            continue;
+        }
+        let inode: u64 = std::str::from_utf8(fields.next().context("missing listener inode")?)?.parse()?;
+        if !sockets.contains(&inode) { continue; }
+        let Some(address) = fields.next() else { continue };
+        let path = address.strip_prefix(b"@").unwrap_or(address);
+        if !path.starts_with(b"/tmp/.X11-unix/") { continue; }
+        ensure!(fields.next().is_none() && line.ends_with(address), "invalid X listener");
+        let number = x_number(path)?;
+        ensure!(selected.is_none_or(|old| old == number), "multiple X displays");
+        selected = Some(number);
+    }
+    Ok(format!(":{}", selected.context("missing X listener")?))
+}
+
+pub(super) struct XServer {
+    process: Process,
+    pub(super) display: String,
+}
+
+impl XServer {
+    pub(super) fn discover(uid: u32, scope: &[u32]) -> Result<Self> {
+        let process = Process::pin(xorg_pid(scope)?, uid)?;
+        process.check_network()?;
+        let pid = process.pid;
+        let mut sockets = HashSet::new();
+        for (index, entry) in fs::read_dir(format!("/proc/{pid}/fd"))?.enumerate() {
+            ensure!(index < 1024, "X server descriptor inventory exceeds bound");
+            let link = fs::read_link(entry?.path())?;
+            if let Some(inode) = link.to_str().and_then(|value| value.strip_prefix("socket:["))
+                .and_then(|value| value.strip_suffix(']')) {
+                sockets.insert(inode.parse::<u64>()?);
+            }
+        }
+        const MAX_BYTES: u64 = 1024 * 1024;
+        let mut rows = Vec::new();
+        fs::File::open(format!("/proc/{pid}/net/unix"))?.take(MAX_BYTES + 1).read_to_end(&mut rows)?;
+        ensure!(rows.len() as u64 <= MAX_BYTES && rows.ends_with(b"\n"), "invalid guest socket inventory");
+        let display = listening_display(&rows, &sockets)?;
+        process.check_network()?;
+        Ok(Self { process, display })
+    }
+
+    pub(super) fn verify(&self, peer: &Process, scope: &[u32]) -> Result<()> {
+        self.process.check_network()?;
+        ensure!(self.process.pid == peer.pid && xorg_pid(scope)? == peer.pid,
+            "connected X server differs from resolved owner");
+        peer.check_network()
+    }
 }
 
 /// The service may create multiple processes. Neither a process name nor
 /// an X-looking socket identifies the native server. Match the actual pinned
 /// peer to the root-owned guest Xorg image and its one occurrence in the
 /// exact scope's GetUnitProcesses result. Never inspect argv or environment.
-pub(super) fn verify_xorg(peer: &Process, scope: &[(String, u32, String)]) -> Result<()> {
-    ensure!(scope.len() <= 512, "session process inventory exceeds bound");
+fn xorg_pid(scope: &[u32]) -> Result<u32> {
     for dir in ["/usr", "/usr/lib", "/usr/lib/xorg"] {
         super::root_directory(dir)?;
     }
     let image = fs::symlink_metadata("/usr/lib/xorg/Xorg")?;
     ensure!(image.is_file() && image.uid() == 0 && image.mode() & 0o022 == 0,
         "untrusted native X server image");
-    let servers = scope.iter().map(|(_, pid, _)| {
+    let servers = scope.iter().map(|pid| {
         let executable = fs::metadata(format!("/proc/{pid}/exe"))?;
         Ok(((executable.dev(), executable.ino()) == (image.dev(), image.ino())).then_some(*pid))
     });
-    unique_server(servers, peer.pid)?;
-    peer.check()
+    unique_server(servers)
 }
 
 fn connected(stream: &UnixStream) -> Result<()> {
@@ -189,6 +246,13 @@ impl Process {
         Ok(process)
     }
 
+    fn check_network(&self) -> Result<()> {
+        let ours = fs::metadata("/proc/self/ns/net")?;
+        let theirs = fs::metadata(format!("/proc/{}/ns/net", self.pid))?;
+        ensure!((ours.dev(), ours.ino()) == (theirs.dev(), theirs.ino()), "foreign display network");
+        self.check()
+    }
+
     pub(super) fn check(&self) -> Result<()> {
         quiet(&self.lifetime, libc::POLLIN)?;
         let pid = self.pid;
@@ -213,24 +277,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_unique_listening_display_held_by_the_server_is_a_hint() {
+        let sockets = [51, 52].into_iter().collect();
+        let rows = "Num RefCount Protocol Flags Type St Inode Path\n\
+            0: 2 0 00010000 0001 01 22 /tmp/.X11-unix/X2\n\
+            0: 2 0 00000000 0001 03 51 /tmp/.X11-unix/X3\n\
+            0: 2 0 00010000 0001 01 51 @/tmp/.X11-unix/X47\n\
+            0: 2 0 00010000 0001 01 52 /tmp/.X11-unix/X47\n";
+        assert_eq!(listening_display(rows.as_bytes(), &sockets).unwrap(), ":47");
+        let two = rows.replace("52 /tmp/.X11-unix/X47", "52 /tmp/.X11-unix/X48");
+        assert!(listening_display(two.as_bytes(), &sockets).is_err());
+        assert!(listening_display(rows.as_bytes(), &Default::default()).is_err());
+    }
+
+    #[test]
     fn an_external_x_server_needs_a_canonical_endpoint_even_without_a_login_display() {
         let endpoint = b"/tmp/.X11-unix/X47";
-        assert!(x_endpoint(endpoint, None).is_ok());
-        assert!(x_endpoint(endpoint, Some(":47")).is_ok());
-        assert!(x_endpoint(endpoint, Some(":48")).is_err());
+        assert_eq!(x_number(endpoint).unwrap(), "47");
         for path in ["X47", "/tmp/.X11-unix/X047", "/tmp/.X11-unix/X0/../X47",
             "/tmp/.X11-unix/X", "/tmp/.X11-unix/X-1", "/run/user/5/wayland-0"] {
-            assert!(x_endpoint(path.as_bytes(), None).is_err());
+            assert!(x_number(path.as_bytes()).is_err());
         }
     }
 
     #[test]
     fn an_unrelated_or_second_x_server_cannot_replace_the_designated_peer() {
-        assert!(unique_server([Ok(None), Ok(Some(22))], 22).is_ok());
-        assert!(unique_server([Ok(Some(22))], 23).is_err());
-        assert!(unique_server([Ok(Some(22)), Ok(Some(23))], 22).is_err());
-        assert!(unique_server([Ok(Some(22)), Err(anyhow::anyhow!("unknown image"))], 22).is_err());
-        assert!(unique_server([Ok(None)], 22).is_err());
+        assert_eq!(unique_server([Ok(None), Ok(Some(22))]).unwrap(), 22);
+        assert!(unique_server([Ok(Some(22)), Ok(Some(23))]).is_err());
+        assert!(unique_server([Ok(Some(22)), Err(anyhow::anyhow!("unknown image"))]).is_err());
+        assert!(unique_server([Ok(None)]).is_err());
     }
 
     #[test]
@@ -238,9 +313,8 @@ mod tests {
         let (door, _other) = UnixStream::pair().unwrap();
         let runtime = Path::new("/run/user/1001");
         for peer in [NativePeer::X11(&door), NativePeer::Wayland(&door)] {
-            assert!(peer.check_endpoint(Protocol::X11, Some(":1"), runtime).is_err());
-            assert!(peer.check_endpoint(Protocol::X11, None, runtime).is_err());
-            assert!(peer.check_endpoint(Protocol::Wayland, Some(":1"), runtime).is_err());
+            assert!(peer.check_endpoint(Protocol::X11, ":1", runtime).is_err());
+            assert!(peer.check_endpoint(Protocol::Wayland, ":1", runtime).is_err());
         }
     }
 

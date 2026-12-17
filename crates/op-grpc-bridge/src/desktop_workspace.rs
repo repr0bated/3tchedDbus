@@ -52,7 +52,38 @@ trait ServiceManager {
     #[zbus(name = "GetUnitByPID", no_autostart)]
     fn unit_by_pid(&self, pid: u32) -> zbus::Result<OwnedObjectPath>;
     #[zbus(no_autostart)]
-    fn get_unit_processes(&self, name: &str) -> zbus::Result<Vec<(String, u32, String)>>;
+    fn get_unit_processes(&self, name: &str) -> zbus::Result<ScopePids>;
+}
+
+// GetUnitProcesses returns a(sus). Bound the response while decoding, not
+// after allocating a command string and cgroup path for every process.
+struct ScopePids(Vec<u32>);
+
+impl Type for ScopePids {
+    const SIGNATURE: &'static zvariant::Signature = <Vec<(String, u32, String)> as Type>::SIGNATURE;
+}
+
+impl<'de> Deserialize<'de> for ScopePids {
+    fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = ScopePids;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a bounded session process list")
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut rows: A) -> Result<ScopePids, A::Error> {
+                let mut pids = Vec::new();
+                while let Some((_, pid, _)) = rows.next_element::<(&str, u32, &str)>()? {
+                    if pids.len() == 512 {
+                        return Err(serde::de::Error::custom("session process inventory exceeds bound"));
+                    }
+                    pids.push(pid);
+                }
+                Ok(ScopePids(pids))
+            }
+        }
+        decoder.deserialize_seq(Visitor)
+    }
 }
 
 #[zbus::proxy(interface = "org.freedesktop.systemd1.Service", assume_defaults = false, gen_blocking = false)]
@@ -522,6 +553,7 @@ pub(crate) struct Candidate {
     guest: Guest,
     login: Login,
     leader: Process,
+    server: Option<adapter::XServer>,
     user_bus: Bus,
     user_manager: Owner,
     user_invocation: Uuid,
@@ -541,6 +573,15 @@ pub(crate) async fn resolve(fd: OwnedFd, deadline: Instant) -> Result<Resolution
             return Ok(None);
         };
         let leader = Process::pin(login.session.leader, uid)?;
+        let server = if login.external.is_some() {
+            let rows = guest.services().await?.get_unit_processes(&login.session.scope).await?;
+            let server = tokio::task::spawn_blocking(move || adapter::XServer::discover(uid, &rows.0)).await??;
+            ensure!(login.session.display.is_empty() || login.session.display == server.display,
+                "login and X server disagree");
+            Some(server)
+        } else {
+            None
+        };
         let user_path = Path::new(&login.runtime).join("bus");
         let user_bus = Bus::connect(&user_path, uid, Some((&guest, &login.user_service))).await?;
         // Require the existing user manager's socket activation, not any
@@ -553,13 +594,13 @@ pub(crate) async fn resolve(fd: OwnedFd, deadline: Instant) -> Result<Resolution
         user_manager.check(&user_bus, uid).await?;
         user_bus.check(&user_path, uid)?;
         leader.check()?;
-        Ok(Some((guest, login, leader, user_bus, user_manager, user_invocation)))
+        Ok(Some((guest, login, leader, server, user_bus, user_manager, user_invocation)))
     }).await?;
     match evidence {
         None => Ok(Resolution::NoGraphicalLogin(joined)),
-        Some((guest, login, leader, user_bus, user_manager, user_invocation)) =>
+        Some((guest, login, leader, server, user_bus, user_manager, user_invocation)) =>
             Ok(Resolution::Candidate(Candidate {
-                joined, guest, login, leader, user_bus, user_manager, user_invocation,
+                joined, guest, login, leader, server, user_bus, user_manager, user_invocation,
             })),
     }
 }
@@ -567,18 +608,19 @@ pub(crate) async fn resolve(fd: OwnedFd, deadline: Instant) -> Result<Resolution
 impl Candidate {
     pub(crate) fn protocol(&self) -> Protocol { self.login.protocol }
 
-    /// The native adapter owns and authenticates this connection. Matching
-    /// kernel and manager evidence is necessary, not a protocol handshake.
+    /// Guest-local connect hint only. The adapter must connect without
+    /// credentials and pass that exact stream to bind before authenticating.
+    pub(crate) fn x_display(&self) -> Option<&str> {
+        (self.protocol() == Protocol::X11).then(|| self.server.as_ref()
+            .map_or(self.login.session.display.as_str(), |server| server.display.as_str()))
+    }
+
+    /// Check the unauthenticated transport. No X cookie or protocol bytes
+    /// may be sent until ownership has been proved on this connection.
     pub(crate) async fn bind<'peer>(self, peer: NativePeer<'peer>) -> Result<Workspace<'peer>> {
         let process = self.joined.during_prepare(async {
-            let display = &self.login.session.display;
-            let expected = if self.login.external.is_some() && display.is_empty() {
-                None
-            } else {
-                Some(display.as_str())
-            };
             peer.pin(self.guest.uid, self.leader.pid, self.protocol(),
-                expected, Path::new(&self.login.runtime))
+                self.x_display().unwrap_or(&self.login.session.display), Path::new(&self.login.runtime))
         }).await?;
         let workspace = Workspace { candidate: self, peer, process };
         workspace.revalidate().await?;
@@ -607,9 +649,9 @@ impl Workspace<'_> {
             ensure!(manager.session_by_pid(self.process.pid).await? == login.path
                 && guest.invocation(self.process.pid, &login.session.scope, false).await? == login.invocation,
                 "display peer outside the login invocation");
-            if login.external.is_some() {
+            if let Some(server) = &current.server {
                 let rows = guest.services().await?.get_unit_processes(&login.session.scope).await?;
-                adapter::verify_xorg(&self.process, &rows)?;
+                server.verify(&self.process, &rows.0)?;
             }
             let user = &current.user_manager;
             user.check(&current.user_bus, guest.uid).await?;
