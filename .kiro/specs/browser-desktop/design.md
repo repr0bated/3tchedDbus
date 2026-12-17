@@ -411,9 +411,10 @@ Keep three facts distinct on Gnoppix and every other guest:
 | Guest-managed default and approved fixed start unit | Which existing session may be started when none is active | Permission to start or authority to replace another session |
 | Guest session manager, process owner, server/compositor peer and output | Which live workspace and protocol can be bound now | Sealed permission to view or control |
 
-Gnoppix’s former external CRD service is retired. [Jeremy’s settled session
-choice](requirements.md#existing-contract-and-scope) neither names a service
-unit nor authorizes startup.
+Gnoppix’s former external CRD service is retired. Jeremy has
+[approved on-demand cold startup](requirements.md#approval-record) of his
+chosen session in his bound guest. The session entry is not a service unit;
+the runtime checks below still apply.
 
 On any guest, an external service’s name and state establish
 no display or socket, login1 session, unit ownership, lock state or native

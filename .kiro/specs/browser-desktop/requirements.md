@@ -73,7 +73,7 @@ The source baseline is `dev` at `108c85d`, not a claim about a live installation
   `/etc/chrome-remote-desktop-session` and `~gnoppix/.config/chrome-remote-desktop`
   still exist; they are leftovers, **not** evidence of a session or a launch path.
   There is no live session for task 12's resolver to bind to: **Open desktop**
-  now needs a cold start (task 14 with `cap.desktop.start@v1`).
+  now needs the [owner-approved on-demand cold start](#approval-record) (task 14).
   **Gnoppix launch session (settled):** Jeremy chose XFCE on Xorg
   (`xfce.desktop` → `startxfce4`), the only installed session offered to him.
   `xfce-wayland.desktop` has no
@@ -420,7 +420,18 @@ npm run build:container
 
 On 2026-12-17 the owner approved the private guest, optional control, persistent
 applications and chatbot background canvas. The subsequent direction to use
-Gnoppix's existing desktop supersedes the XFCE-specific choice. The updated
+Gnoppix's existing desktop supersedes a product-wide XFCE requirement. The updated
 [design](design.md) and [tasks](tasks.md) were approved on 2026-12-17,
 including both display protocols, Off by default, post-provision changes,
 graceful shutdown and host capacity limits.
+
+On 2026-12-17 Jeremy explicitly approved on-demand cold startup of his chosen
+XFCE on Xorg (`xfce.desktop` → `startxfce4`) **only in his bound Gnoppix guest
+as `gnoppix` (UID 1000)**, not for another guest or a service principal.
+Each start still requires his explicit authenticated **Open desktop** in
+**On demand**, sealed `cap.desktop.view@v1` and `cap.desktop.start@v1`, proven
+session absence, a fixed guest-managed launch unit and reserved capacity.
+Deny startup on uncertainty. No boot or login autostart is authorized.
+This approval changes no grants, view or control rights, or live policy.
+It does not establish that a unit, package or implementation exists or that
+anything has been deployed or started.
