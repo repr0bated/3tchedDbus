@@ -22,11 +22,10 @@ It does not grant access, change a running identity or authorize deployment.
 - Failures, deadlines and privacy (R1–R6)
 - Validation and release boundaries
 
-## Tasks: 11 of 38 done
+## Tasks: 12 of 38 done
 
 Open tasks (first line of each, up to 20):
 
-- 11. Complete a short tracked handoff and publish private lifecycle state.
 - 12. Resolve the real Gnoppix session without selecting a desktop brand.
 - 13. Activate an isolated guest agent through a restricted D-Bus handoff.
 - 14. Start only the guest's approved installed session and observe its lifetime.
@@ -46,4 +45,5 @@ Open tasks (first line of each, up to 20):
 - 29. Close the view-only lifecycle through reattachment.
 - 30. Enforce the focus handshake and validate batches in the guest.
 - 31. Implement X11 control and safe release.
+- 32. Implement consent-bound Wayland control.
 
