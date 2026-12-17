@@ -2,6 +2,13 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-17 09:02Z — Codex DesktopWire `browser-desktop-v1` — task 12 source status
+
+`544ef41558` and `9c8f685e13` supersede the task 12 source blocker: 13/38
+implemented, not tested or deployed. Guest assumptions below remain unverified.
+No viewer route or change to enabled external CRD. Next: owner approval for
+task 13’s restricted D-Bus service and guest policy/packaging.
+
 ## 2026-12-17 09:01Z — Codex RuntimeAdmission `browser-desktop-v1` — task 12 connection hint
 
 - `dev` base `88dca6939d`, `9c8f685e13` pushed to `origin/dev`, `crates/op-grpc-bridge/src/{desktop_workspace,desktop_adapter}.rs`. This closes the missing resolver input when CRD establishes PAM before assigning a display. Task boxes record source, not verification; Main owns board status.
@@ -734,7 +741,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
-| Codex `browser-desktop-v1` | `.kiro/specs/browser-desktop/`, `op-plugins`, `op-cozo-store`, `_3tched-fs`, `op-grpc-bridge`, 3tched.com container chat | HANDED — task 12 resolver source to Main for board status. Guest verification, boot policy and native adapter work remain separate. | 2026-12-17 09:01Z |
+| Codex `browser-desktop-v1` | `.kiro/specs/browser-desktop/`, `op-plugins`, `op-cozo-store`, `_3tched-fs`, `op-grpc-bridge`, 3tched.com container chat | BLOCKED — 13/38 implemented in source only, not tested or deployed. Task 13 awaits approval for restricted D-Bus service and guest policy/packaging. | 2026-12-17 09:02Z |
 | Claude `wiki-refresh-20261214` | Wiki and crate graph refresh after every dev commit | DONE — post-commit background refresh, stub-free generator, event references removed from the book. | 2026-12-14 12:28Z |
 | Codex `picker-label-461` | OD-130 chat picker identity label and login reconciliation | WAITING — 463 active, Jeremy on 461 pending normal login. Reconcile the watcher and upgrade receipt before another change. No grant changes. | 2026-12-14 09:42Z |
 | Codex `picker-release-v4` | OD-130 Golden v4 picker release | 461 live on host and Jeremy root 373, supervision restored. Outer login result unknown. Backend publication blocked by inherited history. | 2026-12-14 09:29Z |

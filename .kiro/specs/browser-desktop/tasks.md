@@ -5,14 +5,16 @@ Use the [requirements](requirements.md) and [design](design.md) together.
 Target the desktop **already installed in Gnoppix**. No separate browser page,
 replacement desktop, second login or automatic graphical startup.
 
-**Integration status:** Tasks 12–18 and 20–38 are blocked on their respective
-prerequisites. The private `desktop_workspace`, `desktop_adapter`, `desktop_wire`
+**Integration status:** 13/38 implemented in source only, not tested or deployed.
+Tasks 13–18 and 20–38 remain blocked on their respective prerequisites.
+No viewer route is registered. The private `desktop_workspace`, `desktop_adapter`, `desktop_wire`
 and `desktop_socket` modules have no live consumer until tasks 13, 21 and 25
 connect the guest, door and browser. Unused-code warnings are possible but
 unverified; Clippy has not run.
 
 The [owner-reported Gnoppix fixture](requirements.md) is not live verification
-or startup authority. Native dependencies, optional guest packaging, live
+or startup authority. Next: owner approval for task 13’s restricted D-Bus
+service and guest policy/packaging. Native dependencies, optional guest packaging, live
 changes and the UI repository’s mandatory pre-commit checks require separate
 approval. Updating the release pin is a later, separate gate.
 
@@ -106,7 +108,8 @@ approval. Updating the release pin is a later, separate gate.
 
 ## Reuse the installed guest desktop
 
-- [ ] 12. Resolve the real Gnoppix session without selecting a desktop brand.
+- [x] 12. Resolve the real Gnoppix session without selecting a desktop brand.
+  - **Source only:** `544ef41558` and `9c8f685e13` pin UID, service invocation, PAM owner, lock and scope. If login1 omits `Display`, bounded listener evidence from same-network-namespace Xorg supplies only a hint. Bind the actual peer before native authentication. Unverified on the guest: executable device/inode match to protected `/usr/lib/xorg/Xorg`, readable inventory, live PAM scope, lock state and user bus. The enabled external CRD service is unchanged.
   - **After:** 11. **Files:** `B/{lib,desktop_workspace,desktop_adapter}.rs`.
   - **Accept:** Separate installed session inventory, approved start target and live session evidence. Use the guest session/service owner, UID, invocation, namespace, bus and verified peer. Select native X11 or Wayland once. Do not execute discovered entries or trust the ISO name, ambient variables or browser input.
   - **Verify:** For the reported active guest CRD/Xorg fixture, require typed proof of the designated service invocation, ownership, active peer and user bus before reuse. No duplicate start, takeover or stop. Cover different installed/default/running environments, XWayland alongside Wayland, an inaccessible display, multiple candidates and no live session. Only proven absence permits consideration of startup.
