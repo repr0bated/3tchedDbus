@@ -22,11 +22,10 @@ It does not grant access, change a running identity or authorize deployment.
 - Failures, deadlines and privacy (R1–R6)
 - Validation and release boundaries
 
-## Tasks: 13 of 38 done
+## Tasks: 14 of 38 done
 
 Open tasks (first line of each, up to 20):
 
-- 13. Activate an isolated guest agent through a restricted D-Bus handoff.
 - 14. Start only the guest's approved installed session and observe its lifetime.
 - 15. Implement the authorized `set_mode` mutation and stop confirmation.
 - 16. Stop only the confirmed managed desktop and report actual completion.
@@ -46,4 +45,5 @@ Open tasks (first line of each, up to 20):
 - 31. Implement X11 control and safe release.
 - 32. Implement consent-bound Wayland control.
 - 33. Make chat and desktop input mutually exclusive.
+- 34. Package the optional guest integration without installing a desktop.
 
