@@ -5,6 +5,17 @@ Use the [requirements](requirements.md) and [design](design.md) together.
 Target the desktop **already installed in Gnoppix**. No separate browser page,
 replacement desktop, second login or automatic graphical startup.
 
+**Integration status:** Tasks 12–18 and 20–38 are blocked on their respective
+prerequisites. The private `desktop_workspace`, `desktop_adapter`, `desktop_wire`
+and `desktop_socket` modules have no live consumer until tasks 13, 21 and 25
+connect the guest, door and browser. Unused-code warnings are possible but
+unverified; Clippy has not run.
+
+Progress requires authorized Gnoppix session and ownership evidence, separate
+approval for native dependencies and for optional guest packaging, and approval
+for the UI repository’s mandatory pre-commit checks. Updating the release pin
+is a later, separate gate.
+
 ## Execution rules
 
 - Work one numbered task at a time. **After** refers to task numbers;
@@ -142,7 +153,7 @@ replacement desktop, second login or automatic graphical startup.
 ## Stream one display protocol at a time
 
 - [x] 19. Implement the shared bounded desktop wire format.
-  - **Source only:** The paired TypeScript codec and tests in 3tched.com remain uncommitted pending approval for that repository’s required pre-commit checks.
+  - **Source only:** Neither the Rust nor the TypeScript codec is reachable from running chat. The TypeScript codec and tests in 3tched.com remain uncommitted pending approval for that repository’s required pre-commit checks.
   - **After:** 7. **Files:** `B/{lib,desktop_wire}.rs`, `UI/desktop/{wire,wire.test}.ts`.
   - **Accept:** Implement matching Rust and TypeScript codecs for `3tched.desktop.v1`. Validate kind, direction, sequence, epoch, geometry, cursor mode, length and overflow before allocation. Limit messages to 64 KiB outbound and 4 KiB inbound within carrier bounds. No protocol or desktop selector.
   - **Verify:** Use common byte vectors for fragmented reads, truncated headers, size edges, wrong direction, wrap, unknown kinds, invalid dimensions and out-of-order events. Reject before effects.

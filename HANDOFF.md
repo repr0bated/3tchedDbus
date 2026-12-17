@@ -11,6 +11,12 @@ private `desktop_socket.rs` upgrade builder. Missing or invalid configuration
 leaves chat available. The builder requires mounted TLS, a real Hyper upgrade
 and a mandatory consumer. No desktop route has been mounted or deployed.
 
+Tasks 12–18 and 20–38 remain blocked on prerequisites. Task 19 is Rust and
+TypeScript source only, unreachable from chat. The private workspace, adapter,
+wire and socket modules await consumers in tasks 13/21/25; unused-code warnings
+are possible (Clippy not run). Keep native dependency, optional guest packaging
+and UI pre-commit approvals separate from the later release pin gate.
+
 Next: only when task 21 has the guarded guest handoff, install the builder
 before the guest origin layer. A 101 is not desktop admission. Task 12 still
 needs authorized Gnoppix evidence. RFC challenge, invalid handshakes, unmounted
