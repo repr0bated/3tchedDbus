@@ -1,8 +1,14 @@
 //! The mounted guest door's private RFC 6455 boundary. A completed upgrade
 //! conveys transport only; the consumer still has to bind and admit the call.
 
-use std::{future::Future, time::Duration};
+use std::{
+    future::Future,
+    io::ErrorKind,
+    sync::{Arc, atomic::{AtomicBool, Ordering}},
+    time::Duration,
+};
 
+use anyhow::Context;
 use axum::{
     Router,
     extract::Request,
@@ -10,17 +16,18 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use futures::FutureExt;
+use futures::{FutureExt, SinkExt, StreamExt};
 use hyper::{body::Body as _, upgrade::{OnUpgrade, Upgraded}};
 use hyper_util::rt::TokioIo;
 use tokio_tungstenite::{
     WebSocketStream,
-    tungstenite::{handshake::derive_accept_key, protocol::Role},
+    tungstenite::{Message, handshake::derive_accept_key, protocol::Role},
 };
 
 use crate::{
     container_ui::WorkspaceOrigin,
-    desktop_wire::{Limits, PROTOCOL},
+    desktop_wire::{Display, Limits, PROTOCOL, State, Tab, Wire},
+    desktop_workspace::agent::{self, Attachment, OpenEnd},
     tls_door::{ConnectionShutdown, MountedBrowser},
 };
 
@@ -64,6 +71,78 @@ async fn until_shutdown(mut shutdown: ConnectionShutdown, work: impl Future<Outp
         biased;
         _ = shutdown.cancelled() => {}
         _ = work => {}
+    }
+}
+
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+/// Bind the upgraded carrier to `browser_desktop.open`, and hand the guard
+/// to the agent only after Prepare. No frame is encoded on this path.
+pub(super) async fn serve(mut socket: Socket, browser: MountedBrowser, limits: Limits) {
+    let mut wire = Wire::new(limits);
+    if report(&mut socket, &mut wire, State::Starting).await.is_err() {
+        return;
+    }
+    let (call, guard) = match browser.bind_desktop() {
+        Ok(bound) => bound,
+        Err(_) => {
+            let _ = report(&mut socket, &mut wire, State::Unavailable).await;
+            return;
+        }
+    };
+    let opened = tokio::time::Instant::now();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let _stop = CancelOnDrop(cancel.clone());
+    let flag = cancel.clone();
+    let worker = tokio::task::spawn_blocking(move || call.submit_until(&flag));
+    let end = agent::handoff(
+        guard,
+        agent::prepare_deadline(opened),
+        async move { worker.await.context("desktop open worker lost")?? },
+        async |attachment| hold(&mut socket, &mut wire, attachment).await,
+    ).await;
+    let state = match end {
+        Ok(()) => State::Disconnected,
+        Err(OpenEnd::Refused(reason)) => State::from(reason),
+        Err(OpenEnd::Unknown) => State::OutcomeUnknown,
+    };
+    let _ = report(&mut socket, &mut wire, state).await;
+}
+
+async fn report(socket: &mut Socket, wire: &mut Wire, state: State) -> Result<(), ()> {
+    let mut bytes = Vec::new();
+    wire.encode(0, Display::State(state), &mut bytes).map_err(|_| ())?;
+    socket.send(Message::Binary(bytes)).await.map_err(|_| ())
+}
+
+async fn hold(socket: &mut Socket, wire: &mut Wire, attachment: Attachment<'_>) -> anyhow::Result<()> {
+    let mut byte = [0u8; 1];
+    loop {
+        tokio::select! {
+            biased;
+            incoming = socket.next() => {
+                match incoming {
+                    Some(Ok(message)) => match wire.decode(&message) {
+                        Ok(Tab::Disconnect) | Err(_) => return Ok(()),
+                        Ok(_) => {}
+                    },
+                    _ => return Ok(()),
+                }
+            }
+            ready = attachment.channel.readable() => {
+                ready?;
+                match attachment.channel.try_read(&mut byte) {
+                    Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+                    _ => return Ok(()),
+                }
+            }
+        }
     }
 }
 

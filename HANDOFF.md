@@ -1,5 +1,11 @@
 # Agent handoff
 
+## 2026-12-17 20:20Z — Grok `browser-desktop-21` — door binds open, no frames
+
+The guest `/api/desktop` upgrade now discovers `browser_desktop.open`, binds that call and its guard to the carrier, and submits `{}`. The agent receives the guard only after Prepare. Receipt confirmation requires the matching operation, and a failed confirm is no longer discarded. Denied, Off, busy, already in use, unavailable and unknown are separate wire states. Startup and consent share the 30-second Open deadline. The socket emits no frames.
+
+Next: task 22 needs approval before adding `x11rb`. No tests or builds were run.
+
 ## 2026-12-17 20:05Z — Grok `browser-desktop-20` — charge release and upgrade gate
 
 A proven stop now calls `release_once` only after `ChargeEvidence::Gone` for that generation. The guest door watches `SessionRemoved` and reports the previous managed invocation; the host applies it only when no viewer is attached. Capacity logs resident, start, viewer, and refusal totals at recovery and on each refusal.

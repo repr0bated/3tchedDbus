@@ -5,12 +5,11 @@ Use the [requirements](requirements.md) and [design](design.md) together.
 Target the desktop **already installed in Gnoppix**. No separate browser page,
 replacement desktop, second login or automatic graphical startup.
 
-**Integration status:** 20/38 implemented in source only, not tested or deployed.
-Next: task 21. Tasks 22–38 await their prerequisites. No viewer route
-is registered. The guest agent uses `desktop_workspace` and `desktop_adapter`;
-the door handoff, `desktop_wire` and `desktop_socket` still need tasks 21 and
-25 to connect running chat to the guest. Unused-code warnings are possible
-but unverified; Clippy has not run.
+**Integration status:** 21/38 implemented in source only, not tested or deployed.
+Next: task 22, which needs approval before adding `x11rb`. Tasks 23–38 await
+their prerequisites. The guest door now binds `browser_desktop.open` and hands
+the guard to the agent only after Prepare. That path emits no frames. Unused-code
+warnings are possible but unverified; Clippy has not run.
 
 The [owner-reported Gnoppix fixture](requirements.md) is not live verification
 or startup authority. **Delta 2026-12-17:** guest CRD is retired (operation
@@ -182,7 +181,8 @@ approval. Updating the release pin is a later, separate gate.
   - **Verify:** Reject direct loopback, missing configuration, foreign or duplicate origins, wrong port, spoofed Host, credentials and subprotocol mismatch before lookup. Test normal chat, asset loading and door shutdown.
   - _Requirements: 1.1, 1.3, 1.4, 3.5, 6.1_
 
-- [ ] 21. Connect the door, mounted receipt and guarded agent.
+- [x] 21. Connect the door, mounted receipt and guarded agent.
+  - **Source only:** The upgraded socket discovers `browser_desktop.open`, binds the call and guard, and submits `{}`. The agent receives them only after Prepare. The terminal receipt's operation and method are checked before confirmation. Denied, Off, busy, already in use, unavailable and unknown are different wire states. The Prepare deadline is two seconds and the same instant limits startup and consent to 30 seconds. No frames are sent. No tests were run.
   - **After:** 11, 13, 18, 20. **Files:** `B/{container_ui_door,desktop_socket,desktop_agent}.rs`, `F/mounted.rs`.
   - **Accept:** Discover the sealed method, bind the call and guard, submit `{}` and hand off only on `prepare`. Verify terminal receipt, operation and method before activation. Distinguish denied, Off, busy, unavailable and unknown outcomes. Report progress and enforce the 30-second Open deadline across startup and consent.
   - **Verify:** Drop each peer during prepare and confirmation; supply a stale receipt or incompatible mount, agent or wire version. A successful socket upgrade, write or accepted start alone yields no pixels.

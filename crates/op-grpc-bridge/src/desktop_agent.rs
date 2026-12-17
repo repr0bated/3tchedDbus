@@ -50,6 +50,17 @@ fn opening_deadline(prepare: Instant) -> Instant {
     prepare + (Duration::from_secs(30) - PREPARE)
 }
 
+/// Two seconds for admission. The cold start and consent budget is the
+/// remaining part of the same 30-second Open, not a second clock.
+pub(crate) fn prepare_deadline(opened: Instant) -> Instant {
+    opened + PREPARE
+}
+
+pub(crate) enum OpenEnd {
+    Refused(DesktopRefusal),
+    Unknown,
+}
+
 fn monotonic_ns() -> Result<u64> {
     let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     // SAFETY: one writable timespec, using the guest's shared monotonic clock.
@@ -332,16 +343,16 @@ async fn activated(guard: &DesktopGuard) -> Result<()> {
     }
 }
 
-/// Task 21 starts DesktopCall::submit on a blocking worker, then passes
-/// the original Pending guard, absolute Prepare deadline and receipt future.
-/// This helper is the sole `changed()` consumer on the door side. The
-/// post-activation consumer may sample `status()` but must not wait on events.
+/// The door starts `DesktopCall::submit_until` on a blocking worker, then
+/// passes the original Pending guard, absolute Prepare deadline and receipt
+/// future. This helper is the sole `changed()` consumer on the door side.
+/// The post-activation consumer may sample `status()` but must not wait on events.
 pub(crate) async fn handoff(
     guard: DesktopGuard,
     deadline: Instant,
     receipt: impl Future<Output = Result<DesktopReceipt>>,
     consume: impl for<'a> AsyncFnOnce(Attachment<'a>) -> Result<()>,
-) -> Result<(), DesktopRefusal> {
+) -> Result<(), OpenEnd> {
     let guard = Arc::new(guard);
     let work = async {
         let (guest, link) = timeout_at(deadline, async {
@@ -365,7 +376,7 @@ pub(crate) async fn handoff(
             let confirm = async {
                 let receipt = receipt.await?;
                 ensure!(receipt.operation_id() == guard.operation_id(), "foreign desktop receipt");
-                tokio::task::spawn_blocking(move || receipt.confirm()).await?
+                tokio::task::spawn_blocking(move || receipt.confirm()).await??
             };
             tokio::try_join!(activated(&guard), confirm)?;
             if cold {
@@ -377,7 +388,10 @@ pub(crate) async fn handoff(
             while_open(&guard, consume(Attachment { guard: &guard, channel: &door })).await
         }).await
     };
-    work.await.map_err(|_| guard.refusal().ok().flatten().unwrap_or(DesktopRefusal::Unavailable))
+    work.await.map_err(|_| match guard.refusal() {
+        Ok(Some(reason)) => OpenEnd::Refused(reason),
+        _ => OpenEnd::Unknown,
+    })
 }
 
 // A blocked ioctl needs an owned descriptor reference, but that worker must

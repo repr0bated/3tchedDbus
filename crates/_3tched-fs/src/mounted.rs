@@ -166,6 +166,22 @@ impl DesktopCall {
         let response = execute_descriptor(
             &self.file, b"{}", dispatch::DESKTOP_PLUGIN, dispatch::DESKTOP_OPEN, &self.declaration,
         );
+        self.accepted(response)
+    }
+
+    /// `submit`, and ask the mount to stop once `cancel` is set. The ask is
+    /// not a result: the same terminal receipt, operation and method are required.
+    pub fn submit_until(self, cancel: &std::sync::atomic::AtomicBool) -> Result<DesktopReceipt> {
+        self.namespace.verify()?;
+        let file = self.file.try_clone().context("duplicate desktop call")?;
+        let response = execute_descriptor_streaming(
+            file, b"{}", dispatch::DESKTOP_PLUGIN, dispatch::DESKTOP_OPEN, &self.declaration,
+            |_| {}, cancel,
+        );
+        self.accepted(response)
+    }
+
+    fn accepted(self, response: Result<Value>) -> Result<DesktopReceipt> {
         self.namespace.verify().context("mount changed during desktop open")?;
         let mut envelope = response?;
         let receipt: op_state_store::method_receipt::MethodExecutionReceipt =

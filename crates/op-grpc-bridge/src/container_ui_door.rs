@@ -1491,9 +1491,9 @@ pub(crate) fn router(service: UiService) -> axum::Router {
             ),
         )
         .fallback_service(app);
-    // Upgrade only. Task 21 binds the guarded call; this wait produces no frames.
-    desktop_socket::install(routes, |_socket, mut browser, _limits| async move {
-        browser.cancelled().await;
+    // Admission only. Capture and frame encoding are later tasks.
+    desktop_socket::install(routes, |socket, browser, limits| async move {
+        desktop_socket::serve(socket, browser, limits).await;
     })
 
 fn http_identity_refused(headers: &axum::http::HeaderMap) -> Result<(), Status> {
