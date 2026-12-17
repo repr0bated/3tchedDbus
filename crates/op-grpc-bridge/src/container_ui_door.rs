@@ -36,6 +36,9 @@ use crate::proto::{
     SubscribeRequest, SubscribeSignalsRequest,
 };
 
+#[path = "desktop_socket.rs"]
+mod desktop_socket;
+
 const MAX_BLOCKING_MOUNT_WORK: usize = 32;
 
 fn guest_address(setting: Option<&str>) -> Result<SocketAddr> {
@@ -1585,7 +1588,8 @@ pub async fn run_guest_ui() -> Result<()> {
         .context("guest UI TLS key required")?;
     let tls = crate::tls_door::reloading_server_config(cert, key)?;
     let service = UiService::new(PathBuf::from(crate::container_ui::UI_MOUNT));
-    let assets = crate::container_ui::assets(axum::Router::new())?.route_layer(
+    let origin = crate::container_ui::WorkspaceOrigin::configured();
+    let assets = crate::container_ui::assets(axum::Router::new(), origin.as_ref())?.route_layer(
         axum::middleware::from_fn_with_state(service.clone(), require_asset_mount),
     );
     {
@@ -1598,9 +1602,11 @@ pub async fn run_guest_ui() -> Result<()> {
         }
         probe.verify().await?;
     }
-    let app = router(service)
-        .merge(assets)
-        .layer(axum::middleware::from_fn(require_mount_identity));
+    let mut app = router(service).merge(assets);
+    if let Some(origin) = origin {
+        app = app.layer(axum::Extension(origin));
+    }
+    let app = app.layer(axum::middleware::from_fn(require_mount_identity));
     let listener = tokio::net::TcpListener::bind(addr).await
         .with_context(|| format!("binding container UI door {addr}"))?;
     let carrier = mounted_browser_carrier()?;

@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tower_http::services::ServeDir;
 
 pub(crate) fn setting(name: &str) -> Result<Option<String>> {
@@ -64,7 +65,7 @@ fn own_session() -> Result<String> {
     Ok(session.to_owned())
 }
 
-pub(crate) fn assets(app: axum::Router) -> Result<axum::Router> {
+pub(crate) fn assets(app: axum::Router, origin: Option<&WorkspaceOrigin>) -> Result<axum::Router> {
     let root = PathBuf::from(setting("CHAT_UI_DIR")?.context("OP_UI_LISTEN requires CHAT_UI_DIR")?);
     ensure!(
         root == Path::new("/usr/local/share/op-browser-ui")
@@ -73,30 +74,47 @@ pub(crate) fn assets(app: axum::Router) -> Result<axum::Router> {
             && root.join("assets").symlink_metadata()?.file_type().is_dir(),
         "configured container browser payload is absent"
     );
-    let origin = match setting("OP_UI_ORIGIN") {
-        Ok(value) => value,
-        Err(_) => {
-            tracing::warn!("guest UI origin unavailable; omitting desktop socket source");
-            None
-        }
-    };
-    workspace_routes(app, &root, origin.as_deref())
+    workspace_routes(app, &root, origin)
 }
 
-// A canonical provisioned HTTPS origin only. A request Host, wildcard or
-// wildcard certificate cannot add a source to the workspace policy.
-fn socket_authority(origin: &str) -> Option<&str> {
-    let authority = origin.strip_prefix("https://")?;
-    if authority.len() > 259 || !authority.bytes().all(|c|
-        c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b':' | b'[' | b']'))
-    {
-        return None;
+/// One canonical HTTPS origin for both the SPA policy and the upgrade.
+/// No Host header, proxy hint or wildcard certificate can create this pin.
+#[derive(Clone)]
+pub(crate) struct WorkspaceOrigin(Arc<str>);
+
+impl WorkspaceOrigin {
+    pub(crate) fn configured() -> Option<Self> {
+        match setting("OP_UI_ORIGIN") {
+            Ok(Some(value)) => Self::parse(&value),
+            Ok(None) => None,
+            Err(_) => {
+                tracing::warn!("guest UI origin unavailable; desktop disabled");
+                None
+            }
+        }
     }
-    let url = reqwest::Url::parse(origin).ok()?;
-    if url.port() == Some(0) || url.origin().ascii_serialization() != origin {
-        return None;
+
+    pub(crate) fn parse(origin: &str) -> Option<Self> {
+        let authority = origin.strip_prefix("https://")?;
+        if authority.len() > 259 || !authority.bytes().all(|c|
+            c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-' | b':' | b'[' | b']'))
+        {
+            return None;
+        }
+        let url = reqwest::Url::parse(origin).ok()?;
+        if url.port() == Some(0) || url.origin().ascii_serialization() != origin {
+            return None;
+        }
+        Some(Self(Arc::from(origin)))
     }
-    Some(authority)
+
+    fn authority(&self) -> &str {
+        &self.0["https://".len()..]
+    }
+
+    pub(crate) fn matches(&self, host: &HeaderValue, origin: &HeaderValue) -> bool {
+        host.as_bytes() == self.authority().as_bytes() && origin.as_bytes() == self.0.as_bytes()
+    }
 }
 
 // Staged external modules require only 'self'. The pinned Kit fallback also
@@ -120,7 +138,7 @@ fn inline_bootstrap(mut html: &str) -> Result<Option<&str>> {
     Ok(bootstrap)
 }
 
-fn workspace_routes(app: axum::Router, root: &Path, origin: Option<&str>) -> Result<axum::Router> {
+fn workspace_routes(app: axum::Router, root: &Path, origin: Option<&WorkspaceOrigin>) -> Result<axum::Router> {
     const MAX_ENTRY: u64 = 256 * 1024;
     let file = std::fs::OpenOptions::new().read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
@@ -146,9 +164,9 @@ fn workspace_routes(app: axum::Router, root: &Path, origin: Option<&str>) -> Res
         csp.push('\'');
     }
     csp.push_str("; connect-src 'self'");
-    if let Some(authority) = origin.and_then(socket_authority) {
+    if let Some(origin) = origin {
         csp.push_str(" wss://");
-        csp.push_str(authority);
+        csp.push_str(origin.authority());
     }
     csp.push(';');
     let headers = [
@@ -200,7 +218,8 @@ mod tests {
         std::fs::create_dir(root.path().join("assets")).unwrap();
         std::fs::write(root.path().join("assets/boot.js"), "export const version = 1;").unwrap();
         std::fs::write(&entry, ENTRY).unwrap();
-        let app = workspace_routes(axum::Router::new(), root.path(), Some("https://guest.example:8443")).unwrap();
+        let origin = WorkspaceOrigin::parse("https://guest.example:8443").unwrap();
+        let app = workspace_routes(axum::Router::new(), root.path(), Some(&origin)).unwrap();
         std::fs::write(entry, "<script>notTheBootScript()</script>").unwrap();
         for path in ["/", "/chat", "/models", "/grpc", "/demo", "/gallery", "/preview", "/compliance", "/compliance/"] {
             let response = app.clone().oneshot(Request::get(path)
@@ -229,7 +248,8 @@ mod tests {
         for origin in [None, Some("http://guest.example"), Some("https://*.example"),
             Some("https://user@guest.example"), Some("https://guest.example/path"),
             Some("https://guest.example;script-src"), Some("https://guest.example:0")] {
-            let app = workspace_routes(axum::Router::new(), root.path(), origin).unwrap();
+            let origin = origin.and_then(WorkspaceOrigin::parse);
+            let app = workspace_routes(axum::Router::new(), root.path(), origin.as_ref()).unwrap();
             let response = app.oneshot(Request::get("/chat").body(Body::empty()).unwrap()).await.unwrap();
             assert_eq!(response.status(), StatusCode::OK);
             let policy = response.headers()["content-security-policy"].to_str().unwrap();
