@@ -40,6 +40,9 @@ use crate::runtime::{
     CallerAuthority, CheckpointTarget, Runtime, RuntimeError, RuntimeResult, VerifiedCaller,
 };
 
+// lib.rs loads this file through `#[path]`, so an unannotated child module
+// would resolve to src/desktop.rs, not src/runtime_fuse/desktop.rs.
+#[path = "runtime_fuse/desktop.rs"]
 mod desktop;
 pub(crate) use desktop::DesktopBinding;
 
