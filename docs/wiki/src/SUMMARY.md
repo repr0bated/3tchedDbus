@@ -87,6 +87,7 @@
     - [3tchedfs-threetchedfs](specs/3tchedfs-threetchedfs.md)
     - [agent-orchestration-center](specs/agent-orchestration-center.md)
     - [ai-sdk-door-adapter](specs/ai-sdk-door-adapter.md)
+    - [browser-desktop](specs/browser-desktop.md)
     - [browser-lungs-handoff](specs/browser-lungs-handoff.md)
     - [chat-canvas-ui](specs/chat-canvas-ui.md)
     - [cockpit-container](specs/cockpit-container.md)

@@ -1,6 +1,6 @@
 # Requirements — `ui-networking-authoritative-2026-11-27`
 
-Spec `ui-networking-authoritative-2026-11-27`, source `.kiro/specs/ui-networking-authoritative-2026-11-27/` (PROVENANCE.md, design.md, requirements.md, tasks.md).
+Spec `ui-networking-authoritative-2026-11-27`, source `.kiro/specs/ui-networking-authoritative-2026-11-27/` (design.md, PROVENANCE.md, requirements.md, tasks.md).
 
 **Status:** **AUTHORITATIVE**, owner direction recorded 2026-11-27.
 

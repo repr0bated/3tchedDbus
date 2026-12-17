@@ -25,7 +25,7 @@ through the mount is the shared-memory object.
 
 ## Top-level modules (21)
 
-`dispatch`, `duplex`, `fuse_buffers`, `fuse_duplex`, `fuse_fs`, `fuse_process`, `fuse_publication`, `fused_mount`, `invocation`, `ipfs`, `mcp`, `model`, `mounted`, `namespace`, `publication`, `remote_duplex`, `source`, `store`, `threetched-surface`, `typed_bindings`, `typed_runtime`
+`dispatch`, `duplex`, `fuse_buffers`, `fused_mount`, `fuse_duplex`, `fuse_fs`, `fuse_process`, `fuse_publication`, `invocation`, `ipfs`, `mcp`, `model`, `mounted`, `namespace`, `publication`, `remote_duplex`, `source`, `store`, `threetched-surface`, `typed_bindings`, `typed_runtime`
 
 ## Source files
 
@@ -33,11 +33,11 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 
 - `crates/_3tched-fs/src/dispatch.rs`: Public: DEFAULT_BUS_ADDRESS `&str`, struct `CallReceipt`, enum `LungsError`, fn `method_decl`, fn `duplex_stream_decl`, fn `validate_arguments`, fn `read_credential`, fn `call`, fn `call_as_identity`, fn `call_over_socket`, fn `authorize_transport`, fn `validate_engine_receipt`, and 1 more.
 - `crates/_3tched-fs/src/duplex.rs`: Async client for one schema-declared duplex stream projected by 3tchedFS. Public: SHUT_WR_IOCTL `u32`, ABORT_IOCTL `u32`, struct `Unsupported`, struct `Duplex`.
+- `crates/_3tched-fs/src/fused_mount.rs`: Inspect the identity namespace owned by the existing host mount service. Public: FUSED_MOUNTPOINT `&str`, fn `existing_identity_mount`.
 - `crates/_3tched-fs/src/fuse_duplex.rs`: Descriptor table for schema-derived opaque duplex byte streams.
 - `crates/_3tched-fs/src/fuse_fs.rs`: Public: BIND_CALL_IOCTL `u32`, CANCEL_CALL_IOCTL `u32`, SHUT_WR_STREAM_IOCTL `u32`, ABORT_STREAM_IOCTL `u32`, trait `LocalExecutor`, trait `BoundDuplexStream`, trait `BoundLocalCall`, enum `Lungs`, struct `TypedFuse`.
 - `crates/_3tched-fs/src/fuse_process.rs`: Bounded execution of the binary-backed filesystem surface. Public: enum `Error`, struct `CommandOutput`, fn `run_command`.
 - `crates/_3tched-fs/src/fuse_publication.rs`: Descriptor table for the protected projection. Reply asynchronously on the
-- `crates/_3tched-fs/src/fused_mount.rs`: Inspect the identity namespace owned by the existing host mount service. Public: FUSED_MOUNTPOINT `&str`, fn `existing_identity_mount`.
 - `crates/_3tched-fs/src/invocation.rs`: One transport envelope for operation-file bytes; plugin arguments remain unchanged. Public: APPLICATION_BUDGET `Duration`, ORDINARY_BUDGET `Duration`, struct `Deadline`, enum `CallFormat`, struct `CallMetadata`, struct `CallInput`.
 - `crates/_3tched-fs/src/ipfs.rs`: Private IPFS exchange of content-addressed 3tchedFS views (feature `ipfs`). Public: SWITCH `&str`, fn `ensure_enabled`, fn `read_swarm_key`, fn `cid_for`, fn `hash_for`, fn `start`, fn `publish_view`, fn `fetch_view`.
 - `crates/_3tched-fs/src/lib.rs`: Shared binary discovery, bounded execution, and the fused filesystem. Public: mod `dispatch`, mod `duplex`, mod `fuse_fs`, mod `fuse_process`, mod `ipfs`, mod `model`, mod `mounted`, mod `namespace`, mod `publication`, mod `source`, mod `store`, mod `threetched_surface`.
