@@ -559,13 +559,14 @@ async fn agent_alias_for_caller(
     mode: op_plugins::state_plugins::project::ChatMode,
 ) -> Result<String> {
     use op_plugins::state_plugins::project::ChatMode;
-    // An identity with its own agent (an evaluation instance) chats there,
-    // never in the owner's shared dashboard or accountability workspace.
-    if !matches!(mode, ChatMode::ControlPlane | ChatMode::UiRender) {
-        if let Some(alias) = identity_agent_alias(&caller.session_id) {
-            if crate::gateway_chat::agent_exists(&alias).await? {
-                return Ok(alias);
-            }
+    // An identity with its own agent (an evaluation instance) chats there in
+    // every mode. Its Developer and Render modes stay on that agent, like a
+    // subsidiary's Admin stays in its container: the host `control_plane`
+    // and `ui_render` agents can run host tools, and a grant or a chatbot
+    // owner link held by an evaluation identity must not reach them.
+    if let Some(alias) = identity_agent_alias(&caller.session_id) {
+        if crate::gateway_chat::agent_exists(&alias).await? {
+            return Ok(alias);
         }
     }
     if mode == ChatMode::Accountability {
