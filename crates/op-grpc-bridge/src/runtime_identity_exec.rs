@@ -35,7 +35,11 @@ fn is_configured_chatbot_sled(sled: &ContainerIdentitySled) -> bool {
 }
 
 fn validate(input: &ExecuteInOwnedContainerInput) -> anyhow::Result<()> {
-    ensure!(input.operation_id != retirement::RESERVATION, "reserved guest execution ID");
+    ensure!(
+        input.operation_id != retirement::RESERVATION
+            && !retirement::SPENT_RESERVATIONS.contains(&input.operation_id.as_str()),
+        "reserved guest execution ID"
+    );
     for value in [&input.operation_id, &input.session_id] {
         ensure!(
             uuid::Uuid::parse_str(value)?.to_string() == *value,
@@ -344,9 +348,13 @@ mod tests {
     }
     #[test]
     fn ordinary_exec_cannot_consume_the_one_use_retirement_id() {
-        let mut request = input();
-        request.operation_id = retirement::RESERVATION.into();
-        assert!(validate(&request).is_err());
+        for reserved in std::iter::once(retirement::RESERVATION)
+            .chain(retirement::SPENT_RESERVATIONS.iter().copied())
+        {
+            let mut request = input();
+            request.operation_id = reserved.into();
+            assert!(validate(&request).is_err());
+        }
     }
 
     #[test]

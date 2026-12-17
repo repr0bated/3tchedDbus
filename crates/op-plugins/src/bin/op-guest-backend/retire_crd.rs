@@ -59,6 +59,13 @@ fn check_image() -> Result<()> {
     Ok(())
 }
 
+/// Incus mounts a guest's `/run` tmpfs 1777 by default. The sticky bit stops
+/// any other user renaming or unlinking root's `/run/dbus`, which stays
+/// strict, so only `/run` may be shared-writable and only when sticky.
+fn trusted_dir_mode(dir: &str, mode: u32) -> bool {
+    mode & 0o022 == 0 || (dir == "/run" && mode & 0o1000 != 0)
+}
+
 fn local_identity(session: &str) -> Result<(u64, u64)> {
     ensure!(Uid::current().is_root() && Uid::effective().is_root()
         && isolated_map(&fs::read_to_string("/proc/self/uid_map")?),
@@ -74,8 +81,8 @@ fn local_identity(session: &str) -> Result<(u64, u64)> {
         "guest identity mount changed");
     for dir in ["/usr", "/usr/lib", "/run", "/run/dbus"] {
         let metadata = fs::symlink_metadata(dir)?;
-        ensure!(metadata.is_dir() && metadata.uid() == 0 && metadata.mode() & 0o022 == 0,
-            "untrusted guest directory");
+        ensure!(metadata.is_dir() && metadata.uid() == 0
+            && trusted_dir_mode(dir, metadata.mode()), "untrusted guest directory");
     }
     check_image()?;
     let socket = fs::symlink_metadata(SOCKET)?;
@@ -188,6 +195,16 @@ mod tests {
         assert!(!isolated_map("0 200000 1000\n"));
         assert!(!isolated_map("0 200000 65536\n65536 0 1\n"));
         assert!(isolated_map("         0    200000      65536\n"));
+    }
+
+    #[test]
+    fn only_a_sticky_run_may_be_shared_writable() {
+        assert!(trusted_dir_mode("/run", 0o40755));
+        assert!(trusted_dir_mode("/run", 0o41777));
+        assert!(!trusted_dir_mode("/run", 0o40777));
+        assert!(!trusted_dir_mode("/run/dbus", 0o41777));
+        assert!(!trusted_dir_mode("/usr", 0o41777));
+        assert!(!trusted_dir_mode("/usr/lib", 0o40775));
     }
 
     #[test]

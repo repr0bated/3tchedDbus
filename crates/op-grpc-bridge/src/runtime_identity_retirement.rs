@@ -10,7 +10,11 @@ use sha2::Digest as _;
 
 // One Cozo key for this action across all callers, approvals and guest renames.
 // Ordinary exec rejects it before reservation. It is not the tracker UUID.
-pub(super) const RESERVATION: &str = "c789fa52-408e-87e2-b26f-b949c633019f";
+pub(super) const RESERVATION: &str = "29145484-3f19-4dc4-8120-9f754343edeb";
+// Reservations already used. Each stays consumed in Cozo and ordinary exec
+// keeps refusing it. c789fa52 ended outcome-unknown on 2026-12-17: the
+// guest half refused the default 1777 /run before opening the system bus.
+pub(super) const SPENT_RESERVATIONS: &[&str] = &["c789fa52-408e-87e2-b26f-b949c633019f"];
 const PLAN_DIR: &str = "/var/lib/op-dbus/gnoppix-crd-retirement";
 
 #[derive(Deserialize)]

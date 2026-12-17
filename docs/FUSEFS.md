@@ -345,7 +345,7 @@ simulation and removal; if exclusivity or that result is uncertain, stop.
    to the authorized operator; never relax the host parent permissions.
 4. Only an authorized host-root operator may supply the separate JSON
    approval at
-   `/var/lib/op-dbus/gnoppix-crd-retirement/c789fa52-408e-87e2-b26f-b949c633019f.json`.
+   `/var/lib/op-dbus/gnoppix-crd-retirement/29145484-3f19-4dc4-8120-9f754343edeb.json`.
    Root owns the whole path, no symlinks or group/other writable ancestors;
    use a private `0700` directory and regular `0600` file (at most 32 KiB).
    All fields below are required; do not include additional keys:
@@ -383,7 +383,10 @@ guest operation already submitted. Preserve the digest and audit receipts,
 not reusable authorization.
 
 **Never resend on uncertainty.** The immutable global reservation is
-`c789fa52-408e-87e2-b26f-b949c633019f` (not the tracker operation ID).
+`29145484-3f19-4dc4-8120-9f754343edeb` (not the tracker operation ID).
+The earlier reservation `c789fa52-408e-87e2-b26f-b949c633019f` was consumed on 2026-12-17
+(outcome unknown, guest unchanged) and stays refused; a further attempt
+needs a new reservation in source and a release, never a cleared entry.
 An intent, unknown or completed entry consumes it even after cancellation,
 restart, approval replacement or expiry. Inspect the original tracker and
 durable execution receipt with the operator; never clear the reservation.
