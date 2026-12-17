@@ -74,8 +74,9 @@ The source baseline is `dev` at `108c85d`, not a claim about a live installation
   still exist; they are leftovers, **not** evidence of a session or a launch path.
   There is no live session for task 12's resolver to bind to: **Open desktop**
   now needs a cold start (task 14 with `cap.desktop.start@v1`).
-  **Launch session (owner, settled):** XFCE on Xorg, `xfce.desktop`
-  (`startxfce4`), the only desktop installed. `xfce-wayland.desktop` has no
+  **Gnoppix launch session (settled):** Jeremy chose XFCE on Xorg
+  (`xfce.desktop` → `startxfce4`), the only installed session offered to him.
+  `xfce-wayland.desktop` has no
   Wayland compositor (`labwc`, `wayfire`) to run under, and
   `lightdm-xsession.desktop` only runs the default session. This is task 14's
   fixed existing launch target; it is not chosen again per open.
