@@ -411,8 +411,11 @@ Keep three facts distinct on Gnoppix and every other guest:
 | Guest-managed default and approved fixed start unit | Which existing session may be started when none is active | Permission to start or authority to replace another session |
 | Guest session manager, process owner, server/compositor peer and output | Which live workspace and protocol can be bound now | Sealed permission to view or control |
 
-The [owner-reported fixture](requirements.md) identifies an active external
-guest service, not an approved launch target. Its name and state establish
+Gnoppix’s former external CRD service is retired. [Jeremy’s settled session
+choice](requirements.md#existing-contract-and-scope) neither names a service
+unit nor authorizes startup.
+
+On any guest, an external service’s name and state establish
 no display or socket, login1 session, unit ownership, lock state or native
 access. For an explicitly designated service, use typed guest D-Bus checks
 to bind its active invocation and owner to the designated UID, namespace,

@@ -129,7 +129,7 @@ approval. Updating the release pin is a later, separate gate.
 
 - [ ] 14. Start only the guest's approved installed session and observe its lifetime.
   - **After:** 13. **Files:** `B/{desktop_workspace,desktop_agent,desktop_authority,desktop_capacity}.rs`.
-  - **Accept:** Reuse a verified live workspace even without start permission. On proven absence require On demand, start permission, a fixed existing launch unit and charged capacity. Request that job over guest D-Bus and re-resolve the resulting owner. Watch readiness, lock, exit and replacement. Never install a DE, switch defaults or launch a substitute compositor.
+  - **Accept:** Reuse a verified live workspace even without start permission. On proven absence require On demand, start permission, a fixed existing launch unit and charged capacity. On Gnoppix the unit must launch [Jeremy’s chosen session](requirements.md#existing-contract-and-scope). Request that job over guest D-Bus and re-resolve the resulting owner. Watch readiness, lock, exit and replacement. Never install a DE, switch defaults or launch a substitute compositor.
   - **Verify:** Cover attach-only, missing launch path, locked workspace, two opens during one job, cancellation, late readiness, owner replacement and agent loss. An inaccessible active session never triggers a second job. A ready workspace survives disconnect.
   - _Requirements: 2.1–2.6, 3.1, 5.1–5.3, 7.3, 8.2_
 

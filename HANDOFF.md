@@ -874,7 +874,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
-| Codex `desktop-session-clarification` | `browser-desktop` requirements and tasks delta notes | DONE — Jeremy chose XFCE on Xorg for Gnoppix; startup authorization remains separate. | 2026-12-17 17:29Z |
+| Codex `desktop-session-clarification` | `browser-desktop` delta, design and task 14 | DONE — CRD is retired. Jeremy’s Gnoppix session choice neither names a unit nor authorizes startup. | 2026-12-17 17:30Z |
 | Claude `gnoppix-crd-review` | Review of e04ba209: `runtime_identity_retirement.rs`, `runtime_fuse.rs` retirement mount, `op-guest-backend` retire_crd/crd_systemd/crd_packagekit, FUSEFS.md runbook | DONE — review done, fixes pushed. First run 14:34Z outcome unknown (`c789fa52…` spent). Release 480 (`8fc74cfa`) live. Second run 16:35Z completed: CRD stopped, disabled and removed on Gnoppix (operation `f5d38dfb…`, events 10194–10196). Retire grant and approval file removed 16:44Z. | 2026-12-17 16:45Z |
 | Codex `gnoppix-crd-retire` | RuntimeAdmission: identity_sled schema, bridge owner/admission, operator instructions and shared record. ProvisioningIntegration: op-plugins guest runner. | ACTIVE — host source handed to Main; coordinated review and publication pending. No approval file, grants, deployment or guest actions. | 2026-12-17 09:27Z |
 | Codex `browser-desktop-v1` | `.kiro/specs/browser-desktop/`, `op-plugins`, `op-cozo-store`, `_3tched-fs`, `op-grpc-bridge`, 3tched.com container chat | BLOCKED — 13/38 implemented in source only, not tested or deployed. Task 13 awaits approval for restricted D-Bus service and guest policy/packaging. | 2026-12-17 09:02Z |
