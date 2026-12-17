@@ -1,198 +1,267 @@
 # Implementation Plan — Browser Desktop — V1
 
-**Status: proposed for review.** Based on the [approved design](design.md) and
-[numbered requirements](requirements.md). The first usable milestone is a live,
-view-only XFCE background behind the current chat (task 21). Control comes later.
-No separate Desktop page, new login, public listener or automatic connection.
+**Status: revised for owner review.** This replaces the fixed-XFCE task list.
+Use the [requirements](requirements.md) and [design](design.md) together.
+Target the desktop **already installed in Gnoppix**. No separate browser page,
+replacement desktop, second login or automatic graphical startup.
 
-## How to use this list
+## Execution rules
 
-- Work one numbered task at a time. **After** lists prerequisites by task number;
-  **Requirements** refers to acceptance criteria, not predecessor tasks. Start
-  each change with the indicated regression case in its owning test module.
-- **Verify** describes future checks, not results. Run checks only on owner
-  request, using the [scoped commands](requirements.md#engineering-constraints-and-verification)
-  and the named cases below. Use isolated fixtures, native GNU Rust and one
-  Cargo process at a time. Record unrun checks as unverified.
-- Approval of this list does not change grants, dependencies, guest images,
-  lifetime policy, UI pins or release configuration. Obtain separate approval
-  before those changes. No live identities, seals, service restarts or deployment.
-- File roots: `P/` = `crates/op-plugins/src/`, `F/` = `crates/_3tched-fs/src/`,
-  `B/` = `crates/op-grpc-bridge/src/`, `G/` = `deploy/workspace-desktop/`.
-  `UI/` = `src/container-chat/` in the [pinned 3tched.com project](../../../vendor/3tched-ui/source.pin.json),
-  **not** a second app in this repository. Desktop-specific modules below are
-  new unless already present. Keep Rust tests beside their owners.
+- Work one numbered task at a time. **After** refers to task numbers;
+  **Requirements** refers to acceptance criteria. Start each change with its
+  regression cases. All items are unimplemented.
+- **Verify** describes future checks, not results. Run only on owner request
+  using the [scoped commands](requirements.md#engineering-constraints-and-verification)
+  and the named cases. Use disposable fixtures, native GNU Rust and one Cargo
+  process at a time. Record unrun checks as unverified.
+- No live changes, reseals, deployment, grant edits or forced logout. Dependency,
+  guest packaging, live policy and release-pin changes require separate approval.
+- Paths: `P/` = `crates/op-plugins/src/state_plugins/`, `F/` = `crates/_3tched-fs/src/`,
+  `B/` = `crates/op-grpc-bridge/src/`, `C/` = `crates/op-cozo-store/src/`,
+  `G/` = `deploy/workspace-desktop/`. `UI/` = `src/container-chat/` in the
+  [pinned 3tched.com project](../../../vendor/3tched-ui/source.pin.json).
+  Desktop-specific files are proposed. Put Rust tests beside their owners.
 
-## Establish who may attach
+## Provision a chat-only or desktop-capable container
 
-- [ ] 1. Declare the sealed `browser_desktop.open` operation.
-  - **After:** none. **Files:** `P/state_plugins/{browser_desktop,mod}.rs`.
-  - **Accept:** Register through `PluginReg`. Declare one empty-object mutation, its bounded result and independent `cap.desktop.{view,start,control}@v1` checks. Make the sealed schema the only source for discovery and validation. No default grants or subsidiary exposure.
-  - **Verify:** Exercise the generated operation declaration and argument validator. `{}` is valid; a display, target, SID1, input payload or unknown field is not. Carrier, start and control alone never satisfy view.
-  - _Requirements: 1.1, 1.3, 2.1, 4.1, 6.2_
+- [ ] 1. Define the sealed mode and desktop operations.
+  - **After:** none. **Files:** `P/{identity_sled,browser_desktop,mod}.rs`.
+  - **Accept:** Share one `DesktopMode` (`off`, `on_demand`) between human provisioning and settings. Register `browser_desktop` through `PluginReg`. Declare `open({})`, `set_mode`, private lifecycle state and independent view, start, control and configure capabilities. Mode and carrier access grant none of them.
+  - **Verify:** Validate generated declarations. Reject caller-supplied target, display, adapter, credential, unknown mode, unknown fields and implicit authority. Only the empty object opens a viewer.
+  - _Requirements: 1.1, 1.3, 4.1, 6.2, 7.1, 7.3_
 
-- [ ] 2. Preserve proof of the accepted browser stream through a TLS upgrade.
+- [ ] 2. Carry the provisioning choice through the active human owner.
+  - **After:** 1. **Files:** `B/{runtime_identity_owner,runtime_identity_seed,runtime_identity_clean,runtime_identity_native}.rs`.
+  - **Accept:** Extend human preparation, preflight and `provision_container` with `desktop_mode`. Resolve omitted choices to Off for new bindings. Bind the initial choice to the confirmed request. Preserve the digest-pinned native plan, caller, expected revision, existing human UUID and storage checks. Reject opt-in for other creation modes.
+  - **Verify:** Cover omitted and explicit modes, preflight versus confirmed choice, foreign target, old plan and altered digest. No preflight starts graphics, modifies storage or changes a grant.
+  - _Requirements: 1.2, 2.1, 7.1, 7.2_
+
+- [ ] 3. Persist initial policy and subsequent revisions atomically.
+  - **After:** 2. **Files:** `C/{lib,identity_transactions}.rs`, `C/identity_transactions/{native_attachment,desktop_policy}.rs`, `B/runtime_identity_native.rs`.
+  - **Accept:** Initialize the policy under stable owner and native UUID in the adoption transaction. Support revision-checked updates and durable stop intent. Keep initial request evidence separate from mutable policy. An old missing record blocks opens without killing an existing desktop.
+  - **Verify:** Retry adoption after a later policy change, alter a replayed choice, race two revisions and restore after interruption. Preserve policy through login, rename and same-binding upgrade; never inherit it on foreign replacement.
+  - _Requirements: 1.2, 6.2, 7.1, 7.3, 7.5_
+
+- [ ] 4. Expose the provisioning switch to authorized operators.
+  - **After:** 3. **Files:** `UI/shell/{ChatCanvas.svelte,DesktopProvisioning.svelte,DesktopProvisioning.test.ts}`, `UI/app/session.ts`.
+  - **Accept:** Present the schema-derived **Desktop: Off (no graphics) / On demand** choice in the trusted human provisioning flow. Show the effective choice before submission and use the existing sealed preparation and provision methods. Render only where the operator already has provisioning authority. Never create an alternate provisioning client.
+  - **Verify:** Exercise both selections, omission, cancelled submission, stale confirmation and a caller without provisioning authority. No desktop launch, extra identity or accepted local-only setting.
+  - _Requirements: 1.1, 6.2, 7.1, 7.2_
+
+## Bind the viewer and bound the host workload
+
+- [ ] 5. Preserve exact mounted-stream provenance through TLS upgrade.
   - **After:** 1. **Files:** `F/{duplex,mounted}.rs`, `B/{tls_door,container_ui_door}.rs`.
-  - **Accept:** Only the mounted `browser_carrier.browser_tls` accept branch can supply a private reference to its actual file description. Carry its permit and shutdown signal for the upgraded socket's full lifetime. Ordinary TCP and other streams have no such proof.
-  - **Verify:** Contrast mounted and loopback requests with identical headers. Close the carrier during upgrade; the request loses authority and releases the permit. Existing chat and non-upgrade requests still work.
+  - **Accept:** Only the mounted `browser_carrier.browser_tls` accept branch supplies a private reference to its actual file description. Retain the permit and shutdown signal through the upgraded connection.
+  - **Verify:** Compare mounted and loopback requests with identical headers. Close the carrier during upgrade; authority and permit must be released. Chat still works.
   - _Requirements: 1.1, 1.3, 1.4, 6.1_
 
-- [ ] 3. Bind a prepared mounted call to that exact carrier.
-  - **After:** 2. **Files:** `F/{fuse_duplex,fuse_fs,mounted,dispatch}.rs`, `B/runtime_fuse.rs`.
-  - **Accept:** Extend prepared-call binding before the first write. Pin carrier, lease, mount, caller, operation ID, target and schema. Consume once; expire after five seconds or carrier close. Keep the binding out of JSON, logs and browser responses. Unsupported mount modes fail closed.
-  - **Verify:** Swap two carriers on the same mount, substitute another mount or target, write before binding, replay, time out and close during binding. None may reach a guest effect. Retain the existing non-desktop bound-call behavior.
+- [ ] 6. Bind the prepared call to one live carrier.
+  - **After:** 5. **Files:** `F/{fuse_duplex,fuse_fs,mounted,dispatch}.rs`, `B/runtime_fuse.rs`.
+  - **Accept:** Extend the prepared-call mechanism before the first write. Pin carrier, lease, mount, caller, operation ID, target and schema. Consume once; expire after five seconds or carrier close. Never put the binding in JSON or browser data.
+  - **Verify:** Swap carriers, mounts and targets, write before binding, replay, expire or close mid-bind. Require zero guest effects and unchanged ordinary mounted calls.
   - _Requirements: 1.2, 1.3, 2.4, 5.2, 6.2, 6.3_
 
-- [ ] 4. Give the guest agent a restricted, pollable guard descriptor.
-  - **After:** 3. **Files:** `F/{fuse_fs,fuse_desktop,mounted,dispatch}.rs`, `B/runtime_fuse.rs`.
-  - **Accept:** Bind one separate guard FD to the prepared operation before submission. Support preparation acknowledgement, current authority decisions, wakeups and release only. Enforce rights at the mount. Process notifications independently of blocking write/`fsync`; account for each handle and buffer in the existing mount budgets.
-  - **Verify:** Block receipt completion and prove a guard wake and cancellation still complete. Reject a second guard, guessed operation, receipt read, method write and carrier access. A retained duplicate cannot revive a closed binding. Exhaustion and cancellation return all charges.
-  - _Requirements: 1.3, 2.4, 5.1, 5.3, 6.2_
+- [ ] 7. Implement a restricted, pollable guard descriptor.
+  - **After:** 6. **Files:** `F/{fuse_fs,fuse_desktop,mounted,dispatch}.rs`, `B/runtime_fuse.rs`.
+  - **Accept:** Bind one separate guard FD to the operation. Allow only preparation, resource and authority decisions, wakeups and release. Enforce rights at the mount, independent of blocking write/`fsync`. Charge existing handle and byte budgets. Unsupported mounts refuse.
+  - **Verify:** Withhold the receipt while cancelling. Reject a second guard, guessed operation, receipt read, method write and carrier access. A retained copy cannot revive a closed operation. Reclaim every charge exactly once.
+  - _Requirements: 1.3, 2.4, 5.1, 5.3, 6.2, 8.3_
 
-- [ ] 5. Admit only the current human login and atomically claim its workspace.
-  - **After:** 4. **Files:** `B/{lib,runtime,runtime_fuse,runtime_desktop}.rs`.
-  - **Accept:** Require the bound call in `Runtime::call` and recheck committed WireGuard-bound SID1, principal, genesis, activation, anchor, scope, expiry, generation, schema, mount, native guest and carrier/view grants. Under tracker `Running`, reserve one slot per stable workspace. Release only by matching claim ID. Check view before exposing busy or availability.
-  - **Verify:** Race two eligible opens and a late cancellation; one wins, the other is busy, the successor survives. Reject mismatched native process/namespace, expired or unanchored login, chatbot, subsidiary, host, unbound RPC and copied handles without disclosing occupancy.
-  - _Requirements: 1.1, 1.2, 1.3, 2.1, 2.3, 2.4, 4.1, 6.2_
+- [ ] 8. Gate admission on the current human, policy and single-viewer claim.
+  - **After:** 3, 7. **Files:** `B/{lib,runtime,runtime_fuse,runtime_desktop}.rs`.
+  - **Accept:** Revalidate the committed WireGuard-bound SID1, owner, genesis, activation, anchor, scope, expiry, generation, schema, mount, native binding and carrier/view grants. Reject Off or unknown mode before agent activation. Under `Running`, compare-and-claim one viewer per stable workspace. Release only by matching claim ID.
+  - **Verify:** Race two opens and late cancellation. Reject forged opens while Off, unbound RPC, expired login, mismatched native namespace, service, subsidiary and host callers before revealing occupancy or starting a worker.
+  - _Requirements: 1.1–1.4, 2.1, 2.3, 2.4, 4.1, 6.2, 7.2_
 
-- [ ] 6. Revoke active claims without waiting for another operation.
-  - **After:** 5. **Files:** `B/{runtime_desktop,desktop_authority,runtime_fuse,browser_route_generation}.rs`.
-  - **Accept:** Arm route, identity, grant projection replacement, schema, expiry, mount and native-owner notifications before the final admission read. Serialize current-authority checks with invalidation. Freeze output on change; close on uncertainty or watcher loss. Remove control independently. Never activate new rights on an existing attachment.
-  - **Verify:** Replace grants atomically, lose a watcher, expire an idle session, detach the mount and replace a generation while retaining its lifetime ID. Invalidate even with the root gate held. Deny old revisions; a control-only downgrade preserves view only while all other checks hold.
-  - _Requirements: 1.2, 1.4, 4.1, 5.3, 5.4, 6.2_
+- [ ] 9. Reserve host capacity before expensive work.
+  - **After:** 8. **Files:** `B/{lib,runtime,runtime_desktop,desktop_capacity}.rs`.
+  - **Accept:** Enforce finite ceilings for pending opens, resident workspaces, concurrent starts, viewers, bytes and encoder work. Reserve the viewer bundle atomically; require a separate guarded cold-start reservation. Account once for a warm workspace. Reject overload promptly without waiting inside the root gate or evicting disconnected users.
+  - **Verify:** Set tiny isolated ceilings and race the final slot of each. Distinguish authorized **Desktop busy** from **Desktop already in use**. Confirm bounded queues, no partial reservation leaks and capacity for chat, revocation and stop.
+  - _Requirements: 2.4, 3.4, 8.1–8.3_
 
-- [ ] 7. Complete the tracked handoff without holding the execution gate open.
-  - **After:** 6. **Files:** `B/{runtime,runtime_desktop,runtime_fuse,tracker_hub_tests}.rs`.
-  - **Accept:** Dispatch bounded preparation only after `Running`. Accept an existing workspace or a submitted start job, not a promise of pixels. Bound preparation to two seconds. Activate only after `ReceiptCompleted`, matched door confirmation and a fresh authority check. Retain no execution lock or backend context. Reconcile uncertain outcomes by original operation/job instead of repeating startup.
-  - **Verify:** Interrupt before `Running`, after submission and before receipt confirmation. A missing, failed or mismatched receipt yields no stream. Exercise an unrelated chat call while startup or a slow viewer is outstanding; neither holds the root gate.
-  - _Requirements: 2.1, 2.4, 3.4, 5.1, 6.2_
+- [ ] 10. Fence grants, mode changes and native ownership loss immediately.
+  - **After:** 9. **Files:** `B/{runtime_desktop,desktop_authority,runtime_fuse,browser_route_generation}.rs`.
+  - **Accept:** Arm route, identity, policy, schema, expiry, mount, grant-replacement and native-owner notifications before final admission. Serialize guard decisions with invalidation. Freeze output on change; close on uncertainty or watcher loss. Remove control independently. Never activate new rights on an old attachment.
+  - **Verify:** Replace grants atomically, lose a watcher, disable while opening, detach a mount and change generation without changing lifetime ID. Invalidate while the root gate is held. A control-only downgrade keeps only valid capture.
+  - _Requirements: 1.2, 1.4, 4.1, 5.3, 5.4, 7.4, 8.3_
 
-- [ ] 8. Publish private lifecycle state and redact diagnostic paths.
-  - **After:** 7. **Files:** `B/{runtime_desktop,mutation_engine,runtime_checkpoint,runtime_sled_ledger}.rs`.
-  - **Accept:** Fold only permitted phase, disposition, correlation and reason into the caller's committed SHM before notification. Preserve the existing single receipt/ledger commit and Personal exclusions. Do not retain frames, titles, input, handles, secrets or payload digests in state, errors or tracing.
-  - **Verify:** Exercise success, cancellation, denial and malformed data with distinguishable synthetic markers. Inspect permitted receipt fields, isolated subscribers and ledger/vector inputs; require no marker leakage, duplicate append or Personal entry.
-  - _Requirements: 1.3, 5.3, 6.2, 6.3_
+- [ ] 11. Complete a short tracked handoff and publish private lifecycle state.
+  - **After:** 10. **Files:** `B/{runtime,runtime_desktop,runtime_fuse,mutation_engine,tracker_hub_tests}.rs`.
+  - **Accept:** Issue `prepare` only after `Running`. Bound the exchange to two seconds. Acknowledge an existing session or accepted job; never wait for consent or frames under the root gate. Activate only after tracker completion, matching door confirmation and fresh authority. Commit private SHM before publishing; preserve ledger coupling and Personal exclusions.
+  - **Verify:** Interrupt before `Running`, after submission and before confirmation. No stream on a missing or mismatched receipt. Reconcile uncertainty without duplicate starts. Exercise chat during a stalled viewer; verify redacted state and one receipt.
+  - _Requirements: 2.1, 2.4, 3.4, 5.1, 6.2, 6.3, 8.3_
 
-## Prepare a private, persistent guest workspace
+## Reuse the installed guest desktop
 
-- [ ] 9. Package the optional headless display and XFCE unit group.
-  - **After:** 1; guest-image and package approval required. **Files:** `G/install-xfce.sh`, `G/units/{desktop.target,desktop-xvfb.service,desktop-xfce.service}`, `G/tests/desktop-image.sh`.
-  - **Accept:** Extend offline preparation only. Define one on-demand, non-root 1920×1080×24 Xvfb screen, private XFCE session bus, existing user home and software display settings. Disable X TCP, disk framebuffers and host devices. Keep text boot, masked display managers and chat-only images. Do not seed a cookie or enable automatic login.
-  - **Verify:** Add an offline layout test for a disposable prepared root and a chat-only root. Check fixed dependencies, non-root unit ownership, no boot activation and refusal of unsafe root paths. Never alter an accepted seed.
-  - _Requirements: 2.1, 2.2, 2.3, 6.1_
+- [ ] 12. Resolve the real Gnoppix session without selecting a desktop brand.
+  - **After:** 11. **Files:** `B/{lib,desktop_workspace,desktop_adapter}.rs`.
+  - **Accept:** Separate installed session inventory, approved start target and live session evidence. Use the guest session/service owner, UID, invocation, namespace, bus and verified peer. Select native X11 or Wayland once. Do not execute discovered entries or trust the ISO name, ambient variables or browser input.
+  - **Verify:** Use authorized Gnoppix fixture evidence. Cover different installed/default/running environments, XWayland alongside Wayland, an inaccessible display, multiple candidates and no live session. Only proven absence permits consideration of startup.
+  - _Requirements: 1.2, 2.1–2.3, 2.5, 2.6_
 
-- [ ] 10. Authenticate the guest door and transfer only the bound resource.
-  - **After:** 4, 9. **Files:** `B/{bin/op-grpc-bridge,lib,desktop_agent}.rs`, `G/units/desktop-agent.service`, `G/desktop-agent.conf`.
-  - **Accept:** Add a separate supervised guest process using the bridge's executable entry pattern. Restrict its private D-Bus interface to the packaged door service. Pin the unique bus peer and verify the guard against the agent's own mount. Accept only the guard and one end of a bounded local socket pair. Disable capture-process core dumps.
-  - **Verify:** Reject another guest process, wrong FD types, cross-mount substitution, extra FDs and arbitrary addresses or commands. Losing the peer terminates attachment resources without stopping the workspace.
-  - _Requirements: 1.2, 1.3, 2.2, 5.1, 6.1, 6.2, 6.3_
+- [ ] 13. Activate an isolated guest agent through a restricted D-Bus handoff.
+  - **After:** 12. **Files:** `B/{bin/op-grpc-bridge,lib,desktop_agent}.rs`, `G/units/desktop-agent.service`, `G/desktop-agent.conf`.
+  - **Accept:** Activate only on admitted `prepare`. Pin the door's unique bus peer, verify the guard against the agent's own mount, and accept only that FD and one bounded local socket. Use the guest service manager for lifecycle and the exact session user's bus for portals. No host bus, generic method mirror, new listener or capture core dumps.
+  - **Verify:** Reject foreign peers, extra FDs, cross-mount substitution, arbitrary addresses and commands. Peer loss releases the attachment, not the workspace. An idle guest needs no running agent.
+  - _Requirements: 1.2, 1.3, 2.2, 5.1, 6.1–6.3, 7.2, 8.1_
 
-- [ ] 11. Start or reuse only the designated workspace.
-  - **After:** 7, 10; Rust dependency approval required. **Files:** `crates/op-grpc-bridge/Cargo.toml`, `Cargo.lock`, `B/{desktop_agent,desktop_workspace,desktop_x11}.rs`.
-  - **Accept:** Use `x11rb` and guest service-manager D-Bus. On `prepare`, check the designated unit, UID, invocation and X peer. Reuse an eligible session without requiring start. Otherwise require current start authority before submitting the fixed job. Generate private X authorization per workspace under `/etc/op-dbus/secrets/`; never trust ambient `DISPLAY`, bypass a lock or launch a shell.
-  - **Verify:** Exercise warm view without start, cold open without start, missing package, wrong UID/socket, locked session and two opens during one job. Require zero unauthorized jobs and no alternate display. Retries reconcile the same pending job.
-  - _Requirements: 2.1, 2.2, 2.3, 2.4, 4.1, 6.1_
+- [ ] 14. Start only the guest's approved installed session and observe its lifetime.
+  - **After:** 13. **Files:** `B/{desktop_workspace,desktop_agent,desktop_authority,desktop_capacity}.rs`.
+  - **Accept:** Reuse a verified live workspace even without start permission. On proven absence require On demand, start permission, a fixed existing launch unit and charged capacity. Request that job over guest D-Bus and re-resolve the resulting owner. Watch readiness, lock, exit and replacement. Never install a DE, switch defaults or launch a substitute compositor.
+  - **Verify:** Cover attach-only, missing launch path, locked workspace, two opens during one job, cancellation, late readiness, owner replacement and agent loss. An inaccessible active session never triggers a second job. A ready workspace survives disconnect.
+  - _Requirements: 2.1–2.6, 3.1, 5.1–5.3, 7.3, 8.2_
 
-- [ ] 12. Track guest readiness, lock transitions and workspace lifetime.
-  - **After:** 11. **Files:** `B/{desktop_agent,desktop_workspace,desktop_x11}.rs`, `G/install-xfce.sh`.
-  - **Accept:** Install the restricted agent unit and policy in the optional image. Require verified geometry, X extensions and XFCE window manager readiness. Watch job, owner, lock and X connection events. Lock/unlock fences old frames; ambiguous ownership closes the viewer. Reap only provably owned failed startup resources. A ready workspace outlives door and agent restarts.
-  - **Verify:** Cancel before and after job acceptance, deliver a late ready event, change lock state, kill the door, then restart the guest. The first three cannot end an unrelated workspace or expose pre-lock pixels; native replacement requires new admission.
-  - _Requirements: 2.2, 2.3, 2.4, 3.1, 5.1, 5.2, 5.3_
+## Change Desktop after provisioning
 
-## Transport a live view through the existing door
+- [ ] 15. Implement the authorized `set_mode` mutation and stop confirmation.
+  - **After:** 3, 10, 14. **Files:** `B/{runtime_desktop,desktop_policy,runtime_identity_owner,mutation_engine}.rs`, `C/identity_transactions/desktop_policy.rs`.
+  - **Accept:** Accept only the bound human with configure authority, even without an active viewer. Check expected revision. Enabling grants nothing and launches nothing. Disabling a starting or running workspace requires an expiring one-use confirmation bound to caller, revision and job/session generation. Atomically record Off plus stop intent and fence active and queued work.
+  - **Verify:** Cancel confirmation, replay it after replacement, issue two conflicting updates and disable during startup. No unconfirmed shutdown, stale overwrite, new admission after Off or implicit authority increase.
+  - _Requirements: 4.1, 5.3, 6.2, 7.2–7.5_
 
-- [ ] 13. Implement the bounded desktop record codec.
-  - **After:** 4. **Files:** `B/{lib,desktop_wire}.rs`, `UI/desktop/{wire,wire.test}.ts`.
-  - **Accept:** Implement matching Rust and TypeScript codecs for `3tched.desktop.v1` using the [display transport](design.md#display-transport-r3-r5) records. Check kind, direction, epoch, sequence, lengths and overflow before allocation. Limit complete messages to 64 KiB outbound and 4 KiB inbound; honor carrier bounds. Keep this framing separate from plugin arguments.
-  - **Verify:** Use the same non-sensitive byte vectors in both languages. Cover fragmented carrier reads, truncated headers, size boundaries, wrong direction, wrap, unknown kinds, invalid tile dimensions and out-of-order input. Reject before effects.
-  - _Requirements: 3.1, 3.4, 4.4, 5.2, 6.1, 6.2_
+- [ ] 16. Stop only the confirmed managed desktop and report actual completion.
+  - **After:** 15. **Files:** `B/{desktop_policy,desktop_workspace,desktop_agent,container_ui_door}.rs`.
+  - **Accept:** Stop new frames and input, release held state and cancel consent. Through the non-graphical guest owner, request orderly logout of only the verified managed desktop. Do not wake the guest or spawn an agent solely to disable it. Return **Stop pending** until job, session and agent exit are proven. Retry only against the original fenced intent.
+  - **Verify:** Exercise disconnected but running, delayed job acceptance, blocked logout, absent guest, unmanaged session and lost acknowledgement. Never force-kill apps, close chat, terminate the user bus, stop a successor or report false completion.
+  - _Requirements: 4.3, 5.1, 7.2, 7.4, 7.5, 8.3_
 
-- [ ] 14. Restrict the WebSocket upgrade to the mounted workspace origin.
-  - **After:** 2, 13. **Files:** `B/{container_ui,container_ui_door,desktop_socket,tls_door}.rs`.
-  - **Accept:** Add only the guest `/api/desktop` upgrade. Require positive carrier provenance, the exact provisioned HTTPS origin and authority, HTTP/1.1 and the V1 subprotocol. Reject query parameters, identity headers and unsupported extensions. Apply framing protection and compatible same-origin CSP to all workspace entry documents. No `/desktop` page or new listener.
-  - **Verify:** Reject loopback, missing configuration, embedded/foreign contexts, `null` or duplicate origins, wrong port, spoofed Host, credential fields and subprotocol mismatch before lookup. Test normal chat, asset loading and door shutdown with an upgraded connection.
+- [ ] 17. Add the post-provision workspace setting and safe recovery UI.
+  - **After:** 4, 16. **Files:** `UI/shell/{ChatCanvas.svelte,DesktopSettings.svelte,DesktopSettings.test.ts}`, `UI/app/session.ts`.
+  - **Accept:** Render a trusted catalog control independent of the viewer. Show desired mode and actual phase from private committed state. Distinguish **Disconnect** from **Turn off Desktop**, warn about unsaved work and provide Cancel, Confirm and Retry stop. Disable Open while Off or pending. No optimistic success from a local click or write.
+  - **Verify:** Cover keyboard access, read-only callers, changing revisions, cancelled confirmation, pending shutdown, authoritative refresh and enable without auto-open. Preserve the conversation and draft.
+  - _Requirements: 3.3, 5.1, 7.1–7.5_
+
+- [ ] 18. Reconcile resident and pending charges after failure or restart.
+  - **After:** 14, 16. **Files:** `B/{runtime_desktop,desktop_capacity,desktop_workspace,desktop_policy}.rs`.
+  - **Accept:** Reconstruct resident workspaces and uncertain jobs from committed ownership and guest lifecycle evidence before reopening admission. Track exits after a viewer disconnects. Free only the corresponding resource by generation. Publish only bounded counters and refusal classes.
+  - **Verify:** Restart accounting during a start, detached session and pending stop. Simulate duplicate exits, missing evidence and reduced limits. No double release, uncharged workspace, silent eviction or disclosure across identities.
+  - _Requirements: 2.4, 5.1, 6.3, 7.5, 8.1–8.3_
+
+## Stream one display protocol at a time
+
+- [ ] 19. Implement the shared bounded desktop wire format.
+  - **After:** 7. **Files:** `B/{lib,desktop_wire}.rs`, `UI/desktop/{wire,wire.test}.ts`.
+  - **Accept:** Implement matching Rust and TypeScript codecs for `3tched.desktop.v1`. Validate kind, direction, sequence, epoch, geometry, cursor mode, length and overflow before allocation. Limit messages to 64 KiB outbound and 4 KiB inbound within carrier bounds. No protocol or desktop selector.
+  - **Verify:** Use common byte vectors for fragmented reads, truncated headers, size edges, wrong direction, wrap, unknown kinds, invalid dimensions and out-of-order events. Reject before effects.
+  - _Requirements: 3.1, 3.4, 3.8, 4.4, 5.2, 6.1, 8.2_
+
+- [ ] 20. Restrict the WebSocket upgrade to the mounted workspace origin.
+  - **After:** 5, 19. **Files:** `B/{container_ui,container_ui_door,desktop_socket,tls_door}.rs`.
+  - **Accept:** Add only the guest `/api/desktop` upgrade. Require positive provenance, exact provisioned HTTPS origin and authority, HTTP/1.1 and the V1 subprotocol. Reject query parameters, identity headers and unsupported extensions. Apply framing protection and compatible CSP. No `/desktop` document.
+  - **Verify:** Reject direct loopback, missing configuration, foreign or duplicate origins, wrong port, spoofed Host, credentials and subprotocol mismatch before lookup. Test normal chat, asset loading and door shutdown.
   - _Requirements: 1.1, 1.3, 1.4, 3.5, 6.1_
 
-- [ ] 15. Connect the door, mounted receipt and guest agent.
-  - **After:** 8, 12, 14. **Files:** `B/{container_ui_door,desktop_socket,desktop_agent}.rs`, `F/mounted.rs`.
-  - **Accept:** Discover the sealed method on the guest mount. Require compatible schema, guard support, agent and wire versions before preparation. Bind the call and guard, pass the agent its FDs, then submit `{}`. Verify the actual operation ID, target and terminal receipt before confirmation. Map denial, busy, unavailable and uncertain outcomes without leaking identity. Report startup progress and enforce the 30-second deadline from Open. Cancel every pending stage on disconnect.
-  - **Verify:** Drop each peer during prepare and confirmation; supply a stale receipt and a late startup result. Only the matching live attachment can become active. A socket upgrade, local write or accepted start alone yields no pixels.
-  - _Requirements: 1.2, 2.3, 2.4, 3.1, 5.1, 5.2, 6.2_
+- [ ] 21. Connect the door, mounted receipt and guarded agent.
+  - **After:** 11, 13, 18, 20. **Files:** `B/{container_ui_door,desktop_socket,desktop_agent}.rs`, `F/mounted.rs`.
+  - **Accept:** Discover the sealed method, bind the call and guard, submit `{}` and hand off only on `prepare`. Verify terminal receipt, operation and method before activation. Distinguish denied, Off, busy, unavailable and unknown outcomes. Report progress and enforce the 30-second Open deadline across startup and consent.
+  - **Verify:** Drop each peer during prepare and confirmation; supply a stale receipt or incompatible mount, agent or wire version. A successful socket upgrade, write or accepted start alone yields no pixels.
+  - _Requirements: 1.2, 2.3, 2.4, 3.1, 5.1, 5.2, 6.2, 7.2_
 
-- [ ] 16. Capture changed tiles and the pointer inside the admitted guest.
-  - **After:** 12, 13, 15; dependency approval applies to direct `png` use. **Files:** `B/{desktop_agent,desktop_x11,desktop_capture}.rs`, `crates/op-grpc-bridge/Cargo.toml`, `Cargo.lock`.
-  - **Accept:** Subscribe to DAMAGE before the initial read, subtract damage before capture, batch reads and normalize stride, masks and endianness. Emit clipped 128-pixel tiles as fast PNG only when smaller than RGB24. Track cursor position and XFixes shape independently. Check the guard before capture and output; discard stale work. No polling, disk buffers or image logging.
-  - **Verify:** Reconstruct a known display with right/bottom edges, stride padding, changing menus, cursor-only movement and damage during a full read. Revoke between read and send. Assert exact pixels in memory, no stale output and no repeated reads on a static screen.
-  - _Requirements: 3.1, 3.2, 3.4, 5.3, 6.1, 6.3_
+- [ ] 22. Capture a verified native X11 screen.
+  - **After:** 12, 21; dependency approval required. **Files:** `crates/op-grpc-bridge/Cargo.toml`, `Cargo.lock`, `B/{desktop_adapter,desktop_x11,desktop_agent}.rs`.
+  - **Accept:** Use `x11rb` with the session's existing X authorization. Subscribe to DAMAGE before the first read, subtract pending damage before batch reads and honor masks, stride and byte order. Track pointer motion and XFixes independently. Do not require XTEST for viewing or alter X access control or compositor settings.
+  - **Verify:** Cover native full-screen content, composited windows, wrong peer, missing authorization, concurrent damage, cursor-only motion and no input extension. XWayland is not a full desktop fallback.
+  - _Requirements: 2.2, 2.5, 2.6, 3.1, 3.2, 4.5, 6.1_
 
-- [ ] 17. Bound frame delivery and detect silent disconnects.
-  - **After:** 16. **Files:** `B/{desktop_capture,desktop_socket,desktop_agent}.rs`, `UI/desktop/{transport,transport.test}.ts`.
-  - **Accept:** Allow one unpresented frame, up to 512 KiB uncredited data within the carrier budget and at most 30 dirty batches/s. Credit decoded tiles before frame end. Prioritize cancellation and liveness. Coalesce pending changes, pause input on 500 ms interactive lag and resync on a new epoch. Exchange two-second challenges with acknowledged replies; enforce eight-second round-trip expiry and cleanup within ten seconds.
-  - **Verify:** Drive a full frame larger than the credit window, impossible credit, a blocked writer and a static image. With controlled clocks cut each direction separately. Require bounded storage, no deadlock, no false static timeout, and claim release without a final message.
-  - _Requirements: 2.4, 3.1, 3.4, 4.3, 5.1, 5.3_
+- [ ] 23. Capture an authorized Wayland monitor through the portal.
+  - **After:** 12, 21; dependency approval required. **Files:** `crates/op-grpc-bridge/Cargo.toml`, `Cargo.lock`, `B/{desktop_adapter,desktop_wayland,desktop_pipewire}.rs`.
+  - **Accept:** Use non-persistent ScreenCast on the verified session bus. Request one monitor without devices. Validate owner and stream identity, use the restricted PipeWire FD and honor format, damage, crop, transform and cursor mode. Return buffers promptly. Cancel requests and discard late results; never bypass consent.
+  - **Verify:** Exercise a real compatible compositor with native and XWayland applications, missing portal, denied or unreachable prompt, stream loss, recycled node ID, embedded cursor and metadata cursor. No alternate capture or leaked FD.
+  - _Requirements: 2.5, 2.6, 3.1, 3.2, 3.8, 5.3, 6.1, 6.3_
 
-## Make the existing chatbot canvas the viewer
+- [ ] 24. Normalize and encode frames under the viewer budget.
+  - **After:** 22, 23; dependency approval applies to direct `png` use. **Files:** `B/{desktop_capture,desktop_adapter,desktop_agent}.rs`, `crates/op-grpc-bridge/Cargo.toml`, `Cargo.lock`.
+  - **Accept:** Normalize actual geometry, validate checked byte sizes and charge before allocation. Tile in clipped 128-pixel blocks, encode fast PNG only when smaller than RGB24. Handle missing damage on delivered buffers without polling. On the same output's scale, rotation or size change, release input and force a new full epoch. Reject source replacement.
+  - **Verify:** Compare both adapters' output for odd dimensions, padded rows, rotation, oversized frames, concurrent updates, changed cursor mode and revocation between read and send. No old pixels or duplicate cursor.
+  - _Requirements: 3.1, 3.2, 3.4, 3.8, 5.3, 6.3, 8.2_
 
-- [ ] 18. Decode and present complete, current frames only.
-  - **After:** 13, 17. **Files:** `UI/desktop/{frames,frames.test,transport,transport.test}.ts`.
-  - **Accept:** Validate tile bounds, declared image dimensions, coverage and base frame. Stage work offscreen; publish atomically only after `END` and all decodes. Overlay the cursor separately. Return credit during decode and send `PRESENTED` only after paint. On mismatch request a fresh epoch. Discard old decoder completions and destroy buffers on disposal.
-  - **Verify:** Delay the last tile, insert overlapping tiles, corrupt a PNG, skip a delta base and finish an old decode after reconnect. No incomplete first frame, old image, premature connected state or stale acknowledgement may appear.
-  - _Requirements: 3.1, 3.2, 3.4, 5.2, 5.3, 6.3_
+- [ ] 25. Bound delivery and detect silent disconnects.
+  - **After:** 24. **Files:** `B/{desktop_capture,desktop_socket,desktop_agent}.rs`, `UI/desktop/{transport,transport.test}.ts`.
+  - **Accept:** Allow one unpresented frame, up to 512 KiB uncredited data within the carrier budget and at most 30 dirty batches/s. Credit during decode. Pause input on 500 ms interactive lag. Prioritize cancellation and two-second round-trip challenges; expire after eight seconds and finish cleanup within ten.
+  - **Verify:** Drive a full frame larger than the credit window, impossible credit, blocked writer and static image. Cut each direction independently with controlled clocks. No deadlock, false static timeout or leaked viewer charge.
+  - _Requirements: 2.4, 3.1, 3.4, 4.3, 5.1, 5.3, 8.1–8.3_
 
-- [ ] 19. Register a trusted view-only desktop surface and accessible controls.
-  - **After:** 18. **Files:** `UI/shell/ChatCanvas.svelte`, `UI/canvas/registry/DesktopSurface.svelte`, `UI/desktop/{viewer,viewer.test}.ts`.
-  - **Accept:** Extend the shell-owned json-render catalog and registry, not the model-facing catalog. Render a fixed spec with status, Open, Cancel, Reconnect, Disconnect and display controls. Start only on user activation. Show **View only** without control authority. Announce transitions, preserve visible focus and show Connected only after complete paint. Do not accept endpoints, credentials or automatic actions from specs.
-  - **Verify:** Attempt a generated, nested and saved `DesktopSurface`. None can open, preview, save or publish it. Cover denied, unavailable, busy, connecting, starting, interrupted, disconnected and cancelled states and a recoverable return to the workspace.
-  - _Requirements: 1.1, 1.3, 2.1, 2.3, 3.1, 3.3, 4.1, 6.3_
+## Present the desktop behind chat
 
-- [ ] 20. Switch backgrounds without remounting the conversation.
-  - **After:** 19. **Files:** `UI/shell/{ChatCanvas.svelte,ChatCanvas.test.ts}`, `UI/canvas/registry/DesktopSurface.svelte`, `UI/desktop/{geometry,geometry.test}.ts`.
-  - **Accept:** Replace only the generated canvas column with XFCE. Keep the same session, chat panel, floating dock, draft, active turn, picker and navigation. Fit the available area without the gallery width limit. Implement actual size, scroll, fullscreen on the whole workspace and exit. Store incoming generated views separately and offer **New UI available** without switching or stealing focus.
-  - **Verify:** Exercise all dock sizes, zoom, device-pixel ratios, resize, scrolling and fullscreen. Test image edges and blank margins. Change backgrounds during an active reply and restore the latest generated view. No new document, tab, second chat session or guest resize.
-  - _Requirements: 3.2, 3.3, 3.5, 3.7, 6.3_
+- [ ] 26. Decode and present complete current frames only.
+  - **After:** 25. **Files:** `UI/desktop/{frames,frames.test,transport,transport.test}.ts`.
+  - **Accept:** Validate coverage, dimensions and delta base. Stage offscreen, present after all decodes and `END`, acknowledge only after paint. Use exactly one cursor representation. Resync on mismatch and invalidate old callbacks.
+  - **Verify:** Delay the last tile, overlap tiles, corrupt PNG, lose a base, rotate the display and finish an old decode after reconnect. No incomplete first paint or stale acknowledgement.
+  - _Requirements: 3.1, 3.2, 3.4, 3.8, 5.2, 5.3, 6.3_
 
-- [ ] 21. Close the view-only lifecycle from Open through reconnect.
-  - **After:** 15, 17, 20. **Files:** `UI/desktop/{viewer,viewer.test,transport}.ts`, `UI/shell/ChatCanvas.svelte`, `B/desktop_socket.rs`.
-  - **Accept:** On cancel, explicit disconnect, switch to Generated UI, history navigation or loss of admission, invalidate callbacks, blank both buffers and close the viewer. Restore blank from browser history. Direct lost admission to existing sign-in; keep ordinary disconnect distinct. Explicit reattach repeats admission and gets a new full frame. Never stop the ready guest desktop or auto-reconnect.
-  - **Verify:** Add a view-only lifecycle regression covering an unsaved editor, a chat draft, a background switch, silent loss and reattachment. Assert no old paint or input, blank within one second of notification, and no desktop startup from ordinary chat or reload.
-  - _Requirements: 1.4, 2.1, 3.1, 3.5, 3.7, 5.1, 5.2, 5.3_
+- [ ] 27. Register a trusted view-only desktop surface.
+  - **After:** 17, 26. **Files:** `UI/shell/ChatCanvas.svelte`, `UI/canvas/registry/DesktopSurface.svelte`, `UI/desktop/{viewer,viewer.test}.ts`.
+  - **Accept:** Render a fixed shell-authored json-render spec, not a model-facing component. Provide accessible Open, Cancel, Reconnect, Disconnect and display controls. Announce startup, consent, denial, unavailable, busy, interrupted, Off and disconnected states. Show Connected only after complete paint and View only where appropriate.
+  - **Verify:** Try nested generated specs, previews, gallery publication, restored history and ordinary chat startup. None can start Desktop, save its pixels or inject an endpoint. Check keyboard navigation and recovery.
+  - _Requirements: 1.1, 1.3, 2.1, 2.3, 2.6, 3.1, 3.3, 4.5, 6.3, 7.2_
 
-## Add separately authorized input
+- [ ] 28. Switch the existing background without remounting chat.
+  - **After:** 27. **Files:** `UI/shell/{ChatCanvas.svelte,ChatCanvas.test.ts}`, `UI/canvas/registry/DesktopSurface.svelte`, `UI/desktop/{geometry,geometry.test}.ts`.
+  - **Accept:** Replace only the generated canvas column. Keep the mounted conversation, dock, picker, navigation and unsent draft. Fit actual frame dimensions, support actual size and fullscreen the whole workspace. Queue new generated views without taking focus.
+  - **Verify:** Exercise all dock sizes, zoom, fractional scale, wide and portrait frames, scrolling, blank margins and fullscreen. Switch during an active reply. No new document, tab, second chat session or guest resize.
+  - _Requirements: 3.2, 3.3, 3.5, 3.7, 3.8, 6.3_
 
-- [ ] 22. Enforce focus and input authority in the guest.
-  - **After:** 6, 21. **Files:** `B/{desktop_agent,desktop_input,desktop_wire}.rs`.
-  - **Accept:** Require a current control decision, complete presented frame and explicit focus handshake. Bind input to attachment, display, focus and sequence. Validate the entire batch of at most 32 events before injection. Reject invalid transitions, unknown keys, stale frames and out-of-range data. Release on gaps or overflow; coalesce only adjacent motion.
-  - **Verify:** Send forged control requests as a viewer, duplicate or replay valid events, put an invalid event last, exceed the batch limit and revoke between validation and injection. No rejected batch can affect the guest.
-  - _Requirements: 4.1, 4.2, 4.4, 5.2, 5.4_
+- [ ] 29. Close the view-only lifecycle through reattachment.
+  - **After:** 28. **Files:** `UI/desktop/{viewer,viewer.test,transport}.ts`, `UI/shell/ChatCanvas.svelte`, `B/desktop_socket.rs`.
+  - **Accept:** On cancel, disconnect, switch to Generated UI, history navigation or lost admission, invalidate callbacks, blank both buffers and close the viewer. Return to existing sign-in on admission loss. Reattach explicitly with fresh authority and a full frame. Do not stop desktop apps or reconnect automatically.
+  - **Verify:** Preserve a draft and unsaved editor through a background switch and a silent cut. Blank within one second of notification, restore history blank and reject old epochs. Disconnect leaves only resident workspace charges.
+  - _Requirements: 1.4, 3.1, 3.5, 3.7, 5.1–5.3, 7.4, 8.1_
 
-- [ ] 23. Translate approved events and reliably release held state.
-  - **After:** 22. **Files:** `B/{desktop_input,desktop_x11,desktop_agent,desktop_workspace}.rs`.
-  - **Accept:** Map physical key codes through guest XKB and inject via XTEST only on the verified X server. Support modifiers, guest-owned repeat, movement, click, double-click, right-click, drag and bounded scrolling. Track held keys/buttons. Reset only held state on release, lock, revocation, loss or termination. On agent restart reconcile the same display or refuse control if reset cannot be proved.
-  - **Verify:** Exercise text selection, dragging, a held modifier and button across downgrade, socket loss and agent death. Confirm no stuck input, no event in a replacement display, no host device use and continued authorized viewing after control-only loss.
-  - _Requirements: 2.2, 4.2, 4.3, 4.4, 5.1, 5.3, 5.4_
+## Authorize input separately
 
-- [ ] 24. Make chat and desktop input mutually exclusive.
-  - **After:** 20, 23. **Files:** `UI/shell/{ChatCanvas,ChatDock}.svelte`, `UI/canvas/registry/DesktopSurface.svelte`, `UI/desktop/{input,input.test}.ts`.
-  - **Accept:** Consume the initial focus gesture locally and wait for confirmation. Show **Take control**, **Release control** and the Escape hint. Map the actual CSS image rectangle without double-applying device scale. Route chat, picker, toolbar and navigation events locally before forwarding. Cancel captured drags over overlays. Release on blur, hide, interruption, resync or downgrade. No automatic refocus or event replay.
-  - **Verify:** Click and type in chat during control, wheel over a menu, drag into an overlay or margin, and press Escape with the dock open. The first Escape releases without minimizing chat. Focus return, restored permission and closing a panel do not recapture input. Check keyboard-only access and reserved shortcuts.
-  - _Requirements: 3.2, 3.3, 3.6, 3.7, 4.1, 4.2, 4.3, 4.4, 5.4_
+- [ ] 30. Enforce the focus handshake and validate batches in the guest.
+  - **After:** 29. **Files:** `B/{desktop_agent,desktop_input,desktop_wire}.rs`.
+  - **Accept:** Require sealed and native control, current presented frame and explicit focus. Bind input to attachment, display and focus epochs. Validate every event before applying any in a batch of at most 32. Coalesce only adjacent motion. Release on gaps or overload.
+  - **Verify:** Forge a control request, replay an old focus, submit an invalid final event, exceed the batch limit and revoke between validation and delivery. Rejected batches have no guest effect.
+  - _Requirements: 3.8, 4.1, 4.2, 4.4, 4.5, 5.2, 5.4_
 
-## Cover the integrated feature
+- [ ] 31. Implement X11 control and safe release.
+  - **After:** 22, 30. **Files:** `B/{desktop_input,desktop_x11,desktop_workspace}.rs`.
+  - **Accept:** Translate physical keys through guest XKB and inject approved events only via XTEST on the verified display. Track held keys and buttons. Reset only this viewer's presses. Require reliable reset on agent loss or remain view-only.
+  - **Verify:** Exercise selection, drag, scroll, modifiers, guest repeat, downgrade and agent loss. No host input, stuck keys, unrelated key release or event on a successor.
+  - _Requirements: 4.1–4.5, 5.1, 5.3, 5.4_
 
-- [ ] 25. Add cross-identity and failure-path integration tests.
-  - **After:** 8, 15, 23. **Files:** `B/{lib,desktop_integration_tests,tracker_hub_tests}.rs`, `F/fuse_desktop.rs`.
-  - **Accept:** Exercise the real tracker, mount, guarded attachment and guest boundary with two distinct disposable workspace identities and a denied case. Include admission races, expiry, route replacement, mount loss, lost receipt, controller downgrade, late cancellation and stalled delivery. Fixtures must not edit live grants or mint a substitute caller.
-  - **Verify:** Assert zero unauthorized pixels, inputs and starts; one winner and one completed receipt for a successful open; no dangling guard, cross-session state, private payload in diagnostics or blocked chat. Verify disabling support drains viewers without deleting workspaces.
-  - _Requirements: 1.1, 1.2, 1.3, 1.4, 2.3, 2.4, 3.4, 4.1, 5.1, 5.2, 5.3, 5.4, 6.1, 6.2, 6.3_
+- [ ] 32. Implement consent-bound Wayland control.
+  - **After:** 23, 30; dependency approval required. **Files:** `B/{desktop_wayland,desktop_eis,desktop_input}.rs`, `crates/op-grpc-bridge/Cargo.toml`, `Cargo.lock`.
+  - **Accept:** Request RemoteDesktop keyboard and pointer devices only on explicit intent. Prove the same selected output, bind the mapped EIS region and transform pixels to logical coordinates. Never mix input transports. Bound pending consent, drop stale handles and preserve independent authorized viewing on input failure.
+  - **Verify:** Deny one device, cancel a prompt, change mapping, revoke while dragging and close the portal. Cover fractional scale and rotation. No implicit control, alternate input, stale focus or clipboard request.
+  - _Requirements: 2.6, 3.8, 4.1–4.5, 5.3, 5.4_
 
-- [ ] 26. Add an opt-in Chrome workflow against the disposable guests.
-  - **After:** 21, 24, 25. **Files:** `UI/desktop/browser-desktop.e2e.ts`, `UI/desktop/acceptance.ts`, frontend `package.json` and lockfile only if separately approved tooling is needed.
-  - **Accept:** Use the candidate UI build in an isolated guest fixture without changing the release pin. Drive the real workspace through existing admitted browser sessions, not injected application state. Cover editor input, chat and picker isolation, incoming generated UI, reconnect, locked display, revocation, static transport cut, cancellation and history restore. Keep only redacted assertions and timing samples; disable traces, screenshots and recordings.
-  - **Verify:** Assert unsaved text and the chat draft survive switching, no cross-identity content appears and chat works without desktop packages. Encode the [V1 success criteria](requirements.md#v1-success-criteria) in acceptance assertions: 1 s notification blanking, 10 s silent-loss cleanup, 30 s cold outcome, ≥19/20 warm paints within 3 s at 1920×1080, ≤40 ms RTT and ≥20 Mbit/s. Evaluate the 100-character p95 ≤200 ms criterion only from physical-input-to-visible-change samples; missing external evidence is unverified, never a pass from synthetic key timings.
-  - _Requirements: 1.4, 2.1, 2.2, 2.4, 3.1, 3.2, 3.3, 3.4, 3.5, 3.6, 3.7, 4.2, 4.3, 5.1, 5.2, 5.3, 5.4, 6.3_
+- [ ] 33. Make chat and desktop input mutually exclusive.
+  - **After:** 31, 32. **Files:** `UI/shell/{ChatCanvas,ChatDock}.svelte`, `UI/canvas/registry/DesktopSurface.svelte`, `UI/desktop/{input,input.test}.ts`.
+  - **Accept:** Consume the initial focus gesture and wait for confirmation. Show Take control, Release and Escape. Map the actual CSS rectangle. Route overlay interactions locally, including captured drags. Release on blur, hide, interruption, resync or downgrade. No refocus or event replay.
+  - **Verify:** Click and type in chat, wheel over a menu, drag into an overlay or margin and press Escape with the dock open. The first Escape releases without minimizing chat. Late native consent never steals focus.
+  - _Requirements: 3.2, 3.3, 3.6, 3.8, 4.2–4.5, 5.4_
 
-- [ ] 27. Bind the approved frontend revision to the optional guest build.
-  - **After:** 25, 26; source-pin and release-configuration approval required. **Files:** `vendor/3tched-ui/source.pin.json`, `deploy/lib/golden/{ui-stage.sh,tests/test-ui-stage.sh}`, `G/tests/desktop-image.sh`.
-  - **Accept:** Pin the reviewed external UI revision and matching locked inputs through the existing artifact path. Preserve the workspace entry point, independently usable chat-only image and unchanged live installation. Do not select or enable desktop authority at packaging time.
-  - **Verify:** In isolated packaging tests compare source and lock digests, reject a mismatched pin and check chat-only and desktop-enabled artifact contents. Exercise absent agent, stale catalog, old mount and protocol mismatch through task 15's admission tests, not by inspecting files. No live seal, seed mutation, activation or service action.
-  - _Requirements: 1.3, 2.1, 2.3, 3.5, 6.1, 6.2_
+## Package and cover the integrated feature
+
+- [ ] 34. Package the optional guest integration without installing a desktop.
+  - **After:** 13, 31, 32; guest packaging approval required. **Files:** `G/{stage-agent.sh,desktop-agent.conf,units/desktop-agent.service,tests/desktop-image.sh}`.
+  - **Accept:** Stage the agent, policy and supported adapter dependencies in an isolated offline guest build. Keep each adapter's dependencies independent of chat and the other adapter. Preserve installed packages, desktop defaults, session owner, boot and login policy. No autostart, shared cookie or live seed changes.
+  - **Verify:** Cover Gnoppix, X11-only, Wayland-only, missing native libraries and chat-only fixtures. Reject incompatible boot configuration without rewriting it. Verify no viewer or agent is needed for Off.
+  - _Requirements: 2.1–2.3, 2.5, 2.6, 6.1, 7.2, 8.1_
+
+- [ ] 35. Exercise the real tracker, mount and both adapter boundaries.
+  - **After:** 33, 34. **Files:** `B/{lib,desktop_integration_tests,tracker_hub_tests}.rs`, `F/fuse_desktop.rs`.
+  - **Accept:** Add integration cases for two distinct disposable workspace identities and a denied case. Include lost receipts, cancellation, replay, expiry, owner replacement, revocation and cross-session handle swaps. Do not mint a substitute caller or edit live grants.
+  - **Verify:** Require zero unauthorized starts, pixels and inputs, one winner, no stale claim, no pre-receipt output and no sensitive payload in state, logs, receipts, chat or vectors.
+  - _Requirements: 1.1–1.4, 2.3–2.6, 4.1, 5.1–5.4, 6.1–6.3_
+
+- [ ] 36. Add bounded multi-container lifecycle and overload regressions.
+  - **After:** 16–18, 25, 34. **Files:** `B/{desktop_capacity,desktop_integration_tests,desktop_policy}.rs`, `UI/shell/DesktopSettings.test.ts`.
+  - **Accept:** Test mixed Off, never-opened, starting, viewing and disconnected workspaces. Cover cold bursts, one slow consumer, restart during shutdown, concurrent configuration changes, denied consent and late starts after Off.
+  - **Verify:** Exercise one over each small fixture limit. Assert continued chat, prompt cancellation, no eviction, no double release and truthful stop state. No agent or streaming resources for Off; a disconnected workspace remains charged until verified exit.
+  - _Requirements: 3.4, 5.1, 7.1–7.5, 8.1–8.3_
+
+- [ ] 37. Add an opt-in real Chrome workflow for both display protocols.
+  - **After:** 35, 36. **Files:** `UI/desktop/{browser-desktop.e2e,acceptance}.ts`, frontend `package.json` and lockfile only if separately approved tooling is needed.
+  - **Accept:** Use a candidate UI build with authorized disposable guests. Begin with Gnoppix as installed; exercise the other protocol on a separate fixture. Drive existing admitted sessions, not injected application state. Cover editor input, overlays, switching, reconnect, lock, consent, revocation and history. Disable traces, screenshots and recording.
+  - **Verify:** Encode the [V1 success criteria](requirements.md#v1-success-criteria): 1 s notification blanking, 10 s silent-loss cleanup, 30 s cold outcome and ≥19/20 warm paints within 3 s at 1920×1080, ≤40 ms RTT and ≥20 Mbit/s. Evaluate 100-character p95 ≤200 ms only from physical-input-to-visible-change samples. Missing evidence is unverified, never a pass from synthetic key timings.
+  - _Requirements: 1.4, 2.1–2.6, 3.1–3.8, 4.2–4.5, 5.1–5.4, 6.3, 7.3–7.5_
+
+- [ ] 38. Bind the reviewed frontend revision to the optional guest build.
+  - **After:** 37; release configuration approval required. **Files:** `vendor/3tched-ui/source.pin.json`, `deploy/lib/golden/{ui-stage.sh,tests/test-ui-stage.sh}`, `G/tests/desktop-image.sh`.
+  - **Accept:** Pin the reviewed external UI revision and locked inputs through the existing artifact path. Keep the original workspace entry, independently usable chat-only image and unchanged live installation. Packaging never sets per-container policy or grants.
+  - **Verify:** Reject mismatched source or lock digests in isolated packaging tests. Exercise incompatible agent, mount, catalog and protocol through admission tests. No live seal, seed mutation, activation or service action.
+  - _Requirements: 1.3, 2.1, 2.3, 3.5, 6.1, 6.2, 7.2_

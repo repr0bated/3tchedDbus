@@ -1,7 +1,8 @@
 # Requirements — Browser Desktop — V1
 
-**Status:** Approved by the owner, 2026-12-17. Spec ID: `browser-desktop`.
-Approval covers the requirements and [design](design.md) work only. It does not grant access, change a running identity or authorize deployment.
+**Status:** Revised for owner review, 2026-12-17. Spec ID: `browser-desktop`.
+This revision supersedes the XFCE-only assumption in the unshipped V1.
+It does not grant access, change a running identity or authorize deployment.
 
 ## Objective
 
@@ -14,19 +15,24 @@ opens an editor, types a line, disconnects, and opens Desktop again. If the same
 workspace is still running and access is still allowed, the unsaved line is there.
 A different identity cannot see the editor, even with a copy of the page URL.
 
-## Approved scope
+## V1 scope
 
-- **Target:** one private graphical session in the human user's own identity
-  container. Not the host console, the host's Chrome Remote Desktop session,
-  a chatbot or a selectable machine. The optional XFCE workspace is the first
-  supported target; a desktop image is not evidence that a session is running.
+- **First target:** the desktop already installed in the user's Gnoppix
+  identity container. Use one private graphical session, not the host console,
+  host Chrome Remote Desktop session, chatbot container or a selectable machine.
+- **Compatibility:** support native X11 and Wayland sessions through their
+  display protocols. The desktop environment is not a selection key. A package,
+  distribution name or ISO edition is not evidence of a running session.
 - **Interaction:** one viewer at a time, in the existing chatbot workspace tab.
-  XFCE fills the background canvas behind the floating chat. Live viewing and
+  The desktop fills the canvas behind the floating chat. Live viewing and
   separately authorized keyboard and pointer control are supported. Current
   desktop Chrome/Chromium is the V1 acceptance browser.
-- **Lifetime:** open on demand, reattach where possible. Disconnect ends the
-  viewer, not the applications. Existing identity and workspace policy, not a
-  browser tab, decides when the workspace ends.
+- **Mode:** choose **Off (no graphics)** or **On demand** when provisioning a
+  human container. Default new containers to Off. Allow an authorized owner
+  to change the setting later without replacing the container.
+- **Lifetime:** disconnect ends the viewer, not applications. **Turn off
+  Desktop** is different: it disables graphics and requests an orderly end
+  to the managed desktop, with confirmation when work could be lost.
 
 ## Existing contract and scope
 
@@ -48,9 +54,13 @@ The source baseline is `dev` at `108c85d`, not a claim about a live installation
   the guest. The older [browser handoff](../browser-lungs-handoff/requirements.md)
   describes SNI selection and a lungs receiver; neither is a desktop selector.
   Permission to open the opaque carrier does **not** permit viewing or input.
-- [Workspace preparation](../../../deploy/workspace-desktop/README.md) keeps
-  graphical boot and automatic login disabled. The [host CRD launcher](../../../deploy/chrome-remote-desktop/README.md)
-  is unrelated. No existing desktop capture or control operation is assumed.
+- [Gnoppix seed preparation](../../../deploy/seed/make-gnoppix-seed.sh) retains
+  the guest filesystem and selects text boot. The owner reports an installed
+  desktop. Its selected environment, running protocol and capture/input support
+  have not been independently verified. Do not install a second desktop or
+  assume the [optional XFCE installer](../../../deploy/workspace-desktop/install-xfce.sh)
+  describes this guest. The [host CRD launcher](../../../deploy/chrome-remote-desktop/README.md)
+  is unrelated.
 
 ## Requirements and acceptance criteria
 
@@ -84,10 +94,10 @@ user back to the existing sign-in flow without identifying any other workspace.
 **User story:** I can return to my work without accidentally launching another session.
 
 2.1 WHEN I explicitly open Desktop with view permission, the service SHALL
-reattach to the existing eligible session for my bound guest user. IF none
-exists, it MAY start one only on a desktop-enabled guest with explicit start
-permission. Starting the guest OS, provisioning a user or installing a desktop
-is not part of this action.
+prefer the existing eligible session for my bound guest user. ONLY IF no
+session exists and I have start permission MAY it request the guest's one
+preconfigured launch of its installed desktop. It SHALL NOT boot the guest,
+install or replace software, change the default session or provision a user.
 
 2.2 Any start SHALL run as the designated non-root guest desktop user, without
 enabling a display manager at boot, automatic OS login or host device access.
@@ -103,6 +113,20 @@ and a way back. A denial SHALL NOT reveal whether a target exists.
 A second tab SHALL receive **Desktop already in use** without pixels or input
 rights. A cancelled or timed-out open SHALL release its claim and discard late
 results; it SHALL NOT close a previously running desktop or a newer attachment.
+
+2.5 The service SHALL distinguish installed sessions, the configured start
+target and the verified live session. It SHALL choose the adapter from the
+live session's native display protocol, not the desktop brand, process name
+alone or browser arguments. A running Wayland desktop with XWayland SHALL
+use Wayland, not an X11 subset. Ambiguous, unsupported or inaccessible live
+sessions SHALL NOT cause a different session or protocol to be started.
+
+2.6 V1 SHALL support one authorized full desktop output on native X11 and
+one on compatible Wayland compositors. It SHALL respect the guest's own
+screen-sharing permissions and consent. Where capture cannot be approved,
+including an unreachable prompt in a headless guest, the viewer SHALL fail
+closed within the opening deadline. It SHALL NOT dismiss prompts, bypass
+the compositor or offer a substitute desktop.
 
 ### 3. Display a live desktop in the browser
 
@@ -128,10 +152,11 @@ replaying obsolete frames. Buffers SHALL be bounded against the sealed stream
 limits. If the display can no longer be trusted as current, input SHALL pause
 until resynchronized. A stalled viewer SHALL NOT block chat or another identity.
 
-3.5 WHEN I choose **Open desktop**, XFCE SHALL fill the existing workspace
-canvas in place of generated UI. No new page, tab or window SHALL open. The
-floating chat, model picker and navigation SHALL remain usable above the
-desktop, including in fullscreen. Changing chat size SHALL NOT restart XFCE.
+3.5 WHEN I choose **Open desktop**, the guest desktop SHALL fill the current
+workspace canvas in place of generated UI. No new page, tab or window SHALL
+open. The floating chat, model picker and navigation SHALL remain usable
+above the desktop, including in fullscreen. Changing chat size SHALL NOT
+restart the session or change its native resolution.
 
 3.6 WHEN I interact with chat or another overlay, desktop control SHALL be
 released before that interaction. Clicking, typing, scrolling or dragging on
@@ -142,6 +167,11 @@ overlay SHALL NOT recapture input.
 terminating the workspace or resetting the conversation. Returning to Desktop
 SHALL recheck access and present a fresh frame with input released. An incoming
 chat rendering SHALL NOT replace a live desktop without my choice.
+
+3.8 WHEN the same verified output changes size, orientation or scale, the
+viewer SHALL stop forwarding input, discard obsolete pixels and synchronize
+a complete new frame before control can be requested again. Pointer mapping
+SHALL match the presented image even when compositor and pixel units differ.
 
 ### 4. Control requires more than seeing the screen
 
@@ -166,6 +196,12 @@ replayed after reconnect. Regaining focus alone SHALL NOT resume capture.
 Input SHALL be confined to the admitted guest session, never a host input
 device, shell command interface or another user's display.
 
+4.5 Control SHALL require both sealed control permission and the selected
+adapter's effective keyboard and pointer access. IF input is missing, denied
+or withdrawn but independently authorized capture remains safe, the viewer
+SHALL remain **View only**. Native permission alone never grants control.
+Changing protocol or input provider to evade a refusal is prohibited.
+
 ### 5. Disconnect, reconnect and revoke safely
 
 **User story:** Losing a network connection does not lose my work or leave remote control open.
@@ -182,10 +218,11 @@ allowing control. An old connection SHALL NOT supply frames or commands to its
 successor. Restoring a page from browser history SHALL NOT reveal old pixels.
 
 5.3 ON logout, expiry, revocation of view access, loss of route authority,
-replacement of the login generation, guest restart, mount detachment or display
-owner change, the service SHALL invalidate the old attachment, stop capture and
-input, and discard pending data. It SHALL NOT wait for another request to notice
-revocation. A new login with the same lifetime session ID does not revive it.
+replacement of the login generation, guest restart, mount detachment, display
+owner change or loss of the authorized capture source, the service SHALL
+invalidate the old attachment, stop capture and input, and discard pending
+data. It SHALL NOT wait for another request to notice revocation. A new login
+with the same lifetime session ID or a reused display identifier cannot revive it.
 
 5.4 IF only control permission is withdrawn, the service SHALL reset held input
 and reject further events. It may keep displaying **View only** only while view
@@ -213,20 +250,88 @@ window titles, keystrokes, pointer payloads, private keys or credentials in
 logs, receipts, chat, history, browser persistence, recordings or analytics.
 Existing Personal-mode ledger exclusions still apply.
 
+### 7. Choose and change graphical availability
+
+**User story:** I can provision a chat-only container and later enable or
+disable its desktop without rebuilding it or losing my identity or files.
+
+7.1 During human provisioning the owner SHALL have one **Desktop** choice:
+**Off (no graphics)** or **On demand**. Off is the safe default. Preserve
+that choice across login, restart and retries. Existing containers with no
+recorded choice SHALL NOT be started or shut down by migration. Block new
+desktop admission until configured. Service and subsidiary callers remain
+ineligible.
+
+7.2 With Desktop Off, normal chat and authorized non-graphical operations
+SHALL remain available. No managed graphical session, display manager,
+desktop agent, encoder or stream SHALL start, including on a forged open.
+Keep the installed packages, defaults, home, mounts, identity and grants
+unchanged. Off controls execution, not image size or package installation.
+
+7.3 A separately authorized owner SHALL be able to change **Desktop** in
+workspace settings after provisioning. Switching to On demand SHALL NOT
+launch anything, grant permissions or log in the user. The next explicit
+Open still requires all admission and native checks. Missing desktop support
+SHALL NOT trigger installation.
+
+7.4 When disabling a starting or running managed session, warn that applications
+will close and unsaved work may be lost. Require explicit confirmation for
+that session; cancellation preserves it. Once accepted, block new opens, fence
+pending starts, stop viewing and input, and request a graceful stop of only
+that desktop. Do not terminate the guest OS, chat, identity, other sessions
+or force-kill applications. A normal Disconnect SHALL never perform this action.
+
+7.5 Show requested mode separately from actual state. Do not report **Off**
+as complete until graphics have stopped. If ownership is uncertain, an app
+blocks logout or the guest cannot acknowledge shutdown, keep admission
+disabled, show **Stop pending** with a safe recovery action, and never stop a
+replacement session. Concurrent, stale or replayed changes SHALL NOT overwrite
+newer choices, lose work or start a desktop.
+
+### 8. Bound resource use across containers
+
+**User story:** Idle containers do not pay for streaming, and busy desktops
+do not prevent other users from chatting or releasing resources.
+
+8.1 Off and never-opened On demand containers SHALL allocate no desktop
+framebuffers, encoders, per-viewer workers or streaming connections.
+Disconnect SHALL release viewer resources within the liveness bound even
+on a static screen. A retained graphical workspace still consumes resources;
+it SHALL NOT be silently evicted to admit someone else.
+
+8.2 Enforce finite per-host limits for resident managed desktops, simultaneous
+starts, viewers, queued bytes and encoding work, plus the single-viewer rule
+and per-viewer memory limits. Reserve before effects. Refuse excess work
+with a recoverable busy result; no unbounded wait, cross-identity details or
+implicit termination of another user's workspace.
+
+8.3 Cancellation, revocation and disabling SHALL be able to progress at
+capacity. Reclaim reservations on proven release; reconcile unknown starts
+and resident workspaces after restart before admitting new load. Report only
+bounded, non-content resource counters under authorized scope.
+
 ## V1 success criteria
 
 Use two isolated test identities with visually distinct desktops and a third
-case with no desktop permission. Run only on request, with non-sensitive data.
+case with no desktop permission. Start with an authorized Gnoppix fixture
+matching its installed desktop. Cover native X11 and compatible Wayland with
+separate fixtures where necessary; do not convert the Gnoppix guest to make
+both cases pass. Run only on request, with non-sensitive data.
 
 | Scenario | Pass condition |
 |---|---|
 | Everyday use | Open an editor, type, select and drag text, scroll and switch fullscreen. Disconnect and reopen: the same unsaved text remains while the workspace lives. No extra sign-in. |
-| Chat and desktop | Open Desktop in the current canvas, focus chat and type, use the model picker, and switch to generated UI and back. No click or text leaks to XFCE. The conversation, draft and unsaved editor contents survive; control stays released. |
+| Installed desktop | Record installed, configured and live session facts separately. Use the existing eligible session even if the configured default differs. A cold start uses only the configured owner. No package, default, login or compositor change. |
+| Protocol selection | Exercise native X11 and native Wayland including XWayland applications. Both show the entire designated desktop. Reject ambiguous ownership, missing capture, cancelled consent and source substitution without launching another desktop. |
+| Adapter rights | Exercise capture without native input and native input without sealed control. Both remain view-only. Test fractional scaling, orientation, changed output size and revocation without stale clicks or pixels. |
+| Chat and desktop | Open Desktop in the current canvas, focus chat and type, use the model picker, and switch to generated UI and back. No click or text leaks to the guest. The conversation, draft and unsaved editor contents survive; control stays released. |
 | Isolation | Copy the URL between identities, swap stale handles, try a foreign origin and send input as a viewer. Zero unauthorized pixels, input events or desktop starts. |
 | Revocation | Revoke while a modifier and mouse button are down. No new output or input is admitted after invalidation; held state is reset. A reachable viewer blanks within 1 second of notification. |
 | Broken connection | Silently cut the transport while the screen is static. Within 10 seconds the viewer blanks and the guest releases its claim. A new attachment accepts no old input. |
 | Responsiveness | On a warm 1920×1080 desktop at ≤40 ms RTT and ≥20 Mbit/s available bandwidth, at least 19 of 20 opens render within 3 seconds. Across 100 typed characters, p95 physical input to visible change is ≤200 ms. Cold start shows progress and completes or reports a recoverable failure within 30 seconds. |
 | Recovery | Race two opens, cancel during startup, restart the guest and replace the login generation. No duplicate session, stuck input, stale frame or teardown of a newer attachment. Chat works without desktop packages. |
+| Mode switch | Provision with the default and explicitly On demand. Enable, open, disconnect, cancel disabling, then confirm and restart. Verify chat continuity, unchanged identity/files, no automatic startup, and no managed graphics after confirmed stop. A blocked logout or stale confirmation cannot produce a false Off or kill a successor. |
+| Capacity | With small isolated limits, hold a resident desktop after disconnect, saturate each budget and attempt one more open. Confirm bounded refusal before new work, usable chat and cleanup, exact capacity recovery and no eviction. Restart accounting during an uncertain start and repeat. |
 
 ## Engineering constraints and verification
 
@@ -282,8 +387,8 @@ npm run build:container
 **Boundaries**
 
 - **Always:** preserve login, session isolation, existing chat behavior and the user's work. Fail closed when authorization or ownership is uncertain.
-- **Ask first:** changes to grants, software dependencies, guest image composition, desktop lifetime policy or release configuration. No live changes under this spec.
-- **Never:** infer identity from browser data, enable automatic login, expose a host display, bypass the tracker, mutate an accepted seed or resurrect Waypipe.
+- **Ask first:** changes to grants, dependencies, guest image composition, release configuration or live policy. This spec defines a switch, not permission to change any existing container or close its applications.
+- **Never:** infer identity from browser data, install a replacement desktop, switch the guest's default, enable automatic login, bypass consent, expose a host display, bypass the tracker, mutate an accepted seed or resurrect Waypipe.
 
 ## Out of scope for V1
 
@@ -294,9 +399,9 @@ npm run build:container
 
 ## Approval record
 
-The owner approved all three scope decisions on 2026-12-17: the user's own
-container with XFCE, keyboard and mouse control alongside view-only access,
-and applications surviving viewer disconnect under workspace lifetime policy.
-The owner confirmed the chatbot background canvas as the default desktop
-surface, with floating chat and in-place switching (R3.5–3.7), and approved
-the [revised design](design.md) on 2026-12-17 for [task breakdown](tasks.md).
+On 2026-12-17 the owner approved the private guest, optional control, persistent
+applications and chatbot background canvas. The subsequent direction to use
+Gnoppix's existing desktop supersedes the XFCE-specific choice. The updated
+[design](design.md) and [tasks](tasks.md) cover both protocols, provisioning
+and post-provision changes, and host capacity. Review the proposed Off default
+and graceful shutdown semantics before implementation.

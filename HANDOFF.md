@@ -2,6 +2,10 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-17 06:26Z — Codex `browser-desktop-v1` — revised for Gnoppix and graphics policy
+
+Owner replaced the fixed XFCE assumption and requested a no-graphics switch at provisioning and later. [Requirements](.kiro/specs/browser-desktop/requirements.md), [design](.kiro/specs/browser-desktop/design.md) and [38 tasks](.kiro/specs/browser-desktop/tasks.md) supersede the 27-task draft at `396d3af76f`. Baseline `dev` `b47c4a3`; sources: `runtime_identity_owner.rs`, `runtime_identity_native.rs`, `deploy/seed/make-gnoppix-seed.sh`, XDG ScreenCast and RemoteDesktop contracts. The installed desktop is owner-reported; environment, protocol and launch policy unverified. Host view is `host_session`; reading the `3tchedChatbot` mount declaration returned EACCES before any guest method could be called. No alternate identity or grant change. Specs only, no implementation, tests, builds or deployment. Next: review Off default, confirmed graceful disable, host admission limits and adapter tasks; obtain guest evidence only through authorized access.
+
 ## 2026-12-17 05:58Z — Codex `browser-desktop-v1` — tasks awaiting review
 
 Owner approved the background-canvas design at `245229fcdf` on `dev`, superseding the design review wait. Recorded approval in [requirements](.kiro/specs/browser-desktop/requirements.md) and [design](.kiro/specs/browser-desktop/design.md); [27 implementation tasks](.kiro/specs/browser-desktop/tasks.md) take the feature through view-only, separately authorized control and integration coverage. No implementation, tests, builds, live changes or deployment. Next: owner task-list review; start task 1 only on explicit request.
@@ -619,7 +623,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
-| Codex `browser-desktop-v1` | `.kiro/specs/browser-desktop/` | WAITING — design approved; 27 Kiro tasks ready for owner review. No implementation started. | 2026-12-17 05:58Z |
+| Codex `browser-desktop-v1` | `.kiro/specs/browser-desktop/` | WAITING — updated V1 for Gnoppix, X11/Wayland, Desktop Off/On demand and capacity. Revised design and 38 tasks awaiting owner review. | 2026-12-17 06:26Z |
 | Claude `wiki-refresh-20261214` | Wiki and crate graph refresh after every dev commit | DONE — post-commit background refresh, stub-free generator, event references removed from the book. | 2026-12-14 12:28Z |
 | Codex `picker-label-461` | OD-130 chat picker identity label and login reconciliation | WAITING — 463 active, Jeremy on 461 pending normal login. Reconcile the watcher and upgrade receipt before another change. No grant changes. | 2026-12-14 09:42Z |
 | Codex `picker-release-v4` | OD-130 Golden v4 picker release | 461 live on host and Jeremy root 373, supervision restored. Outer login result unknown. Backend publication blocked by inherited history. | 2026-12-14 09:29Z |
