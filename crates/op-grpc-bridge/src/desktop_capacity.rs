@@ -38,13 +38,16 @@ struct Limits {
 
 impl Limits {
     fn configured() -> Result<Self> {
-        fn setting(name: &str, default: usize) -> Result<usize> {
-            match std::env::var(name) {
-                Ok(value) => Ok(value.parse()?),
-                Err(std::env::VarError::NotPresent) => Ok(default),
-                Err(error) => Err(error.into()),
+        Self::read(crate::container_ui::setting)
+    }
+
+    fn read(load: impl Fn(&str) -> Result<Option<String>>) -> Result<Self> {
+        let setting = |name: &str, default: usize| -> Result<usize> {
+            match load(name)? {
+                Some(value) => Ok(value.parse::<std::num::NonZeroUsize>()?.get()),
+                None => Ok(default),
             }
-        }
+        };
         let limits = Self {
             pending: setting("OP_DESKTOP_PENDING", 8)?,
             viewers: setting("OP_DESKTOP_VIEWERS", 4)?,
@@ -305,6 +308,28 @@ impl Drop for Claim {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn supplied_ceiling_restricts_admission_even_when_other_settings_are_absent() {
+        let limits = Limits::read(|name| Ok((name == "OP_DESKTOP_VIEWERS").then(|| "1".into()))).unwrap();
+        let capacity = Capacity::new(limits);
+        let _first = capacity.claim(key(), Uuid::new_v4()).unwrap();
+        assert!(matches!(capacity.claim(key(), Uuid::new_v4()), Err(DesktopRefusal::Busy)));
+    }
+
+    #[test]
+    fn unreadable_empty_zero_and_overflowing_limits_never_restore_defaults() {
+        let denied = std::io::ErrorKind::PermissionDenied;
+        assert!(Limits::read(|_| Err(std::io::Error::from(denied).into())).is_err());
+        for value in ["", "0", "-1", "4MB", "18446744073709551616"] {
+            assert!(Limits::read(|name| {
+                Ok((name == "OP_DESKTOP_VIEWER_BYTES").then(|| value.to_owned()))
+            }).is_err());
+        }
+        assert!(Limits::read(|name| {
+            Ok((name == "OP_DESKTOP_PENDING").then(|| (Semaphore::MAX_PERMITS + 1).to_string()))
+        }).is_err());
+    }
 
     fn key() -> Key { Key(Uuid::new_v4(), Uuid::new_v4()) }
     fn bounds() -> Limits {
