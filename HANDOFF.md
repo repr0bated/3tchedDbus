@@ -2,6 +2,12 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-17 08:58Z — Codex RuntimeAdmission `browser-desktop-v1` — external desktop ownership
+
+- The owner supplied fixture facts superseding the earlier unknown account/startup identification: `gnoppix` UID 1000, `xfce4-session` on Xorg via enabled, active `chrome-remote-desktop@gnoppix.service`, LightDM masked. These are fixture observations, not live verification by the worker, a global desktop selection, or permission to manage the service. The [Chromium template](https://raw.githubusercontent.com/chromium/chromium/main/remoting/host/installer/linux/chrome-remote-desktop@.service) targets multi-user boot. An enabled instance conflicts with no-graphics provisioning even with LightDM masked.
+- DesktopWire's browser-desktop requirements/design/tasks clarification was reported pushed as `db00e5c71c`. From that base, RuntimeAdmission pushed `544ef41558` to `origin/dev`: `crates/op-grpc-bridge/src/{desktop_workspace,desktop_adapter}.rs`. Read-only Prepare resolution matches the designated guest account to the exact service, PAM session leader, current login1 lock hint, scope, user bus and both invocation IDs. Only this verified PAM login may omit Display. The actual adapter peer must be the unique native Xorg image in that scope. No eligible PAM row for an active service, unreadable scope evidence, a stale job or owner change means unavailable, never startup.
+- [Task 12](.kiro/specs/browser-desktop/tasks.md) remains open. Next: authorized guest evidence for the PAM scope, lock, user bus, Xorg peer and package image (`/usr/lib/xorg/Xorg`; at most 512 readable scope process entries), plus a separate owner decision on boot policy. Existing `3tchedChatbot` metadata EACCES was not bypassed. Native protocol handshake, lock watches and activation remain separate. Edge regressions written, not run; no tests, builds, live calls, deployment, dependency, grant, startup or boot changes. Mandatory source push scan reported no leaks.
+
 ## 2026-12-17 07:58Z — Codex DesktopWire `browser-desktop-v1` — private transport boundary
 
 `dev` base `4d30057dbc`, source `5e8e08addd` pushed to `origin/dev`.
@@ -722,7 +728,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
-| Codex `browser-desktop-v1` | `.kiro/specs/browser-desktop/`, `op-plugins`, `op-cozo-store`, `_3tched-fs`, `op-grpc-bridge`, 3tched.com container chat | BLOCKED — task 20 private transport source only, no route until task 21's guarded consumer. Task 12 still needs authorized Gnoppix evidence; UI checks await approval. | 2026-12-17 07:58Z |
+| Codex `browser-desktop-v1` | `.kiro/specs/browser-desktop/`, `op-plugins`, `op-cozo-store`, `_3tched-fs`, `op-grpc-bridge`, 3tched.com container chat | BLOCKED — task 12 attach-only CRD/PAM resolver source, awaiting authorized guest evidence and no-graphics boot decision. No route until task 21; UI checks await approval. | 2026-12-17 08:58Z |
 | Claude `wiki-refresh-20261214` | Wiki and crate graph refresh after every dev commit | DONE — post-commit background refresh, stub-free generator, event references removed from the book. | 2026-12-14 12:28Z |
 | Codex `picker-label-461` | OD-130 chat picker identity label and login reconciliation | WAITING — 463 active, Jeremy on 461 pending normal login. Reconcile the watcher and upgrade receipt before another change. No grant changes. | 2026-12-14 09:42Z |
 | Codex `picker-release-v4` | OD-130 Golden v4 picker release | 461 live on host and Jeremy root 373, supervision restored. Outer login result unknown. Backend publication blocked by inherited history. | 2026-12-14 09:29Z |
