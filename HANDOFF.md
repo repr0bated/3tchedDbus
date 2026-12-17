@@ -2,6 +2,12 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-17 07:50Z — Codex `browser-desktop-v1` — read-only workspace resolution
+
+- `dev` base `d003b84afb`, source `c69eb3a66d` pushed to `origin/dev` (`aa2c333e..c69eb3a6`). The private library joins the agent guard on its own mount once, checks guest login1 and system/user manager identities within Prepare, and binds an adapter's existing Unix connection to the same user, session and scope invocation. This is peer ownership only, not a native handshake, capture permission or a launch decision. Task 12 stays open.
+- No active login evidence is not proof of absence. Uncertain bus ownership, lock state, namespaces, leader or invocation fail closed. Wayland requires the leader as peer in this probe; no XWayland fallback. No activation entry point, guest command, portal, viewer, listener, grants, dependencies or packaging added. Edge regressions written, not run; no tests/build/reseal/live changes. Mandatory push scan reported no leaks.
+- Next: authorized Gnoppix receipt identifying the designated UID, session/service owners and existing start unit or attach-only policy. `3tchedChatbot` namespace metadata returned EACCES; no bypass. No guest verification. Retain the pending UI precommit and native dependency/packaging approval boundaries.
+
 ## 2026-12-17 07:36Z — Codex `browser-desktop-v1` — desktop capacity review
 
 `origin/dev` received `55fb1100` (base `b2bf82f9`). Task 9 now reads each
@@ -694,7 +700,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
-| Codex `browser-desktop-v1` | `.kiro/specs/browser-desktop/`, `op-plugins`, `op-cozo-store`, `_3tched-fs`, `op-grpc-bridge`, 3tched.com container chat | BLOCKED — desktop capacity review `55fb1100`. Task 12 requires an authorized Gnoppix session receipt and launch policy. UI source uncommitted pending approval for required checks. | 2026-12-17 07:36Z |
+| Codex `browser-desktop-v1` | `.kiro/specs/browser-desktop/`, `op-plugins`, `op-cozo-store`, `_3tched-fs`, `op-grpc-bridge`, 3tched.com container chat | BLOCKED — task 12 partial guest resolver source only; authorized Gnoppix owner/start evidence and UI check approval still required. | 2026-12-17 07:50Z |
 | Claude `wiki-refresh-20261214` | Wiki and crate graph refresh after every dev commit | DONE — post-commit background refresh, stub-free generator, event references removed from the book. | 2026-12-14 12:28Z |
 | Codex `picker-label-461` | OD-130 chat picker identity label and login reconciliation | WAITING — 463 active, Jeremy on 461 pending normal login. Reconcile the watcher and upgrade receipt before another change. No grant changes. | 2026-12-14 09:42Z |
 | Codex `picker-release-v4` | OD-130 Golden v4 picker release | 461 live on host and Jeremy root 373, supervision restored. Outer login result unknown. Backend publication blocked by inherited history. | 2026-12-14 09:29Z |
