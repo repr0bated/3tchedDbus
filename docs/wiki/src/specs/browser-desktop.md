@@ -22,7 +22,7 @@ It does not grant access, change a running identity or authorize deployment.
 - Failures, deadlines and privacy (R1–R6)
 - Validation and release boundaries
 
-## Tasks: 7 of 38 done
+## Tasks: 8 of 38 done
 
 Open tasks (first line of each, up to 20):
 
@@ -37,7 +37,6 @@ Open tasks (first line of each, up to 20):
 - 16. Stop only the confirmed managed desktop and report actual completion.
 - 17. Add the post-provision workspace setting and safe recovery UI.
 - 18. Reconcile resident and pending charges after failure or restart.
-- 19. Implement the shared bounded desktop wire format.
 - 20. Restrict the WebSocket upgrade to the mounted workspace origin.
 - 21. Connect the door, mounted receipt and guarded agent.
 - 22. Capture a verified native X11 screen.
@@ -46,4 +45,5 @@ Open tasks (first line of each, up to 20):
 - 25. Bound delivery and detect silent disconnects.
 - 26. Decode and present complete current frames only.
 - 27. Register a trusted view-only desktop surface.
+- 28. Switch the existing background without remounting chat.
 
