@@ -748,6 +748,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
+| Claude `gnoppix-crd-review` | Review of e04ba209: `runtime_identity_retirement.rs`, `runtime_fuse.rs` retirement mount, `op-guest-backend` retire_crd/crd_systemd/crd_packagekit, FUSEFS.md runbook | ACTIVE — source review and fixes on dev. No seal, release, deploy, guest install, grants, approval file or call. | 2026-12-17 10:05Z |
 | Codex `gnoppix-crd-retire` | RuntimeAdmission: identity_sled schema, bridge owner/admission, operator instructions and shared record. ProvisioningIntegration: op-plugins guest runner. | ACTIVE — host source handed to Main; coordinated review and publication pending. No approval file, grants, deployment or guest actions. | 2026-12-17 09:27Z |
 | Codex `browser-desktop-v1` | `.kiro/specs/browser-desktop/`, `op-plugins`, `op-cozo-store`, `_3tched-fs`, `op-grpc-bridge`, 3tched.com container chat | BLOCKED — 13/38 implemented in source only, not tested or deployed. Task 13 awaits approval for restricted D-Bus service and guest policy/packaging. | 2026-12-17 09:02Z |
 | Claude `wiki-refresh-20261214` | Wiki and crate graph refresh after every dev commit | DONE — post-commit background refresh, stub-free generator, event references removed from the book. | 2026-12-14 12:28Z |

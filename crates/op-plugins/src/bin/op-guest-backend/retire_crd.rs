@@ -95,8 +95,9 @@ struct Guest {
 impl Guest {
     async fn owner(bus: &Connection, name: &str) -> Result<String> {
         let daemon = DBusProxy::new(bus).await?;
-        // Never activate an absent provider. Pin all calls and signals to the
-        // unique owner, not to the replaceable well-known name.
+        // Never activate here: only PackageKit is started, by `activate`.
+        // Pin all calls and signals to the unique owner, not to the
+        // replaceable well-known name.
         let unique = daemon.get_name_owner(name.try_into()?).await?.to_string();
         ensure!(unique.starts_with(':'), "missing unique owner");
         let creds = daemon.get_connection_credentials(unique.as_str().try_into()?).await?;
@@ -108,6 +109,17 @@ impl Guest {
         Ok(unique)
     }
 
+    /// PackageKit is bus-activated and exits once idle, so an earlier
+    /// read-only inventory cannot keep it running until the one use is spent.
+    /// Ask the guest bus to start only this fixed, root-configured service;
+    /// the owner it yields is then pinned and checked like the others.
+    async fn activate(bus: &Connection, name: &str) -> Result<()> {
+        let started = DBusProxy::new(bus).await?.start_service_by_name(name.try_into()?, 0).await?;
+        // DBUS_START_REPLY_SUCCESS (1) or DBUS_START_REPLY_ALREADY_RUNNING (2).
+        ensure!(matches!(started, 1 | 2), "guest provider not started");
+        Ok(())
+    }
+
     async fn open(session: String) -> Result<Self> {
         let id = uuid::Uuid::parse_str(&session)?;
         ensure!(!id.is_nil() && id.to_string() == session, "invalid target session");
@@ -117,6 +129,7 @@ impl Guest {
             && local_identity(&session)? == socket, "system bus replaced");
         let bus = zbus::connection::Builder::unix_stream(stream)
             .auth_mechanism(AuthMechanism::External).build().await?;
+        Self::activate(&bus, packagekit::BUS_NAME).await?;
         Ok(Self {
             system: Self::owner(&bus, systemd::BUS_NAME).await?,
             login: Self::owner(&bus, systemd::LOGIN).await?,

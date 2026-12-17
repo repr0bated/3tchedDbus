@@ -315,10 +315,13 @@ simulation and removal; if exclusivity or that result is uncertain, stop.
    copy in binaries or infer guest availability from the host.
 2. Use authorized read-only inventory and release receipts to confirm the
    actual running guest, its native root plan digest, account UID, service,
-   installed package, live systemd/login1 and available PackageKit owner and
-   removal policy. If evidence is unavailable, dependencies would also be
-   removed, or the guest is not the committed private human container of the
-   configured chatbot's exact human owner, **stop here**. A Gnoppix label
+   installed package, live systemd/login1, an installed bus-activatable
+   PackageKit service and its removal policy. PackageKit exits when idle;
+   the runner starts it through the guest system bus and then pins its
+   root owner, so a stopped daemon is expected, a missing service is not.
+   If evidence is unavailable, dependencies would also be removed, or the
+   guest is not the committed private human container of the configured
+   chatbot's exact human owner, **stop here**. A Gnoppix label
    proves nothing. Do not adopt, impersonate, wake or retarget another guest.
 3. Require the existing protected `owned_chatbot_principal_id` link from the
    target human to the exact configured `3tchedChatbot` service, plus a
