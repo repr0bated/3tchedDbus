@@ -22,13 +22,10 @@ It does not grant access, change a running identity or authorize deployment.
 - Failures, deadlines and privacy (R1–R6)
 - Validation and release boundaries
 
-## Tasks: 8 of 38 done
+## Tasks: 11 of 38 done
 
 Open tasks (first line of each, up to 20):
 
-- 8. Gate admission on the current human, policy and single-viewer claim.
-- 9. Reserve host capacity before expensive work.
-- 10. Fence grants, mode changes and native ownership loss immediately.
 - 11. Complete a short tracked handoff and publish private lifecycle state.
 - 12. Resolve the real Gnoppix session without selecting a desktop brand.
 - 13. Activate an isolated guest agent through a restricted D-Bus handoff.
@@ -46,4 +43,7 @@ Open tasks (first line of each, up to 20):
 - 26. Decode and present complete current frames only.
 - 27. Register a trusted view-only desktop surface.
 - 28. Switch the existing background without remounting chat.
+- 29. Close the view-only lifecycle through reattachment.
+- 30. Enforce the focus handshake and validate batches in the guest.
+- 31. Implement X11 control and safe release.
 
