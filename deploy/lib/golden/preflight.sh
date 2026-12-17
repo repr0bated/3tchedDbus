@@ -5,7 +5,8 @@
 #   - caches: ccache (CC/CXX) and the RocksDB archive link are reported; sccache
 #     is used as RUSTC_WRAPPER when installed in the build OS.
 #   - static match: every plugin version in the source (StatePlugin name()/version()
-#     literals) must equal the sealed catalog's (`opblob inspect`), unless
+#     literals, or the same-file &str consts they return) must equal the sealed
+#     catalog's (`opblob inspect`), unless
 #     --allow-catalog-change (a deliberate bump that will be sealed after the build).
 #   - no rebuild: a commit+digest that already has a verified successful execution
 #     receipt in the build OS is refused unless --force.
@@ -16,20 +17,61 @@ preflight_source() {
     [[ $SOURCE_REPO == "$GOLDEN_DEFAULT_SOURCE" || $(setting GOLDEN_ALLOW_SOURCE_OVERRIDE 0) == 1 ]] ||
         die "build source must be $GOLDEN_DEFAULT_SOURCE (GOLDEN_ALLOW_SOURCE_OVERRIDE=1 to build $SOURCE_REPO)"
 }
-# "<plugin> <version>" for each state plugin file with exactly one literal
-# name() and one literal version().
+# "<plugin> <version>" for each state plugin file with exactly one name() and
+# one version(). Each body's value is read from its signature line or the line
+# after it: a string literal, or a `const NAME: &str = "...";` in the same file
+# (env!("CARGO_PKG_VERSION") is the op-plugins package version). A version that
+# is none of these reports "?", so the check fails instead of reading an
+# unrelated string further down the file. A name that is none of these (built
+# at run time) cannot be matched to a catalog blob and is left out.
+op_plugins_package_version() {
+    local crate=$SOURCE_REPO/crates/op-plugins/Cargo.toml
+    if grep -Eq '^version\.workspace[[:space:]]*=[[:space:]]*true' "$crate"; then
+        awk '/^\[/ { in_pkg = ($0 == "[workspace.package]") }
+             in_pkg && /^version[[:space:]]*=/ { sub(/^[^"]*"/, ""); sub(/".*/, ""); print; exit }' "$SOURCE_REPO/Cargo.toml"
+    else
+        awk '/^\[/ { in_pkg = ($0 == "[package]") }
+             in_pkg && /^version[[:space:]]*=/ { sub(/^[^"]*"/, ""); sub(/".*/, ""); print; exit }' "$crate"
+    fi
+}
 source_plugin_versions() {
-    local f
+    local f pkg
+    pkg=$(op_plugins_package_version)
     while IFS= read -r -d '' f; do
-        awk '
-            /fn name\(&self\) -> &str/ { want = "n" }
-            /fn version\(&self\) -> &str/ { want = "v" }
-            want != "" && match($0, /"[^"]+"/) {
-                v = substr($0, RSTART + 1, RLENGTH - 2)
+        awk -v pkg="$pkg" '
+            function value(text,  t) {
+                if (match(text, /"[^"]+"/)) return substr(text, RSTART + 1, RLENGTH - 2)
+                t = text; gsub(/[[:space:]{}]/, "", t)
+                if (t ~ /^[A-Z_][A-Z0-9_]*$/) return "\001" t
+                return ""
+            }
+            function take(v) {
                 if (want == "n") { names++; name = v } else { vers++; ver = v }
                 want = ""
             }
-            END { if (names == 1 && vers == 1) print name, ver }' "$f"
+            /^[[:space:]]*(pub(\([a-z]+\))?[[:space:]]+)?const [A-Z_][A-Z0-9_]*: &[^=]*= "[^"]*";/ {
+                id = $0; sub(/^[[:space:]]*(pub(\([a-z]+\))?[[:space:]]+)?const /, "", id); sub(/:.*/, "", id)
+                cv = $0; sub(/^[^=]*= "/, "", cv); sub(/".*/, "", cv); consts[id] = cv
+            }
+            /^[[:space:]]*(pub(\([a-z]+\))?[[:space:]]+)?const [A-Z_][A-Z0-9_]*: &[^=]*= env!\("CARGO_PKG_VERSION"\);/ && pkg != "" {
+                id = $0; sub(/^[[:space:]]*(pub(\([a-z]+\))?[[:space:]]+)?const /, "", id); sub(/:.*/, "", id)
+                consts[id] = pkg
+            }
+            want != "" { v = value($0); take(v == "" ? "?" : v); next }
+            /fn (name|version)\(&self\) -> &str/ {
+                want = ($0 ~ /fn name/) ? "n" : "v"
+                rest = $0; sub(/^.*-> &str[[:space:]]*\{?/, "", rest)
+                v = value(rest); if (v != "") take(v)
+            }
+            function resolve(v) {
+                if (substr(v, 1, 1) != "\001") return v
+                v = substr(v, 2); return (v in consts) ? consts[v] : "?"
+            }
+            END {
+                if (names != 1 || vers != 1) exit
+                name = resolve(name)
+                if (name != "?") print name, resolve(ver)
+            }' "$f"
     done < <(find "$SOURCE_REPO/crates/op-plugins/src" -name '*.rs' -print0 | sort -z)
 }
 # "<plugin> <version>" for each blob in the sealed catalog.
