@@ -2,6 +2,11 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-17 17:05Z — Claude `gnoppix-crd-review` — browser-desktop spec delta: CRD retired, no guest session
+
+- Read-only on Gnoppix after the retirement: no logind session, no Xorg/Xvfb/Wayland process, default `multi-user.target`, LightDM and `display-manager.service` masked, no linger, no enabled unit or cron that starts a desktop. Installed: `xfce.desktop` (`startxfce4`), `xfce-wayland.desktop` (no `labwc`/`wayfire` compositor), `lightdm-xsession.desktop` (default session), `xserver-xorg-core`, `xvfb`. CRD leftovers `/etc/chrome-remote-desktop-session` and `~gnoppix/.config/chrome-remote-desktop` (package `deinstall ok config-files`).
+- Delta notes in `.kiro/specs/browser-desktop/{requirements,design,tasks}.md` and a new SIGNALS row: the owner-reported CRD fixture is history, leftovers are not a session, Open desktop needs a cold start (task 14, `cap.desktop.start@v1`). Owner said the launch session is already chosen: XFCE on Xorg (`xfce.desktop`), the only desktop installed; recorded as settled. Task status unchanged: 13/38 (1–12 and 19); next is owner approval for task 13.
+
 ## 2026-12-17 16:45Z — Claude `gnoppix-crd-review` — retire grant and approval file removed after the completed run
 
 - Owner said "Remove them" (16:43Z). `cap.service.identity-sled.gnoppix-crd.retire@v1` removed from chatbot principal `00ecf0e9…` (backup `capability-grants.json.pre-remove-crd-retire-2-20261217T1644Z`); `/dev/shm` copy rematerialized with no retire capability. Owner link `43eb4baa` → `00ecf0e9` unchanged.

@@ -13,7 +13,14 @@ connect the guest, door and browser. Unused-code warnings are possible but
 unverified; Clippy has not run.
 
 The [owner-reported Gnoppix fixture](requirements.md) is not live verification
-or startup authority. Next: owner approval for task 13’s restricted D-Bus
+or startup authority. **Delta 2026-12-17:** guest CRD is retired (operation
+`f5d38dfb`, completed 16:35Z) and Gnoppix has no graphical or logind session.
+Task 12's attach path has nothing to bind to; **Open desktop** needs a cold
+start through task 14 with `cap.desktop.start@v1`. The launch session is
+settled by the owner: XFCE on Xorg (`xfce.desktop`, `startxfce4`), the only
+desktop installed. Task 12's CRD/Xorg fixture case
+is now a test fixture only. Leftover CRD config files (`deinstall ok
+config-files`) are not evidence of a session. Next: owner approval for task 13’s restricted D-Bus
 service and guest policy/packaging. Native dependencies, optional guest packaging, live
 changes and the UI repository’s mandatory pre-commit checks require separate
 approval. Updating the release pin is a later, separate gate.

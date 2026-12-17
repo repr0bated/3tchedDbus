@@ -63,6 +63,22 @@ The source baseline is `dev` at `108c85d`, not a claim about a live installation
   install a second desktop or infer the guest setup from the
   [optional XFCE installer](../../../deploy/workspace-desktop/install-xfce.sh).
   The report establishes neither native access nor authority to manage the service.
+- **Delta 2026-12-17 (supersedes the CRD part of the fixture above).** CRD was retired on the guest at 16:35Z (one-use `identity_sled.retire_gnoppix_crd`, operation `f5d38dfb-eac1-4c9f-a6a2-b86b37b5fc57`, outcome completed, ledger events 10194–10196): the unit is stopped, disabled and removed.
+  Checked read-only on the guest afterwards: no logind session, no Xorg, Xvfb or
+  Wayland compositor running, default target `multi-user.target`, LightDM and
+  `display-manager.service` masked, no lingering user and no enabled unit that
+  starts a graphical session. Installed session entries remain (`xfce.desktop`,
+  `xfce-wayland.desktop`, `lightdm-xsession.desktop`; `xserver-xorg-core`, `xvfb`).
+  The package is left as `deinstall ok config-files`, so
+  `/etc/chrome-remote-desktop-session` and `~gnoppix/.config/chrome-remote-desktop`
+  still exist; they are leftovers, **not** evidence of a session or a launch path.
+  There is no live session for task 12's resolver to bind to: **Open desktop**
+  now needs a cold start (task 14 with `cap.desktop.start@v1`).
+  **Launch session (owner, settled):** XFCE on Xorg, `xfce.desktop`
+  (`startxfce4`), the only desktop installed. `xfce-wayland.desktop` has no
+  Wayland compositor (`labwc`, `wayfire`) to run under, and
+  `lightdm-xsession.desktop` only runs the default session. This is task 14's
+  fixed existing launch target; it is not chosen again per open.
 
 ## Requirements and acceptance criteria
 

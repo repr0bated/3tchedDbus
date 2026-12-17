@@ -138,8 +138,12 @@ The default is `off` for newly provisioned containers.
 - Off means no managed GUI at boot or on login. Preserve Gnoppix's packages,
   home and text-boot configuration. Reject a conflicting auto-start setup in
   preflight instead of claiming a headless guest or changing unrelated services.
-  On the reported Gnoppix fixture the enabled guest CRD service conflicts
-  with no-graphics provisioning even though LightDM is masked.
+  On the reported Gnoppix fixture the enabled guest CRD service conflicted
+  with no-graphics provisioning even though LightDM is masked. **Delta
+  2026-12-17:** CRD is retired (operation `f5d38dfb`, completed 16:35Z); no
+  X11/PAM session remains and nothing enabled starts one, so the guest now
+  boots without graphics. Leftover CRD config files are not a session.
+  See the [requirements delta](requirements.md#existing-contract-and-scope).
   A non-graphical door can read or change policy without starting the agent.
 
 ### Change it later
