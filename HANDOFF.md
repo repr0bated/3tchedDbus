@@ -1,5 +1,11 @@
 # Agent handoff
 
+## 2026-12-17 19:45Z — Grok `browser-desktop-17` — settings UI, source only
+
+[Task 17](.kiro/specs/browser-desktop/tasks.md) is 18/38 in source only. `session.watchDesktop()` subscribes with plugin id `browser_desktop` only. `DesktopSettings.svelte` shows committed mode, phase and revision from that feed, asks before turn-off, and does not show a saved state until a later frame matches the receipt. Disconnect does not call `set_mode`. Open stays disabled while Off, unknown, stopping, or stop pending, and enabling on demand does not open. The UI files are in `/srv/git/3tched.com` and are not committed: that repository’s pre-commit checks were not approved. No tests or builds were run.
+
+Next: task 18. Do not treat a local click as desktop state.
+
 ## 2026-12-17 19:20Z — Grok `browser-desktop-16` — managed stop, source only
 
 [Task 16](.kiro/specs/browser-desktop/tasks.md) is 17/38 in source only. Turning Desktop off still records **Stop pending** first. The guest door, not a new agent, asks that same settings call for one target and may call XFCE `Logout(false, true)` only after `IsInhibited(1)` on the pinned manager, and only if the existing user bus accepts the door's own uid. A denial, inhibitor, unmanaged session, or uncorrelated start stays pending. Gone requires the agent unit, `desktop-workspace.service`, and the graphical session to be absent. The Xorg profile template is 1920×1080; any one supported mode is accepted, including 1024×768. No tests, builds, grants, or live changes.

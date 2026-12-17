@@ -5,8 +5,8 @@ Use the [requirements](requirements.md) and [design](design.md) together.
 Target the desktop **already installed in Gnoppix**. No separate browser page,
 replacement desktop, second login or automatic graphical startup.
 
-**Integration status:** 17/38 implemented in source only, not tested or deployed.
-Next: task 17. Tasks 18 and 20–38 await their prerequisites. No viewer route
+**Integration status:** 18/38 implemented in source only, not tested or deployed.
+Next: task 18. Tasks 20–38 await their prerequisites. No viewer route
 is registered. The guest agent uses `desktop_workspace` and `desktop_adapter`;
 the door handoff, `desktop_wire` and `desktop_socket` still need tasks 21 and
 25 to connect running chat to the guest. Unused-code warnings are possible
@@ -152,7 +152,8 @@ approval. Updating the release pin is a later, separate gate.
   - **Verify:** Exercise disconnected but running, delayed job acceptance, blocked logout, absent guest, unmanaged session and lost acknowledgement. Never force-kill apps, close chat, terminate the user bus, stop a successor or report false completion.
   - _Requirements: 4.3, 5.1, 7.2, 7.4, 7.5, 8.3_
 
-- [ ] 17. Add the post-provision workspace setting and safe recovery UI.
+- [x] 17. Add the post-provision workspace setting and safe recovery UI.
+  - **Source only:** The 3tched.com settings control subscribes to `browser_desktop` alone and calls `set_mode` / `open` through the door. It shows committed mode, phase and revision, keeps Disconnect separate from Turn off, and does not show success before the private feed matches the receipt. Those UI files remain uncommitted pending that repository’s required pre-commit checks. No tests were run.
   - **After:** 4, 16. **Files:** `UI/shell/{ChatCanvas.svelte,DesktopSettings.svelte,DesktopSettings.test.ts}`, `UI/app/session.ts`.
   - **Accept:** Render a trusted catalog control independent of the viewer. Show desired mode and actual phase from private committed state. Distinguish **Disconnect** from **Turn off Desktop**, warn about unsaved work and provide Cancel, Confirm and Retry stop. Disable Open while Off or pending. No optimistic success from a local click or write.
   - **Verify:** Cover keyboard access, read-only callers, changing revisions, cancelled confirmation, pending shutdown, authoritative refresh and enable without auto-open. Preserve the conversation and draft.
