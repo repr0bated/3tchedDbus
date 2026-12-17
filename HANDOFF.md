@@ -2,6 +2,13 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-17 15:40Z — Claude `gnoppix-crd-review` — retire grant and approval file removed
+
+- At the owner's word (15:36Z), per the FUSEFS.md runbook after an uncertain attempt: removed `cap.service.identity-sled.gnoppix-crd.retire@v1` from `00ecf0e9-ff47-d20c-eb5b-aab948d7e817` in `/etc/opdbus/capability-grants.json`. Nothing else changed; the owner link `43eb4baa… owned_chatbot_principal_id 00ecf0e9…` stays. Backup `capability-grants.json.pre-remove-crd-retire-20261217T1537Z`. Materializer rematerialized at 15:37:27Z; SHM copy identical, retire cap count 0.
+- Deleted the expired approval file `/var/lib/op-dbus/gnoppix-crd-retirement/c789fa52-408e-87e2-b26f-b949c633019f.json` after checking its sha256 `4df9a1c3…2a2f`. The empty 0700 directory stays. Reservation `c789fa52…` stays consumed.
+- At the owner's word the main chat ran `chmod 0755 /run` inside Gnoppix (15:31Z); `/run` and `/run/dbus` read 755. `/run` is the `runtime-run` tmpfs device from the expanded config, so a restart brings 1777 back.
+- A second attempt needs a new `RESERVATION` constant in `runtime_identity_retirement.rs`, a release, the grant again, a new approval file and one run, each waiting for the owner, and a durable 0755 `/run` in Gnoppix.
+
 ## 2026-12-17 14:40Z — Claude `gnoppix-crd-review` — CRD retirement ran once: outcome unknown, guest unchanged
 
 - At the owner's word, root wrote `/var/lib/op-dbus/gnoppix-crd-retirement/c789fa52-408e-87e2-b26f-b949c633019f.json` (0600 root, sha256 `4df9a1c39ee6eab9aeab6aa6c193e0382f9cd3cfcdccc9e151c5c651bf4c2a2f`, issued 14:34:01Z, expires 14:49:01Z) and the call ran once through 3tchedChatbot's 3tchedFS mount at 14:34:08Z.
@@ -833,7 +840,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
-| Claude `gnoppix-crd-review` | Review of e04ba209: `runtime_identity_retirement.rs`, `runtime_fuse.rs` retirement mount, `op-guest-backend` retire_crd/crd_systemd/crd_packagekit, FUSEFS.md runbook | HANDED — review done, fixes 4b93d984, 2968397b, 34a5f11e and 53414421 pushed. Golden release 478 (`b6ee8f38`) live. Retirement ran once 14:34Z: outcome unknown, reservation consumed, CRD unchanged; guest `/run` is 1777 so the guest half refuses (14:40Z entry). Waiting for the owner on removing the retire grant and approval file. | 2026-12-17 14:40Z |
+| Claude `gnoppix-crd-review` | Review of e04ba209: `runtime_identity_retirement.rs`, `runtime_fuse.rs` retirement mount, `op-guest-backend` retire_crd/crd_systemd/crd_packagekit, FUSEFS.md runbook | HANDED — review done, fixes 4b93d984, 2968397b, 34a5f11e and 53414421 pushed. Golden release 478 (`b6ee8f38`) live. Retirement ran once 14:34Z: outcome unknown, reservation consumed, CRD unchanged (guest `/run` was 1777). Retire grant and approval file removed 15:37Z; owner link kept (15:40Z entry). A second attempt needs a new reservation and the owner's yes at each step. | 2026-12-17 15:40Z |
 | Codex `gnoppix-crd-retire` | RuntimeAdmission: identity_sled schema, bridge owner/admission, operator instructions and shared record. ProvisioningIntegration: op-plugins guest runner. | ACTIVE — host source handed to Main; coordinated review and publication pending. No approval file, grants, deployment or guest actions. | 2026-12-17 09:27Z |
 | Codex `browser-desktop-v1` | `.kiro/specs/browser-desktop/`, `op-plugins`, `op-cozo-store`, `_3tched-fs`, `op-grpc-bridge`, 3tched.com container chat | BLOCKED — 13/38 implemented in source only, not tested or deployed. Task 13 awaits approval for restricted D-Bus service and guest policy/packaging. | 2026-12-17 09:02Z |
 | Claude `wiki-refresh-20261214` | Wiki and crate graph refresh after every dev commit | DONE — post-commit background refresh, stub-free generator, event references removed from the book. | 2026-12-14 12:28Z |
