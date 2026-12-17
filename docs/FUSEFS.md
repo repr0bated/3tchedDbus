@@ -313,6 +313,17 @@ simulation and removal; if exclusivity or that result is uncertain, stop.
    existing guest** needs separate authorization and an installation receipt
    pinned to its actual identity and root. Never change the shared seed,
    copy in binaries or infer guest availability from the host.
+   The authorized route is a new root through the guest's own
+   `identity_sled.upgrade_own_native_root`, which journals the cutover and
+   retains the old root. Root stages its source with
+   `deploy/provisioning/18-stage-running-root-seed.sh`: a read-only seed
+   snapshotted from the running root (so the installed `chrome-remote-desktop`
+   survives) with only the receipted runner replaced, plus `receipt.json` under
+   `/var/lib/opdbus-release/`. Its `upgrade_policy` values feed the human
+   upgrade plan and the bridge seed policy; each live step waits for the
+   owner. Never swap a root subvolume by hand: the retirement checks the
+   committed native storage provenance and root receipt. Read
+   `target_root_plan_sha256` for the approval only after the upgrade.
 2. Use authorized read-only inventory and release receipts to confirm the
    actual running guest, its native root plan digest, account UID, service,
    installed package, live systemd/login1, an installed bus-activatable

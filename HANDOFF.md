@@ -2,6 +2,13 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-17 11:20Z — Claude `gnoppix-crd-review` — seed staging script for the Gnoppix upgrade
+
+- Owner chose `identity_sled.upgrade_own_native_root` (10:53Z). Added `deploy/provisioning/18-stage-running-root-seed.sh`: snapshots the running `containers/INSTANCE` root (CRD installed there, not in the image) into a new read-only `images/@...` seed, drops `backup.yaml` and the empty `credentials/` dir, installs the Golden-built `op-guest-backend` checked against `execution-receipt.json`, and writes a receipt under `/var/lib/opdbus-release/` with the `OP_IDENTITY_GOLDEN_*` values the upgrade needs. It never stops or starts the guest, writes a plan, grant or policy, or touches CRD.
+- Not run. Needs the host Golden build first (runner artifact). Each live step waits for the owner: running 18, the human upgrade plan, the seed policy and bridge restart, the upgrade grant and call from Gnoppix's own session, the retire grant, the root approval file, the one run.
+- Risk: `OP_IDENTITY_GOLDEN_*` in `/etc/op-dbus/env` is the bridge-wide seed policy (`runtime_creation.rs` reads it for new identities; live value `@ubuntu-user-20261201b`/345). Pointing it at the Gnoppix seed changes new provisioning until it is restored.
+- Open: Gnoppix's `creation_mode` must be `AttachExistingHuman`; which caller acts as Gnoppix's own session (`c56fdfc5-…`) is unconfirmed.
+
 ## 2026-12-17 10:55Z — Claude `gnoppix-crd-review` — release path for the Gnoppix runner
 
 - Owner approved the release (10:34Z) and chose a successor root for the guest (10:46Z). Stopped before any build, seal or live change.
@@ -764,7 +771,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
-| Claude `gnoppix-crd-review` | Review of e04ba209: `runtime_identity_retirement.rs`, `runtime_fuse.rs` retirement mount, `op-guest-backend` retire_crd/crd_systemd/crd_packagekit, FUSEFS.md runbook | HANDED — review done, fixes 4b93d984 and 2968397b pushed, retirement regressions pass (43). Release stopped before build: no route installs the new runner into the running Gnoppix root (see 10:55Z entry). Grants, approval file and the one run wait for the owner. | 2026-12-17 10:55Z |
+| Claude `gnoppix-crd-review` | Review of e04ba209: `runtime_identity_retirement.rs`, `runtime_fuse.rs` retirement mount, `op-guest-backend` retire_crd/crd_systemd/crd_packagekit, FUSEFS.md runbook | HANDED — review done, fixes 4b93d984 and 2968397b pushed, retirement regressions pass (43). Route chosen: `upgrade_own_native_root` from a seed staged by `18-stage-running-root-seed.sh` (not run, see 11:20Z entry). Build, staging, plan, seed policy, grants, approval file and the one run wait for the owner. | 2026-12-17 11:20Z |
 | Codex `gnoppix-crd-retire` | RuntimeAdmission: identity_sled schema, bridge owner/admission, operator instructions and shared record. ProvisioningIntegration: op-plugins guest runner. | ACTIVE — host source handed to Main; coordinated review and publication pending. No approval file, grants, deployment or guest actions. | 2026-12-17 09:27Z |
 | Codex `browser-desktop-v1` | `.kiro/specs/browser-desktop/`, `op-plugins`, `op-cozo-store`, `_3tched-fs`, `op-grpc-bridge`, 3tched.com container chat | BLOCKED — 13/38 implemented in source only, not tested or deployed. Task 13 awaits approval for restricted D-Bus service and guest policy/packaging. | 2026-12-17 09:02Z |
 | Claude `wiki-refresh-20261214` | Wiki and crate graph refresh after every dev commit | DONE — post-commit background refresh, stub-free generator, event references removed from the book. | 2026-12-14 12:28Z |

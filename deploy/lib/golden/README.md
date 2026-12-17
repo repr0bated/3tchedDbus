@@ -166,6 +166,13 @@ and seals it. Only then may the
 director configure its seed UUID/name for identity operation plan generation.
 An imported/staged seed is not evidence of guest admission or readiness.
 
+`18-stage-running-root-seed.sh` is the narrow case for one existing human
+guest whose root holds state its image lacks (Gnoppix's installed
+`chrome-remote-desktop`): it snapshots that guest's running root into a new
+read-only seed, replaces only the receipted `op-guest-backend`, and writes a
+receipt with the seed pins for that guest's own `upgrade_own_native_root`. It
+never touches the running guest; the cutover is the guest's own sealed call.
+
 The retained native identity owner creates an admitted empty placeholder
 and invokes `op-container` with the pinned SeedLocation. Existing nonempty
 roots, such as Jeremy's, require the dedicated digest-plan native upgrade;
