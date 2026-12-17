@@ -411,7 +411,7 @@
         ],
         "has_lib": true,
         "rs_files": 33,
-        "loc": 198629,
+        "loc": 198644,
         "tests": 160,
         "unsafe_refs": 35,
         "todo": 6,
@@ -802,9 +802,9 @@
         ],
         "has_lib": true,
         "rs_files": 303,
-        "loc": 182513,
+        "loc": 182669,
         "tests": 1075,
-        "unsafe_refs": 337,
+        "unsafe_refs": 338,
         "todo": 144,
         "unwrap_expect": 2667
       }
@@ -2377,8 +2377,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-17T19:57:49Z",
-        "commit": "31004a21b286c4718f46e87b209a9e4eaa8969ab",
+        "generated_at": "2026-12-17T20:04:52Z",
+        "commit": "ba42a7962fc2bb9ac677e7fccd60dca438b62e5d",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -2510,7 +2510,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 3292
+        "loc": 3306
       }
     },
     {
@@ -2609,7 +2609,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 133
+        "loc": 134
       }
     },
     {
@@ -6866,7 +6866,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1677
+        "loc": 1683
       }
     },
     {
@@ -7136,7 +7136,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 828
+        "loc": 866
       }
     },
     {
@@ -7154,7 +7154,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 652
+        "loc": 693
       }
     },
     {
@@ -7172,7 +7172,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 427
+        "loc": 433
       }
     },
     {
@@ -7190,7 +7190,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 186
+        "loc": 190
       }
     },
     {
@@ -8189,7 +8189,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2525
+        "loc": 2576
       }
     },
     {
@@ -8477,7 +8477,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2210
+        "loc": 2220
       }
     },
     {
@@ -37592,6 +37592,14 @@
       "dst": "crate:op-core",
       "props": {
         "refs": 8
+      }
+    },
+    {
+      "src": "mod:crates/op-grpc-bridge/src/runtime_fuse.rs",
+      "rel": "imports",
+      "dst": "crate:op-cozo-store",
+      "props": {
+        "refs": 3
       }
     },
     {
