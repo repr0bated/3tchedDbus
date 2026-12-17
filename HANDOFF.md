@@ -2,6 +2,11 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-17 16:45Z — Claude `gnoppix-crd-review` — retire grant and approval file removed after the completed run
+
+- Owner said "Remove them" (16:43Z). `cap.service.identity-sled.gnoppix-crd.retire@v1` removed from chatbot principal `00ecf0e9…` (backup `capability-grants.json.pre-remove-crd-retire-2-20261217T1644Z`); `/dev/shm` copy rematerialized with no retire capability. Owner link `43eb4baa` → `00ecf0e9` unchanged.
+- Approval file `29145484-3f19-4dc4-8120-9f754343edeb.json` (sha256 `22c12985…b928`) deleted; the plan directory is empty, 0700 root. Both reservations stay spent.
+
 ## 2026-12-17 16:36Z — Claude `gnoppix-crd-review` — Gnoppix CRD retired (second run, completed)
 
 - Owner said "So do it now" (16:34Z) to the grant, approval file and one run. Checked first: chatbot and Gnoppix native UUIDs and session ids unchanged, Gnoppix running, CRD unit active, guest `/run` 0755 root.
@@ -864,7 +869,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
-| Claude `gnoppix-crd-review` | Review of e04ba209: `runtime_identity_retirement.rs`, `runtime_fuse.rs` retirement mount, `op-guest-backend` retire_crd/crd_systemd/crd_packagekit, FUSEFS.md runbook | HANDED — review done, fixes pushed. First run 14:34Z outcome unknown (`c789fa52…` spent). Release 480 (`8fc74cfa`) live. Second run 16:35Z completed: CRD stopped, disabled and removed on Gnoppix (operation `f5d38dfb…`, events 10194–10196; 16:36Z entry). Grant and approval file still present; removal waits for the owner. | 2026-12-17 16:36Z |
+| Claude `gnoppix-crd-review` | Review of e04ba209: `runtime_identity_retirement.rs`, `runtime_fuse.rs` retirement mount, `op-guest-backend` retire_crd/crd_systemd/crd_packagekit, FUSEFS.md runbook | DONE — review done, fixes pushed. First run 14:34Z outcome unknown (`c789fa52…` spent). Release 480 (`8fc74cfa`) live. Second run 16:35Z completed: CRD stopped, disabled and removed on Gnoppix (operation `f5d38dfb…`, events 10194–10196). Retire grant and approval file removed 16:44Z. | 2026-12-17 16:45Z |
 | Codex `gnoppix-crd-retire` | RuntimeAdmission: identity_sled schema, bridge owner/admission, operator instructions and shared record. ProvisioningIntegration: op-plugins guest runner. | ACTIVE — host source handed to Main; coordinated review and publication pending. No approval file, grants, deployment or guest actions. | 2026-12-17 09:27Z |
 | Codex `browser-desktop-v1` | `.kiro/specs/browser-desktop/`, `op-plugins`, `op-cozo-store`, `_3tched-fs`, `op-grpc-bridge`, 3tched.com container chat | BLOCKED — 13/38 implemented in source only, not tested or deployed. Task 13 awaits approval for restricted D-Bus service and guest policy/packaging. | 2026-12-17 09:02Z |
 | Claude `wiki-refresh-20261214` | Wiki and crate graph refresh after every dev commit | DONE — post-commit background refresh, stub-free generator, event references removed from the book. | 2026-12-14 12:28Z |
