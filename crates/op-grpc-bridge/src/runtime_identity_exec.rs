@@ -6,6 +6,9 @@ use op_plugins::state_plugins::identity_sled::{
 };
 use sha2::{Digest as _, Sha256};
 
+#[path = "runtime_identity_retirement.rs"]
+pub(super) mod retirement;
+
 const CAPABILITY: &str = "cap.service.identity-sled.container.exec@v1";
 const OUTPUT_BYTES: usize = 1024 * 1024;
 
@@ -32,6 +35,7 @@ fn is_configured_chatbot_sled(sled: &ContainerIdentitySled) -> bool {
 }
 
 fn validate(input: &ExecuteInOwnedContainerInput) -> anyhow::Result<()> {
+    ensure!(input.operation_id != retirement::RESERVATION, "reserved guest execution ID");
     for value in [&input.operation_id, &input.session_id] {
         ensure!(
             uuid::Uuid::parse_str(value)?.to_string() == *value,
@@ -338,6 +342,13 @@ mod tests {
             ],
         }
     }
+    #[test]
+    fn ordinary_exec_cannot_consume_the_one_use_retirement_id() {
+        let mut request = input();
+        request.operation_id = retirement::RESERVATION.into();
+        assert!(validate(&request).is_err());
+    }
+
     #[test]
     fn guest_exec_preserves_argv_and_rejects_malformed_bounds() {
         let original = input();

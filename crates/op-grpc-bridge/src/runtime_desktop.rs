@@ -30,7 +30,7 @@ use crate::{
     runtime_fuse::DesktopBinding,
 };
 
-fn human_workspace<'a>(
+pub(crate) fn human_workspace<'a>(
     sled: &'a ContainerIdentitySled,
     principal: &str,
     genesis: &str,

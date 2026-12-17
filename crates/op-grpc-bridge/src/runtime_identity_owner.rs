@@ -20,7 +20,8 @@ use op_cozo_store::{
 };
 use op_plugins::state_plugins::{
     identity_sled::{
-        ContainerIdentitySled, IdentitySledState, RECORD_FORMAT, SCHEMA_CONTENT_HASH, SessionEvent,
+        ContainerIdentitySled, IdentitySledState, RECORD_FORMAT, RETIRE_GNOPPIX_CRD,
+        SCHEMA_CONTENT_HASH, SessionEvent,
     },
     incus::{
         IdentitySessionPowerState, IncusInstance, IncusPlugin, IncusRootRepairBackend, IncusState,
@@ -68,6 +69,7 @@ pub(crate) fn supports(plugin: &str, method: &str) -> bool {
         "identity_sled" => matches!(
             method,
             "execute_in_owned_container"
+                | RETIRE_GNOPPIX_CRD
                 | "upgrade_own_native_root"
                 | "prepare_container"
                 | "rename_container"
@@ -1850,6 +1852,7 @@ async fn identity_method(
             .await
         }
         "execute_in_owned_container" => guest_exec::execute(engine, store, args).await,
+        RETIRE_GNOPPIX_CRD => guest_exec::retirement::execute(engine, store, args).await,
         "prepare_container" => prepare_container(engine, store, actor, args).await,
         "rename_container" => {
             rename::rename(engine, store, serde_json::from_value(args.clone())?).await

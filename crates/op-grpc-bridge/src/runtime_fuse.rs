@@ -1494,6 +1494,39 @@ pub(crate) async fn accept_lungs_duplex(
     }
 }
 
+/// Created only on the direct hosted FUSE descriptor. A prepared call,
+/// responder, background caller or matching SID1 alone cannot supply it.
+#[derive(Clone)]
+pub(crate) struct RetirementMount {
+    operation: uuid::Uuid,
+    mount: uuid::Uuid,
+}
+
+impl RetirementMount {
+    pub(crate) async fn verify(
+        &self,
+        runtime: &Runtime,
+        caller: &VerifiedCaller,
+        operation: &str,
+        native_uuid: &str,
+    ) -> Result<()> {
+        let name = crate::identity_binding::CONTROL_PLANE_CHATBOT_CONTAINER;
+        ensure!(self.operation.to_string() == operation, "wrong maintenance descriptor");
+        let (live, binding) = resolve_container(
+            runtime.catalog_dir(), &op_core::projection_shm::shm_state_dir(), name,
+        ).await?;
+        let mount = runtime.fuse_calls().select(&binding)?;
+        ensure!(
+            caller.claims() == live.claims() && binding.native_name == name
+                && binding.native_uuid == native_uuid && mount.key == self.mount
+                && mount.path == Path::new("/run/mounts/by-container/3tchedChatbot/3tchedFS")
+                && !*mount.detached.borrow(),
+            "maintenance requires the current control-plane mount"
+        );
+        Ok(())
+    }
+}
+
 struct FuseExecutor {
     runtime: Arc<Runtime>,
     caller: VerifiedCaller,
@@ -1770,15 +1803,15 @@ impl LocalExecutor for FuseExecutor {
         Box::pin(async move {
             let operation = uuid::Uuid::parse_str(operation_id)
                 .map_err(|_| LungsError::Executor("operation id is not canonical".into()))?;
+            let mut caller = self.caller.clone();
+            if plugin_id == "identity_sled"
+                && method_name == op_plugins::state_plugins::identity_sled::RETIRE_GNOPPIX_CRD
+            {
+                caller.retirement_mount = Some(RetirementMount { operation, mount: self.mount });
+            }
             let completed = self
                 .runtime
-                .call(
-                    self.caller.clone(),
-                    plugin_id,
-                    method_name,
-                    arguments,
-                    operation,
-                )
+                .call(caller, plugin_id, method_name, arguments, operation)
                 .await
                 .map_err(|error| runtime_error(&error, operation))?;
             completed

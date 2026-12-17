@@ -281,6 +281,101 @@ Services are runit: `sudo sv status 3tched-fs threetched-fs op-grpc-bridge`. Do 
 | Whole mount `EIO` or `ENODEV` | Daemon gone or the kernel connection aborted. `/sys/fs/fuse/connections/<id>/waiting` and the service log. |
 | Plugin list looks old | Compare `.3tchedfs.json` `source_catalog_generation` with `plugin-blobs/.manifest.json`. Remount through the service. Do not copy blobs into place by hand. |
 
+### One-use Gnoppix Chrome Remote Desktop retirement
+
+`identity_sled.retire_gnoppix_crd` is a non-retryable maintenance operation,
+not general guest execution. Its sole scope is to stop and disable
+`chrome-remote-desktop@gnoppix.service` for `gnoppix` (UID 1000) and remove
+**only** the installed `chrome-remote-desktop` package. Do not purge, remove
+dependencies, change XFCE/Xorg, LightDM or session defaults, start a
+replacement, revoke enrollment or delete credentials or user files. Stopping
+CRD can disconnect the active desktop. Arrange independent access, have the
+user save work, and retain an authorized pre-change recovery point.
+Reserve an exclusive maintenance window. Keep other administrators,
+automated updaters, package transactions and lifecycle changes out of the
+guest until final inspection, including while resolving an uncertain result.
+A mounted operation does not exclude independent guest-root access.
+Do not rely on `allow_deps=false` alone: PackageKit's apt backend v1.2.8
+(`pk-backend-apt.cpp`, lines 803–812 and 843–851) does not forward that flag.
+Require an exact removal simulation showing only `chrome-remote-desktop`
+and no other changes. Keep inventory and package metadata unchanged between
+simulation and removal; if exclusivity or that result is uncertain, stop.
+
+**Before signing off or consuming the one use:**
+
+1. Obtain the approved release receipts for the matching GNU guest
+   `/usr/local/libexec/op-dbus/op-guest-backend`, bridge and `identity_sled`
+   4.14.0 schema. Require the reviewed sealed and persisted catalog generation
+   in the runtime and its mounted declaration. A host-only upgrade is
+   insufficient: `deploy/lxd/finish-resolute-template.sh` stages the guest
+   runner in a **new** root; `deploy/seed/make-gnoppix-seed.sh` does not
+   refresh it in this existing guest. A matching runner release **for this
+   existing guest** needs separate authorization and an installation receipt
+   pinned to its actual identity and root. Never change the shared seed,
+   copy in binaries or infer guest availability from the host.
+2. Use authorized read-only inventory and release receipts to confirm the
+   actual running guest, its native root plan digest, account UID, service,
+   installed package, live systemd/login1 and available PackageKit owner and
+   removal policy. If evidence is unavailable, dependencies would also be
+   removed, or the guest is not the committed private human container of the
+   configured chatbot's exact human owner, **stop here**. A Gnoppix label
+   proves nothing. Do not adopt, impersonate, wake or retarget another guest.
+3. Require the existing protected `owned_chatbot_principal_id` link from the
+   target human to the exact configured `3tchedChatbot` service, plus a
+   separately approved, directly materialized
+   `cap.service.identity-sled.gnoppix-crd.retire@v1` for that service.
+   Ownership is not a reverse grant. Group membership, generic exec or
+   `identity_sled.write` alone cannot authorize this. No permission is
+   created by the method. Confirm the direct hosted projection is available
+   to the authorized operator; never relax the host parent permissions.
+4. Only an authorized host-root operator may supply the separate JSON
+   approval at
+   `/var/lib/op-dbus/gnoppix-crd-retirement/c789fa52-408e-87e2-b26f-b949c633019f.json`.
+   Root owns the whole path, no symlinks or group/other writable ancestors;
+   use a private `0700` directory and regular `0600` file (at most 32 KiB).
+   All fields below are required; do not include additional keys:
+
+   - `version`: number `1`; `issuer`: `host-root`; `action`:
+     `identity_sled.retire_gnoppix_crd`; `issued_at` and `expires_at`: UTC
+     Unix seconds, already issued, unexpired, lifetime at most 900 seconds.
+     Leave enough validity for the operation and final readback.
+   - `desktop_user`: `gnoppix`; `desktop_uid`: number `1000`; `unit`:
+     `chrome-remote-desktop@gnoppix.service`; `package`: `chrome-remote-desktop`.
+   - `caller` and `target`: distinct objects, each containing exactly
+     `principal_id`, `session_id`, `session_genesis`, `native_name` and
+     `native_uuid` strings from the approved committed binding. Use canonical
+     UUIDs. The caller name is `3tchedChatbot`; the target name must be the
+     actual approved native name, not a distribution label.
+   - `target_root_plan_sha256`: digest of the target's committed native
+     upgrade plan, or attachment plan if never upgraded. `schema_sha256`:
+     current sealed identity plugin schema hash. Both are 64 lowercase hex.
+
+Use §4 once on the direct `3tchedChatbot` projection at
+`/run/mounts/by-container/3tchedChatbot/3tchedFS`, using the mounted
+`identity_sled.retire_gnoppix_crd` method's `call` file. The single member
+`approval_sha256` is the 64 lowercase hex SHA-256 of the **exact file bytes**.
+Supply no command, operation ID, credentials or identity. Keep the approval
+unchanged through the terminal receipt. Preserve its tracker operation ID
+and attempt/terminal ledger evidence. Success requires `service_stopped`,
+`boot_disabled` and `package_removed` all true. Independently inspect guest
+unit state, boot enablement and package inventory through the approved
+maintenance surface. Confirm desktop packages, enrollment and user data were
+not targeted. After the terminal receipt, or on an uncertain or abandoned
+attempt, have the authorized operator **remove both the dedicated grant and
+the private approval file** through the approved operator process. Do not
+leave either in place pending reconciliation. Revocation does not cancel a
+guest operation already submitted. Preserve the digest and audit receipts,
+not reusable authorization.
+
+**Never resend on uncertainty.** The immutable global reservation is
+`c789fa52-408e-87e2-b26f-b949c633019f` (not the tracker operation ID).
+An intent, unknown or completed entry consumes it even after cancellation,
+restart, approval replacement or expiry. Inspect the original tracker and
+durable execution receipt with the operator; never clear the reservation.
+Partial changes are possible. There is no automatic rollback: recovery or
+reinstallation from the approved pre-change source requires separate owner
+approval. Do not restart or re-enable CRD as part of reconciliation.
+
 ## 10. Invariants
 
 - The sealed blob is the plugin. Daemon schema checks do not replace bridge admission.

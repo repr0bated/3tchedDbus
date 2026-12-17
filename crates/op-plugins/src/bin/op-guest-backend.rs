@@ -2,13 +2,18 @@
 //! records the enclosing operation and its owned-container exec. This process
 //! has no listener, grant owner, host target or independent plugin schema.
 use anyhow::{Context, Result, ensure};
-use op_plugins::state_plugins::{btrfs_plugin, packagekit, rtnetlink, service, software, users};
+use op_plugins::state_plugins::{
+    btrfs_plugin, identity_sled::{IdentitySledPlugin, RETIRE_GNOPPIX_CRD, RetireGnoppixCrdInput},
+    packagekit, rtnetlink, service, software, users,
+};
 use op_state::StatePlugin;
 use op_state_store::SideEffect;
 use serde_json::{Value, json};
 
 #[path = "op-guest-backend/service.rs"]
 mod guest_service;
+#[path = "op-guest-backend/retire_crd.rs"]
+mod retire_crd;
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
@@ -23,6 +28,8 @@ async fn run() -> Result<()> {
     let session = argv.next().context("guest session is required")?;
     let plugin = argv.next().context("plugin is required")?;
     let method = argv.next().context("method is required")?;
+    let maintenance = plugin == "identity_sled";
+    ensure!(!maintenance || method == RETIRE_GNOPPIX_CRD, "unsupported guest identity operation");
     let contract: Value =
         serde_json::from_str(&argv.next().context("sealed method contract is required")?)?;
     let args: Value = serde_json::from_str(&argv.next().context("method arguments are required")?)?;
@@ -32,6 +39,11 @@ async fn run() -> Result<()> {
         "guest backend identity differs from the admitted session"
     );
     let schema = match plugin.as_str() {
+        "identity_sled" if method == RETIRE_GNOPPIX_CRD => {
+            ensure!(contract.as_object().is_some_and(|obj| obj.len() == 2),
+                "invalid guest maintenance contract");
+            IdentitySledPlugin::new().schema()
+        }
         "users" => users::UsersPlugin::default().schema(),
         "software" => software::SoftwarePlugin::default().schema(),
         "packagekit" => packagekit::PackageKitPlugin::default().schema(),
@@ -57,7 +69,11 @@ async fn run() -> Result<()> {
     jsonschema::validator_for(&input)?
         .validate(&args)
         .map_err(|error| {
-            anyhow::anyhow!("guest method arguments violate its sealed schema: {error}")
+            if maintenance {
+                anyhow::anyhow!("invalid guest maintenance approval")
+            } else {
+                anyhow::anyhow!("guest method arguments violate its sealed schema: {error}")
+            }
         })?;
     let output = serde_json::to_value(
         declaration
@@ -67,6 +83,13 @@ async fn run() -> Result<()> {
     )?;
     let output_validator = jsonschema::validator_for(&output)?;
     let result = match plugin.as_str() {
+        "identity_sled" if method == RETIRE_GNOPPIX_CRD => {
+            let approval: RetireGnoppixCrdInput = serde_json::from_value(args)
+                .map_err(|_| anyhow::anyhow!("invalid guest maintenance approval"))?;
+            let receipt = retire_crd::run(session, approval).await
+                .map_err(|_| anyhow::anyhow!("guest retirement not confirmed; do not retry"))?;
+            serde_json::to_value(receipt)?
+        }
         "users" => users::dispatch_users_method(&method, &args).await?,
         "software" => software::dispatch_software_method(&method, &args).await?,
         "packagekit" => packagekit::dispatch_packagekit_method(&method, &args).await?,

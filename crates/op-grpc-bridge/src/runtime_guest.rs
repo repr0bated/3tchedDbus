@@ -13,7 +13,7 @@ use crate::{
     runtime::{BackendContext, BackendOutcome, RuntimeError, subsidiary::Scope},
 };
 
-const RUNNER: &str = "/usr/local/libexec/op-dbus/op-guest-backend";
+pub(crate) const RUNNER: &str = "/usr/local/libexec/op-dbus/op-guest-backend";
 
 pub(crate) fn supports(plugin: &str) -> bool {
     matches!(

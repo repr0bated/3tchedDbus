@@ -2,6 +2,13 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-17 09:27Z — Codex RuntimeAdmission `gnoppix-crd-retire` — one-use maintenance boundary
+
+- `dev`, host source unpublished pending Main review together with ProvisioningIntegration's guest runner. The owner authorized implementing the operation, not changing grants or running it. The assigned projection's `by-container` parent was root-owned `0700`; `3tchedChatbot` metadata returned EACCES. No alternate identity or path was used.
+- `identity_sled.rs:54–82,768–777,1044–1050`: `identity_sled` 4.14.0, digest only, non-idempotent, dedicated grant. `runtime_fuse.rs:1497–1528,1804–1816` supplies the exact direct hosted mount and operation proof; `runtime.rs:76,97,1466–1476,1510–1535` retains normal credential and Running admission. The native owner dispatches through `runtime_identity_owner.rs` and `runtime_identity_exec.rs`; `runtime_guest.rs` and `runtime_desktop.rs` share the existing runner and private human predicate. Generic exec still bars chatbot execution and rejects the reserved UUID.
+- `runtime_identity_retirement.rs:1–176` checks protected approval, expiry, exact owner link plus direct grant, control-plane service, target binding and native root. Lines 178–282 validate a bounded guest receipt and consume one durable reservation (`c789fa52-408e-87e2-b26f-b949c633019f`) before a single fixed POST. Do not retry intent, unknown or completion. Human ownership of the chatbot alone is never permission in reverse.
+- Next: combined source review, then separate authorization for GNU verification, matching host and guest releases, seal/persist and deployment. Use the [operator prerequisites](docs/FUSEFS.md#one-use-gnoppix-chrome-remote-desktop-retirement) before any approval or consumption. Require existing registered private human ownership, exact running guest, compatible installed runner and PackageKit evidence. If absent, refuse; do not adopt the guest or copy a binary. Edge regressions written, not run; no checks, live calls, enrollment, package, user data or policy changes.
+
 ## 2026-12-17 09:02Z — Codex DesktopWire `browser-desktop-v1` — task 12 source status
 
 `544ef41558` and `9c8f685e13` supersede the task 12 source blocker: 13/38
@@ -741,6 +748,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
+| Codex `gnoppix-crd-retire` | RuntimeAdmission: identity_sled schema, bridge owner/admission, operator instructions and shared record. ProvisioningIntegration: op-plugins guest runner. | ACTIVE — host source handed to Main; coordinated review and publication pending. No approval file, grants, deployment or guest actions. | 2026-12-17 09:27Z |
 | Codex `browser-desktop-v1` | `.kiro/specs/browser-desktop/`, `op-plugins`, `op-cozo-store`, `_3tched-fs`, `op-grpc-bridge`, 3tched.com container chat | BLOCKED — 13/38 implemented in source only, not tested or deployed. Task 13 awaits approval for restricted D-Bus service and guest policy/packaging. | 2026-12-17 09:02Z |
 | Claude `wiki-refresh-20261214` | Wiki and crate graph refresh after every dev commit | DONE — post-commit background refresh, stub-free generator, event references removed from the book. | 2026-12-14 12:28Z |
 | Codex `picker-label-461` | OD-130 chat picker identity label and login reconciliation | WAITING — 463 active, Jeremy on 461 pending normal login. Reconcile the watcher and upgrade receipt before another change. No grant changes. | 2026-12-14 09:42Z |

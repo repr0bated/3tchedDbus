@@ -2979,8 +2979,7 @@ fn native_root_upgrade_fences_mutation_and_preserves_identity_on_commit() {
     assert_eq!(store.read_desktop_policy(&human.binding).unwrap(), Some(policy));
 }
 
-#[test]
-fn native_guest_exec_intent_never_reissues_unknown_command_or_changes_target() {
+fn guest_exec_fixture() -> (CozoGraphShuttle, ContainerExecRequest) {
     use sha2::{Digest as _, Sha256};
     let store = CozoGraphShuttle::new_in_memory().unwrap();
     let (mut actor, genesis, _) = legacy_credential_fixture();
@@ -3010,9 +3009,44 @@ fn native_guest_exec_intent_never_reissues_unknown_command_or_changes_target() {
         target_instance_json: actor.instance_json.clone(),
         target_root_receipt: "original-root-receipt".into(),
     };
+    (store, request)
+}
+
+#[test]
+fn guest_exec_reservation_survives_completion_and_changed_tracker_or_approval() {
+    use sha2::{Digest as _, Sha256};
+    let (store, mut request) = guest_exec_fixture();
+    // Distinct caller tracker operations do not create a second permission
+    // under the fixed maintenance key, even when the approval is rotated.
+    let attempt = |tracker: &str, digest: &str| {
+        let mut next = request.clone();
+        next.arguments_json = serde_json::json!({
+            "command": ["runner", digest], "tracker": tracker,
+        }).to_string();
+        next.arguments_sha256 = format!("{:x}", Sha256::digest(next.arguments_json.as_bytes()));
+        next
+    };
+    let first = attempt("first", "a");
+    let other = attempt("second", "b");
+    let (intent, fresh) = store.reserve_container_exec(first.clone()).unwrap();
+    assert!(fresh);
+    assert!(store.reserve_container_exec(other.clone()).is_err());
+    let done = store.finish_container_exec(&intent, r#"{"package_removed":true}"#, false).unwrap();
+    let (replay, fresh) = store.reserve_container_exec(first).unwrap();
+    assert!(!fresh);
+    assert_eq!(replay, done);
+    assert!(store.reserve_container_exec(other).is_err());
+    request.actor_id = "another-caller".into();
+    assert!(store.reserve_container_exec(request).is_err());
+}
+
+#[test]
+fn native_guest_exec_intent_never_reissues_unknown_command_or_changes_target() {
+    use sha2::{Digest as _, Sha256};
+    let (store, request) = guest_exec_fixture();
     let (journal, permission) = store.reserve_container_exec(request.clone()).unwrap();
     assert!(permission);
-    assert_eq!(journal.request.arguments_json, command);
+    assert_eq!(journal.request.arguments_json, request.arguments_json);
     let (replay, permission) = store.reserve_container_exec(request.clone()).unwrap();
     assert!(!permission);
     assert_eq!(replay.phase, "intent");

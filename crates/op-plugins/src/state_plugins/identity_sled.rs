@@ -51,6 +51,36 @@ pub enum ContainerCreationMode {
     CreateSubsidiary,
 }
 
+pub const RETIRE_GNOPPIX_CRD: &str = "retire_gnoppix_crd";
+pub const RETIRE_CAPABILITY: &str = "cap.service.identity-sled.gnoppix-crd.retire@v1";
+
+fn approval_digest<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<String, D::Error> {
+    let digest = String::deserialize(decoder)?;
+    if digest.len() != 64 || !digest.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
+        return Err(serde::de::Error::custom("expected a lowercase SHA-256 digest"));
+    }
+    Ok(digest)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RetireGnoppixCrdInput {
+    #[serde(deserialize_with = "approval_digest")]
+    #[schemars(with = "String", length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))]
+    pub approval_sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RetireGnoppixCrdOutput {
+    #[schemars(extend("const" = true))]
+    pub service_stopped: bool,
+    #[schemars(extend("const" = true))]
+    pub boot_disabled: bool,
+    #[schemars(extend("const" = true))]
+    pub package_removed: bool,
+}
+
 /// Bounded noninteractive development command inside an already bound Incus
 /// guest. Target identity is resolved by the owner; no host exec parameters.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -347,7 +377,7 @@ pub struct IdentitySledState {
     pub events: Vec<SessionEvent>,
 }
 
-const PLUGIN_VERSION: &str = "4.13.0";
+const PLUGIN_VERSION: &str = "4.14.0";
 
 pub struct IdentitySledPlugin;
 
@@ -736,6 +766,16 @@ pub(crate) fn identity_sled_schema() -> PluginSchema {
     use super::plugin_scaffold_helpers::method_decl_from_schemars_with_output;
     use op_state_store::SideEffect;
     schema.methods.insert(
+        RETIRE_GNOPPIX_CRD.to_string(),
+        method_decl_from_schemars_with_output::<RetireGnoppixCrdInput, RetireGnoppixCrdOutput>(
+            RETIRE_GNOPPIX_CRD,
+            SideEffect::Mutation,
+            false,
+            RETIRE_CAPABILITY,
+            "mut.service.identity-sled.gnoppix-crd.retire@v1",
+        ),
+    );
+    schema.methods.insert(
         "execute_in_owned_container".to_string(),
         method_decl_from_schemars_with_output::<
             ExecuteInOwnedContainerInput,
@@ -1002,6 +1042,13 @@ pub(crate) fn identity_sled_schema() -> PluginSchema {
         },
     );
     schema.capabilities.insert(
+        RETIRE_CAPABILITY.to_string(),
+        op_state_store::CapabilityDecl {
+            id: RETIRE_CAPABILITY.to_string(),
+            description: "One operator-approved removal of Chrome Remote Desktop in the pinned Gnoppix guest. No general execution or other package authority.".into(),
+        },
+    );
+    schema.capabilities.insert(
         "cap.service.identity-sled.container.exec@v1".to_string(),
         op_state_store::CapabilityDecl {
             id: "cap.service.identity-sled.container.exec@v1".to_string(),
@@ -1036,6 +1083,29 @@ pub(crate) fn identity_sled_schema() -> PluginSchema {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retirement_accepts_only_an_exact_approval_digest_and_is_not_retryable() {
+        let schema = identity_sled_schema();
+        let method = &schema.methods[RETIRE_GNOPPIX_CRD];
+        assert!(!method.idempotent);
+        assert_eq!(method.required_capability.as_deref(), Some(RETIRE_CAPABILITY));
+        let args = serde_json::to_value(&method.args).unwrap();
+        let validator = jsonschema::Validator::new(&args).unwrap();
+        let valid = serde_json::json!({"approval_sha256": "a".repeat(64)});
+        assert!(validator.is_valid(&valid));
+        for bad in [
+            serde_json::json!({"approval_sha256":"a".repeat(63)}),
+            serde_json::json!({"approval_sha256":"A".repeat(64)}),
+            serde_json::json!({"approval_sha256":"z".repeat(64)}),
+            serde_json::json!({"approval_sha256":"a".repeat(64),"session_id":"other"}),
+            serde_json::json!({"approval_sha256":"a".repeat(64),"command":["true"]}),
+            serde_json::json!({"approval_sha256":"a".repeat(64),"operation_id":"fresh"}),
+        ] {
+            assert!(!validator.is_valid(&bad));
+            assert!(serde_json::from_value::<RetireGnoppixCrdInput>(bad).is_err());
+        }
+    }
+
     #[test]
     fn refresh_returns_the_required_authored_credential_without_a_target_selector() {
         let schema = identity_sled_schema();
