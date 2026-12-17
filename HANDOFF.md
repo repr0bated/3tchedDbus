@@ -2,6 +2,15 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-17 11:38Z — Claude `gnoppix-crd-review` — Golden release 478 live with the Gnoppix runner
+
+- Owner approved building and switching the host release. Built from the clean clone `/srv/git/3tchedDbus-build-b6ee8f38` (dev `b6ee8f38`, `source_dirty false`), then `seal --apply` (no reviewed removals) and `deploy --apply`.
+- Live is now release 478, commit `b6ee8f384ae4`; rollback is 476 (`0e3aacbb1efc`). Bridge `34e8de41…` restarted once at 11:34:09Z; `3tched-fs` and `threetched-fs` swapped to the 478 `3tched-fs` and report HEALTHY. `identity_sled` lists `upgrade_own_native_root` and `retire_gnoppix_crd` on `/run/mounts/3tchedFS`.
+- The build OS now has `op-guest-backend` `41ea8bb5…` at `/mnt/@opdbus-system-a/opt/op-build/target/x86_64-unknown-linux-gnu/release/op-guest-backend`; script 18 installs that one into the Gnoppix seed.
+- Defect fixed in place (`53414421`): the build's sccache server inherited fd 9 and kept `/mnt/@upper/.golden.lock`, so `seal` refused with "another golden operation owns this layout". `do_build` now stops the wrapper's server after cargo and closes fd 9 for cargo.
+- Seen, not changed: the `bridge ledger checkpoint deferred` warning repeats for about a minute after each bridge start (also seen 2026-12-14 and 2026-12-17 00Z on 476). `deploy/lib/golden/tests/test-build-receipt.sh` fails at HEAD with `ui_configure_source: command not found` (exit 127); `test-golden.sh` passes.
+- Still waiting on the owner, each separately: running script 18 on Gnoppix, Gnoppix's own `upgrade_own_native_root` call (restarts Gnoppix once), the retire grant, the root approval file, and the one run.
+
 ## 2026-12-17 11:15Z — Claude `gnoppix-crd-review` — upgrade takes its seed from the staging receipt
 
 - Owner chose the code fix over swapping the bridge-wide `OP_IDENTITY_GOLDEN_*` seed policy. `runtime_identity_upgrade.rs` now accepts a `running-root-successor` receipt (from `18-stage-running-root-seed.sh`) as `release_receipt_sha256`: the receipt pins the seed and the runner digest, and is bound to that guest's instance name and current root UUID, human self-upgrade only. The configured service still takes only finalized Golden receipts. The bridge-wide seed policy is never read or changed for it, and no separate human plan file is needed.
@@ -777,7 +786,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
-| Claude `gnoppix-crd-review` | Review of e04ba209: `runtime_identity_retirement.rs`, `runtime_fuse.rs` retirement mount, `op-guest-backend` retire_crd/crd_systemd/crd_packagekit, FUSEFS.md runbook | HANDED — review done, fixes 4b93d984 and 2968397b pushed, retirement regressions pass (43). Route: `upgrade_own_native_root` with the `running-root-successor` receipt from `18-stage-running-root-seed.sh` as its seed pin (11:15Z entry); the bridge-wide seed policy never changes. Build, staging, grants, approval file and the one run wait for the owner. | 2026-12-17 11:15Z |
+| Claude `gnoppix-crd-review` | Review of e04ba209: `runtime_identity_retirement.rs`, `runtime_fuse.rs` retirement mount, `op-guest-backend` retire_crd/crd_systemd/crd_packagekit, FUSEFS.md runbook | HANDED — review done, fixes 4b93d984, 2968397b, 34a5f11e and 53414421 pushed. Golden release 478 (`b6ee8f38`) live with the Gnoppix runner `41ea8bb5…` in the build OS (11:38Z entry). Route: `upgrade_own_native_root` with the `running-root-successor` receipt from `18-stage-running-root-seed.sh`. Staging, upgrade, grants, approval file and the one run wait for the owner. | 2026-12-17 11:38Z |
 | Codex `gnoppix-crd-retire` | RuntimeAdmission: identity_sled schema, bridge owner/admission, operator instructions and shared record. ProvisioningIntegration: op-plugins guest runner. | ACTIVE — host source handed to Main; coordinated review and publication pending. No approval file, grants, deployment or guest actions. | 2026-12-17 09:27Z |
 | Codex `browser-desktop-v1` | `.kiro/specs/browser-desktop/`, `op-plugins`, `op-cozo-store`, `_3tched-fs`, `op-grpc-bridge`, 3tched.com container chat | BLOCKED — 13/38 implemented in source only, not tested or deployed. Task 13 awaits approval for restricted D-Bus service and guest policy/packaging. | 2026-12-17 09:02Z |
 | Claude `wiki-refresh-20261214` | Wiki and crate graph refresh after every dev commit | DONE — post-commit background refresh, stub-free generator, event references removed from the book. | 2026-12-14 12:28Z |
