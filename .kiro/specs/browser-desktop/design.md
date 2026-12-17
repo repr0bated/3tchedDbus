@@ -5,10 +5,15 @@ This document defines the design, not an installed service, a grant or a release
 
 ## Decision
 
-Run **one private XFCE workspace per human identity container**. The browser
-attaches to it over the same authenticated route that already serves the guest
-UI. One viewer may be attached. A viewer starts with its keyboard and pointer
-released; control requires both permission and a deliberate user action.
+**Desktop is a background mode of the existing chatbot workspace.** Selecting
+**Open desktop** replaces the generated UI on the canvas with a live XFCE
+display. The same floating chat, model picker and navigation stay above it.
+There is no separate desktop page, window or tab.
+
+Run one private XFCE workspace per human identity container. The browser
+attaches over the authenticated route that already serves the guest UI. Only
+one viewer may attach. It starts with keyboard and pointer released; control
+requires both permission and a deliberate user action.
 
 The workspace and the viewer have different owners. The guest owns the X server,
 XFCE and applications. A short tracked operation opens a revocable viewer. Closing
@@ -28,7 +33,7 @@ application replay or desktop password are needed to resume unsaved work.
 
 ```mermaid
 flowchart LR
-    B[Browser: Desktop viewer]
+    B[Workspace canvas: Desktop under floating chat]
     R[Existing admitted login route]
     F[3tchedFS browser_tls]
     T[Runtime and execution tracker]
@@ -57,7 +62,7 @@ address, host name or request field to an identity.
 |---|---|---|
 | Login and route | [Route adapter](../../../crates/op-grpc-bridge/src/bin/op-browser-route-adapter.rs), [login owner](../../../crates/op-grpc-bridge/src/browser_login_owner.rs), [SID1 checks](../../../crates/op-grpc-bridge/src/sid1_checks.rs), [generation registry](../../../crates/op-grpc-bridge/src/browser_route_generation.rs) | Reuse unchanged. The committed human binding and current login generation are both required; a lifetime session ID alone is insufficient. |
 | Browser carrier | [Sealed declaration](../../../crates/op-plugins/src/state_plugins/browser_carrier.rs), [runtime FUSE owner](../../../crates/op-grpc-bridge/src/runtime_fuse.rs) | Retain `browser_carrier.browser_tls` and its own capability. Bind a desktop call to the actual accepted stream, not just a mount for the same identity. |
-| Guest web app | [TLS transport](../../../crates/op-grpc-bridge/src/tls_door.rs), [door](../../../crates/op-grpc-bridge/src/container_ui_door.rs), [SPA route list](../../../crates/op-grpc-bridge/src/container_ui.rs) | Add `/desktop` and a restricted upgrade to the guest router only. Carry positive stream provenance, connection permit and shutdown signal through the upgrade. |
+| Guest web app | [TLS transport](../../../crates/op-grpc-bridge/src/tls_door.rs), [door](../../../crates/op-grpc-bridge/src/container_ui_door.rs), [SPA route list](../../../crates/op-grpc-bridge/src/container_ui.rs) | Keep the current SPA routes. Add only the restricted WebSocket upgrade to the guest door. Carry positive stream provenance, connection permit and shutdown signal through the upgrade. |
 | Operations | [Mounted calls](../../../crates/_3tched-fs/src/mounted.rs), [FUSE handles](../../../crates/_3tched-fs/src/fuse_fs.rs), [Runtime](../../../crates/op-grpc-bridge/src/runtime.rs) | Add one sealed `browser_desktop` plugin, its tracked native owner and a descriptor-bound authorization guard. No new gRPC service or identity endpoint. |
 | UI | [Pinned 3tched.com source](../../../vendor/3tched-ui/source.pin.json), [Golden selector](../../../deploy/lib/golden/ui-stage.sh) | Use the `src/container-chat/` SvelteKit app, its json-render catalog and `canvas/registry/`. No change to the historical vendored app. |
 | Guest workspace | [Offline image preparation](../../../deploy/workspace-desktop/install-xfce.sh) | A desktop-enabled guest adds fixed, on-demand units, Xvfb and the display agent. Keep text boot, disabled display managers and chat-only guests. |
@@ -72,11 +77,14 @@ there is no legacy SNI, alias-port or host-display fallback.
 
 ### Browser entry
 
-`GET /desktop` serves the existing SPA with a trusted, static Desktop page spec.
-It neither claims a viewer nor starts XFCE. Only a user activating **Open desktop**
-or **Reconnect** opens `wss://<current-origin>/api/desktop` with subprotocol
-`3tched.desktop.v1`. The URL has no parameters. No subprotocol token contains a
-credential. Generated chat content cannot auto-open the viewer or issue input.
+The existing workspace loads normally without claiming a viewer or starting
+XFCE. **Open desktop** is a trusted shell action, not a navigation link. It
+selects the desktop background in the current `ChatCanvas` and opens the
+same-origin WebSocket at `/api/desktop` with subprotocol `3tched.desktop.v1`.
+This path is a transport upgrade only, never a document. The URL has no
+parameters. No subprotocol token contains a credential. Only the user's
+**Open desktop** or **Reconnect** action can attach. A generated spec, saved
+gallery entry, chat message or restored browser state cannot trigger it.
 
 The guest door requires an HTTP/1.1 WebSocket upgrade on a live **mounted** TLS
 connection. The accept branch supplies a private request extension retaining
@@ -88,9 +96,10 @@ provisioned guest UI origin, not a wildcard certificate or a reflected Host.
 If that trusted value is absent, Desktop is unavailable. Use the existing
 one-setting-per-file convention for any required origin setting.
 
-Serve the viewer with `frame-ancestors 'none'`, same-origin scripts and a
-`connect-src` limited to the approved UI origin and corresponding WSS origin.
-Apply framing protection to every SPA entry that can navigate to Desktop.
+Protect every SPA document that can host the workspace with
+`frame-ancestors 'none'`, same-origin scripts and a `connect-src` that permits
+the existing same-origin UI traffic and the matching WSS origin. Switching
+canvas modes does not load a new document or change its security policy.
 Use `no-store` for sensitive responses. Disable WebSocket compression and
 retain the TLS permit until the upgraded socket is closed. An upgrade is only
 a transport: no pixel, input or workspace metadata is available yet.
@@ -336,11 +345,54 @@ no image traffic. Abort a blocked writer rather than queueing behind it.
 
 ## Browser and input behavior (R3–R5)
 
-The catalog declares the viewer, status, toolbar, retry and error surfaces.
-The Svelte registry owns the canvas, socket, event handlers and disposal.
-Pixels are never interpreted as HTML, chat content or json-render elements.
-Controls remain outside the captured area, with visible focus, accessible names,
-a live status announcement and a keyboard path back to the toolbar.
+### One canvas, two backgrounds
+
+`ContainerChat.svelte` keeps its mounted `Session`. In `shell/ChatCanvas.svelte`,
+a shell-owned `generated | desktop` selection changes only the contents of the
+main canvas. The initial selection is `generated`; `desktop` is the default
+and only surface for remote viewing, not a request to start XFCE on page load.
+
+| Layer | Behavior |
+|---|---|
+| Background | In generated mode render the existing `views.canvas` and gallery. In desktop mode replace that column with a full-width, viewport-height display area below the top bar and above any navigation row. Remove the gallery padding, dotted background and 72rem width cap for this mode only. Fit the image without stretching. |
+| Floating conversation | Keep the same `ChatDock` and `ChatPanel` mounted above the background. Preserve minimized, normal and maximized sizes, scroll position, conversation, active turn and unsent draft. Changing dock size covers or reveals pixels; it does not resize XFCE or reconnect. |
+| Shell controls | Keep the top bar, model/mode picker, navigation and **Desktop / Generated UI** switch reachable. Fullscreen targets the workspace wrapper containing all layers, not the pixel canvas alone. Only visible controls intercept pointer events. |
+
+Register `DesktopSurface` and its controls in the shell's json-render catalog
+and Svelte registry. Render a fixed, shell-authored spec through the same
+json-render mechanism as the canvas. Keep it out of the model-facing component
+set, gallery preview, candidate saving and publication. Enforce that separation
+at render time, not just in the model prompt. No spec prop can supply a socket
+URL, credential, target, input event or connect-on-mount flag. The component
+owns the socket, render buffers, handlers and disposal; pixels never enter a
+spec, chat message, gallery record or model context.
+
+**Switching backgrounds.** Keep the generated spec and gallery selection
+separate from the live viewer. While Desktop is visible, `onview` updates the
+stored generated view and indicates **New UI available** without replacing the
+desktop or moving focus. `oncomplete` handles only the original generated spec.
+Choosing **Generated UI** releases input, invalidates the viewer generation,
+clears pixels and closes the attachment before showing the latest generated
+view. It does not stop XFCE or abort chat. Returning to Desktop is an explicit
+new attachment to the same eligible workspace, with fresh admission, a complete
+frame and no input capture. An old callback cannot repaint the new background.
+A failed open leaves chat and the return switch usable.
+
+### Input ownership
+
+The shell arbitrates focus before either layer handles an event. On pointer
+down, wheel or focus entering chat, the picker, navigation or toolbar, stop
+desktop forwarding locally, release pointer capture and reset remote held
+state. Deliver the initiating action only to the overlay. During a captured
+drag, hit-test against the visible overlays rather than trusting the captured
+event target. Crossing into a control cancels the remote drag without clicking
+through. Opening chat by keyboard follows the same rule. Returning to the
+desktop by closing a panel never recaptures input.
+
+`ChatDock` currently handles Escape at window scope. While desktop control is
+active, consume the first Escape solely for release; it must not also minimize
+chat. When chat owns focus, its existing shortcuts work normally. Keep visible
+focus, accessible names, live status and a keyboard path to the toolbar.
 
 - **Fit** uses `min(viewWidth / 1920, viewHeight / 1080)`. **Actual size** uses
   one CSS pixel per source pixel with scrolling. Fullscreen changes the wrapper,
@@ -396,6 +448,7 @@ These are acceptance checks for a future implementation, not measured results.
 | R1, R6 — Rust admission and FUSE integration | Two distinct identities plus a denied principal. Try copied URLs, wrong origin, direct loopback, ordinary unbound calls, swapped mount/route/FD, expired SID1 and replay. No unauthorized start, pixel or input. Inspect redacted tracker proof and private state. |
 | R2, R5 — lifecycle and races | Race two opens; cancel before and after job submission, lose a receipt, replace a route with the same lifetime ID and kill the door. Confirm one workspace, no leaked claim, no late teardown and an unsaved editor buffer after reattach. Chat remains responsive during startup and a stalled viewer. |
 | R3, R4 — Rust protocol tests and Vitest | Fragmented and oversized records, invalid geometry, corrupt/late tiles, credit exhaustion, sequence gaps, stuck modifier, drag outside image, keyboard escape, fullscreen, zoom and history restore. No incorrect click, partial first paint or input replay. |
+| R3.5–3.7, R4 — workspace integration | Open Desktop without a URL or tab change. Exercise all dock sizes, picker, navigation, fullscreen, Escape and a drag into chat. Type a draft while a new generated view arrives. No remote input leaks or focus theft. Switch to that view and back: same draft and unsaved XFCE work, new viewer, fresh frame, input released. A model-authored or gallery spec cannot mount or save the viewer. |
 | R4, R5 — real guest and Chrome | Lock and unlock, remove control then view during a held drag, stop the agent, detach the mount and cut traffic on a static screen. Confirm release, no newly admitted output after invalidation, blank within 1 second of notification and both ends cleaned up within 10 seconds of transport loss. |
 | R3 — responsiveness | At 1920×1080, ≤40 ms RTT and ≥20 Mbit/s, measure Open to first complete paint for 20 warm opens (≥19 within 3 s). Measure 100 physical key-to-screen changes with an external timing reference, p95 ≤200 ms. Cold start completes or reports a recoverable failure within 30 s. Record timings, not content. |
 

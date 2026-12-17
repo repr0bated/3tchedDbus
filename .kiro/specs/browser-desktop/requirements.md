@@ -20,9 +20,10 @@ A different identity cannot see the editor, even with a copy of the page URL.
   container. Not the host console, the host's Chrome Remote Desktop session,
   a chatbot or a selectable machine. The optional XFCE workspace is the first
   supported target; a desktop image is not evidence that a session is running.
-- **Interaction:** one desktop browser tab at a time, with live viewing and,
-  when separately authorized, keyboard and pointer control. Current desktop
-  Chrome/Chromium is the V1 acceptance browser.
+- **Interaction:** one viewer at a time, in the existing chatbot workspace tab.
+  XFCE fills the background canvas behind the floating chat. Live viewing and
+  separately authorized keyboard and pointer control are supported. Current
+  desktop Chrome/Chromium is the V1 acceptance browser.
 - **Lifetime:** open on demand, reattach where possible. Disconnect ends the
   viewer, not the applications. Existing identity and workspace policy, not a
   browser tab, decides when the workspace ends.
@@ -127,6 +128,21 @@ replaying obsolete frames. Buffers SHALL be bounded against the sealed stream
 limits. If the display can no longer be trusted as current, input SHALL pause
 until resynchronized. A stalled viewer SHALL NOT block chat or another identity.
 
+3.5 WHEN I choose **Open desktop**, XFCE SHALL fill the existing workspace
+canvas in place of generated UI. No new page, tab or window SHALL open. The
+floating chat, model picker and navigation SHALL remain usable above the
+desktop, including in fullscreen. Changing chat size SHALL NOT restart XFCE.
+
+3.6 WHEN I interact with chat or another overlay, desktop control SHALL be
+released before that interaction. Clicking, typing, scrolling or dragging on
+an overlay SHALL NOT pass through to the guest. Closing or minimizing an
+overlay SHALL NOT recapture input.
+
+3.7 WHEN I switch back to generated UI, the viewer SHALL detach without
+terminating the workspace or resetting the conversation. Returning to Desktop
+SHALL recheck access and present a fresh frame with input released. An incoming
+chat rendering SHALL NOT replace a live desktop without my choice.
+
 ### 4. Control requires more than seeing the screen
 
 **User story:** I know when my keyboard and mouse belong to the remote workspace.
@@ -205,6 +221,7 @@ case with no desktop permission. Run only on request, with non-sensitive data.
 | Scenario | Pass condition |
 |---|---|
 | Everyday use | Open an editor, type, select and drag text, scroll and switch fullscreen. Disconnect and reopen: the same unsaved text remains while the workspace lives. No extra sign-in. |
+| Chat and desktop | Open Desktop in the current canvas, focus chat and type, use the model picker, and switch to generated UI and back. No click or text leaks to XFCE. The conversation, draft and unsaved editor contents survive; control stays released. |
 | Isolation | Copy the URL between identities, swap stale handles, try a foreign origin and send input as a viewer. Zero unauthorized pixels, input events or desktop starts. |
 | Revocation | Revoke while a modifier and mouse button are down. No new output or input is admitted after invalidation; held state is reset. A reachable viewer blanks within 1 second of notification. |
 | Broken connection | Silently cut the transport while the screen is static. Within 10 seconds the viewer blanks and the guest releases its claim. A new attachment accepts no old input. |
@@ -280,4 +297,6 @@ npm run build:container
 The owner approved all three scope decisions on 2026-12-17: the user's own
 container with XFCE, keyboard and mouse control alongside view-only access,
 and applications surviving viewer disconnect under workspace lifetime policy.
-There are no outstanding V1 requirements questions. Design approval is separate.
+The owner then confirmed the chatbot background canvas as the default desktop
+surface, with floating chat and in-place switching (R3.5–3.7). Design approval
+is separate.
