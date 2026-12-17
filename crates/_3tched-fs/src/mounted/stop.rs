@@ -2,7 +2,7 @@
 //! No paths, principal IDs, commands or credentials travel in either direction.
 
 use super::{MountedNamespace, read_descriptor};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use std::{io::Write, os::fd::AsRawFd};
 use uuid::Uuid;
