@@ -7,7 +7,7 @@
 | Path | `crates/op-plugins` |
 | Package | `op-plugins` |
 | Workspace member | yes |
-| Source lines | 171040 |
+| Source lines | 171063 |
 | Entry | `crates/op-plugins/src/lib.rs` |
 
 ## Crate documentation
@@ -72,7 +72,7 @@ The first 60 of 180 files, in path order.
 - `crates/op-plugins/src/state_plugins/btrfs_plugin.rs`: Public: struct `SnapshotInput`, struct `DeviceAddInput`, struct `DeviceRemoveInput`, struct `SubvolumeRecord`, struct `SubvolumeMutationOutput`, struct `DeleteSubvolumeOutput`, struct `ListSubvolumesOutput`, struct `ScrubProgressRecord`, enum `ScrubState`, struct `ScrubOutput`, enum `BalanceState`, struct `BalanceProgressRecord`, and 9 more.
 - `crates/op-plugins/src/state_plugins/chat_response.rs`: Chat response plugin (OD-90 stage 1). Public: PLUGIN_ID `&str`, PLUGIN_VERSION `&str`, RESPOND_CAPABILITY `&str`, READ_CAPABILITY `&str`, SUBMIT_CAPABILITY `&str`, RESPONSE_COMMITTED_SIGNAL `&str`, enum `MessageType`, enum `RefusalCategory`, enum `ResponseContent`, struct `ChatTurn`, struct `ConversationSummary`, struct `ResponseCommittedSignal`, and 5 more.
 - `crates/op-plugins/src/state_plugins/chat_response_methods.rs`: Typed method contracts and pure rules for `chat_response`: input bounds, Public: GENESIS_DOMAIN `&str`, TURN_DOMAIN `&str`, MAX_TITLE_BYTES `usize`, MAX_MESSAGE_BYTES `usize`, MAX_QUESTION_BYTES `usize`, MAX_CONTEXT_BYTES `usize`, MAX_REASON_BYTES `usize`, MAX_LIST_ITEMS `usize`, MAX_LIST_ITEM_BYTES `usize`, MAX_ACTION_BYTES `usize`, MAX_VIEW_BYTES `usize`, MAX_TURN_BYTES `usize`, and 47 more.
-- `crates/op-plugins/src/state_plugins/chat_sdk.rs`: `chat_sdk`: the Chat SDK as an identity-run binary (`chat-sdk`, built in the Public: PLUGIN_NAME `&str`, TURN_METHOD `&str`, TURN_CAPABILITY `&str`, TURN_SUBID `&str`, struct `TurnInput`, enum `TurnStatus`, struct `TurnOutput`, fn `prepare_schema_capture`, fn `prepare_build_contract`.
+- `crates/op-plugins/src/state_plugins/chat_sdk.rs`: `chat_sdk`: the Chat SDK as an identity-run binary (`chat-sdk`, built in the Public: PLUGIN_NAME `&str`, TURN_METHOD `&str`, TURN_CAPABILITY `&str`, TURN_SUBID `&str`, struct `TurnInput`, enum `TurnStatus`, struct `TurnOutput`, struct `TrackedCall`, fn `prepare_schema_capture`, fn `prepare_build_contract`.
 - `crates/op-plugins/src/state_plugins/cognitive.rs`: Cognitive state plugin — GB.Cognitive. Public: struct `CognitivePlugin`, enum `AuthStatus`, enum `GeminiMode`, enum `MemoryOperation`, enum `NamespaceKind`, enum `SourceType`, enum `FileType`, enum `ActivityType`, enum `CodeIndexMode`, struct `Citation`, struct `SourceInfo`, struct `GeminiQueryRequest`, and 49 more.
 - `crates/op-plugins/src/state_plugins/cognitive_agents.rs`: Canonical sealed declarations for the built-in agent catalog. Public: struct `CatalogPersonaInput`, struct `CatalogExecutionOutput`, struct `RustPathInput`, struct `RustBuildRunInput`, struct `PythonRunInput`, struct `PythonPathArgsInput`, struct `PythonLintInput`, struct `PythonPathInput`, struct `PythonInstallInput`, struct `JavaScriptRunInput`, struct `GoRunInput`, struct `ShellInput`, and 14 more.
 - `crates/op-plugins/src/state_plugins/common/errors.rs`: 3tched Router error taxonomy (spec §14). Public: enum `ChatRouterError`.
