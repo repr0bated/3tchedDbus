@@ -410,12 +410,12 @@
           "3tched-fs"
         ],
         "has_lib": true,
-        "rs_files": 32,
-        "loc": 198415,
-        "tests": 158,
-        "unsafe_refs": 33,
+        "rs_files": 33,
+        "loc": 198629,
+        "tests": 160,
+        "unsafe_refs": 35,
         "todo": 6,
-        "unwrap_expect": 752
+        "unwrap_expect": 754
       }
     },
     {
@@ -801,12 +801,12 @@
           "op-perspective-tls-projector"
         ],
         "has_lib": true,
-        "rs_files": 302,
-        "loc": 181958,
-        "tests": 1071,
+        "rs_files": 303,
+        "loc": 182384,
+        "tests": 1074,
         "unsafe_refs": 337,
         "todo": 144,
-        "unwrap_expect": 2660
+        "unwrap_expect": 2664
       }
     },
     {
@@ -2377,8 +2377,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-17T19:11:01Z",
-        "commit": "e6582cc79ed3a4eb207438e52bf007fadf5d11c3",
+        "generated_at": "2026-12-17T19:41:42Z",
+        "commit": "3e2d5a0e8f51034531e7c5e5562fb3841a4da82f",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -2510,7 +2510,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 3217
+        "loc": 3292
       }
     },
     {
@@ -2600,7 +2600,16 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 1602
+        "loc": 1608
+      }
+    },
+    {
+      "id": "mod:crates/_3tched-fs/src/mounted/stop.rs",
+      "label": "module",
+      "props": {
+        "crate": "_3tched-fs",
+        "kind": "src",
+        "loc": 133
       }
     },
     {
@@ -6857,7 +6866,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1666
+        "loc": 1677
       }
     },
     {
@@ -7127,7 +7136,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 753
+        "loc": 828
       }
     },
     {
@@ -7145,7 +7154,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 545
+        "loc": 576
       }
     },
     {
@@ -7154,7 +7163,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 559
+        "loc": 561
       }
     },
     {
@@ -7163,7 +7172,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 355
+        "loc": 427
       }
     },
     {
@@ -7173,6 +7182,15 @@
         "crate": "op-grpc-bridge",
         "kind": "src",
         "loc": 317
+      }
+    },
+    {
+      "id": "mod:crates/op-grpc-bridge/src/desktop_stop.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-grpc-bridge",
+        "kind": "src",
+        "loc": 139
       }
     },
     {
@@ -7190,7 +7208,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 892
+        "loc": 975
       }
     },
     {
@@ -7595,7 +7613,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 185
+        "loc": 186
       }
     },
     {
@@ -8171,7 +8189,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2507
+        "loc": 2519
       }
     },
     {
@@ -15176,6 +15194,12 @@
       "src": "crate:_3tched-fs",
       "rel": "contains",
       "dst": "mod:crates/_3tched-fs/src/mounted.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:_3tched-fs",
+      "rel": "contains",
+      "dst": "mod:crates/_3tched-fs/src/mounted/stop.rs",
       "props": {}
     },
     {
@@ -22308,6 +22332,12 @@
       "src": "crate:op-grpc-bridge",
       "rel": "contains",
       "dst": "mod:crates/op-grpc-bridge/src/desktop_socket.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-grpc-bridge",
+      "rel": "contains",
+      "dst": "mod:crates/op-grpc-bridge/src/desktop_stop.rs",
       "props": {}
     },
     {
