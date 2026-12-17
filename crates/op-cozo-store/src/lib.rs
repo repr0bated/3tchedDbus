@@ -39,8 +39,9 @@ pub use identity_inventory::{
 };
 pub use identity_transactions::{
     CONTROL_PLANE_NATIVE_NAME, CleanProvisionReceipt, ContainerExecJournal, ContainerExecRequest,
-    ContainerRenameJournal, ContainerRenameRequest, IDENTITY_STORAGE_SYSCALL_DENY,
-    IdentityCleanProvision, IdentityCommit, IdentityCompareExchange, IdentityIntent,
+    ContainerRenameJournal, ContainerRenameRequest, DesktopBinding, DesktopGeneration, DesktopMode,
+    DesktopPolicy, IDENTITY_STORAGE_SYSCALL_DENY, IdentityCleanProvision, IdentityCommit,
+    IdentityCompareExchange, IdentityIntent,
     IdentityPhysicalRootMigration, IdentityRecoverySnapshot, IdentityRevision, LxdSubsidiary,
     NativeCreationRecord, NativeCreationRequest, NativeRootUpgradeJournal,
     PhysicalRootMigrationReceipt, RootRepairJournal, SeedProvisionJournal,
@@ -572,6 +573,10 @@ impl CozoGraphShuttle {
             }"#,
             r#":create identity_native_root_upgrades {
                 session_id: String, operation_id: String => document: String
+            }"#,
+            // No backfill: missing policy is neither admission nor a stop intent.
+            r#":create identity_desktop_policies {
+                native_uuid: String, principal_id: String => session_id: String, document: String
             }"#,
             r#":create identity_container_execs {
                 operation_id: String => document: String

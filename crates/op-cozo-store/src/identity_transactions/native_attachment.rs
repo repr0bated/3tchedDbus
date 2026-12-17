@@ -16,8 +16,9 @@ pub(super) fn validate(
     previous: &IdentityRevision,
     metadata: &RevisionMetadata,
     provision: &IdentityCleanProvision,
-) -> std::result::Result<(), CozoError> {
+) -> std::result::Result<Option<(DesktopBinding, DesktopMode)>, CozoError> {
     let plan: Value = serde_json::from_str(&provision.provenance_json)?;
+    let mode = desktop_policy::initial_mode(&plan)?;
     let row = &provision.record;
     let instance: Value = serde_json::from_str(&row.instance_json)?;
     let sled = device(&instance, "identity-sled")
@@ -37,10 +38,16 @@ pub(super) fn validate(
         || plan["version"] != 5
         || plan["session_id"] != sid
         || plan["wireguard_pubkey"] != row.wireguard_pubkey
+        || plan["expected_revision"].as_u64() != Some(provision.expected.revision)
+        || plan["expected_revision_operation_id"] != provision.expected.operation_id
+        || plan["instance"]["config"]["volatile.uuid"] != instance["config"]["volatile.uuid"]
+        || plan["instance"]["config"]["user.opdbus.session_id"] != sid
+        || plan["instance"]["config"]["user.opdbus.wireguard_public_key"] != row.wireguard_pubkey
         || provision.expected.session_id != sid
         || row.session_id != sid
         || op_identity::session::derive_session_id(&row.wireguard_pubkey) != sid
         || owner.principal_kind.as_deref() != Some("human")
+        || !owner.org_relation_json.is_empty()
         || owner.sealed_id.is_empty()
         || plan["caller_genesis"] != owner.session_genesis
         || plan["caller_principal_id"]
@@ -62,7 +69,7 @@ pub(super) fn validate(
         return Err(err("invalid owner-bound native attachment"));
     }
     validate_pair(sid, Some(row), Some(&provision.genesis))?;
-    match plan["creation_mode"].as_str() {
+    let desktop = match plan["creation_mode"].as_str() {
         Some("attach_existing_human") => {
             let old = provision
                 .expected
@@ -87,9 +94,11 @@ pub(super) fn validate(
                     "human attachment cannot replace identity, storage or credentials",
                 ));
             }
+            Some((desktop_policy::human_binding(row, &instance)?, mode))
         }
         Some("create_subsidiary") => {
-            if provision.expected.revision != 0
+            if mode != DesktopMode::Off
+                || provision.expected.revision != 0
                 || !provision.expected.operation_id.is_empty()
                 || provision.expected.record.is_some()
                 || provision.expected.genesis.is_some()
@@ -151,9 +160,10 @@ pub(super) fn validate(
             {
                 return Err(err("subsidiary authored claims differ from durable record"));
             }
+            None
         }
         _ => return Err(err("native attachment requires explicit creation mode")),
-    }
+    };
     if previous.operation_id == operation {
         let receipt = clean_provision::read(tx, sid)?
             .ok_or_else(|| err("native attachment replay receipt absent"))?;
@@ -168,6 +178,19 @@ pub(super) fn validate(
         }
     } else if previous != &provision.expected {
         return Err(err("native attachment compare/exchange conflict"));
+    } else {
+        // An intervening login or other identity mutation can displace the
+        // latest operation ID. It cannot authorize rewriting a prior request.
+        let mut params = sid_params(sid);
+        params.insert("op".into(), DataValue::Str(operation.into()));
+        let committed = query(
+            tx,
+            "?[committed_revision] := *identity_clean_provisions{session_id,committed_revision,operation_id}, session_id = $sid, operation_id = $op :limit 1",
+            params,
+        )?;
+        if !committed.rows.is_empty() {
+            return Err(err("native attachment operation already committed"));
+        }
     }
-    Ok(())
+    Ok(desktop)
 }

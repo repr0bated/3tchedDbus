@@ -3,6 +3,7 @@
 
 use anyhow::{Result, bail};
 use async_trait::async_trait;
+use op_cozo_store::DesktopMode;
 use op_state::{ApplyResult, Checkpoint, PluginCapabilities, StateDiff, StatePlugin};
 use op_state_store::{CapabilityDecl, PluginSchema, SideEffect};
 use schemars::JsonSchema;
@@ -17,16 +18,6 @@ pub const VIEW_CAPABILITY: &str = "cap.desktop.view@v1";
 pub const START_CAPABILITY: &str = "cap.desktop.start@v1";
 pub const CONTROL_CAPABILITY: &str = "cap.desktop.control@v1";
 pub const CONFIGURE_CAPABILITY: &str = "cap.desktop.configure@v1";
-
-/// Desired graphics policy shared by provisioning and settings. Never a grant.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-#[schemars(inline)]
-pub enum DesktopMode {
-    #[default]
-    Off,
-    OnDemand,
-}
 
 /// Unknown is not evidence that the workspace stopped.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -439,7 +439,7 @@ impl StatePlugin for IdentitySledPlugin {
 /// Canonical `identity_sled` schema derived from [`IdentitySledState`] via
 /// schemars, plus the callable method surface.
 pub(crate) fn identity_sled_schema() -> PluginSchema {
-    use super::browser_desktop::DesktopMode;
+    use op_cozo_store::DesktopMode;
 
     let root = serde_json::to_value(schemars::schema_for!(IdentitySledState))
         .expect("schemars schema serializes to JSON");

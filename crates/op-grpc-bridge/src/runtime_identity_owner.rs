@@ -15,11 +15,10 @@ use anyhow::{Context as _, ensure};
 use base64::Engine as _;
 use op_core::projection_shm::{self, CredentialPublication};
 use op_cozo_store::{
-    CozoGraphShuttle, GenesisInputsRecord, IdentityCompareExchange, IdentityIntent,
+    CozoGraphShuttle, DesktopMode, GenesisInputsRecord, IdentityCompareExchange, IdentityIntent,
     IdentityRecoverySnapshot, IdentityRevision, IdentitySledRecord, SessionEventRecord,
 };
 use op_plugins::state_plugins::{
-    browser_desktop::DesktopMode,
     identity_sled::{
         ContainerIdentitySled, IdentitySledState, RECORD_FORMAT, SCHEMA_CONTENT_HASH, SessionEvent,
     },

@@ -118,6 +118,7 @@ pub(super) fn validate(
         })
         || op_identity::session::derive_session_id(&new.wireguard_pubkey) != sid
         || new.principal_kind.as_deref() != Some("service")
+        || desktop_policy::initial_mode(&provenance)? != DesktopMode::Off
         || new.active
         || new.mutation_index != 0
         || new.expires_at != 0

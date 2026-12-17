@@ -36,7 +36,7 @@ replacement desktop, second login or automatic graphical startup.
   - **Verify:** Cover omitted and explicit modes, preflight versus confirmed choice, foreign target, old plan and altered digest. No preflight starts graphics, modifies storage or changes a grant.
   - _Requirements: 1.2, 2.1, 7.1, 7.2_
 
-- [ ] 3. Persist initial policy and subsequent revisions atomically.
+- [x] 3. Persist initial policy and subsequent revisions atomically.
   - **After:** 2. **Files:** `C/{lib,identity_transactions}.rs`, `C/identity_transactions/{native_attachment,desktop_policy}.rs`, `B/runtime_identity_native.rs`.
   - **Accept:** Initialize the policy under stable owner and native UUID in the adoption transaction. Support revision-checked updates and durable stop intent. Keep initial request evidence separate from mutable policy. An old missing record blocks opens without killing an existing desktop.
   - **Verify:** Retry adoption after a later policy change, alter a replayed choice, race two revisions and restore after interruption. Preserve policy through login, rename and same-binding upgrade; never inherit it on foreign replacement.

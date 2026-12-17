@@ -55,8 +55,14 @@ fn genesis(sid: &str) -> GenesisInputsRecord {
     }
 }
 
+const HUMAN_KEY: &str = "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=";
+
 fn legacy_credential_fixture() -> (IdentitySledRecord, GenesisInputsRecord, String) {
-    let wireguard_pubkey = "QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI=".to_string();
+    credential_fixture_for(HUMAN_KEY)
+}
+
+fn credential_fixture_for(key: &str) -> (IdentitySledRecord, GenesisInputsRecord, String) {
+    let wireguard_pubkey = key.to_owned();
     let session_id = op_identity::session::derive_session_id(&wireguard_pubkey);
     let genesis = GenesisInputsRecord {
         session_id: session_id.clone(),
@@ -2434,99 +2440,416 @@ fn container_rename_native_proof_pins_identity_and_storage() {
     ));
 }
 
+struct HumanAttachment {
+    binding: DesktopBinding,
+    expected: IdentityRevision,
+    record: IdentitySledRecord,
+    plan: Value,
+}
+
+impl HumanAttachment {
+    fn new(store: &CozoGraphShuttle, key: &str) -> Self {
+        let (mut record, genesis, _) = credential_fixture_for(key);
+        record.instance_json.clear();
+        record.btrfs_device_json.clear();
+        let binding = DesktopBinding {
+            session_id: record.session_id.clone(),
+            session_genesis: record.session_genesis.clone(),
+            principal_id: op_identity::session::derive_principal_id(key),
+            native_uuid: "cc84a2d6-acc8-4327-b80b-9c243d6eda6e".into(),
+        };
+        let sid = &binding.session_id;
+        let expected = put(store, sid, "issued-human", record.clone(), Some(genesis));
+        let config = serde_json::json!({
+            "volatile.uuid":binding.native_uuid, "user.opdbus.session_id":sid,
+            "user.opdbus.wireguard_public_key":key, "security.privileged":"false",
+            "security.nesting":"false", "security.idmap.isolated":"true"
+        });
+        let instance = serde_json::json!({
+            "name":"Jeremy","type":"container","status":"Running",
+            "config":config, "expanded_config":config,
+            "devices":[{"name":"root","device":{"type":"disk","pool":"3tched-pool"}},
+                {"name":"sled","device":{"type":"disk","pool":"3tched-pool","source":format!("identity-{sid}"),"path":"/agent/user","readonly":"true"}}]
+        });
+        record.instance_json = instance.to_string();
+        let plan = serde_json::json!({
+            "version":5,"creation_mode":"attach_existing_human","session_id":sid,
+            "wireguard_pubkey":key,"caller_session_id":sid,"caller_principal_id":binding.principal_id,
+            "caller_genesis":binding.session_genesis,"parent_principal_id":null,"creation_operation_id":null,
+            "expected_revision":expected.revision,"expected_revision_operation_id":expected.operation_id,
+            "instance":instance
+        });
+        Self {
+            binding,
+            expected,
+            record,
+            plan,
+        }
+    }
+
+    fn attach(&self, store: &CozoGraphShuttle) -> Result<IdentityCommit, CozoError> {
+        self.attach_plan(store, "d".repeat(64))
+    }
+
+    fn attach_plan(
+        &self,
+        store: &CozoGraphShuttle,
+        plan_sha256: String,
+    ) -> Result<IdentityCommit, CozoError> {
+        store.apply_identity_intent(
+            &self.binding.session_id,
+            &format!("native-attachment-{plan_sha256}"),
+            IdentityIntent::AttachNativeContainer(Box::new(IdentityCleanProvision {
+                expected: self.expected.clone(),
+                record: self.record.clone(),
+                genesis: self.expected.genesis.clone().unwrap(),
+                plan_sha256,
+                provenance_json: self.plan.to_string(),
+            })),
+        )
+    }
+}
+
 #[test]
 fn native_human_attachment_is_atomic_credential_preserving_and_replayable() {
     let store = CozoGraphShuttle::new_in_memory().unwrap();
-    let (mut old, genesis, _) = legacy_credential_fixture();
-    old.instance_json.clear();
-    old.btrfs_device_json.clear();
-    let sid = old.session_id.clone();
-    let expected = put(
-        &store,
-        &sid,
-        "issued-human",
-        old.clone(),
-        Some(genesis.clone()),
-    );
-    let mut attached = old.clone();
-    attached.instance_json = serde_json::json!({
-        "name":"Jeremy","type":"container","status":"Running",
-        "config":{"volatile.uuid":"cc84a2d6-acc8-4327-b80b-9c243d6eda6e",
-            "user.opdbus.session_id":sid,"user.opdbus.wireguard_public_key":old.wireguard_pubkey,
-            "security.privileged":"false","security.nesting":"false","security.idmap.isolated":"true"},
-        "devices":[{"name":"root","device":{"type":"disk","pool":"3tched-pool"}},
-            {"name":"sled","device":{"type":"disk","pool":"3tched-pool","source":format!("identity-{sid}"),"path":"/agent/user","readonly":"true"}}]
-    }).to_string();
-    let provenance_json = serde_json::json!({
-        "version":5,"creation_mode":"attach_existing_human","session_id":sid,
-        "wireguard_pubkey":old.wireguard_pubkey,"caller_session_id":sid,
-        "caller_principal_id":op_identity::session::derive_principal_id(&old.wireguard_pubkey),
-        "caller_genesis":old.session_genesis,"parent_principal_id":null,"creation_operation_id":null
-    })
-    .to_string();
-    let make = |record| {
-        IdentityIntent::AttachNativeContainer(Box::new(IdentityCleanProvision {
-            expected: expected.clone(),
-            record,
-            genesis: genesis.clone(),
-            plan_sha256: "d".repeat(64),
-            provenance_json: provenance_json.clone(),
-        }))
-    };
-    let operation = format!("native-attachment-{}", "d".repeat(64));
-    let mut reminted = attached.clone();
-    reminted.sealed_id = "replacement".into();
-    assert!(
-        store
-            .apply_identity_intent(&sid, &operation, make(reminted))
-            .is_err()
-    );
-    assert_eq!(store.read_identity_revision(&sid).unwrap(), expected);
-    assert!(store.read_clean_provision(&sid).unwrap().is_none());
-    let committed = store
-        .apply_identity_intent(&sid, &operation, make(attached.clone()))
-        .unwrap();
-    assert_eq!(committed.current.record.as_ref(), Some(&attached));
-    assert_eq!(committed.current.genesis.as_ref(), Some(&genesis));
+    let mut human = HumanAttachment::new(&store, HUMAN_KEY);
+    let binding = &human.binding;
+    let sid = &binding.session_id;
+    let credential = std::mem::replace(&mut human.record.sealed_id, "replacement".into());
+    assert!(human.attach(&store).is_err());
+    human.record.sealed_id = credential;
+    human.plan["desktop_mode"] = "on_demand".into();
+    inject("before_commit");
+    assert!(human.attach(&store).is_err());
+    assert_eq!(store.read_identity_revision(sid).unwrap(), human.expected);
+    assert!(store.read_clean_provision(sid).unwrap().is_none());
+
+    // A failed opt-in cannot survive independently of the adoption. Omitted
+    // mode on a newly committed V5 plan is Off, without rewriting the plan.
+    human.plan.as_object_mut().unwrap().remove("desktop_mode");
+    let committed = human.attach(&store).unwrap();
+    assert_eq!(committed.current.record.as_ref(), Some(&human.record));
+    assert_eq!(committed.current.genesis, human.expected.genesis);
     assert_eq!(
         committed.current.record.as_ref().unwrap().sealed_id,
-        old.sealed_id
+        human.expected.record.as_ref().unwrap().sealed_id
+    );
+    let receipt = store.read_clean_provision(sid).unwrap().unwrap();
+    assert_eq!(receipt.provenance_json, human.plan.to_string());
+    let initial = store.read_desktop_policy(binding).unwrap().unwrap();
+    assert_eq!(initial.mode, DesktopMode::Off);
+    assert!(!initial.stop_pending);
+    let changed = store
+        .set_desktop_mode(binding, initial.revision, DesktopMode::OnDemand, None, false)
+        .unwrap();
+    assert!(human.attach(&store).unwrap().replayed);
+    human.plan["desktop_mode"] = "on_demand".into();
+    assert!(human.attach(&store).is_err());
+    assert_eq!(store.read_identity_revision(sid).unwrap(), committed.current);
+    assert_eq!(store.read_desktop_policy(binding).unwrap(), Some(changed));
+    assert_eq!(store.read_clean_provision(sid).unwrap(), Some(receipt));
+
+    // Even after the last operation ID advances, the original digest cannot
+    // be reused with a new choice. A distinct authorized reattachment can
+    // refresh the native receipt, but must not overwrite the pending stop.
+    let session = DesktopGeneration::Running("session-1".into());
+    store
+        .reconcile_desktop_generation(binding, 2, None, Some(session.clone()))
+        .unwrap();
+    let pending = store
+        .set_desktop_mode(binding, 2, DesktopMode::Off, Some(session), true)
+        .unwrap();
+    human.expected = store
+        .apply_identity_intent(
+            sid,
+            "ledger",
+            IdentityIntent::AdvanceMutationIndex { event_id: 8 },
+        )
+        .unwrap()
+        .current;
+    human.record = human.expected.record.clone().unwrap();
+    human.plan["expected_revision"] = human.expected.revision.into();
+    human.plan["expected_revision_operation_id"] = human.expected.operation_id.clone().into();
+    assert!(human.attach(&store).is_err());
+    human.attach_plan(&store, "e".repeat(64)).unwrap();
+    assert_eq!(store.read_desktop_policy(binding).unwrap(), Some(pending));
+}
+
+#[test]
+fn desktop_adoption_rejects_bad_choices_foreign_owners_and_uuid_substitution() {
+    let store = CozoGraphShuttle::new_in_memory().unwrap();
+    let mut human = HumanAttachment::new(&store, HUMAN_KEY);
+    human.plan["desktop_mode"] = "always".into();
+    assert!(human.attach(&store).is_err());
+    human.plan["desktop_mode"] = "on_demand".into();
+    human.plan["instance"]["config"]["volatile.uuid"] =
+        "00000000-0000-4000-8000-000000000033".into();
+    assert!(human.attach(&store).is_err());
+    human.plan["instance"]["config"]["volatile.uuid"] = human.binding.native_uuid.clone().into();
+    human.record.org_relation_json = r#"{"kind":"subsidiary","name":"child"}"#.into();
+    assert!(human.attach(&store).is_err());
+    human.record.org_relation_json.clear();
+    human.attach(&store).unwrap();
+
+    let mut other = HumanAttachment::new(&store, "lnF9hBrcX5rpHoX87VGwlIbkOspN8cWER+vtohkW0lg=");
+    other.plan["desktop_mode"] = "on_demand".into();
+    assert!(other.attach(&store).is_err());
+    assert_eq!(
+        store.read_identity_revision(&other.binding.session_id).unwrap(),
+        other.expected
+    );
+    let mut service = clean_provision_fixture(other.expected);
+    let mut plan: Value = serde_json::from_str(&service.provenance_json).unwrap();
+    plan["desktop_mode"] = "on_demand".into();
+    service.provenance_json = plan.to_string();
+    assert!(
+        store
+            .apply_identity_intent(
+                &other.binding.session_id,
+                &format!("clean-provision-{}", service.plan_sha256),
+                IdentityIntent::CleanProvision(Box::new(service))
+            )
+            .is_err()
+    );
+    assert_eq!(
+        store.read_desktop_policy(&human.binding).unwrap().unwrap().mode,
+        DesktopMode::OnDemand
+    );
+}
+
+#[test]
+fn desktop_unconfigured_native_guest_is_not_available_for_foreign_adoption() {
+    let store = CozoGraphShuttle::new_in_memory().unwrap();
+    let human = HumanAttachment::new(&store, HUMAN_KEY);
+    put(
+        &store,
+        &human.binding.session_id,
+        "legacy",
+        human.record,
+        human.expected.genesis,
+    );
+    let other = HumanAttachment::new(&store, "lnF9hBrcX5rpHoX87VGwlIbkOspN8cWER+vtohkW0lg=");
+    assert!(other.attach(&store).is_err());
+    assert!(
+        store
+            .read_clean_provision(&other.binding.session_id)
+            .unwrap()
+            .is_none()
+    );
+    assert!(store.read_desktop_policy(&human.binding).unwrap().is_none());
+}
+
+#[test]
+fn desktop_missing_policy_is_unconfigured_and_only_one_revision_wins() {
+    let store = CozoGraphShuttle::new_in_memory().unwrap();
+    let human = HumanAttachment::new(&store, HUMAN_KEY);
+    let binding = &human.binding;
+    let legacy = put(
+        &store,
+        &binding.session_id,
+        "legacy",
+        human.record,
+        human.expected.genesis,
+    );
+    assert!(store.read_desktop_policy(binding).unwrap().is_none());
+    assert!(store.read_desktop_recovery().unwrap().is_empty());
+    let mut stale = binding.clone();
+    stale.session_genesis = "older-genesis".into();
+    assert!(
+        store
+            .set_desktop_mode(&stale, 0, DesktopMode::OnDemand, None, false)
+            .is_err()
+    );
+    let start = Barrier::new(2);
+    let update = |mode| {
+        start.wait();
+        store.set_desktop_mode(binding, 0, mode, None, false)
+    };
+    let winner = std::thread::scope(|scope| {
+        let one = scope.spawn(|| update(DesktopMode::Off));
+        let two = scope.spawn(|| update(DesktopMode::OnDemand));
+        match (one.join().unwrap(), two.join().unwrap()) {
+            (Ok(policy), Err(_)) | (Err(_), Ok(policy)) => policy,
+            _ => panic!("a stale settings request overwrote the winner"),
+        }
+    });
+    assert_eq!(winner.revision, 1);
+    let refreshed = store
+        .apply_identity_intent(
+            &binding.session_id,
+            "refresh",
+            IdentityIntent::RefreshTransportCredential {
+                expected: Box::new(legacy),
+                sealed_id: legacy_credential_fixture().2,
+            },
+        )
+        .unwrap()
+        .current;
+    let mut record = refreshed.record.unwrap();
+    let mut instance: Value = serde_json::from_str(&record.instance_json).unwrap();
+    instance["name"] = "Renamed".into();
+    record.instance_json = instance.to_string();
+    record.last_seen_at += 1;
+    put(
+        &store,
+        &binding.session_id,
+        "login",
+        record.clone(),
+        refreshed.genesis.clone(),
+    );
+    assert_eq!(store.read_desktop_policy(binding).unwrap(), Some(winner));
+
+    let mut replacement = binding.clone();
+    replacement.native_uuid = "00000000-0000-4000-8000-000000000034".into();
+    for field in ["config", "expanded_config"] {
+        instance[field]["volatile.uuid"] = replacement.native_uuid.clone().into();
+    }
+    record.instance_json = instance.to_string();
+    put(
+        &store,
+        &binding.session_id,
+        "replace-legacy",
+        record,
+        refreshed.genesis,
+    );
+    assert!(store.read_desktop_policy(binding).is_err());
+    assert!(store.read_desktop_policy(&replacement).unwrap().is_none());
+    assert!(store.read_desktop_recovery().unwrap().is_empty());
+}
+
+#[test]
+fn desktop_pending_stop_recovers_exact_job_and_never_targets_a_successor() {
+    use DesktopGeneration::{Running, Starting};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("identity");
+    let job = Starting("job-1".into());
+    let session = Running("invocation-1".into());
+    let successor = Running("invocation-2".into());
+    let binding = {
+        let store = CozoGraphShuttle::new_persistent(path.clone()).unwrap();
+        let mut human = HumanAttachment::new(&store, HUMAN_KEY);
+        human.plan["desktop_mode"] = "on_demand".into();
+        human.attach(&store).unwrap();
+        let b = &human.binding;
+        store
+            .reconcile_desktop_generation(b, 1, None, Some(job.clone()))
+            .unwrap();
+        assert!(
+            store
+                .set_desktop_mode(b, 1, DesktopMode::Off, None, false)
+                .is_err()
+        );
+        assert!(
+            store
+                .set_desktop_mode(b, 1, DesktopMode::Off, Some(successor.clone()), true)
+                .is_err()
+        );
+        // The WAL commit succeeded but the caller lost the durability reply.
+        inject("barrier");
+        assert!(
+            store
+                .set_desktop_mode(b, 1, DesktopMode::Off, Some(job.clone()), true)
+                .is_err()
+        );
+        human.binding
+    };
+    let store = reopen(&path);
+    let b = &binding;
+    let pending = DesktopPolicy {
+        mode: DesktopMode::Off,
+        revision: 2,
+        generation: Some(job.clone()),
+        stop_pending: true,
+    };
+    assert_eq!(
+        store.read_desktop_recovery().unwrap(),
+        vec![(b.clone(), pending)]
     );
     assert!(
         store
-            .apply_identity_intent(&sid, &operation, make(attached))
-            .unwrap()
-            .replayed
+            .set_desktop_mode(b, 2, DesktopMode::OnDemand, Some(job.clone()), false)
+            .is_err()
     );
-    assert_eq!(
-        store.read_identity_revision(&sid).unwrap(),
-        committed.current
+    let reconcile = |revision, expected, next| {
+        store.reconcile_desktop_generation(b, revision, expected, next)
+    };
+    assert!(reconcile(1, Some(&job), None).is_err());
+    let running = reconcile(2, Some(&job), Some(session.clone())).unwrap();
+    assert!(running.stop_pending);
+    assert_eq!(running.revision, 3);
+    assert!(reconcile(3, Some(&job), None).is_err());
+    assert!(reconcile(3, Some(&session), Some(successor.clone())).is_err());
+    assert!(reconcile(3, Some(&successor), None).is_err());
+    let stopped = reconcile(3, Some(&session), None).unwrap();
+    assert_eq!(stopped.mode, DesktopMode::Off);
+    assert!(!stopped.stop_pending);
+    assert!(stopped.generation.is_none());
+    assert!(
+        store
+            .set_desktop_mode(b, 3, DesktopMode::OnDemand, None, false)
+            .is_err()
+    );
+    assert!(reconcile(4, None, Some(successor.clone())).is_err());
+
+    let unknown = store
+        .set_desktop_mode(b, 4, DesktopMode::Off, None, true)
+        .unwrap();
+    assert!(unknown.stop_pending);
+    assert!(reconcile(5, None, Some(job.clone())).is_err());
+    let proven = reconcile(5, None, None).unwrap();
+    assert!(!proven.stop_pending);
+    assert!(reconcile(5, None, None).is_err());
+    let enabled = store
+        .set_desktop_mode(b, proven.revision, DesktopMode::OnDemand, None, false)
+        .unwrap();
+    assert_eq!(enabled.mode, DesktopMode::OnDemand);
+}
+
+#[test]
+fn desktop_recovery_does_not_free_an_unresolved_charge_on_retirement() {
+    let store = CozoGraphShuttle::new_in_memory().unwrap();
+    let mut human = HumanAttachment::new(&store, HUMAN_KEY);
+    human.plan["desktop_mode"] = "on_demand".into();
+    let expected = human.attach(&store).unwrap().current;
+    let sid = &human.binding.session_id;
+    let job = DesktopGeneration::Starting("job-1".into());
+    store
+        .reconcile_desktop_generation(&human.binding, 1, None, Some(job.clone()))
+        .unwrap();
+    store
+        .apply_identity_intent(
+            sid,
+            &format!("retire-native-{sid}-{}", expected.revision),
+            IdentityIntent::RetireOwnNativeContainer {
+                expected: Box::new(expected),
+            },
+        )
+        .unwrap();
+    assert!(store.read_desktop_recovery().is_err());
+    assert!(
+        store
+            .reconcile_desktop_generation(&human.binding, 1, Some(&job), None)
+            .is_err()
     );
 }
 
 #[test]
 fn native_root_upgrade_fences_mutation_and_preserves_identity_on_commit() {
     let store = CozoGraphShuttle::new_in_memory().unwrap();
-    let (mut old, genesis, _) = legacy_credential_fixture();
-    old.btrfs_device_json.clear();
-    let native_uuid = "cc84a2d6-acc8-4327-b80b-9c243d6eda6e";
-    old.instance_json = serde_json::json!({"name":"Jeremy","type":"container","status":"Running",
-        "config":{"volatile.uuid":native_uuid},"expanded_config":{"volatile.uuid":native_uuid},
-        "devices":[],"expanded_devices":[]})
-    .to_string();
+    let mut human = HumanAttachment::new(&store, HUMAN_KEY);
+    human.plan["desktop_mode"] = "on_demand".into();
+    let expected = human.attach(&store).unwrap().current;
+    let policy = store.read_desktop_policy(&human.binding).unwrap().unwrap();
+    let old = human.record;
+    let genesis = expected.genesis.clone().unwrap();
     let sid = old.session_id.clone();
-    let expected = put(
-        &store,
-        &sid,
-        "issued-native-human",
-        old.clone(),
-        Some(genesis.clone()),
-    );
+    let native_uuid = &human.binding.native_uuid;
     let digest = "c".repeat(64);
     let plan_json = serde_json::json!({"version":1,"session_id":sid,"caller_session_id":sid,
         "caller_genesis":old.session_genesis,
         "caller_principal_id":op_identity::session::derive_principal_id(&old.wireguard_pubkey),
-        "native_uuid":native_uuid,"current":{"instance":serde_json::from_str::<Value>(&old.instance_json).unwrap()}}).to_string();
+        "native_uuid":native_uuid,"current":human.plan}).to_string();
     let journal = NativeRootUpgradeJournal {
         operation_id: format!("native-upgrade-{digest}"),
         plan_sha256: digest,
@@ -2653,6 +2976,7 @@ fn native_root_upgrade_fences_mutation_and_preserves_identity_on_commit() {
     let durable = store.read_native_root_upgrade(&sid).unwrap().unwrap();
     assert_eq!(durable.phase, "identity-committed");
     assert_eq!(durable.committed_revision, expected.revision + 1);
+    assert_eq!(store.read_desktop_policy(&human.binding).unwrap(), Some(policy));
 }
 
 #[test]

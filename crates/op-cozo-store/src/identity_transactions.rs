@@ -3,6 +3,8 @@
 //! Legacy writes are rejected after a session acquires a revision/tombstone.
 use super::*;
 mod clean_provision;
+mod desktop_policy;
+pub use desktop_policy::{DesktopBinding, DesktopGeneration, DesktopMode, DesktopPolicy};
 mod native_attachment;
 mod native_upgrade;
 pub use native_upgrade::NativeRootUpgradeJournal;
@@ -1471,7 +1473,7 @@ impl CozoGraphShuttle {
                 )
             }
             IdentityIntent::AttachNativeContainer(provision) => {
-                native_attachment::validate(
+                let desktop = native_attachment::validate(
                     &tx,
                     session_id,
                     operation_id,
@@ -1482,6 +1484,9 @@ impl CozoGraphShuttle {
                 let replayed = previous.operation_id == operation_id;
                 if !replayed {
                     clean_provision::append(&tx, session_id, operation_id, &provision)?;
+                    if let Some((binding, mode)) = desktop {
+                        desktop_policy::initialize(&tx, &binding, mode)?;
+                    }
                 }
                 (
                     Some(provision.record),
