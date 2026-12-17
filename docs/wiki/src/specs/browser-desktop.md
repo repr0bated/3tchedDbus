@@ -22,11 +22,10 @@ It does not grant access, change a running identity or authorize deployment.
 - Failures, deadlines and privacy (R1–R6)
 - Validation and release boundaries
 
-## Tasks: 15 of 38 done
+## Tasks: 16 of 38 done
 
 Open tasks (first line of each, up to 20):
 
-- 15. Implement the authorized `set_mode` mutation and stop confirmation.
 - 16. Stop only the confirmed managed desktop and report actual completion.
 - 17. Add the post-provision workspace setting and safe recovery UI.
 - 18. Reconcile resident and pending charges after failure or restart.
@@ -46,4 +45,5 @@ Open tasks (first line of each, up to 20):
 - 33. Make chat and desktop input mutually exclusive.
 - 34. Package the optional guest integration without installing a desktop.
 - 35. Exercise the real tracker, mount and both adapter boundaries.
+- 36. Add bounded multi-container lifecycle and overload regressions.
 
