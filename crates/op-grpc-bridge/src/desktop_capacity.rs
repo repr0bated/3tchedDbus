@@ -138,6 +138,7 @@ pub(crate) struct DesktopCounters {
     pub residents: usize,
     pub starts: usize,
     pub viewers: usize,
+    pub refused: [u32; 5],
 }
 
 /// Keep a committed generation unless this exact lifecycle proof says it ended.
@@ -160,6 +161,7 @@ pub(crate) struct Capacity {
     limits: Limits,
     state: Mutex<State>,
     pending: Arc<Semaphore>,
+    refusals: Mutex<[u32; 5]>,
 }
 
 impl Capacity {
@@ -169,6 +171,7 @@ impl Capacity {
             confirmations: Mutex::default(),
             limits,
             state: Mutex::default(),
+            refusals: Mutex::new([0; 5]),
         })
     }
 
@@ -198,32 +201,70 @@ impl Capacity {
     }
 
     pub(crate) fn counters(&self) -> DesktopCounters {
+        let refused = self.refusals.lock().map(|counts| *counts).unwrap_or([0; 5]);
         let Ok(state) = self.state.lock() else {
-            return DesktopCounters { residents: 0, starts: 0, viewers: 0 };
+            return DesktopCounters { residents: 0, starts: 0, viewers: 0, refused };
         };
         DesktopCounters {
             residents: state.residents.len(),
             starts: state.starts,
             viewers: state.views.len(),
+            refused,
         }
     }
 
+    pub(crate) fn note(&self, reason: DesktopRefusal) {
+        let index = (reason as u8 as usize).saturating_sub(1);
+        if let Ok(mut counts) = self.refusals.lock()
+            && let Some(count) = counts.get_mut(index)
+        {
+            *count = count.saturating_add(1);
+        }
+        let counts = self.counters();
+        tracing::debug!(
+            residents = counts.residents,
+            starts = counts.starts,
+            viewers = counts.viewers,
+            refused = ?counts.refused,
+            "desktop capacity"
+        );
+    }
+
+    pub(crate) fn viewer_attached(&self, key: Key) -> bool {
+        self.state.lock().ok().is_some_and(|state| {
+            state.views.get(&key).is_some_and(|view| view.attached && !*view.revoke.borrow())
+        })
+    }
+
+    pub(crate) fn holds(&self, key: Key, generation: &DesktopGeneration) -> bool {
+        self.state.lock().ok().is_some_and(|state| state.residents.get(&key) == Some(generation))
+    }
+
     pub(crate) fn pending(&self) -> Result<OwnedSemaphorePermit, DesktopRefusal> {
-        self.pending.clone().try_acquire_owned().map_err(|_| DesktopRefusal::Busy)
+        self.pending.clone().try_acquire_owned().map_err(|_| {
+            self.note(DesktopRefusal::Busy);
+            DesktopRefusal::Busy
+        })
     }
 
     pub(crate) fn claim(self: &Arc<Self>, key: Key, id: Uuid) -> Result<Claim, DesktopRefusal> {
         let mut state = self.state.lock().map_err(|_| DesktopRefusal::Unavailable)?;
         if state.closed || state.updating.contains(&key) {
+            drop(state);
+            self.note(DesktopRefusal::Unavailable);
             return Err(DesktopRefusal::Unavailable);
         }
         if state.views.contains_key(&key) {
+            drop(state);
+            self.note(DesktopRefusal::AlreadyInUse);
             return Err(DesktopRefusal::AlreadyInUse);
         }
         if state.views.len() >= self.limits.viewers.min(self.limits.encoders)
             || self.limits.viewer_bytes < INITIAL_BYTES
             || self.limits.bytes.saturating_sub(state.bytes) < INITIAL_BYTES
         {
+            drop(state);
+            self.note(DesktopRefusal::Busy);
             return Err(DesktopRefusal::Busy);
         }
         let (revoke, revoked) = watch::channel(false);
@@ -635,7 +676,7 @@ mod tests {
         assert!(!capacity.release_once(first, &other));
         assert!(capacity.release_once(first, &job));
         assert!(!capacity.release_once(first, &job));
-        assert_eq!(capacity.counters(), DesktopCounters { residents: 0, starts: 0, viewers: 0 });
+        assert_eq!(capacity.counters(), DesktopCounters { residents: 0, starts: 0, viewers: 0, refused: [0; 5] });
         let viewer = capacity.claim(key(), Uuid::new_v4()).unwrap();
         drop(viewer);
         assert_eq!(capacity.counters().viewers, 0);

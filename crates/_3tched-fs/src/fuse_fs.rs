@@ -280,6 +280,8 @@ pub trait LocalExecutor: Send + Sync {
     }
     fn bind_settings(&self, _fh: u64, _operation: uuid::Uuid) {}
     fn finish_settings(&self, _fh: u64, _pid: u32, _data: &[u8]) -> bool { false }
+    /// A verified door reports that one generation ended while no viewer is attached.
+    fn report_exit(&self, _pid: u32, _generation: &[u8]) -> bool { false }
 }
 
 /// One accepted raw byte transport.  Implementations are nonblocking: a lack
@@ -1318,14 +1320,26 @@ impl TypedFuse {
             Ok(running) => running,
             Err(error) => { reply.error(error); return; }
         };
-        if cmd == crate::mounted::stop::FINISH && !running {
-            reply.error(EAGAIN);
-            return;
-        }
         let Some(Lungs::Local(executor)) = &self.lungs else {
             reply.error(EACCES);
             return;
         };
+        if cmd == crate::mounted::stop::EXIT {
+            if out_size != 0 || data.len() != 16 {
+                reply.error(EINVAL);
+                return;
+            }
+            if executor.report_exit(request.pid(), data) {
+                reply.ioctl(0, &[]);
+            } else {
+                reply.error(EAGAIN);
+            }
+            return;
+        }
+        if cmd == crate::mounted::stop::FINISH && !running {
+            reply.error(EAGAIN);
+            return;
+        }
         if cmd == crate::mounted::stop::SUBMIT {
             if out_size != crate::mounted::stop::SIZE as u32 || !data.is_empty() {
                 reply.error(EINVAL);

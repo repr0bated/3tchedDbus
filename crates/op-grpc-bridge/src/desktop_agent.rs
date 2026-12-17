@@ -607,6 +607,44 @@ async fn session() -> Result<()> {
     }).await
 }
 
+/// Watch the managed session from the door and report its exit while no viewer
+/// is attached. A missing session at startup is not an exit.
+pub fn watch_detached_exit(file: std::fs::File) -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    runtime.block_on(async {
+        let guest = bus::local(Role::Door).await?;
+        let mut seen = managed_invocation(&guest).await?;
+        let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal)
+            .sender(guest.login.unique.as_str())?.path("/org/freedesktop/login1")?
+            .interface("org.freedesktop.login1.Manager")?.member("SessionRemoved")?.build();
+        let mut removed = zbus::MessageStream::for_match_rule(rule, &guest.bus.connection, Some(8)).await?;
+        while removed.next().await.transpose()?.is_some() {
+            let now = managed_invocation(&guest).await.unwrap_or(None);
+            if let Some(previous) = seen {
+                if now != Some(previous) {
+                    let _ = exit_ioctl(&file, previous);
+                    seen = now;
+                }
+            } else {
+                seen = now;
+            }
+        }
+        Ok(())
+    })
+}
+
+async fn managed_invocation(guest: &super::Guest) -> Result<Option<Uuid>> {
+    let name = super::account(guest.uid).await?;
+    Ok(guest.external(&name).await?.filter(|owner| owner.pam == super::launch::PAM).map(|owner| owner.invocation))
+}
+
+fn exit_ioctl(file: &std::fs::File, generation: Uuid) -> std::io::Result<()> {
+    let rc = unsafe {
+        libc::ioctl(file.as_raw_fd(), _3tched_fs::mounted::stop::EXIT as libc::c_ulong, generation.as_bytes().as_ptr())
+    };
+    if rc == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+}
+
 /// The door process only. No uid switch, no StopUnit, and a logout reply is
 /// not completion. Anything uncertain stays pending.
 pub(crate) fn stop_for_target(target: StopTarget) -> StopResult {

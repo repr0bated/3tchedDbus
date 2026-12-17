@@ -11,6 +11,7 @@ pub const SIZE: usize = 33;
 pub const REPLY: usize = 17;
 pub const SUBMIT: u32 = (2 << 30) | ((SIZE as u32) << 16) | ((b'3' as u32) << 8) | 0x61;
 pub const FINISH: u32 = (1 << 30) | ((REPLY as u32) << 16) | ((b'3' as u32) << 8) | 0x62;
+pub const EXIT: u32 = (1 << 30) | (16 << 16) | ((b'3' as u32) << 8) | 0x63;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StopTarget {

@@ -649,7 +649,17 @@ impl Runtime {
         let desktop = if core.catalog().plugin(op_plugins::state_plugins::browser_desktop::PLUGIN_NAME).is_some() {
             let store = identity_store.clone();
             match tokio::task::spawn_blocking(move || crate::desktop_capacity::Capacity::recover(&store)).await {
-                Ok(Ok(capacity)) => Some(capacity),
+                Ok(Ok(capacity)) => {
+                    let counts = capacity.counters();
+                    tracing::info!(
+                        residents = counts.residents,
+                        starts = counts.starts,
+                        viewers = counts.viewers,
+                        refused = ?counts.refused,
+                        "desktop charges recovered"
+                    );
+                    Some(capacity)
+                }
                 _ => {
                     tracing::warn!("desktop admission disabled: policy or accounting unavailable");
                     None

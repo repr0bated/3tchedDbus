@@ -56,6 +56,10 @@ fn namespace(pid: u32) -> Option<(u64, u64)> {
 
 /// The guest has its own copy of the bridge. Compare the caller with that
 /// file through the container init root, not the host's binary.
+pub(crate) fn door_confirmed(pid: u32, init_pid: u32, init_started: u64) -> Option<u64> {
+    door_thread(pid, init_pid, init_started)
+}
+
 fn door_thread(pid: u32, init_pid: u32, init_started: u64) -> Option<u64> {
     if pid == 0 || init_pid <= 1 || start_ticks(init_pid)? != init_started { return None; }
     let path = format!("/proc/{init_pid}/root{BRIDGE}");

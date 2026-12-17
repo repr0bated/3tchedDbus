@@ -160,7 +160,7 @@ approval. Updating the release pin is a later, separate gate.
   - _Requirements: 3.3, 5.1, 7.1–7.5_
 
 - [x] 18. Reconcile resident and pending charges after failure or restart.
-  - **Source only:** Restart reloads committed generations and treats missing guest evidence as unknown, so it does not free them. `Gone` releases only the named generation and a repeat does not release another. A different live generation is not adopted. Disconnect still drops only the viewer. Counters are resident, start, and viewer totals. No tests were run.
+  - **Source only:** A proven stop releases its generation through `release_once` after `ChargeEvidence::Gone`. The guest door reports a later exit only while no viewer is attached, and that releases the same generation. Restart still keeps a charge when evidence is missing. Counters and refusal classes are recorded on the host capacity and logged at recovery. No tests were run.
   - **After:** 14, 16. **Files:** `B/{runtime_desktop,desktop_capacity,desktop_workspace,desktop_policy}.rs`.
   - **Accept:** Reconstruct resident workspaces and uncertain jobs from committed ownership and guest lifecycle evidence before reopening admission. Track exits after a viewer disconnects. Free only the corresponding resource by generation. Publish only bounded counters and refusal classes.
   - **Verify:** Restart accounting during a start, detached session and pending stop. Simulate duplicate exits, missing evidence and reduced limits. No double release, uncharged workspace, silent eviction or disclosure across identities.

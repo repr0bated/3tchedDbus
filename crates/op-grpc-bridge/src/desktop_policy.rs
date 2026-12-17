@@ -254,6 +254,9 @@ impl Settings {
     }
 
     fn clear_stop(&mut self, store: &CozoGraphShuttle, policy: &DesktopPolicy) -> Option<DesktopPolicy> {
+        let ended = policy.generation.as_ref().filter(|generation| {
+            crate::desktop_capacity::retain(Some(generation), crate::desktop_capacity::ChargeEvidence::Gone(generation)).is_none()
+        });
         let began = match self.capacity.begin_release(self.key, policy.generation.as_ref()) {
             Ok(began) => began,
             Err(_) => return None,
@@ -262,6 +265,9 @@ impl Settings {
             &self.owner, policy.revision, policy.generation.as_ref(), None,
         ) {
             Ok(updated) => {
+                if let Some(generation) = ended {
+                    let _ = self.capacity.release_once(self.key, generation);
+                }
                 if began { self.capacity.finish_release(self.key, true); }
                 Some(updated)
             }

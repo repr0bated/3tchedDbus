@@ -1637,6 +1637,12 @@ pub async fn run_guest_ui() -> Result<()> {
         .context("guest UI TLS key required")?;
     let tls = crate::tls_door::reloading_server_config(cert, key)?;
     let service = UiService::new(PathBuf::from(crate::container_ui::UI_MOUNT));
+    let exit_mount = PathBuf::from(crate::container_ui::UI_MOUNT);
+    let _ = std::thread::Builder::new().name("desktop-exit".into()).spawn(move || {
+        let path = exit_mount.join("plugins/browser_desktop/operations/set_mode/call");
+        let Ok(file) = std::fs::OpenOptions::new().read(true).write(true).open(path) else { return };
+        let _ = crate::desktop_workspace::agent::watch_detached_exit(file);
+    });
     let origin = crate::container_ui::WorkspaceOrigin::configured();
     let assets = crate::container_ui::assets(axum::Router::new(), origin.as_ref())?.route_layer(
         axum::middleware::from_fn_with_state(service.clone(), require_asset_mount),

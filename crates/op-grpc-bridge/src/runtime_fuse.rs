@@ -1895,6 +1895,57 @@ impl LocalExecutor for FuseExecutor {
         )
     }
 
+    fn report_exit(&self, pid: u32, generation: &[u8]) -> bool {
+        let Ok(id) = uuid::Uuid::from_slice(generation) else { return false };
+        if id.is_nil() { return false; }
+        let Some(binding) = self.runtime.fuse_calls().binding_for_mount(self.mount) else { return false };
+        if crate::desktop_stop::door_confirmed(pid, binding.init_pid, binding.init_start_ticks).is_none() {
+            return false;
+        }
+        let Ok(key) = crate::desktop_capacity::Key::for_workspace(&self.caller.principal_id, &binding.native_uuid)
+        else { return false };
+        let Some(capacity) = self.runtime.desktop().cloned() else { return false };
+        if capacity.viewer_attached(key) { return false; }
+        let candidates = [
+            op_cozo_store::DesktopGeneration::Running(id.to_string()),
+            op_cozo_store::DesktopGeneration::Starting(id.to_string()),
+        ];
+        let Some(generation) = candidates.into_iter().find(|generation| capacity.holds(key, generation)) else {
+            return false;
+        };
+        if crate::desktop_capacity::retain(
+            Some(&generation),
+            crate::desktop_capacity::ChargeEvidence::Gone(&generation),
+        ).is_some() { return false; }
+        let owner = op_cozo_store::DesktopBinding {
+            session_id: binding.session_id.clone(),
+            principal_id: self.caller.principal_id.clone(),
+            session_genesis: binding.session_genesis.clone(),
+            native_uuid: binding.native_uuid.clone(),
+        };
+        let store = self.runtime.identity_store().clone();
+        let generation_for_store = generation.clone();
+        let settled = self.handle.block_on(async move {
+            tokio::task::spawn_blocking(move || {
+                let policy = store.read_desktop_policy(&owner).ok().flatten()?;
+                if policy.generation.as_ref() != Some(&generation_for_store) { return None; }
+                store.reconcile_desktop_generation(
+                    &owner, policy.revision, Some(&generation_for_store), None,
+                ).ok()
+            }).await.ok().flatten()
+        });
+        if settled.is_none() { return false; }
+        let released = capacity.release_once(key, &generation);
+        if released {
+            let counts = capacity.counters();
+            tracing::info!(
+                residents = counts.residents, starts = counts.starts, viewers = counts.viewers,
+                "detached desktop generation released"
+            );
+        }
+        released || !capacity.holds(key, &generation)
+    }
+
     fn bind_settings(&self, fh: u64, operation: uuid::Uuid) {
         crate::desktop_stop::bind(self.mount, fh, operation)
     }
