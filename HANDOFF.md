@@ -2,6 +2,13 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-17 14:00Z — Claude `gnoppix-crd-review` — Gnoppix root upgraded; operation outcome unknown
+
+- 12:00:06Z: a Gnoppix (`c56fdfc5…`) browser sign-in, sent from the off-design antix1 netns `gnx`/`wgx` (10.0.0.20), ran `upgrade_own_native_root` once. On disk it took effect: `containers/Gnoppix` is subvol 381, parent `6b132c7f…` (`images/@gnoppix-successor-20261217`); the old root is kept as `containers/.Gnoppix.upgrade-2052dccb…`; Gnoppix RUNNING with chrome-remote-desktop running.
+- The bridge logged `configured login-owned root upgrade failed … method_outcome_unknown; operation_id=9eeb95e4-cbde-4b6e-a341-929f20236019` and then `browser login owner generation closed error=admitted browser container binding changed`. That operation's record is not settled.
+- 13:55:02Z: a second Gnoppix sign-in tried again (`8180a0a2-ce30-4736-a61d-9453bc376703`) and failed with `container-bound mounted call did not start`; nothing changed. The login-upgrade env still points at Gnoppix, so each Gnoppix sign-in retries. Do not upgrade again.
+- Next: settle operation `9eeb95e4…`, point the login-upgrade env back (backups `*.bak-gnoppix-20261217T1145Z`), remove `gnx` (owner: no WireGuard on antix1). Then the retire grant, root approval file and the one run, each waiting for the owner.
+
 ## 2026-12-17 11:47Z — Claude `gnoppix-crd-review` — login upgrade pointed at Gnoppix
 
 - Owner approved. `/etc/op-dbus/env/OP_BROWSER_LOGIN_UPGRADE_SESSION_ID` is now `c56fdfc5-8e90-9f48-cdf0-427472a1b3b3` (Gnoppix) and `OP_BROWSER_LOGIN_UPGRADE_RECEIPT_SHA256` is `d3145c1b…` (root 0:0 0600, nlink 1). The previous values (owner's session `fb86888e…`, release-461 receipt, finished 2026-12-14) are kept as `*.bak-gnoppix-20261217T1145Z`.
@@ -799,7 +806,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
-| Claude `gnoppix-crd-review` | Review of e04ba209: `runtime_identity_retirement.rs`, `runtime_fuse.rs` retirement mount, `op-guest-backend` retire_crd/crd_systemd/crd_packagekit, FUSEFS.md runbook | HANDED — review done, fixes 4b93d984, 2968397b, 34a5f11e and 53414421 pushed. Golden release 478 (`b6ee8f38`) live; Gnoppix seed `@gnoppix-successor-20261217` staged, receipt `d3145c1b…`; login upgrade pointed at Gnoppix and bridge restarted (11:47Z entry). Next: Gnoppix's browser sign-in runs the upgrade; then retire grant, approval file and the one run, each waiting for the owner. | 2026-12-17 11:47Z |
+| Claude `gnoppix-crd-review` | Review of e04ba209: `runtime_identity_retirement.rs`, `runtime_fuse.rs` retirement mount, `op-guest-backend` retire_crd/crd_systemd/crd_packagekit, FUSEFS.md runbook | HANDED — review done, fixes 4b93d984, 2968397b, 34a5f11e and 53414421 pushed. Golden release 478 (`b6ee8f38`) live; Gnoppix root upgraded at 12:00Z onto `@gnoppix-successor-20261217`, operation `9eeb95e4…` outcome unknown (14:00Z entry). Next: settle that record, point the login upgrade back; then retire grant, approval file and the one run, each waiting for the owner. | 2026-12-17 14:00Z |
 | Codex `gnoppix-crd-retire` | RuntimeAdmission: identity_sled schema, bridge owner/admission, operator instructions and shared record. ProvisioningIntegration: op-plugins guest runner. | ACTIVE — host source handed to Main; coordinated review and publication pending. No approval file, grants, deployment or guest actions. | 2026-12-17 09:27Z |
 | Codex `browser-desktop-v1` | `.kiro/specs/browser-desktop/`, `op-plugins`, `op-cozo-store`, `_3tched-fs`, `op-grpc-bridge`, 3tched.com container chat | BLOCKED — 13/38 implemented in source only, not tested or deployed. Task 13 awaits approval for restricted D-Bus service and guest policy/packaging. | 2026-12-17 09:02Z |
 | Claude `wiki-refresh-20261214` | Wiki and crate graph refresh after every dev commit | DONE — post-commit background refresh, stub-free generator, event references removed from the book. | 2026-12-14 12:28Z |
