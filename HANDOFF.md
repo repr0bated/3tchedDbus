@@ -2,6 +2,45 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-17 07:33Z — Codex `browser-desktop-v1` — blocked on guest session evidence
+
+[Desktop tasks](.kiro/specs/browser-desktop/tasks.md) 1–11 and 19 are implemented
+in source, not verified or deployed. From `dev` `94a478d7` after task 1,
+`origin/dev` received human provisioning `4c3aa114`, Cozo policy `6af8a0a0`,
+the UI publication hold `5d0f4a0b`, mounted carrier and guard `ef957086`,
+Rust wire codec `723daea4`, guest SPA protections `d2aa89d6`, runtime admission
+`e3c2ad85` and private publication `9fe2f8db`. Task 20 is partial: **no desktop
+upgrade endpoint, viewer, capture or input**. No guest agent or graphical startup.
+
+Human attachment defaults to Off and confirms the mode against the trusted plan.
+`container_ui_door.rs` withholds SID1 and raw Incus configuration from browser
+preflight and attachment receipts. `runtime_desktop.rs` checks the current
+human, native UUID, login, mounted carrier, policy and grants. One viewer may
+hold the workspace; start and control require separate rights. Only an explicit
+single-plugin mounted subscription can read private mode, revision and phase
+with view or configure authority. No renderer or wildcard disclosure.
+
+`desktop_capacity.rs` defaults: `OP_DESKTOP_PENDING` 8, `OP_DESKTOP_VIEWERS` 4,
+`OP_DESKTOP_ENCODERS` 4, `OP_DESKTOP_RESIDENTS` 8, `OP_DESKTOP_STARTS` 2,
+`OP_DESKTOP_BUFFER_BYTES` 256 MiB total and `OP_DESKTOP_VIEWER_BYTES` 128 MiB
+per viewer. Workspace lookup is indexed in Cozo; existing mount proofs and
+invalidation still scan SHM, not each guard decision. Keep unresolved starts
+and resident generations charged. The guest owner must feed trusted readiness
+and exit evidence to `Capacity::observe_generation` even after disconnect.
+
+The 3tched.com provisioning form and paired TypeScript codec remain uncommitted.
+That repository requires `npm run type-check`, `npm run lint`, `npm test` and
+`npm run build` before commit; manual approval pending. The [UI pin](vendor/3tched-ui/source.pin.json)
+remains `42774667`. No tests or builds run; rust-analyzer unavailable. Normal
+publication hooks ran. No reseal, grant edits, live changes or deployment.
+
+**Next: task 12.** Reading `3tchedChatbot` mount metadata returned EACCES; no
+alternate identity or transport used. Obtain an authorized Gnoppix guest
+receipt identifying the designated UID, session and service manager, native
+display protocol and owner, and approved start unit or attach-only policy.
+Do not infer a live session from the installed desktop. Request separate
+approval for native dependencies and optional guest packaging.
+
 ## 2026-12-17 06:53Z — Codex `browser-desktop-v1` — typed desktop contracts
 
 `dev` base `b06f6b28`. [Task 1](.kiro/specs/browser-desktop/tasks.md) defines
@@ -639,7 +678,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
-| Codex `browser-desktop-v1` | `crates/op-plugins/`, `crates/op-blob/src/descriptor.rs`, `Cargo.lock`, `vendor/xdg-desktop-portal/`, `.kiro/specs/browser-desktop/` | WAITING — task 1 implemented in source only. Task 2 is the human provisioning path. | 2026-12-17 06:53Z |
+| Codex `browser-desktop-v1` | `.kiro/specs/browser-desktop/`, `op-plugins`, `op-cozo-store`, `_3tched-fs`, `op-grpc-bridge`, 3tched.com container chat | BLOCKED — backend source through `9fe2f8db`. Task 12 requires an authorized Gnoppix session receipt and launch policy. UI source uncommitted pending approval for required checks. | 2026-12-17 07:33Z |
 | Claude `wiki-refresh-20261214` | Wiki and crate graph refresh after every dev commit | DONE — post-commit background refresh, stub-free generator, event references removed from the book. | 2026-12-14 12:28Z |
 | Codex `picker-label-461` | OD-130 chat picker identity label and login reconciliation | WAITING — 463 active, Jeremy on 461 pending normal login. Reconcile the watcher and upgrade receipt before another change. No grant changes. | 2026-12-14 09:42Z |
 | Codex `picker-release-v4` | OD-130 Golden v4 picker release | 461 live on host and Jeremy root 373, supervision restored. Outer login result unknown. Backend publication blocked by inherited history. | 2026-12-14 09:29Z |
