@@ -2,6 +2,13 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-17 14:15Z — Claude `gnoppix-crd-review` — Gnoppix root upgrade is committed
+
+- Read a copy of `identity-cozo` (never the live DB) with a throwaway reader outside the repo. Gnoppix (`c56fdfc5…`) native-root journal: `native-upgrade-2052dccb9222d45fac3d5f500ed149caf79c7427a8d44924a3e2aabd2ee30ef8`, phase `identity-committed`, `committed_revision` 3 (expected revision 2), new root `420d4d6b-4178-3949-bc92-d17e85c9e622` (subvol 381), old root `75523d06-…` kept as `.Gnoppix.upgrade-2052dccb…`. The 12:00Z `method_outcome_unknown` was only the login call's reply; nothing to settle. The 13:55Z attempt never dispatched.
+- `75523d06-…` is the old root subvolume UUID, not the native UUID. Gnoppix's native `volatile.uuid` is `670e6e7c-6019-463d-acb6-6d0b22f33f8a` (sled, plan and Incus agree). 3tchedChatbot's is `b781ea28-ca79-4e94-a78a-3632ca9b1f6e`.
+- Approval inputs: `target_root_plan_sha256` = `2052dccb…ef8`; `schema_sha256` = sealed `identity_sled` manifest hash `68a85d54539c302e77ecf10b36a78b24c1e6828fb08669aa2b69402f947ae149`; genesis 3tchedChatbot `9aab35cc…6acb`, Gnoppix `b060ca65…3abb` (from `sled-row` on the copy).
+- Next: root approval file, then the one run, each waiting for the owner.
+
 ## 2026-12-17 14:04Z — Claude `gnoppix-crd-review` — Gnoppix owns 3tchedChatbot; retire grant added
 
 - Owner approved ("Make Gnoppix owner"). The retirement admits only the configured chatbot's exact human owner (`admit_grants`: `chatbot_owner(document) == (target, chatbot)` plus the direct capability). The live grants file had no `owned_chatbot_principal_id` at all; the repo copy `deploy/security/capability-grants.json` still names `f2441300…` (jeremy-remote-wg-live) and was not changed.
@@ -818,7 +825,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
-| Claude `gnoppix-crd-review` | Review of e04ba209: `runtime_identity_retirement.rs`, `runtime_fuse.rs` retirement mount, `op-guest-backend` retire_crd/crd_systemd/crd_packagekit, FUSEFS.md runbook | HANDED — review done, fixes 4b93d984, 2968397b, 34a5f11e and 53414421 pushed. Golden release 478 (`b6ee8f38`) live; Gnoppix root upgraded at 12:00Z, operation `9eeb95e4…` outcome unknown; login upgrade settings restored; Gnoppix owns 3tchedChatbot and retire grant live (14:04Z entry). Next: settle that record; then root approval file and the one run, each waiting for the owner. | 2026-12-17 14:04Z |
+| Claude `gnoppix-crd-review` | Review of e04ba209: `runtime_identity_retirement.rs`, `runtime_fuse.rs` retirement mount, `op-guest-backend` retire_crd/crd_systemd/crd_packagekit, FUSEFS.md runbook | HANDED — review done, fixes 4b93d984, 2968397b, 34a5f11e and 53414421 pushed. Golden release 478 (`b6ee8f38`) live; Gnoppix root upgrade committed (revision 3, plan `2052dccb…`); login upgrade settings restored; Gnoppix owns 3tchedChatbot and retire grant live (14:15Z entry). Next: root approval file and the one run, each waiting for the owner. | 2026-12-17 14:15Z |
 | Codex `gnoppix-crd-retire` | RuntimeAdmission: identity_sled schema, bridge owner/admission, operator instructions and shared record. ProvisioningIntegration: op-plugins guest runner. | ACTIVE — host source handed to Main; coordinated review and publication pending. No approval file, grants, deployment or guest actions. | 2026-12-17 09:27Z |
 | Codex `browser-desktop-v1` | `.kiro/specs/browser-desktop/`, `op-plugins`, `op-cozo-store`, `_3tched-fs`, `op-grpc-bridge`, 3tched.com container chat | BLOCKED — 13/38 implemented in source only, not tested or deployed. Task 13 awaits approval for restricted D-Bus service and guest policy/packaging. | 2026-12-17 09:02Z |
 | Claude `wiki-refresh-20261214` | Wiki and crate graph refresh after every dev commit | DONE — post-commit background refresh, stub-free generator, event references removed from the book. | 2026-12-14 12:28Z |
