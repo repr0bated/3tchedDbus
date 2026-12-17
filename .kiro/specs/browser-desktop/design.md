@@ -1,6 +1,6 @@
 # Design — Browser Desktop — V1
 
-**Status:** Desktop-independent revision for review, 2026-12-17. This replaces
+**Status:** Desktop-independent revision approved 2026-12-17. This replaces
 the original fixed XFCE/Xvfb choice. The approved identity boundary, persistent
 workspace and chatbot canvas remain. See [requirements](requirements.md) and
 [implementation tasks](tasks.md). No guest, grant or release changes.
@@ -106,7 +106,7 @@ there is no legacy SNI, alias-port or host-display fallback.
 Use one `DesktopMode` value (`off` or `on_demand`) shared by the sealed
 provisioning and desktop contracts. Do not add a competing boolean, local
 storage preference, environment override or shared Incus profile switch.
-The proposed default is `off` for newly provisioned containers.
+The default is `off` for newly provisioned containers.
 
 | Desired mode | Observed state | What the user can do |
 |---|---|---|
@@ -267,6 +267,16 @@ The proposed viewer and settings methods belong in one `PluginSchema` in
 `crates/op-plugins/src/state_plugins/browser_desktop.rs`, registered through
 `default_registry::PluginReg`. Generate catalog, operation declarations and
 capability metadata from it. These are **not** existing grants.
+
+Native contracts come from upstream, not from restating method signatures.
+Seal the guest-facing [XDG portal introspection XML at 1.22.2](https://github.com/flatpak/xdg-desktop-portal/tree/0340706c212713ed76c5303417dea4c6ebd8edca/data)
+for `ScreenCast`, `RemoteDesktop`, `Request` and `Session` with `open`.
+These describe native calls, not additional browser operations. Keep portal
+handles, options, file descriptors and signals inside the verified guest.
+For X11, use the typed bindings generated from
+[X.Org's XCB protocol definitions](https://lists.x.org/archives/xorg-announce/2024-April/003506.html)
+rather than authoring request or event layouts. Neither upstream protocol
+defines the container's graphics policy, admission checks or grants.
 
 | Contract | Meaning |
 |---|---|

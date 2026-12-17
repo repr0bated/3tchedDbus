@@ -347,6 +347,8 @@ pub struct IdentitySledState {
     pub events: Vec<SessionEvent>,
 }
 
+const PLUGIN_VERSION: &str = "4.13.0";
+
 pub struct IdentitySledPlugin;
 
 impl IdentitySledPlugin {
@@ -367,6 +369,7 @@ impl StatePlugin for IdentitySledPlugin {
         "identity_sled"
     }
 
+    // v4.13 declares the initial graphics policy on human provisioning inputs.
     // v4.12 admits the configured service identity's self-only, receipt-pinned
     // in-place Golden root upgrade without exposing a caller-selected target.
     // v4.10 adds verified principal and current-grant self-context, without credentials.
@@ -380,7 +383,7 @@ impl StatePlugin for IdentitySledPlugin {
     // The native Device discriminants remain unchanged.
     // SID1, RECORD_FORMAT and durable identity record/revision formats do not change.
     fn version(&self) -> &str {
-        "4.12.0"
+        PLUGIN_VERSION
     }
 
     fn schema(&self) -> Option<PluginSchema> {
@@ -436,11 +439,13 @@ impl StatePlugin for IdentitySledPlugin {
 /// Canonical `identity_sled` schema derived from [`IdentitySledState`] via
 /// schemars, plus the callable method surface.
 pub(crate) fn identity_sled_schema() -> PluginSchema {
+    use super::browser_desktop::DesktopMode;
+
     let root = serde_json::to_value(schemars::schema_for!(IdentitySledState))
         .expect("schemars schema serializes to JSON");
     let mut schema = super::schemars_adapter::plugin_schema_from_json(
         "identity_sled",
-        "4.12.0",
+        PLUGIN_VERSION,
         "Container identity sleds: the container is the sled is the identity; host is container zero; each record is seeded by its sealed blob",
         &root,
     );
@@ -528,6 +533,10 @@ pub(crate) fn identity_sled_schema() -> PluginSchema {
         pub creation_mode: ContainerCreationMode,
         #[serde(default)]
         pub parent_principal_id: Option<String>,
+        /// Initial graphics policy for a human workspace, not a grant.
+        #[serde(default)]
+        #[schemars(extend("x-opdbus-proto-generation" = 1))]
+        pub desktop_mode: DesktopMode,
     }
     #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
     pub struct PrepareContainerOutput {
@@ -553,6 +562,10 @@ pub(crate) fn identity_sled_schema() -> PluginSchema {
         pub creation_mode: ContainerCreationMode,
         #[serde(default)]
         pub parent_principal_id: Option<String>,
+        /// Initial graphics policy for a human workspace, not a grant.
+        #[serde(default)]
+        #[schemars(extend("x-opdbus-proto-generation" = 1))]
+        pub desktop_mode: DesktopMode,
     }
     #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
     #[serde(deny_unknown_fields)]
@@ -562,6 +575,10 @@ pub(crate) fn identity_sled_schema() -> PluginSchema {
         pub creation_mode: ContainerCreationMode,
         #[serde(default)]
         pub parent_principal_id: Option<String>,
+        /// Initial graphics policy for a human workspace, not a grant.
+        #[serde(default)]
+        #[schemars(extend("x-opdbus-proto-generation" = 1))]
+        pub desktop_mode: DesktopMode,
     }
     #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
     #[serde(deny_unknown_fields)]
@@ -1192,9 +1209,64 @@ mod tests {
     }
 
     #[test]
+    fn browser_desktop_provisioning_preserves_existing_wire_tags_and_defaults_off() {
+        use serde_json::json;
+
+        let blob = op_blob::try_blobify_plugin_schema("identity_sled", identity_sled_schema()).unwrap();
+        let pool = prost_reflect::DescriptorPool::decode(blob.descriptor_set.as_slice()).unwrap();
+        let schema: PluginSchema = serde_json::from_str(&blob.schema_json).unwrap();
+        for (method, mut input, old_fields) in [
+            (
+                "prepare_container",
+                json!({"operation_id":"create-human"}),
+                &["creation_mode", "operation_id", "parent_principal_id", "wireguard_pubkey"][..],
+            ),
+            (
+                "inspect_provision_preflight",
+                json!({}),
+                &["creation_mode", "parent_principal_id", "wireguard_pubkey"][..],
+            ),
+            (
+                "provision_container",
+                json!({"plan_sha256":"a".repeat(64)}),
+                &["creation_mode", "parent_principal_id", "plan_sha256", "wireguard_pubkey"][..],
+            ),
+        ] {
+            let manifest = blob
+                .manifest
+                .methods
+                .iter()
+                .find(|entry| entry.schema_name == method)
+                .unwrap();
+            let descriptor = pool.get_message_by_name(&manifest.input_message).unwrap();
+            for (index, field) in old_fields.iter().chain(["desktop_mode"].iter()).enumerate() {
+                assert_eq!(
+                    descriptor.get_field_by_name(field).unwrap().number(),
+                    index as u32 + 1,
+                    "{method}.{field}"
+                );
+            }
+
+            let args = serde_json::to_value(&schema.methods[method].args).unwrap();
+            let validator = jsonschema::Validator::new(&args).unwrap();
+            input["wireguard_pubkey"] = json!("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+            input["creation_mode"] = json!("attach_existing_human");
+            assert!(validator.validate(&input).is_ok(), "{method} requires a mode");
+            assert_eq!(args["properties"]["desktop_mode"]["default"], "off");
+            for mode in ["off", "on_demand"] {
+                input["desktop_mode"] = json!(mode);
+                assert!(validator.validate(&input).is_ok(), "{method} rejected {mode}");
+            }
+            for invalid in [json!("on"), json!(true), json!(null)] {
+                input["desktop_mode"] = invalid;
+                assert!(validator.validate(&input).is_err(), "{method} accepted {input}");
+            }
+        }
+    }
+
+    #[test]
     fn schema_has_method_surface() {
         let schema = identity_sled_schema();
-        assert_eq!(schema.version, "4.12.0");
         for method in [
             "get_identity",
             "get_own_identity",

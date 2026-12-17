@@ -216,7 +216,7 @@ struct FieldDef {
 }
 
 /// Walk a schemars JSON Schema document into a proto message definition.
-/// Keep the established sorted sequential field numbers. Recursive or overly
+/// Keep the established sequential field numbers. Recursive or overly
 /// expansive references fall back to structured Value, not JSON text.
 fn message_from_json_schema(msg_name: &str, schema: &JVal) -> Result<MessageDef, String> {
     let mut context = MappingContext {
@@ -271,10 +271,16 @@ fn build_message<'a>(
     let mut ancestors = ancestors.to_vec();
     ancestors.push(node);
     if let Some(props) = node.get("properties").and_then(JVal::as_object) {
-        // Sort explicitly: serde_json's preserve_order feature must not alter
-        // field numbering or which alias collision is reported first.
+        // Generation zero retains the original lexical wire order. Append new
+        // fields in a later generation so they cannot renumber older fields.
         let mut properties = props.iter().collect::<Vec<_>>();
-        properties.sort_by(|left, right| left.0.cmp(right.0));
+        properties.sort_unstable_by_key(|(name, node)| {
+            let generation = node
+                .get("x-opdbus-proto-generation")
+                .and_then(JVal::as_u64)
+                .unwrap_or(0);
+            (generation, *name)
+        });
         validate_proto_field_aliases(properties.iter().map(|(name, _)| name.as_str()))
             .map_err(|error| format!("message {name:?}: {error}"))?;
         let proto_names: std::collections::BTreeSet<_> =

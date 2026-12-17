@@ -1,6 +1,6 @@
 # Implementation Plan — Browser Desktop — V1
 
-**Status: revised for owner review.** This replaces the fixed-XFCE task list.
+**Status: approved 2026-12-17.** This replaces the fixed-XFCE task list.
 Use the [requirements](requirements.md) and [design](design.md) together.
 Target the desktop **already installed in Gnoppix**. No separate browser page,
 replacement desktop, second login or automatic graphical startup.
@@ -9,7 +9,7 @@ replacement desktop, second login or automatic graphical startup.
 
 - Work one numbered task at a time. **After** refers to task numbers;
   **Requirements** refers to acceptance criteria. Start each change with its
-  regression cases. All items are unimplemented.
+  regression cases. Checkboxes track implementation, not test or release status.
 - **Verify** describes future checks, not results. Run only on owner request
   using the [scoped commands](requirements.md#engineering-constraints-and-verification)
   and the named cases. Use disposable fixtures, native GNU Rust and one Cargo
@@ -24,10 +24,10 @@ replacement desktop, second login or automatic graphical startup.
 
 ## Provision a chat-only or desktop-capable container
 
-- [ ] 1. Define the sealed mode and desktop operations.
-  - **After:** none. **Files:** `P/{identity_sled,browser_desktop,mod}.rs`.
+- [x] 1. Define the sealed mode and desktop operations.
+  - **After:** none. **Files:** `P/{identity_sled,browser_desktop,mod}.rs`, `crates/op-blob/src/descriptor.rs`, `crates/op-plugins/Cargo.toml`, `Cargo.lock`, `vendor/xdg-desktop-portal/`.
   - **Accept:** Share one `DesktopMode` (`off`, `on_demand`) between human provisioning and settings. Register `browser_desktop` through `PluginReg`. Declare `open({})`, `set_mode`, private lifecycle state and independent view, start, control and configure capabilities. Mode and carrier access grant none of them.
-  - **Verify:** Validate generated declarations. Reject caller-supplied target, display, adapter, credential, unknown mode, unknown fields and implicit authority. Only the empty object opens a viewer.
+  - **Verify:** Validate the typed declarations after a seal round trip, including upstream portal signatures and stable provisioning field numbers. Reject caller-supplied target, display, adapter, credential, unknown mode, unknown fields and implicit authority. Only the empty object opens a viewer.
   - _Requirements: 1.1, 1.3, 4.1, 6.2, 7.1, 7.3_
 
 - [ ] 2. Carry the provisioning choice through the active human owner.

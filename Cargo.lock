@@ -6788,6 +6788,7 @@ dependencies = [
  "uuid",
  "xattr",
  "zbus",
+ "zbus_xml",
 ]
 
 [[package]]

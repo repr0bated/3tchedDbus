@@ -1,6 +1,6 @@
 # Requirements — Browser Desktop — V1
 
-**Status:** Revised for owner review, 2026-12-17. Spec ID: `browser-desktop`.
+**Status:** Approved 2026-12-17. Spec ID: `browser-desktop`.
 This revision supersedes the XFCE-only assumption in the unshipped V1.
 It does not grant access, change a running identity or authorize deployment.
 
@@ -402,6 +402,6 @@ npm run build:container
 On 2026-12-17 the owner approved the private guest, optional control, persistent
 applications and chatbot background canvas. The subsequent direction to use
 Gnoppix's existing desktop supersedes the XFCE-specific choice. The updated
-[design](design.md) and [tasks](tasks.md) cover both protocols, provisioning
-and post-provision changes, and host capacity. Review the proposed Off default
-and graceful shutdown semantics before implementation.
+[design](design.md) and [tasks](tasks.md) were approved on 2026-12-17,
+including both display protocols, Off by default, post-provision changes,
+graceful shutdown and host capacity limits.

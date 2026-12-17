@@ -2,6 +2,22 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-17 06:53Z — Codex `browser-desktop-v1` — typed desktop contracts
+
+`dev` base `b06f6b28`. [Task 1](.kiro/specs/browser-desktop/tasks.md) defines
+`browser_desktop` through `PluginReg`, with private policy/phase, separate
+permissions, typed `open` and `set_mode`, and shared provisioning `desktop_mode`.
+The sealer orders new provisioning fields after the original protobuf tags.
+The four XDG portal XML inputs and license matched upstream release 1.22.2
+(commit `0340706c212713ed76c5303417dea4c6ebd8edca`) by Git blob ID.
+No live operations, catalog publication, grants or deployment. The chatbot
+mount metadata was inaccessible (EACCES); no alternate identity used.
+Build and tests not run under manual policy. On request, run
+`cargo test --locked --target x86_64-unknown-linux-gnu -p op-plugins --lib browser_desktop`.
+Next after review: task 2, carry the selection through human provisioning
+without enabling service or subsidiary desktops. Do not treat schema presence
+as runtime support.
+
 ## 2026-12-17 06:26Z — Codex `browser-desktop-v1` — revised for Gnoppix and graphics policy
 
 Owner replaced the fixed XFCE assumption and requested a no-graphics switch at provisioning and later. [Requirements](.kiro/specs/browser-desktop/requirements.md), [design](.kiro/specs/browser-desktop/design.md) and [38 tasks](.kiro/specs/browser-desktop/tasks.md) supersede the 27-task draft at `396d3af76f`. Baseline `dev` `b47c4a3`; sources: `runtime_identity_owner.rs`, `runtime_identity_native.rs`, `deploy/seed/make-gnoppix-seed.sh`, XDG ScreenCast and RemoteDesktop contracts. The installed desktop is owner-reported; environment, protocol and launch policy unverified. Host view is `host_session`; reading the `3tchedChatbot` mount declaration returned EACCES before any guest method could be called. No alternate identity or grant change. Specs only, no implementation, tests, builds or deployment. Next: review Off default, confirmed graceful disable, host admission limits and adapter tasks; obtain guest evidence only through authorized access.
@@ -623,7 +639,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
-| Codex `browser-desktop-v1` | `.kiro/specs/browser-desktop/` | WAITING — updated V1 for Gnoppix, X11/Wayland, Desktop Off/On demand and capacity. Revised design and 38 tasks awaiting owner review. | 2026-12-17 06:26Z |
+| Codex `browser-desktop-v1` | `crates/op-plugins/`, `crates/op-blob/src/descriptor.rs`, `Cargo.lock`, `vendor/xdg-desktop-portal/`, `.kiro/specs/browser-desktop/` | WAITING — task 1 implemented in source only. Task 2 is the human provisioning path. | 2026-12-17 06:53Z |
 | Claude `wiki-refresh-20261214` | Wiki and crate graph refresh after every dev commit | DONE — post-commit background refresh, stub-free generator, event references removed from the book. | 2026-12-14 12:28Z |
 | Codex `picker-label-461` | OD-130 chat picker identity label and login reconciliation | WAITING — 463 active, Jeremy on 461 pending normal login. Reconcile the watcher and upgrade receipt before another change. No grant changes. | 2026-12-14 09:42Z |
 | Codex `picker-release-v4` | OD-130 Golden v4 picker release | 461 live on host and Jeremy root 373, supervision restored. Outer login result unknown. Backend publication blocked by inherited history. | 2026-12-14 09:29Z |

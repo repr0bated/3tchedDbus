@@ -22,6 +22,7 @@ pub mod antigravity;
 pub mod antigravity_chat;
 pub mod btrfs_plugin;
 pub mod browser_carrier;
+pub mod browser_desktop;
 pub mod chat_response;
 pub mod chat_response_methods;
 pub mod chat_sdk;
