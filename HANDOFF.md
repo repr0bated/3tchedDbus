@@ -963,6 +963,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
+| Claude `gnoppix-chat-isolation` | Gnoppix chat routing: `crates/op-grpc-bridge/src/runtime_chat.rs` `agent_alias_for_caller` only. Not the browser desktop (OMP, tasks 13–38), not the slow chat page (OMP), not `gateway_picker.rs` (picker owner). | ACTIVE — source only on dev. No grants, gateway config, reseal, release or live changes. | 2026-12-17 22:20Z |
 | Claude `turn-tracked-canvas` | Chat turn canvas from tracked calls: `op-plugins` chat_sdk `TurnOutput`, `op-grpc-bridge` chat_stream, identity_mcp, gateway_chat, turn_view, container_ui_door; `deploy/provisioning/identity-gateway-config.sh` agent list | WAITING — source committed on dev, `cargo check` clean. Reseal/release and the live gateway config change wait for Jeremy's yes. | 2026-12-17 22:50Z |
 | Codex `browser-desktop-16` | DesktopWire: guest door, mounted settings and host stop evidence. | ACTIVE — task 16 only. Source and regression definitions; no checks, live changes, guest packaging or permissions. | 2026-12-17 19:10Z |
 | Codex `browser-desktop-15` | DesktopWire: `op-grpc-bridge`, `_3tched-fs` and `op-cozo-store` mode mutation, confirmation and admission fence. | HANDED — 16/38 in source only. No checks, configuration or live changes. Next: task 16. | 2026-12-17 19:08Z |
