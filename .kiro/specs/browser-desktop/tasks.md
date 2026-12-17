@@ -42,7 +42,8 @@ replacement desktop, second login or automatic graphical startup.
   - **Verify:** Retry adoption after a later policy change, alter a replayed choice, race two revisions and restore after interruption. Preserve policy through login, rename and same-binding upgrade; never inherit it on foreign replacement.
   - _Requirements: 1.2, 6.2, 7.1, 7.3, 7.5_
 
-- [ ] 4. Expose the provisioning switch to authorized operators.
+- [x] 4. Expose the provisioning switch to authorized operators.
+  - **Source only:** The 3tched.com changes remain uncommitted pending approval for that repository’s required pre-commit checks.
   - **After:** 3. **Files:** `UI/shell/{ChatCanvas.svelte,DesktopProvisioning.svelte,DesktopProvisioning.test.ts}`, `UI/app/session.ts`.
   - **Accept:** Present the schema-derived **Desktop: Off (no graphics) / On demand** choice in the trusted human provisioning flow. Show the effective choice before submission and use the existing sealed preparation and provision methods. Render only where the operator already has provisioning authority. Never create an alternate provisioning client.
   - **Verify:** Exercise both selections, omission, cancelled submission, stale confirmation and a caller without provisioning authority. No desktop launch, extra identity or accepted local-only setting.
