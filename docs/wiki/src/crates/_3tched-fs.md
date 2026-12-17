@@ -7,7 +7,7 @@
 | Path | `crates/_3tched-fs` |
 | Package | `_3tched-fs` |
 | Workspace member | yes |
-| Source lines | 20614 |
+| Source lines | 20825 |
 | Entry | `crates/_3tched-fs/src/lib.rs` |
 
 ## Crate documentation
@@ -23,9 +23,9 @@ through the mount is the shared-memory object.
 
 - `3tched-fs`
 
-## Top-level modules (21)
+## Top-level modules (22)
 
-`dispatch`, `duplex`, `fuse_buffers`, `fused_mount`, `fuse_duplex`, `fuse_fs`, `fuse_process`, `fuse_publication`, `invocation`, `ipfs`, `mcp`, `model`, `mounted`, `namespace`, `publication`, `remote_duplex`, `source`, `store`, `threetched-surface`, `typed_bindings`, `typed_runtime`
+`dispatch`, `duplex`, `fuse_buffers`, `fuse_desktop`, `fused_mount`, `fuse_duplex`, `fuse_fs`, `fuse_process`, `fuse_publication`, `invocation`, `ipfs`, `mcp`, `model`, `mounted`, `namespace`, `publication`, `remote_duplex`, `source`, `store`, `threetched-surface`, `typed_bindings`, `typed_runtime`
 
 ## Source files
 
@@ -33,6 +33,7 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 
 - `crates/_3tched-fs/src/dispatch.rs`: Public: DEFAULT_BUS_ADDRESS `&str`, struct `CallReceipt`, enum `LungsError`, fn `method_decl`, fn `duplex_stream_decl`, fn `validate_arguments`, fn `read_credential`, fn `call`, fn `call_as_identity`, fn `call_over_socket`, fn `authorize_transport`, fn `validate_engine_receipt`, and 1 more.
 - `crates/_3tched-fs/src/duplex.rs`: Async client for one schema-declared duplex stream projected by 3tchedFS. Public: SHUT_WR_IOCTL `u32`, ABORT_IOCTL `u32`, struct `Unsupported`, struct `Duplex`.
+- `crates/_3tched-fs/src/fuse_desktop.rs`: Per-description desktop rendezvous. No key is placed in a process-wide Public: struct `DesktopExchange`.
 - `crates/_3tched-fs/src/fused_mount.rs`: Inspect the identity namespace owned by the existing host mount service. Public: FUSED_MOUNTPOINT `&str`, fn `existing_identity_mount`.
 - `crates/_3tched-fs/src/fuse_duplex.rs`: Descriptor table for schema-derived opaque duplex byte streams.
 - `crates/_3tched-fs/src/fuse_fs.rs`: Public: BIND_CALL_IOCTL `u32`, CANCEL_CALL_IOCTL `u32`, SHUT_WR_STREAM_IOCTL `u32`, ABORT_STREAM_IOCTL `u32`, trait `LocalExecutor`, trait `BoundDuplexStream`, trait `BoundLocalCall`, enum `Lungs`, struct `TypedFuse`.
@@ -43,7 +44,7 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/_3tched-fs/src/lib.rs`: Shared binary discovery, bounded execution, and the fused filesystem. Public: mod `dispatch`, mod `duplex`, mod `fuse_fs`, mod `fuse_process`, mod `ipfs`, mod `model`, mod `mounted`, mod `namespace`, mod `publication`, mod `source`, mod `store`, mod `threetched_surface`.
 - `crates/_3tched-fs/src/mcp.rs`: The identity's built-in MCP server. Public: enum `Surface`, struct `Toolset`, struct `IdentityMcp`.
 - `crates/_3tched-fs/src/model.rs`: Public: FORMAT_VERSION `&str`, enum `StateValueScope`, struct `TypedObjectBlob`, struct `PluginSchema`, struct `FieldSchema`, enum `FieldType`, struct `ReadOnlyCondition`, enum `Constraint`, struct `MethodDecl`, struct `DuplexStreamDecl`, enum `SideEffect`, struct `SignalDecl`, and 3 more.
-- `crates/_3tched-fs/src/mounted.rs`: Direct operation access through the mounted identity namespace. No backend fallback. Public: BIND_CALL_IOCTL `u32`, CANCEL_CALL_IOCTL `u32`, enum `IdentityMode`, struct `MountedDiagnostic`, struct `MountedNamespace`.
+- `crates/_3tched-fs/src/mounted.rs`: Direct operation access through the mounted identity namespace. No backend fallback. Public: BIND_CALL_IOCTL `u32`, CANCEL_CALL_IOCTL `u32`, enum `IdentityMode`, struct `MountedDiagnostic`, struct `BrowserTls`, struct `BrowserCarrier`, struct `MountedNamespace`.
 - `crates/_3tched-fs/src/namespace.rs`: Public: ROOT_INO `u64`, enum `MountIdentity`, enum `Surface`, enum `FileSource`, enum `ProjectionTarget`, struct `Namespace`, struct `Node`, enum `NodeKind`, struct `WriteTarget`, fn `encode_component`.
 - `crates/_3tched-fs/src/publication.rs`: Read-only projection. One opened file binds one native caller. No method, Public: NODE `&str`, MAX_DOCUMENT `usize`, fn `binding_tag`, type `PluginPins`, HEARTBEAT `std`, enum `Request`, type `Pending`, trait `Readiness`, trait `Source`, struct `Reader`.
 - `crates/_3tched-fs/src/remote_duplex.rs`: Bounded client side of a schema-declared duplex stream over the existing

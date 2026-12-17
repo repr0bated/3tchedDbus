@@ -22,11 +22,10 @@ It does not grant access, change a running identity or authorize deployment.
 - Failures, deadlines and privacy (R1–R6)
 - Validation and release boundaries
 
-## Tasks: 1 of 38 done
+## Tasks: 2 of 38 done
 
 Open tasks (first line of each, up to 20):
 
-- 2. Carry the provisioning choice through the active human owner.
 - 3. Persist initial policy and subsequent revisions atomically.
 - 4. Expose the provisioning switch to authorized operators.
 - 5. Preserve exact mounted-stream provenance through TLS upgrade.
@@ -46,4 +45,5 @@ Open tasks (first line of each, up to 20):
 - 19. Implement the shared bounded desktop wire format.
 - 20. Restrict the WebSocket upgrade to the mounted workspace origin.
 - 21. Connect the door, mounted receipt and guarded agent.
+- 22. Capture a verified native X11 screen.
 

@@ -12,7 +12,7 @@ Specs are design records. A checked task does not show that it was built or depl
 | [3tchedfs-threetchedfs](3tchedfs-threetchedfs.md) | 0 of 12 | REQUIREMENTS APPROVED FOR DESIGN |
 | [agent-orchestration-center](agent-orchestration-center.md) | 5 of 80 |  |
 | [ai-sdk-door-adapter](ai-sdk-door-adapter.md) | 0 of 13 |  |
-| [browser-desktop](browser-desktop.md) | 1 of 38 |  |
+| [browser-desktop](browser-desktop.md) | 2 of 38 |  |
 | [browser-lungs-handoff](browser-lungs-handoff.md) | 8 of 10 |  |
 | [chat-canvas-ui](chat-canvas-ui.md) | 7 of 11 |  |
 | [cockpit-container](cockpit-container.md) | 0 of 16 |  |
