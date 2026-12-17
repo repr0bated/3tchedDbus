@@ -76,7 +76,7 @@ capture_pair() {
 # the directory under its bind mount can survive across Golden releases.
 RETIRED_CHAT_BINARIES=(chat-route op-chat-responder)
 record_build_receipt() {
-    local digest=$1 commit=$2 dirty=$3 artifacts='{}' path name sha tmp
+    local digest=$1 commit=$2 dirty=$3 artifacts='{}' path name sha tmp partial
     [[ $(source_digest "$SOURCE_REPO") == "$digest" ]] || die 'source changed during the build; receipt refused'
     for name in "${RETIRED_CHAT_BINARIES[@]}"; do
         rm -f -- "$WORK$NATIVE_ARTIFACT_DIR/$name" || die "cannot retire $name"
@@ -86,10 +86,15 @@ record_build_receipt() {
         artifacts=$(jq -c --arg name "$name" --arg sha "$sha" '. + {($name):$sha}' <<<"$artifacts")
     done < <(find "$WORK$NATIVE_ARTIFACT_DIR" -maxdepth 1 -type f -executable -print0)
     jq -e 'has("op-grpc-bridge") and has("3tched-fs") and has("opblob")' <<<"$artifacts" >/dev/null || die 'required build artifacts absent'
+    # A dev-release compiles only some packages; the receipt names them, so it
+    # never claims every artifact was rebuilt from this source.
+    partial=$(printf '%s\n' "${DEV_PACKAGES[@]}" | jq -R . | jq -sc 'map(select(length>0))')
     tmp=$(mktemp "$WORK/opt/op-build/.execution-receipt.XXXXXX")
     jq -n --arg commit "$commit" --argjson dirty "$dirty" --arg repo "$SOURCE_REPO" --arg digest "$digest" \
         --arg artifact_dir "$NATIVE_ARTIFACT_DIR" --arg at "$(date -u +%FT%TZ)" --argjson artifacts "$artifacts" \
-        '{version:1,exit:0,source_commit:$commit,source_dirty:$dirty,source_repo:$repo,source_digest:$digest,artifact_dir:$artifact_dir,artifacts:$artifacts,finished_at:$at}' >"$tmp"
+        --argjson partial "$partial" \
+        '{version:1,exit:0,source_commit:$commit,source_dirty:$dirty,source_repo:$repo,source_digest:$digest,artifact_dir:$artifact_dir,artifacts:$artifacts,finished_at:$at}
+         + (if ($partial|length) > 0 then {partial_packages:$partial} else {} end)' >"$tmp"
     sync -f "$tmp"; mv -T "$tmp" "$WORK/opt/op-build/execution-receipt.json"; sync -f "$WORK/opt/op-build"
 }
 # verify_build_receipt BASE [SOURCE_ROOT]: the source digest is checked only when

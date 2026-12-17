@@ -11,6 +11,8 @@ export LC_ALL
 umask 022
 SCRIPT_DIR=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd)
 APPLY=0 WITH_BUILD=0 VERB=plan MOUNT_POINT= STAGE=
+# dev-release: only these workspace packages are compiled (cargo -p each).
+DEV_PACKAGES=()
 REVIEWED_REMOVALS=
 STAGE_FILE=${GOLDEN_STAGE_FILE:-/etc/op-dbus/env/OP_RELEASE_STAGE}
 JOBS=${GOLDEN_CARGO_JOBS:-}
@@ -90,8 +92,13 @@ atomic_state() {
 }
 usage() {
     cat <<'EOF'
-Usage: golden.sh [--apply|--dry-run] [--with-build] [--jobs N] [--mount PATH] [--force] [--allow-catalog-change] [--reviewed-removals ID[,ID...]] [--stage development|production] VERB
-Verbs: status plan init build seal cut release rotate rollback catalog-prepare mount-overlay activate activate-fuse deploy project recover prune
+Usage: golden.sh [--apply|--dry-run] [--with-build] [--jobs N] [--mount PATH] [--force] [--allow-catalog-change] [--reviewed-removals ID[,ID...]] [--stage development|production] [-p PACKAGE ...] VERB
+Verbs: status plan init build seal cut release rotate rollback catalog-prepare mount-overlay activate activate-fuse deploy dev-release project recover prune
+dev-release -p PACKAGE [-p PACKAGE ...] is everyday development on this host:
+build compiles only the named packages (cargo -p) in the warm build-OS target, so
+every other binary stays from the last build, then seal, cut (readonly snapshot,
+no send/receive) and the usual overlay swap with live/rollback. Its receipt
+records partial_packages. deploy --with-build (whole workspace) is for delivery.
 init verifies the existing writable @opdbus-system-a; it never creates an OS.
 build bind-mounts GOLDEN_SOURCE_REPO (default /srv/git/odbus-verified) at
 /opt/op-build.src, compiles the workspace, then builds the pinned 3tched.com
@@ -143,6 +150,9 @@ parse_args() {
             --force) FORCE=1 ;;
             --allow-catalog-change) ALLOW_CATALOG_CHANGE=1 ;;
             --jobs) [[ $# -ge 2 ]] || die 'missing jobs'; JOBS=$2; shift ;;
+            -p|--package)
+                [[ $# -ge 2 && $2 =~ ^[A-Za-z0-9_-]+$ ]] || die 'package needs a workspace package name'
+                DEV_PACKAGES+=("$2"); shift ;;
             --mount) [[ $# -ge 2 ]] || die 'missing mount'; MOUNT_POINT=$2; shift ;;
             --stage) [[ $# -ge 2 ]] || die 'missing stage'; STAGE=$2; shift ;;
             --reviewed-removals) [[ $# -ge 2 ]] || die 'missing reviewed removals'; REVIEWED_REMOVALS=$2; shift ;;
@@ -155,7 +165,12 @@ parse_args() {
     [[ -n $JOBS ]] || JOBS=$(setting GOLDEN_CARGO_JOBS "$(default_cargo_jobs)")
     [[ $JOBS =~ ^[1-9][0-9]*$ ]] || die 'jobs must be positive'
     case $STAGE in ''|development|production) ;; *) die 'stage must be development or production';; esac
-    case $VERB in status|plan|init|build|seal|cut|release|rotate|rollback|catalog-prepare|mount-overlay|activate|activate-fuse|deploy|project|recover|prune) ;; *) die "unknown verb: $VERB";; esac
+    case $VERB in status|plan|init|build|seal|cut|release|rotate|rollback|catalog-prepare|mount-overlay|activate|activate-fuse|deploy|dev-release|project|recover|prune) ;; *) die "unknown verb: $VERB";; esac
+    if [[ $VERB == dev-release ]]; then
+        ((${#DEV_PACKAGES[@]})) || die 'dev-release needs at least one -p PACKAGE; a full workspace build is the delivery path (deploy --with-build)'
+    else
+        ((${#DEV_PACKAGES[@]} == 0)) || die '-p/--package is only for dev-release'
+    fi
 }
 print_status() {
     printf 'work=%s\nrelease_root=%s\nstate=%s\nlive=%s\nrollback=%s\n' "$WORK" "$ROOT" "$STATE" "$LIVE" "$ROLLBACK"
@@ -213,7 +228,12 @@ plan_build() {
     plan_preflight
     would "bind $SOURCE_REPO at $WORK/opt/op-build.src (retained copy renamed once, kept); chroot $WORK; cd /opt/op-build.src"
     would "build caches in nested subvolume $WORK$BUILD_CACHE: ccache gcc/g++ and sccache rustc (installed into the build OS if absent); target librocksdb.a harvested first, then linked via ROCKSDB_LIB_DIR"
-    would "paired retained schema capture; native --target x86_64-unknown-linux-gnu; CXXFLAGS='$BUILD_CXXFLAGS'; cargo build --workspace ${GOLDEN_EXCLUDES[*]} --release -j$JOBS"
+    local scope="--workspace ${GOLDEN_EXCLUDES[*]}" package
+    if ((${#DEV_PACKAGES[@]})); then
+        scope=; for package in "${DEV_PACKAGES[@]}"; do scope+="-p $package "; done
+        scope+="(dev-release: other binaries stay from the last build)"
+    fi
+    would "paired retained schema capture; native --target x86_64-unknown-linux-gnu; CXXFLAGS='$BUILD_CXXFLAGS'; cargo build $scope --release -j$JOBS"
     plan_ui_build
 }
 do_build() {
@@ -261,6 +281,14 @@ do_build() {
         CCACHE_MAXSIZE=20G CCACHE_COMPILERCHECK=content)
     local sccache_line
     while IFS= read -r sccache_line; do [[ -z $sccache_line ]] || cache_env+=("$sccache_line"); done < <(sccache_env)
+    # Delivery builds the whole workspace; dev-release builds only its packages
+    # in the same warm target, so every other artifact stays from the last build.
+    local cargo_scope=(--workspace "${GOLDEN_EXCLUDES[@]}") package
+    if ((${#DEV_PACKAGES[@]})); then
+        cargo_scope=()
+        for package in "${DEV_PACKAGES[@]}"; do cargo_scope+=(-p "$package"); done
+        log "dev-release: compiling only ${DEV_PACKAGES[*]}"
+    fi
     jq -n --arg commit "$commit" --argjson dirty "$dirty" --arg repo "$SOURCE_REPO" --arg digest "$digest" \
         '{exit:null,phase:"building",source_commit:$commit,source_dirty:$dirty,source_repo:$repo,source_digest:$digest}' \
         >"$WORK/opt/op-build/execution-receipt.json"
@@ -274,10 +302,10 @@ do_build() {
             THREETCHED_CAPTURE_BIN="$CAPTURE_BIN" THREETCHED_CAPTURE_MANIFEST="$CAPTURE_MANIFEST" \
             THREETCHED_CONFIG_DIR="$CAPTURE_CONFIG" "${cache_env[@]}" \
             HOME=/root PATH=/root/.cargo/bin:/usr/local/bin:/usr/bin:/bin \
-            sh -c 'cd /opt/op-build.src && /root/.cargo/bin/cargo build --workspace "$@"; rc=$?
+            sh -c 'cd /opt/op-build.src && /root/.cargo/bin/cargo build "$@"; rc=$?
                 [ -z "${RUSTC_WRAPPER:-}" ] || "$RUSTC_WRAPPER" --stop-server >/dev/null 2>&1 || true
                 exit "$rc"' sh \
-                "${GOLDEN_EXCLUDES[@]}" --release --target x86_64-unknown-linux-gnu -j"$JOBS" 9>&-
+                "${cargo_scope[@]}" --release --target x86_64-unknown-linux-gnu -j"$JOBS" 9>&-
     )
     rocksdb_cache_harvest "$rocks_dir"
     record_build_receipt "$digest" "$commit" "$dirty"
@@ -387,6 +415,24 @@ do_deploy() {
     do_catalog_prepare
     deploy_candidate
 }
+# Owner (2026-12-17): everyday development on antix1 releases with dev-release.
+# It compiles only the named packages in the warm build-OS target (all other
+# artifacts stay from the last build), restages the pinned UI and units, seals
+# (an unchanged catalog verifies in place; removals still stop for review), then
+# cuts a readonly CoW snapshot of the build OS and swaps the overlay with the
+# usual live/rollback pair. No btrfs send/receive. The full workspace build plus
+# send/receive (deploy --with-build) is the delivery path for clients.
+do_dev_release() {
+    if [[ $APPLY != 1 ]]; then
+        plan_build
+        would 'seal: verify the staged catalog, or seal a new one (stops on plugin removals unless --reviewed-removals)'
+        do_deploy
+        return
+    fi
+    do_build
+    record_catalog_seal
+    do_deploy
+}
 # The release stage is the operator's, given at deployment; the bridge reads it
 # at start (activation restarts it). Root-owned 0600, written atomically.
 print_stage() {
@@ -433,6 +479,7 @@ main() {
         recover) do_recover ;;
         project) do_project ;;
         deploy) do_deploy ;;
+        dev-release) do_dev_release ;;
         prune) [[ $APPLY != 1 ]] || { require_lifecycle_lock; tx_no_pending; }; prune_releases; prune_catalog_befores ;;
     esac
 }

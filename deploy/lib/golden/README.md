@@ -51,7 +51,22 @@ the default; `--apply` is required for every mutation.
 ./activate-golden.sh mount-overlay        # refuses a differing existing mount
 ./activate-golden.sh activate             # enabled-service plan
 ./activate-golden.sh deploy --with-build  # build, cut, activate, replace aliases
+./activate-golden.sh dev-release -p op-grpc-bridge --apply  # everyday dev release
 ```
+
+### Two release paths (owner decision 2026-12-17)
+
+- **Everyday development on this host: `dev-release`.** `-p PACKAGE` (repeat
+  for each changed package with a binary) compiles only those packages in the
+  warm build-OS target; every other binary stays as the last build left it.
+  The UI, web entry and browser route are restaged as usual, seal runs (an
+  unchanged catalog verifies in seconds; plugin removals still stop for
+  review), then cut takes a readonly CoW snapshot of the build OS and the
+  overlay swaps with the usual live/rollback pair. No btrfs send/receive. The
+  execution receipt records `partial_packages`. Name every package whose
+  binary links a changed library crate, or that binary keeps the old code.
+- **Delivery to a client: `deploy --with-build`** builds the whole workspace,
+  and btrfs send/receive carries the golden snapshot to the client.
 
 Cargo runs from the retained source root with `CXXFLAGS="-include cstdint"`,
 paired verified `THREETCHED_CAPTURE_BIN`/`THREETCHED_CAPTURE_MANIFEST`, an

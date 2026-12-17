@@ -223,6 +223,15 @@ live read-only overlay swap at `/opt/op-dbus/current` (active + previous only;
 `op-release-launch rollback` undoes it). The 2026-09-13 "no deployment script"
 rule above is superseded for this entry point; the transport is still send/receive.
 
+**Owner decision (2026-12-17): two release paths.** Everyday development on
+antix1 uses `sudo ./activate-golden.sh dev-release -p <package> [-p ...] --apply`:
+it builds only the named packages in the warm build-OS target (every other
+binary stays from the last build), seals (seconds when the catalog is
+unchanged), then takes a readonly snapshot and swaps the overlay at
+`/opt/op-dbus/current` with live/rollback kept. Name every package whose binary
+links a changed crate. The full workspace build (`deploy --with-build`) and
+btrfs send/receive are only for deliveries to a client, not everyday development.
+
 `deploy/lib/golden/build-golden.sh` only populates and validates
 `/opt/op-dbus/golden` from already built artifacts and an already sealed,
 persisted catalog. Set `OP_PERSISTED_CATALOG_SOURCE` to use an isolated release
