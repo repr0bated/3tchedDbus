@@ -7,7 +7,7 @@
 | Path | `crates/op-blob` |
 | Package | `op-blob` |
 | Workspace member | yes |
-| Source lines | 3920 |
+| Source lines | 3926 |
 | Entry | `crates/op-blob/src/lib.rs` |
 
 ## Crate documentation

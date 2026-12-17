@@ -11,7 +11,7 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 | [cozo-ublk](cozo-ublk.md) | yes | 947 | (no description in Cargo.toml) |
 | [op-agents](op-agents.md) | yes | 30369 | Secure agent registry and D-Bus agent implementations for op-dbus-v2 |
 | [op-assistant-grpc](op-assistant-grpc.md) | yes | 2962 | gRPC gateway for Assistant integration with D-Bus first transport and RPC fallback |
-| [op-blob](op-blob.md) | yes | 3920 | Schema-driven plugin object blobs: schemars struct -> PluginSchema (single source of truth) -> sealed zero-copy blob (schema + D-Bus/gRPC id |
+| [op-blob](op-blob.md) | yes | 3926 | Schema-driven plugin object blobs: schemars struct -> PluginSchema (single source of truth) -> sealed zero-copy blob (schema + D-Bus/gRPC id |
 | [op-cache](op-cache.md) | yes | 11833 | BTRFS-based caching with NUMA awareness and gRPC services |
 | [op-chat-interface](op-chat-interface.md) | yes | 1615 | Container chat Chat_Route (Rust). Headless chat-route binary woken by op-chat-responder; browser UI stays in 3tched.com. |
 | [op-chat-responder](op-chat-responder.md) | yes | 797 | Out-of-band chat responder service for OP-DBUS chatbot |
@@ -40,7 +40,7 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 | [op-network](op-network.md) | yes | 20940 | Native networking: OpenFlow (all versions, pure Rust), OVSDB JSON-RPC, rtnetlink, Proxmox API, container networking |
 | [op-oscal-subid](op-oscal-subid.md) | yes | 426 | OSCAL subid registry taxonomy: the single source of truth for subid categories, component types and subid validation |
 | [op-plugin-lint](op-plugin-lint.md) | yes | 5039 | Static audit of plugin .rs files against PLUGIN-RENDER-CONTRACT.md |
-| [op-plugins](op-plugins.md) | yes | 169601 | Plugin system with state management, domain plugins, and snowball footprints |
+| [op-plugins](op-plugins.md) | yes | 170036 | Plugin system with state management, domain plugins, and snowball footprints |
 | [op-runit-systemctl](op-runit-systemctl.md) | yes | 997 | D-Bus service for systemctl-to-runit command mapping on Artix Linux |
 | [op-services](op-services.md) | yes | 1429 | System-wide runit service manager |
 | [op-snowball](op-snowball.md) | yes | 5241 | Streaming snowball ledger; timing, vectors, and state are ordinary directories |

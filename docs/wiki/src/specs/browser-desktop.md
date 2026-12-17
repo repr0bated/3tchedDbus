@@ -4,7 +4,7 @@ Spec `browser-desktop`, source `.kiro/specs/browser-desktop/` (design.md, requir
 
 ## Introduction
 
-**Status:** Revised for owner review, 2026-12-17. Spec ID: `browser-desktop`.
+**Status:** Approved 2026-12-17. Spec ID: `browser-desktop`.
 This revision supersedes the XFCE-only assumption in the unshipped V1.
 It does not grant access, change a running identity or authorize deployment.
 
@@ -22,11 +22,10 @@ It does not grant access, change a running identity or authorize deployment.
 - Failures, deadlines and privacy (R1–R6)
 - Validation and release boundaries
 
-## Tasks: 0 of 38 done
+## Tasks: 1 of 38 done
 
 Open tasks (first line of each, up to 20):
 
-- 1. Define the sealed mode and desktop operations.
 - 2. Carry the provisioning choice through the active human owner.
 - 3. Persist initial policy and subsequent revisions atomically.
 - 4. Expose the provisioning switch to authorized operators.
@@ -46,4 +45,5 @@ Open tasks (first line of each, up to 20):
 - 18. Reconcile resident and pending charges after failure or restart.
 - 19. Implement the shared bounded desktop wire format.
 - 20. Restrict the WebSocket upgrade to the mounted workspace origin.
+- 21. Connect the door, mounted receipt and guarded agent.
 
