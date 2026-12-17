@@ -7,7 +7,7 @@
 | Path | `crates/op-plugins` |
 | Package | `op-plugins` |
 | Workspace member | yes |
-| Source lines | 170046 |
+| Source lines | 170037 |
 | Entry | `crates/op-plugins/src/lib.rs` |
 
 ## Crate documentation
@@ -64,7 +64,7 @@ The first 60 of 177 files, in path order.
 - `crates/op-plugins/src/state_plugins/antigravity_chat.rs`: Public: struct `ChatConfig`, struct `NativeBridgeStatus`, struct `TokenRefreshReceipt`, struct `ConfigureInput`, struct `ConfigureOutput`, struct `AntigravityChatState`, struct `AntigravityChatPlugin`.
 - `crates/op-plugins/src/state_plugins/antigravity.rs`: Antigravity SDK provider plugin. Public: struct `VertexAuth`, struct `ApiKey`, struct `ApiKeys`, struct `OauthBridge`, struct `Auth`, struct `Project`, struct `ThinkingConfig`, struct `GenerationDefaultsEntry`, struct `GenerationDefaults`, struct `GenerationConfig`, struct `SafetySetting`, struct `AntigravityAuthStatus`, and 18 more.
 - `crates/op-plugins/src/state_plugins/browser_carrier.rs`: Sealed declaration for the identity container's opaque browser TLS carrier. Public: struct `BrowserCarrierState`, struct `BrowserCarrierPlugin`.
-- `crates/op-plugins/src/state_plugins/browser_desktop.rs`: Sealed policy for the browser's own workspace. The guest owns capture Public: PLUGIN_NAME `&str`, VIEW_CAPABILITY `&str`, START_CAPABILITY `&str`, CONTROL_CAPABILITY `&str`, CONFIGURE_CAPABILITY `&str`, enum `DesktopMode`, enum `DesktopPhase`, struct `BrowserDesktopState`, struct `OpenDesktopInput`, enum `OpenDisposition`, enum `DesktopAccess`, struct `OpenDesktopOutput`, and 4 more.
+- `crates/op-plugins/src/state_plugins/browser_desktop.rs`: Sealed policy for the browser's own workspace. The guest owns capture Public: PLUGIN_NAME `&str`, VIEW_CAPABILITY `&str`, START_CAPABILITY `&str`, CONTROL_CAPABILITY `&str`, CONFIGURE_CAPABILITY `&str`, enum `DesktopPhase`, struct `BrowserDesktopState`, struct `OpenDesktopInput`, enum `OpenDisposition`, enum `DesktopAccess`, struct `OpenDesktopOutput`, struct `StopConfirmation`, and 3 more.
 - `crates/op-plugins/src/state_plugins/btrfs_plugin.rs`: Public: struct `SnapshotInput`, struct `DeviceAddInput`, struct `DeviceRemoveInput`, struct `SubvolumeRecord`, struct `SubvolumeMutationOutput`, struct `DeleteSubvolumeOutput`, struct `ListSubvolumesOutput`, struct `ScrubProgressRecord`, enum `ScrubState`, struct `ScrubOutput`, enum `BalanceState`, struct `BalanceProgressRecord`, and 9 more.
 - `crates/op-plugins/src/state_plugins/chat_response_methods.rs`: Typed method contracts and pure rules for `chat_response`: input bounds, Public: GENESIS_DOMAIN `&str`, TURN_DOMAIN `&str`, MAX_TITLE_BYTES `usize`, MAX_MESSAGE_BYTES `usize`, MAX_QUESTION_BYTES `usize`, MAX_CONTEXT_BYTES `usize`, MAX_REASON_BYTES `usize`, MAX_LIST_ITEMS `usize`, MAX_LIST_ITEM_BYTES `usize`, MAX_ACTION_BYTES `usize`, MAX_VIEW_BYTES `usize`, MAX_TURN_BYTES `usize`, and 47 more.
 - `crates/op-plugins/src/state_plugins/chat_response.rs`: Chat response plugin (OD-90 stage 1). Public: PLUGIN_ID `&str`, PLUGIN_VERSION `&str`, RESPOND_CAPABILITY `&str`, READ_CAPABILITY `&str`, SUBMIT_CAPABILITY `&str`, RESPONSE_COMMITTED_SIGNAL `&str`, enum `MessageType`, enum `RefusalCategory`, enum `ResponseContent`, struct `ChatTurn`, struct `ConversationSummary`, struct `ResponseCommittedSignal`, and 5 more.
