@@ -801,12 +801,12 @@
           "op-perspective-tls-projector"
         ],
         "has_lib": true,
-        "rs_files": 296,
-        "loc": 178143,
-        "tests": 1026,
+        "rs_files": 297,
+        "loc": 178486,
+        "tests": 1031,
         "unsafe_refs": 331,
         "todo": 144,
-        "unwrap_expect": 2562
+        "unwrap_expect": 2576
       }
     },
     {
@@ -2377,8 +2377,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-17T07:51:10Z",
-        "commit": "6fb4fefbbb73c7144d692f2b5703b3f9ce5d671d",
+        "generated_at": "2026-12-17T07:59:22Z",
+        "commit": "dd9b49284370940f9a6f62ef241fb78716d1a8e6",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -6857,7 +6857,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1622
+        "loc": 1628
       }
     },
     {
@@ -6875,7 +6875,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 274
+        "loc": 294
       }
     },
     {
@@ -7128,6 +7128,15 @@
         "crate": "op-grpc-bridge",
         "kind": "src",
         "loc": 446
+      }
+    },
+    {
+      "id": "mod:crates/op-grpc-bridge/src/desktop_socket.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-grpc-bridge",
+        "kind": "src",
+        "loc": 317
       }
     },
     {
@@ -22202,6 +22211,12 @@
     {
       "src": "crate:op-grpc-bridge",
       "rel": "contains",
+      "dst": "mod:crates/op-grpc-bridge/src/desktop_socket.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-grpc-bridge",
+      "rel": "contains",
       "dst": "mod:crates/op-grpc-bridge/src/desktop_wire.rs",
       "props": {}
     },
@@ -35249,6 +35264,14 @@
       "src": "mod:crates/op-grpc-bridge/src/desktop_capacity.rs",
       "rel": "imports",
       "dst": "crate:op-cozo-store",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-grpc-bridge/src/desktop_socket.rs",
+      "rel": "imports",
+      "dst": "crate:op-identity",
       "props": {
         "refs": 1
       }
