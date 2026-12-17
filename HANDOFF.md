@@ -2,6 +2,14 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-17 14:40Z — Claude `gnoppix-crd-review` — CRD retirement ran once: outcome unknown, guest unchanged
+
+- At the owner's word, root wrote `/var/lib/op-dbus/gnoppix-crd-retirement/c789fa52-408e-87e2-b26f-b949c633019f.json` (0600 root, sha256 `4df9a1c39ee6eab9aeab6aa6c193e0382f9cd3cfcdccc9e151c5c651bf4c2a2f`, issued 14:34:01Z, expires 14:49:01Z) and the call ran once through 3tchedChatbot's 3tchedFS mount at 14:34:08Z.
+- Receipt: the descriptor returned EIO. Bridge: operation `c8ba7a08-7fa1-48bb-b904-feeda1a86ff5`, chatbot ledger 10174 attempt, 10175 running, 10176 terminal `unknown` / `backend_or_publication_unknown`, 10177 `outcome_unknown`. The dispatch reached the container exec, so reservation `c789fa52…` is consumed. Never resend.
+- Guest unchanged (host-side reads only): CRD processes running, `chrome-remote-desktop@gnoppix.service` still enabled, package still installed.
+- Likely cause: `op-guest-backend` `retire_crd::local_identity` requires `/run` to be root-owned with `mode & 0o022 == 0`. Gnoppix's `/run` is a tmpfs mounted with no `mode=`, so it is 1777, and the guest half stops before it opens the system bus. `prepare-gnoppix-template.sh` makes the rootfs `/run` 0755, but the tmpfs over it hides that. Every later attempt fails the same way until the guest `/run` is 0755.
+- Not done, each waiting for the owner: removing the retire grant and the approval file (runbook), any fix to the guest `/run` mount, and any new reservation/release/run.
+
 ## 2026-12-17 14:15Z — Claude `gnoppix-crd-review` — Gnoppix root upgrade is committed
 
 - Read a copy of `identity-cozo` (never the live DB) with a throwaway reader outside the repo. Gnoppix (`c56fdfc5…`) native-root journal: `native-upgrade-2052dccb9222d45fac3d5f500ed149caf79c7427a8d44924a3e2aabd2ee30ef8`, phase `identity-committed`, `committed_revision` 3 (expected revision 2), new root `420d4d6b-4178-3949-bc92-d17e85c9e622` (subvol 381), old root `75523d06-…` kept as `.Gnoppix.upgrade-2052dccb…`. The 12:00Z `method_outcome_unknown` was only the login call's reply; nothing to settle. The 13:55Z attempt never dispatched.
@@ -825,7 +833,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
-| Claude `gnoppix-crd-review` | Review of e04ba209: `runtime_identity_retirement.rs`, `runtime_fuse.rs` retirement mount, `op-guest-backend` retire_crd/crd_systemd/crd_packagekit, FUSEFS.md runbook | HANDED — review done, fixes 4b93d984, 2968397b, 34a5f11e and 53414421 pushed. Golden release 478 (`b6ee8f38`) live; Gnoppix root upgrade committed (revision 3, plan `2052dccb…`); login upgrade settings restored; Gnoppix owns 3tchedChatbot and retire grant live (14:15Z entry). Next: root approval file and the one run, each waiting for the owner. | 2026-12-17 14:15Z |
+| Claude `gnoppix-crd-review` | Review of e04ba209: `runtime_identity_retirement.rs`, `runtime_fuse.rs` retirement mount, `op-guest-backend` retire_crd/crd_systemd/crd_packagekit, FUSEFS.md runbook | HANDED — review done, fixes 4b93d984, 2968397b, 34a5f11e and 53414421 pushed. Golden release 478 (`b6ee8f38`) live. Retirement ran once 14:34Z: outcome unknown, reservation consumed, CRD unchanged; guest `/run` is 1777 so the guest half refuses (14:40Z entry). Waiting for the owner on removing the retire grant and approval file. | 2026-12-17 14:40Z |
 | Codex `gnoppix-crd-retire` | RuntimeAdmission: identity_sled schema, bridge owner/admission, operator instructions and shared record. ProvisioningIntegration: op-plugins guest runner. | ACTIVE — host source handed to Main; coordinated review and publication pending. No approval file, grants, deployment or guest actions. | 2026-12-17 09:27Z |
 | Codex `browser-desktop-v1` | `.kiro/specs/browser-desktop/`, `op-plugins`, `op-cozo-store`, `_3tched-fs`, `op-grpc-bridge`, 3tched.com container chat | BLOCKED — 13/38 implemented in source only, not tested or deployed. Task 13 awaits approval for restricted D-Bus service and guest policy/packaging. | 2026-12-17 09:02Z |
 | Claude `wiki-refresh-20261214` | Wiki and crate graph refresh after every dev commit | DONE — post-commit background refresh, stub-free generator, event references removed from the book. | 2026-12-14 12:28Z |
