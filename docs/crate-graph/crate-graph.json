@@ -802,7 +802,7 @@
         ],
         "has_lib": true,
         "rs_files": 303,
-        "loc": 182384,
+        "loc": 182414,
         "tests": 1074,
         "unsafe_refs": 337,
         "todo": 144,
@@ -2377,8 +2377,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-17T19:41:42Z",
-        "commit": "3e2d5a0e8f51034531e7c5e5562fb3841a4da82f",
+        "generated_at": "2026-12-17T19:51:57Z",
+        "commit": "d37b69e920d107bb9451bff0a63d201fdc1ebfce",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -7190,7 +7190,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 139
+        "loc": 169
       }
     },
     {
