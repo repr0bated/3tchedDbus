@@ -11,10 +11,10 @@ and `desktop_socket` modules have no live consumer until tasks 13, 21 and 25
 connect the guest, door and browser. Unused-code warnings are possible but
 unverified; Clippy has not run.
 
-Progress requires authorized Gnoppix session and ownership evidence, separate
-approval for native dependencies and for optional guest packaging, and approval
-for the UI repository’s mandatory pre-commit checks. Updating the release pin
-is a later, separate gate.
+The [owner-reported Gnoppix fixture](requirements.md) is not live verification
+or startup authority. Native dependencies, optional guest packaging, live
+changes and the UI repository’s mandatory pre-commit checks require separate
+approval. Updating the release pin is a later, separate gate.
 
 ## Execution rules
 
@@ -109,7 +109,7 @@ is a later, separate gate.
 - [ ] 12. Resolve the real Gnoppix session without selecting a desktop brand.
   - **After:** 11. **Files:** `B/{lib,desktop_workspace,desktop_adapter}.rs`.
   - **Accept:** Separate installed session inventory, approved start target and live session evidence. Use the guest session/service owner, UID, invocation, namespace, bus and verified peer. Select native X11 or Wayland once. Do not execute discovered entries or trust the ISO name, ambient variables or browser input.
-  - **Verify:** Use authorized Gnoppix fixture evidence. Cover different installed/default/running environments, XWayland alongside Wayland, an inaccessible display, multiple candidates and no live session. Only proven absence permits consideration of startup.
+  - **Verify:** For the reported active guest CRD/Xorg fixture, require typed proof of the designated service invocation, ownership, active peer and user bus before reuse. No duplicate start, takeover or stop. Cover different installed/default/running environments, XWayland alongside Wayland, an inaccessible display, multiple candidates and no live session. Only proven absence permits consideration of startup.
   - _Requirements: 1.2, 2.1–2.3, 2.5, 2.6_
 
 - [ ] 13. Activate an isolated guest agent through a restricted D-Bus handoff.
@@ -252,7 +252,7 @@ is a later, separate gate.
 - [ ] 34. Package the optional guest integration without installing a desktop.
   - **After:** 13, 31, 32; guest packaging approval required. **Files:** `G/{stage-agent.sh,desktop-agent.conf,units/desktop-agent.service,tests/desktop-image.sh}`.
   - **Accept:** Stage the agent, policy and supported adapter dependencies in an isolated offline guest build. Keep each adapter's dependencies independent of chat and the other adapter. Preserve installed packages, desktop defaults, session owner, boot and login policy. No autostart, shared cookie or live seed changes.
-  - **Verify:** Cover Gnoppix, X11-only, Wayland-only, missing native libraries and chat-only fixtures. Reject incompatible boot configuration without rewriting it. Verify no viewer or agent is needed for Off.
+  - **Verify:** Cover Gnoppix, X11-only, Wayland-only, missing native libraries and chat-only fixtures. Reject incompatible boot configuration without rewriting it, including an enabled graphical service with LightDM masked for Off. Verify no viewer or agent is needed for Off.
   - _Requirements: 2.1–2.3, 2.5, 2.6, 6.1, 7.2, 8.1_
 
 - [ ] 35. Exercise the real tracker, mount and both adapter boundaries.

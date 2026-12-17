@@ -138,6 +138,8 @@ The default is `off` for newly provisioned containers.
 - Off means no managed GUI at boot or on login. Preserve Gnoppix's packages,
   home and text-boot configuration. Reject a conflicting auto-start setup in
   preflight instead of claiming a headless guest or changing unrelated services.
+  On the reported Gnoppix fixture the enabled guest CRD service conflicts
+  with no-graphics provisioning even though LightDM is masked.
   A non-graphical door can read or change policy without starting the agent.
 
 ### Change it later
@@ -405,11 +407,15 @@ Keep three facts distinct on Gnoppix and every other guest:
 | Guest-managed default and approved fixed start unit | Which existing session may be started when none is active | Permission to start or authority to replace another session |
 | Guest session manager, process owner, server/compositor peer and output | Which live workspace and protocol can be bound now | Sealed permission to view or control |
 
-The owner reports an installed desktop. The template's ISO example is not a
-runtime observation. Obtain the actual facts from an authorized Gnoppix guest
-before selecting its startup integration. Inspect installation evidence on the
-authorized fixture, not via a new production filesystem crawler. The running
-agent uses guest D-Bus session/service ownership and verified native peers.
+The [owner-reported fixture](requirements.md) identifies an active external
+guest service, not an approved launch target. Its name and state establish
+no display or socket, login1 session, unit ownership, lock state or native
+access. For an explicitly designated service, use typed guest D-Bus checks
+to bind its active invocation and owner to the designated UID, namespace,
+user bus and live native peer. Reuse only after the same ownership, lock and
+access checks as any other session. Never duplicate, take over or stop the
+external service. Inspect installation evidence only on an authorized fixture,
+not via a new production filesystem crawler.
 Do not infer a live desktop from a distribution, executable name, environment
 variable, X socket or `.desktop` file. Never execute a discovered `Exec=` value.
 

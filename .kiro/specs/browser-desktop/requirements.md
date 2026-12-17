@@ -55,12 +55,14 @@ The source baseline is `dev` at `108c85d`, not a claim about a live installation
   describes SNI selection and a lungs receiver; neither is a desktop selector.
   Permission to open the opaque carrier does **not** permit viewing or input.
 - [Gnoppix seed preparation](../../../deploy/seed/make-gnoppix-seed.sh) retains
-  the guest filesystem and selects text boot. The owner reports an installed
-  desktop. Its selected environment, running protocol and capture/input support
-  have not been independently verified. Do not install a second desktop or
-  assume the [optional XFCE installer](../../../deploy/workspace-desktop/install-xfce.sh)
-  describes this guest. The [host CRD launcher](../../../deploy/chrome-remote-desktop/README.md)
-  is unrelated.
+  the guest filesystem and selects text boot. **Owner-reported Gnoppix fixture,
+  not defaults or live verification:** `gnoppix` (UID `1000`) runs `xfce4-session`
+  on Xorg via guest Chrome Remote Desktop. `chrome-remote-desktop@gnoppix.service`
+  is enabled and active; LightDM is masked. This is unrelated to the
+  [host CRD launcher](../../../deploy/chrome-remote-desktop/README.md). Do not
+  install a second desktop or infer the guest setup from the
+  [optional XFCE installer](../../../deploy/workspace-desktop/install-xfce.sh).
+  The report establishes neither native access nor authority to manage the service.
 
 ## Requirements and acceptance criteria
 
