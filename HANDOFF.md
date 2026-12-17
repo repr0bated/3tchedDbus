@@ -2,6 +2,11 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-17 17:58Z — Claude `gnoppix-crd-review` — `cap.desktop.start@v1` granted to Gnoppix
+
+- Jeremy (17:54Z, "add the grant for me"): `cap.desktop.start@v1` added to Gnoppix principal `43eb4baa…` (`gnoppix-evaluation-wg`) in `/etc/opdbus/capability-grants.json` (backup `capability-grants.json.pre-desktop-start-20261217T1755Z`); `/dev/shm` copy rematerialized with it; no other principal or capability changed. `cap.desktop.view@v1` is held by no one.
+- Effect on release 480: none yet. `browser_desktop.open` requires view, and a start is charged only when the guest agent sends `NeedStart`; neither the guest agent nor the launch path exists until tasks 13–14. No desktop started. Spec deltas and the SIGNALS row updated to match.
+
 ## 2026-12-17 17:55Z — Claude `gnoppix-crd-review` — no start grant issued
 
 - Jeremy (17:47Z): no live grant was issued; tasks 13–14 must implement the restricted guest agent and launch path before runtime authorization can be enforced. The browser-desktop delta (`requirements.md`, `tasks.md`) and the SIGNALS row now say so: no `cap.desktop.start@v1` grant is issued and start authorization is not enforceable until tasks 13–14. Live grants checked: no `cap.desktop.start` entry. No grant or live change.
