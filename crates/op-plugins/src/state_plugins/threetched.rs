@@ -218,7 +218,7 @@ fn desktop_surface() -> UiSurface {
     let purpose = serde_json::json!({
         "desktop": 1,
         "member": {
-            "name": "desktopFrame",
+            "name": "DesktopFrame",
             "category": "host",
             "props": [],
             "props_schema": {
