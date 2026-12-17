@@ -408,7 +408,8 @@ async fn tools_list(runtime: &Runtime, caller: &VerifiedCaller) -> Result<Value,
 }
 
 fn excluded(plugin: &str, method: &str) -> bool {
-    (plugin == "chat_sdk" && method == op_plugins::state_plugins::chat_sdk::TURN_METHOD)
+    plugin == op_plugins::state_plugins::browser_desktop::PLUGIN_NAME
+        || (plugin == "chat_sdk" && method == op_plugins::state_plugins::chat_sdk::TURN_METHOD)
         || (plugin == "threetched" && (method == "config" || method.starts_with("config.")))
 }
 

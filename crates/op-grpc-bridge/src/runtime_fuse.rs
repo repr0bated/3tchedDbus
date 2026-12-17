@@ -1530,6 +1530,40 @@ impl RetirementMount {
     }
 }
 
+/// Only the regular operation descriptor can create this proof. A prepared
+/// tool call has a target and a SID1 but is not a settings interaction.
+#[derive(Clone)]
+pub(crate) struct SettingsMount {
+    operation: uuid::Uuid,
+    record: MountRecord,
+}
+
+impl SettingsMount {
+    fn new(runtime: &Runtime, key: uuid::Uuid, operation: uuid::Uuid) -> Result<Self> {
+        let calls = runtime.fuse_calls();
+        let binding = calls.binding_for_mount(key).context("settings mount absent")?;
+        let record = calls.select(&binding)?;
+        ensure!(record.key == key && !*record.detached.borrow(), "settings mount changed");
+        Ok(Self { operation, record })
+    }
+
+    pub(crate) fn admits(&self, caller: &VerifiedCaller, operation: uuid::Uuid) -> bool {
+        self.operation == operation && !*self.record.detached.borrow()
+            && self.record.binding.session_id == caller.session_id
+            && self.record.binding.session_genesis == caller.session_genesis
+    }
+
+    pub(crate) fn native(&self) -> (&str, &str) {
+        (&self.record.binding.native_name, &self.record.binding.native_uuid)
+    }
+
+    pub(crate) fn key(&self) -> uuid::Uuid { self.record.key }
+    pub(crate) fn init_pid(&self) -> u32 { self.record.binding.init_pid }
+    pub(crate) fn detached(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.record.detached.subscribe()
+    }
+}
+
 struct FuseExecutor {
     runtime: Arc<Runtime>,
     caller: VerifiedCaller,
@@ -1812,6 +1846,10 @@ impl LocalExecutor for FuseExecutor {
             {
                 caller.retirement_mount = Some(RetirementMount { operation, mount: self.mount });
             }
+            if crate::runtime_desktop::policy::is_settings(plugin_id, method_name) {
+                caller.settings_mount = Some(SettingsMount::new(&self.runtime, self.mount, operation)
+                    .map_err(|_| LungsError::Refused("direct settings mount required".into()))?);
+            }
             let completed = self
                 .runtime
                 .call(caller, plugin_id, method_name, arguments, operation)
@@ -1834,6 +1872,11 @@ impl LocalExecutor for FuseExecutor {
                 .revalidate_result(&completed, plugin_id, method_name)
                 .await
                 .map_err(|error| runtime_error(&error, operation))?;
+            if crate::runtime_desktop::policy::is_settings(plugin_id, method_name)
+                && !self.runtime.fuse_calls().contains_mount(self.mount)
+            {
+                return Err(LungsError::OutcomeUnknown("desktop settings mount changed".into()));
+            }
             serde_json::to_value(&completed.receipt).map_err(|error| {
                 LungsError::OutcomeUnknown(format!(
                     "operation_id={operation_id}; runtime receipt cannot be encoded: {error}"

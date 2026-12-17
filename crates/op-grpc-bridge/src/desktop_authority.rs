@@ -154,6 +154,24 @@ impl Authority {
         binding: &DesktopBinding,
         revoked: watch::Receiver<bool>,
     ) -> Result<Self> {
+        Self::watch(runtime, caller, binding.init_pid(), binding.expires_at(), revoked)
+    }
+
+    pub(crate) fn settings(
+        runtime: &Runtime,
+        caller: &VerifiedCaller,
+        mount: &crate::runtime_fuse::SettingsMount,
+    ) -> Result<Self> {
+        Self::watch(runtime, caller, mount.init_pid(), i64::MAX, mount.detached())
+    }
+
+    fn watch(
+        runtime: &Runtime,
+        caller: &VerifiedCaller,
+        pid: u32,
+        expires_at: i64,
+        revoked: watch::Receiver<bool>,
+    ) -> Result<Self> {
         let notices = runtime.core().subscribe_commits();
         let mut files = Files::new()?;
         let grants = std::env::var_os("OP_GRANTS_PATH")
@@ -164,14 +182,13 @@ impl Authority {
         files.watch(runtime.catalog_dir(), None)?;
         // Pin before the final namespace/UUID/start-tick check. PID reuse
         // cannot make this descriptor follow another instance.
-        let pid = binding.init_pid();
         ensure!(pid > 0, "desktop owner is missing");
         // SAFETY: pidfd_open accepts scalar arguments and returns a fresh fd.
         let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
         if fd < 0 { return Err(io::Error::last_os_error().into()); }
         let process = AsyncFd::new(unsafe { OwnedFd::from_raw_fd(fd as i32) })?;
         let expiry = caller.claims().expires_at;
-        let expires = if expiry == 0 { binding.expires_at() } else { binding.expires_at().min(expiry) };
+        let expires = if expiry == 0 { expires_at } else { expires_at.min(expiry) };
         Ok(Self { files, process, scope: caller.private_scope(), notices, revoked, expires })
     }
 

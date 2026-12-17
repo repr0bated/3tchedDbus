@@ -1,5 +1,8 @@
-//! Host owner of browser_desktop.open. Only the mounted carrier can supply
-//! a binding. The guest owns the display and never hands this owner any pixels.
+//! Host owner of browser_desktop. Opening a viewer requires the prepared
+//! carrier; settings require only a direct operation on the human's mount.
+
+#[path = "desktop_policy.rs"]
+pub(crate) mod policy;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -60,7 +63,7 @@ pub(crate) fn human_workspace<'a>(
 async fn read_owner(
     runtime: &Runtime,
     caller: &VerifiedCaller,
-    binding: Option<&DesktopBinding>,
+    binding: Option<(&str, &str)>,
 ) -> Result<(Owner, Option<DesktopPolicy>)> {
     let claims = caller.claims();
     ensure!(
@@ -77,7 +80,7 @@ async fn read_owner(
     );
     let store = runtime.identity_store().clone();
     let caller = caller.for_background();
-    let binding = binding.cloned();
+    let binding = binding.map(|(name, uuid)| (name.to_owned(), uuid.to_owned()));
     tokio::task::spawn_blocking(move || {
         // ContainerAuthority already verified the authored SID1 against SHM.
         // Look up that exact durable revision; never rescan the registry for
@@ -97,7 +100,7 @@ async fn read_owner(
                 && caller.claims().wireguard_pubkey == sled.wireguard_pubkey
                 && caller.claims().expires_at == sled.expires_at.unwrap_or(0)
                 && caller.trace_id == sled.trace_id
-                && binding.as_ref().is_none_or(|b| b.native_uuid() == uuid && b.native_name() == name),
+                && binding.as_ref().is_none_or(|(guest, native)| native == uuid && guest == name),
             "desktop binding changed"
         );
         let owner = Owner {
@@ -156,7 +159,8 @@ async fn authorized(
     if !grants.contains(VIEW_CAPABILITY) {
         return Err(DesktopRefusal::Denied);
     }
-    let (owner, policy) = read_owner(runtime, caller, Some(binding)).await.map_err(denied)?;
+    let (owner, policy) = read_owner(runtime, caller, Some((binding.native_name(), binding.native_uuid())))
+        .await.map_err(denied)?;
     if !binding.live() || binding.generation() == 0 || binding.expires_at() <= chrono::Utc::now().timestamp() {
         return Err(DesktopRefusal::Denied);
     }
@@ -186,6 +190,7 @@ fn state_of(policy: Option<&DesktopPolicy>, attached: bool) -> BrowserDesktopSta
 }
 
 pub(crate) struct Reader {
+    claimed: bool,
     pub(crate) owner: Owner,
     pub(crate) hash: String,
     pub(crate) state: BrowserDesktopState,
@@ -205,21 +210,24 @@ pub(crate) async fn reader(runtime: &Runtime, caller: &VerifiedCaller) -> Result
     crate::method_contract_admission::admit_compiled_state_contract(&pinned, PLUGIN_NAME)?;
     ensure!(declaration.required_capability.as_deref() == Some(cap), "desktop seal changed");
     let (owner, policy) = read_owner(runtime, caller, None).await?;
-    let attached = runtime.desktop().context("desktop unavailable")?.attached(&owner)? == Some(true);
+    let view = runtime.desktop().context("desktop unavailable")?.mode_view(
+        Key::for_owner(&owner)?, policy.as_ref().and_then(|p| p.generation.as_ref()),
+    )?;
     Ok(Reader {
+        claimed: view.is_some(),
         owner,
         hash: pinned.schema_hash,
-        state: state_of(policy.as_ref(), attached),
+        state: state_of(policy.as_ref(), view == Some(true)),
     })
 }
 
 /// Couple first hydration to a real retained self-read. Never publish from
 /// startup, catalog traversal, an unrelated principal, or the renderer.
 pub(crate) async fn initial_projection(ctx: &BackendContext<'_>) -> Option<BackendProjection> {
-    let capacity = ctx.runtime.desktop()?;
     let reader = reader(ctx.runtime, ctx.caller).await.ok()?;
-    // The viewer owns its state until its compare-release.
-    if capacity.attached(&reader.owner).ok()?.is_some() { return None; }
+    // Sample ownership and phase together. Re-reading just the claim after
+    // detach could republish a stale Attached observation.
+    if reader.claimed { return None; }
     Some(BackendProjection {
         plugin_id: PLUGIN_NAME.into(),
         object_path: op_plugins::canonical::plugin_path(PLUGIN_NAME),
@@ -362,6 +370,7 @@ impl Open {
             rights: self.rights,
             authority,
             claim,
+            ready: None,
         };
         session.refresh().await?;
         session.decide(|binding| binding.prepare().is_ok())?;
@@ -448,12 +457,14 @@ struct Session {
     rights: Rights,
     authority: Authority,
     claim: Claim,
+    ready: Option<Uuid>,
 }
 
 impl Session {
     async fn observe(&mut self, next: DesktopGeneration) -> Admission<()> {
+        let publication = self.claim.publication().await;
         self.policy = self.capacity.observe_generation(
-            self.runtime.identity_store().clone(), &self.owner, self.policy.revision,
+            publication, self.runtime.identity_store().clone(), &self.owner, self.policy.revision,
             self.policy.generation.clone(), Some(next),
         ).await?;
         Ok(())
@@ -522,6 +533,7 @@ impl Session {
     }
 
     async fn publish_attachment(&mut self) -> Admission<()> {
+        let _publication = self.claim.publication().await;
         if !self.claim.mark_attached(true) { return Err(DesktopRefusal::Denied); }
         let state = serde_json::to_value(state_of(Some(&self.policy), true))
             .map_err(|_| DesktopRefusal::Unavailable)?;
@@ -548,8 +560,10 @@ impl Session {
                 DesktopCommand::Ready { job, generation }
                     if matches_job(self.policy.generation.as_ref(), job) =>
                 {
+                    self.ready = Some(generation);
                     self.observe(DesktopGeneration::Running(generation.to_string())).await?;
                     self.publish_attachment().await?;
+                    self.ready = None;
                     DesktopDecision::Allowed
                 }
                 DesktopCommand::ReserveBytes(bytes) => {
@@ -607,9 +621,16 @@ impl Session {
         drop(guard);
         // Keep the claim until the last observation is committed. Never
         // overwrite an intervening policy/generation or follow a replacement.
-        if self.claim.mark_attached(false) {
+        let _publication = self.claim.publication().await;
+        if self.claim.mark_attached(false) || self.ready.is_some() {
             let owner = self.owner.clone();
             let store = self.runtime.identity_store().clone();
+            // The async observer can lose its viewer while the exact Ready
+            // CAS still commits on the blocking owner. Do not lose that
+            // transition or project a later stop/replacement as this viewer.
+            if let Some(id) = self.ready {
+                self.policy.generation = Some(DesktopGeneration::Running(id.to_string()));
+            }
             if let Ok(Ok(Some(policy))) = tokio::task::spawn_blocking(move || store.read_desktop_policy(&owner)).await
                 && policy == self.policy
             {

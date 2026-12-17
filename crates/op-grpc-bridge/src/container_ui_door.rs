@@ -525,6 +525,11 @@ impl PluginService for UiService {
         &self,
         request: Request<CallMethodRequest>,
     ) -> Result<Response<CallMethodResponse>, Status> {
+        admit_ui_call(
+            &request.get_ref().plugin_id,
+            &request.get_ref().method_name,
+            request.extensions().get::<crate::tls_door::MountedBrowser>().is_some(),
+        )?;
         // The call file allocates its own operation id; do not accept one and
         // silently ignore it.
         if request.metadata().contains_key("x-opdbus-operation-id") {
@@ -672,8 +677,13 @@ impl UiService {
             .get(&method)
             .ok_or_else(|| Status::not_found("method is absent"))?;
         check_capability(declaration, named.iter().map(String::as_str))?;
-        _3tched_fs::dispatch::validate_arguments(declaration, &arguments)
-            .map_err(|error| Status::invalid_argument(error.to_string()))?;
+        _3tched_fs::dispatch::validate_arguments(declaration, &arguments).map_err(|error| {
+            if plugin == DESKTOP_STATE {
+                Status::invalid_argument("invalid desktop settings")
+            } else {
+                Status::invalid_argument(error.to_string())
+            }
+        })?;
         let path = format!(
             "plugins/{}/operations/{}/call",
             _3tched_fs::namespace::encode_component(&plugin),
@@ -696,6 +706,19 @@ impl UiService {
             }
             None => namespace.invoke(&path, arguments),
         };
+        // A mounted diagnostic can include the rejected document. Do not
+        // forward it or let the generic error logger print a confirmation.
+        if plugin == DESKTOP_STATE && let Err(error) = &outcome {
+            if let Some(MountedDiagnostic(diagnostic)) = error.downcast_ref::<MountedDiagnostic>() {
+                let mut safe = json!({"stage": diagnostic["stage"], "error": "desktop settings refused"});
+                if let Some(id) = diagnostic["operation_id"].as_str().and_then(|v| uuid::Uuid::parse_str(v).ok()) {
+                    safe["operation_id"] = id.to_string().into();
+                }
+                outcome = Err(MountedDiagnostic(safe).into());
+            } else {
+                return Ok((unknown_outcome(json!({"stage":"outcome_unknown","error":"desktop settings unavailable"})), None));
+            }
+        }
         if human_attachment
             && let Ok(receipt) = &mut outcome
             && let Some(result) = receipt.pointer_mut("/result/result")
@@ -725,6 +748,13 @@ impl UiService {
 
 const DESKTOP_STATE: &str = op_plugins::state_plugins::browser_desktop::PLUGIN_NAME;
 
+fn admit_ui_call(plugin: &str, method: &str, mounted: bool) -> Result<(), Status> {
+    if plugin == DESKTOP_STATE && (!mounted || method != "set_mode") {
+        return Err(Status::permission_denied("desktop settings require a mounted browser"));
+    }
+    Ok(())
+}
+
 fn private_desktop_selection(req: &SubscribeRequest, mounted: bool) -> Result<bool, Status> {
     if !req.plugin_ids.iter().any(|id| id == DESKTOP_STATE) {
         return Ok(false);
@@ -733,6 +763,14 @@ fn private_desktop_selection(req: &SubscribeRequest, mounted: bool) -> Result<bo
         return Err(Status::permission_denied("desktop state requires an exclusive mounted subscription"));
     }
     Ok(true)
+}
+
+#[test]
+fn settings_require_the_mounted_browser_and_open_is_not_an_ordinary_method() {
+    assert!(admit_ui_call(DESKTOP_STATE, "set_mode", false).is_err());
+    assert!(admit_ui_call(DESKTOP_STATE, "set_mode", true).is_ok());
+    assert!(admit_ui_call(DESKTOP_STATE, "open", true).is_err());
+    assert!(admit_ui_call("chat_sdk", "turn", false).is_ok());
 }
 
 #[test]

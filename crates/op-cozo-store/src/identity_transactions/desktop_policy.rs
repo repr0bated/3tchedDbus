@@ -120,10 +120,19 @@ pub(super) fn human_binding(
     })
 }
 
-fn current_binding(tx: &MultiTransaction, sid: &str) -> Result<Option<DesktopBinding>, CozoError> {
+fn current_binding(
+    tx: &MultiTransaction,
+    sid: &str,
+    credential: Option<&str>,
+) -> Result<Option<DesktopBinding>, CozoError> {
     let Some(record) = read_one(tx, sid)?.0.record else {
         return Ok(None);
     };
+    // A settings decision belongs to this exact active SID1, not merely a
+    // stable policy owner. Recovery and lifecycle cleanup have no user grant.
+    if credential.is_some_and(|wire| !record.active || wire != record.sealed_id) {
+        return Err(err("desktop settings credential changed"));
+    }
     if record.instance_json.is_empty()
         || record.principal_kind.as_deref() != Some("human")
         || !record.org_relation_json.is_empty()
@@ -187,8 +196,9 @@ fn read(
 fn read_current(
     tx: &MultiTransaction,
     binding: &DesktopBinding,
+    credential: Option<&str>,
 ) -> Result<Option<DesktopPolicy>, CozoError> {
-    if current_binding(tx, &binding.session_id)?.as_ref() != Some(binding) {
+    if current_binding(tx, &binding.session_id, credential)?.as_ref() != Some(binding) {
         return Err(err("desktop identity or native binding changed"));
     }
     read(tx, binding)
@@ -262,7 +272,7 @@ impl CozoGraphShuttle {
             .lock()
             .map_err(|_| err("identity transaction owner is poisoned"))?;
         let tx = self.db.multi_transaction(false);
-        let policy = read_current(&tx, binding)?;
+        let policy = read_current(&tx, binding, None)?;
         commit_checked(&tx)?;
         Ok(policy)
     }
@@ -270,6 +280,7 @@ impl CozoGraphShuttle {
     fn update_desktop_policy(
         &self,
         binding: &DesktopBinding,
+        credential: Option<&str>,
         expected_revision: u64,
         update: impl FnOnce(Option<DesktopPolicy>) -> Result<DesktopPolicy, CozoError>,
     ) -> Result<DesktopPolicy, CozoError> {
@@ -281,7 +292,7 @@ impl CozoGraphShuttle {
             directory.require_default_layout()?;
         }
         let tx = self.db.multi_transaction(true);
-        let current = read_current(&tx, binding)?;
+        let current = read_current(&tx, binding, credential)?;
         if current.as_ref().map_or(0, |policy| policy.revision) != expected_revision {
             return Err(err("desktop policy revision conflict"));
         }
@@ -301,12 +312,13 @@ impl CozoGraphShuttle {
     pub fn set_desktop_mode(
         &self,
         binding: &DesktopBinding,
+        credential: &str,
         expected_revision: u64,
         mode: DesktopMode,
         generation: Option<DesktopGeneration>,
         stop_pending: bool,
     ) -> Result<DesktopPolicy, CozoError> {
-        self.update_desktop_policy(binding, expected_revision, |current| {
+        self.update_desktop_policy(binding, Some(credential), expected_revision, |current| {
             if current.as_ref().is_some_and(|policy| policy.stop_pending)
                 || current.as_ref().and_then(|policy| policy.generation.as_ref())
                     != generation.as_ref()
@@ -332,7 +344,7 @@ impl CozoGraphShuttle {
         expected: Option<&DesktopGeneration>,
         next: Option<DesktopGeneration>,
     ) -> Result<DesktopPolicy, CozoError> {
-        self.update_desktop_policy(binding, expected_revision, |current| {
+        self.update_desktop_policy(binding, None, expected_revision, |current| {
             let mut policy = current.ok_or_else(|| err("desktop policy absent"))?;
             if policy.generation.as_ref() != expected {
                 return Err(err("desktop generation conflict"));
@@ -370,7 +382,7 @@ impl CozoGraphShuttle {
         let mut policies = Vec::with_capacity(rows.rows.len());
         for row in &rows.rows {
             let policy = DesktopPolicy::decode(column(row, 3)?)?;
-            if let Some(binding) = current_binding(&tx, column(row, 2)?)?
+            if let Some(binding) = current_binding(&tx, column(row, 2)?, None)?
                 && binding.native_uuid == column(row, 0)?
                 && binding.principal_id == column(row, 1)?
             {

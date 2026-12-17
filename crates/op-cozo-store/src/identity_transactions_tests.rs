@@ -2541,7 +2541,7 @@ fn native_human_attachment_is_atomic_credential_preserving_and_replayable() {
     assert_eq!(initial.mode, DesktopMode::Off);
     assert!(!initial.stop_pending);
     let changed = store
-        .set_desktop_mode(binding, initial.revision, DesktopMode::OnDemand, None, false)
+        .set_desktop_mode(binding, &human.record.sealed_id, initial.revision, DesktopMode::OnDemand, None, false)
         .unwrap();
     assert!(human.attach(&store).unwrap().replayed);
     human.plan["desktop_mode"] = "on_demand".into();
@@ -2558,7 +2558,7 @@ fn native_human_attachment_is_atomic_credential_preserving_and_replayable() {
         .reconcile_desktop_generation(binding, 2, None, Some(session.clone()))
         .unwrap();
     let pending = store
-        .set_desktop_mode(binding, 2, DesktopMode::Off, Some(session), true)
+        .set_desktop_mode(binding, &human.record.sealed_id, 2, DesktopMode::Off, Some(session), true)
         .unwrap();
     human.expected = store
         .apply_identity_intent(
@@ -2654,17 +2654,18 @@ fn desktop_missing_policy_is_unconfigured_and_only_one_revision_wins() {
     );
     assert!(store.read_desktop_policy(binding).unwrap().is_none());
     assert!(store.read_desktop_recovery().unwrap().is_empty());
+    let credential = legacy.record.as_ref().unwrap().sealed_id.clone();
     let mut stale = binding.clone();
     stale.session_genesis = "older-genesis".into();
     assert!(
         store
-            .set_desktop_mode(&stale, 0, DesktopMode::OnDemand, None, false)
+            .set_desktop_mode(&stale, &credential, 0, DesktopMode::OnDemand, None, false)
             .is_err()
     );
     let start = Barrier::new(2);
     let update = |mode| {
         start.wait();
-        store.set_desktop_mode(binding, 0, mode, None, false)
+        store.set_desktop_mode(binding, &credential, 0, mode, None, false)
     };
     let winner = std::thread::scope(|scope| {
         let one = scope.spawn(|| update(DesktopMode::Off));
@@ -2719,6 +2720,28 @@ fn desktop_missing_policy_is_unconfigured_and_only_one_revision_wins() {
 }
 
 #[test]
+fn settings_compare_the_current_credential_and_generation_inside_the_policy_cas() {
+    let store = CozoGraphShuttle::new_in_memory().unwrap();
+    let mut human = HumanAttachment::new(&store, HUMAN_KEY);
+    human.plan["desktop_mode"] = "on_demand".into();
+    human.attach(&store).unwrap();
+    let binding = &human.binding;
+    let job = DesktopGeneration::Starting("old".into());
+    let session = DesktopGeneration::Running("ready".into());
+    store.reconcile_desktop_generation(binding, 1, None, Some(job.clone())).unwrap();
+    let ready = store.reconcile_desktop_generation(binding, 1, Some(&job), Some(session.clone())).unwrap();
+    assert!(store.set_desktop_mode(binding, &human.record.sealed_id, 1,
+        DesktopMode::Off, Some(job), true).is_err());
+    assert!(store.set_desktop_mode(binding, "expired", 1, DesktopMode::Off,
+        Some(session.clone()), true).is_err());
+    assert_eq!(store.read_desktop_policy(binding).unwrap(), Some(ready));
+    let pending = store.set_desktop_mode(binding, &human.record.sealed_id, 1, DesktopMode::Off,
+        Some(session.clone()), true).unwrap();
+    assert!(pending.stop_pending);
+    assert_eq!(pending.generation, Some(session));
+}
+
+#[test]
 fn desktop_pending_stop_recovers_exact_job_and_never_targets_a_successor() {
     use DesktopGeneration::{Running, Starting};
     let dir = tempfile::tempdir().unwrap();
@@ -2726,7 +2749,7 @@ fn desktop_pending_stop_recovers_exact_job_and_never_targets_a_successor() {
     let job = Starting("job-1".into());
     let session = Running("invocation-1".into());
     let successor = Running("invocation-2".into());
-    let binding = {
+    let (binding, credential) = {
         let store = CozoGraphShuttle::new_persistent(path.clone()).unwrap();
         let mut human = HumanAttachment::new(&store, HUMAN_KEY);
         human.plan["desktop_mode"] = "on_demand".into();
@@ -2737,22 +2760,22 @@ fn desktop_pending_stop_recovers_exact_job_and_never_targets_a_successor() {
             .unwrap();
         assert!(
             store
-                .set_desktop_mode(b, 1, DesktopMode::Off, None, false)
+                .set_desktop_mode(b, &human.record.sealed_id, 1, DesktopMode::Off, None, false)
                 .is_err()
         );
         assert!(
             store
-                .set_desktop_mode(b, 1, DesktopMode::Off, Some(successor.clone()), true)
+                .set_desktop_mode(b, &human.record.sealed_id, 1, DesktopMode::Off, Some(successor.clone()), true)
                 .is_err()
         );
         // The WAL commit succeeded but the caller lost the durability reply.
         inject("barrier");
         assert!(
             store
-                .set_desktop_mode(b, 1, DesktopMode::Off, Some(job.clone()), true)
+                .set_desktop_mode(b, &human.record.sealed_id, 1, DesktopMode::Off, Some(job.clone()), true)
                 .is_err()
         );
-        human.binding
+        (human.binding, human.record.sealed_id)
     };
     let store = reopen(&path);
     let b = &binding;
@@ -2768,7 +2791,7 @@ fn desktop_pending_stop_recovers_exact_job_and_never_targets_a_successor() {
     );
     assert!(
         store
-            .set_desktop_mode(b, 2, DesktopMode::OnDemand, Some(job.clone()), false)
+            .set_desktop_mode(b, &credential, 2, DesktopMode::OnDemand, Some(job.clone()), false)
             .is_err()
     );
     let reconcile = |revision, expected, next| {
@@ -2787,13 +2810,13 @@ fn desktop_pending_stop_recovers_exact_job_and_never_targets_a_successor() {
     assert!(stopped.generation.is_none());
     assert!(
         store
-            .set_desktop_mode(b, 3, DesktopMode::OnDemand, None, false)
+            .set_desktop_mode(b, &credential, 3, DesktopMode::OnDemand, None, false)
             .is_err()
     );
     assert!(reconcile(4, None, Some(successor.clone())).is_err());
 
     let unknown = store
-        .set_desktop_mode(b, 4, DesktopMode::Off, None, true)
+        .set_desktop_mode(b, &credential, 4, DesktopMode::Off, None, true)
         .unwrap();
     assert!(unknown.stop_pending);
     assert!(reconcile(5, None, Some(job.clone())).is_err());
@@ -2801,7 +2824,7 @@ fn desktop_pending_stop_recovers_exact_job_and_never_targets_a_successor() {
     assert!(!proven.stop_pending);
     assert!(reconcile(5, None, None).is_err());
     let enabled = store
-        .set_desktop_mode(b, proven.revision, DesktopMode::OnDemand, None, false)
+        .set_desktop_mode(b, &credential, proven.revision, DesktopMode::OnDemand, None, false)
         .unwrap();
     assert_eq!(enabled.mode, DesktopMode::OnDemand);
 }

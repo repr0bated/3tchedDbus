@@ -195,6 +195,8 @@ pub(crate) fn entry_for(
     // schema: only described fields, no secret or private subtree.
     let audited = if plugin == "elevation" && method == "authorize_task" {
         crate::task_elevation::audit_arguments(args)
+    } else if crate::runtime_desktop::policy::is_settings(plugin, method) {
+        crate::runtime_desktop::policy::audit_arguments(args)
     } else {
         args.clone()
     };

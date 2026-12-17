@@ -1020,6 +1020,13 @@ fn diagnostic(
         NodeKind::CallFile { plugin_id, method } => (plugin_id.as_str(), method.as_str()),
         _ => ("workspace", "stage"),
     };
+    // jsonschema may quote the offending input. Keep the error class and
+    // operation correlation, never the presented shutdown confirmation.
+    let error = if plugin == dispatch::DESKTOP_PLUGIN && method == "set_mode" {
+        "desktop settings unavailable"
+    } else {
+        error
+    };
     // Diagnostics remain small even when a remote peer supplies a huge error.
     let end = error
         .char_indices()
@@ -1188,6 +1195,11 @@ fn run_lungs_call(
         && (!matches!(lungs, Lungs::Local(_)) || bound_call.is_none())
     {
         return Err(LungsError::Refused("desktop requires its own live browser carrier".into()));
+    }
+    if plugin_id == dispatch::DESKTOP_PLUGIN && method_name == "set_mode"
+        && (!matches!(lungs, Lungs::Local(_)) || bound_call.is_some())
+    {
+        return Err(LungsError::Refused("direct mounted desktop settings required".into()));
     }
     let arguments: Value =
         serde_json::from_slice(bytes).map_err(|error| LungsError::Json(error.to_string()))?;
@@ -2193,6 +2205,21 @@ mod tests {
         file.desktop_paired = true;
         assert!(!file.desktop_pairable());
         assert_eq!(file.check(ino, fs.uid, true), Err(EACCES));
+    }
+
+    #[test]
+    fn rejected_desktop_settings_do_not_echo_the_supplied_confirmation() {
+        let (_directory, fs) = lungs_fixture("/nonexistent/sid1".into());
+        let mut node = method_node(&fs, "call").clone();
+        node.kind = NodeKind::CallFile {
+            plugin_id: "browser_desktop".into(),
+            method: "set_mode".into(),
+        };
+        let rejected = diagnostic(&fs.budget, &node, "validate",
+            "confirmation: private-token is not valid", None);
+        let document: Value = serde_json::from_slice(&rejected.bytes).unwrap();
+        assert_eq!(document["stage"], "validate");
+        assert!(!document.to_string().contains("private-token"));
     }
 
     #[test]

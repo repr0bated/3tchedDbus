@@ -5,8 +5,8 @@ Use the [requirements](requirements.md) and [design](design.md) together.
 Target the desktop **already installed in Gnoppix**. No separate browser page,
 replacement desktop, second login or automatic graphical startup.
 
-**Integration status:** 15/38 implemented in source only, not tested or deployed.
-Next: task 15. Tasks 16–18 and 20–38 await their prerequisites. No viewer route
+**Integration status:** 16/38 implemented in source only, not tested or deployed.
+Next: task 16. Tasks 17–18 and 20–38 await their prerequisites. No viewer route
 is registered. The guest agent uses `desktop_workspace` and `desktop_adapter`;
 the door handoff, `desktop_wire` and `desktop_socket` still need tasks 21 and
 25 to connect running chat to the guest. Unused-code warnings are possible
@@ -138,8 +138,9 @@ approval. Updating the release pin is a later, separate gate.
 
 ## Change Desktop after provisioning
 
-- [ ] 15. Implement the authorized `set_mode` mutation and stop confirmation.
-  - **After:** 3, 10, 14. **Files:** `B/{runtime_desktop,desktop_policy,runtime_identity_owner,mutation_engine}.rs`, `C/identity_transactions/desktop_policy.rs`.
+- [x] 15. Implement the authorized `set_mode` mutation and stop confirmation.
+  - **After:** 3, 10, 14. **Files:** `B/{runtime,runtime_fuse,runtime_desktop,desktop_policy,desktop_capacity,desktop_authority,runtime_sled_ledger,container_ui_door,identity_mcp}.rs`, `F/fuse_fs.rs`, `C/{identity_transactions/desktop_policy,identity_transactions_tests}.rs`.
+  - **Source only:** Use the direct mounted method, not `open`, a prepared tool call or a loopback request. A confirmation in the private reply means no change yet. Every change to Off records **Stop pending**, even without a known generation. Repeating Off preserves the intent. Task 16 owns orderly stop and proof of absence.
   - **Accept:** Accept only the bound human with configure authority, even without an active viewer. Check expected revision. Enabling grants nothing and launches nothing. Disabling a starting or running workspace requires an expiring one-use confirmation bound to caller, revision and job/session generation. Atomically record Off plus stop intent and fence active and queued work.
   - **Verify:** Cancel confirmation, replay it after replacement, issue two conflicting updates and disable during startup. No unconfirmed shutdown, stale overwrite, new admission after Off or implicit authority increase.
   - _Requirements: 4.1, 5.3, 6.2, 7.2–7.5_

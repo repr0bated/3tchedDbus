@@ -157,6 +157,15 @@ Use the normal mounted call, `Runtime::call`, `Running` and terminal receipt
 path. The active-view guard is not a prerequisite for settings. Configure,
 view, start and control never imply one another.
 
+The guest UI accepts settings calls only on the mounted browser carrier. The
+host requires a direct human mount operation, not a prepared tool call. A
+`confirmation` in `SetModeOutput` means the state is unchanged: warn that
+applications will close and unsaved work may be lost. Send it back only with
+the confirmed Off request. Cancel by discarding it. The bridge keeps only
+a digest and its exact target for 60 seconds, with one outstanding warning
+per workspace and at most 128 per runtime. A new warning replaces the old
+one. Never put this value in state, logs, chat or the ledger.
+
 1. For **On demand**, compare and commit the new policy. Do not claim a slot,
    launch a desktop, open a portal or take focus. Missing native support stays
    unavailable. A mode update does not elevate an existing viewer.
@@ -171,6 +180,9 @@ view, start and control never imply one another.
    consent and release held input. A start already accepted stays accounted
    for: reconcile that exact job and stop only the resulting owned generation.
    Never wake the guest or spawn a desktop to turn it off.
+   A change to Off without a known generation records an untargeted pending
+   intent. Only positive absence evidence can clear it; it cannot acquire
+   a later target. Repeating an already settled Off does not create intent.
 4. Via the trusted guest door and existing session owner, request orderly
    desktop logout over guest D-Bus. Target only the verified managed graphical
    session, not the user manager, bus, chat, container or all processes of a UID.

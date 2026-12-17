@@ -74,6 +74,7 @@ pub(crate) struct VerifiedCaller {
     pub sealed_identity: Option<String>,
     pub authority: Arc<dyn CallerAuthority>,
     pub retirement_mount: Option<crate::runtime_fuse::RetirementMount>,
+    pub settings_mount: Option<crate::runtime_fuse::SettingsMount>,
     identity: VerifiedSid1,
     execution: Option<Arc<Execution>>,
     call_path: Vec<(String, String)>,
@@ -95,6 +96,7 @@ impl VerifiedCaller {
             sealed_identity: None,
             authority,
             retirement_mount: None,
+            settings_mount: None,
             identity: identity.clone(),
             execution: None,
             call_path: Vec::new(),
@@ -113,6 +115,15 @@ impl VerifiedCaller {
         self.authority
             .take_desktop(self, operation)
             .ok_or_else(|| RuntimeError::denied("desktop access denied"))
+    }
+    pub(crate) fn settings_mount(
+        &self,
+        operation: Uuid,
+    ) -> Result<&crate::runtime_fuse::SettingsMount, RuntimeError> {
+        self.settings_mount.as_ref()
+            .filter(|mount| !self.requires_checkpoint && self.checkpoint.is_none()
+                && self.parent_operation_id.is_none() && mount.admits(self, operation))
+            .ok_or_else(|| RuntimeError::denied("direct desktop settings mount required"))
     }
     pub(crate) fn private_scope(&self) -> StateScope {
         StateScope::Private {
@@ -1298,6 +1309,9 @@ impl Runtime {
         operation_id: Uuid,
     ) -> Pin<Box<dyn Future<Output = Result<RuntimeResult, RuntimeError>> + Send + 'a>> {
         Box::pin(async move {
+            if crate::runtime_desktop::policy::is_settings(plugin, method) {
+                caller.settings_mount(operation_id)?;
+            }
             let args = self.declared_arguments(plugin, method, args);
             let args =
                 crate::runtime_chat::with_picker_model(self, &caller, plugin, method, args).await;
@@ -1478,6 +1492,8 @@ impl Runtime {
             .await?;
         let audit_value = if plugin == "elevation" && method == "authorize_task" {
             crate::task_elevation::audit_arguments(&args)
+        } else if crate::runtime_desktop::policy::is_settings(&plugin, &method) {
+            crate::runtime_desktop::policy::audit_arguments(&args)
         } else {
             args.clone()
         };
@@ -1541,6 +1557,9 @@ impl Runtime {
         let outcome = match self.dispatch(&ctx, &plugin, &method, &args, desktop).await {
             Ok(outcome) => outcome,
             Err(mut error) => {
+                // Keep native ordering through the failure commit only. A
+                // retained transport error must not hold a publication lock.
+                let publication = error.guard.take();
                 tracing::warn!(
                     operation_id = %operation_id,
                     plugin = %plugin,
@@ -1580,6 +1599,7 @@ impl Runtime {
                     self.core()
                         .outcome_unknown_with_updates(&operation, updates)
                 };
+                drop(publication);
                 if before_effect && recorded.is_ok() {
                     error.kind = ErrorKind::FailedBeforeEffect;
                     error.message = "method_failed_before_effect".into();
@@ -1765,6 +1785,9 @@ impl Runtime {
         if plugin == op_plugins::state_plugins::browser_desktop::PLUGIN_NAME && method == "open" {
             return desktop.ok_or_else(|| RuntimeError::unsupported_before_effect("desktop access denied"))?
                 .prepare(ctx, args).await;
+        }
+        if crate::runtime_desktop::policy::is_settings(plugin, method) {
+            return crate::runtime_desktop::policy::set_mode(ctx, args).await;
         }
         if plugin == "incus" && matches!(method, "create_instance" | "reconcile_creation") {
             return crate::runtime_creation::dispatch(ctx, method, args).await;
@@ -2074,6 +2097,8 @@ mod tests {
         assert!(refusal.is_denied());
         assert!(!refusal.outcome_unknown());
         assert!(caller.for_background().desktop_binding(operation).is_err());
+        assert!(caller.settings_mount(operation).is_err());
+        assert!(caller.for_background().settings_mount(operation).is_err());
     }
 
     #[tokio::test]

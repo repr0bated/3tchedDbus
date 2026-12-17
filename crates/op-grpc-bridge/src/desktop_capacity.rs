@@ -9,7 +9,7 @@ use std::{
 use _3tched_fs::mounted::DesktopRefusal;
 use anyhow::{Result, ensure};
 use op_cozo_store::{CozoGraphShuttle, DesktopBinding, DesktopGeneration, DesktopPolicy};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
+use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, OwnedSemaphorePermit, Semaphore, watch};
 use uuid::Uuid;
 
 // Backing, normalized image and retained delta base at 1080p, plus tile
@@ -22,7 +22,11 @@ pub(crate) struct Key(Uuid, Uuid);
 
 impl Key {
     pub(crate) fn for_owner(owner: &DesktopBinding) -> Result<Self> {
-        Ok(Self(Uuid::parse_str(&owner.principal_id)?, Uuid::parse_str(&owner.native_uuid)?))
+        Self::for_workspace(&owner.principal_id, &owner.native_uuid)
+    }
+
+    pub(crate) fn for_workspace(principal: &str, native: &str) -> Result<Self> {
+        Ok(Self(Uuid::parse_str(principal)?, Uuid::parse_str(native)?))
     }
 }
 
@@ -64,6 +68,7 @@ impl Limits {
 
 struct View {
     id: Uuid,
+    publication: Arc<AsyncMutex<()>>,
     attached: bool,
     bytes: u64,
     revoke: watch::Sender<bool>,
@@ -121,6 +126,7 @@ impl State {
 }
 
 pub(crate) struct Capacity {
+    pub(crate) confirmations: Mutex<crate::runtime_desktop::policy::Confirmations>,
     limits: Limits,
     state: Mutex<State>,
     pending: Arc<Semaphore>,
@@ -130,6 +136,7 @@ impl Capacity {
     fn new(limits: Limits) -> Arc<Self> {
         Arc::new(Self {
             pending: Arc::new(Semaphore::new(limits.pending)),
+            confirmations: Mutex::default(),
             limits,
             state: Mutex::default(),
         })
@@ -157,7 +164,7 @@ impl Capacity {
 
     pub(crate) fn claim(self: &Arc<Self>, key: Key, id: Uuid) -> Result<Claim, DesktopRefusal> {
         let mut state = self.state.lock().map_err(|_| DesktopRefusal::Unavailable)?;
-        if state.closed {
+        if state.closed || state.updating.contains(&key) {
             return Err(DesktopRefusal::Unavailable);
         }
         if state.views.contains_key(&key) {
@@ -170,15 +177,51 @@ impl Capacity {
             return Err(DesktopRefusal::Busy);
         }
         let (revoke, revoked) = watch::channel(false);
-        state.views.insert(key, View { id, bytes: INITIAL_BYTES, attached: false, revoke });
+        let publication = Arc::new(AsyncMutex::new(()));
+        state.views.insert(key, View {
+            id, publication: publication.clone(), bytes: INITIAL_BYTES, attached: false, revoke,
+        });
         state.bytes += INITIAL_BYTES;
-        Ok(Claim { capacity: self.clone(), key, id, revoked })
+        Ok(Claim { capacity: self.clone(), key, id, revoked, publication })
     }
 
-    pub(crate) fn attached(&self, owner: &DesktopBinding) -> Result<Option<bool>> {
-        let key = Key::for_owner(owner)?;
+    // Open and set_mode already share the execution root. Only a retained
+    // claim can publish outside it. Serialize with that claim's observations
+    // through the terminal commit, never holding the accounting mutex on I/O.
+    pub(crate) async fn publication(&self, key: Key) -> Result<Option<OwnedMutexGuard<()>>> {
+        let lock = self.state.lock().map_err(|_| anyhow::anyhow!("desktop accounting unavailable"))?
+            .views.get(&key).map(|view| view.publication.clone());
+        match lock {
+            Some(lock) => Ok(Some(lock.lock_owned().await)),
+            None => Ok(None),
+        }
+    }
+
+    pub(crate) fn mode_view(&self, key: Key, expected: Option<&DesktopGeneration>) -> Result<Option<bool>> {
         let state = self.state.lock().map_err(|_| anyhow::anyhow!("desktop accounting unavailable"))?;
+        ensure!(!state.closed && !state.updating.contains(&key) && state.residents.get(&key) == expected,
+            "desktop generation changed");
         Ok(state.views.get(&key).map(|view| view.attached && !*view.revoke.borrow()))
+    }
+
+    pub(crate) fn begin_mode(&self, key: Key, expected: Option<&DesktopGeneration>) -> Result<()> {
+        let mut state = self.state.lock().map_err(|_| anyhow::anyhow!("desktop accounting unavailable"))?;
+        ensure!(!state.closed && state.residents.get(&key) == expected && state.updating.insert(key),
+            "desktop decision changed");
+        // Close before CAS, not after its acknowledgement. An uncertain
+        // write may have taken effect and cannot permit even one more frame.
+        if let Some(view) = state.views.get(&key) {
+            view.revoke.send_replace(true);
+        }
+        Ok(())
+    }
+
+    /// Keep the exact charge. Leave the fence up on an uncertain write.
+    pub(crate) fn finish_mode(&self, key: Key, expected: Option<&DesktopGeneration>) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.residents.get(&key) == expected {
+            state.updating.remove(&key);
+        }
     }
 
     fn release(&self, key: Key, id: Uuid) {
@@ -204,6 +247,7 @@ impl Capacity {
     /// cancelled during a rename, authority change, or preparation timeout.
     pub(crate) async fn observe_generation(
         self: &Arc<Self>,
+        publication: OwnedMutexGuard<()>,
         store: Arc<CozoGraphShuttle>,
         owner: &DesktopBinding,
         revision: u64,
@@ -214,6 +258,7 @@ impl Capacity {
         let owner = owner.clone();
         let key = Key::for_owner(&owner).map_err(|_| DesktopRefusal::Denied)?;
         tokio::task::spawn_blocking(move || {
+            let _publication = publication;
             capacity.state.lock().map_err(|_| DesktopRefusal::Unavailable)?
                 .begin(&capacity.limits, key, expected.as_ref(), next.as_ref())?;
             let result = store.reconcile_desktop_generation(&owner, revision, expected.as_ref(), next);
@@ -240,9 +285,14 @@ pub(crate) struct Claim {
     key: Key,
     id: Uuid,
     revoked: watch::Receiver<bool>,
+    publication: Arc<AsyncMutex<()>>,
 }
 
 impl Claim {
+    pub(crate) async fn publication(&self) -> OwnedMutexGuard<()> {
+        self.publication.clone().lock_owned().await
+    }
+
     /// Serialize the positive guard edge with shutdown, generation replacement
     /// and compare-release. `decision` must never block on I/O or reenter us.
     pub(crate) fn decide<T>(
@@ -262,6 +312,7 @@ impl Claim {
 
     pub(crate) fn mark_attached(&self, attached: bool) -> bool {
         let Ok(mut state) = self.capacity.state.lock() else { return false };
+        if attached && (state.closed || state.updating.contains(&self.key)) { return false; }
         let Some(view) = state.views.get_mut(&self.key) else { return false };
         if view.id != self.id || view.attached == attached || (attached && *view.revoke.borrow()) {
             return false;
@@ -286,7 +337,7 @@ impl Claim {
             return false;
         }
         let Ok(mut state) = self.capacity.state.lock() else { return false };
-        if state.closed { return false; }
+        if state.closed || state.updating.contains(&self.key) { return false; }
         let free = self.capacity.limits.bytes.saturating_sub(state.bytes);
         let Some(view) = state.views.get_mut(&self.key) else { return false };
         let increase = bytes.saturating_sub(view.bytes);
@@ -349,6 +400,54 @@ mod tests {
         assert!(current.current());
         assert!(matches!(capacity.claim(key, Uuid::new_v4()), Err(DesktopRefusal::AlreadyInUse)));
         assert_eq!(capacity.state.lock().unwrap().bytes, INITIAL_BYTES);
+    }
+
+    #[test]
+    fn committing_off_fences_frames_jobs_and_queued_claims_before_releasing_the_viewer() {
+        let capacity = Capacity::new(bounds());
+        let target = key();
+        let viewer = capacity.claim(target, Uuid::new_v4()).unwrap();
+        let job = DesktopGeneration::Starting(Uuid::new_v4().to_string());
+        capacity.state.lock().unwrap().replace(target, Some(&job));
+        capacity.begin_mode(target, Some(&job)).unwrap();
+        assert_eq!(viewer.decide(Some(&job), || "frame"), None);
+        assert!(!viewer.reserve_bytes(INITIAL_BYTES + 1));
+        assert!(!viewer.mark_attached(true));
+        let running = DesktopGeneration::Running(Uuid::new_v4().to_string());
+        assert!(capacity.state.lock().unwrap().begin(&capacity.limits, target,
+            Some(&job), Some(&running)).is_err());
+        let revoked = viewer.revocation();
+        capacity.finish_mode(target, Some(&job));
+        assert!(*revoked.borrow());
+        assert_eq!(viewer.decide(Some(&job), || "stale frame"), None);
+        drop(viewer);
+        assert_eq!(capacity.state.lock().unwrap().starts, 1);
+        // Unknown persistence across a second change must not let a queued
+        // open through even after the last viewer has gone away.
+        capacity.begin_mode(target, Some(&job)).unwrap();
+        assert!(capacity.claim(target, Uuid::new_v4()).is_err());
+    }
+
+    #[tokio::test]
+    async fn off_cannot_be_overtaken_by_an_old_publication_after_release() {
+        let capacity = Capacity::new(bounds());
+        let target = key();
+        let viewer = capacity.claim(target, Uuid::new_v4()).unwrap();
+        let held = viewer.publication().await;
+        let change = capacity.publication(target);
+        tokio::pin!(change);
+        assert!(futures::poll!(&mut change).is_pending());
+        drop(held);
+        let mode = change.await.unwrap().unwrap();
+        let late = viewer.publication();
+        tokio::pin!(late);
+        assert!(futures::poll!(&mut late).is_pending());
+        capacity.begin_mode(target, None).unwrap();
+        capacity.finish_mode(target, None);
+        drop(mode);
+        let _release = late.await;
+        assert!(!viewer.current());
+        assert!(!viewer.mark_attached(true));
     }
 
     #[test]
