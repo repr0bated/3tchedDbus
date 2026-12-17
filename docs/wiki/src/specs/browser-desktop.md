@@ -22,11 +22,10 @@ It does not grant access, change a running identity or authorize deployment.
 - Failures, deadlines and privacy (R1–R6)
 - Validation and release boundaries
 
-## Tasks: 18 of 38 done
+## Tasks: 19 of 38 done
 
 Open tasks (first line of each, up to 20):
 
-- 18. Reconcile resident and pending charges after failure or restart.
 - 20. Restrict the WebSocket upgrade to the mounted workspace origin.
 - 21. Connect the door, mounted receipt and guarded agent.
 - 22. Capture a verified native X11 screen.
