@@ -262,7 +262,7 @@
 ,[___"ext:zeroize"___, ___"ext_crate"___, ___"{"req":"^1"}"___]
 ,[___"ext:zeroize"___, ___"ext_crate"___, ___"{"req":"^1.6"}"___]
 ,[___"ext:zstd"___, ___"ext_crate"___, ___"{"req":"^0.13"}"___]
-,[___"meta:crate-graph"___, ___"meta"___, ___"{"generated_at":"2026-12-17T19:56:51Z","commit":"93170d97f0088df0895cfc6a793e9116570fd7bf","worktree_dirty":true,"generator":"scripts/crate-graph.sh","relations":["graph_node","graph_edge"]}"___]
+,[___"meta:crate-graph"___, ___"meta"___, ___"{"generated_at":"2026-12-17T19:57:49Z","commit":"31004a21b286c4718f46e87b209a9e4eaa8969ab","worktree_dirty":true,"generator":"scripts/crate-graph.sh","relations":["graph_node","graph_edge"]}"___]
 ,[___"mod:crates/_3tched-fs/examples/typed_check.rs"___, ___"module"___, ___"{"crate":"_3tched-fs","kind":"example","loc":467}"___]
 ,[___"mod:crates/_3tched-fs/examples/typed_export.rs"___, ___"module"___, ___"{"crate":"_3tched-fs","kind":"example","loc":264}"___]
 ,[___"mod:crates/_3tched-fs/examples/typed_generate.rs"___, ___"module"___, ___"{"crate":"_3tched-fs","kind":"example","loc":323}"___]
