@@ -1886,7 +1886,13 @@ impl LocalExecutor for FuseExecutor {
     }
 
     fn arm_settings(&self, fh: u64, pid: u32, reply: fuser::ReplyIoctl) -> bool {
-        crate::desktop_stop::arm(self.mount, fh, pid, reply)
+        let Some(binding) = self.runtime.fuse_calls().binding_for_mount(self.mount) else {
+            reply.error(libc::EACCES);
+            return false;
+        };
+        crate::desktop_stop::arm(
+            self.mount, fh, pid, binding.init_pid, binding.init_start_ticks, reply,
+        )
     }
 
     fn bind_settings(&self, fh: u64, operation: uuid::Uuid) {

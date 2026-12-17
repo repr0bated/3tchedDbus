@@ -4,7 +4,7 @@
 use std::{
     collections::{HashMap, VecDeque},
     fs,
-    os::unix::fs::MetadataExt,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     sync::{Mutex, mpsc},
     time::{Duration, Instant},
 };
@@ -16,6 +16,8 @@ use uuid::Uuid;
 struct Slot {
     pid: u32,
     started: u64,
+    init_pid: u32,
+    init_started: u64,
     operation: Option<Uuid>,
     reply: Option<ReplyIoctl>,
     result: Option<mpsc::Sender<Vec<u8>>>,
@@ -39,7 +41,6 @@ fn board() -> std::sync::MutexGuard<'static, Board> {
 }
 
 const BRIDGE: &str = "/usr/local/libexec/op-dbus/bin/op-grpc-bridge";
-const DOOR_UNIT: &str = "op-grpc-bridge.service";
 const SLOT_LIMIT: usize = 32;
 
 fn start_ticks(pid: u32) -> Option<u64> {
@@ -48,22 +49,32 @@ fn start_ticks(pid: u32) -> Option<u64> {
     rest.split_whitespace().nth(19)?.parse().ok()
 }
 
-/// The caller must be the pinned bridge binary, running as guest-ui, inside
-/// the door unit. A copied binary with the same filename is not the door.
-fn door_thread(pid: u32) -> Option<u64> {
-    if pid == 0 { return None; }
-    let pinned = fs::metadata(BRIDGE).ok()?;
+fn namespace(pid: u32) -> Option<(u64, u64)> {
+    let metadata = fs::metadata(format!("/proc/{pid}/ns/pid")).ok()?;
+    Some((metadata.dev(), metadata.ino()))
+}
+
+/// The guest has its own copy of the bridge. Compare the caller with that
+/// file through the container init root, not the host's binary.
+fn door_thread(pid: u32, init_pid: u32, init_started: u64) -> Option<u64> {
+    if pid == 0 || init_pid <= 1 || start_ticks(init_pid)? != init_started { return None; }
+    let path = format!("/proc/{init_pid}/root{BRIDGE}");
+    let pinned = std::fs::OpenOptions::new().read(true)
+        .custom_flags(libc::O_NOFOLLOW).open(path).ok()?.metadata().ok()?;
+    if !pinned.is_file() { return None; }
     let actual = fs::metadata(format!("/proc/{pid}/exe")).ok()?;
     if (pinned.dev(), pinned.ino()) != (actual.dev(), actual.ino()) { return None; }
+    let caller = namespace(pid)?;
+    if caller != namespace(init_pid)? || caller == namespace(std::process::id())? { return None; }
     let command = fs::read(format!("/proc/{pid}/cmdline")).ok()?;
     if !command.split(|byte| *byte == 0).any(|arg| arg == b"guest-ui") { return None; }
-    let cgroup = fs::read_to_string(format!("/proc/{pid}/cgroup")).ok()?;
-    if !cgroup.split(['/', '\n']).any(|part| part == DOOR_UNIT) { return None; }
     start_ticks(pid)
 }
 
-pub(crate) fn arm(mount: Uuid, fh: u64, pid: u32, reply: ReplyIoctl) -> bool {
-    let Some(started) = door_thread(pid) else {
+pub(crate) fn arm(mount: Uuid, fh: u64, pid: u32, init_pid: u32, init_started: u64,
+    reply: ReplyIoctl) -> bool
+{
+    let Some(started) = door_thread(pid, init_pid, init_started) else {
         reply.error(libc::EACCES);
         return false;
     };
@@ -79,14 +90,18 @@ pub(crate) fn arm(mount: Uuid, fh: u64, pid: u32, reply: ReplyIoctl) -> bool {
         return false;
     }
     let slot = board.by_fh.entry((mount, fh)).or_insert(Slot {
-        pid: 0, started: 0, operation: None, reply: None, result: None,
+        pid: 0, started: 0, init_pid: 0, init_started: 0, operation: None, reply: None, result: None,
     });
-    if slot.pid != 0 && (slot.pid != pid || slot.started != started) {
+    if slot.pid != 0 && (slot.pid != pid || slot.started != started
+        || slot.init_pid != init_pid || slot.init_started != init_started)
+    {
         reply.error(libc::EACCES);
         return false;
     }
     slot.pid = pid;
     slot.started = started;
+    slot.init_pid = init_pid;
+    slot.init_started = init_started;
     slot.reply = Some(reply);
     true
 }
@@ -95,7 +110,7 @@ pub(crate) fn bind(mount: Uuid, fh: u64, operation: Uuid) {
     let mut board = board();
     if board.by_fh.len() >= SLOT_LIMIT && !board.by_fh.contains_key(&(mount, fh)) { return; }
     let slot = board.by_fh.entry((mount, fh)).or_insert(Slot {
-        pid: 0, started: 0, operation: None, reply: None, result: None,
+        pid: 0, started: 0, init_pid: 0, init_started: 0, operation: None, reply: None, result: None,
     });
     slot.operation = Some(operation);
     board.by_op.insert(operation, (mount, fh));
@@ -104,7 +119,9 @@ pub(crate) fn bind(mount: Uuid, fh: u64, operation: Uuid) {
 pub(crate) fn finish(mount: Uuid, fh: u64, pid: u32, data: &[u8]) -> bool {
     let mut board = board();
     let Some(slot) = board.by_fh.get_mut(&(mount, fh)) else { return false };
-    if slot.pid != pid || start_ticks(pid) != Some(slot.started) || door_thread(pid) != Some(slot.started) {
+    if slot.pid != pid || start_ticks(pid) != Some(slot.started)
+        || door_thread(pid, slot.init_pid, slot.init_started) != Some(slot.started)
+    {
         return false;
     }
     let Some(sender) = slot.result.take() else { return false };
