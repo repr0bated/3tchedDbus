@@ -111,6 +111,9 @@ pub(crate) mod runtime_chat;
 pub(crate) mod runtime_cognitive;
 #[path = "runtime_creation.rs"]
 pub(crate) mod runtime_creation;
+pub(crate) mod runtime_desktop;
+pub(crate) mod desktop_capacity;
+pub(crate) mod desktop_authority;
 #[path = "runtime_fuse.rs"]
 pub(crate) mod runtime_fuse;
 #[path = "runtime_execution_delegation.rs"]

@@ -69,19 +69,19 @@ replacement desktop, second login or automatic graphical startup.
   - **Verify:** Withhold the receipt while cancelling. Reject a second guard, guessed operation, receipt read, method write and carrier access. A retained copy cannot revive a closed operation. Reclaim every charge exactly once.
   - _Requirements: 1.3, 2.4, 5.1, 5.3, 6.2, 8.3_
 
-- [ ] 8. Gate admission on the current human, policy and single-viewer claim.
+- [x] 8. Gate admission on the current human, policy and single-viewer claim.
   - **After:** 3, 7. **Files:** `B/{lib,runtime,runtime_fuse,runtime_desktop}.rs`.
   - **Accept:** Revalidate the committed WireGuard-bound SID1, owner, genesis, activation, anchor, scope, expiry, generation, schema, mount, native binding and carrier/view grants. Reject Off or unknown mode before agent activation. Under `Running`, compare-and-claim one viewer per stable workspace. Release only by matching claim ID.
   - **Verify:** Race two opens and late cancellation. Reject forged opens while Off, unbound RPC, expired login, mismatched native namespace, service, subsidiary and host callers before revealing occupancy or starting a worker.
   - _Requirements: 1.1–1.4, 2.1, 2.3, 2.4, 4.1, 6.2, 7.2_
 
-- [ ] 9. Reserve host capacity before expensive work.
+- [x] 9. Reserve host capacity before expensive work.
   - **After:** 8. **Files:** `B/{lib,runtime,runtime_desktop,desktop_capacity}.rs`.
   - **Accept:** Enforce finite ceilings for pending opens, resident workspaces, concurrent starts, viewers, bytes and encoder work. Reserve the viewer bundle atomically; require a separate guarded cold-start reservation. Account once for a warm workspace. Reject overload promptly without waiting inside the root gate or evicting disconnected users.
   - **Verify:** Set tiny isolated ceilings and race the final slot of each. Distinguish authorized **Desktop busy** from **Desktop already in use**. Confirm bounded queues, no partial reservation leaks and capacity for chat, revocation and stop.
   - _Requirements: 2.4, 3.4, 8.1–8.3_
 
-- [ ] 10. Fence grants, mode changes and native ownership loss immediately.
+- [x] 10. Fence grants, mode changes and native ownership loss immediately.
   - **After:** 9. **Files:** `B/{runtime_desktop,desktop_authority,runtime_fuse,browser_route_generation}.rs`.
   - **Accept:** Arm route, identity, policy, schema, expiry, mount, grant-replacement and native-owner notifications before final admission. Serialize guard decisions with invalidation. Freeze output on change; close on uncertainty or watcher loss. Remove control independently. Never activate new rights on an old attachment.
   - **Verify:** Replace grants atomically, lose a watcher, disable while opening, detach a mount and change generation without changing lifetime ID. Invalidate while the root gate is held. A control-only downgrade keeps only valid capture.

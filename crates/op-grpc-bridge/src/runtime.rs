@@ -104,6 +104,14 @@ impl VerifiedCaller {
     pub(crate) fn claims(&self) -> &SealedId {
         self.identity.claims()
     }
+    fn desktop_binding(
+        &self,
+        operation: Uuid,
+    ) -> Result<crate::runtime_fuse::DesktopBinding, RuntimeError> {
+        self.authority
+            .take_desktop(self, operation)
+            .ok_or_else(|| RuntimeError::denied("desktop access denied"))
+    }
     pub(crate) fn private_scope(&self) -> StateScope {
         StateScope::Private {
             principal_id: self.principal_id.clone(),
@@ -530,6 +538,7 @@ struct RuntimeInner {
     cognitive: crate::runtime_cognitive::CognitiveBackend,
     subsidiary: subsidiary::Stores,
     network: crate::runtime_network::NetworkRuntime,
+    desktop: Option<Arc<crate::desktop_capacity::Capacity>>,
     elevation: crate::task_elevation::TaskElevation,
     fuse_calls: Arc<crate::runtime_fuse::FuseCalls>,
 }
@@ -622,6 +631,20 @@ impl Runtime {
             documents.clone(),
         );
         let network = crate::runtime_network::NetworkRuntime::new(documents.clone());
+        // Never start accepting viewers with empty accounting after a crash.
+        // An unavailable optional desktop must not prevent chat from starting.
+        let desktop = if core.catalog().plugin(op_plugins::state_plugins::browser_desktop::PLUGIN_NAME).is_some() {
+            let store = identity_store.clone();
+            match tokio::task::spawn_blocking(move || crate::desktop_capacity::Capacity::recover(&store)).await {
+                Ok(Ok(capacity)) => Some(capacity),
+                _ => {
+                    tracing::warn!("desktop admission disabled: policy or accounting unavailable");
+                    None
+                }
+            }
+        } else {
+            None
+        };
         let runtime = Self {
             inner: Arc::new(RuntimeInner {
                 core,
@@ -638,6 +661,7 @@ impl Runtime {
                 cognitive,
                 subsidiary: Default::default(),
                 network,
+                desktop,
                 elevation: crate::task_elevation::TaskElevation::default(),
                 fuse_calls: Arc::new(crate::runtime_fuse::FuseCalls::new()),
             }),
@@ -833,6 +857,9 @@ impl Runtime {
     pub(crate) fn network(&self) -> &crate::runtime_network::NetworkRuntime {
         &self.inner.network
     }
+    pub(crate) fn desktop(&self) -> Option<&Arc<crate::desktop_capacity::Capacity>> {
+        self.inner.desktop.as_ref()
+    }
     pub(crate) fn cognitive(&self) -> &crate::runtime_cognitive::CognitiveBackend {
         &self.inner.cognitive
     }
@@ -845,6 +872,9 @@ impl Runtime {
     /// Close root admission synchronously; inherited executions remain valid.
     pub(crate) fn begin_shutdown(&self) {
         self.inner.execution.begin_shutdown();
+        if let Some(capacity) = self.desktop() {
+            capacity.shutdown();
+        }
     }
 
     /// Wait for admitted native roots and their nested calls without aborting them.
@@ -1155,6 +1185,10 @@ impl Runtime {
         caller: &VerifiedCaller,
         plugin: &str,
     ) -> Result<bool, RuntimeError> {
+        if plugin == op_plugins::state_plugins::browser_desktop::PLUGIN_NAME {
+            // Only the explicit, human-bound private selection admits this state.
+            return Ok(false);
+        }
         let grants = self.current_grants(caller).await?;
         let pinned = crate::sealed_schema_reader::read_manifest_pinned_schema_document(
             self.catalog_dir(),
@@ -1194,6 +1228,10 @@ impl Runtime {
     // A single catalog observation can check many plugins with the same
     // renderer grants. The caller must take them again before disclosure.
     pub(crate) fn can_render_with_grants(&self, grants: &HashSet<String>, plugin: &str) -> Result<bool, RuntimeError> {
+        // Desktop is never part of generated UI or a renderer's subscription.
+        if plugin == op_plugins::state_plugins::browser_desktop::PLUGIN_NAME {
+            return Ok(false);
+        }
         let pinned = crate::sealed_schema_reader::read_manifest_pinned_schema_document(
             self.catalog_dir(),
             plugin,
@@ -1300,9 +1338,17 @@ impl Runtime {
                     if caller.execution.is_some() {
                         return Err(RuntimeError::denied("new operation requires persisted continuation and ancestor-root release"));
                     }
+                    let mut desktop = if plugin == op_plugins::state_plugins::browser_desktop::PLUGIN_NAME && method == "open" {
+                        let binding = caller.desktop_binding(operation_id)?;
+                        Some(crate::runtime_desktop::Open::begin(&runtime, &caller, binding).await?)
+                    } else {
+                        None
+                    };
                     runtime.checkpoint_preflight(&caller, &target, &args).await?;
                     runtime.checkpoint_transition(&context, &target, Status::ReadyForAdmission, None).await?;
-                    let completed = runtime.call_owned(caller.clone(), plugin.clone(), method.clone(), args, operation_id).await?;
+                    let completed = runtime.call_owned(
+                        caller.clone(), plugin.clone(), method.clone(), args, operation_id, desktop.as_mut(),
+                    ).await?;
                     let proof = ExecutionProof {
                         operation_id: context.operation_id.clone(),
                         attempt: op_state_store::method_receipt::MethodEventProof {
@@ -1324,6 +1370,9 @@ impl Runtime {
                     };
                     runtime.checkpoint_transition(&context, &target, status, Some(proof)).await?;
                     if status == Status::Completed {
+                        if let Some(desktop) = desktop {
+                            desktop.completed();
+                        }
                         // Push-only graph refresh: the completed change pushes it.
                         crate::system_graph_auto::after_completed(&runtime, &plugin, &method);
                     }
@@ -1376,6 +1425,7 @@ impl Runtime {
         method: String,
         args: Value,
         operation_id: Uuid,
+        desktop: Option<&mut crate::runtime_desktop::Open>,
     ) -> Result<RuntimeResult, RuntimeError> {
         if caller.execution.is_none() {
             self.inner.execution.require_open()?;
@@ -1393,7 +1443,15 @@ impl Runtime {
         }
         caller.call_path.push((plugin.clone(), method.clone()));
         if caller.execution.is_none() {
-            caller.execution = Some(self.inner.execution.admit().await?);
+            caller.execution = Some(if let Some(pending) = desktop.as_deref() {
+                tokio::select! {
+                    biased;
+                    _ = pending.closed() => return Err(RuntimeError::cancelled("desktop request closed")),
+                    admitted = self.inner.execution.admit() => admitted?,
+                }
+            } else {
+                self.inner.execution.admit().await?
+            });
         }
         // The effect boundary is after queueing, not the transport's first check.
         self.authorize_nested(&caller, &plugin, &method).await?;
@@ -1478,7 +1536,7 @@ impl Runtime {
                 .with_nested_operations(execution.nested_after(dispatch_index))
                 .at_operation(operation_id)
         };
-        let outcome = match self.dispatch(&ctx, &plugin, &method, &args).await {
+        let outcome = match self.dispatch(&ctx, &plugin, &method, &args, desktop).await {
             Ok(outcome) => outcome,
             Err(mut error) => {
                 tracing::warn!(
@@ -1700,7 +1758,12 @@ impl Runtime {
         plugin: &str,
         method: &str,
         args: &Value,
+        desktop: Option<&mut crate::runtime_desktop::Open>,
     ) -> Result<BackendOutcome, RuntimeError> {
+        if plugin == op_plugins::state_plugins::browser_desktop::PLUGIN_NAME && method == "open" {
+            return desktop.ok_or_else(|| RuntimeError::unsupported_before_effect("desktop access denied"))?
+                .prepare(ctx, args).await;
+        }
         if plugin == "incus" && matches!(method, "create_instance" | "reconcile_creation") {
             return crate::runtime_creation::dispatch(ctx, method, args).await;
         }
@@ -1743,7 +1806,14 @@ impl Runtime {
             });
         }
         if crate::runtime_identity_owner::supports(plugin, method) {
-            return crate::runtime_identity_owner::dispatch(ctx, plugin, method, args).await;
+            let mut outcome = crate::runtime_identity_owner::dispatch(ctx, plugin, method, args).await?;
+            if plugin == "identity_sled"
+                && matches!(method, "get_own_identity" | "provision_container")
+                && let Some(projection) = crate::runtime_desktop::initial_projection(ctx).await
+            {
+                outcome.additional.push(projection);
+            }
+            return Ok(outcome);
         }
         if crate::runtime_misc::supports(plugin, method) {
             return crate::runtime_misc::dispatch(ctx, plugin, method, args).await;
@@ -1767,6 +1837,31 @@ impl Runtime {
             .revalidate()
             .await
             .map_err(|_| RuntimeError::denied("observation owner is no longer valid"))?;
+        self.commit_observation(caller, plugin, state, scope)
+    }
+
+    // Cleanup of a revoked resource may only remove its own attachment.
+    // It may not require a still-valid viewer credential to do so.
+    pub(crate) fn publish_desktop_release(
+        &self,
+        caller: &VerifiedCaller,
+        release: crate::runtime_desktop::Release,
+    ) -> Result<(), RuntimeError> {
+        self.commit_observation(
+            caller,
+            op_plugins::state_plugins::browser_desktop::PLUGIN_NAME,
+            release.into_update(caller)?,
+            caller.private_scope(),
+        )
+    }
+
+    fn commit_observation(
+        &self,
+        caller: &VerifiedCaller,
+        plugin: &str,
+        state: BackendStateUpdate,
+        scope: StateScope,
+    ) -> Result<(), RuntimeError> {
         if let StateScope::Private {
             principal_id,
             session_id,
@@ -1967,6 +2062,16 @@ mod tests {
         let mut caller = VerifiedCaller::new(&identity, Arc::new(RefusedAuthority));
         caller.sealed_identity = Some(inline);
         caller
+    }
+
+    #[test]
+    fn ordinary_verified_callers_cannot_open_an_unbound_desktop() {
+        let caller = caller_fixture();
+        let operation = Uuid::new_v4();
+        let refusal = caller.desktop_binding(operation).err().unwrap();
+        assert!(refusal.is_denied());
+        assert!(!refusal.outcome_unknown());
+        assert!(caller.for_background().desktop_binding(operation).is_err());
     }
 
     #[tokio::test]

@@ -202,6 +202,7 @@ fn real_egress_sites_are_the_audited_set() {
                 "runtime_chat.rs",
                 "runtime_chat_conversations.rs",
                 "runtime_creation.rs",
+                "runtime_desktop.rs",
                 "runtime_network.rs",
             ],
         ),
