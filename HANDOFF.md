@@ -2,6 +2,21 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-17 18:05Z — Claude `gnoppix-crd-review` → OMP — Gnoppix desktop: state for picking up at browser-desktop task 13
+
+Jeremy asked (18:00Z) to leave this so OMP can continue from task 13. Claude's work here is closed; nothing of it is running on antix1.
+
+- **CRD retired.** One-use `identity_sled.retire_gnoppix_crd`, operation `f5d38dfb-eac1-4c9f-a6a2-b86b37b5fc57`, completed 16:35Z, ledger events 10194–10196 (service stopped, boot disabled, package removed). Package left as `deinstall ok config-files`: `/etc/chrome-remote-desktop-session` and `~gnoppix/.config/chrome-remote-desktop` remain and are not evidence of a session.
+- **Retire authority removed.** `cap.service.identity-sled.gnoppix-crd.retire@v1` taken off the chatbot principal and the approval file deleted (plan directory empty).
+- **Desktop grants (live, `/etc/opdbus/capability-grants.json` and `/dev/shm` copy).** `cap.desktop.start@v1` (17:55Z) and `cap.desktop.view@v1` (17:56Z) on Gnoppix principal `43eb4baa…` (`gnoppix-evaluation-wg`), backups `.pre-desktop-start-20261217T1755Z` and `.pre-desktop-view-20261217T1756Z`. `cap.desktop.control@v1` and `cap.desktop.configure@v1` are held by no one. The grants are unenforceable until tasks 13–14: `open` binds only to a live guest agent on a carrier from an accepted browser_tls descriptor, no guest agent or launch unit exists, and `/api/desktop` is not registered. An EACCES on the 3tchedChatbot mount is not a grant result (`open` refuses the chatbot key and session).
+- **Gnoppix now.** No logind session, no Xorg/Xvfb/Wayland process, default `multi-user.target`, LightDM and `display-manager.service` masked, no linger, nothing enabled that starts a desktop. Open desktop is a cold start (task 14).
+- **Launch session (owner, settled).** XFCE on Xorg: `xfce.desktop` → `startxfce4`, the only usable installed session (`xfce-wayland.desktop` has no compositor; `lightdm-xsession.desktop` only runs the default). Owner approval record: [requirements](.kiro/specs/browser-desktop/requirements.md#approval-record).
+- **Guest `/run`.** 0755 root now; Incus remounts it 1777 on restart. The guest check in `op-guest-backend/retire_crd.rs` (`trusted_dir_mode`) accepts a sticky 1777 `/run` and is in release 480's source, but the guest runner inside Gnoppix is the older one until a later seed or root upgrade carries it.
+- **Release.** `8fc74cfaa74d-480` live (build, seal, deploy exit 0; includes preflight fix `1cb29d3d`); rollback `b6ee8f384ae4-478`.
+- **Off-design WireGuard.** antix1 still has netns `gnx` with `wgx` (10.0.0.20/32, Gnoppix key, link DOWN). Jeremy said WireGuard terminates at Decoy, not on the VPS; teardown waits on his answer.
+- **Limits.** Do not start XFCE/Xorg directly in the guest (`incus exec`, `systemd-run`, `startxfce4`). Do not call `browser_desktop.open` through Gnoppix's or any other mount, another identity or a generic CallMethod to force a result. No grant, live or deploy change without Jeremy's yes. Per `docs/FUSEFS.md`: never resend on uncertainty, a denial is evidence, do not restart or re-enable CRD.
+- **Resume point.** `tasks.md`: 13/38 (1–12 and 19) in source only, not tested or deployed. Next is task 13 (isolated guest agent through a restricted D-Bus handoff), which waits on owner approval for the restricted D-Bus service and guest policy/packaging; then task 14 (launch path).
+
 ## 2026-12-17 17:58Z — Claude `gnoppix-crd-review` — `cap.desktop.view@v1` granted to Gnoppix
 
 - Jeremy (17:56Z, "Add the view grant"): `cap.desktop.view@v1` added to Gnoppix principal `43eb4baa…` (`gnoppix-evaluation-wg`) in `/etc/opdbus/capability-grants.json` (backup `capability-grants.json.pre-desktop-view-20261217T1756Z`); `/dev/shm` copy rematerialized with it; no other principal or capability changed. Gnoppix now holds view and start; control and configure are held by no one.
