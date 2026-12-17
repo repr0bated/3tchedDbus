@@ -272,6 +272,14 @@ pub trait LocalExecutor: Send + Sync {
             "this operation cannot be cancelled".into(),
         ))
     }
+    /// Park one settings ioctl until this mount's host call names its target.
+    /// The default answers the ioctl; a hosted mount takes ownership of it.
+    fn arm_settings(&self, _fh: u64, _pid: u32, reply: ReplyIoctl) -> bool {
+        reply.error(libc::ENOTTY);
+        false
+    }
+    fn bind_settings(&self, _fh: u64, _operation: uuid::Uuid) {}
+    fn finish_settings(&self, _fh: u64, _pid: u32, _data: &[u8]) -> bool { false }
 }
 
 /// One accepted raw byte transport.  Implementations are nonblocking: a lack
@@ -777,6 +785,13 @@ impl TypedFuse {
             .unwrap_or_else(uuid::Uuid::new_v4);
         handle.operation = Some(operation);
         drop(handle);
+        if let NodeKind::CallFile { plugin_id, method } = &node.kind
+            && plugin_id == dispatch::DESKTOP_PLUGIN
+            && method == "set_mode"
+            && let Some(Lungs::Local(executor)) = &self.lungs
+        {
+            executor.bind_settings(fh, operation);
+        }
         let store = self.store.clone();
         let target = self.namespace.target.clone();
         let lungs = self.lungs.clone();
@@ -1275,6 +1290,62 @@ fn run_lungs_call(
     })
 }
 
+impl TypedFuse {
+    fn settings_file(&self, ino: u64, fh: u64, uid: u32) -> Result<bool, i32> {
+        let Some(state) = self.open_files.get(&fh) else { return Err(EBADF); };
+        let handle = state.lock();
+        if handle.node.ino != ino { return Err(EBADF); }
+        if handle.uid != uid || handle.access != libc::O_RDWR { return Err(EACCES); }
+        if self.namespace.surface != crate::namespace::Surface::Our
+            || !matches!(&self.namespace.mount_identity, MountIdentity::ContainerBound)
+            || !matches!(&handle.node.kind, NodeKind::CallFile { plugin_id, method }
+                if plugin_id == dispatch::DESKTOP_PLUGIN && method == "set_mode")
+            || handle.completed.is_some()
+        {
+            return Err(EACCES);
+        }
+        Ok(handle.running)
+    }
+
+    fn settings_ioctl(&mut self, request: &Request<'_>, ino: u64, fh: u64, flags: u32,
+        cmd: u32, data: &[u8], out_size: u32, reply: ReplyIoctl)
+    {
+        if flags != 0 {
+            reply.error(EINVAL);
+            return;
+        }
+        let running = match self.settings_file(ino, fh, request.uid()) {
+            Ok(running) => running,
+            Err(error) => { reply.error(error); return; }
+        };
+        if cmd == crate::mounted::stop::FINISH && !running {
+            reply.error(EAGAIN);
+            return;
+        }
+        let Some(Lungs::Local(executor)) = &self.lungs else {
+            reply.error(EACCES);
+            return;
+        };
+        if cmd == crate::mounted::stop::SUBMIT {
+            if out_size != crate::mounted::stop::SIZE as u32 || !data.is_empty() {
+                reply.error(EINVAL);
+                return;
+            }
+            executor.arm_settings(fh, request.pid(), reply);
+            return;
+        }
+        if out_size != 0 || data.len() != crate::mounted::stop::REPLY {
+            reply.error(EINVAL);
+            return;
+        }
+        if executor.finish_settings(fh, request.pid(), data) {
+            reply.ioctl(0, &[]);
+        } else {
+            reply.error(ESTALE);
+        }
+    }
+}
+
 impl Filesystem for TypedFuse {
     fn ioctl(
         &mut self,
@@ -1332,6 +1403,10 @@ impl Filesystem for TypedFuse {
                 Ok(challenge) => reply.ioctl(0, challenge.as_bytes()),
                 Err(error) => reply.error(error),
             }
+            return;
+        }
+        if cmd == crate::mounted::stop::SUBMIT || cmd == crate::mounted::stop::FINISH {
+            self.settings_ioctl(request, ino, fh, flags, cmd, in_data, out_size, reply);
             return;
         }
         if cmd == CANCEL_CALL_IOCTL {

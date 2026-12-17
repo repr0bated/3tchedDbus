@@ -1,5 +1,11 @@
 # Agent handoff
 
+## 2026-12-17 19:20Z — Grok `browser-desktop-16` — managed stop, source only
+
+[Task 16](.kiro/specs/browser-desktop/tasks.md) is 17/38 in source only. Turning Desktop off still records **Stop pending** first. The guest door, not a new agent, asks that same settings call for one target and may call XFCE `Logout(false, true)` only after `IsInhibited(1)` on the pinned manager, and only if the existing user bus accepts the door's own uid. A denial, inhibitor, unmanaged session, or uncorrelated start stays pending. Gone requires the agent unit, `desktop-workspace.service`, and the graphical session to be absent. The Xorg profile template is 1920×1080; any one supported mode is accepted, including 1024×768. No tests, builds, grants, or live changes.
+
+Next: task 17. Do not treat a logout reply as completion.
+
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
 ## 2026-12-17 19:08Z — Codex `browser-desktop-15` — settings, source only
@@ -921,6 +927,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
+| Codex `browser-desktop-16` | DesktopWire: guest door, mounted settings and host stop evidence. | ACTIVE — task 16 only. Source and regression definitions; no checks, live changes, guest packaging or permissions. | 2026-12-17 19:10Z |
 | Codex `browser-desktop-15` | DesktopWire: `op-grpc-bridge`, `_3tched-fs` and `op-cozo-store` mode mutation, confirmation and admission fence. | HANDED — 16/38 in source only. No checks, configuration or live changes. Next: task 16. | 2026-12-17 19:08Z |
 | Codex `browser-desktop-14` | DesktopWire: `crates/op-grpc-bridge` and `_3tched-fs` guarded launch/lifetime; GuestPolicy: guest owner and fixed-unit boundary. | HANDED — 15/38 in source only. No checks, installation or live changes. Next: task 15. | 2026-12-17 18:54Z |
 | Codex `browser-desktop-13` | DesktopWire: `crates/op-grpc-bridge`, `crates/_3tched-fs` and desktop records. GuestPolicy: `deploy/workspace-desktop`. | HANDED — 14/38 in source only; Main owns publication. No checks, staging or live changes. Next: task 14 guarded cold start. | 2026-12-17 18:28Z |

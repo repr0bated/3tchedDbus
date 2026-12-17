@@ -1884,6 +1884,18 @@ impl LocalExecutor for FuseExecutor {
             })
         })
     }
+
+    fn arm_settings(&self, fh: u64, pid: u32, reply: fuser::ReplyIoctl) -> bool {
+        crate::desktop_stop::arm(self.mount, fh, pid, reply)
+    }
+
+    fn bind_settings(&self, fh: u64, operation: uuid::Uuid) {
+        crate::desktop_stop::bind(self.mount, fh, operation)
+    }
+
+    fn finish_settings(&self, fh: u64, pid: u32, data: &[u8]) -> bool {
+        crate::desktop_stop::finish(self.mount, fh, pid, data)
+    }
 }
 
 /// Same canonical classification as the lungs socket's `runtime_error`: only

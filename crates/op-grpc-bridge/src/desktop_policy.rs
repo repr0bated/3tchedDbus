@@ -3,6 +3,7 @@
 
 use std::{collections::HashMap, sync::Arc, time::{Duration, Instant}};
 
+use _3tched_fs::mounted::{StopResult, StopTarget, stop};
 use anyhow::{Context as _, Result, ensure};
 use op_cozo_store::{CozoGraphShuttle, DesktopBinding as Owner, DesktopGeneration, DesktopMode, DesktopPolicy};
 use op_plugins::state_plugins::browser_desktop::{
@@ -121,6 +122,7 @@ struct Settings {
     owner: Owner,
     credential: String,
     mount: Uuid,
+    operation: Uuid,
     policy: Option<DesktopPolicy>,
     authority: Authority,
     publication: Option<OwnedMutexGuard<()>>,
@@ -146,7 +148,7 @@ impl Settings {
         let credential = caller.sealed_identity.as_ref().context("missing authored SID1")?;
         Ok(Self {
             capacity, key, owner, credential: credential.clone(), mount: mount.key(),
-            policy, authority, publication,
+            operation: ctx.operation_id, policy, authority, publication,
         })
     }
 
@@ -162,6 +164,7 @@ impl Settings {
     fn apply(mut self, store: &CozoGraphShuttle, input: SetModeInput, scope: StateScope)
         -> Result<BackendOutcome, RuntimeError>
     {
+        let mut gate = StopGate { mount: self.mount, operation: self.operation, done: false };
         let refused = || RuntimeError::unsupported_before_effect("desktop settings refused");
         let generation = self.policy.as_ref().and_then(|policy| policy.generation.as_ref());
         let attached = self.capacity.mode_view(self.key, generation).map_err(|_| refused())? == Some(true);
@@ -225,11 +228,80 @@ impl Settings {
         } else {
             super::state_of(self.policy.as_ref(), attached)
         };
+        let state = self.prove_stop(store, &mut gate, state);
         let (result, projection) = encode(state, reply).map_err(RuntimeError::unknown)?;
         Ok(BackendOutcome {
             result, state: BackendStateUpdate::Replace(projection), scope, additional: Vec::new(),
             guard: self.publication.map(|guard| Box::new(guard) as Box<dyn Send + Sync>),
         })
+    }
+
+    fn prove_stop(&mut self, store: &CozoGraphShuttle, gate: &mut StopGate,
+        state: BrowserDesktopState) -> BrowserDesktopState
+    {
+        let Ok(Some(policy)) = store.read_desktop_policy(&self.owner) else {
+            gate.idle();
+            return state;
+        };
+        let Some(target) = stop_target(&policy) else {
+            gate.idle();
+            return state;
+        };
+        self.capacity.revoke(self.key);
+        let request = stop::request(self.operation, target);
+        if gate.answer(&request) != StopResult::Gone { return state; }
+        self.clear_stop(store, &policy).map(|cleared| super::state_of(Some(&cleared), false)).unwrap_or(state)
+    }
+
+    fn clear_stop(&mut self, store: &CozoGraphShuttle, policy: &DesktopPolicy) -> Option<DesktopPolicy> {
+        let began = match self.capacity.begin_release(self.key, policy.generation.as_ref()) {
+            Ok(began) => began,
+            Err(_) => return None,
+        };
+        match store.reconcile_desktop_generation(
+            &self.owner, policy.revision, policy.generation.as_ref(), None,
+        ) {
+            Ok(updated) => {
+                if began { self.capacity.finish_release(self.key, true); }
+                Some(updated)
+            }
+            Err(_) => {
+                if began { self.capacity.finish_release(self.key, false); }
+                None
+            }
+        }
+    }
+}
+
+fn stop_target(policy: &DesktopPolicy) -> Option<StopTarget> {
+    if !policy.stop_pending { return None; }
+    Some(match policy.generation.as_ref() {
+        None => StopTarget::AbsentOnly,
+        Some(DesktopGeneration::Starting(id)) => StopTarget::Starting(Uuid::parse_str(id).ok()?),
+        Some(DesktopGeneration::Running(id)) => StopTarget::Running(Uuid::parse_str(id).ok()?),
+    })
+}
+
+struct StopGate {
+    mount: Uuid,
+    operation: Uuid,
+    done: bool,
+}
+
+impl StopGate {
+    fn answer(&mut self, request: &[u8]) -> StopResult {
+        self.done = true;
+        crate::desktop_stop::exchange(self.mount, self.operation, request)
+    }
+
+    fn idle(&mut self) {
+        self.answer(&[0; stop::SIZE]);
+    }
+}
+
+impl Drop for StopGate {
+    fn drop(&mut self) {
+        if !self.done { self.idle(); }
     }
 }
 

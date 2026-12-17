@@ -52,6 +52,7 @@ pub(crate) mod cron_gateway;
 pub(crate) mod cron_methods;
 #[path = "decoy_network.rs"]
 pub mod decoy_network;
+mod desktop_stop;
 mod desktop_wire;
 mod desktop_workspace;
 #[path = "exchange_point.rs"]

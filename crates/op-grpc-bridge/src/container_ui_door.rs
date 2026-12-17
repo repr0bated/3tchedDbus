@@ -64,6 +64,9 @@ pub(crate) trait UiNamespace: Send + Sync {
     fn wait_publication(&self) -> Result<bool>;
     fn close_publication(&self);
     fn invoke(&self, path: &str, arguments: Value) -> Result<Value>;
+    fn invoke_settings(&self, path: &str, arguments: Value) -> Result<Value> {
+        self.invoke(path, arguments)
+    }
     /// `invoke`, handing each progress document the running call publishes
     /// to `progress`, and asking the call to stop once `cancel` is set. A
     /// mount that publishes none behaves as `invoke`.
@@ -127,6 +130,9 @@ impl UiNamespace for GuestNamespace {
     fn invoke(&self, path: &str, arguments: Value) -> Result<Value> {
         // Approval is its own call in the chat flow, before this one.
         self.mount.invoke(path, arguments, true)
+    }
+    fn invoke_settings(&self, path: &str, arguments: Value) -> Result<Value> {
+        self.mount.invoke_settings(path, arguments, crate::desktop_workspace::agent::stop_for_target)
     }
     fn invoke_streaming(
         &self,
@@ -692,7 +698,12 @@ impl UiService {
         let human_attachment = plugin == "identity_sled"
             && matches!(method.as_str(), "inspect_provision_preflight" | "provision_container")
             && arguments["creation_mode"] == "attach_existing_human";
-        let mut outcome = match live {
+        let mut outcome = if plugin == DESKTOP_STATE && method == "set_mode" {
+            if live.is_some() {
+                return Err(Status::invalid_argument("desktop settings are not a streamed call"));
+            }
+            namespace.invoke_settings(&path, arguments)
+        } else { match live {
             Some(LiveCall { progress, cancel }) => {
                 if cancel.load(Ordering::Acquire) {
                     return Err(Status::cancelled("turn ended before dispatch"));
@@ -705,7 +716,7 @@ impl UiService {
                 )
             }
             None => namespace.invoke(&path, arguments),
-        };
+        } };
         // A mounted diagnostic can include the rejected document. Do not
         // forward it or let the generic error logger print a confirmation.
         if plugin == DESKTOP_STATE && let Err(error) = &outcome {

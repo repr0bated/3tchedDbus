@@ -38,6 +38,7 @@ fn fixed_fragment(text: &str) -> bool {
     text.lines().filter(|line| !line.is_empty()).eq(FRAGMENT_TEXT.lines())
 }
 
+// Modes is one supported size. 1920x1080 is the template, not a forced mode.
 const PROFILE: &str = r#"Section "ServerFlags"
     Option "AutoAddDevices" "false"
     Option "AutoEnableDevices" "false"
@@ -62,7 +63,7 @@ Section "Screen"
     DefaultDepth 24
     SubSection "Display"
         Depth 24
-        Modes "1024x768"
+        Modes "1920x1080"
     EndSubSection
 EndSection"#;
 
@@ -524,11 +525,12 @@ mod tests {
 
     #[test]
     fn the_guest_may_set_one_mode_but_no_extra_devices_or_unit_edges() {
-        let hd = PROFILE.replace("1024x768", "1920x1080");
-        assert!(exact_profile(&hd));
+        assert!(exact_profile(PROFILE));
+        assert!(exact_profile(&PROFILE.replace("1920x1080", "1280x720")));
+        assert!(exact_profile(&PROFILE.replace("1920x1080", "1024x768")));
         // 2049 × 2040 fits unpadded but 2112 × 2040 exceeds 16 MiB.
         for mode in ["1920x1080\" \"800x600", "3840x2160", "2049x2040", "4096x4096", "0x0", "800x600#"] {
-            assert!(!exact_profile(&hd.replace("1920x1080", mode)));
+            assert!(!exact_profile(&PROFILE.replace("1920x1080", mode)));
         }
         let input = "Section \"InputClass\"\nIdentifier \"Mouse\"\nMatchIsPointer \"on\"\nDriver \"libinput\"\nEndSection";
         assert!(vendor_classes(input));

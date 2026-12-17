@@ -5,8 +5,8 @@ Use the [requirements](requirements.md) and [design](design.md) together.
 Target the desktop **already installed in Gnoppix**. No separate browser page,
 replacement desktop, second login or automatic graphical startup.
 
-**Integration status:** 16/38 implemented in source only, not tested or deployed.
-Next: task 16. Tasks 17–18 and 20–38 await their prerequisites. No viewer route
+**Integration status:** 17/38 implemented in source only, not tested or deployed.
+Next: task 17. Tasks 18 and 20–38 await their prerequisites. No viewer route
 is registered. The guest agent uses `desktop_workspace` and `desktop_adapter`;
 the door handoff, `desktop_wire` and `desktop_socket` still need tasks 21 and
 25 to connect running chat to the guest. Unused-code warnings are possible
@@ -145,7 +145,8 @@ approval. Updating the release pin is a later, separate gate.
   - **Verify:** Cancel confirmation, replay it after replacement, issue two conflicting updates and disable during startup. No unconfirmed shutdown, stale overwrite, new admission after Off or implicit authority increase.
   - _Requirements: 4.1, 5.3, 6.2, 7.2–7.5_
 
-- [ ] 16. Stop only the confirmed managed desktop and report actual completion.
+- [x] 16. Stop only the confirmed managed desktop and report actual completion.
+  - **Source only:** The guest door asks the host for one target on the settings call. Logout is `Logout(false, true)` on the pinned XFCE manager after `IsInhibited(1)`, and only when that user bus already accepts the door's own uid. A denial, inhibitor, unmanaged session, or uncorrelated start stays **Stop pending**. Completion requires the agent, the managed unit, and the graphical session to be gone. No tests, builds, or live changes.
   - **After:** 15. **Files:** `B/{desktop_policy,desktop_workspace,desktop_agent,container_ui_door}.rs`.
   - **Accept:** Stop new frames and input, release held state and cancel consent. Through the non-graphical guest owner, request orderly logout of only the verified managed desktop. Do not wake the guest or spawn an agent solely to disable it. Return **Stop pending** until job, session and agent exit are proven. Retry only against the original fenced intent.
   - **Verify:** Exercise disconnected but running, delayed job acceptance, blocked logout, absent guest, unmanaged session and lost acknowledgement. Never force-kill apps, close chat, terminate the user bus, stop a successor or report false completion.

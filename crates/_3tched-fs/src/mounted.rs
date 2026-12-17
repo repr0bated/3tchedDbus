@@ -17,6 +17,8 @@ use crate::model::{MethodDecl, PluginSchema, TypedObjectBlob};
 use crate::namespace::{MountIdentity, Surface, encode_component};
 
 pub(crate) mod desktop;
+pub mod stop;
+pub use stop::{StopResult, StopTarget};
 pub use desktop::{
     DesktopCommand, DesktopDecision, DesktopGuard, DesktopPhase, DesktopRefusal, DesktopReport,
     DesktopRight, DesktopStatus,
@@ -849,6 +851,10 @@ fn execute_descriptor(
 ) -> Result<Value> {
     file.write_all(bytes)
         .context("write mounted operation arguments")?;
+    read_descriptor(file, plugin, method, decl)
+}
+
+fn read_descriptor(mut file: &File, plugin: &str, method: &str, decl: &MethodDecl) -> Result<Value> {
     let synced = file.sync_all();
     file.seek(SeekFrom::Start(0))
         .context("seek operation receipt")?;

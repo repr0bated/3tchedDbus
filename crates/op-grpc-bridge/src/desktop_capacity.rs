@@ -224,6 +224,37 @@ impl Capacity {
         }
     }
 
+    pub(crate) fn revoke(&self, key: Key) {
+        if let Ok(state) = self.state.lock()
+            && let Some(view) = state.views.get(&key)
+        {
+            view.revoke.send_replace(true);
+        }
+    }
+
+    /// `Ok(false)` means nothing is charged. A different resident is a conflict.
+    pub(crate) fn begin_release(&self, key: Key, expected: Option<&DesktopGeneration>) -> Result<bool> {
+        let mut state = self.state.lock().map_err(|_| anyhow::anyhow!("desktop accounting unavailable"))?;
+        if state.updating.contains(&key) {
+            return Err(anyhow::anyhow!("desktop generation changed"));
+        }
+        if state.residents.get(&key).is_none() { return Ok(false); }
+        state.begin(&self.limits, key, expected, None).map_err(|_| anyhow::anyhow!("desktop generation changed"))?;
+        Ok(true)
+    }
+
+    pub(crate) fn finish_release(&self, key: Key, cleared: bool) {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        if cleared {
+            state.finish(key, None);
+            if let Some(view) = state.views.get(&key) {
+                view.revoke.send_replace(true);
+            }
+        } else {
+            state.updating.remove(&key);
+        }
+    }
+
     fn release(&self, key: Key, id: Uuid) {
         if let Ok(mut state) = self.state.lock()
             && state.views.get(&key).is_some_and(|view| view.id == id)

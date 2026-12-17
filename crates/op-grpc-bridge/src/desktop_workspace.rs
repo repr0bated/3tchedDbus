@@ -179,6 +179,31 @@ struct Unit {
     job: (u32, OwnedObjectPath),
 }
 
+pub(super) fn quiet(unit: &Unit, expected: &str, main: u32, control: u32) -> bool {
+    unit.id == expected && unit.load_state == "loaded" && unit.active_state == "inactive"
+        && unit.sub_state == "dead" && unit.job.0 == 0 && main == 0 && control == 0
+}
+
+/// A start job adopts a launch only when the observed pair names that job and
+/// a real invocation. Absence of an unrelated session is not that pair.
+pub(super) fn resolve_stop(target: _3tched_fs::mounted::StopTarget, observed: Option<(Uuid, Uuid)>)
+    -> Result<Option<Uuid>, ()>
+{
+    match target {
+        _3tched_fs::mounted::StopTarget::AbsentOnly => Ok(None),
+        _3tched_fs::mounted::StopTarget::Running(generation) => Ok(Some(generation)),
+        _3tched_fs::mounted::StopTarget::Starting(job) => {
+            let (seen, launch_id) = observed.ok_or(())?;
+            if seen != job || launch_id.is_nil() { return Err(()); }
+            Ok(Some(launch_id))
+        }
+    }
+}
+
+pub(super) fn exact_session(expected: Option<Uuid>, live: Option<(&str, Uuid)>) -> bool {
+    matches!((expected, live), (Some(want), Some((pam, got))) if pam == launch::PAM && want == got)
+}
+
 impl Unit {
     fn running(&self, expected: &str) -> Result<Uuid> {
         ensure!(self.id == expected && self.load_state == "loaded" && self.active_state == "active"
@@ -342,6 +367,22 @@ impl Bus {
         self.peer.check()?;
         ensure!(socket_identity(path, uid)? == self.socket, "bus socket changed");
         Ok(())
+    }
+
+    /// Authenticate as the calling process. The peer must already be uid 1000's broker.
+    /// A policy rejection stays an error; it is not evidence that the session is gone.
+    pub(super) async fn observe_user_bus(uid: u32) -> Result<Self> {
+        ensure!(uid == 1000, "untrusted session bus");
+        let path = Path::new("/run/user/1000/bus");
+        let socket = socket_identity(path, uid)?;
+        let stream = UnixStream::connect(path).await?;
+        let peer = Process::socket(&stream, uid)?;
+        ensure!(socket_identity(path, uid)? == socket, "user bus replaced");
+        peer.check()?;
+        let connection = zbus::connection::Builder::unix_stream(stream)
+            .auth_mechanism(AuthMechanism::External)
+            .build().await?;
+        Ok(Self { connection, peer, socket })
     }
 }
 
@@ -766,6 +807,48 @@ impl Workspace<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lost_job_receipt_or_unrelated_completion_never_adopts_an_invocation() {
+        let original = Uuid::new_v4();
+        let successor = Uuid::new_v4();
+        let launch_id = Uuid::new_v4();
+        let target = _3tched_fs::mounted::StopTarget::Starting(original);
+        assert!(resolve_stop(target, None).is_err());
+        assert!(resolve_stop(target, Some((successor, launch_id))).is_err());
+        assert!(resolve_stop(target, Some((original, Uuid::nil()))).is_err());
+        assert_eq!(resolve_stop(target, Some((original, launch_id))).unwrap(), Some(launch_id));
+        assert_eq!(resolve_stop(_3tched_fs::mounted::StopTarget::Running(successor), Some((original, launch_id))).unwrap(), Some(successor));
+        assert_eq!(resolve_stop(_3tched_fs::mounted::StopTarget::AbsentOnly, Some((original, launch_id))).unwrap(), None);
+    }
+
+    #[test]
+    fn an_unmanaged_or_replaced_session_is_not_a_stop_target() {
+        let generation = Uuid::new_v4();
+        assert!(exact_session(Some(generation), Some((launch::PAM, generation))));
+        assert!(!exact_session(None, Some((launch::PAM, generation))));
+        assert!(!exact_session(Some(generation), Some((launch::PAM, Uuid::new_v4()))));
+        assert!(!exact_session(Some(generation), Some((REMOTE_PAM, generation))));
+        assert!(!exact_session(Some(generation), None));
+    }
+
+    #[test]
+    fn asynchronous_logout_ack_or_missing_bus_owner_does_not_prove_exit() {
+        let mut unit = Unit {
+            id: "desktop-agent.service".into(), load_state: "loaded".into(),
+            active_state: "inactive".into(), sub_state: "dead".into(),
+            job: (0, "/".try_into().unwrap()), invocation: Vec::new(),
+        };
+        assert!(quiet(&unit, "desktop-agent.service", 0, 0));
+        assert!(!quiet(&unit, launch::UNIT, 0, 0));
+        assert!(!quiet(&unit, "desktop-agent.service", 100, 0));
+        assert!(!quiet(&unit, "desktop-agent.service", 0, 200));
+        unit.job.0 = 7;
+        assert!(!quiet(&unit, "desktop-agent.service", 0, 0));
+        unit.job.0 = 0;
+        unit.active_state = "deactivating".into();
+        assert!(!quiet(&unit, "desktop-agent.service", 0, 0));
+    }
 
     #[test]
     fn stale_lock_or_invocation_cannot_bind_a_newly_started_workspace() {

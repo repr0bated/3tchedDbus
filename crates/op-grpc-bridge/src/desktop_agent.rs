@@ -12,7 +12,7 @@ use std::{
 
 use _3tched_fs::mounted::{
     DesktopCommand, DesktopDecision, DesktopGuard, DesktopPhase, DesktopReceipt, DesktopRefusal,
-    DesktopReport,
+    DesktopReport, StopResult, StopTarget,
 };
 use anyhow::{Context, Result, bail, ensure};
 use futures::StreamExt;
@@ -605,6 +605,81 @@ async fn session() -> Result<()> {
                 transfer.deadline) => result,
         }
     }).await
+}
+
+/// The door process only. No uid switch, no StopUnit, and a logout reply is
+/// not completion. Anything uncertain stays pending.
+pub(crate) fn stop_for_target(target: StopTarget) -> StopResult {
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+        return StopResult::Pending;
+    };
+    runtime.block_on(stop_managed(target)).unwrap_or(StopResult::Pending)
+}
+
+async fn stop_managed(target: StopTarget) -> Result<StopResult> {
+    let guest = bus::local(Role::Door).await?;
+    match target {
+        // The charged id is the open operation, not a systemd invocation.
+        // An uncorrelated start never becomes a logout target.
+        StopTarget::Starting(_) => Ok(StopResult::Pending),
+        StopTarget::AbsentOnly => Ok(if proven_clear(&guest).await? { StopResult::Gone } else { StopResult::Pending }),
+        StopTarget::Running(generation) => stop_running(&guest, generation).await,
+    }
+}
+
+async fn stop_running(guest: &super::Guest, generation: Uuid) -> Result<StopResult> {
+    if proven_clear(guest).await? { return Ok(StopResult::Gone); }
+    let Some(login) = guest.snapshot().await? else { return Ok(StopResult::Pending); };
+    let live = login.external.as_ref().map(|owner| (owner.pam, owner.invocation));
+    if !super::exact_session(Some(generation), live) { return Ok(StopResult::Pending); }
+    logout(guest, &login).await?;
+    Ok(if proven_clear(guest).await? { StopResult::Gone } else { StopResult::Pending })
+}
+
+async fn logout(guest: &super::Guest, login: &super::Login) -> Result<()> {
+    let bus = super::Bus::observe_user_bus(guest.uid).await?;
+    let owner = super::Owner::pin(&bus, "org.xfce.SessionManager", guest.uid).await?;
+    ensure!(guest.manager().await?.session_by_pid(owner.process.pid).await? == login.path,
+        "manager outside the managed login");
+    use std::os::unix::fs::MetadataExt;
+    let binary = std::fs::metadata("/usr/bin/xfce4-session")?;
+    let running = std::fs::metadata(format!("/proc/{}/exe", owner.process.pid))?;
+    ensure!((binary.dev(), binary.ino()) == (running.dev(), running.ino()), "unexpected session manager");
+    let proxy = zbus::Proxy::new(&bus.connection, owner.unique.as_str(),
+        "/org/xfce/SessionManager", "org.xfce.Session.Manager").await?;
+    let inhibited: bool = proxy.call_with_flags(
+        "IsInhibited", zbus::proxy::MethodFlags::NoAutoStart.into(), &(1u32,),
+    ).await?.context("inhibition unknown")?;
+    if inhibited { bail!("logout inhibited"); }
+    owner.check(&bus, guest.uid).await?;
+    proxy.call_with_flags::<_, _, ()>(
+        "Logout", zbus::proxy::MethodFlags::NoAutoStart.into(), &(false, true),
+    ).await?.context("logout refused")?;
+    Ok(())
+}
+
+async fn proven_clear(guest: &super::Guest) -> Result<bool> {
+    if !unit_quiet(guest, AGENT_UNIT).await? || !unit_quiet(guest, super::launch::UNIT).await? {
+        return Ok(false);
+    }
+    if guest.snapshot().await?.is_some() { return Ok(false); }
+    let bus = super::Bus::observe_user_bus(guest.uid).await?;
+    let daemon = zbus::fdo::DBusProxy::new(&bus.connection).await?;
+    Ok(!daemon.name_has_owner("org.xfce.SessionManager".try_into()?).await?)
+}
+
+async fn unit_quiet(guest: &super::Guest, name: &str) -> Result<bool> {
+    let path = match guest.services().await?.get_unit(name).await {
+        Ok(path) => path,
+        Err(zbus::Error::MethodError(error, _, _))
+            if error.as_str() == "org.freedesktop.systemd1.NoSuchUnit" => return Ok(true),
+        Err(error) => return Err(error.into()),
+    };
+    let unit: super::Unit = guest.system.properties(&guest.bus, &path).await?;
+    let service = guest.service(&path).await?;
+    let main = service.main_pid().await?;
+    let control: u32 = service.inner().get_property("ControlPID").await?;
+    Ok(super::quiet(&unit, name, main, control))
 }
 
 /// Binary entry only. Never include a bus error, command, identity, native
