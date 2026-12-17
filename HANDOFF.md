@@ -2,6 +2,12 @@
 
 Older entries, the Active work rows with no open status (ACTIVE, BLOCKED, PAUSED, WAITING, HANDED) last updated before 2026-11-24 (with the notes that were mixed into that table) and the whole former *Handoffs* log are in [`.archive/handoff/HANDOFF-archive-20261126.md`](.archive/handoff/HANDOFF-archive-20261126.md), moved verbatim on 2026-11-26 from dev `a97576d`. Search it before repeating an old investigation.
 
+## 2026-12-17 18:54Z — Codex `browser-desktop-14` — guarded launch, source only
+
+[Task 14](.kiro/specs/browser-desktop/tasks.md) brings implementation to 15/38. DesktopWire added the admitted root-door job and guest-agent readiness watch. GuestPolicy documented [the exact deployment prerequisites](.kiro/specs/browser-desktop/design.md#gnoppix-cold-start-prerequisites-task-14). Without the full trusted host pair, fixed static guest service, PAM and dummy Xorg profile, the door remains attach-only. No configuration, packaging, live changes, checks or viewer route.
+
+Next: task 15. Keep uncertain starts charged. Dispatch acceptance is not readiness, and attachment loss is not workspace exit. Disconnected/restart reconciliation belongs to task 18.
+
 ## 2026-12-17 18:28Z — Codex `browser-desktop-13` — guest handoff, offline only
 
 [Task 13](.kiro/specs/browser-desktop/tasks.md) brings the source count to 14/38. DesktopWire added the guarded door handoff and single-attachment `desktop-agent`; GuestPolicy added [opt-in offline packaging](deploy/workspace-desktop/README.md). The guest needs the root `op-grpc-bridge.service` running `guest-ui`, a bus enforcing FD bounds, and a `ContainerBound` mount with metadata and view readable by UID 1000. The bare bridge and `GuestKernel` mount are insufficient. No builds, tests, staging, deployment, grant or live changes. No viewer route.
@@ -909,6 +915,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
+| Codex `browser-desktop-14` | DesktopWire: `crates/op-grpc-bridge` and `_3tched-fs` guarded launch/lifetime; GuestPolicy: guest owner and fixed-unit boundary. | HANDED — 15/38 in source only. No checks, installation or live changes. Next: task 15. | 2026-12-17 18:54Z |
 | Codex `browser-desktop-13` | DesktopWire: `crates/op-grpc-bridge`, `crates/_3tched-fs` and desktop records. GuestPolicy: `deploy/workspace-desktop`. | HANDED — 14/38 in source only; Main owns publication. No checks, staging or live changes. Next: task 14 guarded cold start. | 2026-12-17 18:28Z |
 | Codex `desktop-session-clarification` | `browser-desktop` approval, design and task 14 | DONE — Jeremy approved on-demand cold startup in his bound Gnoppix guest as `gnoppix` (UID 1000). Runtime checks and deployment remain separate. | 2026-12-17 17:34Z |
 | Claude `gnoppix-crd-review` | Review of e04ba209: `runtime_identity_retirement.rs`, `runtime_fuse.rs` retirement mount, `op-guest-backend` retire_crd/crd_systemd/crd_packagekit, FUSEFS.md runbook | DONE — review done, fixes pushed. First run 14:34Z outcome unknown (`c789fa52…` spent). Release 480 (`8fc74cfa`) live. Second run 16:35Z completed: CRD stopped, disabled and removed on Gnoppix (operation `f5d38dfb…`, events 10194–10196). Retire grant and approval file removed 16:44Z. | 2026-12-17 16:45Z |

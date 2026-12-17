@@ -161,8 +161,9 @@ async fn authorized(
         return Err(DesktopRefusal::Denied);
     }
     admit_policy(policy.as_ref())?;
+    let start = grants.contains(START_CAPABILITY) && crate::desktop_authority::start_bound(&owner);
     Ok((owner, policy.ok_or(DesktopRefusal::Unavailable)?, Rights {
-        start: grants.contains(START_CAPABILITY),
+        start,
         control: grants.contains(CONTROL_CAPABILITY),
     }))
 }
@@ -346,8 +347,11 @@ impl Open {
     async fn exchange(&mut self, ctx: &BackendContext<'_>) -> Admission<(Session, OpenDisposition)> {
         let key = Key::for_owner(&self.owner).map_err(|_| DesktopRefusal::Denied)?;
         let claim = self.capacity.claim(key, ctx.operation_id)?;
-        let authority = Authority::arm(ctx.runtime, ctx.caller, &self.binding, claim.revocation())
+        let mut authority = Authority::arm(ctx.runtime, ctx.caller, &self.binding, claim.revocation())
             .map_err(|_| DesktopRefusal::Unavailable)?;
+        if self.rights.start && !authority.watch_start_binding() {
+            self.rights.start = false;
+        }
         let mut session = Session {
             runtime: ctx.runtime.clone(),
             caller: ctx.caller.for_background(),
@@ -368,6 +372,7 @@ impl Open {
                 changed = session.authority.changed() => {
                     changed.map_err(|_| DesktopRefusal::Denied)?;
                     session.refresh().await?;
+                    if self.submitted && !session.rights.start { return Err(DesktopRefusal::Denied); }
                     continue;
                 }
                 next = session.binding.request() => next.ok_or(DesktopRefusal::Unavailable)?,
@@ -403,7 +408,9 @@ impl Open {
                 _ => return Err(DesktopRefusal::Denied),
             };
             session.clean().await?;
-            if disposition.is_none() && !session.rights.start { return Err(DesktopRefusal::Denied); }
+            if (self.submitted || disposition.is_none()) && !session.rights.start {
+                return Err(DesktopRefusal::Denied);
+            }
             session.decide(|_| request.respond(DesktopDecision::Allowed))?;
             if let Some(disposition) = disposition {
                 return Ok((session, disposition));

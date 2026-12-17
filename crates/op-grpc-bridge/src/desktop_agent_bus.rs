@@ -125,7 +125,7 @@ impl Principal {
     }
 }
 
-pub(super) async fn owner_change(bus: &Connection, name: &str) -> Result<MessageStream> {
+pub(in crate::desktop_workspace) async fn owner_change(bus: &Connection, name: &str) -> Result<MessageStream> {
     let rule = MatchRule::builder().msg_type(Type::Signal).sender("org.freedesktop.DBus")?
         .path("/org/freedesktop/DBus")?.interface("org.freedesktop.DBus")?
         .member("NameOwnerChanged")?.arg(0, name)?.build();
@@ -137,6 +137,64 @@ async fn unit_change(guest: &Guest, path: &OwnedObjectPath) -> Result<MessageStr
         .path(path.as_str())?.interface("org.freedesktop.DBus.Properties")?
         .member("PropertiesChanged")?.build();
     Ok(MessageStream::for_match_rule(rule, &guest.bus.connection, Some(2)).await?)
+}
+
+/// Subscribe before the final workspace proof. Never follow a replacement
+/// display, login, scope, user manager or user-bus session manager.
+pub(super) async fn workspace_changes(guest: &Guest, current: &super::Candidate)
+    -> Result<SelectAll<MessageStream>>
+{
+    let mut changes = SelectAll::new();
+    let user = &current.user_bus.connection;
+    let connection = &guest.bus.connection;
+    ensure!(guest.bus.socket == current.guest.bus.socket
+        && guest.login.unique == current.guest.login.unique
+        && guest.system.unique == current.guest.system.unique, "guest bus owner changed");
+    changes.push(owner_change(user, SYSTEMD).await?);
+    changes.push(owner_change(connection, super::super::LOGIN).await?);
+    if let Some(manager) = &current.managed {
+        changes.push(owner_change(user, manager.owner.name).await?);
+    }
+    let login = &current.login;
+    for (interface, member) in [
+        ("org.freedesktop.login1.Session", "Lock"),
+        ("org.freedesktop.DBus.Properties", "PropertiesChanged"),
+    ] {
+        let rule = MatchRule::builder().msg_type(Type::Signal).sender(guest.login.unique.as_str())?
+            .path(login.path.as_str())?.interface(interface)?.member(member)?.build();
+        changes.push(MessageStream::for_match_rule(rule, connection, Some(4)).await?);
+    }
+    let removed = MatchRule::builder().msg_type(Type::Signal).sender(guest.login.unique.as_str())?
+        .path("/org/freedesktop/login1")?.interface("org.freedesktop.login1.Manager")?
+        .member("SessionRemoved")?.arg(0, login.session.id.as_str())?.build();
+    changes.push(MessageStream::for_match_rule(removed, connection, Some(1)).await?);
+    let scope = guest.services().await?.unit_by_pid(current.leader.pid).await?;
+    changes.push(unit_change(guest, &scope).await?);
+    if let Some(owner) = &login.external {
+        changes.push(unit_change(guest, &owner.path).await?);
+    }
+    Ok(changes)
+}
+
+pub(super) async fn workspace_lost(changes: &mut SelectAll<MessageStream>, guest: &Guest) {
+    // An idle-hint notification is not a lock or owner change. Treat every
+    // other signal (including a malformed/incomplete one) as terminal.
+    while let Some(Ok(message)) = changes.next().await {
+        let header = message.header();
+        if header.sender().is_none_or(|s| s.as_str() != guest.login.unique)
+            || header.member().is_none_or(|m| m.as_str() != "PropertiesChanged")
+        {
+            break;
+        }
+        let body = message.body();
+        type Change<'a> = (&'a str, std::collections::HashMap<&'a str, zbus::zvariant::Value<'a>>, Vec<&'a str>);
+        let Ok((interface, fields, invalid)) = body.deserialize::<Change<'_>>() else { break; };
+        if interface != "org.freedesktop.login1.Session" || !invalid.is_empty() || fields.is_empty()
+            || !fields.keys().all(|&key| matches!(key, "IdleHint" | "IdleSinceHint" | "IdleSinceHintMonotonic"))
+        {
+            break;
+        }
+    }
 }
 
 pub(super) struct Link {

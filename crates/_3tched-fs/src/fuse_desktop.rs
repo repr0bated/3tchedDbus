@@ -80,6 +80,23 @@ mod tests {
         assert!(!abandoned.live());
     }
 
+    #[tokio::test]
+    async fn a_second_start_or_late_ready_cannot_reopen_cancelled_authority() {
+        let exchange = preparing();
+        let job = Uuid::new_v4();
+        let decision = submit(&exchange, DesktopCommand::NeedStart(job));
+        assert!(exchange.request().await.unwrap().respond(DesktopDecision::Allowed));
+        assert_eq!(decision.await.unwrap(), DesktopDecision::Allowed);
+        assert_eq!(submit(&exchange, DesktopCommand::NeedStart(Uuid::new_v4())).await.unwrap(),
+            DesktopDecision::Denied);
+        assert_eq!(submit(&exchange, DesktopCommand::Report(DesktopReport::Existing(Uuid::new_v4())))
+            .await.unwrap(), DesktopDecision::Denied);
+        exchange.close();
+        assert_eq!(submit(&exchange, DesktopCommand::Ready { job, generation: Uuid::new_v4() })
+            .await.unwrap(), DesktopDecision::Denied);
+        assert_eq!(exchange.status().phase, DesktopPhase::Closed);
+    }
+
     #[test]
     fn one_peer_cannot_drain_the_other_peers_wakeup() {
         let exchange = preparing();
@@ -132,6 +149,17 @@ mod tests {
         assert!(exchange.confirmed().await);
         exchange.activate(true).unwrap();
         let revision = exchange.status().revision;
+        // The accepted job and active receipt still authorize no media.
+        assert_eq!(submit(&exchange, DesktopCommand::Check(DesktopRight::Capture, revision)).await.unwrap(),
+            DesktopDecision::Denied);
+        let generation = Uuid::new_v4();
+        let wrong_job = DesktopCommand::Ready { job: Uuid::new_v4(), generation };
+        assert_eq!(submit(&exchange, wrong_job).await.unwrap(), DesktopDecision::Denied);
+        let ready = DesktopCommand::Ready { job, generation };
+        let response = submit(&exchange, ready);
+        assert!(exchange.request().await.unwrap().respond(DesktopDecision::Allowed));
+        assert_eq!(response.await.unwrap(), DesktopDecision::Allowed);
+        assert_eq!(submit(&exchange, ready).await.unwrap(), DesktopDecision::Denied);
         let pending = submit(&exchange, DesktopCommand::Check(DesktopRight::Input, revision));
         let request = exchange.request().await.unwrap();
         exchange.downgrade();
@@ -279,9 +307,9 @@ impl State {
             DesktopCommand::Report(DesktopReport::Existing(_)) => preparing && !self.start_requested,
             DesktopCommand::Report(_) => preparing,
             DesktopCommand::Ready { job, .. } => active && self.job == Some(job) && !self.ready,
-            DesktopCommand::ReserveBytes(_) => active,
+            DesktopCommand::ReserveBytes(_) => active && (self.job.is_none() || self.ready),
             DesktopCommand::Check(right, revision) => {
-                active && revision == self.revision
+                active && (self.job.is_none() || self.ready) && revision == self.revision
                     && (right != DesktopRight::Input || self.phase == DesktopPhase::ActiveControl)
             }
         }
@@ -738,6 +766,11 @@ impl TypedFuse {
                 reply.ioctl(0, &snapshot.encode());
             }
             abi::COMMAND if out_size == 0 => match DesktopCommand::decode(input) {
+                // A transferred guard never makes the session user the
+                // privileged launch owner. Only the original door can commit
+                // the one cold-start decision and accepted-job report.
+                Some(DesktopCommand::NeedStart(_) | DesktopCommand::Report(DesktopReport::StartAccepted(_)))
+                    if uid != guard.uid => reply.error(EACCES),
                 Some(command) => exchange.enqueue(command, DecisionReply::Fuse(reply)),
                 None => reply.error(EINVAL),
             },

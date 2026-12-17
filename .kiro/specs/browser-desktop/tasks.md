@@ -5,8 +5,8 @@ Use the [requirements](requirements.md) and [design](design.md) together.
 Target the desktop **already installed in Gnoppix**. No separate browser page,
 replacement desktop, second login or automatic graphical startup.
 
-**Integration status:** 14/38 implemented in source only, not tested or deployed.
-Next: task 14. Tasks 15–18 and 20–38 await their prerequisites. No viewer route
+**Integration status:** 15/38 implemented in source only, not tested or deployed.
+Next: task 15. Tasks 16–18 and 20–38 await their prerequisites. No viewer route
 is registered. The guest agent uses `desktop_workspace` and `desktop_adapter`;
 the door handoff, `desktop_wire` and `desktop_socket` still need tasks 21 and
 25 to connect running chat to the guest. Unused-code warnings are possible
@@ -18,7 +18,7 @@ or startup authority. **Delta 2026-12-17:** guest CRD is retired (operation
 Task 12's attach path has nothing to bind to; **Open desktop** needs a cold
 start through task 14. Jeremy [approved on-demand cold startup](requirements.md#approval-record)
 of his chosen XFCE on Xorg session in his bound Gnoppix guest.
-At Jeremy's ask, `cap.desktop.start@v1` (17:55Z) and `cap.desktop.view@v1` (17:56Z) were granted to the Gnoppix principal `43eb4baa…` (`gnoppix-evaluation-wg`); `cap.desktop.control@v1` and `cap.desktop.configure@v1` are not granted. The grants do not start a session. The fixed guest launch unit and guarded start request for an authenticated **Open desktop** are not implemented yet.
+At Jeremy's ask, `cap.desktop.start@v1` (17:55Z) and `cap.desktop.view@v1` (17:56Z) were granted to the Gnoppix principal `43eb4baa…` (`gnoppix-evaluation-wg`); `cap.desktop.control@v1` and `cap.desktop.configure@v1` are not granted. The grants do not start a session. The guarded request is source only. The [exact host binding and fixed guest launch prerequisites](design.md#gnoppix-cold-start-prerequisites-task-14) have not been provisioned by this work.
 Task 12's CRD/Xorg case is now a test fixture only. Leftover CRD config files (`deinstall ok
 config-files`) are not evidence of a session. Jeremy approved task 13’s restricted D-Bus
 service, guest policy and opt-in packaging **in source only**. Native dependencies, guest
@@ -124,13 +124,14 @@ approval. Updating the release pin is a later, separate gate.
 
 - [x] 13. Activate an isolated guest agent through a restricted D-Bus handoff.
   - **After:** 12. **Files:** `B/{bin/op-grpc-bridge,lib,container_ui,desktop_agent,desktop_agent_bus,desktop_workspace,desktop_adapter}.rs`, `F/{mounted,mounted/desktop}.rs`, `G/{units/desktop-agent.service,desktop-agent.conf,stage-agent.sh,README.md}`.
-  - **Source only:** The opt-in overlay does not switch the bare bridge to `guest-ui`. The handoff requires that guest door and a `ContainerBound` mount. Without a verified live X11 peer the agent reports unavailable; it never launches a session.
+  - **Source only:** The opt-in overlay does not switch the bare bridge to `guest-ui`. The handoff requires that guest door and a `ContainerBound` mount. The agent cannot launch a session; only the door can dispatch the fixed task 14 job.
   - **Accept:** Activate only on admitted `prepare`. Pin the door's unique bus peer, verify the guard against the agent's own mount, and accept only that FD and one bounded local socket. Use the guest service manager for lifecycle and the exact session user's bus for portals. No host bus, generic method mirror, new listener or capture core dumps.
   - **Verify:** Reject foreign peers, extra FDs, cross-mount substitution, arbitrary addresses and commands. Peer loss releases the attachment, not the workspace. An idle guest needs no running agent.
   - _Requirements: 1.2, 1.3, 2.2, 5.1, 6.1–6.3, 7.2, 8.1_
 
-- [ ] 14. Start only the guest's approved installed session and observe its lifetime.
-  - **After:** 13. **Files:** `B/{desktop_workspace,desktop_agent,desktop_authority,desktop_capacity}.rs`.
+- [x] 14. Start only the guest's approved installed session and observe its lifetime.
+  - **After:** 13. **Files:** `B/{desktop_workspace,desktop_adapter,desktop_agent,desktop_agent_bus,desktop_launch,desktop_authority,runtime_desktop}.rs`, `F/fuse_desktop.rs`.
+  - **Source only:** The root guest door obtains `NeedStart` before submitting the fixed job. Dispatch acceptance releases the execution gate; only the matched job, new invocation, unlocked login, idle XFCE owner and verified Xorg peer permit readiness. Uncertain jobs remain charged for task 18 reconciliation. No launch unit, profile or host binding installed.
   - **Accept:** Reuse a verified live workspace even without start permission. Start only on explicit authenticated **Open desktop** in On demand with sealed view and start permissions, proven absence, a fixed guest-managed launch unit and charged capacity. Deny uncertain starts. Enforce [Jeremy’s approved guest, user and session](requirements.md#approval-record) for his Gnoppix workspace. Request that job over guest D-Bus and re-resolve the resulting owner. Watch readiness, lock, exit and replacement. Never install a DE, switch defaults or launch a substitute compositor.
   - **Verify:** Cover attach-only, missing launch path, locked workspace, two opens during one job, cancellation, late readiness, owner replacement and agent loss. An inaccessible active session never triggers a second job. A ready workspace survives disconnect.
   - _Requirements: 2.1–2.6, 3.1, 5.1–5.3, 7.3, 8.2_

@@ -95,6 +95,10 @@ fn unique_server(pids: impl IntoIterator<Item = Result<Option<u32>>>) -> Result<
 // Only consider stream listeners belonging to the already pinned server.
 // Do not probe a range of displays or retain other processes' socket names.
 fn listening_display(rows: &[u8], sockets: &HashSet<u64>) -> Result<String> {
+    displays(rows, Some(sockets))?.context("missing X listener")
+}
+
+fn displays(rows: &[u8], sockets: Option<&HashSet<u64>>) -> Result<Option<String>> {
     let mut selected = None;
     for line in rows.split(|&b| b == b'\n').skip(1) {
         let mut fields = line.split(u8::is_ascii_whitespace).filter(|s| !s.is_empty());
@@ -103,16 +107,30 @@ fn listening_display(rows: &[u8], sockets: &HashSet<u64>) -> Result<String> {
             continue;
         }
         let inode: u64 = std::str::from_utf8(fields.next().context("missing listener inode")?)?.parse()?;
-        if !sockets.contains(&inode) { continue; }
+        if sockets.is_some_and(|s| !s.contains(&inode)) { continue; }
         let Some(address) = fields.next() else { continue };
         let path = address.strip_prefix(b"@").unwrap_or(address);
+        ensure!(sockets.is_some() || !path.starts_with(b"/run/user/1000/wayland-"),
+            "competing guest compositor");
         if !path.starts_with(b"/tmp/.X11-unix/") { continue; }
         ensure!(fields.next().is_none() && line.ends_with(address), "invalid X listener");
         let number = x_number(path)?;
         ensure!(selected.is_none_or(|old| old == number), "multiple X displays");
         selected = Some(number);
     }
-    Ok(format!(":{}", selected.context("missing X listener")?))
+    Ok(selected.map(|number| format!(":{number}")))
+}
+
+fn listeners(pid: u32) -> Result<Vec<u8>> {
+    const MAX_BYTES: u64 = 1024 * 1024;
+    let mut rows = Vec::new();
+    fs::File::open(format!("/proc/{pid}/net/unix"))?.take(MAX_BYTES + 1).read_to_end(&mut rows)?;
+    ensure!(rows.len() as u64 <= MAX_BYTES && rows.ends_with(b"\n"), "invalid guest socket inventory");
+    Ok(rows)
+}
+
+pub(super) fn single_display() -> Result<Option<String>> {
+    displays(&listeners(std::process::id())?, None)
 }
 
 pub(super) struct XServer {
@@ -123,6 +141,10 @@ pub(super) struct XServer {
 impl XServer {
     pub(super) fn discover(uid: u32, scope: &[u32]) -> Result<Self> {
         let process = Process::pin(xorg_pid(scope)?, uid)?;
+        Self::inspect(process)
+    }
+
+    fn inspect(process: Process) -> Result<Self> {
         process.check_network()?;
         let pid = process.pid;
         let mut sockets = HashSet::new();
@@ -134,13 +156,21 @@ impl XServer {
                 sockets.insert(inode.parse::<u64>()?);
             }
         }
-        const MAX_BYTES: u64 = 1024 * 1024;
-        let mut rows = Vec::new();
-        fs::File::open(format!("/proc/{pid}/net/unix"))?.take(MAX_BYTES + 1).read_to_end(&mut rows)?;
-        ensure!(rows.len() as u64 <= MAX_BYTES && rows.ends_with(b"\n"), "invalid guest socket inventory");
-        let display = listening_display(&rows, &sockets)?;
+        let display = listening_display(&listeners(pid)?, &sockets)?;
         process.check_network()?;
         Ok(Self { process, display })
+    }
+
+    // A PAM scope can include a non-dumpable helper. For the dedicated
+    // launch unit start from the actual connected peer, not an exe scan of
+    // unrelated tasks. The peer must own the guest's sole native display.
+    pub(super) fn verify_managed(peer: &Process, scope: &[u32], display: &str) -> Result<()> {
+        peer.check_network()?;
+        ensure!(scope.contains(&peer.pid) && single_display()?.as_deref() == Some(display)
+            && xorg_pid(&[peer.pid])? == peer.pid, "foreign managed X server");
+        let owner = Self::inspect(Process::pin(peer.pid, peer.uid)?)?;
+        ensure!(owner.display == display, "unowned managed listener");
+        peer.check_network()
     }
 
     pub(super) fn verify(&self, peer: &Process, scope: &[u32]) -> Result<()> {
@@ -301,6 +331,18 @@ impl Process {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn any_competing_display_blocks_the_managed_peer() {
+        let empty = b"Num RefCount Protocol Flags Type St Inode Path\n";
+        let single = "0: 2 0 00010000 0001 01 22 /tmp/.X11-unix/X2\n";
+        let other = "0: 2 0 00010000 0001 01 23 @/tmp/.X11-unix/X4\n";
+        let wayland = "0: 2 0 00010000 0001 01 44 /run/user/1000/wayland-0\n";
+        assert!(displays(empty, None).unwrap().is_none());
+        assert_eq!(displays(format!("head\n{single}").as_bytes(), None).unwrap().as_deref(), Some(":2"));
+        assert!(displays(format!("head\n{single}{other}").as_bytes(), None).is_err());
+        assert!(displays(format!("head\n{wayland}").as_bytes(), None).is_err());
+    }
 
     #[test]
     fn only_a_unique_listening_display_held_by_the_server_is_a_hint() {

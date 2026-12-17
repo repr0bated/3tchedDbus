@@ -18,7 +18,7 @@ use anyhow::{Context, Result, bail, ensure};
 use futures::StreamExt;
 use nix::sys::socket::{MsgFlags, SockType, getsockopt, recv, setsockopt, sockopt};
 use tokio::{
-    io::{Interest, unix::AsyncFd}, net::UnixStream,
+    io::{AsyncReadExt, AsyncWriteExt, Interest, unix::AsyncFd}, net::UnixStream,
     time::{Instant, timeout_at},
 };
 use zbus::{
@@ -28,8 +28,9 @@ use zbus::{
     zvariant::{Fd, Type as VariantType},
 };
 
-use super::{Candidate, Guest, NativePeer, Process, Resolution, Workspace};
+use super::{Candidate, Guest, NativePeer, Process, Resolution, Workspace, launch};
 use bus::{Link, Role, unique};
+pub(super) use bus::owner_change;
 
 const NAME: &str = "org.opdbus.DesktopAgent1";
 const PATH: &str = "/org/opdbus/DesktopAgent1";
@@ -41,6 +42,13 @@ const UID: u32 = 1000;
 const USER: &str = "gnoppix";
 const PREPARE: Duration = Duration::from_secs(2);
 const SOCKET_BYTES: usize = 64 * 1024;
+const COLD: u8 = 1;
+const READY: u8 = 2;
+
+// Derive the outer opening limit from the same start instant as Prepare.
+fn opening_deadline(prepare: Instant) -> Instant {
+    prepare + (Duration::from_secs(30) - PREPARE)
+}
 
 fn monotonic_ns() -> Result<u64> {
     let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
@@ -70,7 +78,7 @@ fn decode_deadline(deadline: u64) -> Result<Instant> {
     Ok(before + remaining(deadline, monotonic_ns()?)?)
 }
 
-fn ensure_prepare(guard: &DesktopGuard, deadline: Instant) -> Result<()> {
+pub(super) fn ensure_prepare(guard: &DesktopGuard, deadline: Instant) -> Result<()> {
     ensure!(guard.status()?.phase == DesktopPhase::Prepare && Instant::now() < deadline,
         "desktop preparation ended");
     Ok(())
@@ -218,17 +226,18 @@ fn transfer(message: &Message) -> Result<Transfer> {
 }
 
 async fn send(connection: &Connection, agent: &str, guard: &DesktopGuard,
-    socket: &StdStream, deadline: Instant) -> Result<()>
+    socket: StdStream, deadline: Instant) -> Result<()>
 {
     let me = unique(connection)?;
     let call = Message::method_call(PATH, MEMBER)?.sender(me)?.destination(agent)?
         .interface(NAME)?.with_flags(Flags::NoAutoStart)?
-        .build(&(Fd::from(guard), Fd::from(socket), encode_deadline(deadline)?))?;
+        .build(&(Fd::from(guard), Fd::from(&socket), encode_deadline(deadline)?))?;
     let serial = call.primary_header().serial_num();
     let mut replies = MessageStream::from(connection);
     ensure_prepare(guard, deadline)?;
     connection.send(&call).await?;
     drop(call);
+    drop(socket);
     while let Some(message) = replies.next().await {
         let message = message?;
         let header = message.header();
@@ -242,6 +251,54 @@ async fn send(connection: &Connection, agent: &str, guard: &DesktopGuard,
         return ensure_prepare(guard, deadline);
     }
     bail!("guest handoff lost")
+}
+
+async fn cold_request(channel: &mut UnixStream) -> Result<()> {
+    ensure!(channel.read_u8().await? == COLD, "unexpected workspace request");
+    ensure!(matches!(channel.try_read(&mut [0u8]), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock),
+        "closed or overlong workspace request");
+    Ok(())
+}
+
+// The session user has no authority to start units. The pinned door
+// accepts only one request with no arguments, while Attach is outstanding.
+async fn attach(guest: &Guest, link: &Link, guard: &Arc<DesktopGuard>, door: &mut UnixStream,
+    agent: StdStream, deadline: Instant) -> Result<bool>
+{
+    let call = send(&guest.bus.connection, link.agent_name(), guard, agent, deadline);
+    tokio::pin!(call);
+    tokio::select! {
+        biased;
+        result = &mut call => { result?; return Ok(false); }
+        result = cold_request(door) => result?,
+    }
+    let submit = async {
+        let ticket = with_channel(door, async {
+            let plan = match launch::Plan::inspect(guest).await {
+                Ok(plan) => plan,
+                Err(error) => {
+                    let _ = report(guard, deadline, DesktopReport::Unavailable).await;
+                    return Err(error);
+                }
+            };
+            link.check(guest).await?;
+            let job = guard.operation_id();
+            ensure!(command(guard, deadline, DesktopCommand::NeedStart(job)).await?
+                == DesktopDecision::Allowed, "workspace launch not permitted");
+            link.check(guest).await?;
+            let ticket = plan.submit(guest, guard, deadline).await?;
+            // Only dispatch acceptance is reported under the root gate.
+            ensure!(report(guard, deadline, DesktopReport::StartAccepted(job)).await?
+                == DesktopDecision::Allowed, "workspace dispatch not committed");
+            Ok(ticket)
+        }).await?;
+        door.write_all(&ticket.encode()).await?;
+        Ok::<_, anyhow::Error>(())
+    };
+    // Drain Attach's message stream while using this same pinned connection
+    // for the unit checks; a stalled subscriber can block all zbus replies.
+    tokio::try_join!(call, submit)?;
+    Ok(true)
 }
 
 /// Only available after the runtime activates the matched receipt. These
@@ -285,6 +342,7 @@ pub(crate) async fn handoff(
     receipt: impl Future<Output = Result<DesktopReceipt>>,
     consume: impl for<'a> AsyncFnOnce(Attachment<'a>) -> Result<()>,
 ) -> Result<(), DesktopRefusal> {
+    let guard = Arc::new(guard);
     let work = async {
         let (guest, link) = timeout_at(deadline, async {
             encode_deadline(deadline)?;
@@ -299,10 +357,9 @@ pub(crate) async fn handoff(
             }).await
         }).await??;
         link.monitor(&guest, async |link| {
-            let (door, agent) = channel()?;
-            timeout_at(deadline, while_open(&guard,
-                send(&guest.bus.connection, link.agent_name(), &guard, &agent, deadline))).await??;
-            drop(agent);
+            let (mut door, agent) = channel()?;
+            let cold = timeout_at(deadline, while_open(&guard,
+                attach(&guest, link, &guard, &mut door, agent, deadline))).await??;
             // The runtime's confirmation timeout starts after Prepare. Its
             // sticky closure also cancels a late or lost receipt here.
             let confirm = async {
@@ -311,6 +368,12 @@ pub(crate) async fn handoff(
                 tokio::task::spawn_blocking(move || receipt.confirm()).await?
             };
             tokio::try_join!(activated(&guard), confirm)?;
+            if cold {
+                timeout_at(opening_deadline(deadline), while_open(&guard, async {
+                    ensure!(door.read_u8().await? == READY, "workspace not ready");
+                    Ok(())
+                })).await??;
+            }
             while_open(&guard, consume(Attachment { guard: &guard, channel: &door })).await
         }).await
     };
@@ -328,12 +391,22 @@ impl Drop for PendingReport<'_> {
 }
 
 async fn report(guard: &Arc<DesktopGuard>, deadline: Instant, value: DesktopReport) -> Result<DesktopDecision> {
-    ensure_prepare(guard, deadline)?;
+    command(guard, deadline, DesktopCommand::Report(value)).await
+}
+
+async fn command(guard: &Arc<DesktopGuard>, deadline: Instant, request: DesktopCommand)
+    -> Result<DesktopDecision>
+{
     let mut cancel = PendingReport(Some(guard));
     let worker = guard.clone();
     let decision = timeout_at(deadline, tokio::task::spawn_blocking(move || {
-        ensure_prepare(&worker, deadline)?;
-        Ok::<_, anyhow::Error>(worker.request(DesktopCommand::Report(value))?)
+        if matches!(request, DesktopCommand::Ready { .. }) {
+            ensure!(Instant::now() < deadline && matches!(worker.status()?.phase,
+                DesktopPhase::ActiveView | DesktopPhase::ActiveControl), "late readiness");
+        } else {
+            ensure_prepare(&worker, deadline)?;
+        }
+        Ok::<_, anyhow::Error>(worker.request(request)?)
     })).await???;
     cancel.0 = None;
     Ok(decision)
@@ -353,21 +426,22 @@ async fn native(candidate: &Candidate) -> Result<StdStream> {
     // Only the canonical filesystem endpoint for this resolved X11 display.
     // No X credentials, native protocol bytes, compositor probe or fallback.
     let path = format!("/tmp/.X11-unix/X{number}");
-    candidate.joined.during_prepare(async { Ok(UnixStream::connect(path).await?.into_std()?) }).await
+    candidate.joined.during_admission(async { Ok(UnixStream::connect(path).await?.into_std()?) }).await
 }
 
-async fn retain(workspace: Workspace<'_>, stream: &StdStream, request: Message,
+enum Admission<'a> {
+    Warm(Message),
+    Started(&'a UnixStream),
+}
+
+async fn retain(workspace: Workspace<'_>, stream: &StdStream, admission: Admission<'_>,
     guest: &Guest, link: &Link) -> Result<()>
 {
     let candidate = &workspace.candidate;
     let guard = workspace.guard();
     let deadline = candidate.joined.deadline;
     let native = AsyncFd::with_interest(stream.as_fd(), Interest::READABLE)?;
-    let (mut user, mut login) = timeout_at(deadline, async {
-        let user = bus::owner_change(&candidate.user_bus.connection, super::SYSTEMD).await?;
-        let login = bus::owner_change(&candidate.guest.bus.connection, super::LOGIN).await?;
-        Ok::<_, anyhow::Error>((user, login))
-    }).await??;
+    let mut changes = timeout_at(deadline, bus::workspace_changes(guest, candidate)).await??;
     let lifetime = async {
         let proof = timeout_at(deadline, async {
             link.check(guest).await?;
@@ -376,26 +450,43 @@ async fn retain(workspace: Workspace<'_>, stream: &StdStream, request: Message,
         let generation = match proof {
             Ok(id) => id,
             Err(error) => {
-                unavailable(&candidate.joined.guard, deadline).await;
+                if matches!(admission, Admission::Warm(_)) {
+                    unavailable(&candidate.joined.guard, deadline).await;
+                }
                 return Err(error);
             }
         };
-        ensure!(report(&candidate.joined.guard, deadline, DesktopReport::Existing(generation)).await?
-            == DesktopDecision::Allowed, "workspace not accepted");
-        ensure_prepare(guard, deadline)?;
-        timeout_at(deadline, guest.bus.connection.reply(&request.header(), &())).await??;
-        drop(request);
-        // Only the runtime can advance the guard following the matched
-        // receipt. An attachment has no protocol bytes before native auth.
-        activated(guard).await?;
+        match admission {
+            Admission::Warm(request) => {
+                ensure!(report(&candidate.joined.guard, deadline, DesktopReport::Existing(generation)).await?
+                    == DesktopDecision::Allowed, "workspace not accepted");
+                ensure_prepare(guard, deadline)?;
+                timeout_at(deadline, guest.bus.connection.reply(&request.header(), &())).await??;
+                drop(request);
+                activated(guard).await?;
+            }
+            Admission::Started(channel) => {
+                let ready = DesktopCommand::Ready { job: guard.operation_id(), generation };
+                ensure!(command(&candidate.joined.guard, deadline, ready).await?
+                    == DesktopDecision::Allowed, "workspace not accepted");
+                timeout_at(deadline, channel.writable()).await??;
+                ensure!(channel.try_write(&[READY])? == 1, "failed to signal workspace");
+            }
+        }
         closed(guard).await;
         Ok(())
     };
     tokio::select! {
         biased;
         _ = native.readable() => bail!("native stream changed"),
-        _ = user.next() => bail!("session bus owner changed"),
-        _ = login.next() => bail!("login owner changed"),
+        _ = bus::workspace_lost(&mut changes, guest) => bail!("workspace changed or locked"),
+        _ = async {
+            if let Some(manager) = &candidate.managed {
+                manager.owner.process.exited().await;
+            } else {
+                std::future::pending::<()>().await;
+            }
+        } => bail!("desktop manager exited"),
         _ = candidate.leader.exited() => bail!("session leader exited"),
         _ = workspace.process.exited() => bail!("display server exited"),
         _ = candidate.user_manager.process.exited() => bail!("session manager exited"),
@@ -403,30 +494,64 @@ async fn retain(workspace: Workspace<'_>, stream: &StdStream, request: Message,
     }
 }
 
-async fn serve(request: Message, guest: &Guest, link: &Link, fd: OwnedFd, deadline: Instant) -> Result<()> {
-    let candidate = match super::resolve(fd, deadline).await? {
-        Resolution::NoGraphicalLogin(joined) => {
-            unavailable(&joined.guard, deadline).await;
-            bail!("no graphical login")
-        }
-        Resolution::Candidate(candidate) => candidate,
-    };
+async fn bind(candidate: Candidate, admission: Admission<'_>, guest: &Guest, link: &Link) -> Result<()> {
     let guard = candidate.joined.guard.clone();
+    let deadline = candidate.joined.deadline;
     let stream = match native(&candidate).await {
         Ok(stream) => stream,
         Err(error) => {
-            unavailable(&guard, deadline).await;
+            if matches!(admission, Admission::Warm(_)) { unavailable(&guard, deadline).await; }
             return Err(error);
         }
     };
     let workspace = match candidate.bind(NativePeer::X11(&stream)).await {
         Ok(workspace) => workspace,
         Err(error) => {
-            unavailable(&guard, deadline).await;
+            if matches!(admission, Admission::Warm(_)) { unavailable(&guard, deadline).await; }
             return Err(error);
         }
     };
-    retain(workspace, &stream, request, guest, link).await
+    retain(workspace, &stream, admission, guest, link).await
+}
+
+async fn serve(request: Message, guest: &Guest, link: &Link, channel: &mut UnixStream,
+    fd: OwnedFd, deadline: Instant) -> Result<()>
+{
+    let resolution = with_channel(channel, super::resolve(fd, deadline)).await?;
+    let mut joined = match resolution {
+        Resolution::Candidate(candidate) => {
+            return with_channel(channel, bind(candidate, Admission::Warm(request), guest, link)).await;
+        }
+        Resolution::NoGraphicalLogin(joined) => joined,
+    };
+    let (mut jobs, ticket) = joined.during_admission(async {
+        let jobs = launch::Jobs::arm(guest).await?;
+        link.check(guest).await?;
+        channel.write_u8(COLD).await?;
+        let mut bytes = [0; 20];
+        channel.read_exact(&mut bytes).await?;
+        Ok((jobs, launch::Ticket::decode(bytes)?))
+    }).await?;
+    ensure_prepare(&joined.guard, deadline)?;
+    timeout_at(deadline, guest.bus.connection.reply(&request.header(), &())).await??;
+    drop(request);
+    with_channel(channel, async {
+        activated(&joined.guard).await?;
+        joined.initial = joined.guard.status()?;
+        ensure!(matches!(joined.initial.phase, DesktopPhase::ActiveView | DesktopPhase::ActiveControl),
+            "lost launch authority");
+        joined.deadline = opening_deadline(deadline);
+        let expected = joined.during_admission(jobs.completed(ticket, guest)).await?;
+        tokio::select! {
+            biased;
+            _ = jobs.replaced() => bail!("guest job replaced"),
+            result = async {
+                let Resolution::Candidate(candidate) = super::resolve_joined(joined, UID, Some(expected)).await?
+                    else { bail!("missing launched login") };
+                bind(candidate, Admission::Started(channel), guest, link).await
+            } => result,
+        }
+    }).await
 }
 
 async fn receive() -> Result<(Guest, Message, Link, Transfer)> {
@@ -448,10 +573,21 @@ async fn receive() -> Result<(Guest, Message, Link, Transfer)> {
     Ok((guest, request, link, transfer))
 }
 
-async fn with_channel(channel: &UnixStream, attachment: impl Future<Output = Result<()>>) -> Result<()> {
+async fn with_channel<T>(channel: &UnixStream, attachment: impl Future<Output = Result<T>>) -> Result<T> {
+    let interrupted = async {
+        // A consumed ticket may leave a cached readiness notification.
+        // try_read clears that edge without reading any further protocol.
+        loop {
+            channel.readable().await?;
+            match channel.try_read(&mut [0u8]) {
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
+                _ => bail!("closed or unexpected guest channel data"),
+            }
+        }
+    };
     tokio::select! {
         biased;
-        _ = channel.readable() => bail!("closed or unexpected guest channel data"),
+        error = interrupted => error,
         result = attachment => result,
     }
 }
@@ -460,13 +596,13 @@ async fn session() -> Result<()> {
     let (guest, request, link, transfer) = tokio::time::timeout(PREPARE, receive()).await??;
     let peer = Process::socket(&transfer.socket, 0)?;
     ensure!(peer.pid == link.door_pid(), "substituted socket creator");
-    let channel = UnixStream::from_std(transfer.socket)?;
+    let mut channel = UnixStream::from_std(transfer.socket)?;
     link.monitor(&guest, async |link| {
         tokio::select! {
             biased;
             _ = peer.exited() => bail!("guest socket owner lost"),
-            result = with_channel(&channel, serve(request, &guest, link, transfer.guard,
-                transfer.deadline)) => result,
+            result = serve(request, &guest, link, &mut channel, transfer.guard,
+                transfer.deadline) => result,
         }
     }).await
 }
@@ -569,6 +705,16 @@ mod tests {
             // only the stricter application contract forbids these legal bodies.
             let msg = unsafe { call.build_raw_body(&bytes, "hht", fds) }.unwrap();
             assert!(indices(&msg.body()).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn the_door_rejects_an_extra_cold_request_or_a_command_instead_of_one_request() {
+        for bytes in [&[COLD, COLD][..], b"launch".as_slice(), b"\0".as_slice()] {
+            let (mut door, peer) = channel().unwrap();
+            let mut agent = UnixStream::from_std(peer).unwrap();
+            agent.write_all(bytes).await.unwrap();
+            assert!(cold_request(&mut door).await.is_err());
         }
     }
 

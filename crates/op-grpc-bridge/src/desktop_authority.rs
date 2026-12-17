@@ -20,6 +20,43 @@ use crate::{
     runtime_fuse::DesktopBinding,
 };
 
+// Operator restriction, not a grant. Only the host admission owner reads
+// this file. Never consult a guest setting, process environment or label.
+const START_BINDING: &str = "/etc/op-dbus/env/OP_DESKTOP_START_BINDING";
+
+fn start_binding_matches(value: &str, principal: &str, native: &str) -> bool {
+    let canonical = |id: &str| uuid::Uuid::parse_str(id).is_ok_and(|uuid| {
+        !uuid.is_nil() && uuid.hyphenated().encode_lower(&mut uuid::Uuid::encode_buffer()) == id
+    });
+    let value = value.strip_suffix('\n').unwrap_or(value);
+    value.split_once(':') == Some((principal, native)) && canonical(principal) && canonical(native)
+}
+
+pub(crate) fn start_bound(owner: &op_cozo_store::DesktopBinding) -> bool {
+    use std::{fs, io::Read, os::unix::fs::{MetadataExt, OpenOptionsExt}};
+    fn read(path: &Path) -> io::Result<String> {
+        for parent in path.ancestors().skip(1) {
+            let meta = fs::symlink_metadata(parent)?;
+            if !meta.is_dir() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+        }
+        let file = fs::OpenOptions::new().read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(path)?;
+        let meta = file.metadata()?;
+        if !meta.is_file() || meta.uid() != 0 || meta.gid() != 0 || meta.nlink() != 1
+            || meta.mode() & 0o7777 != 0o600 || !matches!(meta.len(), 73 | 74)
+        {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        let mut value = String::with_capacity(75);
+        file.take(75).read_to_string(&mut value)?;
+        Ok(value)
+    }
+    read(Path::new(START_BINDING)).is_ok_and(|s|
+        start_binding_matches(&s, &owner.principal_id, &owner.native_uuid))
+}
+
 struct Files {
     events: AsyncFd<OwnedFd>,
     watches: Vec<(i32, Option<OsString>)>,
@@ -138,6 +175,10 @@ impl Authority {
         Ok(Self { files, process, scope: caller.private_scope(), notices, revoked, expires })
     }
 
+    pub(crate) fn watch_start_binding(&mut self) -> bool {
+        self.files.file(Path::new(START_BINDING)).is_ok()
+    }
+
     /// Sample already queued changes at the decision boundary even if the
     /// executor hasn't delivered a readiness wake yet.
     pub(crate) fn dirty(&mut self) -> Result<bool> {
@@ -185,6 +226,24 @@ impl Authority {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_complete_canonical_deployment_pair_can_restrict_a_cold_start() {
+        let principal = "20000000-0000-4000-8000-000000000001";
+        let native = "30000000-0000-4000-8000-00000000000a";
+        let binding = format!("{principal}:{native}");
+        assert!(start_binding_matches(&binding, principal, native));
+        assert!(start_binding_matches(&format!("{binding}\n"), principal, native));
+        for other in ["", "gnoppix", &format!("{principal}:{}", &native[..8]),
+            &format!("{native}:{principal}"), &format!(" {binding}"), &binding.to_uppercase(),
+            &format!("{binding}\n{binding}"), &format!("{principal}:{}", uuid::Uuid::nil())]
+        {
+            assert!(!start_binding_matches(other, principal, native));
+        }
+        assert!(!start_binding_matches(&binding, native, native));
+        assert!(!start_binding_matches(&binding, principal, principal));
+        assert!(!start_binding_matches("guest:fixture", "guest", "fixture"));
+    }
 
     #[tokio::test]
     async fn watches_parent_across_replacements_and_fails_on_lost_watch() {

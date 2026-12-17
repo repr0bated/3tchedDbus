@@ -460,6 +460,62 @@ Their failure must leave applications running. Only existing guest policy,
 logout or guest shutdown may end the workspace. Nothing restores applications
 across a guest restart. Chat-only guests continue to work.
 
+### Gnoppix cold-start prerequisites (task 14)
+
+**Attach-only unless all prerequisites match.** These are requirements for a
+separately approved guest release, not installation instructions or evidence
+of live support. Never substitute Xvfb, CRD, a display manager or auto-login.
+
+- **Host binding.** [The verifier](../../../crates/op-grpc-bridge/src/desktop_authority.rs)
+  reads `/etc/op-dbus/env/OP_DESKTOP_START_BINDING`, not an environment variable.
+  It requires a single-link regular file, `root:root` 0600, under root-owned
+  directories without symlinks or group/other write access. Its entire value is
+  `principal_uuid:native_uuid` (canonical lowercase, non-nil, optional final LF):
+  the approved human principal and the bound guest's `volatile.uuid`, not a
+  session, label or storage UUID. A missing, unreadable or mismatched pin
+  forbids startup. A match grants nothing.
+- **Guest PID 1.** `/etc/systemd/system/desktop-workspace.service` must be
+  static, loaded and current, with no aliases, overrides, triggers or hooks.
+  The entire `[Unit]` section is `Description=Managed guest desktop`.
+  `[Service]` contains only these directives, in order: `Type=exec`,
+  `User=gnoppix` (uniquely UID 1000), `PAMName=desktop-workspace`,
+  `WorkingDirectory=/etc/X11`, `NoNewPrivileges=yes`, `Restart=no`,
+  one `Environment` line and the `ExecStart` below. The exact environment is
+  `XDG_SESSION_TYPE=x11 XDG_SESSION_CLASS=user XDG_SESSION_DESKTOP=xfce PATH=/usr/bin:/bin DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus`.
+  The protected PAM service retains `common-account` checks and requires
+  `pam_systemd` registration for a seatless X11 login with the existing home
+  and that user's own bus.
+- **Fixed launch.** Require the protected `xfce.desktop` (`Exec=startxfce4`),
+  `xinit`, `xauth`, `mcookie`, `xfce4-session` and Xorg dummy driver.
+  `WorkingDirectory=/etc/X11` keeps the non-root server's relative
+  [profile lookup](https://sources.debian.org/src/xorg-server/2%3A21.1.16-1.3%2Bdeb13u4/hw/xfree86/common/xf86Config.c/#L76)
+  out of the home directory. The sole `ExecStart` is
+  `/usr/bin/startx /usr/bin/startxfce4 -- /usr/lib/xorg/Xorg -nolisten tcp -config opdbus-desktop.conf`.
+  The protected `/etc/X11/opdbus-desktop.conf` must match the
+  [guest verifier](../../../crates/op-grpc-bridge/src/desktop_launch.rs):
+  one dummy screen, no device or GPU auto-configuration or VT switching.
+  The guest selects one `Modes` value, e.g. `"1920x1080"`. Width 640–3840
+  and height 480–2160 must **also** fit 16384 KiB at 32 bits per pixel with
+  each row rounded up to 256 bytes; 3840×2160 fails that bound. Use the actual
+  native output geometry, not the configured mode, for capture. The verifier
+  permits protected vendor input classes and Debian's Apple-only display
+  quirk, not additional server profiles. Never remove package defaults to
+  pass these checks or relax X authorization.
+
+Require masked LightDM and `display-manager.service`, no login sessions,
+UID 1000 runtime, local display, active CRD or competing jobs, and a dead,
+inactive launch unit. Only the root guest door submits
+`StartUnit("desktop-workspace.service", "fail")` for the agent after rechecking
+absence, authority and capacity within the two-second Prepare window.
+Outside the execution gate, match the exact job and new invocation to
+the unlocked PAM leader, session scope, sole local Xorg display and verified
+socket peer. On the pinned user bus verify `org.xfce.SessionManager` belongs to
+`/usr/bin/xfce4-session` in that scope. Watch
+[`StateChanged` before `GetState`](https://github.com/xfce-mirror/xfce4-session/blob/xfce4-session-4.20.2/xfce4-session/xfsm-manager-dbus.xml#L49-L67)
+on `/org/xfce/SessionManager`, interface `org.xfce.Session.Manager`; require
+idle (`1`). Watch lock, exit and owner replacement. At 30 seconds from Open,
+cancel an unready attachment and reconcile the same job. Never retry on timeout.
+
 ### Native adapter contract
 
 Use an internal Rust interface in the guest, not another plugin, public route

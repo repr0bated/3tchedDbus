@@ -5,6 +5,8 @@
 mod adapter;
 #[path = "desktop_agent.rs"]
 pub(crate) mod agent;
+#[path = "desktop_launch.rs"]
+mod launch;
 pub(crate) use adapter::{NativePeer, Protocol};
 use adapter::Process;
 
@@ -31,8 +33,8 @@ const SYSTEMD: &str = "org.freedesktop.systemd1";
 
 // Wire signatures from org.freedesktop.login1(5) and org.freedesktop.systemd1(5).
 // The login1 plugin's ListSessions uses this same a(susso), but its dispatcher
-// selects the ambient system bus. Only these read methods on pinned owners
-// are available here. GetUnitByPID does not load or start a unit.
+// selects the ambient system bus. These proxies target pinned owners only.
+// Only the admitted root door may reference or submit the fixed launch unit.
 type SessionRow = (String, u32, String, String, OwnedObjectPath);
 
 #[zbus::proxy(interface = "org.freedesktop.login1.Manager",
@@ -51,6 +53,14 @@ trait LoginManager {
 trait ServiceManager {
     #[zbus(no_autostart)]
     fn get_unit(&self, name: &str) -> zbus::Result<OwnedObjectPath>;
+    #[zbus(no_autostart)]
+    fn ref_unit(&self, name: &str) -> zbus::Result<()>;
+    #[zbus(no_autostart)]
+    fn get_unit_file_state(&self, name: &str) -> zbus::Result<String>;
+    #[zbus(no_autostart)]
+    fn list_jobs(&self) -> zbus::Result<Vec<(u32, String, String, String, OwnedObjectPath, OwnedObjectPath)>>;
+    #[zbus(no_autostart)]
+    fn start_unit(&self, name: &str, mode: &str) -> zbus::Result<OwnedObjectPath>;
     #[zbus(name = "GetUnitByPID", no_autostart)]
     fn unit_by_pid(&self, pid: u32) -> zbus::Result<OwnedObjectPath>;
     #[zbus(no_autostart)]
@@ -202,20 +212,25 @@ struct External {
     path: OwnedObjectPath,
     invocation: Uuid,
     main: u32,
+    pam: &'static str,
+}
+
+fn matches_launch(invocation: Uuid, main: u32, current: Uuid, leader: u32) -> bool {
+    !invocation.is_nil() && invocation == current && main > 1 && main == leader
 }
 
 fn login_protocol(
-    main: Option<u32>, service: &str, leader: u32, class: &str, kind: &str, display: &str,
+    main: Option<(&str, u32)>, service: &str, leader: u32, class: &str, kind: &str, display: &str,
 ) -> Result<Option<Protocol>> {
-    if service != REMOTE_PAM {
+    if !matches!(service, REMOTE_PAM | launch::PAM) {
         let protocol = native_protocol(class, kind, display)?;
         ensure!(main.is_none() || protocol.is_none(), "competing remote desktop invocation");
         return Ok(protocol);
     }
-    // Chromium creates PAM before it knows the X display. Permit the missing
-    // display only on that invocation's own X11 login. The peer must still
-    // be the native Xorg server in this scope, even with a display hint.
-    ensure!(main == Some(leader) && class == "user" && kind == "x11", "unverified remote login scope");
+    // PAM precedes Xorg startup. Only this invocation's exact login may
+    // omit Display. The actual peer is still required in the same scope.
+    ensure!(main == Some((service, leader)) && class == "user" && kind == "x11",
+        "unverified managed login scope");
     if display.is_empty() { Ok(Some(Protocol::X11)) } else { native_protocol(class, kind, display) }
 }
 
@@ -447,8 +462,14 @@ impl Guest {
     }
 
     async fn external(&self, account: &str) -> Result<Option<External>> {
-        let name = remote_unit(account)?;
-        let path = match self.services().await?.get_unit(&name).await {
+        let remote = self.service_owner(account, &remote_unit(account)?, REMOTE_PAM).await?;
+        let managed = self.service_owner(account, launch::UNIT, launch::PAM).await?;
+        ensure!(remote.is_none() || managed.is_none(), "multiple session services");
+        Ok(remote.or(managed))
+    }
+
+    async fn service_owner(&self, account: &str, name: &str, pam: &'static str) -> Result<Option<External>> {
+        let path = match self.services().await?.get_unit(name).await {
             Ok(path) => path,
             Err(zbus::Error::MethodError(error, _, _))
                 if error.as_str() == "org.freedesktop.systemd1.NoSuchUnit" => return Ok(None),
@@ -458,12 +479,12 @@ impl Guest {
         if unit.id == name && unit.job.0 == 0 && unit.active_state == "inactive" {
             return Ok(None);
         }
-        let invocation = unit.running(&name)?;
+        let invocation = unit.running(name)?;
         let service = self.service(&path).await?;
         let main = service.main_pid().await?;
         service_owner(account, &service.user().await?, main, service.dynamic_user().await?)?;
-        ensure!(service.pam_name().await? == REMOTE_PAM, "wrong remote service PAM stack");
-        Ok(Some(External { path, invocation, main }))
+        ensure!(service.pam_name().await? == pam, "wrong service PAM stack");
+        Ok(Some(External { path, invocation, main, pam }))
     }
 
     async fn snapshot(&self) -> Result<Option<Login>> {
@@ -501,7 +522,7 @@ impl Guest {
             ensure!(session.id == id && session.name == name && session.user.0 == uid,
                 "login session changed");
             let Some(protocol) = login_protocol(
-                external.as_ref().map(|owner| owner.main), &session.service, session.leader,
+                external.as_ref().map(|owner| (owner.pam, owner.main)), &session.service, session.leader,
                 &session.class, &session.kind, &session.display,
             )? else { continue };
             select_graphical(selected.as_ref().map(|row| row.0), session.active,
@@ -559,18 +580,26 @@ impl Joined {
     async fn check(&self) -> Result<()> {
         let mount = self.mount.clone();
         tokio::task::spawn_blocking(move || mount.verify_binding()).await??;
-        ensure!(self.guard.status()? == self.initial && Instant::now() < self.deadline,
-            "desktop preparation ended");
+        let status = self.guard.status()?;
+        let current = status == self.initial || (self.initial.phase == DesktopPhase::ActiveControl
+            && status.phase == DesktopPhase::ActiveView);
+        ensure!(current && Instant::now() < self.deadline, "desktop admission ended");
         Ok(())
     }
 
-    async fn during_prepare<T>(&self, work: impl Future<Output = Result<T>>) -> Result<T> {
+    async fn during_admission<T>(&self, work: impl Future<Output = Result<T>>) -> Result<T> {
         timeout_at(self.deadline, async {
             self.check().await?;
-            let result = tokio::select! {
-                biased;
-                _ = self.guard.changed() => bail!("desktop guard revoked"),
-                result = work => result?,
+            tokio::pin!(work);
+            let result = loop {
+                tokio::select! {
+                    biased;
+                    changed = self.guard.changed() => ensure!(
+                        self.initial.phase == DesktopPhase::ActiveControl
+                            && changed?.phase == DesktopPhase::ActiveView,
+                        "desktop guard revoked"),
+                    result = &mut work => break result?,
+                }
             };
             self.check().await?;
             Ok(result)
@@ -595,6 +624,7 @@ pub(crate) struct Candidate {
     user_bus: Bus,
     user_manager: Owner,
     user_invocation: Uuid,
+    managed: Option<launch::Manager>,
 }
 
 /// Called only by trusted guest activation. The deadline is inherited from
@@ -604,14 +634,27 @@ pub(crate) async fn resolve(fd: OwnedFd, deadline: Instant) -> Result<Resolution
     ensure!(Instant::now() < deadline, "expired desktop preparation");
     let uid = adapter::agent_uid()?;
     let joined = timeout_at(deadline, Joined::join(fd, deadline)).await??;
-    let evidence = joined.during_prepare(async {
+    resolve_joined(joined, uid, None).await
+}
+
+// Never JOIN a second time. Reuse the authority and mount from the original
+// handoff, matching both the new PID1 invocation and its PAM session leader.
+async fn resolve_joined(joined: Joined, uid: u32, expected: Option<(Uuid, u32)>) -> Result<Resolution> {
+    let deadline = joined.deadline;
+    let evidence = joined.during_admission(async {
         let guest = Guest::open(uid).await?;
         let Some(login) = guest.snapshot().await? else {
             guest.check().await?;
             return Ok(None);
         };
+        let managed = login.external.as_ref().filter(|owner| owner.pam == launch::PAM);
+        if let Some((invocation, pid)) = expected {
+            ensure!(managed.is_some_and(|owner|
+                matches_launch(invocation, pid, owner.invocation, owner.main)),
+                "workspace is not the accepted launch");
+        }
         let leader = Process::pin(login.session.leader, uid)?;
-        let server = if login.external.is_some() {
+        let server = if login.external.is_some() && managed.is_none() {
             let rows = guest.services().await?.get_unit_processes(&login.session.scope).await?;
             let server = tokio::task::spawn_blocking(move || adapter::XServer::discover(uid, &rows.0)).await??;
             ensure!(login.session.display.is_empty() || login.session.display == server.display,
@@ -627,22 +670,27 @@ pub(crate) async fn resolve(fd: OwnedFd, deadline: Instant) -> Result<Resolution
         let user_invocation = guest.invocation(user_bus.peer.pid, &login.user_service, true).await?;
         let user_manager = Owner::pin(&user_bus, SYSTEMD, uid).await?;
         ensure!(user_manager.process.pid == user_bus.peer.pid, "foreign session bus");
+        let managed = if managed.is_some() {
+            Some(launch::Manager::ready(&guest, &login, &user_bus).await?)
+        } else {
+            None
+        };
         ensure!(guest.snapshot().await?.as_ref() == Some(&login), "login changed during resolution");
         guest.check().await?;
         user_manager.check(&user_bus, uid).await?;
         user_bus.check(&user_path, uid)?;
         leader.check()?;
-        Ok(Some((guest, login, leader, server, user_bus, user_manager, user_invocation)))
+        Ok(Some((guest, login, leader, server, user_bus, user_manager, user_invocation, managed)))
     }).await;
     match evidence {
         Err(error) => {
-            agent::unavailable(&joined.guard, deadline).await;
+            if expected.is_none() { agent::unavailable(&joined.guard, deadline).await; }
             Err(error)
         }
         Ok(None) => Ok(Resolution::NoGraphicalLogin(joined)),
-        Ok(Some((guest, login, leader, server, user_bus, user_manager, user_invocation))) =>
+        Ok(Some((guest, login, leader, server, user_bus, user_manager, user_invocation, managed))) =>
             Ok(Resolution::Candidate(Candidate {
-                joined, guest, login, leader, server, user_bus, user_manager, user_invocation,
+                joined, guest, login, leader, server, user_bus, user_manager, user_invocation, managed,
             })),
     }
 }
@@ -653,6 +701,7 @@ impl Candidate {
     /// Guest-local connect hint only. The adapter must connect without
     /// credentials and pass that exact stream to bind before authenticating.
     pub(crate) fn x_display(&self) -> Option<&str> {
+        if let Some(managed) = &self.managed { return Some(&managed.display); }
         (self.protocol() == Protocol::X11).then(|| self.server.as_ref()
             .map_or(self.login.session.display.as_str(), |server| server.display.as_str()))
     }
@@ -660,7 +709,7 @@ impl Candidate {
     /// Check the unauthenticated transport. No X cookie or protocol bytes
     /// may be sent until ownership has been proved on this connection.
     pub(crate) async fn bind<'peer>(self, peer: NativePeer<'peer>) -> Result<Workspace<'peer>> {
-        let process = self.joined.during_prepare(async {
+        let process = self.joined.during_admission(async {
             peer.pin(self.guest.uid, self.leader.pid, self.protocol(),
                 self.x_display().unwrap_or(&self.login.session.display), Path::new(&self.login.runtime))
         }).await?;
@@ -685,7 +734,7 @@ impl Workspace<'_> {
         let current = &self.candidate;
         let guest = &current.guest;
         let login = &current.login;
-        current.joined.during_prepare(async {
+        current.joined.during_admission(async {
             self.peer.revalidate(&self.process)?;
             let manager = guest.manager().await?;
             ensure!(manager.session_by_pid(self.process.pid).await? == login.path
@@ -694,6 +743,11 @@ impl Workspace<'_> {
             if let Some(server) = &current.server {
                 let rows = guest.services().await?.get_unit_processes(&login.session.scope).await?;
                 server.verify(&self.process, &rows.0)?;
+            }
+            if let Some(managed) = &current.managed {
+                managed.verify(guest, login, &current.user_bus).await?;
+                let rows = guest.services().await?.get_unit_processes(&login.session.scope).await?;
+                adapter::XServer::verify_managed(&self.process, &rows.0, &managed.display)?;
             }
             let user = &current.user_manager;
             user.check(&current.user_bus, guest.uid).await?;
@@ -712,6 +766,28 @@ impl Workspace<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_lock_or_invocation_cannot_bind_a_newly_started_workspace() {
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        assert!(select_graphical(None, true, true, false, "active").is_err());
+        assert!(select_graphical(Some(Protocol::X11), true, false, false, "active").is_err());
+        assert!(matches_launch(first, 22, first, 22));
+        assert!(!matches_launch(first, 22, second, 22));
+        assert!(!matches_launch(first, 22, first, 23));
+        assert!(!matches_launch(Uuid::nil(), 22, Uuid::nil(), 22));
+    }
+
+    #[test]
+    fn a_matching_leader_under_a_different_pam_service_is_not_the_launched_desktop() {
+        let owner = Some((launch::PAM, 42));
+        assert_eq!(login_protocol(owner, launch::PAM, 42, "user", "x11", "").unwrap(),
+            Some(Protocol::X11));
+        assert!(login_protocol(owner, REMOTE_PAM, 42, "user", "x11", "").is_err());
+        assert!(login_protocol(owner, launch::PAM, 43, "user", "x11", ":2").is_err());
+        assert!(login_protocol(owner, launch::PAM, 42, "user", "wayland", "").is_err());
+    }
 
     #[test]
     fn only_a_sticky_shared_run_can_contain_the_protected_system_bus() {
@@ -770,7 +846,7 @@ mod tests {
 
     #[test]
     fn pam_requires_the_main_pid_and_matching_login_service_not_just_a_shared_uid() {
-        let live = Some(41);
+        let live = Some((REMOTE_PAM, 41));
         assert_eq!(login_protocol(live, REMOTE_PAM, 41, "user", "x11", "").unwrap(),
             Some(Protocol::X11));
         assert!(login_protocol(None, REMOTE_PAM, 41, "user", "x11", ":2").is_err());
