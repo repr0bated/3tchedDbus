@@ -1,4 +1,68 @@
-# Optional XFCE workspace desktop
+# Optional guest desktop packaging
+
+## Gnoppix: restricted attachment agent
+
+This is an opt-in **offline image input**, not a desktop installer, a mode
+switch or a deployment. Omit it for chat-only images. It installs no software,
+chooses no session and grants no desktop access. Do not run the Ubuntu steps
+below on Gnoppix.
+
+For a separately authorized **new** composition, use a protected, exclusive
+build directory `W` from [`prepare-gnoppix-template.sh`](../lxd/prepare-gnoppix-template.sh).
+Use only its unbooted, unmounted `img/rootfs`, never a container, accepted
+seed or identity-bearing root. The archive already emitted by that preparation
+does **not** contain the overlay. Keep all inputs fixed through composition.
+
+1. Use a reviewed checkout at the clean GNU build's commit. `RECEIPT_SHA256`
+   must come independently from the approved release's
+   `/opt/op-build/execution-receipt.json`, **not** from the guest. The
+   [template finisher](../lxd/finish-resolute-template.sh) stores a copy at
+   `/usr/local/libexec/op-dbus/template-build-receipt.json` in the image.
+2. Set `IMAGES` to the offline pool's actual `images` directory and explicitly
+   export `OP_GUEST_SEED` as the selected sealed guest layer's name. Use
+   absolute, root-owned, non-symlink paths protected from other writers.
+   [`make-gnoppix-seed.sh`](../seed/make-gnoppix-seed.sh) replaces the bridge
+   and 3tchedFS from **that pin**. Both must match the receipt; a fresh host
+   release or template binary does not update the guest layer.
+3. As the offline image builder, stage the two files, then merge only the
+   successful new overlay into the checked, still-private template tree:
+
+   ```sh
+   bash deploy/workspace-desktop/stage-agent.sh --gnoppix "$W" "$IMAGES" "$RECEIPT_SHA256" &&
+     cp -RT --no-clobber -- "$W/desktop-agent-overlay" "$W/img/rootfs"
+   ```
+
+   The guest account must uniquely map `gnoppix` to UID 1000. Require both
+   `/etc/systemd/system/desktop-agent.service` and
+   `/usr/share/dbus-1/system.d/desktop-agent.conf` as root-owned 0644 files
+   matching the overlay before using that `img/rootfs` as the **source** for
+   a new Gnoppix seed with the same checkout, pool and pin. Discard failed
+   candidates. Never patch a retained seed or copy a binary into a guest.
+
+**Activation is separate.** A matching guest release must already provide
+the root `op-grpc-bridge.service` MainPID running
+`/usr/local/libexec/op-dbus/bin/op-grpc-bridge guest-ui`. The bare bridge
+units in the seed and LXD templates are insufficient. Staging neither changes
+their mode nor proves the guest door, mount or session is usable. There is
+no boot enablement or D-Bus activation file. Only after admitted `Prepare`
+does the door request `StartUnit("desktop-agent.service", "fail")` from guest
+PID 1. This starts the agent, not a desktop.
+
+The guest needs its own bridge-hosted `ContainerBound` projection at
+`/run/mounts/3tchedFS`, with `.3tchedfs.json` and `view.json` readable by
+UID 1000. The socket-backed `GuestKernel` mount is insufficient. Do not
+add grants or widen sled permissions.
+
+The guest system bus limits `Attach(hht)` to root and two FDs
+([dbus-daemon](https://dbus.freedesktop.org/doc/dbus-daemon.1.html),
+[dbus-broker v36](https://github.com/bus1/dbus-broker/blob/v36/src/bus/policy.c#L915-L960)).
+Require a bus supporting both FD bounds. UID policy alone cannot identify
+a service. The peers must pin unique bus owners to the respective service
+MainPIDs; the receiver must independently check the two descriptors (its
+own mount's guard and one local socket endpoint) and monotonic deadline.
+Keep the guest's real namespaces and session bus; never forward a host bus.
+
+## Ubuntu: optional XFCE installation
 
 The base includes XFCE for possible future workspace use. It must boot in text
 mode, with LightDM installed but disabled, and without a graphical session or automatic login.

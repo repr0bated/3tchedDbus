@@ -26,7 +26,7 @@ pub(crate) fn setting(name: &str) -> Result<Option<String>> {
     }
 }
 
-pub(crate) const UI_MOUNT: &str = "/run/mounts/3tchedFS";
+pub(crate) use _3tched_fs::mounted::GUEST_UI_MOUNT as UI_MOUNT;
 
 /// This container's session, from its own identity volume.
 const OWN_SESSION: &str = "/agent/user/session_id";

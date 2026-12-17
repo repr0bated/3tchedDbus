@@ -5,12 +5,12 @@ Use the [requirements](requirements.md) and [design](design.md) together.
 Target the desktop **already installed in Gnoppix**. No separate browser page,
 replacement desktop, second login or automatic graphical startup.
 
-**Integration status:** 13/38 implemented in source only, not tested or deployed.
-Tasks 13–18 and 20–38 remain blocked on their respective prerequisites.
-No viewer route is registered. The private `desktop_workspace`, `desktop_adapter`, `desktop_wire`
-and `desktop_socket` modules have no live consumer until tasks 13, 21 and 25
-connect the guest, door and browser. Unused-code warnings are possible but
-unverified; Clippy has not run.
+**Integration status:** 14/38 implemented in source only, not tested or deployed.
+Next: task 14. Tasks 15–18 and 20–38 await their prerequisites. No viewer route
+is registered. The guest agent uses `desktop_workspace` and `desktop_adapter`;
+the door handoff, `desktop_wire` and `desktop_socket` still need tasks 21 and
+25 to connect running chat to the guest. Unused-code warnings are possible
+but unverified; Clippy has not run.
 
 The [owner-reported Gnoppix fixture](requirements.md) is not live verification
 or startup authority. **Delta 2026-12-17:** guest CRD is retired (operation
@@ -18,11 +18,11 @@ or startup authority. **Delta 2026-12-17:** guest CRD is retired (operation
 Task 12's attach path has nothing to bind to; **Open desktop** needs a cold
 start through task 14. Jeremy [approved on-demand cold startup](requirements.md#approval-record)
 of his chosen XFCE on Xorg session in his bound Gnoppix guest.
-At Jeremy's ask, `cap.desktop.start@v1` (17:55Z) and `cap.desktop.view@v1` (17:56Z) were granted to the Gnoppix principal `43eb4baa…` (`gnoppix-evaluation-wg`); `cap.desktop.control@v1` and `cap.desktop.configure@v1` are not granted. They start nothing yet: an open binds only to a live guest agent and a start happens only when that agent asks for one, so runtime start authorization takes effect only once tasks 13–14 implement the restricted guest agent and launch path.
+At Jeremy's ask, `cap.desktop.start@v1` (17:55Z) and `cap.desktop.view@v1` (17:56Z) were granted to the Gnoppix principal `43eb4baa…` (`gnoppix-evaluation-wg`); `cap.desktop.control@v1` and `cap.desktop.configure@v1` are not granted. The grants do not start a session. The fixed guest launch unit and guarded start request for an authenticated **Open desktop** are not implemented yet.
 Task 12's CRD/Xorg case is now a test fixture only. Leftover CRD config files (`deinstall ok
-config-files`) are not evidence of a session. Next: owner approval for task 13’s restricted D-Bus
-service and guest policy/packaging. Native dependencies, optional guest packaging, live
-changes and the UI repository’s mandatory pre-commit checks require separate
+config-files`) are not evidence of a session. Jeremy approved task 13’s restricted D-Bus
+service, guest policy and opt-in packaging **in source only**. Native dependencies, guest
+image integration, live changes and the UI repository’s mandatory pre-commit checks require separate
 approval. Updating the release pin is a later, separate gate.
 
 ## Execution rules
@@ -35,7 +35,7 @@ approval. Updating the release pin is a later, separate gate.
   and the named cases. Use disposable fixtures, native GNU Rust and one Cargo
   process at a time. Record unrun checks as unverified.
 - No live changes, reseals, deployment, grant edits or forced logout. Dependency,
-  guest packaging, live policy and release-pin changes require separate approval.
+  guest packaging beyond task 13, live policy and release-pin changes require separate approval.
 - Paths: `P/` = `crates/op-plugins/src/state_plugins/`, `F/` = `crates/_3tched-fs/src/`,
   `B/` = `crates/op-grpc-bridge/src/`, `C/` = `crates/op-cozo-store/src/`,
   `G/` = `deploy/workspace-desktop/`. `UI/` = `src/container-chat/` in the
@@ -116,14 +116,15 @@ approval. Updating the release pin is a later, separate gate.
 ## Reuse the installed guest desktop
 
 - [x] 12. Resolve the real Gnoppix session without selecting a desktop brand.
-  - **Source only:** `544ef41558` and `9c8f685e13` pin UID, service invocation, PAM owner, lock and scope. If login1 omits `Display`, bounded listener evidence from same-network-namespace Xorg supplies only a hint. Bind the actual peer before native authentication. Unverified on the guest: executable device/inode match to protected `/usr/lib/xorg/Xorg`, readable inventory, live PAM scope, lock state and user bus. The enabled external CRD service is unchanged.
+  - **Source only:** `544ef41558` and `9c8f685e13` pin UID, service invocation, PAM owner, lock and scope. If login1 omits `Display`, bounded listener evidence from same-network-namespace Xorg supplies only a hint. Bind the actual peer before native authentication. Unverified on the guest: executable device/inode match to protected `/usr/lib/xorg/Xorg`, readable inventory, live PAM scope, lock state and user bus. CRD has since been retired.
   - **After:** 11. **Files:** `B/{lib,desktop_workspace,desktop_adapter}.rs`.
   - **Accept:** Separate installed session inventory, approved start target and live session evidence. Use the guest session/service owner, UID, invocation, namespace, bus and verified peer. Select native X11 or Wayland once. Do not execute discovered entries or trust the ISO name, ambient variables or browser input.
-  - **Verify:** For the reported active guest CRD/Xorg fixture, require typed proof of the designated service invocation, ownership, active peer and user bus before reuse. No duplicate start, takeover or stop. Cover different installed/default/running environments, XWayland alongside Wayland, an inaccessible display, multiple candidates and no live session. Only proven absence permits consideration of startup.
+  - **Verify:** For the historical guest CRD/Xorg fixture, require typed proof of the designated service invocation, ownership, active peer and user bus before reuse. No duplicate start, takeover or stop. Cover different installed/default/running environments, XWayland alongside Wayland, an inaccessible display, multiple candidates and no live session. Only proven absence permits consideration of startup.
   - _Requirements: 1.2, 2.1–2.3, 2.5, 2.6_
 
-- [ ] 13. Activate an isolated guest agent through a restricted D-Bus handoff.
-  - **After:** 12. **Files:** `B/{bin/op-grpc-bridge,lib,desktop_agent}.rs`, `G/units/desktop-agent.service`, `G/desktop-agent.conf`.
+- [x] 13. Activate an isolated guest agent through a restricted D-Bus handoff.
+  - **After:** 12. **Files:** `B/{bin/op-grpc-bridge,lib,container_ui,desktop_agent,desktop_agent_bus,desktop_workspace,desktop_adapter}.rs`, `F/{mounted,mounted/desktop}.rs`, `G/{units/desktop-agent.service,desktop-agent.conf,stage-agent.sh,README.md}`.
+  - **Source only:** The opt-in overlay does not switch the bare bridge to `guest-ui`. The handoff requires that guest door and a `ContainerBound` mount. Without a verified live X11 peer the agent reports unavailable; it never launches a session.
   - **Accept:** Activate only on admitted `prepare`. Pin the door's unique bus peer, verify the guard against the agent's own mount, and accept only that FD and one bounded local socket. Use the guest service manager for lifecycle and the exact session user's bus for portals. No host bus, generic method mirror, new listener or capture core dumps.
   - **Verify:** Reject foreign peers, extra FDs, cross-mount substitution, arbitrary addresses and commands. Peer loss releases the attachment, not the workspace. An idle guest needs no running agent.
   - _Requirements: 1.2, 1.3, 2.2, 5.1, 6.1–6.3, 7.2, 8.1_

@@ -7,6 +7,13 @@ async fn main() -> anyhow::Result<()> {
     let mut args = std::env::args();
     let _argv0 = args.next();
     let mode = args.next();
+    if mode.as_deref() == Some("desktop-agent") {
+        if args.next().is_some() {
+            anyhow::bail!("desktop-agent takes no arguments");
+        }
+        // No host bootstrap, TLS, logging subscriber or ambient bus selection.
+        return op_grpc_bridge::run_desktop_agent().await;
+    }
     if mode.as_deref() == Some("acknowledge-omitted") {
         let path = args.next();
         if args.next().is_some() {
@@ -28,6 +35,6 @@ async fn main() -> anyhow::Result<()> {
     match (mode.as_deref(), args.next()) {
         (None, None) => op_grpc_bridge::run_from_env().await,
         (Some("guest-ui"), None) => op_grpc_bridge::run_guest_ui().await,
-        _ => anyhow::bail!("usage: op-grpc-bridge [guest-ui | acknowledge-omitted [ledger-dir]]"),
+        _ => anyhow::bail!("usage: op-grpc-bridge [guest-ui | desktop-agent | acknowledge-omitted [ledger-dir]]"),
     }
 }

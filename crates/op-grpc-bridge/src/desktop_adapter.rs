@@ -214,15 +214,35 @@ impl Process {
     /// For an owner PID obtained from the pinned guest manager. The caller
     /// repeats the authoritative mapping after acquiring this lifetime.
     pub(super) fn pin(pid: u32, uid: u32) -> Result<Self> {
+        let process = Self::open_pid(pid, uid)?;
+        process.check()?;
+        Ok(process)
+    }
+
+    /// The non-dumpable agent's namespace symlinks are deliberately not
+    /// ptrace-readable. Its PID must also match both the unique bus owner
+    /// and PID 1's exact service invocation. Native peers still use pin().
+    pub(super) fn pin_service(pid: u32, uid: u32) -> Result<Self> {
+        let process = Self::open_pid(pid, uid)?;
+        process.check_service()?;
+        Ok(process)
+    }
+
+    fn open_pid(pid: u32, uid: u32) -> Result<Self> {
         ensure!(pid > 0 && pid <= i32::MAX as u32, "invalid guest process");
         // SAFETY: pidfd_open accepts scalar arguments and returns a fresh fd.
         let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
         if fd < 0 { return Err(std::io::Error::last_os_error().into()); }
         // SAFETY: successful pidfd_open transferred ownership of this fd.
         let lifetime = unsafe { OwnedFd::from_raw_fd(fd as i32) };
-        let process = Self { pid, uid, lifetime };
-        process.check()?;
-        Ok(process)
+        Ok(Self { pid, uid, lifetime })
+    }
+
+    pub(super) async fn exited(&self) {
+        use tokio::io::{Interest, unix::AsyncFd};
+        if let Ok(fd) = AsyncFd::with_interest(self.lifetime.as_fd(), Interest::READABLE) {
+            let _ = fd.readable().await;
+        }
     }
 
     /// The socket's original peer, never a new pidfd opened by a recycled PID.
@@ -253,10 +273,16 @@ impl Process {
         self.check()
     }
 
-    pub(super) fn check(&self) -> Result<()> {
+    pub(super) fn check_service(&self) -> Result<()> {
         quiet(&self.lifetime, libc::POLLIN)?;
         let pid = self.pid;
         check_status(&fs::read_to_string(format!("/proc/{pid}/status"))?, pid, self.uid)?;
+        quiet(&self.lifetime, libc::POLLIN)
+    }
+
+    pub(super) fn check(&self) -> Result<()> {
+        self.check_service()?;
+        let pid = self.pid;
         // The fixed root-owned guest system bus and PID 1 are separately
         // checked via SO_PEERCRED, NSpid and unique D-Bus credentials.
         // Every session-side process must share the agent's namespaces.

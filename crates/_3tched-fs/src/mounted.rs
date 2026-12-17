@@ -50,6 +50,19 @@ fn exchange_id(file: &File, command: u32, input: uuid::Uuid) -> std::io::Result<
 
 type MountProbe = Arc<dyn Fn(&Path, &File) -> Result<String> + Send + Sync>;
 
+/// The guest UI and its unprivileged agent must pin the same local mount.
+pub const GUEST_UI_MOUNT: &str = "/run/mounts/3tchedFS";
+
+fn guest_surface(metadata: &Value) -> Result<()> {
+    let surface = Surface::Our;
+    ensure!(
+        metadata["surface"].as_str() == Some(surface.as_str())
+            && metadata["mount_name"].as_str() == Some(surface.mount_name()),
+        "guest UI requires the OP-DBUS mount surface"
+    );
+    Ok(())
+}
+
 /// An expectation about an existing mount, never a source of identity.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, clap::ValueEnum)]
 #[value(rename_all = "snake_case")]
@@ -219,12 +232,7 @@ impl MountedNamespace {
     /// Open the guest UI's own OP-DBUS surface; the session comes from its sled.
     pub fn open_guest_ui(path: &Path, session: &str) -> Result<Self> {
         Self::open_pinned(path.to_owned(), Arc::new(probe_mount), |mode, metadata| {
-            let surface = Surface::Our;
-            ensure!(
-                metadata["surface"].as_str() == Some(surface.as_str())
-                    && metadata["mount_name"].as_str() == Some(surface.mount_name()),
-                "guest UI requires the OP-DBUS mount surface"
-            );
+            guest_surface(metadata)?;
             match mode {
                 MountIdentity::HostSession { .. } => IdentityMode::HostSession.check(mode, Some(session), metadata),
                 MountIdentity::GuestKernel => IdentityMode::GuestKernel.check(mode, None, metadata),

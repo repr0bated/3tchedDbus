@@ -3,6 +3,8 @@
 
 #[path = "desktop_adapter.rs"]
 mod adapter;
+#[path = "desktop_agent.rs"]
+pub(crate) mod agent;
 pub(crate) use adapter::{NativePeer, Protocol};
 use adapter::Process;
 
@@ -270,9 +272,15 @@ struct Bus {
     socket: (u64, u64),
 }
 
+fn trusted_directory(path: &str, mode: u32) -> bool {
+    // Incus may remount /run sticky-writable. Its root-owned children
+    // cannot then be replaced by another user; never relax their modes.
+    mode & 0o022 == 0 || (path == "/run" && mode & 0o1000 != 0)
+}
+
 fn root_directory(path: &str) -> Result<()> {
     let dir = fs::symlink_metadata(path)?;
-    ensure!(dir.is_dir() && dir.uid() == 0 && dir.mode() & 0o022 == 0,
+    ensure!(dir.is_dir() && dir.uid() == 0 && trusted_directory(path, dir.mode()),
         "untrusted guest bus directory");
     Ok(())
 }
@@ -381,6 +389,20 @@ struct Login {
     invocation: Uuid,
 }
 
+async fn account(uid: u32) -> Result<String> {
+    use nix::unistd::{Uid, User};
+    tokio::task::spawn_blocking(move || {
+        let user = User::from_uid(Uid::from_raw(uid))?.context("missing guest user")?;
+        ensure!(User::from_name(&user.name)?.is_some_and(|it| it.uid.as_raw() == uid),
+            "guest account changed");
+        Ok(user.name)
+    }).await?
+}
+
+fn empty_login_inventory(uid: u32, name: &str, rows: &[SessionRow], external: bool) -> bool {
+    !external && rows.len() <= 128 && !rows.iter().any(|row| row.1 == uid || row.2 == name)
+}
+
 impl Guest {
     async fn open(uid: u32) -> Result<Self> {
         let bus = Bus::connect(Path::new(SYSTEM_BUS), 0, None).await?;
@@ -424,8 +446,8 @@ impl Guest {
         Ok(id)
     }
 
-    async fn external(&self, user: &User) -> Result<Option<External>> {
-        let name = remote_unit(&user.name)?;
+    async fn external(&self, account: &str) -> Result<Option<External>> {
+        let name = remote_unit(account)?;
         let path = match self.services().await?.get_unit(&name).await {
             Ok(path) => path,
             Err(zbus::Error::MethodError(error, _, _))
@@ -439,17 +461,33 @@ impl Guest {
         let invocation = unit.running(&name)?;
         let service = self.service(&path).await?;
         let main = service.main_pid().await?;
-        service_owner(&user.name, &service.user().await?, main, service.dynamic_user().await?)?;
+        service_owner(account, &service.user().await?, main, service.dynamic_user().await?)?;
         ensure!(service.pam_name().await? == REMOTE_PAM, "wrong remote service PAM stack");
         Ok(Some(External { path, invocation, main }))
     }
 
     async fn snapshot(&self) -> Result<Option<Login>> {
         let manager = self.manager().await?;
-        let user_path = manager.get_user(self.uid).await?;
+        let user_path = match manager.get_user(self.uid).await {
+            Ok(path) => path,
+            Err(zbus::Error::MethodError(name, _, _))
+                if name.as_str() == "org.freedesktop.login1.NoSuchUser" =>
+            {
+                // A designated account need not have a logind object before
+                // its first login. This is not permission to start anything.
+                let account = account(self.uid).await?;
+                let rows = manager.list_sessions().await?;
+                let external = self.external(&account).await?;
+                ensure!(empty_login_inventory(self.uid, &account, &rows, external.is_some()),
+                    "conflicting login inventory");
+                return Ok(None);
+            }
+            Err(error) => return Err(error.into()),
+        };
         let user: User = self.login.properties(&self.bus, &user_path).await?;
-        ensure!(user.uid == self.uid, "wrong login account");
-        let external = self.external(&user).await?;
+        ensure!(user.uid == self.uid && user.name == account(self.uid).await?,
+            "wrong login account");
+        let external = self.external(&user.name).await?;
         let rows = manager.list_sessions().await?;
         ensure!(rows.len() <= 128, "login inventory exceeds bound");
         let mut selected: Option<(Protocol, Session, OwnedObjectPath)> = None;
@@ -501,7 +539,7 @@ impl Guest {
 /// guard (both descriptors can otherwise observe Prepare).
 pub(crate) struct Joined {
     mount: Arc<MountedNamespace>,
-    guard: DesktopGuard,
+    guard: Arc<DesktopGuard>,
     initial: DesktopStatus,
     deadline: Instant,
 }
@@ -509,12 +547,12 @@ pub(crate) struct Joined {
 impl Joined {
     async fn join(fd: OwnedFd, deadline: Instant) -> Result<Self> {
         tokio::task::spawn_blocking(move || {
-            let mount = crate::container_ui::open_own_mount(Path::new(crate::container_ui::UI_MOUNT))?;
+            let mount = MountedNamespace::open_desktop_agent()?;
             ensure!(Instant::now() < deadline, "expired desktop handoff");
             let guard = mount.desktop_guard(fd)?;
             let initial = guard.status()?;
             ensure!(initial.phase == DesktopPhase::Prepare, "guard no longer preparing");
-            Ok(Self { mount: Arc::new(mount), guard, initial, deadline })
+            Ok(Self { mount: Arc::new(mount), guard: Arc::new(guard), initial, deadline })
         }).await?
     }
 
@@ -595,10 +633,14 @@ pub(crate) async fn resolve(fd: OwnedFd, deadline: Instant) -> Result<Resolution
         user_bus.check(&user_path, uid)?;
         leader.check()?;
         Ok(Some((guest, login, leader, server, user_bus, user_manager, user_invocation)))
-    }).await?;
+    }).await;
     match evidence {
-        None => Ok(Resolution::NoGraphicalLogin(joined)),
-        Some((guest, login, leader, server, user_bus, user_manager, user_invocation)) =>
+        Err(error) => {
+            agent::unavailable(&joined.guard, deadline).await;
+            Err(error)
+        }
+        Ok(None) => Ok(Resolution::NoGraphicalLogin(joined)),
+        Ok(Some((guest, login, leader, server, user_bus, user_manager, user_invocation))) =>
             Ok(Resolution::Candidate(Candidate {
                 joined, guest, login, leader, server, user_bus, user_manager, user_invocation,
             })),
@@ -670,6 +712,25 @@ impl Workspace<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_sticky_shared_run_can_contain_the_protected_system_bus() {
+        assert!(trusted_directory("/run", 0o41777));
+        assert!(trusted_directory("/run/dbus", 0o40755));
+        assert!(!trusted_directory("/run", 0o40777));
+        assert!(!trusted_directory("/run/dbus", 0o41777));
+        assert!(!trusted_directory("/run/user", 0o41777));
+    }
+
+    #[test]
+    fn missing_logind_user_with_any_matching_session_or_external_owner_is_uncertain() {
+        let row: SessionRow = ("test".into(), 1000, "gnoppix".into(), "".into(),
+            OwnedObjectPath::try_from("/org/freedesktop/login1/session/test").unwrap());
+        assert!(empty_login_inventory(1000, "gnoppix", &[], false));
+        assert!(!empty_login_inventory(1000, "gnoppix", &[], true));
+        assert!(!empty_login_inventory(1000, "gnoppix", std::slice::from_ref(&row), false));
+        assert!(!empty_login_inventory(1001, "gnoppix", &[row], false));
+    }
 
     #[test]
     fn a_remote_service_is_bound_to_the_designated_account_not_a_unit_argument() {

@@ -1,0 +1,28 @@
+[Unit]
+Description=Guest desktop attachment agent
+# The admitted door starts this unit explicitly. Never pull the door up.
+Requisite=op-grpc-bridge.service
+After=op-grpc-bridge.service
+ConditionVirtualization=lxc
+ConditionPathIsMountPoint=/run/mounts/3tchedFS
+
+[Service]
+Type=dbus
+BusName=org.opdbus.DesktopAgent1
+# Pin the numeric UID even if the guest account database changes.
+User=1000
+ExecStart=/usr/local/libexec/op-dbus/bin/op-grpc-bridge desktop-agent
+Restart=no
+TimeoutStartSec=2s
+TimeoutStopSec=2s
+LimitCORE=0
+StandardOutput=null
+StandardError=null
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+# Keep the real session's namespaces, /proc, user bus and guard mount IDs.
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=~bind listen

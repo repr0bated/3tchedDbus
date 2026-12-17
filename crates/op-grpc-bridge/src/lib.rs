@@ -163,6 +163,7 @@ pub(crate) mod xray_methods;
 
 pub use decoy_network::run_decoy;
 pub use container_ui_door::run_guest_ui;
+pub use desktop_workspace::agent::run as run_desktop_agent;
 pub use runtime_bootstrap::run_from_env;
 
 /// Generated protobuf types for `package operation.v1`.

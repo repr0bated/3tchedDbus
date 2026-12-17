@@ -13,6 +13,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn guest_agent_accepts_only_the_container_bound_operations_surface() {
+        let (directory, namespace, _) = crate::mounted::tests::fixture();
+        let mut metadata = namespace.metadata.clone();
+        let open = |value: &Value| {
+            std::fs::write(directory.path().join(".3tchedfs.json"), value.to_string()).unwrap();
+            MountedNamespace::open_pinned(directory.path().to_owned(), namespace.probe.clone(),
+                agent_identity)
+        };
+        metadata["surface"] = Surface::Our.as_str().into();
+        metadata["mount_name"] = Surface::Our.mount_name().into();
+        assert!(open(&metadata).is_err()); // even a matching HostSession is not transferable
+        metadata["session_id"] = Value::Null;
+        for mode in [MountIdentity::Credential, MountIdentity::GuestKernel, MountIdentity::Unbound] {
+            metadata["mount_identity"] = serde_json::to_value(mode).unwrap();
+            assert!(open(&metadata).is_err());
+        }
+        metadata["mount_identity"] = serde_json::to_value(MountIdentity::ContainerBound).unwrap();
+        assert_eq!(open(&metadata).unwrap().instance_uuid().unwrap(), namespace.instance_uuid().unwrap());
+        metadata["mount_name"] = Surface::Binary.mount_name().into();
+        assert!(open(&metadata).is_err());
+        metadata["mount_name"] = Surface::Our.mount_name().into();
+        metadata["surface"] = Surface::Binary.as_str().into();
+        assert!(open(&metadata).is_err());
+    }
+
+    #[test]
+    fn guard_rejects_another_kernel_mount_and_wrong_access_before_join() {
+        let temp = tempfile::NamedTempFile::new().unwrap();
+        let open = |path: &Path, write, flags| OpenOptions::new().read(true).write(write)
+            .custom_flags(flags).open(path).unwrap();
+        let guard = open(temp.path(), false, libc::O_NONBLOCK);
+        let id = fd_mount_id(&guard).unwrap();
+        guard_description(&guard, &id).unwrap();
+        let foreign = open(Path::new("/proc/self/status"), false, libc::O_NONBLOCK);
+        assert!(guard_description(&foreign, &id).is_err());
+        assert!(guard_description(&open(temp.path(), true, libc::O_NONBLOCK), &id).is_err());
+        assert!(guard_description(&open(temp.path(), false, 0), &id).is_err());
+    }
+
+    #[test]
     fn commands_cannot_smuggle_payloads_or_substitute_an_unknown_decision() {
         let job = Uuid::new_v4();
         let generation = Uuid::new_v4();
@@ -325,7 +365,32 @@ impl Drop for DesktopGuard {
     }
 }
 
+fn agent_identity(mode: &MountIdentity, metadata: &Value) -> Result<()> {
+    guest_surface(metadata)?;
+    IdentityMode::ContainerBound.check(mode, None, metadata)?;
+    ensure!(
+        metadata["mount_identity"] == serde_json::to_value(MountIdentity::ContainerBound)?,
+        "noncanonical agent mount identity"
+    );
+    Ok(())
+}
+
+fn guard_description(file: &File, mount_id: &str) -> Result<()> {
+    ensure!(fd_mount_id(file)? == mount_id, "foreign desktop guard mount");
+    // SAFETY: F_GETFL takes no pointer and only queries the owned fd.
+    let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
+    let restricted = libc::O_NONBLOCK | libc::O_ACCMODE | libc::O_PATH | libc::O_APPEND | libc::O_ASYNC;
+    ensure!(flags >= 0 && flags & restricted == libc::O_NONBLOCK, "not a restricted guard description");
+    Ok(())
+}
+
 impl MountedNamespace {
+    /// An agent can join only its fixed container-bound mount. Unlike the
+    /// door it neither supports a host session selector nor reads a sled.
+    pub fn open_desktop_agent() -> Result<Self> {
+        Self::open_pinned(GUEST_UI_MOUNT.into(), Arc::new(probe_mount), agent_identity)
+    }
+
     pub fn bind_desktop(self, carrier: &BrowserCarrier) -> Result<(DesktopCall, DesktopGuard)> {
         let call = self.pair_desktop(carrier)?;
         let namespace = &call.namespace;
@@ -350,11 +415,7 @@ impl MountedNamespace {
 
     fn accept_guard(&self, file: File, expected: DesktopPhase) -> Result<DesktopGuard> {
         self.verify_binding()?;
-        ensure!(fd_mount_id(&file)? == self.mount_id, "foreign desktop guard mount");
-        // SAFETY: F_GETFL takes no pointer and only queries the owned fd.
-        let flags = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GETFL) };
-        ensure!(flags >= 0 && flags & (libc::O_NONBLOCK | libc::O_ACCMODE) == libc::O_NONBLOCK,
-            "not a restricted guard description");
+        guard_description(&file, &self.mount_id)?;
         let file = AsyncFd::with_interest(file, tokio::io::Interest::READABLE)?;
         let agent = expected == DesktopPhase::Prepare;
         let snapshot = Snapshot::read(file.get_ref(), if agent { JOIN_AGENT } else { STATUS })?;
