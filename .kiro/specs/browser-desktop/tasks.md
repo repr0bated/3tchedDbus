@@ -30,7 +30,7 @@ replacement desktop, second login or automatic graphical startup.
   - **Verify:** Validate the typed declarations after a seal round trip, including upstream portal signatures and stable provisioning field numbers. Reject caller-supplied target, display, adapter, credential, unknown mode, unknown fields and implicit authority. Only the empty object opens a viewer.
   - _Requirements: 1.1, 1.3, 4.1, 6.2, 7.1, 7.3_
 
-- [ ] 2. Carry the provisioning choice through the active human owner.
+- [x] 2. Carry the provisioning choice through the active human owner.
   - **After:** 1. **Files:** `B/{runtime_identity_owner,runtime_identity_seed,runtime_identity_clean,runtime_identity_native}.rs`.
   - **Accept:** Extend human preparation, preflight and `provision_container` with `desktop_mode`. Resolve omitted choices to Off for new bindings. Bind the initial choice to the confirmed request. Preserve the digest-pinned native plan, caller, expected revision, existing human UUID and storage checks. Reject opt-in for other creation modes.
   - **Verify:** Cover omitted and explicit modes, preflight versus confirmed choice, foreign target, old plan and altered digest. No preflight starts graphics, modifies storage or changes a grant.

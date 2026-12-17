@@ -14,11 +14,25 @@ const PROVISION_CAPABILITY: &str = "identity_sled.write";
 #[serde(deny_unknown_fields)]
 pub(super) struct ProvisionInput {
     pub wireguard_pubkey: String,
+    // Inspect has no digest; both provision paths require one before plan access.
+    #[serde(default)]
     pub plan_sha256: String,
     #[serde(default)]
     pub creation_mode: op_plugins::state_plugins::identity_sled::ContainerCreationMode,
     #[serde(default)]
     pub parent_principal_id: Option<String>,
+    #[serde(default)]
+    pub desktop_mode: DesktopMode,
+}
+
+impl ProvisionInput {
+    pub(super) fn confirm_desktop(&self, pinned: Option<DesktopMode>) -> Result<()> {
+        ensure!(
+            self.desktop_mode == pinned.unwrap_or_default(),
+            "confirmed desktop mode differs from the native plan"
+        );
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]

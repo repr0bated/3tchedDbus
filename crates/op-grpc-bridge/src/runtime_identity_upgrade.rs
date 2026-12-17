@@ -997,6 +997,7 @@ async fn build_receipt_plan(
         schema_hash: strict_identity_contract()?.schema_hash,
         current: native_attachment::NativePlan {
             version: 5,
+            desktop_mode: None,
             creation_mode: if service_self {
                 op_plugins::state_plugins::identity_sled::ContainerCreationMode::ReplaceChatbot
             } else {

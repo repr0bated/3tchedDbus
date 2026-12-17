@@ -19,6 +19,7 @@ use op_cozo_store::{
     IdentityRecoverySnapshot, IdentityRevision, IdentitySledRecord, SessionEventRecord,
 };
 use op_plugins::state_plugins::{
+    browser_desktop::DesktopMode,
     identity_sled::{
         ContainerIdentitySled, IdentitySledState, RECORD_FORMAT, SCHEMA_CONTENT_HASH, SessionEvent,
     },
@@ -1916,19 +1917,7 @@ async fn identity_method(
             physical_root::preflight(engine, store, actor).await
         }
         "provision_container" | "inspect_provision_preflight" => {
-            let input = seed_provision::ProvisionInput {
-                wireguard_pubkey: arg_str(args, "wireguard_pubkey").into(),
-                plan_sha256: arg_str(args, "plan_sha256").into(),
-                creation_mode: serde_json::from_value(
-                    args.get("creation_mode")
-                        .cloned()
-                        .unwrap_or_else(|| serde_json::json!("replace_chatbot")),
-                )?,
-                parent_principal_id: args
-                    .get("parent_principal_id")
-                    .and_then(JsonValue::as_str)
-                    .map(str::to_owned),
-            };
+            let input: seed_provision::ProvisionInput = serde::Deserialize::deserialize(args)?;
             let result = clean_provision::provision(
                 engine,
                 store,
@@ -2365,15 +2354,20 @@ async fn prepare_container(
     actor: VerifiedIdentityActor<'_>,
     args: &JsonValue,
 ) -> anyhow::Result<JsonValue> {
-    let mode: op_plugins::state_plugins::identity_sled::ContainerCreationMode =
-        serde_json::from_value(
-            args.get("creation_mode")
-                .cloned()
-                .unwrap_or_else(|| serde_json::json!("replace_chatbot")),
-        )?;
+    let mode: op_plugins::state_plugins::identity_sled::ContainerCreationMode = args
+        .get("creation_mode")
+        .map(serde::Deserialize::deserialize)
+        .transpose()?
+        .unwrap_or_default();
+    let desktop_mode = args
+        .get("desktop_mode")
+        .map(serde::Deserialize::deserialize)
+        .transpose()?
+        .unwrap_or_default();
+    native_attachment::check_desktop_mode(mode, desktop_mode)?;
     let parent = args.get("parent_principal_id").and_then(JsonValue::as_str);
     if mode != op_plugins::state_plugins::identity_sled::ContainerCreationMode::ReplaceChatbot {
-        return native_attachment::prepare(engine, store, actor, args, mode, parent).await;
+        return native_attachment::prepare(engine, store, actor, args, mode, parent, desktop_mode).await;
     }
     ensure!(
         parent.is_none(),

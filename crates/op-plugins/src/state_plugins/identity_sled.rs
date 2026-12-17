@@ -546,6 +546,9 @@ pub(crate) fn identity_sled_schema() -> PluginSchema {
         pub operation_id: String,
         pub phase: String,
         pub replayed: bool,
+        #[serde(default)]
+        #[schemars(extend("x-opdbus-proto-generation" = 1))]
+        pub desktop_mode: DesktopMode,
     }
     #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
     #[serde(deny_unknown_fields)]
@@ -604,6 +607,9 @@ pub(crate) fn identity_sled_schema() -> PluginSchema {
         pub previous_instance: Option<super::incus::IncusInstance>,
         pub previous_instance_etag: String,
         pub previous_native_instance: serde_json::Value,
+        #[serde(default)]
+        #[schemars(extend("x-opdbus-proto-generation" = 1))]
+        pub desktop_mode: DesktopMode,
     }
     #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
     pub struct ProvisionContainerOutput {
@@ -612,6 +618,10 @@ pub(crate) fn identity_sled_schema() -> PluginSchema {
         pub operation_id: String,
         pub committed_revision: u64,
         pub replayed: bool,
+        /// Initial choice, not a read of the mutable workspace policy.
+        #[serde(default)]
+        #[schemars(extend("x-opdbus-proto-generation" = 1))]
+        pub desktop_mode: DesktopMode,
     }
     /// The caller supplies only the digest of a root-owned, session-bound
     /// repair plan. Paths, Incus names, native request bodies and credentials

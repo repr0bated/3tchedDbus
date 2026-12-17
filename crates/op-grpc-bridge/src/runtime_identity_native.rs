@@ -38,6 +38,21 @@ pub(crate) struct NativePlan {
     pub golden_subvolume_id: Option<u64>,
     #[serde(default)]
     pub golden_metadata_sha256: Option<String>,
+    /// Missing on historical V5 plans. Preserve their serialized provenance.
+    #[serde(default, deserialize_with = "plan_mode", skip_serializing_if = "Option::is_none")]
+    pub desktop_mode: Option<DesktopMode>,
+}
+
+fn plan_mode<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<DesktopMode>, D::Error> {
+    DesktopMode::deserialize(input).map(Some)
+}
+
+pub(super) fn check_desktop_mode(mode: Mode, desktop: DesktopMode) -> anyhow::Result<()> {
+    ensure!(
+        desktop == DesktopMode::Off || mode == Mode::AttachExistingHuman,
+        "only a human workspace may enable an on-demand desktop"
+    );
+    Ok(())
 }
 
 fn valid_seed_name(value: &str) -> bool {
@@ -321,6 +336,7 @@ pub(super) fn validate_instance(
 
 impl NativePlan {
     pub(super) fn validate(&self) -> anyhow::Result<()> {
+        check_desktop_mode(self.creation_mode, self.desktop_mode.unwrap_or_default())?;
         ensure!(
             self.version == 5
                 && self.session_id
@@ -440,6 +456,7 @@ pub(super) async fn preflight(
     key: &str,
     mode: Mode,
     parent: Option<&str>,
+    desktop_mode: DesktopMode,
 ) -> anyhow::Result<JsonValue> {
     admit_target(engine, store, key, mode, parent).await?;
     let sid = op_identity::session::derive_session_id(key);
@@ -465,7 +482,7 @@ pub(super) async fn preflight(
         .map(|row| serde_json::from_str::<IncusInstance>(&row.instance_json))
         .transpose()?;
     engine.revalidate().await?;
-    Ok(serde_json::json!({"session_id":sid,"wireguard_pubkey":key,
+    Ok(serde_json::json!({"session_id":sid,"wireguard_pubkey":key,"desktop_mode":desktop_mode,
         "expected_revision":expected.revision,"expected_revision_operation_id":expected.operation_id,
         "previous_instance":previous_instance,
         "previous_instance_etag":etag,"previous_native_instance":raw}))
@@ -478,6 +495,7 @@ pub(super) async fn prepare(
     args: &JsonValue,
     mode: Mode,
     parent: Option<&str>,
+    desktop_mode: DesktopMode,
 ) -> anyhow::Result<JsonValue> {
     let key = arg_str(args, "wireguard_pubkey");
     let sid = op_identity::session::derive_session_id(key);
@@ -499,7 +517,7 @@ pub(super) async fn prepare(
         "prepare operation UUID is noncanonical"
     );
     if mode == Mode::AttachExistingHuman {
-        let result = preflight(engine, store, key, mode, parent).await?;
+        let result = preflight(engine, store, key, mode, parent, desktop_mode).await?;
         let raw = &result["previous_native_instance"];
         ensure!(
             !raw.is_null(),
@@ -520,7 +538,7 @@ pub(super) async fn prepare(
         }
         return Ok(
             serde_json::json!({"session_id":sid,"name":raw["name"],"native_uuid":raw["config"]["volatile.uuid"],
-            "operation_id":operation,"phase":"existing-native","replayed":true}),
+            "operation_id":operation,"phase":"existing-native","replayed":true,"desktop_mode":desktop_mode}),
         );
     }
     let cozo = store.cozo.clone();
@@ -619,6 +637,7 @@ pub(super) async fn provision(
             &input.wireguard_pubkey,
             input.creation_mode,
             input.parent_principal_id.as_deref(),
+            input.desktop_mode,
         )
         .await;
     }
@@ -639,6 +658,7 @@ pub(super) async fn provision(
     .await??;
     let plan: NativePlan = serde_json::from_slice(&bytes)?;
     plan.validate()?;
+    input.confirm_desktop(plan.desktop_mode)?;
     ensure!(
         plan.creation_mode == input.creation_mode
             && plan.parent_principal_id == input.parent_principal_id
@@ -677,7 +697,8 @@ pub(super) async fn provision(
         require_published_identity(store).await?;
         return Ok(
             serde_json::json!({"identity":old,"plan_sha256":input.plan_sha256,
-            "operation_id":receipt.operation_id,"committed_revision":receipt.committed_revision,"replayed":true}),
+            "operation_id":receipt.operation_id,"committed_revision":receipt.committed_revision,"replayed":true,
+            "desktop_mode":input.desktop_mode}),
         );
     }
     ensure!(
@@ -834,7 +855,7 @@ pub(super) async fn provision(
     let (identity, committed_revision) = publication_value(publication)?;
     Ok(
         serde_json::json!({"identity":identity,"plan_sha256":input.plan_sha256,"operation_id":operation,
-        "committed_revision":committed_revision,"replayed":false}),
+        "committed_revision":committed_revision,"replayed":false,"desktop_mode":input.desktop_mode}),
     )
 }
 
@@ -879,6 +900,52 @@ pub(super) async fn guard_start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_matching_confirmed_human_plan_can_enable_graphics() {
+        let mut args = serde_json::json!({
+            "wireguard_pubkey": "public", "creation_mode": "attach_existing_human"
+        });
+        let mut request = seed_provision::ProvisionInput::deserialize(&args).unwrap();
+        assert_eq!(request.desktop_mode, DesktopMode::Off);
+        assert!(request.confirm_desktop(None).is_ok());
+        assert!(request.confirm_desktop(Some(DesktopMode::OnDemand)).is_err());
+
+        args["desktop_mode"] = "on_demand".into();
+        request = seed_provision::ProvisionInput::deserialize(&args).unwrap();
+        assert!(request.confirm_desktop(None).is_err());
+        assert!(request.confirm_desktop(Some(DesktopMode::Off)).is_err());
+        assert!(request.confirm_desktop(Some(DesktopMode::OnDemand)).is_ok());
+        for mode in [Mode::CreateSubsidiary, Mode::ReplaceChatbot] {
+            assert!(check_desktop_mode(mode, request.desktop_mode).is_err());
+            assert!(check_desktop_mode(mode, DesktopMode::Off).is_ok());
+        }
+        args["desktop_mode"] = "always".into();
+        assert!(seed_provision::ProvisionInput::deserialize(&args).is_err());
+    }
+
+    #[test]
+    fn historic_native_plan_keeps_its_provenance_and_cannot_opt_in() {
+        let pin = serde_json::json!({"id": 257, "uuid": "volume"});
+        let historic = serde_json::json!({
+            "version":5, "creation_mode":"attach_existing_human", "parent_principal_id":null,
+            "caller_principal_id":"owner", "caller_session_id":"sid", "caller_genesis":"genesis",
+            "session_id":"sid", "wireguard_pubkey":"public", "expected_revision":1,
+            "expected_revision_operation_id":"previous", "creation_operation_id":null,
+            "instance":{}, "instance_etag":"etag", "pool_fsid":"pool", "root":pin, "sled":pin,
+            "golden_subvolume_uuid":"seed", "golden_seed_name":"golden",
+            "golden_subvolume_id":null, "golden_metadata_sha256":null
+        });
+        let old = NativePlan::deserialize(&historic).unwrap();
+        assert_eq!(old.desktop_mode, None);
+        assert_eq!(serde_json::to_value(old).unwrap(), historic);
+        let mut changed = historic;
+        changed["desktop_mode"] = "on_demand".into();
+        let new = NativePlan::deserialize(&changed).unwrap();
+        assert_eq!(new.desktop_mode, Some(DesktopMode::OnDemand));
+        changed["desktop_mode"] = JsonValue::Null;
+        assert!(NativePlan::deserialize(&changed).is_err());
+    }
 
     #[test]
     fn human_attachment_requires_exact_human_caller_and_no_parent() {

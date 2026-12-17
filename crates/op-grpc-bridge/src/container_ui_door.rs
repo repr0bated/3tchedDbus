@@ -603,6 +603,55 @@ fn not_served() -> Status {
     Status::unimplemented("not served on the container UI door")
 }
 
+/// The trusted plan preparer needs the full native definition, but the
+/// browser only compares binding pins. Narrow the guest's copy of the
+/// result before protobuf conversion, never the owner's committed receipt.
+fn project_human_attachment(result: &mut Value) {
+    fn project_instance(value: &mut Value) -> bool {
+        let Some(instance) = value.as_object_mut() else {
+            return value.is_null();
+        };
+        instance.retain(|key, field| match key.as_str() {
+            "name" | "type" | "status" => field.is_string(),
+            "config" => {
+                let Some(config) = field.as_object_mut() else {
+                    return false;
+                };
+                config.retain(|name, pin| name == "volatile.uuid" && pin.is_string());
+                true
+            }
+            _ => false,
+        });
+        true
+    }
+
+    let Some(fields) = result.as_object_mut() else {
+        *result = Value::Null;
+        return;
+    };
+    fields.retain(|key, value| match key.as_str() {
+        "previous_instance" | "previous_native_instance" => project_instance(value),
+        "identity" => {
+            let Some(identity) = value.as_object_mut() else {
+                return false;
+            };
+            identity.retain(|name, field| match name.as_str() {
+                "session_id" | "wireguard_pubkey" | "principal_kind" => field.is_string(),
+                "instance" => project_instance(field),
+                _ => false,
+            });
+            true
+        }
+        "session_id" | "wireguard_pubkey" | "expected_revision_operation_id"
+        | "previous_instance_etag" | "plan_sha256" | "operation_id" | "desktop_mode" => {
+            value.is_string()
+        }
+        "expected_revision" | "committed_revision" => value.is_u64(),
+        "replayed" => value.is_boolean(),
+        _ => false,
+    });
+}
+
 impl UiService {
     /// One sealed method call through this container's mount. With a live
     /// view, each progress document the running call publishes is sent on,
@@ -629,7 +678,10 @@ impl UiService {
             _3tched_fs::namespace::encode_component(&plugin),
             _3tched_fs::namespace::encode_component(&method)
         );
-        Ok(call_response(match live {
+        let human_attachment = plugin == "identity_sled"
+            && matches!(method.as_str(), "inspect_provision_preflight" | "provision_container")
+            && arguments["creation_mode"] == "attach_existing_human";
+        let mut outcome = match live {
             Some(LiveCall { progress, cancel }) => {
                 if cancel.load(Ordering::Acquire) {
                     return Err(Status::cancelled("turn ended before dispatch"));
@@ -642,7 +694,14 @@ impl UiService {
                 )
             }
             None => namespace.invoke(&path, arguments),
-        }))
+        };
+        if human_attachment
+            && let Ok(receipt) = &mut outcome
+            && let Some(result) = receipt.pointer_mut("/result/result")
+        {
+            project_human_attachment(result);
+        }
+        Ok(call_response(outcome))
     }
 
     fn mounted_frame(namespace: &dyn UiNamespace, view: &Value, plugin: &str, selection: Select) -> Result<Option<StateChange>, Status> {

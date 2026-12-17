@@ -25,9 +25,15 @@ type Calls = Arc<Mutex<Vec<(String, Value)>>>;
 struct Fake(Calls, Outcome);
 impl UiNamespace for Fake {
     fn view(&self) -> Result<Value> {
-        Ok(json!({"objects": {PLUGIN: "hash"}, "publication_schema_hashes": {PLUGIN: "schema"}, "source_catalog_hash":"catalog"}))
+        Ok(json!({"objects": {PLUGIN: "hash", "identity_sled": "identity"},
+            "publication_schema_hashes": {PLUGIN: "schema"}, "source_catalog_hash":"catalog"}))
     }
-    fn schema(&self, _plugin: &str) -> Result<PluginSchema> {
+    fn schema(&self, plugin: &str) -> Result<PluginSchema> {
+        if plugin == "identity_sled" {
+            let identity = op_plugins::state_plugins::identity_sled::IdentitySledPlugin::new();
+            let schema = op_state::StatePlugin::schema(&identity).context("missing sled schema")?;
+            return _3tched_fs::model::from_sealed(schema);
+        }
         Ok(schema())
     }
     fn publication(&self, req: Select) -> Result<Vec<u8>> {
@@ -95,6 +101,78 @@ async fn call_is_one_call_file_write_and_returns_its_receipt() {
         *calls.lock().unwrap(),
         [("plugins/demo/operations/read/call".to_owned(), json!({}))]
     );
+}
+
+fn human_attachment_response(method: &str, outcome: Outcome) -> Value {
+    let mut args = json!({
+        "wireguard_pubkey": "public", "creation_mode": "attach_existing_human",
+        "desktop_mode": "on_demand"
+    });
+    if method == "provision_container" {
+        args["plan_sha256"] = json!("a".repeat(64));
+    }
+    let (body, operation) = UiService::call_mounted(
+        &Fake(Calls::default(), outcome),
+        "identity_sled".into(),
+        method.into(),
+        args,
+        vec![],
+        None,
+    )
+    .unwrap();
+    assert!(body.success);
+    assert_eq!(operation.as_deref(), Some("call-1"));
+    proto_value_to_json(&body.result.unwrap())
+}
+
+fn private_instance() -> Value {
+    json!({
+        "name":"work", "type":"container", "status":"Running",
+        "config":{"volatile.uuid":"native", "user.user-data":"login data"},
+        "expanded_config":{"password":"private"}, "devices":{"disk":{"source":"/private"}},
+        "description":"private text"
+    })
+}
+
+#[test]
+fn human_preflight_withholds_native_and_stored_configuration_from_browser() {
+    let result = human_attachment_response("inspect_provision_preflight", || {
+        Ok(json!({"result":{"success":true, "operation_id":"call-1", "result":{
+            "session_id":"session", "wireguard_pubkey":"public", "desktop_mode":"on_demand",
+            "expected_revision":7, "expected_revision_operation_id":"previous",
+            "previous_instance_etag":"etag", "previous_instance":private_instance(),
+            "previous_native_instance":private_instance()
+        }}}))
+    });
+    let public = json!({"name":"work", "type":"container", "status":"Running",
+                        "config":{"volatile.uuid":"native"}});
+    assert_eq!(result["previous_instance"], public);
+    assert_eq!(result["previous_native_instance"], public);
+    assert_eq!(result["previous_instance_etag"], "etag");
+    assert_eq!(result["expected_revision_operation_id"], "previous");
+}
+
+#[test]
+fn human_provision_replay_withholds_credentials_and_preserves_receipt_pins() {
+    let result = human_attachment_response("provision_container", || {
+        Ok(json!({"result":{"success":true, "operation_id":"call-1", "result":{
+            "identity":{
+                "session_id":"session", "wireguard_pubkey":"public", "principal_kind":"human",
+                "sealed_id":"private SID1", "genesis":"private", "instance":private_instance(),
+                "btrfs_device":{"device_path":"/private"}, "future_field":"private"
+            },
+            "plan_sha256":"a".repeat(64), "operation_id":"native-attachment",
+            "committed_revision":8, "replayed":true, "desktop_mode":"on_demand"
+        }}}))
+    });
+    assert_eq!(result["identity"], json!({
+        "session_id":"session", "wireguard_pubkey":"public", "principal_kind":"human",
+        "instance":{"name":"work", "type":"container", "status":"Running",
+                    "config":{"volatile.uuid":"native"}}
+    }));
+    assert_eq!(result["operation_id"], "native-attachment");
+    assert_eq!(result["replayed"], true);
+    assert_eq!(result["desktop_mode"], "on_demand");
 }
 
 #[tokio::test]

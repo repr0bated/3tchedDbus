@@ -579,6 +579,7 @@ pub(super) async fn provision(
     _request_operation: &str,
     preflight: bool,
 ) -> Result<JsonValue> {
+    native_attachment::check_desktop_mode(input.creation_mode, input.desktop_mode)?;
     if input.creation_mode
         != op_plugins::state_plugins::identity_sled::ContainerCreationMode::ReplaceChatbot
     {
