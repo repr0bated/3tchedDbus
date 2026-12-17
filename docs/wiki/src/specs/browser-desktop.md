@@ -22,11 +22,10 @@ It does not grant access, change a running identity or authorize deployment.
 - Failures, deadlines and privacy (R1–R6)
 - Validation and release boundaries
 
-## Tasks: 3 of 38 done
+## Tasks: 4 of 38 done
 
 Open tasks (first line of each, up to 20):
 
-- 4. Expose the provisioning switch to authorized operators.
 - 5. Preserve exact mounted-stream provenance through TLS upgrade.
 - 6. Bind the prepared call to one live carrier.
 - 7. Implement a restricted, pollable guard descriptor.
@@ -46,4 +45,5 @@ Open tasks (first line of each, up to 20):
 - 21. Connect the door, mounted receipt and guarded agent.
 - 22. Capture a verified native X11 screen.
 - 23. Capture an authorized Wayland monitor through the portal.
+- 24. Normalize and encode frames under the viewer budget.
 
