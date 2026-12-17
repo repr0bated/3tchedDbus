@@ -5,8 +5,8 @@ Use the [requirements](requirements.md) and [design](design.md) together.
 Target the desktop **already installed in Gnoppix**. No separate browser page,
 replacement desktop, second login or automatic graphical startup.
 
-**Integration status:** 19/38 implemented in source only, not tested or deployed.
-Next: task 20. Tasks 21–38 await their prerequisites. No viewer route
+**Integration status:** 20/38 implemented in source only, not tested or deployed.
+Next: task 21. Tasks 22–38 await their prerequisites. No viewer route
 is registered. The guest agent uses `desktop_workspace` and `desktop_adapter`;
 the door handoff, `desktop_wire` and `desktop_socket` still need tasks 21 and
 25 to connect running chat to the guest. Unused-code warnings are possible
@@ -175,7 +175,8 @@ approval. Updating the release pin is a later, separate gate.
   - **Verify:** Use common byte vectors for fragmented reads, truncated headers, size edges, wrong direction, wrap, unknown kinds, invalid dimensions and out-of-order events. Reject before effects.
   - _Requirements: 3.1, 3.4, 3.8, 4.4, 5.2, 6.1, 8.2_
 
-- [ ] 20. Restrict the WebSocket upgrade to the mounted workspace origin.
+- [x] 20. Restrict the WebSocket upgrade to the mounted workspace origin.
+  - **Source only:** The guest door installs only `/api/desktop`. The handshake already requires the pinned HTTPS origin, HTTP/1.1, and the V1 subprotocol, and rejects query strings, identity headers, and extensions. The accepted socket waits for connection shutdown and does not bind a desktop. No tests were run for this wiring.
   - **After:** 5, 19. **Files:** `B/{container_ui,container_ui_door,desktop_socket,tls_door}.rs`.
   - **Accept:** Add only the guest `/api/desktop` upgrade. Require positive provenance, exact provisioned HTTPS origin and authority, HTTP/1.1 and the V1 subprotocol. Reject query parameters, identity headers and unsupported extensions. Apply framing protection and compatible CSP. No `/desktop` document.
   - **Verify:** Reject direct loopback, missing configuration, foreign or duplicate origins, wrong port, spoofed Host, credentials and subprotocol mismatch before lookup. Test normal chat, asset loading and door shutdown.

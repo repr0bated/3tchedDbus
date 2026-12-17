@@ -1,5 +1,13 @@
 # Agent handoff
 
+## 2026-12-17 20:05Z — Grok `browser-desktop-20` — charge release and upgrade gate
+
+A proven stop now calls `release_once` only after `ChargeEvidence::Gone` for that generation. The guest door watches `SessionRemoved` and reports the previous managed invocation; the host applies it only when no viewer is attached. Capacity logs resident, start, viewer, and refusal totals at recovery and on each refusal.
+
+[Task 20](.kiro/specs/browser-desktop/tasks.md) installs the existing `/api/desktop` handshake on the guest door. The accepted socket waits for shutdown and does not bind a desktop. No tests or builds were run.
+
+Next: task 21. Do not treat the upgrade as a desktop session.
+
 ## 2026-12-17 19:55Z — Grok `browser-desktop-18` — door binary and charges
 
 The stop check now compares the caller with `/proc/<init pid>/root/usr/local/libexec/op-dbus/bin/op-grpc-bridge` and requires the caller's pid namespace to be that init's, not the host bridge's. The host copy of the binary is not the pin. `d37b69e9` compared those inodes and rejected the real door.

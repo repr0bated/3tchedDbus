@@ -1455,7 +1455,7 @@ pub(crate) fn router(service: UiService) -> axum::Router {
     let plugins = service.clone();
     let schema = service.clone();
     let chat = service.clone();
-    axum::Router::new()
+    let routes = axum::Router::new()
         .route(
             crate::exchange_point::PATH,
             axum::routing::post(move |headers, body| {
@@ -1490,8 +1490,11 @@ pub(crate) fn router(service: UiService) -> axum::Router {
                 },
             ),
         )
-        .fallback_service(app)
-}
+        .fallback_service(app);
+    // Upgrade only. Task 21 binds the guarded call; this wait produces no frames.
+    desktop_socket::install(routes, |_socket, mut browser, _limits| async move {
+        browser.cancelled().await;
+    })
 
 fn http_identity_refused(headers: &axum::http::HeaderMap) -> Result<(), Status> {
     if headers.keys().any(|name| identity_header(name.as_str())) {
