@@ -22,13 +22,10 @@ It does not grant access, change a running identity or authorize deployment.
 - Failures, deadlines and privacy (R1–R6)
 - Validation and release boundaries
 
-## Tasks: 4 of 38 done
+## Tasks: 7 of 38 done
 
 Open tasks (first line of each, up to 20):
 
-- 5. Preserve exact mounted-stream provenance through TLS upgrade.
-- 6. Bind the prepared call to one live carrier.
-- 7. Implement a restricted, pollable guard descriptor.
 - 8. Gate admission on the current human, policy and single-viewer claim.
 - 9. Reserve host capacity before expensive work.
 - 10. Fence grants, mode changes and native ownership loss immediately.
@@ -46,4 +43,7 @@ Open tasks (first line of each, up to 20):
 - 22. Capture a verified native X11 screen.
 - 23. Capture an authorized Wayland monitor through the portal.
 - 24. Normalize and encode frames under the viewer budget.
+- 25. Bound delivery and detect silent disconnects.
+- 26. Decode and present complete current frames only.
+- 27. Register a trusted view-only desktop surface.
 
