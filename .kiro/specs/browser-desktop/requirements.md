@@ -1,7 +1,7 @@
 # Requirements — Browser Desktop — V1
 
-**Status:** Proposed for owner review, 2026-12-17. Spec ID: `browser-desktop`.
-Requirements only. Approval does not grant access, change a running identity or authorize deployment.
+**Status:** Approved by the owner, 2026-12-17. Spec ID: `browser-desktop`.
+Approval covers the requirements and [design](design.md) work only. It does not grant access, change a running identity or authorize deployment.
 
 ## Objective
 
@@ -14,12 +14,12 @@ opens an editor, types a line, disconnects, and opens Desktop again. If the same
 workspace is still running and access is still allowed, the unsaved line is there.
 A different identity cannot see the editor, even with a copy of the page URL.
 
-## Assumptions for review
+## Approved scope
 
 - **Target:** one private graphical session in the human user's own identity
   container. Not the host console, the host's Chrome Remote Desktop session,
   a chatbot or a selectable machine. The optional XFCE workspace is the first
-  proposed target; a desktop image is not evidence that a session is running.
+  supported target; a desktop image is not evidence that a session is running.
 - **Interaction:** one desktop browser tab at a time, with live viewing and,
   when separately authorized, keyboard and pointer control. Current desktop
   Chrome/Chromium is the V1 acceptance browser.
@@ -197,7 +197,7 @@ window titles, keystrokes, pointer payloads, private keys or credentials in
 logs, receipts, chat, history, browser persistence, recordings or analytics.
 Existing Personal-mode ledger exclusions still apply.
 
-## Proposed V1 success criteria
+## V1 success criteria
 
 Use two isolated test identities with visually distinct desktops and a third
 case with no desktop permission. Run only on request, with non-sensitive data.
@@ -275,8 +275,9 @@ npm run build:container
 - Multiple displays, mobile touch gestures and native clients require additional input and layout contracts.
 - New WireGuard provisioning, host administration, remote machine discovery and replacing the existing chat UI are not desktop access.
 
-## Open questions for approval
+## Approval record
 
-1. Is the intended target the user's **own container workspace**, with optional XFCE as the first supported desktop, rather than a separate machine?
-2. Should V1 include **keyboard and mouse control** when authorized, or be view-only for everyone?
-3. Should **Disconnect** keep applications running under the existing workspace lifetime policy, as proposed, or end the graphical session?
+The owner approved all three scope decisions on 2026-12-17: the user's own
+container with XFCE, keyboard and mouse control alongside view-only access,
+and applications surviving viewer disconnect under workspace lifetime policy.
+There are no outstanding V1 requirements questions. Design approval is separate.
