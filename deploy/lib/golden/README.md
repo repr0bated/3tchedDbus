@@ -57,7 +57,9 @@ Cargo runs from the retained source root with `CXXFLAGS="-include cstdint"`,
 paired verified `THREETCHED_CAPTURE_BIN`/`THREETCHED_CAPTURE_MANIFEST`, an
 isolated capture config directory and explicit `--target x86_64-unknown-linux-gnu`.
 Activation consumes `target/x86_64-unknown-linux-gnu/release` as well.
-`GOLDEN_CARGO_JOBS` may select one worker. Build/cut/deploy and the assigned
+Cargo uses every core, capped at one job per 2 GiB of available memory (8 on
+the 16-core, 31 GB host); `--jobs` or `GOLDEN_CARGO_JOBS` overrides it, down
+to one worker. Build/cut/deploy and the assigned
 external Cargo worker share the existing `/mnt/@upper/.golden.lock`; cut also
 refuses any active Cargo/rustc/Clippy process.
 

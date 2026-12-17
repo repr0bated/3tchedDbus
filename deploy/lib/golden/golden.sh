@@ -120,6 +120,19 @@ No Incus/ublk build-root fallback. Cut/activation never seal.
 Build never seals; seal never publishes the host's live or persisted catalog.
 EOF
 }
+# Cargo workers when neither --jobs nor GOLDEN_CARGO_JOBS is given: every core,
+# but no more than one per 2 GiB of available memory, so parallel rustc and
+# link steps stay clear of the OOM killer. The old fixed default of 2 left 14 of
+# 16 cores idle and turned any cold workspace build into hours.
+default_cargo_jobs() {
+    local cores mem_kib by_mem
+    cores=$(nproc)
+    mem_kib=$(awk '$1=="MemAvailable:" {print $2; exit}' /proc/meminfo)
+    by_mem=$(( ${mem_kib:-0} / 2097152 ))
+    (( by_mem >= 1 )) || by_mem=1
+    (( cores < by_mem )) && by_mem=$cores
+    printf '%s' "$by_mem"
+}
 parse_args() {
     local selected=0
     while (($#)); do
@@ -139,7 +152,7 @@ parse_args() {
         esac
         shift
     done
-    [[ -n $JOBS ]] || JOBS=$(setting GOLDEN_CARGO_JOBS 2)
+    [[ -n $JOBS ]] || JOBS=$(setting GOLDEN_CARGO_JOBS "$(default_cargo_jobs)")
     [[ $JOBS =~ ^[1-9][0-9]*$ ]] || die 'jobs must be positive'
     case $STAGE in ''|development|production) ;; *) die 'stage must be development or production';; esac
     case $VERB in status|plan|init|build|seal|cut|release|rotate|rollback|catalog-prepare|mount-overlay|activate|activate-fuse|deploy|project|recover|prune) ;; *) die "unknown verb: $VERB";; esac
