@@ -252,14 +252,19 @@ do_build() {
         '{exit:null,phase:"building",source_commit:$commit,source_dirty:$dirty,source_repo:$repo,source_digest:$digest}' \
         >"$WORK/opt/op-build/execution-receipt.json"
     sync -f "$WORK/opt/op-build/execution-receipt.json"
+    # The sccache server daemonizes from the first rustc. It must not inherit
+    # the lifecycle lock (fd 9) or outlive the build: a surviving server held
+    # the lock and the build OS /dev, so seal/cut refused the next step.
     (
         build_mounts_enter
         chroot "$WORK" env CXXFLAGS="$BUILD_CXXFLAGS" CARGO_TARGET_DIR=/opt/op-build/target \
             THREETCHED_CAPTURE_BIN="$CAPTURE_BIN" THREETCHED_CAPTURE_MANIFEST="$CAPTURE_MANIFEST" \
             THREETCHED_CONFIG_DIR="$CAPTURE_CONFIG" "${cache_env[@]}" \
             HOME=/root PATH=/root/.cargo/bin:/usr/local/bin:/usr/bin:/bin \
-            sh -c 'cd /opt/op-build.src && exec /root/.cargo/bin/cargo build --workspace "$@"' sh \
-                "${GOLDEN_EXCLUDES[@]}" --release --target x86_64-unknown-linux-gnu -j"$JOBS"
+            sh -c 'cd /opt/op-build.src && /root/.cargo/bin/cargo build --workspace "$@"; rc=$?
+                [ -z "${RUSTC_WRAPPER:-}" ] || "$RUSTC_WRAPPER" --stop-server >/dev/null 2>&1 || true
+                exit "$rc"' sh \
+                "${GOLDEN_EXCLUDES[@]}" --release --target x86_64-unknown-linux-gnu -j"$JOBS" 9>&-
     )
     rocksdb_cache_harvest "$rocks_dir"
     record_build_receipt "$digest" "$commit" "$dirty"
