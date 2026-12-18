@@ -36,6 +36,12 @@ async fn admit(
         "native creation owner differs"
     );
     if request.owner_kind == "identity" {
+        if reconciliation.is_some() {
+            ensure!(
+                request.request_digest == hex::encode(Sha256::digest(request.request_json.as_bytes())),
+                "native creation journal digest differs"
+            );
+        }
         let body: Value = serde_json::from_str(&request.request_json)?;
         if body["config"]["user.opdbus.creation_mode"] == "create_subsidiary" {
             let key = body["config"]["user.opdbus.wireguard_public_key"]
@@ -47,6 +53,9 @@ async fn admit(
                     && body["config"]["user.opdbus.session_id"] == request.logical_target
                     && body["config"]["user.opdbus.parent_principal_id"] == caller.principal_id
                     && request.logical_target != caller.session_id
+                    && crate::identity_binding::control_plane_chatbot_session_id().as_deref()
+                        != Some(request.logical_target.as_str())
+                    && crate::identity_binding::configured_chatbot_key().as_deref() != Some(key)
                     && op_identity::session::derive_principal_id(key) != caller.principal_id,
                 "subsidiary native intent belongs to another human or target"
             );
@@ -70,8 +79,10 @@ async fn admit(
                         && record.principal_id == op_identity::session::derive_principal_id(key)),
                 "subsidiary principal is absent or revoked"
             );
-            let location = seed_location(&body)?;
-            tokio::task::spawn_blocking(move || op_container::inspect_seed(&location)).await??;
+            ensure!(
+                reconciliation.is_some() || body["config"]["user.opdbus.guest_runtime"].is_string(),
+                "new subsidiary lacks its operator-approved runtime"
+            );
         } else {
             let key = crate::identity_binding::configured_chatbot_key()
                 .context("configured chatbot key is absent")?;
@@ -127,29 +138,19 @@ async fn admit(
     Ok(())
 }
 
+// The server authors these V5 pins from operator policy exactly once. Replays
+// verify the journal's OS and runtime, never the current release selectors.
 fn seed_location(body: &Value) -> anyhow::Result<op_container::SeedLocation> {
     let config = &body["config"];
     let seed_name = config["user.opdbus.golden_seed_name"]
         .as_str()
-        .context("Golden seed name absent")?;
+        .context("OS seed name absent")?;
     let seed_uuid = config["user.opdbus.golden_seed_uuid"]
         .as_str()
-        .context("Golden seed UUID absent")?;
+        .context("OS seed UUID absent")?;
     let pool_fsid = config["user.opdbus.pool_fsid"]
         .as_str()
         .context("pool FSID absent")?;
-    ensure!(
-        std::env::var("OP_IDENTITY_GOLDEN_SEED_NAME")
-            .ok()
-            .as_deref()
-            == Some(seed_name)
-            && std::env::var("OP_IDENTITY_GOLDEN_SUBVOLUME_UUID")
-                .ok()
-                .as_deref()
-                == Some(seed_uuid)
-            && std::env::var("OP_IDENTITY_POOL_FSID").ok().as_deref() == Some(pool_fsid),
-        "native creation does not select the approved Golden seed"
-    );
     Ok(op_container::SeedLocation {
         seed_name: seed_name.into(),
         expected_seed_uuid: Some(uuid::Uuid::parse_str(seed_uuid)?),
@@ -157,20 +158,63 @@ fn seed_location(body: &Value) -> anyhow::Result<op_container::SeedLocation> {
         expected_seed_treeid: Some(
             config["user.opdbus.golden_seed_id"]
                 .as_str()
-                .context("Golden seed ID absent")?
+                .context("OS seed ID absent")?
                 .parse()?,
         ),
         expected_metadata_sha256: Some(
             hex::decode(
                 config["user.opdbus.golden_metadata_sha256"]
                     .as_str()
-                    .context("Golden metadata hash absent")?,
+                    .context("OS metadata hash absent")?,
             )?
             .try_into()
-            .map_err(|_| anyhow::anyhow!("invalid Golden metadata hash"))?,
+            .map_err(|_| anyhow::anyhow!("invalid OS metadata hash"))?,
         ),
         ..Default::default()
     })
+}
+
+fn guest_runtime(body: &Value) -> anyhow::Result<op_container::GuestRuntimePin> {
+    let text = body["config"]["user.opdbus.guest_runtime"]
+        .as_str()
+        .context("subsidiary runtime pin absent")?;
+    Ok(serde_json::from_str(text)?)
+}
+
+pub(crate) async fn inspect_subsidiary(body: &Value, raw: &Value) -> anyhow::Result<()> {
+    let mut location = seed_location(body)?;
+    location.expected_container_uid = raw["config"]["volatile.idmap.base"]
+        .as_str()
+        .map(str::parse::<u32>)
+        .transpose()?;
+    let name = raw["name"].as_str().context("subsidiary name absent")?.to_owned();
+    for field in [
+        "user.opdbus.golden_seed_name",
+        "user.opdbus.golden_seed_uuid",
+        "user.opdbus.golden_seed_id",
+        "user.opdbus.golden_metadata_sha256",
+        "user.opdbus.pool_fsid",
+        "user.opdbus.guest_runtime",
+    ] {
+        ensure!(
+            raw["config"].get(field) == body["config"].get(field),
+            "subsidiary source differs from creation journal"
+        );
+    }
+    // Historical reservations have no payload. They can only reconcile an
+    // existing seed snapshot, never authorize new creation or composition.
+    let pin = body["config"].get("user.opdbus.guest_runtime")
+        .map(|_| guest_runtime(body))
+        .transpose()?;
+    tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        if let Some(pin) = pin {
+            op_container::verify_container_runtime(&location, &name, &pin)?;
+        } else {
+            op_container::inspect_container(&location, &name)?;
+        }
+        Ok(())
+    })
+    .await?
 }
 
 fn request(
@@ -230,12 +274,21 @@ async fn reconcile(
         None
     };
     admit(runtime, caller, &record.request, Some((&record.name, renamed.as_ref()))).await?;
-    let native = IncusRootRepairBackend::local();
-    let (raw, _) = native
+    let body: Value = serde_json::from_str(&record.request.request_json)?;
+    let raw = read_reserved_instance(&record, &body).await?;
+    if record.request.owner_kind == "identity"
+        && body["config"]["user.opdbus.creation_mode"] == "create_subsidiary"
+    {
+        inspect_subsidiary(&body, &raw).await?;
+    }
+    complete_readback(runtime, caller, record, raw).await
+}
+
+async fn read_reserved_instance(record: &NativeCreationRecord, body: &Value) -> anyhow::Result<Value> {
+    let (raw, _) = IncusRootRepairBackend::local()
         .instance(&record.name)
         .await
         .context("reserved native instance unavailable; POST must not be repeated")?;
-    let body: Value = serde_json::from_str(&record.request.request_json)?;
     ensure!(
         raw["name"] == record.name
             && raw["type"] == body["type"]
@@ -288,16 +341,16 @@ async fn reconcile(
             );
         }
     }
-    if body["config"]["user.opdbus.creation_mode"] == "create_subsidiary" {
-        let mut location = seed_location(&body)?;
-        location.expected_container_uid = raw["config"]["volatile.idmap.base"]
-            .as_str()
-            .map(str::parse::<u32>)
-            .transpose()?;
-        let name = record.name.clone();
-        tokio::task::spawn_blocking(move || op_container::inspect_container(&location, &name))
-            .await??;
-    }
+    Ok(raw)
+}
+
+async fn complete_readback(
+    runtime: &Runtime,
+    caller: &VerifiedCaller,
+    record: NativeCreationRecord,
+    raw: Value,
+) -> anyhow::Result<(NativeCreationRecord, incus::IncusState)> {
+    let native = IncusRootRepairBackend::local();
     let native_uuid = raw["config"]["volatile.uuid"]
         .as_str()
         .context("native UUID absent")?
@@ -376,25 +429,21 @@ async fn create(
         incus::create_reserved_native(&body)
             .await
             .context("native creation outcome requires reconciliation")?;
-        if body["config"]["user.opdbus.creation_mode"] == "create_subsidiary" {
+        if record.request.owner_kind == "identity"
+            && body["config"]["user.opdbus.creation_mode"] == "create_subsidiary"
+        {
             admit(runtime, caller, &record.request, None).await?;
-            let (raw, _) = IncusRootRepairBackend::local()
-                .instance(&record.name)
-                .await?;
-            ensure!(
-                raw["status"] == "Stopped"
-                    && raw["config"]["user.opdbus.creation_operation"]
-                        == record.request.operation_id
-                    && raw["config"]["user.opdbus.creation_digest"]
-                        == record.request.request_digest,
-                "seed creation requires the exact admitted stopped placeholder"
-            );
+            read_reserved_instance(&record, &body).await?;
             let location = seed_location(&body)?;
+            let pin = guest_runtime(&body)?;
             let name = record.name.clone();
-            // Only the original fresh intent can snapshot. All replays inspect
-            // the original root and refuse unresolved .<name>.seed staging.
-            tokio::task::spawn_blocking(move || op_container::create_from_seed(&location, &name))
-                .await??;
+            let session = record.request.logical_target.clone();
+            // Only this fresh, stopped placeholder may be replaced. The
+            // storage owner composes inside the unpublished private snapshot.
+            tokio::task::spawn_blocking(move || {
+                op_container::create_from_distro(&location, &name, &pin, &session)
+            })
+            .await??;
         }
     }
     let (record, state) = reconcile(runtime, caller, record).await?;
@@ -465,6 +514,16 @@ pub(crate) async fn create_identity_container(
             .await
             .map_err(RuntimeError::unknown)?;
         return Ok((record, state, true));
+    }
+    let mut body = body;
+    if reserved_name.is_none() {
+        let location = seed_location(&body)?;
+        let pin = tokio::task::spawn_blocking(move || {
+            op_container::inspect_distro(&location)?;
+            op_container::current_guest_runtime(&location)
+        })
+        .await??;
+        body["config"]["user.opdbus.guest_runtime"] = serde_json::to_string(&pin)?.into();
     }
     let mut request = request(
         runtime,

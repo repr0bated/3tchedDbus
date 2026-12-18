@@ -230,6 +230,34 @@ fi
 # WireGuard server key, kept once in the variable store. Session and
 # principal ids are derived from the key, never configured separately.
 . /etc/profile.d/op-dbus-env.sh
+# Only a complete, protected operator selection enables NEW ordinary roots.
+# Do not inherit a partial set from the service environment or secrets store.
+# Keep the independent legacy pool pin available for existing bindings.
+unset OP_IDENTITY_DISTRO_SEED_NAME OP_IDENTITY_DISTRO_SUBVOLUME_UUID \
+    OP_IDENTITY_DISTRO_SUBVOLUME_ID OP_IDENTITY_DISTRO_METADATA_SHA256
+distro_pin() {
+    file=/etc/op-dbus/env/$1
+    [ -f "$file" ] && [ -s "$file" ] && [ "$(realpath -e -- "$file")" = "$file" ] &&
+        [ "$(stat -c %u:%g:%a:%h -- "$file")" = 0:0:600:1 ] && cat -- "$file"
+}
+distro_store() {
+    for directory in /etc /etc/op-dbus /etc/op-dbus/env; do
+        case $(stat -c %u:%g:%a -- "$directory") in
+            0:0:[0-7][0145][0145]) ;;
+            *) return 1 ;;
+        esac
+    done
+}
+if distro_store && distro_name=$(distro_pin op-identity-distro-seed-name) &&
+    distro_uuid=$(distro_pin op-identity-distro-subvolume-uuid) &&
+    distro_id=$(distro_pin op-identity-distro-subvolume-id) &&
+    distro_sha=$(distro_pin op-identity-distro-metadata-sha256) &&
+    distro_pool=$(distro_pin op-identity-pool-fsid); then
+    export OP_IDENTITY_DISTRO_SEED_NAME="$distro_name" OP_IDENTITY_DISTRO_SUBVOLUME_UUID="$distro_uuid"
+    export OP_IDENTITY_DISTRO_SUBVOLUME_ID="$distro_id" OP_IDENTITY_DISTRO_METADATA_SHA256="$distro_sha"
+    export OP_IDENTITY_POOL_FSID="$distro_pool"
+fi
+unset distro_name distro_uuid distro_id distro_sha distro_pool
 : "${OP_CHATBOT_WIREGUARD_PUBKEY:?set /etc/op-dbus/env/op-chatbot-wireguard-pubkey}"
 export OP_CONTROL_PLANE_CHATBOT_WIREGUARD_PUBKEY="$OP_CHATBOT_WIREGUARD_PUBKEY"
 set -- $(/usr/local/bin/op-identity-accept derive --pubkey "$OP_CHATBOT_WIREGUARD_PUBKEY")

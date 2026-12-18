@@ -85,6 +85,8 @@ fn validate_target(
         ),
         Mode::CreateSubsidiary => ensure!(
             target != session
+                && control_plane_chatbot_session_id().as_deref() != Some(target.as_str())
+                && configured_chatbot_key().as_deref() != Some(key)
                 && op_identity::session::derive_principal_id(key) != principal
                 && parent == Some(principal),
             "subsidiary requires its exact distinct human parent"
@@ -386,7 +388,7 @@ impl NativePlan {
                         .golden_metadata_sha256
                         .as_deref()
                         .is_some_and(root_repair::valid_digest),
-                "subsidiary requires durable creation and approved Golden seed pins"
+                "subsidiary requires durable creation and approved OS seed pins"
             ),
             // This mode is historical provenance for the configured chatbot.
             // The native-root upgrade owner may use it only for an existing
@@ -443,8 +445,16 @@ pub(super) async fn proof(
     if plan.creation_mode == Mode::CreateSubsidiary {
         ensure!(
             raw["config"]["user.opdbus.golden_seed_name"] == plan.golden_seed_name
-                && raw["config"]["user.opdbus.golden_seed_uuid"] == plan.golden_subvolume_uuid,
-            "native Golden seed provenance differs"
+                && raw["config"]["user.opdbus.golden_seed_uuid"] == plan.golden_subvolume_uuid
+                && raw["config"]["user.opdbus.golden_seed_id"]
+                    .as_str()
+                    .and_then(|id| id.parse::<u64>().ok()) == plan.golden_subvolume_id
+                && raw["config"]["user.opdbus.golden_metadata_sha256"].as_str()
+                    == plan.golden_metadata_sha256.as_deref()
+                && raw["config"]["user.opdbus.pool_fsid"] == plan.pool_fsid
+                && raw["config"].get("user.opdbus.guest_runtime")
+                    == plan.instance["config"].get("user.opdbus.guest_runtime"),
+            "native OS or runtime provenance differs"
         );
     }
     let parsed = IncusPlugin::instance_from_native_metadata(raw)?;
@@ -711,20 +721,30 @@ pub(super) async fn provision(
             && expected.operation_id == plan.expected_revision_operation_id,
         "native attachment revision changed"
     );
-    if input.creation_mode == Mode::CreateSubsidiary {
-        ensure!(
-            std::env::var("OP_IDENTITY_GOLDEN_SUBVOLUME_UUID")
-                .ok()
-                .as_deref()
-                == Some(plan.golden_subvolume_uuid.as_str())
-                && std::env::var("OP_IDENTITY_GOLDEN_SEED_NAME")
-                    .ok()
-                    .as_deref()
-                    == Some(plan.golden_seed_name.as_str()),
-            "native plan is not the approved Golden source"
-        );
-    }
     let (guard, instance) = proof(&plan, true).await?;
+    if input.creation_mode == Mode::CreateSubsidiary {
+        // Preparation may predate a release change. Recheck the installed
+        // bytes against that exact creation, not today's selector.
+        let cozo = store.cozo.clone();
+        let creation = tokio::task::spawn_blocking(move || cozo.native_creation_records())
+            .await??
+            .into_iter()
+            .find(|record| Some(&record.request.operation_id) == plan.creation_operation_id.as_ref())
+            .context("subsidiary creation receipt absent")?;
+        ensure!(
+            creation.phase == "complete"
+                && creation.request.owner_kind == "identity"
+                && creation.request.logical_target == sid
+                && creation.request.actor_id == actor.actor_id
+                && creation.request.caller_session == actor.session_id
+                && creation.request.caller_genesis == actor.genesis
+                && creation.name == instance.name
+                && plan.instance["config"]["volatile.uuid"] == creation.native_uuid,
+            "subsidiary creation belongs to another owner or native instance"
+        );
+        let body: JsonValue = serde_json::from_str(&creation.request.request_json)?;
+        crate::runtime_creation::inspect_subsidiary(&body, &plan.instance).await?;
+    }
     ensure!(
         guard.native_sled_text("session_id")?.trim() == sid,
         "sled session differs"

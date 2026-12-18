@@ -283,9 +283,10 @@ simulation and removal; if exclusivity or that result is uncertain, stop.
 **Before signing off or consuming the one use:**
 
 1. Obtain the approved release receipts for the matching GNU guest
-   `/usr/local/libexec/op-dbus/op-guest-backend`, bridge and `identity_sled`
-   4.14.0 schema. Require the reviewed sealed and persisted catalog generation
-   in the runtime and its mounted declaration. A host-only upgrade is
+   `/usr/local/libexec/op-dbus/op-guest-backend` and bridge. Verify the
+   reviewed sealed and persisted catalog generation and its mounted
+   `identity_sled` schema for both `upgrade_own_native_root` and
+   `retire_gnoppix_crd`. A host-only upgrade is
    insufficient: `deploy/lxd/finish-resolute-template.sh` stages the guest
    runner in a **new** root; `deploy/seed/make-systemd-seed.sh` does not
    refresh it in this existing guest. A matching runner release **for this
@@ -295,13 +296,18 @@ simulation and removal; if exclusivity or that result is uncertain, stop.
    The authorized route is a new root through the guest's own
    `identity_sled.upgrade_own_native_root`, which journals the cutover and
    retains the old root. Root stages its source with
-   `deploy/provisioning/18-stage-running-root-seed.sh`: a read-only seed
-   snapshotted from the running root (so the installed `chrome-remote-desktop`
-   survives) with only the receipted runner replaced, plus `receipt.json` under
-   `/var/lib/opdbus-release/`. The guest's own session passes that receipt's
-   digest as `release_receipt_sha256`; the bridge binds it to that guest and
-   its current root and never changes the bridge-wide `OP_IDENTITY_GOLDEN_*`
-   seed policy. Each live step waits for the owner. Never swap a root subvolume by hand: the retirement checks the
+   [`deploy/provisioning/18-stage-running-root-seed.sh`](../deploy/provisioning/README.md#same-instance-runtime-upgrade):
+   it installs the approved received runtime, including the runner, in a
+   private snapshot of the guest's own root (so `chrome-remote-desktop`
+   survives). It seals the successor and writes `receipt.json` under
+   `/var/lib/opdbus-release/`. A bound human or the configured control-plane
+   service may submit its **own** `guest-runtime-successor` receipt digest
+   as `release_receipt_sha256`. The bridge verifies the committed role,
+   instance, native UUID, source root and runtime. For this Gnoppix root
+   only the bound human can request the upgrade; the service's self-upgrade
+   is separate and cannot target that human. Neither changes the bridge-wide
+   `OP_IDENTITY_GOLDEN_*` seed policy. Each live step waits for the owner.
+   Never swap a root subvolume by hand: the retirement checks the
    committed native storage provenance and root receipt. Read
    `target_root_plan_sha256` for the approval only after the upgrade.
 2. Use authorized read-only inventory and release receipts to confirm the

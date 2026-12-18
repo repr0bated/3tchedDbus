@@ -1,9 +1,9 @@
 //! Create a container volume as a writable snapshot of the shared seed.
 //!
 //! Incus first creates the (stopped, empty) instance, so it owns the volume
-//! record and writes `containers/<name>/backup.yaml`. [`create_from_seed`]
-//! then snapshots the seed beside that placeholder, carries `backup.yaml`
-//! over, atomically swaps the snapshot into place and destroys the empty
+//! record and writes `containers/<name>/backup.yaml`. [`create_from_distro`]
+//! snapshots the OS beside that placeholder, installs the approved runtime,
+//! carries `backup.yaml` over, atomically swaps the root and destroys the empty
 //! placeholder. An interrupted run leaves `containers/.<name>.seed`, which a
 //! later call refuses until it is reconciled.
 
@@ -65,7 +65,19 @@ pub struct SeedContainer {
     pub volume_treeid: u64,
 }
 
-pub fn create_from_seed(location: &SeedLocation, name: &str) -> Result<SeedContainer> {
+/// The lifecycle owner has already reserved this identity and proved that
+/// Incus created the stopped placeholder. No guest files are ever executed.
+pub fn create_from_distro(
+    location: &SeedLocation,
+    name: &str,
+    pin: &crate::GuestRuntimePin,
+    session: &str,
+) -> Result<SeedContainer> {
+    ensure!(
+        uuid::Uuid::parse_str(session)?.to_string() == session,
+        "expected the canonical session UUID"
+    );
+    crate::inspect_distro(location)?;
     for (value, label) in [
         (location.pool.as_str(), "pool"),
         (location.seed_dir.as_str(), "seed directory"),
@@ -188,6 +200,7 @@ pub fn create_from_seed(location: &SeedLocation, name: &str) -> Result<SeedConta
         }
     }
     let (backup, backup_mode) = read_backup(&placeholder)?;
+    let release = crate::runtime::admit_current(&pool, pin)?;
 
     // Snapshot the seed beside the placeholder and carry Incus's backup.yaml.
     btrfs::snapshot(&seed, &containers, staging.as_bytes())?;
@@ -196,9 +209,27 @@ pub fn create_from_seed(location: &SeedLocation, name: &str) -> Result<SeedConta
     if let Some(backup) = backup {
         write_new_file(&fresh, b"backup.yaml", &backup, backup_mode)?;
     }
+    let created = btrfs::subvolume_info(&fresh)?;
+    ensure!(
+        fresh.metadata()?.ino() == SUBVOL_ROOT_INO
+            && btrfs::mount_id(&fresh)? == pool_mount
+            && created.parent_uuid == seed_info.uuid
+            && created.flags & SUBVOL_RDONLY == 0,
+        "unexpected private seed snapshot"
+    );
+    release.install_new(&fresh, session)?;
     btrfs::syncfs(&fresh)?;
 
     // Swap atomically, then drop the empty placeholder (now at `staging`).
+    for (entry, expected) in [(name, placeholder_info.uuid), (staging.as_str(), created.uuid)] {
+        let volume = btrfs::open_dir(&containers, entry.as_bytes())?.context("volume vanished")?;
+        ensure!(
+            btrfs::mount_id(&volume)? == pool_mount
+                && volume.metadata()?.ino() == SUBVOL_ROOT_INO
+                && btrfs::subvolume_info(&volume)?.uuid == expected,
+            "volume changed before exchange"
+        );
+    }
     btrfs::exchange(&containers, staging.as_bytes(), name.as_bytes())?;
     btrfs::destroy_subvolume(&containers, staging.as_bytes())?;
     btrfs::syncfs(&containers)?;
@@ -210,6 +241,7 @@ pub fn create_from_seed(location: &SeedLocation, name: &str) -> Result<SeedConta
         volume.metadata()?.ino() == SUBVOL_ROOT_INO
             && btrfs::mount_id(&volume)? == pool_mount
             && info.parent_id == pool_tree
+            && info.uuid == created.uuid
             && info.parent_uuid == seed_info.uuid
             && info.flags & SUBVOL_RDONLY == 0
             && btrfs::list(&volume)?.iter().any(|e| e == b"rootfs"),

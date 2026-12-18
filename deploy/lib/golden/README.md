@@ -169,14 +169,12 @@ manifest of a [received guest runtime](../../provisioning/README.md#guest-runtim
 Seed assembly never sends a host OS, consults host release slots or changes
 a live identity. A seed is not evidence of guest readiness.
 
-`18-stage-running-root-seed.sh` is the narrow case for one existing human
-guest whose root holds state its image lacks (Gnoppix's installed
-`chrome-remote-desktop`): it snapshots that guest's running root into a new
-read-only seed, replaces only the receipted `op-guest-backend`, and writes a
-`running-root-successor` receipt that pins the seed for that guest's own
-`upgrade_own_native_root` (by `release_receipt_sha256`), bound to that guest
-and its current root, without touching the bridge-wide seed policy. It
-never touches the running guest; the cutover is the guest's own sealed call.
+For a [same-instance runtime upgrade](../../provisioning/README.md#same-instance-runtime-upgrade),
+`18-stage-running-root-seed.sh` installs the selected received runtime in
+a private snapshot of the approved root. Its sealed successor retains the
+guest's own data and role-specific settings. Only the bound human or the
+configured service itself can request cutover using the receipt digest.
+This does not change the bridge-wide Golden seed policy.
 
 The retained native identity owner creates an admitted empty placeholder
 and invokes `op-container` with the pinned SeedLocation. Existing nonempty

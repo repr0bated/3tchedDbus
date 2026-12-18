@@ -2,77 +2,84 @@
 
 ## Offline Debian-family systemd bases
 
-The organization’s deployment operator chooses the OS, **not an end user**.
-Treat base approvals and runtime receipt digests as root-controlled inputs.
-Never derive them from an identity, guest, UI argument or account setting.
-The deployment policy is Ubuntu 26.04 LTS (Resolute Raccoon) for the
-**Malkovich** control plane. The intended desktop OS for Jeremy and Gnoppix
-is the latest independently verified Gnoppix AI Edition. Do not substitute
-Core/XFCE, infer AI edition from an installed application, or rename a
-running identity. This procedure provisions no container.
+The **deployment operator**, not the end user, chooses a clean OS. Ordinary
+native guests may use any compatible amd64 Debian or Ubuntu family systemd
+distribution. Plain Gnoppix XFCE is supported; neither an AI edition nor
+member repository credentials are required. Malkovich has a separate
+control-plane creation path restricted to Ubuntu 26.04 Resolute. The
+configured service key and session identify it, never a display label.
 
-`make-systemd-seed.sh` publishes only an immutable **distribution** at
-`3tched-pool/images/@…`. The separate [runtime sender](../provisioning/15-publish-guest-runtime.sh)
-supplies one received Btrfs tree for all compatible distributions. Neither
-a host OS deployment nor a copy of another guest is a runtime input.
+### Prepare a distribution once
 
-1. Choose a verified, offline, read-only image on the native pool. Supply
-   `BASE_UUID` and `BASE_GENERATION` from the independent approval record.
-   The original Ubuntu import snapshot is an existing approved source:
-   `@ubuntu-user.as-imported-20261122-164209`. Its freshly sanitized child
-   is not an assertion that the import was unmodified vendor media.
-   Other Debian or Ubuntu derivatives need an authenticated ISO extracted
-   as a standalone read-only `guest-staging/@import-…/{rootfs,metadata.yaml}`
-   under the private pool directory. Use a protected operator import with
-   `properties.iso_sha256` matching the independently approved `ISO_SHA256`.
-   Supply the pinned image generation and UUID, not a path to a mounted OS.
+Use a verified, read-only import on `3tched-pool`. The private source is
+either `images/@…` with `distro_only: "true"` or a standalone extracted
+`guest-staging/@import-…`, each containing `rootfs/` and `metadata.yaml`.
+For ISO media, approve the ISO digest independently and check that the
+wrapper carries `properties.iso_sha256` and the media release. Export
+`BASE_UUID`, `BASE_GENERATION` and `ISO_SHA256` from the approval record.
+For example, in a protected operator shell with a **fresh** output name:
 
-   **Gnoppix AI:** the operator independently approves the current upstream
-   ISO and the AI suite from signed amd64 community repository metadata.
-   Set `edition: "AI"` only on a verified import. Export the exact approved
-   `GNOPPIX_AI_VERSION` and `ISO_SHA256` for **check, publish and compose**.
-   The reviewed repository listed `gnoppix-ai` **0.0.83**; recheck the signed index for
-   each approval, rather than treating that version as a permanent default.
-   The offline dpkg database must report that version installed, along with
-   installed, versioned `gnoppix-ollama`, `gnoppix-llm` and `n8n-local-stack`.
-   A label alone is insufficient. The clean image retains its edition,
-   approved suite version and ISO digest. Package installation does not
-   establish that models have been downloaded or that the guest boots.
-   Never bake credentials, personal model caches or login state into a base.
-   Keep [member APT credentials](https://wiki.gnoppix.org/support/cert/)
-   outside the import. The builder refuses `/etc/apt/ssl/amu.key`,
-   `/etc/apt/ssl/amu.crt`, `/etc/apt/apt.conf.d/90gnoppix-repo` and links
-   along those paths before snapshotting, without reading member files.
-2. Export `GUEST_PAYLOAD` (the read-only received `payload` path) and
-   `GUEST_PAYLOAD_SHA256` (the independently trusted SHA-256 of
-   `manifest.json`). In a protected root shell, check the architecture,
-   distro declaration, systemd PID 1, native system D-Bus, libc, network and
-   FUSE prerequisites, then publish under a **new** name:
-   ```sh
-   base=@ubuntu-user.as-imported-20261122-164209
-   deploy/seed/make-systemd-seed.sh check "$base" @ubuntu-resolute-clean
-   deploy/seed/make-systemd-seed.sh publish "$base" @ubuntu-resolute-clean
-   ```
-   The builder cleans inherited services, credentials, hostname, machine
-   state and payload in a private snapshot. It seals that distribution,
-   reflinks the common runtime onto a second disposable child, verifies
-   files and systemd boot wiring offline, then removes only the test child.
-   It publishes the sealed, runtime-free image with `distro_only: "true"`.
-   Do not boot or provision it directly. Never reopen an old seed or resume
-   over an incomplete staging leaf.
-3. For an authorized future deployment, **change the base pins** to those of
-   the newly approved clean distribution, keep the runtime receipt pins, and
-   assemble a fresh private child:
-   ```sh
-   deploy/seed/make-systemd-seed.sh compose @ubuntu-resolute-clean @ubuntu-resolute-deployment
-   ```
-   This leaves `guest-staging/@ubuntu-resolute-deployment` for the deployment
-   owner. It does not publish another OS choice. The native identity owner,
-   not the seed, sets the UTS name, `/etc/hostname` and local host entry on
-   the assigned child before first start. It supplies trust, sealed catalog,
-   identity storage, `/dev/fuse`, runtime tmpfs, per-guest run directory and
-   the read-only `plugins-bus` disk. DNS and outbound TCP additionally need
-   the host egress owner. Offline verification is not a boot or egress test.
+```sh
+base=@gnoppix-26-11-xfce-live
+clean=@gnoppix-26-11-xfce-clean
+deploy/seed/make-systemd-seed.sh check "$base" "$clean"
+deploy/seed/make-systemd-seed.sh publish "$base" "$clean"
+```
+
+The earlier `@ubuntu-user.as-imported-20261122-164209` uses its pinned
+read-only Ubuntu parent and import ancestry instead of claiming pristine
+ISO provenance. Its clean child is a separate image, not a guest backup.
+
+`check` inspects offline prerequisites without running guest code.
+`publish` sanitizes only a new private Btrfs child. It removes inherited
+credentials, machine and live-session state, and guest-specific software;
+it publishes a read-only distribution without 3tched or identity data.
+Use `/etc/os-release` when present, otherwise `/usr/lib/os-release`.
+The image records the actual OS version separately from the media label
+(e.g. Gnoppix `26` and XFCE media `26.11`). Neither release file is edited.
+A Btrfs snapshot can advance the source transaction generation even when
+the source remains read-only. Never retry with unverified replacement
+pins, reuse a failed staging leaf or reopen an existing image for writes.
+
+### Verify and select the shared guest runtime
+
+The [runtime publisher](../provisioning/15-publish-guest-runtime.sh)
+sends and receives one immutable runtime per release, separately from all
+distribution images. Publication does **not** make it current. With the
+independently approved manifest digest and clean image pins, the operator
+can check compatibility before selecting the release:
+
+```sh
+deploy/provisioning/15-publish-guest-runtime.sh check "$VERSION" "$MANIFEST_SHA256" \
+  "$clean" "$CLEAN_UUID" "$CLEAN_ID" "$METADATA_SHA256"
+```
+
+This verifies the received version, legacy tar digest, native inventory,
+library requirements and installation on a disposable private snapshot.
+It does not boot, create an identity or change the current selection.
+Only explicit operator approval with `15-publish-guest-runtime.sh select
+VERSION MANIFEST_SHA256` changes the protected `guest-payloads/current.json`.
+There is no newest-directory or caller-supplied payload fallback.
+
+Pin the approved **clean** distribution UUID, subvolume ID and metadata
+digest, not the raw source. Use root-owned, single-link `0600` files under
+`/etc/op-dbus/env/`:
+
+- `op-identity-pool-fsid` is shared.
+- `op-identity-distro-{seed-name,subvolume-uuid,subvolume-id,metadata-sha256}`
+  selects the OS for new ordinary guests. Missing pins do not change
+  existing identities or substitute a different OS.
+- `op-identity-control-plane-{seed-name,subvolume-uuid,subvolume-id,metadata-sha256}`
+  separately approves the control-plane OS. `new-control-plane` accepts
+  only the configured service identity and checks the guest release.
+
+During [provisioning](../provisioning/README.md), the native owner makes a
+private writable snapshot and applies the current runtime before first
+start. There is no operator compose step. Both roles use the same mounted
+browser door, guest bridge, plugins bus, 3tchedFS and networking. An
+authorized same-instance upgrade uses that same selection while preserving
+the existing OS, identities and service-owned configuration. Offline
+compatibility does not establish boot, browser or egress readiness.
 
 ## Systemd guest layout
 

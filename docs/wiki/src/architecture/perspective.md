@@ -22,7 +22,7 @@ ledger is written:
 - A user identity's key is derived from a BIP39 seed held only on the user's
   own device (`crates/op-identity/src/recovery.rs`).
 - The control-plane chatbot's identity is the Decoy's WireGuard server key
-  (`deploy/scripts/provision-container.sh`, `OP_CHATBOT_WIREGUARD_PUBKEY`), so
+  (`deploy/provisioning/30-provision-container.sh new-control-plane`, `op-chatbot-wireguard-pubkey`), so
   its private key is on the Decoy. Containers have no NIC and no WireGuard.
 
 See [What this book could not confirm](../unconfirmed.md).

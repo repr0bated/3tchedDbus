@@ -1,16 +1,17 @@
 #!/bin/bash
-# Deployment operator only. Never accept a base, pin or OS choice from a
-# guest, account, identity or UI. No Incus, guest execution or host mounts.
+# Prepare a distribution once. Runtime composition belongs to the native
+# storage owner at provisioning/upgrade, never to an image publication.
 set -euo pipefail
 umask 022
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
-REPO=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
-. "$REPO/deploy/provisioning/lib.sh"
+. "$(dirname -- "$0")/../provisioning/lib.sh"
 need_root
-[[ $# == 3 && $1 =~ ^(check|publish|compose)$ && $2 =~ ^@[A-Za-z0-9][A-Za-z0-9.-]{0,80}$ && $3 =~ ^@[a-z0-9][a-z0-9-]{0,60}$ ]] || fail 'usage: make-systemd-seed.sh check|publish|compose @approved-base @new-name'
+[[ $# == 3 && $1 =~ ^(check|publish)$ && $2 =~ ^@[A-Za-z0-9][A-Za-z0-9.-]{0,80}$ && $3 =~ ^@[a-z0-9][a-z0-9.-]{0,80}$ ]] ||
+  fail 'usage: make-systemd-seed.sh check|publish @approved-base @new-name'
 mode=$1; label=$3
 : "${BASE_UUID:?approved native base UUID required}" "${BASE_GENERATION:?approved immutable generation required}"
-[[ $POOL == 3tched-pool && $(findmnt -rn -M "$POOL_DIR" -o UUID) == b6a13d79-ed2d-4057-8d0c-252fb7947f94 ]] || fail 'not the approved native image pool'
+[[ $BASE_UUID =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ && $BASE_GENERATION =~ ^[1-9][0-9]*$ ]] || fail 'invalid source pins'
+require_guest_pool
 images=$POOL_DIR/images
 stage=$POOL_DIR/guest-staging
 base=$images/$2
@@ -18,8 +19,13 @@ if [[ $2 == @import-* ]]; then base=$stage/$2; fi
 src=$base/rootfs
 seed=$stage/$label
 out=$images/$label
+for dir in "$images" "$stage"; do
+  seed_path "$dir"
+  [[ -d $dir && $(stat -c %u:%g:%a "$dir") == 0:0:700 && $(findmnt -rn -T "$dir" -o TARGET) == "$POOL_DIR" ]] || fail 'unsafe image or staging directory'
+done
+exec 9<"$stage"; flock -n 9 || fail 'another seed assembly is active'
 seed_path "$src"; seed_path "$seed"; seed_path "$out"
-[[ -d $src && ! -e $seed && ! -e $out && $(stat -c %u "$src") == 0 && $(findmnt -rn -T "$src" -o TARGET) == "$POOL_DIR" ]] || fail 'expected a cold native source and fresh output'
+[[ -d $src && ! -e $seed && ! -e $out && $(stat -c %u:%g "$src") == 0:0 && $(findmnt -rn -T "$src" -o TARGET) == "$POOL_DIR" ]] || fail 'expected a cold native source and fresh output'
 info=$(btrfs subvolume show "$base")
 children=$(btrfs subvolume list -o "$base")
 parent=$(awk '$1=="Parent" && $2=="UUID:" {print $3}' <<<"$info")
@@ -31,230 +37,149 @@ for entry in "$base"/* "$base"/.[!.]* "$base"/..?*; do
   [[ -e $entry || -L $entry ]] || continue
   [[ $entry == "$src" || $entry == "$base/metadata.yaml" ]] || fail 'not a distro-only image wrapper'
 done
-seed_path "$base/metadata.yaml"
-[[ -f $base/metadata.yaml && $(stat -c %u:%h "$base/metadata.yaml") == 0:1 ]] || fail 'unsafe base wrapper'
+metadata=$base/metadata.yaml
+seed_path "$metadata"
+[[ -f $metadata && $(stat -c %u:%h "$metadata") == 0:1 ]] || fail 'unsafe base wrapper'
 
-# Read data only. /etc takes precedence; never source os-release or resolve
-# the distro's absolute symbolic links against the operator's host.
-field() { awk -F= -v key="$1" '$1==key {gsub(/^"|"$/, "", $2); print $2}' "$os"; }
-os=$src/usr/lib/os-release
-if [[ -L $src/etc/os-release ]]; then
-  [[ $(readlink "$src/etc/os-release") == ../usr/lib/os-release ]] || fail 'unsafe os-release link'
-elif [[ -e $src/etc/os-release ]]; then os=$src/etc/os-release; fi
-seed_path "$os"
-[[ -f $os && $(stat -c %u:%h "$os") == 0:1 ]] || fail 'unsafe distro declaration'
-distro=$(field ID); version=$(field VERSION_ID); family=$(field ID_LIKE)
-[[ $distro =~ ^[a-z][a-z0-9-]*$ && $version =~ ^[0-9]+([.][0-9]+)*$ ]] || fail 'invalid distro identity'
+# Preflight every ancestor used for removal or creation on the clone. A
+# symlink at a leaf such as resolv.conf is unlinked, never opened for writing.
+for rel in etc etc/{ssh,skel,skel/.local,skel/.config,ssl/private,ssl/certs,systemd/system,systemd/network,tmpfiles.d,sysusers.d,profile.d,apt,network,NetworkManager,op-dbus,sudoers.d} \
+           usr/{bin,sbin,local/bin,local/libexec,local/share,share,share/bash-completion,lib/systemd/system} \
+           var/{lib,lib/systemd,lib/dpkg,lib/apt,lib/dbus,cache,cache/apt} opt agent; do seed_path "$src/$rel"; done
+guest_release "$src"
+distro=$(guest_release_field ID); version=$(guest_release_field VERSION_ID); family=$(guest_release_field ID_LIKE)
+[[ $distro =~ ^[a-z][a-z0-9._-]*$ && $version =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || fail 'invalid distro identity'
 case " $distro $family " in *' debian '*|*' ubuntu '*|*' gnoppix '*) ;; *) fail 'Debian or Ubuntu family required';; esac
 [[ $label == "@$distro-"* ]] || fail 'label must identify the approved distro'
-if [[ $distro == gnoppix ]]; then
-  # Personal APT credentials must never enter a snapshot. Check names only,
-  # including dangling links and linked parents; never open a member file.
-  for rel in ssl/amu.key ssl/amu.crt apt.conf.d/90gnoppix-repo; do
-    seed_path "$src/etc/apt/$rel"
-    [[ ! -e $src/etc/apt/$rel ]] || fail 'remove member APT credentials and configuration from the offline import'
-  done
-  # The ISO and the AI suite have separate upstream approvals. Inspect the
-  # offline database as data; never execute guest tools or package scripts.
-  [[ ${GNOPPIX_AI_VERSION:-} =~ ^[0-9][A-Za-z0-9.+:~-]*$ ]] || fail 'approved GNOPPIX_AI_VERSION required'
-  status=$src/var/lib/dpkg/status
-  seed_path "$status"
-  [[ -f $status && $(stat -c %u:%h "$status") == 0:1 ]] || fail 'unsafe offline package database'
-  awk -v approved="$GNOPPIX_AI_VERSION" '
-    BEGIN {
-      RS=""; FS="\n"
-      remaining["gnoppix-ai"]=remaining["gnoppix-ollama"]=remaining["gnoppix-llm"]=remaining["n8n-local-stack"]=1
-    }
-    {
-      package=state=version=""
-      for (i=1; i<=NF; i++) {
-        if ($i ~ /^Package: /) package=substr($i,10)
-        if ($i ~ /^Status: /) state=substr($i,9)
-        if ($i ~ /^Version: /) version=substr($i,10)
-      }
-      if (!(package in remaining)) next
-      if (state!="install ok installed" || version !~ /^[0-9][A-Za-z0-9.+:~-]*$/) exit 1
-      if (package=="gnoppix-ai" && ("v" version)!=("v" approved)) exit 1
-      remaining[package]--
-    }
-    END {for (name in remaining) if (remaining[name]!=0) exit 1}
-  ' "$status" || fail 'incomplete Gnoppix AI suite or unapproved version'
-  grep -qxF '  edition: "AI"' "$base/metadata.yaml" || fail 'operator-verified Gnoppix AI edition required'
-  if [[ $mode == compose ]]; then
-    [[ ${ISO_SHA256:-} =~ ^[0-9a-f]{64}$ ]] &&
-      grep -qxF "  gnoppix_ai_version: \"$GNOPPIX_AI_VERSION\"" "$base/metadata.yaml" &&
-      grep -qxF "  iso_sha256: \"$ISO_SHA256\"" "$base/metadata.yaml" || fail 'Gnoppix AI provenance mismatch'
-  fi
-fi
-if [[ $mode == compose ]]; then
-  grep -qx '  distro_only: "true"' "$base/metadata.yaml" || fail 'compose requires a verified distro-only image'
-elif [[ $2 =~ ^@ubuntu-user[.]as-imported-[0-9]{8}-[0-9]{6}$ ]]; then
+# No member repository credentials in generic media, including dangling links.
+for rel in ssl/amu.key ssl/amu.crt apt.conf.d/90gnoppix-repo; do
+  seed_path "$src/etc/apt/$rel"
+  [[ ! -e $src/etc/apt/$rel ]] || fail 'member APT credentials or configuration on source'
+done
+media_sha=$(sed -n 's/^  iso_sha256: "\([0-9a-f]\{64\}\)"$/\1/p' "$metadata")
+media_release=$(sed -n 's/^  release: "\([A-Za-z0-9._-]\+\)"$/\1/p' "$metadata")
+if [[ $2 =~ ^@ubuntu-user[.]as-imported-[0-9]{8}-[0-9]{6}$ ]]; then
   seed_path "$images/@ubuntu-user"
-  [[ $distro == ubuntu && $version == 26.04 && $(field VERSION_CODENAME) == resolute &&
+  [[ $distro == ubuntu && $version == 26.04 && $(guest_release_field VERSION_CODENAME) == resolute &&
      $(btrfs property get -ts "$images/@ubuntu-user" ro) == ro=true &&
      $parent == "$(btrfs subvolume show "$images/@ubuntu-user" | awk '$1=="UUID:" {print $2}')" ]] || fail 'wrong Ubuntu import or parent'
 else
-  # Independently authenticated upstream media is extracted offline into a
-  # new standalone, root-controlled wrapper, not a running-root successor.
-  [[ $2 == @import-* && $parent == - && ${ISO_SHA256:-} =~ ^[0-9a-f]{64}$ &&
-     $(stat -c %u:%a "$stage") == 0:700 ]] || fail 'expected an approved independent upstream import'
-  grep -qxF "  iso_sha256: \"$ISO_SHA256\"" "$base/metadata.yaml" || fail 'upstream media pin mismatch'
+  if [[ $2 == @import-* ]]; then
+    [[ $parent == - && -n ${ISO_SHA256:-} ]] || fail 'expected an approved independent upstream import'
+  else
+    grep -qxF '  distro_only: "true"' "$metadata" || fail 'expected a distro-only raw image'
+  fi
+  [[ $media_sha =~ ^[0-9a-f]{64}$ && $media_release =~ ^[A-Za-z0-9._-]+$ && $media_sha == "${ISO_SHA256:-}" ]] || fail 'upstream media pin mismatch'
 fi
-
-for rel in etc etc/{ssh,skel,ssl/private,ssl/certs,systemd/system,systemd/network,tmpfiles.d,sysusers.d,profile.d,apt,network,NetworkManager,op-dbus} \
-           usr/{bin,sbin,local/bin,local/libexec,local/share,share,lib/systemd/system,lib/x86_64-linux-gnu} \
-           var/{lib,lib/systemd,lib/dpkg,lib/apt,lib/dbus,cache,cache/apt} opt agent; do seed_path "$src/$rel"; done
-[[ $(readlink "$src/sbin") == usr/sbin && $(readlink "$src/usr/sbin/init") == ../lib/systemd/systemd ]] || fail 'systemd PID 1 required; runit roots not supported'
 for rel in agent/user etc/op-dbus/secrets var/lib/op-dbus var/lib/opdbus; do
   seed_path "$src/$rel"
   [[ ! -e $src/$rel || ( -d $src/$rel && -z $(find "$src/$rel" -mindepth 1 -print -quit) ) ]] || fail 'identity-bearing base'
 done
-for rel in etc/{shadow,gshadow,passwd,group} usr/lib/systemd/{systemd,system/multi-user.target} usr/share/dbus-1/system.conf etc/ssl/certs/ca-certificates.crt \
-           usr/bin/{dbus-daemon,dbus-send,openssl,ip,mountpoint,fusermount3,test,install,mkdir,chown,env,bash}; do
-  f=$src/$rel
-  if [[ $rel == usr/bin/* && -L $f && $(readlink "$f") == ../lib/cargo/bin/coreutils/"${rel##*/}" ]]; then f=$src/usr/lib/cargo/bin/coreutils/${rel##*/}; fi
-  seed_path "$f"
-  [[ -s $f && -f $f && $(stat -c %u "$f") == 0 ]] || fail "missing guest prerequisite: $rel"
+for rel in etc/{shadow,gshadow,passwd,group} var/lib/dpkg/status; do
+  seed_path "$src/$rel"
+  [[ -f $src/$rel && -s $src/$rel && $(stat -c %u:%h "$src/$rel") == 0:1 ]] || fail "unsafe offline database: $rel"
 done
-[[ $(readlink "$src/usr/sbin/ip") == ../bin/ip && -x $src/usr/lib/systemd/systemd && -x $src/usr/bin/dbus-daemon ]] || fail 'missing native init or networking'
-readelf -h "$src/usr/lib/systemd/systemd" | grep -q 'Machine:.*X86-64' || fail 'x86_64 systemd required'
+# Read dpkg paragraphs as data; never source os-release or run guest code.
+awk 'BEGIN {RS="";FS="\n"}
+  {pkg=state=arch=""; for (i=1;i<=NF;i++) {
+    if ($i~/^Package: /) pkg=substr($i,10)
+    if ($i~/^Status: /) state=substr($i,9)
+    if ($i~/^Architecture: /) arch=substr($i,15)
+  }
+  if (state~/^(install|hold) ok installed$/ && arch=="amd64") present[pkg]=1}
+  END {exit !(present["systemd"] && present["libc6"] && (present["dbus"] || present["dbus-broker"]))}' "$src/var/lib/dpkg/status" || fail 'missing native amd64 systemd, libc or D-Bus package'
+guest_file "$src" sbin/init
+init=$GUEST_FILE
+[[ $init == "$src/usr/lib/systemd/systemd" || $init == "$src/lib/systemd/systemd" ]] && [[ -x $init ]] || fail 'systemd PID 1 required'
+readelf -h "$init" | grep -q 'Machine:.*X86-64' || fail 'x86_64 systemd required'
+vendor=${init%/*}/system
+seed_path "$vendor"
+guest_file "$src" "${vendor#"$src/"}/multi-user.target"
+boot_target=/${GUEST_FILE#"$src/"}
+for rel in usr/share/dbus-1/system.conf etc/ssl/certs/ca-certificates.crt; do guest_file "$src" "$rel"; done
+for rel in usr/bin/{openssl,mountpoint,fusermount3,test,install,mkdir,chown,env,bash} bin/sh; do
+  guest_file "$src" "$rel"; [[ -x $GUEST_FILE ]] || fail "not executable: $rel"
+done
+if [[ -L $src/usr/sbin/ip || -e $src/usr/sbin/ip ]]; then ip=usr/sbin/ip
+elif [[ -L $src/usr/bin/ip || -e $src/usr/bin/ip ]]; then ip=usr/bin/ip
+else ip=sbin/ip; fi
+guest_file "$src" "$ip"; [[ -x $GUEST_FILE ]] || fail 'missing iproute2'
 for f in "$src/etc/"{passwd,group}; do grep -q '^messagebus:' "$f" || fail 'missing system bus account'; done
-awk -F: '$3>=1000 && $3<60000 && ($1!="gnoppix" || $6!="/home/"$1) {exit 1}' "$src/etc/passwd" || fail 'personal account in approved media'
+guest_file "$src" "${vendor#"$src/"}/dbus.service"
+grep -Eq '^ExecStart=.*(dbus-daemon .*--systemd-activation|dbus-broker-launch( |$))' "$GUEST_FILE" || fail 'missing system bus service'
+guest_file "$src" "${vendor#"$src/"}/dbus.socket"
+grep -qxF 'ListenStream=/run/dbus/system_bus_socket' "$GUEST_FILE" || fail 'missing system bus socket'
+for unit in multi-user.target.wants/dbus.service sockets.target.wants/dbus.socket; do
+  guest_file "$src" "${vendor#"$src/"}/$unit"
+  [[ ! -L $src/etc/systemd/system/${unit##*/} && ! -e $src/etc/systemd/system/${unit##*/} ]] || fail 'competing system bus override'
+done
+awk -F: -v id="$distro" '$3>=1000 && $3<60000 &&
+  (($1!=id && $1!="live" && $1!="user" && $1!="ubuntu" && $1!="debian") || $6!="/home/"$1 || $3!~/^[0-9]+$/ || $4!~/^[0-9]+$/) {exit 1}' "$src/etc/passwd" || fail 'personal account in approved media'
 marker=$(find "$src" -xdev \( -name sealed_id -o -name issued_identity.iid1 -o -name identity_sled.json -o -name door.key -o -type s \) -print -quit)
 [[ -z $marker ]] || fail 'identity marker or runtime socket'
-
-# Validate runtime ABI without ldd or executing any guest file.
-guest_library() {
-  local lib=$src/usr/lib/x86_64-linux-gnu/$1 link
-  if [[ -L $lib ]]; then
-    link=$(readlink "$lib")
-    [[ $link =~ ^[A-Za-z0-9+._-]+$ && $link != .* ]] || fail 'unsafe distro library link'
-    lib=${lib%/*}/$link
-  fi
-  [[ -f $lib && ! -L $lib && -s $lib ]] || fail "missing guest library $1"
-}
-require_guest_payload
-runtime=$GUEST_PAYLOAD/rootfs
-bins=("$runtime/usr/local/libexec/op-dbus/bin/"{3tched-fs,op-grpc-bridge,op-tunnel-door} "$runtime/usr/local/libexec/op-dbus/op-guest-backend" "$runtime/usr/local/bin/"{op-identity-accept,zcall})
-libs=$(objdump -p "${bins[@]}" | awk '$1=="NEEDED" {print $2}' | sort -u)
-while read -r lib; do guest_library "$lib"; done <<<"$libs"
-libc=$(strings "$src/usr/lib/x86_64-linux-gnu/libc.so.6" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -Vu | tail -n1)
-need=$(objdump -T "${bins[@]}" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -Vu | tail -n1)
-[[ -n $libc && -n $need && $(printf '%s\n%s\n' "$libc" "$need" | sort -V | head -n1) == "$need" ]] || fail 'incompatible distro libc'
-vendor=$src/usr/lib/systemd/system
-for file in "$vendor"/dbus.{service,socket}; do seed_path "$file"; done
-grep -q '^ExecStart=.*dbus-daemon .*--systemd-activation' "$vendor/dbus.service" &&
-  grep -qxF 'ListenStream=/run/dbus/system_bus_socket' "$vendor/dbus.socket" || fail 'missing distro system D-Bus service/socket'
-log "$distro $version: pinned offline systemd base and received runtime accepted"
+log "$distro $version: pinned offline systemd source accepted"
 [[ $mode != check ]] || exit 0
 
-# Only descendants created here may be written. Verification always uses
-# another child; neither a successful nor a failed build changes its base.
-if [[ ! -d $stage ]]; then mkdir -m 0700 -- "$stage"; fi
-[[ $(stat -c %u:%a "$stage") == 0:700 && $(findmnt -rn -T "$stage" -o TARGET) == "$POOL_DIR" ]] || fail 'unsafe private seed staging area'
-exec 9<"$stage"; flock -n 9 || fail 'another seed assembly is active'
-probe=
-cleanup() {
-  if [[ -n $probe ]]; then
-    [[ ${probe%/*} == "$stage" && $(btrfs subvolume show "$probe" | awk '$1=="UUID:" {print $2}') == "$probe_uuid" ]] || fail 'temporary child changed; refusing deletion'
-    btrfs subvolume delete "$probe" >/dev/null
-  fi
-}
-trap cleanup EXIT
-
-# Strip the previous guest layer and accumulated machine state on this new
-# private image only. No package scripts, guest programs or login sessions.
-clean_distro() {
-  local R=$1 entry db filtered user uid gid
-  rm -rf -- "$R/"{agent,opt/run-mounts,etc/op-dbus,usr/local/libexec/op-dbus,usr/local/share/op-browser-ui,usr/share/op-dbus,var/lib/op-dbus,var/lib/opdbus}
-  find "$R/etc" "$R/usr/local/bin" "$R/usr/share/bash-completion" "$R/var/lib/apt" "$R/var/lib/dpkg" "$R/var/cache/apt" -xdev \
-    \( -name 'opdbus*' -o -name 'op-dbus-env.sh*' -o -name 'op-grpc-bridge*' -o -name 'op-tunnel-door*' -o -name 'op-identity-accept*' -o -name 'op-guest-backend*' \
-       -o -name '3tchedfs*' -o -name 'threetchedfs*' -o -name '3tched-fs*' -o -name 'rust-network-mgr*' -o -name 'door-tls-init*' -o -name 'zcall*' -o -name '*nextdns*' \) \
-    -prune -exec rm -rf -- {} +
-  rm -f -- "$R/usr/bin/nextdns" "$R/var/cache/apt/"{pkgcache,srcpkgcache}.bin
-  # Ubuntu's imported root records NextDNS as package-managed. Remove its
-  # registration alongside the old init hooks; never run those maintainer scripts.
-  for db in "$R/var/lib/dpkg/status" "$R/var/lib/dpkg/available"; do
-    [[ -e $db ]] || continue
-    seed_path "$db"
-    if grep -qx 'Package: nextdns' "$db"; then
-      filtered=$(mktemp "$R/var/lib/dpkg/filtered.XXXXXXXX")
-      awk 'BEGIN{RS="";ORS="\n\n"} !/^Package: nextdns\n/' "$db" >"$filtered"
-      chmod 0644 "$filtered"
-      mv -T -- "$filtered" "$db"
-    fi
-  done
-  rm -rf -- "$R/"{run,root,home,tmp,var/tmp,var/log,var/backups,var/lib/cloud,var/lib/NetworkManager,var/lib/connman,var/lib/dhcp,var/lib/iwd,var/lib/bluetooth,var/lib/systemd/{random-seed,credential.secret},etc/{initrd-release,netplan,wireguard,openvpn,systemd/network,NetworkManager/system-connections,skel/.ssh,skel/.gnupg,apt/auth.conf,apt/auth.conf.d},var/lib/dpkg/status-old}
-  install -d -m 0700 "$R/root"
-  install -d -m 0755 "$R/"{run,home,var/log}
-  install -d -m 1777 "$R/"{tmp,var/tmp}
-  while read -r user uid gid; do
-    install -d -m 0700 -o "$uid" -g "$gid" "$R/home/$user"
-  done < <(awk -F: '$3>=1000 && $3<60000 {print $1,$3,$4}' "$R/etc/passwd")
-  rm -f -- "$R/etc/"{hostname,hosts,machine-id,machine-info,shadow-,gshadow-,passwd-,group-,fstab,resolv.conf} "$R/var/lib/dbus/machine-id" \
-    "$R/etc/ssh/"ssh_host_* "$R/etc/ssl/private/"* "$R/etc/ssl/certs/ssl-cert-snakeoil.pem"
-  for entry in "$R/etc/"{shadow,gshadow}; do
-    # Replace password fields, not just prefix their old contents with '!'.
-    sed -i -E 's/^([^:]+):[^:]*:/\1:!:/' "$entry"
-  done
-  install -m 0444 /dev/null "$R/etc/machine-id"
-  install -m 0644 /dev/null "$R/etc/hostname"
-  printf '127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n' >"$R/etc/hosts"
-  ln -sfnT /usr/lib/systemd/system/multi-user.target "$R/etc/systemd/system/default.target"
-  for entry in ssh.service ssh.socket display-manager.service; do ln -sfnT /dev/null "$R/etc/systemd/system/$entry"; done
-}
-
-verify_distro() {
-  local R=$1 marker units=$1/usr/lib/systemd/system
-  marker=$(find "$R" -xdev \( -name 'opdbus*' -o -name '*op-dbus*' -o -iname '*3tched*' -o -iname '*threetched*' -o -name '*nextdns*' -o -name 'zcall*' -o -name 'op-grpc-bridge*' -o -name 'op-tunnel-door*' -o -name 'op-identity-accept*' -o -name 'op-guest-backend*' -o -name '*lungs.sock*' -o -name '*rust-network-mgr*' -o -name 'door-tls-init*' -o -name 'ssh_host_*_key*' -o -name authorized_keys -o -name id_rsa -o -name id_ed25519 -o -type s \) -print -quit)
-  [[ -z $marker && ! -s $R/etc/machine-id && ! -s $R/etc/hostname && ! -e $R/var/lib/dbus/machine-id ]] || fail 'runtime, machine or credential residue'
-  awk -F: '$2!="!" {exit 1}' "$R/etc/"{shadow,gshadow} || fail 'password field retained'
-  grep -q '^ExecStart=.*dbus-daemon .*--systemd-activation' "$units/dbus.service" &&
-    grep -qxF 'ListenStream=/run/dbus/system_bus_socket' "$units/dbus.socket" &&
-    [[ $(readlink "$units/multi-user.target.wants/dbus.service") == ../dbus.service &&
-       $(readlink "$units/sockets.target.wants/dbus.socket") == ../dbus.socket ]] || fail 'distro system bus is not enabled'
-}
-
-compose() {
-  local R=$1 units=$1/etc/systemd/system wants=$1/etc/systemd/system/multi-user.target.wants unit
-  local services=(3tchedfs threetchedfs opdbus-lo door-tls-init op-grpc-bridge nextdns)
-  seed_path "$wants"
-  install_guest_payload "$R"
-  for unit in NetworkManager.service NetworkManager-wait-online.service systemd-networkd.service networkd-dispatcher.service \
-              systemd-resolved.service systemd-resolved-monitor.socket systemd-resolved-varlink.socket connman.service \
-              dnscrypt-proxy.service dnscrypt-proxy.socket dnscrypt-proxy-resolvconf.service avahi-daemon.service avahi-daemon.socket; do
-    find "$units" -mindepth 2 -type l -name "$unit" -delete
-    ln -sfnT /dev/null "$units/$unit"
-  done
-  mkdir -p -- "$wants"
-  for unit in "${services[@]}"; do
-    [[ -s $units/$unit.service ]] || fail "missing $unit.service"
-    ln -s "/etc/systemd/system/$unit.service" "$wants/$unit.service"
-  done
-  for unit in 3tchedfs threetchedfs; do
-    grep -q '^ExecStart=.* --bus /run/mounts/' "$units/$unit.service" &&
-      grep -qxF 'ExecStartPre=/usr/bin/test -S /run/opdbus/bus/plugins.sock' "$units/$unit.service.d/10-fuse-first.conf" || fail 'missing bus transport'
-  done
-  grep -qxF 'ExecStart=/usr/local/libexec/op-dbus/bin/op-grpc-bridge guest-ui' "$units/op-grpc-bridge.service" &&
-    grep -qE '^L[[:space:]]+/run/opdbus .* /run/mounts/opdbus$' "$R/etc/tmpfiles.d/opdbus-sockets.conf" &&
-    grep -qxF 'ExecStart=/usr/sbin/ip addr replace 10.0.0.2/32 dev lo' "$units/opdbus-lo.service" &&
-    grep -qxF 'nameserver 127.0.0.1' "$R/etc/resolv.conf" && grep -qxF 'nameserver 127.0.0.2' "$R/etc/resolv.conf" || fail 'guest network or UI boot layout incomplete'
-  [[ ! -L $wants/op-tunnel-door.service && ! -e $R/etc/op-dbus/env/OP_TUNNEL_CONTROL_LEGACY ]] || fail 'control-only listener enabled'
-  verify_guest_payload "$R"
-}
-
+# From this point on only a new, private writable child is changed. Leave an
+# interrupted child for inspection; never resume over a partial preparation.
+# Snapshotting can advance even a read-only source's Generation to the new
+# child's transaction. Pin the approved generation immediately BEFORE the
+# ioctl, then require the exact ancestry and that transaction (or no change).
+[[ $(btrfs subvolume show "$base" | awk '$1=="Generation:" {print $2}') == "$BASE_GENERATION" ]] || fail 'base generation changed'
 btrfs subvolume snapshot "$base" "$seed" >/dev/null
-[[ $(btrfs subvolume show "$seed" | awk '$1=="Parent" && $2=="UUID:" {print $3}') == "$BASE_UUID" ]] || fail 'base changed before snapshot'
-if [[ $mode == compose ]]; then
-  verify_distro "$seed/rootfs"
-  compose "$seed/rootfs"
-  sed -i 's/^  distro_only: "true"$/  distro_only: "false"/' "$seed/metadata.yaml"
-  printf '  runtime_manifest_sha256: "%s"\n' "$GUEST_PAYLOAD_SHA256" >>"$seed/metadata.yaml"
-  log 'verified private runtime child; no image published or identity provisioned'
-  exit 0
-fi
-clean_distro "$seed/rootfs"
-verify_distro "$seed/rootfs"
+child=$(btrfs subvolume show "$seed")
+staged_uuid=$(awk '$1=="UUID:" {print $2}' <<<"$child")
+created=$(awk '$1=="Gen" && $3=="creation:" {print $4}' <<<"$child")
+after=$(btrfs subvolume show "$base" | awk '$1=="Generation:" {print $2}')
+[[ $(awk '$1=="Parent" && $2=="UUID:" {print $3}' <<<"$child") == "$BASE_UUID" &&
+   ( $after == "$BASE_GENERATION" || $after == "$created" ) && $(btrfs property get -ts "$base" ro) == ro=true &&
+   $(btrfs property get -ts "$seed" ro) == ro=false ]] || fail 'base changed before snapshot'
+chmod 0700 "$seed"
+R=$seed/rootfs
+rm -rf -- "$R/"{agent,opt/run-mounts,etc/op-dbus,usr/local/libexec/op-dbus,usr/local/share/op-browser-ui,usr/share/op-dbus,var/lib/op-dbus,var/lib/opdbus}
+for dir in "$R/"{etc,usr/local/bin,usr/share/bash-completion,var/lib/apt,var/lib/dpkg,var/cache/apt}; do
+  [[ -d $dir ]] || continue
+  find "$dir" -xdev \( -name 'opdbus*' -o -name 'op-dbus-env.sh*' -o -name 'op-grpc-bridge*' -o -name 'op-tunnel-door*' -o -name 'op-identity-accept*' -o -name 'op-guest-backend*' \
+      -o -name '3tchedfs*' -o -name 'threetchedfs*' -o -name '3tched-fs*' -o -name 'rust-network-mgr*' -o -name 'door-tls-init*' -o -name 'zcall*' -o -name '*nextdns*' \) \
+    -prune -exec rm -rf -- {} +
+done
+rm -f -- "$R/usr/bin/nextdns" "$R/var/cache/apt/"{pkgcache,srcpkgcache}.bin
+# Old Ubuntu imports registered NextDNS as a package; never execute maintainer scripts.
+for db in "$R/var/lib/dpkg/status" "$R/var/lib/dpkg/available"; do
+  seed_path "$db"; [[ -e $db ]] || continue
+  [[ -f $db && $(stat -c %u:%h "$db") == 0:1 ]] || fail 'unsafe dpkg database'
+  if grep -qx 'Package: nextdns' "$db"; then
+    filtered=$(mktemp "$R/var/lib/dpkg/filtered.XXXXXXXX")
+    awk 'BEGIN{RS="";ORS="\n\n"} !/(^|\n)Package: nextdns(\n|$)/' "$db" >"$filtered"
+    chmod 0644 "$filtered"; mv -T -- "$filtered" "$db"
+  fi
+done
+rm -rf -- "$R/"{dev,run,root,home,tmp,var/tmp,var/log,var/backups,var/lib/cloud,var/lib/live,var/lib/NetworkManager,var/lib/connman,var/lib/dhcp,var/lib/iwd,var/lib/bluetooth,var/lib/systemd/{random-seed,credential.secret},etc/{live,initrd-release,netplan,wireguard,openvpn,systemd/network,NetworkManager/system-connections,skel/{.ssh,.gnupg,.Xauthority,.ICEauthority,.cache,.mozilla,.pki,.local/share,.config/chromium},apt/auth.conf,apt/auth.conf.d},var/lib/dpkg/status-old}
+install -d -m 0700 "$R/root"
+install -d -m 0755 "$R/"{dev,run,home,var/log,etc/systemd/system,usr/sbin}
+install -d -m 1777 "$R/"{tmp,var/tmp}
+while read -r user uid gid; do
+  install -d -m 0700 -o "$uid" -g "$gid" "$R/home/$user"
+done < <(awk -F: '$3>=1000 && $3<60000 {print $1,$3,$4}' "$R/etc/passwd")
+rm -f -- "$R/etc/"{hostname,hosts,machine-id,machine-info,shadow-,gshadow-,passwd-,group-,fstab,resolv.conf,sudoers.d/10-installer} "$R/var/lib/dbus/machine-id" \
+  "$R/etc/ssh/"ssh_host_* "$R/etc/ssl/private/"* "$R/etc/ssl/certs/ssl-cert-snakeoil.pem"
+for entry in "$R/etc/"{shadow,gshadow}; do
+  sed -i -E 's/^([^:]+):[^:]*:/\1:!:/' "$entry"
+done
+install -m 0444 /dev/null "$R/etc/machine-id"
+install -m 0644 /dev/null "$R/etc/hostname"
+install -m 0644 /dev/null "$R/etc/fstab"
+printf '127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n' >"$R/etc/hosts"
+if [[ $ip != usr/sbin/ip ]]; then ln -sT "/$ip" "$R/usr/sbin/ip"; fi
+units=$R/etc/systemd/system
+ln -sfnT "$boot_target" "$units/default.target"
+for service in live-config live-tools casper ssh sshd display-manager; do ln -sfnT /dev/null "$units/$service.service"; done
+ln -sfnT /dev/null "$units/ssh.socket"
+find "$units" -mindepth 2 -type l \( -name live-config.service -o -name live-tools.service -o -name casper.service \) -delete
+marker=$(find "$R" -xdev \( -name 'opdbus*' -o -name '*op-dbus*' -o -iname '*3tched*' -o -iname '*threetched*' -o -name '*nextdns*' -o -name 'zcall*' -o -name 'op-grpc-bridge*' -o -name 'op-tunnel-door*' -o -name 'op-identity-accept*' -o -name 'op-guest-backend*' -o -name '*lungs.sock*' -o -name '*rust-network-mgr*' -o -name 'door-tls-init*' -o -name 'ssh_host_*_key*' -o -name authorized_keys -o -name id_rsa -o -name id_ed25519 -o -type s -o -type b -o -type c \) -print -quit)
+[[ -z $marker && ! -s $R/etc/machine-id && ! -s $R/etc/hostname && ! -e $R/var/lib/dbus/machine-id &&
+   $(readlink "$units/default.target") == "$boot_target" && $(readlink "$units/live-config.service") == /dev/null ]] || fail 'runtime, machine or credential residue'
+awk -F: '$2!="!" {exit 1}' "$R/etc/"{shadow,gshadow} || fail 'password field retained'
 cat >"$seed/metadata.yaml" <<META
 architecture: x86_64
 creation_date: $(date +%s)
@@ -263,27 +188,22 @@ properties:
   os: "$distro"
   release: "$version"
   distro_only: "true"
+  sanitized: "true"
+  source_uuid: "$BASE_UUID"
+  source_generation: "$BASE_GENERATION"
 META
-if [[ $2 == @import-* ]]; then printf '  iso_sha256: "%s"\n' "$ISO_SHA256" >>"$seed/metadata.yaml"; fi
-if [[ $distro == gnoppix ]]; then
-  printf '  edition: "AI"\n  gnoppix_ai_version: "%s"\n' "$GNOPPIX_AI_VERSION" >>"$seed/metadata.yaml"
+if [[ -n $media_sha ]]; then
+  printf '  iso_sha256: "%s"\n  media_release: "%s"\n' "$media_sha" "$media_release" >>"$seed/metadata.yaml"
 fi
+sync -f "$seed"
 btrfs property set -ts "$seed" ro true
-[[ $(btrfs property get -ts "$seed" ro) == ro=true ]] || fail 'candidate did not seal'
-temp=$seed-runtime-check
-seed_path "$temp"; [[ ! -e $temp ]] || fail 'private runtime check path busy'
-btrfs subvolume snapshot "$seed" "$temp" >/dev/null
-probe_uuid=$(btrfs subvolume show "$temp" | awk '$1=="UUID:" {print $2}')
-probe=$temp
-compose "$probe/rootfs"
-cleanup; probe=
-[[ ! -e $temp && ! -e $out && ! -L $out ]] || fail 'unexpected staging or publication collision'
-# Do not rename or reopen a read-only subvolume. Publish another read-only
-# snapshot and retire only our private staging parent after proving ancestry.
-staged_uuid=$(btrfs subvolume show "$seed" | awk '$1=="UUID:" {print $2}')
+[[ $(btrfs property get -ts "$seed" ro) == ro=true && ! -e $out && ! -L $out ]] || fail 'candidate did not seal or destination changed'
 btrfs subvolume snapshot -r "$seed" "$out" >/dev/null
-[[ $(btrfs property get -ts "$out" ro) == ro=true &&
-   $(btrfs subvolume show "$out" | awk '$1=="Parent" && $2=="UUID:" {print $3}') == "$staged_uuid" &&
+published=$(btrfs subvolume show "$out")
+[[ $(btrfs property get -ts "$out" ro) == ro=true && $(stat -c %u:%g:%a "$out") == 0:0:700 &&
+   $(awk '$1=="Parent" && $2=="UUID:" {print $3}' <<<"$published") == "$staged_uuid" &&
    $(btrfs subvolume show "$seed" | awk '$1=="UUID:" {print $2}') == "$staged_uuid" ]] || fail 'unexpected published seed ancestry'
 btrfs subvolume delete "$seed" >/dev/null
-log "published $label: distro only; verified and removed transient runtime child"
+log "published $label: sanitized distribution only, no guest runtime or identity"
+awk '$1=="UUID:" || $1=="Generation:" || ($1=="Subvolume" && $2=="ID:")' <<<"$published"
+sha256sum "$out/metadata.yaml"

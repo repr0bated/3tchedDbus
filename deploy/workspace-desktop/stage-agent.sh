@@ -4,11 +4,10 @@ set -euo pipefail
 umask 022
 repo=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
 . "$repo/deploy/provisioning/lib.sh"
-[[ $# == 4 && $1 == --gnoppix ]] || fail "usage: $0 --gnoppix WORKDIR GUEST_PAYLOAD EXECUTION_RECEIPT_SHA256"
-[[ $EUID == 0 && $4 =~ ^[0-9a-f]{64}$ ]] || fail 'require root and approved receipt digest'
-GUEST_PAYLOAD=$3
+[[ $# == 3 && $1 == --gnoppix ]] || fail "usage: $0 --gnoppix WORKDIR EXECUTION_RECEIPT_SHA256"
+[[ $EUID == 0 && $3 =~ ^[0-9a-f]{64}$ ]] || fail 'require root and approved receipt digest'
 require_guest_payload
-jq -e --arg sha "$4" '.execution_sha256 == $sha' "$GUEST_PAYLOAD/manifest.json" >/dev/null || fail 'runtime receipt mismatch'
+jq -e --arg sha "$3" '.execution_sha256 == $sha' "$GUEST_PAYLOAD/manifest.json" >/dev/null || fail 'runtime receipt mismatch'
 root=$2/img/rootfs
 pin=$GUEST_PAYLOAD/rootfs
 out=$2/desktop-agent-overlay
@@ -47,8 +46,8 @@ for path in "$unit" "$policy" "$sudoers"; do
     [[ -d $root/${path%/*} && ! -L $root/$path && ! -e $root/$path ]] || fail "unsafe overlay destination: $path"
 done
 
-# make-systemd-seed.sh composes the guest from this received runtime.
-[[ $(sha256sum < "$receipt") == "$4  -" ]] || fail 'template build receipt mismatch'
+# Native provisioning composes the guest from this same received runtime.
+[[ $(sha256sum < "$receipt") == "$3  -" ]] || fail 'template build receipt mismatch'
 commit=$(git -C "$repo" rev-parse --verify HEAD)
 for name in op-grpc-bridge 3tched-fs; do
     bin=$pin/usr/local/libexec/op-dbus/bin/$name

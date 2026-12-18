@@ -18,17 +18,15 @@ does **not** contain the overlay. Keep all inputs fixed through composition.
    `/opt/op-build/execution-receipt.json`, **not** from the guest. The
    [template finisher](../lxd/finish-resolute-template.sh) stores a copy at
    `/usr/local/libexec/op-dbus/template-build-receipt.json` in the image.
-2. Use the deployment operator's received `GUEST_PAYLOAD` path and export
-   the independently approved `GUEST_PAYLOAD_SHA256` manifest digest. Use
-   absolute, root-owned, non-symlink paths protected from other writers.
-   [`make-systemd-seed.sh`](../seed/make-systemd-seed.sh) composes the bridge
-   and 3tchedFS from **that pin**. Both must match the receipt; a fresh host
-   release or template binary does not update the guest layer.
+2. The operator must have selected the [current received runtime](../seed/README.md).
+   The staging helper uses the native provisioning owner's verified selection,
+   not a runtime path or digest from the caller. The bridge and 3tchedFS
+   must both match the independently approved execution receipt.
 3. As the offline image builder, stage the three files, then merge only the
    successful new overlay into the checked, still-private template tree:
 
    ```sh
-   bash deploy/workspace-desktop/stage-agent.sh --gnoppix "$W" "$GUEST_PAYLOAD" "$RECEIPT_SHA256" &&
+   bash deploy/workspace-desktop/stage-agent.sh --gnoppix "$W" "$RECEIPT_SHA256" &&
      cp -RT --no-clobber -- "$W/desktop-agent-overlay" "$W/img/rootfs"
    ```
 
@@ -36,7 +34,7 @@ does **not** contain the overlay. Keep all inputs fixed through composition.
    `/etc/systemd/system/desktop-agent.service` and
    `/usr/share/dbus-1/system.d/desktop-agent.conf` as root-owned 0644 files,
    and `/etc/sudoers.d/gnoppix` as a root-owned 0440 file,
-   matching the overlay. For a separately approved Gnoppix AI image use
+   matching the overlay. For a separately approved Gnoppix image use
    the [offline distro import and runtime pins](../seed/README.md); the
    work directory is not a deployable seed. Never patch a retained seed
    or copy a binary into a guest.
@@ -44,7 +42,7 @@ does **not** contain the overlay. Keep all inputs fixed through composition.
 **Activation is separate.** A matching guest release must already provide
 the root `op-grpc-bridge.service` MainPID running
 `/usr/local/libexec/op-dbus/bin/op-grpc-bridge guest-ui`. The bare bridge
-units in the seed and LXD templates are insufficient. Staging neither changes
+units in historical LXD templates are insufficient. Staging neither changes
 their mode nor proves the guest door, mount or session is usable. There is
 no boot enablement or D-Bus activation file. Only after admitted `Prepare`
 does the door request `StartUnit("desktop-agent.service", "fail")` from guest

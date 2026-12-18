@@ -1,5 +1,6 @@
 //! Native-pool adoption has a distinct intent: it never relaxes clean replacement.
 use super::*;
+use sha2::{Digest as _, Sha256};
 
 fn device<'a>(instance: &'a Value, name: &str) -> Option<&'a Value> {
     instance["devices"]
@@ -127,6 +128,8 @@ pub(super) fn validate(
             let body: Value = serde_json::from_str(&creation.request.request_json)?;
             if creation.phase != "complete"
                 || creation.request.owner_kind != "identity"
+                || creation.request.request_digest
+                    != hex::encode(Sha256::digest(creation.request.request_json.as_bytes()))
                 || creation.request.logical_target != sid
                 || creation.request.caller_session != caller_session
                 || plan["caller_principal_id"] != creation.request.actor_id
@@ -137,9 +140,19 @@ pub(super) fn validate(
                 || body["config"]["user.opdbus.golden_seed_name"] != plan["golden_seed_name"]
                 || body["config"]["user.opdbus.golden_seed_uuid"] != plan["golden_subvolume_uuid"]
                 || body["config"]["user.opdbus.pool_fsid"] != plan["pool_fsid"]
+                || body["config"]["user.opdbus.golden_seed_id"]
+                    .as_str()
+                    .and_then(|id| id.parse::<u64>().ok()) != plan["golden_subvolume_id"].as_u64()
+                || body["config"]["user.opdbus.golden_metadata_sha256"] != plan["golden_metadata_sha256"]
+                || instance["config"]["user.opdbus.creation_operation"] != creation.request.operation_id
+                || instance["config"]["user.opdbus.creation_digest"] != creation.request.request_digest
+                || body["config"].get("user.opdbus.guest_runtime")
+                    != instance["config"].get("user.opdbus.guest_runtime")
+                || body["config"].get("user.opdbus.guest_runtime")
+                    != plan["instance"]["config"].get("user.opdbus.guest_runtime")
             {
                 return Err(err(
-                    "subsidiary native creation owner or golden source differs",
+                    "subsidiary native creation owner, OS or runtime source differs",
                 ));
             }
             let claims = op_identity::sealed_id::SealedId::from_inline_ref(&row.sealed_id)

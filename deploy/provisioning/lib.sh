@@ -1,6 +1,6 @@
 #!/bin/sh
 # Shared settings for the provisioning procedure. Sourced by every step.
-# Override any value in the environment before running a step.
+# Operator-only maintenance overrides never select a guest runtime.
 set -eu
 POOL=${OP_CONTAINER_POOL:-3tched-pool}
 POOL_DIR=/var/lib/incus/storage-pools/$POOL
@@ -8,15 +8,12 @@ SEED_NAME=${SEED_NAME:-@seed}          # images/<SEED_NAME>; antiX 26.1, systemd
 SEED_DIR=$POOL_DIR/images/$SEED_NAME
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=${OP_REPO:-$(CDPATH= cd -- "$HERE/../.." && pwd)}
-# Use one release for the guest mount, door and receipt verifier.
-GUEST_RELEASE=${GUEST_RELEASE:-/opt/op-dbus/current}
-GUEST_ARTIFACTS=$GUEST_RELEASE/opt/op-build/target/x86_64-unknown-linux-gnu/release
-BIN_3TCHED_FS=${BIN_3TCHED_FS:-$GUEST_ARTIFACTS/3tched-fs}
-BIN_BRIDGE=${BIN_BRIDGE:-$GUEST_ARTIFACTS/op-grpc-bridge}
-BIN_ZCALL=${BIN_ZCALL:-$GUEST_ARTIFACTS/zcall}
-BIN_TUNNEL_DOOR=${BIN_TUNNEL_DOOR:-$GUEST_ARTIFACTS/op-tunnel-door}
-BIN_ACCEPT=${BIN_ACCEPT:-$GUEST_ARTIFACTS/op-identity-accept}
-BIN_OP_CONTAINER=${BIN_OP_CONTAINER:-$REPO/target/release/op-container}
+# These two programs execute on the host. Never execute a guest's copy,
+# a path supplied in the environment, or a binary from a developer checkout.
+PROVISION_BUILD=/opt/op-dbus/current/opt/op-build
+PROVISION_BIN=$PROVISION_BUILD/target/x86_64-unknown-linux-gnu/release
+BIN_ACCEPT=$PROVISION_BIN/op-identity-accept
+BIN_OP_CONTAINER=$PROVISION_BIN/op-container
 # Official NextDNS client release (github.com/nextdns/nextdns).
 NEXTDNS_VERSION=${NEXTDNS_VERSION:-1.50.2}
 NEXTDNS_SHA256=${NEXTDNS_SHA256:-df65a100940decdd564a37024a8261be566a629c9747a909f70421c616a2575c}
@@ -349,72 +346,116 @@ seed_path() {
   [ ! -L "$1" ] || fail 'symlink in seed payload path'
 }
 
-# One root-controlled systemd runtime, stored outside the native image list.
-# Its manifest covers bytes, ownership and mode, but not creation timestamps.
+require_guest_pool() {
+  [ "$POOL" = 3tched-pool ] &&
+    [ "$(findmnt -rn -M "$POOL_DIR" -o FSTYPE,UUID)" = 'btrfs b6a13d79-ed2d-4057-8d0c-252fb7947f94' ] ||
+    fail 'expected the approved mounted native Btrfs pool'
+}
+
+require_host_tool() {
+  [ -f "$1" ] && [ -x "$1" ] && [ ! -L "$1" ] &&
+    [ -f "$PROVISION_BUILD/execution-receipt.json" ] && [ ! -L "$PROVISION_BUILD/execution-receipt.json" ] &&
+    jq -e --arg name "${1##*/}" --arg sha "$(sha256sum <"$1" | cut -d' ' -f1)" '
+      .exit==0 and .artifact_dir=="/opt/op-build/target/x86_64-unknown-linux-gnu/release"
+      and ($sha|test("^[a-f0-9]{64}$")) and .artifacts[$name]==$sha
+    ' "$PROVISION_BUILD/execution-receipt.json" >/dev/null ||
+    fail "host tool absent or differs from the active release: ${1##*/}"
+}
+
+# The published v1 manifest records the GNU tar digest. Only publication and
+# approval use this format; op-container verifies the approved native inventory.
 guest_payload_tree() {
   LC_ALL=C tar --sort=name --format=gnu --mtime=@0 --numeric-owner -C "$1" -cf - . |
     sha256sum | cut -d' ' -f1
 }
 
-require_guest_payload() {
-  : "${GUEST_PAYLOAD:?deployment must pin the received payload}" "${GUEST_PAYLOAD_SHA256:?deployment must pin its manifest SHA256}"
-  guest_payload_operation inspect
+# Resolve immutable guest prerequisites one component at a time. Absolute
+# targets restart inside the guest, not on the host. Never write via links.
+guest_file() {
+  local root=$1 rest=$2 dir=$1 part target hops=0
+  while [ -n "$rest" ]; do
+    part=${rest%%/*}; rest=${rest#"$part"}; rest=${rest#/}
+    case $part in
+      ''|.) continue;;
+      ..) [ "$dir" != "$root" ] || fail 'guest link escapes root'; dir=${dir%/*}; continue;;
+    esac
+    if [ -L "$dir/$part" ]; then
+      hops=$((hops + 1))
+      [ "$hops" -le 40 ] || fail 'too many guest links'
+      # Preserve trailing newlines, so a link cannot be interpreted as a
+      # different, normalized name by command substitution.
+      target=$(readlink -n -- "$dir/$part" && printf .) || fail 'unreadable guest link'
+      target=${target%.}
+      case $target in ''|*[!a-zA-Z0-9+_@./-]*) fail 'unsafe guest link target';; /*) dir=$root;; esac
+      rest=$target${rest:+/$rest}
+    else
+      dir=$dir/$part
+      [ -z "$rest" ] || [ -d "$dir" ] || fail "missing guest directory for $2"
+    fi
+  done
+  [ -f "$dir" ] && [ -s "$dir" ] && [ "$(stat -c %u "$dir")" = 0 ] || fail "missing guest prerequisite: $2"
+  GUEST_FILE=$dir
 }
 
-install_guest_payload() { guest_payload_operation install "$1"; }
-verify_guest_payload() { guest_payload_operation verify "$1"; }
-
-guest_payload_operation() {
-  bash -euo pipefail -s -- "$REPO" "$GUEST_PAYLOAD" "$GUEST_PAYLOAD_SHA256" "$POOL_DIR" "$@" <<'GUEST_PAYLOAD_OP'
-export LC_ALL=C
-OP_REPO=$1 payload=$2 expected=$3 pool=$4 action=$5
-. "$OP_REPO/deploy/provisioning/lib.sh"
-seed_path "$payload"
-[[ $expected =~ ^[0-9a-f]{64}$ && $pool == /var/lib/incus/storage-pools/3tched-pool &&
-   $(findmnt -rn -M "$pool" -o FSTYPE) == btrfs && ${payload%/*/*} == "$pool/guest-payloads" &&
-   ${payload##*/} == payload && $(stat -c %u:%g:%a "${payload%/*}") == 0:0:700 &&
-   $(btrfs property get -ts "$payload" ro) == ro=true && -z $(btrfs subvolume list -o "$payload") &&
-   $(btrfs subvolume show "$payload" | awk '$1=="Received" && $2=="UUID:" {print $3}') =~ ^[0-9a-f-]{36}$ &&
-   -f $payload/manifest.json && ! -L $payload/manifest.json &&
-   $(sha256sum <"$payload/manifest.json") == "$expected  -" ]] || fail 'untrusted received guest payload'
-tree=$payload/rootfs
-[[ -d $tree && ! -L $tree && $(findmnt -rn -T "$tree" -o TARGET) == "$pool" ]] || fail 'invalid payload tree'
-jq -e --arg tree "$(guest_payload_tree "$tree")" '
-  .version==1 and .init=="systemd" and .tree_sha256==$tree and
-  (.source_commit|test("^[0-9a-f]{40}$")) and (.execution_sha256|test("^[0-9a-f]{64}$")) and
-  (.catalog_manifest_sha256|test("^[0-9a-f]{64}$")) and (.ui_tree_sha256|test("^[0-9a-f]{64}$"))
-' "$payload/manifest.json" >/dev/null || fail 'guest payload tree or release provenance differs'
-[[ $action != inspect ]] || exit 0
-root=$6
-volume=${root%/rootfs}
-seed_path "$root"
-[[ -d $root && $root == "$volume/rootfs" && ${volume##*/} =~ ^@[a-zA-Z0-9][a-zA-Z0-9-]*$ &&
-   $(findmnt -rn -T "$root" -o TARGET) == "$pool" && -z $(btrfs subvolume list -o "$volume") ]] || fail 'not an isolated native seed root'
-if [[ ${volume%/*} == "$pool/guest-staging" ]]; then
-  [[ $(btrfs property get -ts "$volume" ro) == ro=false ]] || fail 'expected a new writable staging leaf'
-elif [[ $action == verify && ${volume%/*} == "$pool/images" ]]; then
-  [[ $(btrfs property get -ts "$volume" ro) == ro=true ]] || fail 'expected a sealed seed'
-else
-  fail 'only private staging roots can receive the payload'
-fi
-# Do not follow distro links or change permissions of existing OS directories.
-find "$tree" -mindepth 1 -print0 | while IFS= read -r -d '' file; do
-  dst=$root/${file#"$tree/"}
-  seed_path "$dst"
-  if [[ -d $file ]]; then
-    if [[ $action == install && ! -e $dst ]]; then mkdir -m "$(stat -c %a "$file")" -- "$dst"; fi
-    [[ -d $dst ]] || fail 'guest directory missing'
+guest_release() {
+  seed_path "$1/etc"
+  if [ -L "$1/etc/os-release" ] || [ -e "$1/etc/os-release" ]; then
+    guest_file "$1" etc/os-release
   else
-    [[ -f $file && ! -L $file ]] || fail 'invalid payload member'
-    if [[ $action == install ]]; then
-      cp -aT --remove-destination --reflink=always -- "$file" "$dst"
-    else
-      [[ -f $dst && $(stat -c %u:%g:%a "$dst") == "$(stat -c %u:%g:%a "$file")" ]] &&
-        cmp -s -- "$file" "$dst" || fail "guest member differs: ${file#"$tree/"}"
-    fi
+    guest_file "$1" usr/lib/os-release
   fi
-done
-GUEST_PAYLOAD_OP
+  [ "$(stat -c %s "$GUEST_FILE")" -le 65536 ] || fail 'oversized guest release declaration'
+  GUEST_OS_RELEASE=$GUEST_FILE
+}
+
+guest_release_field() {
+  awk -F= -v key="$1" '$1==key {if (++n>1 || NF!=2) exit 1; gsub(/^"|"$/, "", $2); print $2}' "$GUEST_OS_RELEASE"
+}
+
+# Root operator only. Validate an independently pinned received version
+# before constructing a private compatibility-check or approval record.
+# Neither the directory name nor the archived receipt is an approval.
+guest_runtime_candidate() (
+  version=$1 manifest=$2
+  payload=$POOL_DIR/guest-payloads/$version/payload
+  seed_path "$payload/manifest.json"
+  seed_path "$payload/rootfs"
+  pin=$("$BIN_OP_CONTAINER" inspect-runtime "$version" "$manifest")
+  printf '%s\n' "$pin" | jq -e --arg payload "$payload" --arg digest "$manifest" '
+    .payload==$payload and .manifest_sha256==$digest and (.inventory_sha256|test("^[0-9a-f]{64}$"))
+  ' >/dev/null || fail 'native receipt pin differs'
+  tree=$(guest_payload_tree "$payload/rootfs")
+  [ "$(sha256sum <"$payload/manifest.json")" = "$manifest  -" ] &&
+    jq -e --arg tree "$tree" --arg version "$version" '
+      .version==1 and .init=="systemd" and .tree_sha256==$tree and
+      (.execution_sha256[:16]==$version) and
+      (.source_commit|test("^[0-9a-f]{40}$")) and
+      all(.execution_sha256,.seal_sha256,.catalog_manifest_sha256,.ui_tree_sha256,.nextdns_archive_sha256;
+        type=="string" and test("^[0-9a-f]{64}$"))
+    ' "$payload/manifest.json" >/dev/null || fail 'received v1 tree or provenance mismatch'
+  # Pin the guest ABI as data; never execute guest programs or ldd.
+  root=$payload/rootfs
+  bin=$root/usr/local/libexec/op-dbus/bin
+  abi=$(objdump -p "$bin/3tched-fs" "$bin/op-grpc-bridge" "$bin/op-tunnel-door" \
+    "$root/usr/local/libexec/op-dbus/op-guest-backend" "$root/usr/local/bin/op-identity-accept" \
+    "$root/usr/local/bin/zcall" "$root/usr/bin/nextdns")
+  libs=$(printf '%s\n' "$abi" | awk '$1=="NEEDED" {print $2}' | sort -u | jq -Rsc 'split("\n") | map(select(length>0))')
+  glibc=$(printf '%s\n' "$abi" | awk '$NF~/^GLIBC_[0-9]+([.][0-9]+)+$/ {print $NF}' | sort -Vu | tail -n1)
+  [ -n "$glibc" ] && printf '%s\n' "$libs" | jq -e 'length>0 and all(.[];test("^[a-zA-Z0-9+_-][a-zA-Z0-9+._-]*$"))' >/dev/null ||
+    fail 'unable to pin the guest library ABI'
+  jq -e --argjson pin "$pin" --argjson libraries "$libs" --arg glibc "$glibc" '
+    select(.phase=="received" and .payload==$pin.payload and .manifest_sha256==$pin.manifest_sha256
+      and .source_uuid==$pin.source_uuid and .received_id==$pin.received_id)
+    | {phase,finished_at} + $pin + {required_libraries:$libraries,required_glibc:$glibc}
+  ' "${payload%/*}/receipt.json"
+)
+
+require_guest_payload() {
+  require_guest_pool
+  require_host_tool "$BIN_OP_CONTAINER"
+  GUEST_RUNTIME_PIN=$("$BIN_OP_CONTAINER" current-runtime) || fail 'no verified current guest runtime'
+  GUEST_PAYLOAD=$(printf '%s\n' "$GUEST_RUNTIME_PIN" | jq -er '.payload | strings')
+  GUEST_PAYLOAD_SHA256=$(printf '%s\n' "$GUEST_RUNTIME_PIN" | jq -er '.manifest_sha256 | select(test("^[a-f0-9]{64}$"))')
 }
 
 # guest-ui reads one setting per file. TLS material stays in the guest.

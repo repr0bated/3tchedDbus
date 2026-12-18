@@ -1,20 +1,63 @@
 #!/bin/bash
 # Build once from explicitly approved artifacts. Send only the common systemd
 # guest files, never a distribution root, source checkout or running identity.
-# Usage: 15-publish-guest-runtime.sh ARTIFACT_ROOT EXECUTION_SHA256 SEAL_SHA256
+#   15-publish-guest-runtime.sh ARTIFACT_ROOT EXECUTION_SHA256 SEAL_SHA256
+#   15-publish-guest-runtime.sh check VERSION MANIFEST_SHA256 @SEED UUID ID METADATA_SHA256
+#   15-publish-guest-runtime.sh select VERSION APPROVED_MANIFEST_SHA256
+# A successful send or check is not approval. Only the select operation
+# changes the operator selection shared by native creation and upgrades.
 set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C GIT_NO_REPLACE_OBJECTS=1
 umask 022
-[[ $# == 3 && $2 =~ ^[0-9a-f]{64}$ && $3 =~ ^[0-9a-f]{64}$ ]] || exit 2
-input=$1 execution=$2 seal_sha=$3
+[[ ( $# == 3 && $1 != check || $# == 7 && $1 == check ) && $3 =~ ^[0-9a-f]{64}$ ]] || exit 2
 unset OP_REPO NEXTDNS_VERSION NEXTDNS_SHA256
 . "$(dirname -- "$0")/lib.sh"
 need_root
+require_guest_pool
+require_host_tool "$BIN_OP_CONTAINER"
 sha() { sha256sum <"$1" | cut -d' ' -f1; }
+runtime_dir=$POOL_DIR/guest-payloads
+seed_path "$runtime_dir"
+if [[ ! -e $runtime_dir && $1 != select && $1 != check ]]; then mkdir -m 0700 -- "$runtime_dir"; fi
+[[ -d $runtime_dir && $(stat -c %u:%g:%a "$runtime_dir") == 0:0:700 &&
+   $(findmnt -rn -T "$runtime_dir" -o TARGET) == "$POOL_DIR" ]] || fail 'untrusted runtime parent'
+exec 8<"$runtime_dir"; flock -n 8 || fail 'another runtime publication is active'
+
+if [[ $1 == check || $1 == select ]]; then
+  [[ $2 =~ ^[0-9a-f]{16}$ ]] || fail 'expected a received version and independently approved manifest digest'
+  version=$2
+  if [[ $1 == check ]]; then
+    stage=$POOL_DIR/guest-staging
+    seed_path "$stage"
+    [[ -d $stage && $(stat -c %u:%g:%a "$stage") == 0:0:700 &&
+       $(findmnt -rn -T "$stage" -o TARGET) == "$POOL_DIR" ]] || fail 'unsafe private staging area'
+    tmp=$(mktemp "$stage/.candidate.XXXXXXXX")
+    trap 'rm -f -- "$tmp"' EXIT
+    guest_runtime_candidate "$version" "$3" >"$tmp"
+    "$BIN_OP_CONTAINER" check-runtime "$4" "$5" "$6" "$7" "$3" <"$tmp"
+    exit 0
+  fi
+  current=$runtime_dir/current.json
+  seed_path "$current"
+  [[ ! -e $current || ( -f $current && $(stat -c %u:%g:%a:%h "$current") == 0:0:600:1 ) ]] || fail 'unsafe current selection'
+  tmp=$(mktemp "$runtime_dir/.current.XXXXXXXX")
+  trap 'rm -f -- "$tmp"' EXIT
+  guest_runtime_candidate "$version" "$3" >"$tmp"
+  pin=$(jq -ce 'del(.phase,.finished_at,.required_libraries,.required_glibc)' "$tmp")
+  chmod 0600 "$tmp"
+  sync -f "$tmp"; mv -T -- "$tmp" "$current"; sync -f "$runtime_dir"
+  trap - EXIT
+  selected=$("$BIN_OP_CONTAINER" current-runtime)
+  jq -e --argjson pin "$pin" '.==$pin' <<<"$selected" >/dev/null || fail 'selected runtime differs'
+  printf 'selected guest runtime %s (manifest %s); no guest changed\n' "$version" "$3"
+  exit 0
+fi
+
+[[ $2 =~ ^[0-9a-f]{64}$ ]] || exit 2
+input=$1 execution=$2 seal_sha=$3
 git_seed() { git -c safe.directory="$REPO" -C "$REPO" "$@"; }
 seed_path "$input"
-[[ $(btrfs property get -ts "$input" ro) == ro=true && $POOL == 3tched-pool &&
-   $(findmnt -rn -M "$POOL_DIR" -o FSTYPE) == btrfs ]] || fail 'expected an immutable artifact root and native pool'
+[[ $(btrfs property get -ts "$input" ro) == ro=true ]] || fail 'expected an immutable artifact root'
 receipt=$input/opt/op-build/execution-receipt.json
 seal=$input/opt/op-build/catalog-seal-receipt.json
 bins=$input/opt/op-build/target/x86_64-unknown-linux-gnu/release
@@ -47,7 +90,7 @@ actual=$(find "$catalog" -mindepth 1 -printf '%P\n' | sort)
 # Only these destination directories are created, outside selectable images.
 version=${execution:0:16}
 send=/mnt/@upper/guest-payloads/$version
-receive=$POOL_DIR/guest-payloads/$version
+receive=$runtime_dir/$version
 for dir in "$send" "$receive"; do
   seed_path "$dir"
   [[ ! -e $dir ]] || fail "runtime version already exists: $dir"
@@ -122,15 +165,19 @@ jq -n --arg execution "$execution" --arg seal "$seal_sha" --arg catalog "$catalo
 sync -f "$stage"
 btrfs subvolume snapshot -r "$stage" "$send/payload" >/dev/null
 [[ $(btrfs property get -ts "$send/payload" ro) == ro=true ]] || fail 'unsealed sender'
-GUEST_PAYLOAD=$receive/payload
-GUEST_PAYLOAD_SHA256=$(sha "$send/payload/manifest.json")
+payload=$receive/payload
+manifest=$(sha "$send/payload/manifest.json")
+require_guest_pool
+[[ $(findmnt -rn -T "$receive" -o TARGET) == "$POOL_DIR" ]] || fail 'receive destination changed'
 btrfs send "$send/payload" | btrfs receive "$receive"
 source_uuid=$(btrfs subvolume show "$send/payload" | awk '$1=="UUID:" {print $2}')
-[[ $source_uuid =~ ^[0-9a-f-]{36}$ && $(btrfs subvolume show "$GUEST_PAYLOAD" | awk '$1=="Received" && $2=="UUID:" {print $3}') == "$source_uuid" ]] || fail 'received UUID mismatch'
-require_guest_payload
-btrfs subvolume delete "$stage" >/dev/null
-jq -n --arg path "$GUEST_PAYLOAD" --arg sha "$GUEST_PAYLOAD_SHA256" --arg source "$source_uuid" \
-  --arg id "$(btrfs inspect-internal rootid "$GUEST_PAYLOAD")" --arg at "$(date -u +%FT%TZ)" \
+[[ $source_uuid =~ ^[0-9a-f-]{36}$ && $(btrfs subvolume show "$payload" | awk '$1=="Received" && $2=="UUID:" {print $3}') == "$source_uuid" &&
+   $(btrfs property get -ts "$payload" ro) == ro=true && $(sha "$payload/manifest.json") == "$manifest" ]] || fail 'received payload mismatch'
+umask 077
+jq -n --arg path "$payload" --arg sha "$manifest" --arg source "$source_uuid" \
+  --arg id "$(btrfs inspect-internal rootid "$payload")" --arg at "$(date -u +%FT%TZ)" \
   '{phase:"received",payload:$path,manifest_sha256:$sha,source_uuid:$source,received_id:$id,finished_at:$at}' >"$receive/receipt.json.new"
 sync -f "$receive/receipt.json.new"; mv -T "$receive/receipt.json.new" "$receive/receipt.json"; sync -f "$receive"
-printf 'GUEST_PAYLOAD=%s\nGUEST_PAYLOAD_SHA256=%s\n' "$GUEST_PAYLOAD" "$GUEST_PAYLOAD_SHA256"
+guest_runtime_candidate "$version" "$manifest" >/dev/null
+btrfs subvolume delete "$stage" >/dev/null
+printf 'received guest runtime %s (manifest %s); not selected\n' "$version" "$manifest"

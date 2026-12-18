@@ -1465,7 +1465,9 @@ pub fn native_creation_body(input: &CreateInstanceInput) -> Result<serde_json::V
     validate_config(&config)?;
     anyhow::ensure!(
         !config.contains_key("user.opdbus.creation_operation")
-            && !config.contains_key("user.opdbus.creation_digest"),
+            && !config.contains_key("user.opdbus.creation_digest")
+            && !config.contains_key("user.opdbus.creation_mode")
+            && !config.contains_key("user.opdbus.guest_runtime"),
         "creation receipt markers are server assigned"
     );
     let mut devices = BTreeMap::new();
@@ -1572,8 +1574,8 @@ pub async fn identity_creation_body(session: &str, public_key: &str) -> Result<s
     }))
 }
 
-/// Native-pool empty placeholder. The admitted creation journal pins the
-/// immutable Golden wrapper consumed once by the external storage owner.
+/// Native-pool empty placeholder. The V5 provenance keys retain their wire
+/// names; new reservations select a distro-only seed, never a Golden image.
 pub async fn native_identity_creation_body(
     session: &str,
     public_key: &str,
@@ -1586,8 +1588,8 @@ pub async fn native_identity_creation_body(
         pool["driver"] == "btrfs" && pool["status"] == "Created",
         "native identity creation requires the existing 3tched-pool Btrfs pool"
     );
-    let seed = std::env::var("OP_IDENTITY_GOLDEN_SEED_NAME")
-        .context("approved Golden seed name absent")?;
+    let seed = std::env::var("OP_IDENTITY_DISTRO_SEED_NAME")
+        .context("approved distro seed name absent")?;
     anyhow::ensure!(
         !seed.is_empty()
             && seed.len() <= 128
@@ -1596,10 +1598,10 @@ pub async fn native_identity_creation_body(
             && seed
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'@')),
-        "approved Golden seed name is unsafe"
+        "approved distro seed name is unsafe"
     );
-    let seed_uuid = std::env::var("OP_IDENTITY_GOLDEN_SUBVOLUME_UUID")
-        .context("approved Golden seed UUID absent")?;
+    let seed_uuid = std::env::var("OP_IDENTITY_DISTRO_SUBVOLUME_UUID")
+        .context("approved distro seed UUID absent")?;
     let pool_fsid = std::env::var("OP_IDENTITY_POOL_FSID").context("approved pool FSID absent")?;
     for value in [&seed_uuid, &pool_fsid] {
         anyhow::ensure!(
@@ -1608,16 +1610,16 @@ pub async fn native_identity_creation_body(
         );
     }
     let seed_id =
-        std::env::var("OP_IDENTITY_GOLDEN_SUBVOLUME_ID").context("Golden seed ID absent")?;
-    anyhow::ensure!(seed_id.parse::<u64>()? >= 256, "invalid Golden seed ID");
-    let metadata_hash = std::env::var("OP_IDENTITY_GOLDEN_METADATA_SHA256")
-        .context("Golden metadata hash absent")?;
+        std::env::var("OP_IDENTITY_DISTRO_SUBVOLUME_ID").context("distro seed ID absent")?;
+    anyhow::ensure!(seed_id.parse::<u64>()? >= 256, "invalid distro seed ID");
+    let metadata_hash = std::env::var("OP_IDENTITY_DISTRO_METADATA_SHA256")
+        .context("distro metadata hash absent")?;
     anyhow::ensure!(
         metadata_hash.len() == 64
             && metadata_hash
                 .bytes()
                 .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
-        "invalid Golden metadata hash"
+        "invalid distro metadata hash"
     );
     // The identity volume is prepared by the issuing/storage authority before
     // admission. No credential or arbitrary source path is accepted here.
@@ -1626,7 +1628,7 @@ pub async fn native_identity_creation_body(
         "config":{
             "security.privileged":"false","security.nesting":"false","security.idmap.isolated":"true",
             "security.protection.shift":"true","boot.autostart":"false",
-            "raw.lxc":format!("lxc.uts.name = {session}\nlxc.init.cmd = /sbin/runit-init"),
+            "raw.lxc":format!("lxc.uts.name = {session}"),
             "security.syscalls.deny_default":"true",
             "security.syscalls.deny":IDENTITY_STORAGE_SYSCALL_DENY,
             "user.opdbus.session_id":session,"user.opdbus.wireguard_public_key":public_key,

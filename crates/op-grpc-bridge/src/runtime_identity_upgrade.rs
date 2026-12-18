@@ -1,9 +1,7 @@
 //! Explicit own-native-root cutover. Credentials, sled and the entire old root survive.
-//! Human plans remain externally digest-pinned; the configured service derives
-//! its self-only plan from one finalized, digest-pinned Golden receipt. A human
-//! may instead select one root-staged running-root successor receipt, which
-//! pins its own seed and binds to that guest's instance and current root, so
-//! the bridge-wide `OP_IDENTITY_GOLDEN_*` seed policy never changes.
+//! Whole-OS upgrades retain their independent authority. A shared-runtime
+//! successor must attest one caller role, native UUID and current private root;
+//! only the configured service itself may select its control-plane variant.
 use super::*;
 use crate::runtime::CallerAuthority;
 use op_cozo_store::NativeRootUpgradeJournal;
@@ -27,6 +25,7 @@ const LEGACY_PLAN_DIR: &str = "/var/lib/op-dbus/identity-provision-plans";
 const RELEASE_RECEIPT_ROOT: &str = "/var/lib/opdbus-release";
 /// Written by `deploy/provisioning/18-stage-running-root-seed.sh`.
 const RUNNING_ROOT_RECEIPT_KIND: &str = "running-root-successor";
+const GUEST_RUNTIME_RECEIPT_KIND: &str = "guest-runtime-successor";
 const GUEST_RUNNER_PATH: &str = "/usr/local/libexec/op-dbus/op-guest-backend";
 const MAX_RELEASE_RECEIPTS: usize = 128;
 const MAX_RELEASE_RECEIPT_BYTES: u64 = 128 * 1024;
@@ -178,6 +177,13 @@ enum ReceiptKind {
         instance: String,
         source_root_uuid: String,
     },
+    GuestRuntimeSuccessor {
+        instance: String,
+        source_root_uuid: String,
+        native_uuid: String,
+        authority: UpgradeAuthority,
+        pin: op_container::GuestRuntimePin,
+    },
 }
 
 fn canonical_uuid(value: &str) -> bool {
@@ -205,13 +211,6 @@ fn parse_running_root_receipt(
     let seed_id = value["seed_id"]
         .as_u64()
         .context("running-root receipt seed ID is absent")?;
-    let changed = value["changed"]
-        .as_object()
-        .context("running-root receipt change list is absent")?;
-    let runner_sha256 = changed
-        .get(GUEST_RUNNER_PATH)
-        .and_then(|entry| entry["sha256"].as_str())
-        .context("running-root receipt runner digest is absent")?;
     let seed_path = format!("/var/lib/incus/storage-pools/3tched-pool/images/{seed_name}");
     ensure!(
         value["version"].as_u64() == Some(1)
@@ -231,11 +230,58 @@ fn parse_running_root_receipt(
             && canonical_uuid(source_root_uuid)
             && seed_uuid != source_root_uuid
             && seed_id >= 256
-            && changed.len() == 1
-            && root_repair::valid_digest(seed_metadata)
-            && root_repair::valid_digest(runner_sha256),
-        "running-root receipt is not one staged same-pool runner-only successor"
+            && root_repair::valid_digest(seed_metadata),
+        "running-root receipt is not one staged same-pool successor"
     );
+    let (kind, binaries) = if value["kind"] == GUEST_RUNTIME_RECEIPT_KIND {
+        let authority = match required_text(value, "/authority")? {
+            "human_self" => UpgradeAuthority::HumanSelf,
+            "control_plane_service_self" => UpgradeAuthority::ControlPlaneServiceSelf,
+            _ => anyhow::bail!("unsupported guest runtime successor authority"),
+        };
+        let native_uuid = required_text(value, "/native_uuid")?;
+        let pin = op_container::GuestRuntimePin::deserialize(&value["guest_runtime"])?;
+        ensure!(
+            canonical_uuid(native_uuid)
+                && pin.pool_fsid == pool_fsid
+                && canonical_uuid(&pin.source_uuid)
+                && canonical_uuid(&pin.payload_uuid)
+                && pin.received_id.parse::<u64>().is_ok_and(|id| id >= 256)
+                && root_repair::valid_digest(&pin.manifest_sha256)
+                && root_repair::valid_digest(&pin.inventory_sha256)
+                && pin.payload_generation.parse::<u64>().is_ok_and(|n| n > 0),
+            "guest runtime successor has invalid native or received payload pins"
+        );
+        (
+            ReceiptKind::GuestRuntimeSuccessor {
+                instance: instance.to_owned(),
+                source_root_uuid: source_root_uuid.to_owned(),
+                native_uuid: native_uuid.to_owned(),
+                authority,
+                pin,
+            },
+            Vec::new(),
+        )
+    } else {
+        let changed = value["changed"]
+            .as_object()
+            .context("running-root receipt change list is absent")?;
+        let runner_sha256 = changed
+            .get(GUEST_RUNNER_PATH)
+            .and_then(|entry| entry["sha256"].as_str())
+            .context("running-root receipt runner digest is absent")?;
+        ensure!(
+            changed.len() == 1 && root_repair::valid_digest(runner_sha256),
+            "running-root receipt is not a runner-only successor"
+        );
+        (
+            ReceiptKind::RunningRootSuccessor {
+                instance: instance.to_owned(),
+                source_root_uuid: source_root_uuid.to_owned(),
+            },
+            vec![(GUEST_RUNNER_PATH.into(), runner_sha256.to_owned())],
+        )
+    };
     Ok(ReleaseReceiptPins {
         path: path
             .to_str()
@@ -247,11 +293,8 @@ fn parse_running_root_receipt(
         seed_id,
         seed_metadata_sha256: seed_metadata.to_owned(),
         pool_fsid: pool_fsid.to_owned(),
-        kind: ReceiptKind::RunningRootSuccessor {
-            instance: instance.to_owned(),
-            source_root_uuid: source_root_uuid.to_owned(),
-        },
-        binaries: vec![(GUEST_RUNNER_PATH.into(), runner_sha256.to_owned())],
+        kind,
+        binaries,
     })
 }
 
@@ -298,7 +341,10 @@ fn parse_release_receipt(
     let value: JsonValue = serde_json::from_slice(bytes)?;
     match value.get("kind") {
         None => {}
-        Some(kind) if kind.as_str() == Some(RUNNING_ROOT_RECEIPT_KIND) => {
+        Some(kind) if matches!(
+            kind.as_str(),
+            Some(RUNNING_ROOT_RECEIPT_KIND | GUEST_RUNTIME_RECEIPT_KIND)
+        ) => {
             return parse_running_root_receipt(path, expected_digest, &value);
         }
         Some(_) => anyhow::bail!("release receipt kind is not supported"),
@@ -421,13 +467,13 @@ fn find_release_receipt(digest: &str) -> anyhow::Result<ReleaseReceiptPins> {
     }
     ensure!(
         matches.len() == 1,
-        "finalized Golden receipt digest is absent or ambiguous"
+        "release receipt digest is absent or ambiguous"
     );
-    Ok(matches.pop().expect("one Golden receipt"))
+    Ok(matches.pop().expect("one release receipt"))
 }
 
 fn reread_release_receipt(plan: &UpgradePlan) -> anyhow::Result<Option<ReleaseReceiptPins>> {
-    plan.authority()?;
+    let authority = plan.authority()?;
     let Some(receipt_path) = plan.release_receipt_path.as_deref() else {
         ensure!(
             plan.release_receipt_sha256.is_none(),
@@ -448,21 +494,29 @@ fn reread_release_receipt(plan: &UpgradePlan) -> anyhow::Result<Option<ReleaseRe
             && receipt.seed_id == plan.new_seed_id
             && receipt.seed_metadata_sha256 == plan.new_seed_metadata_sha256
             && receipt.pool_fsid == plan.current.pool_fsid,
-        "upgrade plan differs from its finalized Golden receipt"
+        "upgrade plan differs from its pinned release receipt"
     );
-    if let ReceiptKind::RunningRootSuccessor {
-        instance,
-        source_root_uuid,
-    } = &receipt.kind
-    {
-        // A running-root seed is one guest's own state: only that guest's
-        // human self-upgrade, from the very root it was snapshotted from.
-        ensure!(
-            plan.authority()? == UpgradeAuthority::HumanSelf
+    match &receipt.kind {
+        ReceiptKind::Golden { .. } => {}
+        ReceiptKind::RunningRootSuccessor { instance, source_root_uuid } => ensure!(
+            authority == UpgradeAuthority::HumanSelf
                 && native_attachment::native_name(&plan.current.instance)? == instance
                 && plan.current.root.uuid == *source_root_uuid,
             "running-root receipt belongs to another guest, root or authority"
-        );
+        ),
+        ReceiptKind::GuestRuntimeSuccessor {
+            instance,
+            source_root_uuid,
+            native_uuid,
+            authority: expected,
+            ..
+        } => ensure!(
+            authority == *expected
+                && native_attachment::native_name(&plan.current.instance)? == instance
+                && plan.native_uuid == *native_uuid
+                && plan.current.root.uuid == *source_root_uuid,
+            "guest runtime successor belongs to another authority, instance or root"
+        ),
     }
     Ok(Some(receipt))
 }
@@ -539,12 +593,36 @@ fn read_seed_file(root: &File, path: &str, max_bytes: u64) -> anyhow::Result<Vec
     Ok(bytes)
 }
 
-fn verify_receipted_seed_files(receipt: &ReleaseReceiptPins) -> anyhow::Result<()> {
-    let root = open_absolute_directory(&Path::new(
-        "/var/lib/incus/storage-pools/3tched-pool/images",
-    )
-    .join(&receipt.seed_name)
-    .join("rootfs"))?;
+fn verify_receipted_seed_files(
+    receipt: &ReleaseReceiptPins,
+    location: &op_container::SeedLocation,
+    require_current: bool,
+) -> anyhow::Result<()> {
+    let seed = open_absolute_directory(
+        &Path::new("/var/lib/incus/storage-pools/3tched-pool/images").join(&receipt.seed_name),
+    )?;
+    if let ReceiptKind::GuestRuntimeSuccessor {
+        pin,
+        source_root_uuid,
+        authority,
+        ..
+    } = &receipt.kind
+    {
+        let (staged, parent) = btrfs_subvolume_pin(&seed, true)?;
+        ensure!(
+            staged.id == receipt.seed_id
+                && staged.uuid == receipt.seed_uuid
+                && parent == *uuid::Uuid::parse_str(source_root_uuid)?.as_bytes(),
+            "guest runtime successor is not a direct read-only snapshot of this root"
+        );
+        return op_container::verify_guest_runtime(
+            location,
+            pin,
+            *authority == UpgradeAuthority::ControlPlaneServiceSelf,
+            require_current,
+        );
+    }
+    let root = open_child_directory(&seed, "rootfs")?;
     for (path, expected) in &receipt.binaries {
         ensure!(
             hash_seed_file(&root, path, 512 * 1024 * 1024)? == *expected,
@@ -677,6 +755,7 @@ fn btrfs_fsid(file: &File) -> anyhow::Result<[u8; 16]> {
 
 fn btrfs_subvolume_pin(
     file: &File,
+    readonly: bool,
 ) -> anyhow::Result<(native_attachment::SubvolumePin, [u8; 16])> {
     ensure!(
         file.metadata()?.ino() == 256,
@@ -701,7 +780,7 @@ fn btrfs_subvolume_pin(
     let uuid: [u8; 16] = raw[296..312].try_into()?;
     let parent_uuid: [u8; 16] = raw[312..328].try_into()?;
     ensure!(
-        id >= 256 && uuid != [0; 16] && flags & 1 == 0,
+        id >= 256 && uuid != [0; 16] && (flags & 1 != 0) == readonly,
         "native identity subvolume pin or write policy is invalid"
     );
     Ok((
@@ -731,8 +810,8 @@ fn inspect_native_storage(name: &str, session_id: &str) -> anyhow::Result<Native
         btrfs_fsid(&root)? == pool_fsid && btrfs_fsid(&sled)? == pool_fsid,
         "native root and identity sled are not on the same Btrfs pool"
     );
-    let (root, root_parent_uuid) = btrfs_subvolume_pin(&root)?;
-    let (sled, _) = btrfs_subvolume_pin(&sled)?;
+    let (root, root_parent_uuid) = btrfs_subvolume_pin(&root, false)?;
+    let (sled, _) = btrfs_subvolume_pin(&sled, false)?;
     ensure!(
         root.uuid != sled.uuid && root.id != sled.id && root_parent_uuid != [0; 16],
         "native root/sled separation or Golden ancestry is absent"
@@ -774,7 +853,7 @@ impl UpgradePlan {
                             .release_receipt_sha256
                             .as_deref()
                             .is_some_and(root_repair::valid_digest),
-                    "configured service upgrade lacks its finalized Golden receipt pin"
+                    "configured service upgrade lacks its release receipt pin"
                 );
                 Ok(UpgradeAuthority::ControlPlaneServiceSelf)
             }
@@ -953,6 +1032,12 @@ async fn admitted(
     }
     match authority {
         UpgradeAuthority::HumanSelf => {
+            ensure!(
+                control_plane_chatbot_session_id().as_deref() != Some(plan.session_id.as_str())
+                    && configured_chatbot_key().as_deref()
+                        != Some(plan.current.wireguard_pubkey.as_str()),
+                "the configured service cannot use human upgrade authority"
+            );
             if require_live_binding || !receipt_pinned_human {
                 native_attachment::admit_target(
                     engine,
@@ -1020,6 +1105,10 @@ async fn admitted(
                     && plan.current.creation_operation_id.is_none()
                     && plan.current.wireguard_pubkey == sled.wireguard_pubkey
                     && plan.current.session_id == sled.session_id
+                    && sled.instance.as_ref().is_some_and(|bound| {
+                        bound.name == instance.name
+                            && instance_uuid(bound) == Some(plan.native_uuid.as_str())
+                    })
                     && crate::identity_binding::configured_chatbot_instance_matches(
                         &sled,
                         &instance,
@@ -1068,7 +1157,7 @@ async fn build_receipt_plan(
             && sled.session_id == actor.session_id
             && sled.genesis.as_deref() == Some(actor.genesis)
             && (service_self || human_self),
-        "Golden native-root upgrade requires the active same-identity human or configured chatbot caller"
+        "native-root upgrade requires the active same-identity human or configured chatbot caller"
     );
     let bound = sled
         .instance
@@ -1096,13 +1185,9 @@ async fn build_receipt_plan(
     })
     .await??;
     ensure!(
-        !service_self || matches!(receipt.kind, ReceiptKind::Golden { .. }),
-        "the configured service upgrades only from a finalized Golden receipt"
-    );
-    ensure!(
         storage.pool_fsid == receipt.pool_fsid
             && storage.root_parent_uuid != receipt.seed_uuid,
-        "Golden receipt belongs to another pool or the selected release already lacks its journal"
+        "release receipt belongs to another pool or the selected release already lacks its journal"
     );
     let config = raw["config"]
         .as_object()
@@ -1466,11 +1551,9 @@ async fn verify_recovery_state(
     );
     let receipt = reread_release_receipt(plan)?
         .context("native-root recovery release receipt is absent")?;
-    tokio::task::spawn_blocking({
-        let receipt = receipt.clone();
-        move || verify_receipted_seed_files(&receipt)
-    })
-    .await??;
+    let location = plan.location(false)?;
+    tokio::task::spawn_blocking(move || verify_receipted_seed_files(&receipt, &location, false))
+        .await??;
 
     let name = native_attachment::native_name(&plan.current.instance)?.to_owned();
     let native = IncusRootRepairBackend::local();
@@ -1682,7 +1765,7 @@ pub(super) async fn upgrade(
 ) -> anyhow::Result<JsonValue> {
     ensure!(
         input.plan_sha256.is_some() ^ input.release_receipt_sha256.is_some(),
-        "supply exactly one human plan digest or own-identity Golden receipt digest"
+        "supply exactly one human plan digest or own-identity release receipt digest"
     );
     let sid = actor.session_id.to_owned();
     engine.retain(store.lifecycle_lock(&sid).await.lock_owned().await);
@@ -1710,14 +1793,14 @@ pub(super) async fn upgrade(
         )?;
         ensure!(
             plan.authority()? == UpgradeAuthority::HumanSelf,
-            "configured service upgrades must select a finalized Golden receipt"
+            "configured service upgrades must select a release receipt"
         );
         (plan, plan_digest)
     } else {
         let receipt_digest = input
             .release_receipt_sha256
             .as_deref()
-            .context("own-identity Golden receipt digest absent")?;
+            .context("own-identity release receipt digest absent")?;
         let retained = previous
             .as_ref()
             .map(|journal| -> anyhow::Result<Option<(UpgradePlan, String)>> {
@@ -1748,15 +1831,23 @@ pub(super) async fn upgrade(
         }
     };
     upgrade_stage("validate plan", plan.validate())?;
-    if plan.release_receipt_sha256.is_some() {
-        let receipt = upgrade_stage(
-            "validate Golden receipt",
-            reread_release_receipt(&plan)
-                .and_then(|receipt| receipt.context("upgrade Golden receipt absent")),
-        )?;
+    let operation = format!("native-upgrade-{digest}");
+    let replayed = previous
+        .as_ref()
+        .is_some_and(|journal| journal.operation_id == operation);
+    if let Some(receipt) = upgrade_stage("validate release receipt", reread_release_receipt(&plan))? {
+        ensure!(
+            !matches!(receipt.kind, ReceiptKind::GuestRuntimeSuccessor { .. })
+                || input.release_receipt_sha256.is_some(),
+            "guest runtime upgrades require the explicit successor receipt"
+        );
+        let location = plan.location(false)?;
         upgrade_stage(
-            "verify Golden guest bytes",
-            tokio::task::spawn_blocking(move || verify_receipted_seed_files(&receipt)).await?,
+            "verify receipted guest bytes",
+            tokio::task::spawn_blocking(move || {
+                verify_receipted_seed_files(&receipt, &location, !replayed)
+            })
+            .await?,
         )?;
     }
     upgrade_stage(
@@ -1767,10 +1858,6 @@ pub(super) async fn upgrade(
         "check identity publication",
         preflight_native_identity_effect().await,
     )?;
-    let operation = format!("native-upgrade-{digest}");
-    let replayed = previous
-        .as_ref()
-        .is_some_and(|journal| journal.operation_id == operation);
     let live_receipt_replay = replayed
         && plan.release_receipt_sha256.is_some()
         && !engine.resume_root_upgrade;

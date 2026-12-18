@@ -1,7 +1,9 @@
 #!/bin/sh
 # Step 3: provision ONE identity container (the container IS the identity).
 #   30-provision-container.sh new <wireguard_pubkey> <issued_identity.iid1> [NAME]
-#       fresh container from the sealed seed + new identity sled volume
+#       ordinary guest only: approved clean OS + current received runtime
+#   30-provision-container.sh new-control-plane <wireguard_pubkey> <issued_identity.iid1>
+#       configured service only: separately pinned Ubuntu Resolute + same runtime
 #   30-provision-container.sh complete <NAME>
 #       an existing container that already carries its identity sled
 #       (e.g. 3xcontrolchatbot): verify the sled, set the session labels and
@@ -10,45 +12,112 @@
 #   complete --plugins-bus SESSION   (print plan digest; no changes)
 #   complete --plugins-bus SESSION SHA256   (apply approved digest once)
 # Pin GUEST_NATIVE_UUID and GUEST_ROOT_UUID from the approved identity binding.
-# Stop first; stage the receipted release, refresh the stopped root with 35/37,
+# Stop first; verify the guest clients already support the shared bus,
 # migrate, then start through the identity owner. Never start on an unknown
 # outcome. Restore the matching prior release and guest backups before rollback.
 # Nothing is started unless START=1. Nothing is deleted. A failure leaves the
-# stopped container for inspection (same contract as deploy/scripts/provision-container.sh).
+# stopped container for inspection. Never reuse an interrupted placeholder.
 if [ "${1:-}" = --subsidiary ]; then
   shift
   exec "$(dirname -- "$0")/31-provision-subsidiary.sh" "$@"
 fi
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+unset OP_REPO
 . "$(dirname -- "$0")/lib.sh"; need_root
-# A distribution base is not a guest. Check before any Incus or identity call,
-# including when the base was imported under an older deployment label.
-if [ "${1:-}" = new ]; then
-  case $SEED_NAME in */*|*-clean|*-clean-*|@import-*) fail 'compose the distribution and runtime before admission';; esac
-  seed_path "$SEED_DIR/metadata.yaml"
-  [ -f "$SEED_DIR/metadata.yaml" ] && [ "$(btrfs property get -ts "$SEED_DIR" ro)" = ro=true ] ||
-    fail 'expected a sealed deployment root'
-  if grep -Eq '^[[:space:]]*distro_only:[[:space:]]*"?true"?' "$SEED_DIR/metadata.yaml"; then
-    fail 'a distro-only base is not an assembled guest root'
-  else
-    [ "$?" = 1 ] || fail 'cannot read deployment metadata'
-  fi
-  seed_path "$SEED_DIR/rootfs"
-  case $(readlink "$SEED_DIR/rootfs/sbin/init") in */systemd) ;; *) fail 'new guests require systemd';; esac
-  for program in 3tched-fs op-grpc-bridge; do
-    binary=$SEED_DIR/rootfs/usr/local/libexec/op-dbus/bin/$program
-    seed_path "$binary"
-    [ -f "$binary" ] && [ -x "$binary" ] || fail 'guest runtime absent; compose before admission'
+# The same root-controlled deployment settings as the host bridge. Read
+# only the required files, not the entire environment or secret store.
+operator_setting() {
+  for dir in /etc /etc/op-dbus /etc/op-dbus/env; do
+    case $(stat -c %u:%g:%a -- "$dir") in
+      0:0:[0-7][0145][0145]) ;;
+      *) fail 'unprotected deployment settings directory';;
+    esac
   done
+  path=/etc/op-dbus/env/$1
+  seed_path "$path"
+  [ -f "$path" ] && [ -s "$path" ] || fail "missing deployment setting: $1"
+  case $1:$(stat -c %u:%g:%a:%h "$path") in
+    *:0:0:600:1|op-chatbot-*:0:0:64[04]:1) ;;
+    *) fail "unsafe deployment setting: $1";;
+  esac
+  cat -- "$path"
+}
+require_host_tool "$BIN_ACCEPT"
+session_of() {
+  derived=$("$BIN_ACCEPT" derive --pubkey "$1") || fail 'cannot derive identity'
+  session=${derived%% *}
+  [ "${#session}" = 36 ] && printf '%s\n' "$session" | grep -Eq '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' ||
+    fail 'noncanonical session'
+  printf '%s\n' "$session"
+}
+require_resolute() {
+  seed_path "$1/rootfs"
+  guest_release "$1/rootfs"
+  id=$(guest_release_field ID) || fail 'invalid OS declaration'
+  version=$(guest_release_field VERSION_ID) || fail 'invalid OS version'
+  codename=$(guest_release_field VERSION_CODENAME) || fail 'invalid OS codename'
+  [ "$id" = ubuntu ] && [ "$version" = 26.04 ] && [ "$codename" = resolute ] ||
+    fail 'the configured control-plane service requires Ubuntu 26.04 Resolute'
+}
+if [ "${1:-}" = new ] || [ "${1:-}" = new-control-plane ]; then
+  [ "$#" = 3 ] || { [ "$1" = new ] && [ "$#" = 4 ]; } || fail 'expected pubkey, IID1 and (ordinary only) optional NAME'
+  KEY=${2:?pubkey}; ISSUED=${3:?issued_identity.iid1}
+  CHATBOT_KEY=$(operator_setting op-chatbot-wireguard-pubkey)
+  printf '%s\n' "$CHATBOT_KEY" | grep -Eq '^[A-Za-z0-9+/]{43}=$' &&
+    [ "${#CHATBOT_KEY}" = 44 ] && [ ! -e /etc/op-dbus/secrets/op-chatbot-wireguard-pubkey ] ||
+    fail 'ambiguous control-plane identity configuration'
+  SESSION=$(session_of "$KEY")
+  CONTROL=$(session_of "$CHATBOT_KEY")
+  if [ "$1" = new-control-plane ]; then
+    [ "$KEY" = "$CHATBOT_KEY" ] && [ "$SESSION" = "$CONTROL" ] ||
+      fail 'only the configured service identity may use the control-plane owner'
+    selection=op-identity-control-plane
+    NAME=Malkovich
+  else
+    [ "$KEY" != "$CHATBOT_KEY" ] && [ "$SESSION" != "$CONTROL" ] ||
+      fail 'configured control-plane identity requires its dedicated provisioning owner'
+    selection=op-identity-distro
+    NAME=${4:-}
+    [ "$NAME" != Malkovich ] || fail 'reserved container name'
+  fi
+  SEED_NAME=$(operator_setting "$selection-seed-name")
+  SEED_UUID=$(operator_setting "$selection-subvolume-uuid")
+  SEED_ID=$(operator_setting "$selection-subvolume-id")
+  SEED_SHA=$(operator_setting "$selection-metadata-sha256")
+  POOL_FSID=$(operator_setting op-identity-pool-fsid)
+  require_guest_payload
+  case $SEED_NAME in @*[!A-Za-z0-9._-]*|@|@import-*|@golden-*) fail 'unsafe distribution name';; @*) ;; *) fail 'expected a distribution image';; esac
+  SEED_DIR=$POOL_DIR/images/$SEED_NAME
+  seed_path "$SEED_DIR/metadata.yaml"
+  [ "$(findmnt -rn -M "$POOL_DIR" -o UUID)" = "$POOL_FSID" ] &&
+    [ "$(findmnt -rn -T "$SEED_DIR" -o TARGET)" = "$POOL_DIR" ] &&
+    [ "$(btrfs property get -ts "$SEED_DIR" ro)" = ro=true ] &&
+    [ "$(btrfs subvolume show "$SEED_DIR" | awk '$1=="UUID:" {print $2}')" = "$SEED_UUID" ] &&
+    [ "$(btrfs inspect-internal rootid "$SEED_DIR")" = "$SEED_ID" ] &&
+    [ -f "$SEED_DIR/metadata.yaml" ] && [ "$(sha256sum <"$SEED_DIR/metadata.yaml")" = "$SEED_SHA  -" ] &&
+    grep -qxF '  distro_only: "true"' "$SEED_DIR/metadata.yaml" || fail 'wrong pinned distribution'
+  if [ "$1" = new-control-plane ]; then require_resolute "$SEED_DIR"; fi
+  TRUST=/etc/op-dbus/decoy-trust.json
+  CATALOG=/var/lib/opdbus/plugin-blobs
+  [ "$(sha256sum <"$CATALOG/.manifest.json")" = "$(jq -er .catalog_manifest_sha256 "$GUEST_PAYLOAD/manifest.json")  -" ] ||
+    fail 'selected guest runtime does not match the mounted plugin catalog'
+  incus() { command incus --force-local --project default "$@"; }
+else
+  CHATBOT_KEY=
+  if [ -e /etc/op-dbus/env/op-chatbot-wireguard-pubkey ]; then
+    CHATBOT_KEY=$(operator_setting op-chatbot-wireguard-pubkey)
+  fi
 fi
-. /etc/profile.d/op-dbus-env.sh 2>/dev/null || true
-CHATBOT_KEY=${OP_CHATBOT_WIREGUARD_PUBKEY:-}
+unset OP_CHATBOT_TUNNEL_LEGACY
+if [ "${1:-}" != new ] && [ -e /etc/op-dbus/env/op-chatbot-tunnel-legacy ]; then
+  OP_CHATBOT_TUNNEL_LEGACY=$(operator_setting op-chatbot-tunnel-legacy)
+fi
 [ -r "$TRUST" ] || fail "decoy trust store $TRUST absent"
 # Unprivileged (isolated idmap) containers must traverse the pool containers
 # dir to mount their credentials; Incus creates it 0711. 0700 makes every start
 # fail with "Permission denied ... .incus-systemd-credentials".
 [ "$(stat -c %a "$POOL_DIR/containers")" = 711 ] || fail "$POOL_DIR/containers is mode $(stat -c %a "$POOL_DIR/containers"), Incus needs 0711"
 
-session_of() { "$BIN_ACCEPT" derive --pubkey "$1" | awk '{print $1}'; }
 dev_has() { incus config device get "$1" "$2" type >/dev/null 2>&1; }
 dev_add() { n=$1; d=$2; shift 2
   if dev_has "$n" "$d"; then echo "  device $d present"; else incus config device add "$n" "$d" "$@" >/dev/null; echo "  + device $d $*"; fi; }
@@ -60,8 +129,9 @@ verify_sled() { # dir session key
     || { rm -f "$t"; fail "issued identity does not verify for this key"; }
   cmp -s "$t" "$1/sealed_id" || { rm -f "$t"; fail "sled sealed_id differs from the decoy-issued identity"; }
   rm -f "$t"; echo "  sled verified (IID1 vs trust store, sealed_id matches)"; }
-wire_devices() { # name
+wire_devices() { # name, operation
   n=$1; RUNDIR=/run/opdbus/ct/$n
+  seed_path "$RUNDIR/bus"; seed_path "$RUNDIR/tunnel"
   # bus and optional control tunnel are mounted inside the opdbus-run disk; with idmapped
   # mounts Incus does not create nested targets, so start fails without them.
   install -d -m 0755 "$RUNDIR" "$RUNDIR/bus" "$RUNDIR/tunnel"
@@ -80,11 +150,18 @@ wire_devices() { # name
   # pair is the one the host bridge admits (runtime_identity_native.rs).
   dev_add "$n" catalog disk source="$CATALOG" path=/var/lib/opdbus/plugin-blobs readonly=true shift=true
   dev_add "$n" decoy-trust disk source="$TRUST" path=/etc/op-dbus/decoy-trust.json readonly=true shift=true
-  # The guest-ui door owns the mounted browser carrier.
-  OP_UI_LISTEN=${OP_UI_LISTEN:-127.0.0.1:8443}
-  python3 "$HERE/browser-port.py" "$SESSION" "$OP_UI_LISTEN" "$DIR"
-  if [ -n "${OP_UI_LISTEN:-}" ]; then
-    printf '%s\n' "$OP_UI_LISTEN" | incus file push --uid 0 --gid 0 --mode 0600 - "$n/etc/op-dbus/env/OP_UI_LISTEN" ||
+  # The mounted browser carrier needs no per-guest port. The native owner
+  # has already installed and verified the listener inside every new root.
+  seed_path "$DIR/session_id"
+  [ "$DIR" = "/var/lib/incus/storage-pools/3tched-pool/custom/default_identity-$SESSION" ] &&
+    [ "$(cat "$DIR/session_id")" = "$SESSION" ] || fail 'unexpected listener volume'
+  listener=$(mktemp "$DIR/.OP_UI_LISTEN.XXXXXXXX")
+  printf '%s\n' '127.0.0.1:8443' >"$listener"
+  chmod 0644 "$listener"; sync -f "$listener"
+  mv -T -- "$listener" "$DIR/OP_UI_LISTEN"
+  rm -f -- "$DIR/browser_port"; sync -f "$DIR"
+  if [ "$2" = complete ]; then
+    incus file push --uid 0 --gid 0 --mode 0600 - "$n/etc/op-dbus/env/OP_UI_LISTEN" <"$DIR/OP_UI_LISTEN" ||
       fail "could not write the UI door address into $n"
   fi
   if [ "$(incus config get "$n" user.opdbus.wireguard_public_key)" = "$CHATBOT_KEY" ] && [ -n "$CHATBOT_KEY" ]; then
@@ -94,8 +171,8 @@ wire_devices() { # name
     else
       echo "  chatbot uses the mounted browser carrier (no tunnel.sock); set OP_CHATBOT_TUNNEL_LEGACY=1 to keep framed 8090"
     fi
-  else
-    dev_has "$n" tunnel && fail "refusing browser provisioning for a container with a control tunnel"
+  elif dev_has "$n" tunnel; then
+    fail "refusing browser provisioning for a container with a control tunnel"
   fi; }
 
 if [ "${1:-}" = complete ] && [ "${2:-}" = --plugins-bus ]; then
@@ -190,7 +267,6 @@ if [ "${1:-}" = complete ] && [ "${2:-}" = --plugins-bus ]; then
   echo "$NAME offline migration recorded in $record; not started"
   exit 0
 fi
-mkdir -p "$LOGDIR"
 [ -S /run/opdbus/bus/plugins.sock ] || fail "shared plugins bus is absent"
 [ -r "$CATALOG/.manifest.json" ] || fail "sealed catalog $CATALOG absent"
 case ${1:-} in
@@ -210,6 +286,9 @@ complete)
   incus() { command incus --force-local --project default "$@"; }
   SLED=$(incus config device get "$NAME" sled source 2>/dev/null) || fail "$NAME has no sled device"
   SESSION=${SLED#identity-}; DIR=$POOL_DIR/custom/default_$SLED
+  [ "$SLED" = "identity-$SESSION" ] && [ "${#SESSION}" = 36 ] &&
+    printf '%s\n' "$SESSION" | grep -Eq '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' || fail 'invalid identity volume'
+  seed_path "$DIR"
   KEY=$(incus config get "$NAME" user.opdbus.wireguard_public_key)
   [ -n "$KEY" ] || KEY=$(sed -n 's/.*"wireguard_pubkey"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$DIR/identity_sled.json" | head -n1)
   [ -n "$KEY" ] || fail "no key for $NAME (config or sled identity_sled.json)"
@@ -219,61 +298,89 @@ complete)
   [ -z "$others" ] || fail "session $SESSION already labelled on: $others (must be exactly one)"
   incus config set "$NAME" user.opdbus.session_id="$SESSION" user.opdbus.wireguard_public_key="$KEY"
   echo "  labels user.opdbus.session_id / wireguard_public_key set"
-  wire_devices "$NAME"
+  wire_devices "$NAME" complete
   ;;
-new)
-  KEY=${2:?pubkey}; ISSUED=${3:?issued_identity.iid1}
-  SESSION=$(session_of "$KEY"); [ -n "$SESSION" ] || fail "cannot derive session"
-  [ -z "$(labelled "$SESSION")" ] || fail "session $SESSION already has a container"
-  NAME=${4:-}
+new|new-control-plane)
+  # Verify the exact issued envelope before reserving an instance. Keep the
+  # verified bytes private and reuse them, never reopen a caller-owned input.
+  [ -f "$ISSUED" ] && [ ! -L "$ISSUED" ] || fail 'expected a regular issued identity'
+  private=$(mktemp -d /run/opdbus/guest-admit.XXXXXXXX)
+  trap 'rm -rf -- "$private"' EXIT
+  install -m 0600 -- "$ISSUED" "$private/issued_identity.iid1"
+  "$BIN_ACCEPT" --issued "$private/issued_identity.iid1" --pubkey "$KEY" --trust-store "$TRUST" --out "$private/sealed_id" >/dev/null
+  SLED=identity-$SESSION
+  DIR=$POOL_DIR/custom/default_$SLED
+  seed_path "$DIR"
+  owners=$(labelled "$SESSION")
+  [ -z "$owners" ] && [ ! -e "$DIR" ] || fail 'the session already has a container or identity volume'
   if [ -z "$NAME" ]; then
-    last=$(incus list -f csv -c n | sed -n 's/^ID-\([1-9][0-9]*\)$/\1/p' | sort -n | tail -n1); NAME=ID-$(( ${last:-0} + 1 ))
+    names=$(incus list -f csv -c n)
+    last=$(printf '%s\n' "$names" | sed -n 's/^ID-\([1-9][0-9]*\)$/\1/p' | sort -n | tail -n1); NAME=ID-$(( ${last:-0} + 1 ))
   fi
-  incus info "$NAME" >/dev/null 2>&1 && fail "container $NAME already exists"
-  log "provisioning $NAME (session $SESSION) from $SEED_NAME on $POOL"
+  case $NAME in ''|*[!A-Za-z0-9_-]*|-*) fail 'invalid container name';; esac
+  [ "${#NAME}" -le 63 ] || fail 'container name too long'
+  seed_path "$POOL_DIR/containers/$NAME"
+  [ ! -e "$POOL_DIR/containers/$NAME" ] || fail 'native root already exists'
+  seed_path "/run/opdbus/ct/$NAME"
+  [ ! -e "/run/opdbus/ct/$NAME" ] || fail 'per-instance runtime path already exists'
+  log "provisioning $NAME from $SEED_NAME on $POOL"
+  # Incus exclusively creates the stopped placeholder. Only the native
+  # storage owner may replace it, after verifying the private composition.
+  # Keep the new root under the identity owner's storage syscall policy.
+  deny='ioctl errno 1 [1,0x4008941a,SCMP_CMP_MASKED_EQ,0xffffffff]
+ioctl errno 1 [1,0x5000940f,SCMP_CMP_MASKED_EQ,0xffffffff]
+ioctl errno 1 [1,0x5000943f,SCMP_CMP_MASKED_EQ,0xffffffff]'
   incus create --empty "$NAME" -s "$POOL" --no-profiles -c boot.autostart=false \
     -c security.privileged=false -c security.nesting=false -c security.idmap.isolated=true \
+    -c security.protection.shift=true -c security.syscalls.deny_default=true -c "security.syscalls.deny=$deny" \
     -c "user.opdbus.session_id=$SESSION" -c "user.opdbus.wireguard_public_key=$KEY" \
-    -c "raw.lxc=lxc.uts.name = $SESSION
-lxc.mount.auto = cgroup2:force" </dev/null   # incus reads stdin as config when it is not a tty
-  if [ "$SEED_NAME" = @seed ]; then
-    "$BIN_OP_CONTAINER" from-seed "$NAME"
-  else
-    # op-container only knows images/@seed: same CoW-snapshot swap by hand.
-    C=$POOL_DIR/containers/$NAME; cp -a "$C/backup.yaml" "/tmp/$NAME.backup.yaml" 2>/dev/null || true
-    [ -z "$(ls -A "$C" | grep -vx -e backup.yaml -e rootfs -e templates)" ] || fail "$C is not an empty placeholder"
-    btrfs subvolume delete "$C" >/dev/null           # the empty placeholder incus just created
-    btrfs subvolume snapshot "$SEED_DIR" "$C" >/dev/null
-    [ -f "/tmp/$NAME.backup.yaml" ] && cp -a "/tmp/$NAME.backup.yaml" "$C/backup.yaml"
-    echo "$SESSION" >"$C/rootfs/etc/hostname"
-    # The hostname is the session id; resolve it and localhost locally.
-    H=$C/rootfs/etc/hosts
-    if ! grep -qE '^127\.0\.0\.1[[:space:]]+localhost' "$H" 2>/dev/null; then
-      { echo "127.0.0.1 localhost"; cat "$H" 2>/dev/null; } >"$H.new" && mv "$H.new" "$H"
-    fi
-    grep -q "[[:space:]]$SESSION\$" "$H" || echo "127.0.1.1 $SESSION" >>"$H"
-  fi
-  SLED=identity-$SESSION
+    -c "user.opdbus.guest_runtime=$GUEST_RUNTIME_PIN" \
+    -c "raw.lxc=lxc.uts.name = $SESSION" </dev/null
+  incus query "/1.0/instances/$NAME?project=default" |
+    jq -e --arg sid "$SESSION" --arg name "$NAME" --argjson pin "$GUEST_RUNTIME_PIN" '
+      .name==$name and .status=="Stopped" and .profiles==[] and .config["user.opdbus.session_id"]==$sid
+      and (.config["user.opdbus.guest_runtime"]|fromjson)==$pin and .expanded_devices.root.pool=="3tched-pool"
+    ' >/dev/null || fail 'new native placeholder differs from intent'
+  "$BIN_OP_CONTAINER" from-distro "$NAME" "$SEED_NAME" "$SEED_UUID" "$SEED_ID" "$SEED_SHA" "$GUEST_PAYLOAD_SHA256" "$SESSION" |
+    jq -e --argjson pin "$GUEST_RUNTIME_PIN" --arg seed "$SEED_UUID" --arg name "$NAME" \
+      '.name==$name and .seed_uuid==$seed and .guest_runtime==$pin' >/dev/null ||
+    fail 'native composition did not complete as approved; keep stopped'
+  if [ "$1" = new-control-plane ]; then require_resolute "$POOL_DIR/containers/$NAME"; fi
   incus storage volume create "$POOL" "$SLED" >/dev/null
-  DIR=$POOL_DIR/custom/default_$SLED; [ -d "$DIR" ] || fail "sled $DIR absent"
+  seed_path "$DIR"
+  entries=$(find "$DIR" -mindepth 1 -print -quit)
+  [ -d "$DIR" ] && [ -z "$entries" ] || fail 'new identity volume absent or not empty'
   printf '%s\n' "$SESSION" >"$DIR/session_id"
-  printf '%s\n' "$KEY" >"$DIR/wireguard_pubkey"        # public; read by the nextdns service
-  install -m 0600 "$ISSUED" "$DIR/issued_identity.iid1"
-  "$BIN_ACCEPT" --issued "$ISSUED" --pubkey "$KEY" --trust-store "$TRUST" --out "$DIR/sealed_id" >/dev/null
+  printf '%s\n' "$KEY" >"$DIR/wireguard_pubkey"
+  install -m 0600 "$private/issued_identity.iid1" "$DIR/issued_identity.iid1"
+  install -m 0640 "$private/sealed_id" "$DIR/sealed_id"
   install -d -m 0700 "$DIR/ledger"
   # Personal memory + soul store (memory/cozo), opened only by the host bridge
   # (cognitive-memory-rocksdb); nocow before any file exists.
   install -d -m 0700 "$DIR/memory"; chattr +C "$DIR/memory" 2>/dev/null || true
   incus config device add "$NAME" sled disk pool="$POOL" source="$SLED" path=/agent/user readonly=true >/dev/null
-  wire_devices "$NAME"
+  wire_devices "$NAME" "$1"
   ;;
-*) fail "usage: $0 new <pubkey> <iid1> [NAME] | complete <NAME>" ;;
+*) fail "usage: $0 new <pubkey> <iid1> [NAME] | new-control-plane <pubkey> <iid1> | complete <NAME>" ;;
 esac
 
 if [ "${START:-0}" = 1 ]; then
   incus start "$NAME"; log "started $NAME"
   # NIC-less BPF egress for every container, not only ID-* (owner 2026-11-23).
   "$REPO/deploy/runit/ct-egress-bpf/install.sh" "$NAME"
+  if [ "$1" = new-control-plane ]; then
+    [ "$(incus config device get "$NAME" opdbus-run source)" = "$RUNDIR" ] || fail 'unexpected control-plane certificate source'
+    cert=$RUNDIR/door.crt
+    i=0
+    until [ -s "$cert" ]; do
+      i=$((i + 1)); [ "$i" -lt 60 ] || fail 'public door certificate did not appear'
+      sleep 1
+    done
+    seed_path "$cert"
+    [ -f "$cert" ] && [ "$(stat -c %h "$cert")" = 1 ] || fail 'unsafe public certificate'
+    dd if="$cert" iflag=nofollow,nonblock bs=16384 count=1 status=none |
+      openssl x509 -noout -fingerprint -sha256
+  fi
 else
   log "$NAME provisioned, NOT started (START=1 to start)"
 fi

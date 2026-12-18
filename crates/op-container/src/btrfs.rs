@@ -29,6 +29,8 @@ pub struct SubvolumeInfo {
     pub flags: u64,
     pub uuid: [u8; 16],
     pub parent_uuid: [u8; 16],
+    pub received_uuid: [u8; 16],
+    pub generation: u64,
 }
 
 pub fn open_absolute_dir(path: &Path) -> Result<File> {
@@ -166,6 +168,8 @@ pub fn subvolume_info(file: &File) -> Result<SubvolumeInfo> {
         flags: u64::from_ne_bytes(raw[288..296].try_into()?),
         uuid: raw[296..312].try_into()?,
         parent_uuid: raw[312..328].try_into()?,
+        received_uuid: raw[328..344].try_into()?,
+        generation: u64::from_ne_bytes(raw[280..288].try_into()?),
     })
 }
 

@@ -107,11 +107,11 @@ pub struct ExecuteInOwnedContainerOutput {
     pub replayed: bool,
 }
 
-/// Upgrade only the verified caller's existing native root. Legacy human
-/// callers may submit an externally approved plan digest. A human or the
-/// configured control-plane service may submit a finalized Golden receipt
-/// digest; the sealed owner derives and journals the same-identity plan
-/// without accepting a target identity.
+/// Upgrade only the verified caller's existing native root. A human or the
+/// configured control-plane service can apply the shared runtime using a
+/// guest-runtime-successor receipt bound to its own role, instance UUID and
+/// current root. The owner journals the exchange and retains the old root.
+/// Whole-OS replacement remains a separate explicit choice.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UpgradeOwnNativeRootInput {
@@ -120,8 +120,10 @@ pub struct UpgradeOwnNativeRootInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))]
     pub plan_sha256: Option<String>,
-    /// Same-identity path: digest of the finalized Golden receipt. The sealed
-    /// owner derives the target-less plan from the verified current identity.
+    /// Digest of the operator-staged guest-runtime-successor receipt with
+    /// the approved received payload, or a finalized Golden whole-OS receipt.
+    /// A legacy running-root-successor receipt is human-only. No target,
+    /// payload path or role is accepted from the caller.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))]
     pub release_receipt_sha256: Option<String>,
@@ -560,6 +562,8 @@ pub(crate) fn identity_sled_schema() -> PluginSchema {
     pub struct PrepareContainerInput {
         pub wireguard_pubkey: String,
         pub operation_id: String,
+        /// Only create_subsidiary creates a private native root from the
+        /// operator-approved distro and shared runtime. Replays inspect it.
         #[serde(default)]
         pub creation_mode: ContainerCreationMode,
         #[serde(default)]
@@ -587,9 +591,9 @@ pub(crate) fn identity_sled_schema() -> PluginSchema {
         /// WireGuard public key (base64). Session UUID remains key-derived;
         /// native names come from the durable creation binding.
         pub wireguard_pubkey: String,
-        /// Digest of the root-owned version-2 external adoption plan. The
-        /// bridge only verifies prepared storage/native state and atomically
-        /// writes fresh same-key records; it never composes or mounts roots.
+        /// Digest of the root-owned adoption plan. This step verifies
+        /// prepared storage and records the same-key native binding; it
+        /// never reapplies a runtime or replaces an existing root.
         #[schemars(length(min = 64, max = 64), regex(pattern = "^[0-9a-f]{64}$"))]
         pub plan_sha256: String,
         #[serde(default)]

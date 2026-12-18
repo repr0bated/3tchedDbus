@@ -35,10 +35,9 @@ and operations on an existing identity are separate, authorized actions.
   `inspect_provision_preflight` only reports the expected revision and the previous instance.
   Both methods need the configured chatbot key (`clean.rs:588-592`) and a verified caller holding
   `mut.service.identity-sled.container.provision@v2` with its own committed identity
-  (`runtime_identity_seed.rs:84-111`). `upgrade_own_native_root` upgrades the caller's own human
-  root and requires `OP_IDENTITY_GOLDEN_*` to already name the new seed
-  (`runtime_identity_upgrade.rs:70-78`); it does not move that pin.
-* **Control-plane chatbot re-provision from `@seed`.** The one exception to the startup UUID
+  (`runtime_identity_seed.rs:84-111`). For an existing native root, use the
+  [same-instance upgrade](#same-instance-runtime-upgrade) instead of replacing its binding.
+* **Control-plane chatbot recovery.** The one exception to the startup UUID
   fence: when the volume's key and session are the configured chatbot
   (`OP_CONTROL_PLANE_CHATBOT_WIREGUARD_PUBKEY` / `OP_CONTROL_PLANE_CHATBOT_SESSION_ID`), the
   stored native UUID differs from the live one, and Incus has no instance with the stored name
@@ -49,15 +48,13 @@ and operations on an existing identity are separate, authorized actions.
   "control-plane chatbot re-provisioned under a new native UUID". The decoy-issued IID1 and
   `sealed_id` checks, the one-instance-per-session check and the key/actor-class checks are
   unchanged. Every other identity still gets "startup import cannot replace an existing native
-  identity UUID". For an approved replacement, retain the original keys, use
-  `30-provision-container.sh new` with the approved native name, then restart
-  the host bridge (`sv restart op-grpc-bridge`).
+  identity UUID". This is a separate control-plane recovery procedure, not
+  permission to use ordinary guest creation for the chatbot.
 * Malkovich is the configured control-plane chatbot. For an existing guest,
   resolve its native name and UUID from the current committed binding. Do not
   infer them from the display name or rename a guest to match it.
-  The systemd Ubuntu reference script (`deploy/scripts/provision-container.sh`)
-  historically selected `3tchedChatbot`, colliding with an old stopped
-  container on antix1 — hence the `NAME` parameter here.
+  For initial creation use `30-provision-container.sh new-control-plane`.
+  The name is fixed, not a way to select a role, image or privileges.
 * **Fresh host deployment:** resolve the configured control-plane instance
   from its committed binding. Verify its `opdbus-run` disk’s host `source`
   against the approved device record. Set `DOOR_CA_FILE` for `op-web-entry`
@@ -141,74 +138,132 @@ responses are marked `mock: true` and carry no live admission.
 
 ## Guest runtime distribution
 
-The organization controls two independent pins: a **clean distribution
-base** and a **received systemd runtime manifest SHA-256**. These are root
-deployment settings, not choices exposed to a user. The control-plane target
-is Ubuntu 26.04 Resolute Raccoon with systemd. The separate Gnoppix AI
-target needs authenticated media and the actual AI packages; the public
-Core XFCE ISO does not establish that. A clean base contains no 3tched
-runtime, user data or assigned hostname. `10-seed-acquire.sh` is a general
-acquisition utility, not proof of eligibility. See the
-[base requirements](../seed/README.md).
+The operator chooses a **sanitized distribution** and separately selects
+the **current received runtime**. The runtime contains the common 3tchedFS
+clients, shared plugins D-Bus wiring, guest UI, loopback and DNS support.
+One transfer per approved release serves all compatible Debian/Ubuntu-family
+systemd guests. Malkovich has its own Ubuntu 26.04 Resolute control-plane
+image pins, settings and privileges. Both initial creation and updates use
+the same common runtime, without sharing control-plane policy.
 
-1. On the artifact producer only, run
-   `sudo ./deploy/provisioning/15-publish-guest-runtime.sh ARTIFACT_ROOT EXECUTION_SHA256 SEAL_SHA256`
-   with the approved immutable artifact directory and reviewed execution
-   and catalog-seal receipt hashes. It validates the six guest programs,
-   container SPA, catalog, pinned NextDNS archive and systemd templates.
-   Only those guest files, configuration and a manifest enter the new
-   read-only Btrfs snapshot. The OS, build tree and credentials never enter
-   the send stream.
-2. The receiver retains `guest-payloads/<version>/payload` outside `images/`
-   on `3tched-pool`. Keep the printed `GUEST_PAYLOAD` and
-   `GUEST_PAYLOAD_SHA256` together in the root-controlled deployment policy.
-   Verify the received subvolume and manifest against the approved hash,
-   not an untrusted hash supplied with an image. `receipt.json` beside the
-   payload records the transfer. No release-slot selector or build machine
-   is needed to consume it.
-3. For an authorized private composition, pin the approved base UUID and
-   generation and the separate runtime path and manifest digest. From a
-   root operator shell at the repository root with these pins set, use a
-   fresh staging label:
+1. Prepare an immutable OS-only base using the [base requirements](../seed/README.md).
+   A raw live image is not a deployment root. For example, with the approved
+   raw image UUID and generation pinned, run as root from the repository:
    ```sh
-   BASE_UUID="$BASE_UUID" BASE_GENERATION="$BASE_GENERATION" \
-     GUEST_PAYLOAD="$GUEST_PAYLOAD" GUEST_PAYLOAD_SHA256="$GUEST_PAYLOAD_SHA256" \
-     deploy/seed/make-systemd-seed.sh compose @ubuntu-resolute-clean @ubuntu-resolute-deployment
+   export BASE_UUID BASE_GENERATION
+   deploy/seed/make-systemd-seed.sh check @gnoppix-26-11-xfce-live @gnoppix-26-11-xfce-clean
+   deploy/seed/make-systemd-seed.sh publish @gnoppix-26-11-xfce-live @gnoppix-26-11-xfce-clean
    ```
-   This assembles `guest-staging/@ubuntu-resolute-deployment/rootfs` with
-   private writable isolation. The installer reflinks and verifies runtime
-   files without changing either source. Do not publish a precomposed image
-   as a distribution base. The native identity owner supplies the hostname,
-   devices, trust and identity at admission.
+   Keep the raw import separate. Select the clean image by its own name,
+   subvolume UUID, subvolume ID and `metadata.yaml` SHA-256, not the raw
+   input's pins. Set the approved operator files in `/etc/op-dbus/env/`:
+   `op-identity-distro-seed-name`, `op-identity-distro-subvolume-uuid`,
+   `op-identity-distro-subvolume-id`, `op-identity-distro-metadata-sha256`
+   and `op-identity-pool-fsid`. These are not end-user choices.
+2. Publish once from the approved immutable artifact root, with the reviewed
+   execution and catalog-seal receipt hashes:
+   ```sh
+   deploy/provisioning/15-publish-guest-runtime.sh ARTIFACT_ROOT EXECUTION_SHA256 SEAL_SHA256
+   ```
+   Only the guest runtime and manifest travel by Btrfs send/receive, not an
+   OS, build tree, host policy, user data or credentials. Retain the read-only
+   `3tched-pool/guest-payloads/<version>/payload` and its transfer receipt.
+3. To check a candidate against an approved clean base before selection,
+   use `deploy/provisioning/15-publish-guest-runtime.sh check VERSION MANIFEST_SHA256 @SEED UUID ID METADATA_SHA256`.
+   Separately approve and select the received version:
+   ```sh
+   deploy/provisioning/15-publish-guest-runtime.sh select VERSION MANIFEST_SHA256
+   ```
+   Use the independently approved manifest digest. `op-container current-runtime`
+   reports the selected pins. Changing the selector does not upgrade a root,
+   start a guest, or require another transfer. Do not select by directory age
+   or by a guest-provided path.
+4. At authorized creation, the native owner uses the role's pinned clean
+   base and the selected runtime. The shared installer writes and verifies
+   runtime files in the private writable derivative only. No precomposed
+   shared image or per-guest transfer is needed. The identity owner supplies
+   the hostname, devices, trust and identity.
 
-A successful transfer or private composition is not proof of working DNS,
-network access, mounted views or identity admission. Retain the prior OS
-and runtime pins for rollback.
+A transfer, selection or staged root does not prove DNS, network access,
+mounted views, identity admission or boot readiness. Retain prior pins and
+their immutable sources.
+
+### Same-instance runtime upgrade
+
+For an approved existing guest, resolve its role, native instance name and
+Incus UUID from the current committed binding, and independently pin the
+current writable root's Btrfs UUID. Never infer a role from a display name.
+Choose `human` for a human self-upgrade or `control-plane` for the configured
+service's self-upgrade only. Keep the receipt and operation records private.
+
+```sh
+deploy/provisioning/18-stage-running-root-seed.sh ROLE INSTANCE NATIVE_UUID ROOT_UUID \
+  @NEW-SUCCESSOR /var/lib/opdbus-release/NEW-RECEIPT
+```
+
+Use fresh names. This is offline preparation, **not authorization**. It
+takes a crash-consistent snapshot of that one root in `guest-staging/`,
+installs the selected runtime, moves the root-only wrapper without
+replacement to the private `images/` directory, then seals it read-only
+before issuing a receipt. Its direct parent is still the approved root.
+A name under `images/` without a successful seal and receipt is not a
+published successor. It contains private guest state; never use it as a
+distribution or for another guest.
+It preserves per-instance data and role-specific configuration. The source
+is not quiesced: writes after the snapshot remain on the old volume. Arrange
+an appropriate maintenance window before staging. Do not reuse a partial
+stage or receipt directory after a failure.
+
+Check `completion.json` and `receipt.json`. The bound caller alone requests
+`identity_sled.upgrade_own_native_root` with the printed
+`release_receipt_sha256`. The native owner verifies the committed session,
+role, instance, native UUID, old root, sealed successor and runtime pins.
+The operator's role argument grants no privileges. The owner journals the
+stopped-instance exchange and retains the old root for rollback. Never
+swap roots manually, copy individual programs onto a stopped guest or
+change the bridge-wide Golden seed policy for this operation.
 
 ### Separate identity lifecycle operations
 
-`30-provision-container.sh new` refuses clean labels, `distro_only` bases
-and unprepared roots before any identity or Incus action. It is not a
-composition command. These procedures apply to already prepared roots and
-existing identities under the corresponding authorization.
+Use `30-provision-container.sh new <pubkey> <iid1> [NAME]` for ordinary
+initial creation. It rejects the configured service identity. Use
+`30-provision-container.sh new-control-plane <pubkey> <iid1>` for initial
+control-plane creation only. This command requires the authenticated key
+and derived session of the configured service and accepts no name argument.
+Neither command can change an identity's role, replace a binding or upgrade
+an existing guest.
+
+For Malkovich, pin a dedicated clean Ubuntu 26.04 Resolute image using
+these root-owned `0600` files under `/etc/op-dbus/env/`:
+
+- `op-identity-control-plane-seed-name`
+- `op-identity-control-plane-subvolume-uuid`
+- `op-identity-control-plane-subvolume-id`
+- `op-identity-control-plane-metadata-sha256`
+
+Both branches use `op-identity-pool-fsid` and the selected received
+runtime. The control-plane branch checks the distribution's own OS ID,
+version and codename, not its label. Never substitute the ordinary
+`op-identity-distro-*` pins or `@seed`. The same `op-container from-distro`
+installer supplies the common runtime before control-specific wiring.
+Keep the configured tunnel policy, read-only decoy trust and guest-issued
+door certificate separate from the distribution. Pin the public certificate
+from the verified service binding after authorized startup. This procedure
+does not replace the sealed control-plane identity owner.
 
 | step | script | what |
 |---|---|---|
-| 3 | `30-provision-container.sh new <pubkey> <iid1> [NAME]` | New container from the sealed seed + new identity sled volume, labels, devices. |
+| 3 | `30-provision-container.sh new <pubkey> <iid1> [NAME]` | Ordinary creation with approved distro, common runtime, writable root, identity sled, labels and devices. |
+| 3 | `30-provision-container.sh new-control-plane <pubkey> <iid1>` | Configured service only: Malkovich, dedicated Ubuntu pins and common runtime. |
 | 3 | `30-provision-container.sh complete <NAME>` | Verify an existing sled, set labels and add missing devices. Not for [legacy device migration](#stopped-guest-migration-operator-only). |
-| 3b | `35-refresh-binaries.sh <NAME>` | Refresh `3tched-fs`, `op-grpc-bridge` and `zcall` from a pinned, receipted release on a stopped root. Checks guest libc and keeps `.pre-<stamp>` backups. Does not install units or change devices. |
+| 3b | [Same-instance runtime upgrade](#same-instance-runtime-upgrade) | Stage a private successor; only the bound identity may request cutover. |
 | 3c | `sv/threetched-gateway` | **Host, before any bridge**: zero claw (`threetched`) in gateway mode on root-exclusive `127.0.0.1:844`. Pairing is off; do not issue a gateway token. |
 | 4 | `START=1 …` / `incus start <NAME>` | Start only through the authorized owner. Guest mounts bind with `CallerV1.BindCurrentContainer` before serving the browser carrier. |
 | 5 | `40-verify.sh [NAME]` | Read-only: seeds ro state, sled→container count (must be 1), devices, in-container service status, threetched gateway health. A leftover runtime-token file is reported and removed by the release. |
 
-`SEED_NAME` in legacy identity tools is an operator setting. It does not
-select the new distribution or runtime for an end user.
-
-"Registering with Incus": the seed is not an Incus *image*; it is a read-only subvolume
-in Incus volume layout (`metadata.yaml` + `rootfs/`) under `images/` on the pool.
-Containers are `incus create --empty` placeholders swapped for a writable CoW snapshot of
-the seed (`op-container from-seed` for `@seed`, `crates/op-container/src/seed.rs:56`;
-the same swap by hand for other seeds, in step 3).
+The distribution is a read-only subvolume in Incus volume layout
+(`metadata.yaml` + `rootfs/`) under `images/` on the pool. It is not an
+Incus image-server entry or an identity's writable root.
 
 ## Shared plugins bus
 
@@ -234,7 +289,9 @@ not cover profiles, mixed or duplicate mounts, retained roots or LXD.
 Run the guest helpers as root from `deploy/provisioning/`. Keep all plan
 output, approvals and receipts private.
 
-This is **transport maintenance only**. A dedicated, enabled `guest-ui`
+This is **transport maintenance only**. The installed guest clients must
+already support the shared bus. If they do not, stop and arrange a separately
+authorized compatible upgrade before migration. A dedicated, enabled `guest-ui`
 must already serve `127.0.0.1:8443` with its own configured TLS files and
 installed browser assets. A control-plane door on `8090` is not that
 listener. Do not configure a new listener, change ports or repurpose the
@@ -265,11 +322,9 @@ helper. The separate control tunnel and UI runners are not replaced.
 3. **Publish the host release once.** With all affected guests stopped and
    plans approved, retain the previous release and publish the approved
    build with `./dev-release.sh --apply` from the repository root. Require
-   successful publication and a ready shared plugins bus. Pin `GUEST_RELEASE`
-   to the immutable, receipted release directory, not the moving `current` link.
-4. **Refresh each stopped root.** With the same guest pins, run
-   `35-refresh-binaries.sh NAME`, then `37-browser-receiver.sh NAME`.
-   The latter updates only the managed FUSE transport, preserving both
+   successful publication and a ready shared plugins bus.
+4. **Refresh the managed transport only.** With the same guest pins, run
+   `37-browser-receiver.sh NAME` on the stopped guest. It preserves both
    mount paths (including an existing `/run/mounts/threetchedFS`), listener,
    TLS and UI settings. Retain the file backups. After start, require exactly
    one guest-owned secondary view, not both spellings of its path.
@@ -449,7 +504,10 @@ plus the in-image threetched duplicate-path fix (step 2 copies the fixed `3tched
 
 ## Rollback
 
-* Runtime or distro: select the prior approved pair for a fresh private
-  derivative. Never unseal a retained base, guest or received payload.
+* For future creation, select the prior approved distribution and received
+  runtime pins. Never unseal a retained base, guest or received payload.
+* For a same-instance exchange, preserve the native upgrade journal, receipt
+  and old volume. Reconcile the original operation through the identity
+  owner. Changing `current.json` does not roll back an exchanged root.
 * Labels/devices: `incus config unset <n> user.opdbus.session_id user.opdbus.wireguard_public_key`,
   `incus config device remove <n> <dev>`; prior config saved in `runs/<n>.config.before-<stamp>.yaml`.
