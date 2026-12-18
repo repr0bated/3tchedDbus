@@ -453,6 +453,11 @@ pub struct MemoryStoreInput {
     #[serde(default)]
     #[schemars(description = "Tags attached to the entry")]
     pub tags: Vec<String>,
+    #[serde(default)]
+    #[schemars(
+        description = "Also mirror this entry into the caller's Qdrant user_memory collection so memory_semantic_query finds it. Shared memory only: Personal memory is never vectorized."
+    )]
+    pub semantic: bool,
 }
 
 /// Typed input for `memory_retrieve`.

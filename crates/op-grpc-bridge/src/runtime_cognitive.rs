@@ -609,6 +609,13 @@ impl CognitiveBackend {
                 "personal memory has no vector index; use memory_query",
             ));
         }
+        // Owner rule (2026-12-14): Personal memory is never vectorized.
+        if method == "memory_store" && args.get("semantic").and_then(Value::as_bool) == Some(true)
+        {
+            return Err(RuntimeError::unsupported(
+                "personal memory is never vectorized; store without semantic",
+            ));
+        }
         let mut bound = args.clone();
         bind_memory(method, context, &mut bound)
             .map_err(|error| RuntimeError::denied(error.to_string()))?;
