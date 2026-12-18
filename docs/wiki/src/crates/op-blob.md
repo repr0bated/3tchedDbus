@@ -7,7 +7,7 @@
 | Path | `crates/op-blob` |
 | Package | `op-blob` |
 | Workspace member | yes |
-| Source lines | 3926 |
+| Source lines | 4193 |
 | Entry | `crates/op-blob/src/lib.rs` |
 
 ## Crate documentation
@@ -57,9 +57,9 @@ Divergences from the full workspace (documented, deliberate):
 - Plugin descriptor bytes are hand-encoded protobuf (`descriptor.rs`).
   Standard JSON well-known descriptors come from prost-reflect's built-ins.
 
-## Top-level modules (10)
+## Top-level modules (11)
 
-`adapter`, `blob`, `btrfs`, `catalog`, `demo`, `descriptor`, `identity`, `json_schema_proto`, `schema`, `subid`
+`adapter`, `blob`, `btrfs`, `catalog`, `demo`, `descriptor`, `identity`, `index`, `json_schema_proto`, `schema`, `subid`
 
 ## Source files
 
@@ -72,8 +72,9 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-blob/src/demo.rs`: Reference plugins proving "the plugin is the schema pipeline" end-to-end. Public: struct `SocketEndpoint`, struct `UnixSocketState`, struct `BindInput`, struct `CloseInput`, fn `unix_socket_schema`, struct `WireGuardPeer`, struct `WireGuardInterface`, struct `WireGuardState`, struct `SetDeviceInput`, struct `AddPeerInput`, fn `wireguard_schema`.
 - `crates/op-blob/src/descriptor.rs`: Typed gRPC reflection descriptors synthesized from `PluginSchema.methods` Public: struct `MethodDescriptor`, fn `descriptor_set_for_plugin`, fn `try_descriptor_set_for_plugin`, fn `method_file_descriptor`, fn `try_method_file_descriptor`, fn `proto_field_name`, fn `validate_proto_field_aliases`, fn `validate_json_schema_field_aliases`, fn `pascal_case`, fn `snake_case`, struct `FileSummary`, fn `decode_file_summaries`.
 - `crates/op-blob/src/identity.rs`: WireGuard keypair as the object identity. Public: struct `BlobIdentity`, struct `SessionBinding`, enum `SessionLifespan`, struct `WgKeypair`, fn `b64_encode`, fn `b64_decode`.
+- `crates/op-blob/src/index.rs`: Per-blob method index: `<plugin_id>.<hash16>.idx` beside its sealed blob. Public: fn `index_file_name`, fn `index_path_for_blob`, fn `read_index`, fn `build_index`, fn `write_index`, struct `MethodIndex`.
 - `crates/op-blob/src/json_schema_proto.rs`: Shared JSON Schema field mapping for sealing, build and runtime gRPC adapters. Public: fn `needs_scalar_presence`, fn `json_schema_type_to_proto`.
-- `crates/op-blob/src/lib.rs`: Implements the pipeline defined in Public: mod `adapter`, mod `blob`, mod `btrfs`, mod `catalog`, mod `demo`, mod `descriptor`, mod `identity`, mod `json_schema_proto`, mod `schema`, mod `subid`, type `BlobMethod`, type `DbusObjectIdentity`, and 5 more.
+- `crates/op-blob/src/lib.rs`: Implements the pipeline defined in Public: mod `adapter`, mod `blob`, mod `btrfs`, mod `catalog`, mod `demo`, mod `descriptor`, mod `identity`, mod `index`, mod `json_schema_proto`, mod `schema`, mod `subid`, type `BlobMethod`, and 6 more.
 - `crates/op-blob/src/schema.rs`: `PluginSchema` — the published single source of truth for a plugin's Public: DIALECT_2020_12 `&str`, enum `FieldType`, enum `Constraint`, struct `FieldSchema`, enum `SideEffect`, struct `MethodDecl`, struct `PluginSchema`, struct `PluginSchemaBuilder`, fn `hex`.
 - `crates/op-blob/src/subid.rs`: OSCAL subid validation per `subid-taxonomy.md`:
 
