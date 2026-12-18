@@ -1,0 +1,171 @@
+#!/bin/sh
+# Give a non-subsidiary identity (an evaluation instance) its own chat agent,
+# identity_<session hex>. The bridge routes that identity's chat there in every
+# mode (runtime_chat.rs agent_alias_for_caller), so it never reaches the host
+# dashboard, control_plane or ui_render agents.
+#
+# The agent gets only the identity MCP server for that alias
+# (POST /identity-mcp/identity_<hex>, which acts as that identity under its own
+# grants), the identity_mcp_only risk profile (no built-in tool, no shell, no
+# file access), no skills, no A2A and no gateway memory.
+#
+# Usage: identity-agent.sh <session uuid> [workspace dir]          (dry run)
+#        identity-agent.sh --apply <session uuid> [workspace dir]
+#
+# --apply refuses while the gateway listens: it backs up config.toml, appends
+# the MCP bundle and server, creates the agent with `threetched config init`
+# and `config patch`, and the gateway is started once afterwards. A property
+# PUT against a running gateway would save its memory over this write.
+# Running it again on an applied identity changes nothing.
+# The MCP header secret is created in /etc/op-dbus/secrets/identity-mcp-<alias>
+# when it is missing, passed to jq with --rawfile, and never printed.
+set -eu
+
+APPLY=0
+if [ "${1:-}" = --apply ]; then
+    APPLY=1
+    shift
+fi
+SESSION=${1:-}
+WORKSPACE_SRC=${2:-}
+[ -n "$SESSION" ] || { echo "usage: identity-agent.sh [--apply] <session uuid> [workspace dir]" >&2; exit 2; }
+
+BIN=${THREETCHED_BIN:-/usr/local/libexec/op-dbus/threetched/threetched}
+CONFIG_DIR=${THREETCHED_CONFIG_DIR:-/var/lib/threetched}
+HOST=${THREETCHED_HOST:-127.0.0.1}
+PORT=${THREETCHED_PORT:-844}
+SECRET_DIR=/etc/op-dbus/secrets
+MCP_URL_BASE=${OP_IDENTITY_MCP_URL_BASE:-http://127.0.0.1:8445/identity-mcp}
+
+die() {
+    echo "identity-agent: $1" >&2
+    exit 78
+}
+
+printf '%s' "$SESSION" |
+    grep -Eqi '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' ||
+    die "session must be a hyphenated UUID"
+HEX=$(printf '%s' "$SESSION" | tr -d '-' | tr 'A-F' 'a-f')
+ALIAS="identity_$HEX"
+SERVER="id_$ALIAS"
+SECRET="$SECRET_DIR/identity-mcp-$ALIAS"
+CONFIG="$CONFIG_DIR/config.toml"
+
+[ -x "$BIN" ] || die "threetched binary missing: $BIN"
+command -v jq >/dev/null 2>&1 || die "jq is required"
+if [ -n "$WORKSPACE_SRC" ]; then
+    for file in AGENTS.md IDENTITY.md SOUL.md TOOLS.md USER.md HEARTBEAT.md; do
+        [ -f "$WORKSPACE_SRC/$file" ] || die "workspace lacks $file"
+    done
+fi
+
+threetched_config() {
+    "$BIN" config "$@" --config-dir "$CONFIG_DIR"
+}
+
+# The dashboard's current provider, so the new agent uses a configured model
+# and no provider profile or key is created or copied here.
+PROVIDER=$(threetched_config get agents.dashboard.model_provider --json | jq -er '.value | strings | select(test("^[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+$"))') ||
+    die "dashboard has no valid model provider to reuse"
+threetched_config get risk_profiles.identity_mcp_only.allowed_tools --json |
+    jq -e '.value | (if type == "string" then fromjson else . end) == ["__opdbus_no_builtin__"]' >/dev/null ||
+    die "risk profile identity_mcp_only is missing or offers built-in tools; run identity-gateway-config.sh first"
+EXISTING_AGENT=false
+threetched_config get "agents.$ALIAS.enabled" --json >/dev/null 2>&1 && EXISTING_AGENT=true
+
+echo "identity-agent: $ALIAS (provider $PROVIDER, risk identity_mcp_only, mcp $SERVER, existing=$EXISTING_AGENT)" >&2
+if [ "$APPLY" -ne 1 ]; then
+    echo "identity-agent: dry run; nothing written" >&2
+    exit 0
+fi
+
+[ "$(id -u)" -eq 0 ] || die "--apply must run as root"
+command -v ss >/dev/null 2>&1 || die "ss is required to confirm the gateway is not listening"
+if ss -H -ltn "sport = :$PORT" | grep -q .; then
+    die "the gateway is listening on $HOST:$PORT; stop it first"
+fi
+[ -f "$CONFIG" ] || die "$CONFIG missing"
+
+if [ ! -s "$SECRET" ]; then
+    umask 077
+    head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' >"$SECRET.tmp"
+    chmod 0600 "$SECRET.tmp"
+    mv -f "$SECRET.tmp" "$SECRET"
+fi
+[ "$(stat -Lc '%u %a' "$SECRET")" = "0 600" ] || die "$SECRET must be root-owned 0600"
+
+cp -p "$CONFIG" "$CONFIG.pre-$ALIAS-$(date -u +%Y%m%dT%H%M%SZ)"
+
+# `config patch` edits existing named MCP servers but cannot create one, so the
+# bundle and server are appended to the file the same way as the dashboard,
+# accountability, control_plane and subsidiary entries. An existing entry must
+# already match; it is never rewritten here. The secret is read inside python
+# and never printed.
+python3 - "$CONFIG" "$SERVER" "$MCP_URL_BASE/$ALIAS" "$SECRET" <<'EOF' || die "could not add the identity MCP server"
+import os, re, sys, tomllib
+config, server, url, secret_path = sys.argv[1:]
+secret = open(secret_path).read().rstrip("\r\n")
+if not re.fullmatch(r"[0-9a-f]{64}", secret):
+    sys.exit("identity MCP secret is malformed")
+with open(config, "rb") as fh:
+    current = tomllib.load(fh)
+servers = [s for s in current.get("mcp", {}).get("servers", []) if s.get("name") == server]
+bundle = current.get("mcp_bundles", {}).get(server)
+if servers or bundle is not None:
+    entry = servers[0] if len(servers) == 1 else None
+    ok = (entry is not None and bundle is not None
+          and entry.get("transport") == "http" and entry.get("url") == url
+          and entry.get("headers", {}).get("x-opdbus-identity-mcp") == secret
+          and bundle.get("servers") == [server])
+    sys.exit(0 if ok else "an existing " + server + " entry differs; reconcile it by hand")
+block = (
+    "\n[mcp_bundles.%s]\nservers = [\"%s\"]\n\n[[mcp.servers]]\nname = \"%s\"\n"
+    "transport = \"http\"\nurl = \"%s\"\ntool_timeout_secs = 600\n"
+    "headers = { \"x-opdbus-identity-mcp\" = \"%s\" }\n"
+) % (server, server, server, url, secret)
+with open(config) as fh:
+    text = fh.read()
+new = text if text.endswith("\n") else text + "\n"
+new += block
+tomllib.loads(new)
+tmp = config + ".tmp-identity-agent"
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "w") as fh:
+    fh.write(new)
+    fh.flush()
+    os.fsync(fh.fileno())
+st = os.stat(config)
+os.chown(tmp, st.st_uid, st.st_gid)
+os.chmod(tmp, st.st_mode & 0o7777)
+os.replace(tmp, config)
+EOF
+threetched_config get "mcp.servers.$SERVER.url" --json | jq -e --arg url "$MCP_URL_BASE/$ALIAS" '.value == $url' >/dev/null ||
+    die "the gateway config does not read back $SERVER"
+
+# A new agent is created section by section (init, then field patches), as
+# deploy/runit/threetched/run creates its route agents.
+for section in "agents.$ALIAS" "agents.$ALIAS.a2a" "agents.$ALIAS.memory"; do
+    threetched_config init "$section" >/dev/null
+done
+jq -n --arg a "/agents/$ALIAS" --arg server "$SERVER" --arg provider "$PROVIDER" '[
+  {op:"add", path:($a + "/runtime_profile"), value:"chatbot_500"},
+  {op:"add", path:($a + "/model_provider"), value:$provider},
+  {op:"add", path:($a + "/risk_profile"), value:"identity_mcp_only"},
+  {op:"add", path:($a + "/skill_bundles"), value:[]},
+  {op:"add", path:($a + "/mcp_bundles"), value:[$server]},
+  {op:"add", path:($a + "/a2a/published"), value:false},
+  {op:"add", path:($a + "/memory/backend"), value:"none"},
+  {op:"add", path:($a + "/enabled"), value:true}
+]' | threetched_config patch - >/dev/null
+
+if [ -n "$WORKSPACE_SRC" ]; then
+    DEST="$CONFIG_DIR/agents/$ALIAS/workspace"
+    install -d -o root -g root -m 0771 "$CONFIG_DIR/agents/$ALIAS" "$DEST"
+    for file in AGENTS.md IDENTITY.md SOUL.md TOOLS.md USER.md HEARTBEAT.md; do
+        install -o root -g root -m 0644 "$WORKSPACE_SRC/$file" "$DEST/$file"
+    done
+fi
+
+threetched_config get "agents.$ALIAS.risk_profile" --json | jq -e '.value == "identity_mcp_only"' >/dev/null ||
+    die "agent written without identity_mcp_only"
+echo "identity-agent: wrote $ALIAS; start the gateway once" >&2
