@@ -632,10 +632,10 @@
           "op-container"
         ],
         "has_lib": true,
-        "rs_files": 5,
-        "loc": 932,
+        "rs_files": 9,
+        "loc": 1841,
         "tests": 1,
-        "unsafe_refs": 24,
+        "unsafe_refs": 32,
         "todo": 0,
         "unwrap_expect": 1
       }
@@ -671,7 +671,7 @@
         ],
         "has_lib": true,
         "rs_files": 39,
-        "loc": 26539,
+        "loc": 26575,
         "tests": 166,
         "unsafe_refs": 10,
         "todo": 2,
@@ -811,11 +811,11 @@
         ],
         "has_lib": true,
         "rs_files": 301,
-        "loc": 182696,
+        "loc": 182861,
         "tests": 1074,
         "unsafe_refs": 325,
         "todo": 144,
-        "unwrap_expect": 2629
+        "unwrap_expect": 2628
       }
     },
     {
@@ -1037,7 +1037,7 @@
         ],
         "has_lib": true,
         "rs_files": 185,
-        "loc": 172045,
+        "loc": 172057,
         "tests": 642,
         "unsafe_refs": 23,
         "todo": 1,
@@ -2005,6 +2005,13 @@
       }
     },
     {
+      "id": "ext:rustix",
+      "label": "ext_crate",
+      "props": {
+        "req": "^1"
+      }
+    },
+    {
       "id": "ext:rustls",
       "label": "ext_crate",
       "props": {
@@ -2386,8 +2393,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-18T14:15:35Z",
-        "commit": "302bbe7e1cf20fe50a7e94baf3afc07f41a3eac8",
+        "generated_at": "2026-12-18T19:17:24Z",
+        "commit": "36f039f6c5d404655abb640c065e4966618b4f2c",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -5417,7 +5424,7 @@
       "props": {
         "crate": "op-container",
         "kind": "bin",
-        "loc": 26
+        "loc": 69
       }
     },
     {
@@ -5426,7 +5433,7 @@
       "props": {
         "crate": "op-container",
         "kind": "src",
-        "loc": 254
+        "loc": 258
       }
     },
     {
@@ -5435,7 +5442,43 @@
       "props": {
         "crate": "op-container",
         "kind": "src",
-        "loc": 17
+        "loc": 24
+      }
+    },
+    {
+      "id": "mod:crates/op-container/src/runtime/files.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-container",
+        "kind": "src",
+        "loc": 131
+      }
+    },
+    {
+      "id": "mod:crates/op-container/src/runtime/inventory.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-container",
+        "kind": "src",
+        "loc": 182
+      }
+    },
+    {
+      "id": "mod:crates/op-container/src/runtime/layout.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-container",
+        "kind": "src",
+        "loc": 197
+      }
+    },
+    {
+      "id": "mod:crates/op-container/src/runtime/mod.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-container",
+        "kind": "src",
+        "loc": 313
       }
     },
     {
@@ -5444,7 +5487,7 @@
       "props": {
         "crate": "op-container",
         "kind": "src",
-        "loc": 428
+        "loc": 460
       }
     },
     {
@@ -5804,7 +5847,7 @@
       "props": {
         "crate": "op-cozo-store",
         "kind": "src",
-        "loc": 2174
+        "loc": 2175
       }
     },
     {
@@ -5813,7 +5856,7 @@
       "props": {
         "crate": "op-cozo-store",
         "kind": "src",
-        "loc": 448
+        "loc": 452
       }
     },
     {
@@ -5831,7 +5874,7 @@
       "props": {
         "crate": "op-cozo-store",
         "kind": "src",
-        "loc": 498
+        "loc": 506
       }
     },
     {
@@ -5858,7 +5901,7 @@
       "props": {
         "crate": "op-cozo-store",
         "kind": "src",
-        "loc": 196
+        "loc": 209
       }
     },
     {
@@ -5903,7 +5946,7 @@
       "props": {
         "crate": "op-cozo-store",
         "kind": "src",
-        "loc": 3102
+        "loc": 3111
       }
     },
     {
@@ -5912,7 +5955,7 @@
       "props": {
         "crate": "op-cozo-store",
         "kind": "src",
-        "loc": 2952
+        "loc": 2953
       }
     },
     {
@@ -6830,7 +6873,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 931
+        "loc": 934
       }
     },
     {
@@ -6839,7 +6882,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 202
+        "loc": 207
       }
     },
     {
@@ -7334,7 +7377,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 288
+        "loc": 281
       }
     },
     {
@@ -7406,7 +7449,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 207
+        "loc": 214
       }
     },
     {
@@ -7415,7 +7458,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 704
+        "loc": 707
       }
     },
     {
@@ -7442,7 +7485,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 232
+        "loc": 230
       }
     },
     {
@@ -7451,7 +7494,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 814
+        "loc": 799
       }
     },
     {
@@ -7541,7 +7584,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 4824
+        "loc": 4809
       }
     },
     {
@@ -8180,7 +8223,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 527
+        "loc": 592
       }
     },
     {
@@ -8207,7 +8250,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2617
+        "loc": 2635
       }
     },
     {
@@ -8243,7 +8286,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 765
+        "loc": 769
       }
     },
     {
@@ -8252,7 +8295,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 301
+        "loc": 298
       }
     },
     {
@@ -8288,7 +8331,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1119
+        "loc": 1139
       }
     },
     {
@@ -8297,7 +8340,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2786
+        "loc": 2785
       }
     },
     {
@@ -8324,7 +8367,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 384
+        "loc": 385
       }
     },
     {
@@ -8351,7 +8394,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2251
+        "loc": 2338
       }
     },
     {
@@ -8702,7 +8745,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 155
+        "loc": 150
       }
     },
     {
@@ -11357,7 +11400,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 1744
+        "loc": 1754
       }
     },
     {
@@ -11375,7 +11418,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 4574
+        "loc": 4576
       }
     },
     {
@@ -14062,7 +14105,7 @@
       "label": "plugin",
       "props": {
         "file": "crates/op-plugins/src/state_plugins/identity_sled.rs",
-        "line": 1743,
+        "line": 1753,
         "declared": true,
         "dbus_path": "/org/opdbus/v1/plugins/identity_sled"
       }
@@ -14072,7 +14115,7 @@
       "label": "plugin",
       "props": {
         "file": "crates/op-plugins/src/state_plugins/incus.rs",
-        "line": 3483,
+        "line": 3485,
         "declared": true,
         "dbus_path": "/org/opdbus/v1/plugins/incus"
       }
@@ -19403,6 +19446,30 @@
     {
       "src": "crate:op-container",
       "rel": "contains",
+      "dst": "mod:crates/op-container/src/runtime/files.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-container",
+      "rel": "contains",
+      "dst": "mod:crates/op-container/src/runtime/inventory.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-container",
+      "rel": "contains",
+      "dst": "mod:crates/op-container/src/runtime/layout.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-container",
+      "rel": "contains",
+      "dst": "mod:crates/op-container/src/runtime/mod.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-container",
+      "rel": "contains",
       "dst": "mod:crates/op-container/src/seed.rs",
       "props": {}
     },
@@ -19431,6 +19498,16 @@
     {
       "src": "crate:op-container",
       "rel": "uses_ext",
+      "dst": "ext:hex",
+      "props": {
+        "kind": "normal",
+        "req": "^0.4",
+        "optional": false
+      }
+    },
+    {
+      "src": "crate:op-container",
+      "rel": "uses_ext",
       "dst": "ext:libc",
       "props": {
         "kind": "normal",
@@ -19441,10 +19518,40 @@
     {
       "src": "crate:op-container",
       "rel": "uses_ext",
+      "dst": "ext:rustix",
+      "props": {
+        "kind": "normal",
+        "req": "^1",
+        "optional": false
+      }
+    },
+    {
+      "src": "crate:op-container",
+      "rel": "uses_ext",
       "dst": "ext:serde",
       "props": {
         "kind": "normal",
         "req": "^1",
+        "optional": false
+      }
+    },
+    {
+      "src": "crate:op-container",
+      "rel": "uses_ext",
+      "dst": "ext:serde_json",
+      "props": {
+        "kind": "normal",
+        "req": "^1",
+        "optional": false
+      }
+    },
+    {
+      "src": "crate:op-container",
+      "rel": "uses_ext",
+      "dst": "ext:serde_yaml",
+      "props": {
+        "kind": "normal",
+        "req": "^0.9",
         "optional": false
       }
     },
@@ -34913,6 +35020,14 @@
       }
     },
     {
+      "src": "mod:crates/op-grpc-bridge/src/cockpit/records.rs",
+      "rel": "imports",
+      "dst": "crate:op-cozo-store",
+      "props": {
+        "refs": 2
+      }
+    },
+    {
       "src": "mod:crates/op-grpc-bridge/src/compliance_http.rs",
       "rel": "imports",
       "dst": "crate:op-identity",
@@ -35773,7 +35888,7 @@
       "rel": "imports",
       "dst": "crate:op-cozo-store",
       "props": {
-        "refs": 2
+        "refs": 3
       }
     },
     {
@@ -35797,7 +35912,7 @@
       "rel": "imports",
       "dst": "crate:op-cozo-store",
       "props": {
-        "refs": 3
+        "refs": 4
       }
     },
     {
@@ -35837,7 +35952,7 @@
       "rel": "imports",
       "dst": "crate:op-core",
       "props": {
-        "refs": 4
+        "refs": 2
       }
     },
     {
@@ -36741,7 +36856,7 @@
       "rel": "imports",
       "dst": "crate:op-cozo-store",
       "props": {
-        "refs": 29
+        "refs": 30
       }
     },
     {
@@ -36805,7 +36920,7 @@
       "rel": "imports",
       "dst": "crate:op-cozo-store",
       "props": {
-        "refs": 1
+        "refs": 2
       }
     },
     {
@@ -37581,7 +37696,7 @@
       "rel": "imports",
       "dst": "crate:op-container",
       "props": {
-        "refs": 5
+        "refs": 8
       }
     },
     {
@@ -37589,7 +37704,7 @@
       "rel": "imports",
       "dst": "crate:op-cozo-store",
       "props": {
-        "refs": 2
+        "refs": 3
       }
     },
     {
@@ -37781,7 +37896,7 @@
       "rel": "imports",
       "dst": "crate:op-cozo-store",
       "props": {
-        "refs": 3
+        "refs": 4
       }
     },
     {
@@ -38093,7 +38208,7 @@
       "rel": "imports",
       "dst": "crate:op-container",
       "props": {
-        "refs": 7
+        "refs": 11
       }
     },
     {
@@ -38868,14 +38983,6 @@
       "src": "mod:crates/op-grpc-bridge/src/state_tree_fold.rs",
       "rel": "imports",
       "dst": "crate:op-plugins",
-      "props": {
-        "refs": 1
-      }
-    },
-    {
-      "src": "mod:crates/op-grpc-bridge/src/system_graph_auto.rs",
-      "rel": "imports",
-      "dst": "crate:op-core",
       "props": {
         "refs": 1
       }
@@ -41161,7 +41268,7 @@
       "rel": "imports",
       "dst": "crate:op-cozo-store",
       "props": {
-        "refs": 3
+        "refs": 4
       }
     },
     {
@@ -41191,7 +41298,7 @@
       "rel": "imports",
       "dst": "crate:op-cozo-store",
       "props": {
-        "refs": 2
+        "refs": 3
       }
     },
     {
