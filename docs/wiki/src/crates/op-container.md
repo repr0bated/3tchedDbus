@@ -7,7 +7,7 @@
 | Path | `crates/op-container` |
 | Package | `op-container` |
 | Workspace member | yes |
-| Source lines | 1841 |
+| Source lines | 2075 |
 | Entry | `crates/op-container/src/lib.rs` |
 
 ## Crate documentation
@@ -43,7 +43,7 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-container/src/runtime/files.rs`: Guest names are untrusted. Resolve one component at a time; even reading
 - `crates/op-container/src/runtime/mod.rs`: A release is selected by an explicit root-owned approval, never by directory Public: POOL_FSID `&str`, struct `GuestRuntimePin`, fn `inspect_runtime`, fn `runtime_tree`, fn `current_guest_runtime`, fn `inspect_distro`, fn `check_runtime`, fn `verify_guest_runtime`, fn `verify_container_runtime`, fn `install_runtime`.
 - `crates/op-container/src/seed.rs`: Create a container volume as a writable snapshot of the shared seed. Public: struct `SeedLocation`, struct `SeedContainer`, fn `create_from_distro`, fn `inspect_seed`, fn `inspect_container`.
-- `crates/op-container/src/upgrade.rs`: Explicit stopped-instance root upgrade. Never deletes the old root or user data. Public: struct `RootUpgradeReceipt`, fn `upgrade_from_seed`, fn `inspect_upgrade`.
+- `crates/op-container/src/upgrade.rs`: Explicit stopped-instance root upgrade. Never deletes the old root or user data. Public: struct `RootUpgradeReceipt`, fn `upgrade_from_distro`, fn `upgrade_from_seed`, fn `inspect_upgrade`.
 
 ## Used by
 
