@@ -170,7 +170,10 @@ catalog_rebind_containers() {
                        [ -e "/etc/service/$s" ] && { sv -w 30 restart "$s" >/dev/null || exit 1; }
                    done
                fi
-               mountpoint -q /run/mounts/3tchedFS'; then
+               i=0
+               until mountpoint -q /run/mounts/3tchedFS; do
+                   i=$((i + 1)); [ "$i" -le 30 ] || exit 1; sleep 1
+               done'; then
             log "container $name: catalog re-attached on $CATALOG_PERSISTED; 3tchedFS restarted"; restarted=$((restarted + 1))
         else
             warn "container $name: catalog re-attach or 3tchedFS restart failed"; failed=$((failed + 1))
