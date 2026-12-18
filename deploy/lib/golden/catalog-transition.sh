@@ -149,50 +149,78 @@ tx_catalog_publish() {
 # read). Re-attach each such device on the published directory and restart
 # the container's 3tchedFS views so they reseal against the new catalog.
 catalog_rebind_containers() {
-    local name device projected args restarted=0 failed=0 mode=${1:-activate}
-    command -v incus >/dev/null 2>&1 || { warn 'incus absent; container catalog mounts not re-attached'; return 0; }
-    while IFS=$'\t' read -r name device projected args; do
-        [[ -n $name && -n $device ]] || continue
-        if ! incus config device show "$name" 2>/dev/null | grep -qx "$device:"; then
-            warn "container $name catalog device $device comes from a profile; re-attach it there"; failed=$((failed + 1)); continue
-        fi
-        # shellcheck disable=SC2086 # args is a jq-built list of key=value words
-        if incus config device remove "$name" "$device" >/dev/null &&
-           incus config device add "$name" "$device" disk $args >/dev/null &&
-           incus exec "$name" -- sh -c '
-               # A bridge-owned first view is reattached by dev-release; never
-               # overmount it with a second 3tchedfs.service inside the guest.
-               projected=$1
-               if [ -d /run/systemd/system ] && command -v systemctl >/dev/null; then
-                   systemctl daemon-reload
-                   for u in 3tchedfs.service threetchedfs.service; do
-                       if [ "$projected" = true ] && [ "$u" = 3tchedfs.service ]; then continue; fi
-                       systemctl cat "$u" >/dev/null 2>&1 && { systemctl restart "$u" || exit 1; }
-                   done
-               else
-                   for s in 3tchedfs threetchedfs; do
-                       if [ "$projected" = true ] && [ "$s" = 3tchedfs ]; then continue; fi
-                       [ -e "/etc/service/$s" ] && { sv -w 30 restart "$s" >/dev/null || exit 1; }
-                   done
-               fi
-               i=0
-               until { [ "$projected" = true ] || mountpoint -q /run/mounts/3tchedFS; } &&
-                   { mountpoint -q /run/mounts/threetched ||
-                     { [ "$2" = rollback ] && mountpoint -q /run/mounts/threetchedFS; }; }; do
-                   i=$((i + 1)); [ "$i" -le 30 ] || exit 1; sleep 1
-               done' sh "$projected" "$mode"; then
-            log "container $name: catalog re-attached on $CATALOG_PERSISTED; 3tchedFS restarted"; restarted=$((restarted + 1))
-        else
-            warn "container $name: catalog re-attach or 3tchedFS restart failed"; failed=$((failed + 1))
-        fi
-    done < <(incus list --format json | jq -r --arg src "$CATALOG_PERSISTED" '
-        .[] | select(.status == "Running") | .name as $n
-        | (.expanded_devices // {}) as $devices
+    local name device projected args restarted=0 failed=0 bindings
+    local -a native=(incus --force-local --project default) options
+    bindings=$("${native[@]}" list --format json | jq -r --arg src "$CATALOG_PERSISTED" '
+        .[] | select(.type == "container" and .status == "Running") | .name as $n
+        | .expanded_devices as $devices
         | (($devices | has("opdbus-views")) or
             ($devices["3tched"].type == "disk" and $devices["3tched"].path == "/run/mounts/3tchedFS")) as $projected
         | $devices | to_entries[]
         | select(.value.type == "disk" and .value.source == $src)
-        | [$n, .key, $projected, (.value | del(.type) | to_entries | map("\(.key)=\(.value)") | join(" "))] | @tsv')
+        | [$n, .key, $projected, (.value | del(.type) | to_entries | sort_by(.key) | map("\(.key)=\(.value)") | join(" "))] | @tsv' |
+        LC_ALL=C sort) || { warn 'cannot inventory native guest catalog bindings'; return 1; }
+    # A failed device add leaves nothing for the next inventory to discover.
+    # Do not mark recovery complete with a missing or changed guest binding.
+    if [[ -f $TXN/catalog-bindings ]]; then
+        cmp -s "$TXN/catalog-bindings" - <<<"$bindings" ||
+            { warn 'native guest catalog bindings changed; reconcile the transaction inventory'; return 1; }
+    else
+        printf '%s\n' "$bindings" >"$TXN/catalog-bindings" && sync -f "$TXN" || return 1
+    fi
+    while IFS=$'\t' read -r name device projected args; do
+        [[ -n $name && -n $device ]] || continue
+        if ! "${native[@]}" config device show "$name" | grep -Fx "$device:" >/dev/null; then
+            warn "container $name catalog device $device comes from a profile; re-attach it there"; failed=$((failed + 1)); continue
+        fi
+        read -r -a options <<<"$args"
+        if "${native[@]}" config device remove "$name" "$device" >/dev/null &&
+           "${native[@]}" config device add "$name" "$device" disk "${options[@]}" >/dev/null &&
+           "${native[@]}" exec "$name" -- sh -ec '
+               # Only restart guest-owned mounts. A projected primary belongs
+               # to the host bridge and its reattachment runs separately.
+               projected=$1
+               set -- threetchedfs
+               if [ "$projected" = false ]; then set -- 3tchedfs threetchedfs; fi
+               if [ -d /run/systemd/system ]; then
+                   systemctl daemon-reload
+                   for unit do
+                       systemctl restart "$unit.service"
+                       systemctl is-active --quiet "$unit.service"
+                   done
+               else
+                   for unit do
+                       service=/etc/runit/runsvdir/default/$unit
+                       [ -x "$service/run" ] && [ ! -e "$service/down" ] || exit 1
+                       sv -w 30 restart "$service"
+                   done
+               fi
+               # Existing guest-fuse-view and systemd units retain threetchedFS.
+               # New units use threetched. Neither an unmounted directory nor
+               # a failed call is a reason to probe another identity.
+               primary=/run/mounts/3tchedFS
+               i=0
+               while :; do
+                   second=
+                   for path in /run/mounts/threetchedFS /run/mounts/threetched; do
+                       if mountpoint -q "$path"; then
+                           [ -z "$second" ] || { echo "ambiguous secondary mounts" >&2; exit 1; }
+                           second=$path
+                       fi
+                   done
+                   if [ -n "$second" ] && { [ "$projected" = true ] || mountpoint -q "$primary"; }; then break; fi
+                   i=$((i + 1)); [ "$i" -le 30 ] || exit 1; sleep 1
+               done
+               if [ "$projected" = false ]; then
+                   zcall --mount "$primary" --identity-mode guest_kernel methods identity_sled >/dev/null
+               fi
+               zcall --mount "$second" --identity-mode guest_kernel methods threetched >/dev/null
+           ' sh "$projected" </dev/null; then
+            log "container $name: catalog re-attached on $CATALOG_PERSISTED; 3tchedFS restarted"; restarted=$((restarted + 1))
+        else
+            warn "container $name: catalog re-attach or 3tchedFS restart failed"; failed=$((failed + 1))
+        fi
+    done <<<"$bindings"
     log "container catalogs: re-attached=$restarted failed=$failed"
     [[ $failed == 0 ]]
 }
@@ -208,5 +236,4 @@ tx_catalog_restore() {
         [[ $(catalog_files "$destination") != "$expected" ]] || continue
         catalog_copy "$CATALOG_BEFORE_DATA/$kind" "$destination" "restore-$kind" || return 1
     done
-    catalog_rebind_containers rollback || warn 'container catalog mounts not all re-attached after restore'
 }

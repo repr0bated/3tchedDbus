@@ -141,8 +141,7 @@ view_generation() {
 # Both a successful activation and a rollback can replace the host FUSE
 # session. A build/preflight failure leaves its generation intact: no writes.
 reattach_view() {
-    local c=$1 uuid=$2 uid=$3 old=$4 release_rc=$5 generation current deadline=$((SECONDS + 180))
-    local second=/run/mounts/threetched
+    local c=$1 uuid=$2 uid=$3 old=$4 generation current second deadline=$((SECONDS + 180))
     local -a native=(sudo -n incus --force-local --project default)
     until generation=$(view_generation "$c" "$uid" 2>/dev/null); do
         ((SECONDS < deadline)) || { echo "$c: no attested replacement view" >&2; return 1; }
@@ -158,11 +157,17 @@ reattach_view() {
     # The second mount is guest-owned. Never replace or unmount it here.
     "${native[@]}" exec "$c" -- zcall --mount /run/mounts/3tchedFS \
         --identity-mode container_bound methods identity_sled >/dev/null || return 1
-    # Rollback may have restored a guest that predates the path rename.
-    # Select the installed path first; never fall back from a failed probe.
-    if ((release_rc != 0)) && "${native[@]}" exec "$c" -- test ! -e "$second"; then
-        second=/run/mounts/threetchedFS
-    fi
+    # Existing guests retain their managed secondary name across publication
+    # and rollback. Select exactly one mount before doing any discovery.
+    second=$("${native[@]}" exec "$c" -- sh -c '
+        for path in /run/mounts/threetched /run/mounts/threetchedFS; do
+            mountpoint -q "$path" || continue
+            [ -z "${selected:-}" ] || exit 1
+            selected=$path
+        done
+        [ -n "${selected:-}" ] && printf "%s\n" "$selected"
+    ') || return 1
+    case $second in /run/mounts/threetched|/run/mounts/threetchedFS) ;; *) return 1;; esac
     "${native[@]}" exec "$c" -- zcall --mount "$second" \
         --identity-mode guest_kernel methods threetched >/dev/null || return 1
     if "${native[@]}" exec "$c" -- systemctl cat op-grpc-bridge.service >/dev/null 2>&1; then
@@ -182,10 +187,9 @@ if ((apply)); then
     done <<<"$bindings"
     rc=0
     sudo env OP_DEV_RELEASE_ENTRY=dev-release.sh "$engine" dev-release "${args[@]}" --apply "${extra[@]}" || rc=$?
-    release_rc=$rc
     while IFS=$'\t' read -r c uuid uid; do
         [[ -n $c ]] || continue
-        if ! reattach_view "$c" "$uuid" "$uid" "${generations[$c]}" "$release_rc"; then
+        if ! reattach_view "$c" "$uuid" "$uid" "${generations[$c]}"; then
             echo "$c: view recovery incomplete; inspect before retrying" >&2
             ((rc != 0)) || rc=1
         fi

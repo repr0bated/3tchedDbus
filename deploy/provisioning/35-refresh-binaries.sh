@@ -7,6 +7,8 @@
 N=${1:?container}
 stopped_guest_root "$N"
 offline_guest_layout
+action=plan
+offline_guest_clients
 B=$R/usr/local/libexec/op-dbus/bin
 for dir in "$B" "$R/usr/local/bin"; do
   [ "$(realpath -e "$dir")" = "$dir" ] || fail "unsafe or missing guest binary directory"

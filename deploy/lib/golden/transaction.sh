@@ -241,6 +241,10 @@ tx_restore() {
     fi
     tx_mount_restore || failed=1
     tx_restore_owners || failed=1
+    # Guest mount owners need the restored bus and bridge before restarting.
+    if [[ -f $TXN/catalog-attempted && $failed == 0 ]]; then
+        catalog_rebind_containers || failed=1
+    fi
     tx_restore_file "$TXN/state.before" "$STATE" || failed=1
     tx_restore_file "$TXN/ledger.before" "$ACT_LEDGER" || failed=1
     if ((failed)); then tx_phase rollback-incomplete; warn "restore incomplete; retain $TXN and run recover --apply"; return 1; fi
@@ -307,7 +311,7 @@ deploy_candidate() (
     touch "$TXN/fuse-attempted"; sync -f "$TXN"
     do_activate_fuse
     tx_phase container-catalogs
-    catalog_rebind_containers "${1:-activate}" || die 'container catalog mounts not all re-attached; rolling back'
+    catalog_rebind_containers || die 'container catalog mounts not all re-attached; rolling back'
     tx_phase publishing
     cat "$TXN/candidate.json" | atomic_state
     tx_phase committed

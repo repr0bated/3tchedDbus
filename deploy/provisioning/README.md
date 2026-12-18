@@ -172,8 +172,8 @@ observed cold start takes about 45 seconds. `GOLDEN_RESTART_WAIT` overrides it.
 ### Stopped-guest migration (operator only)
 
 Use this procedure instead of ordinary `complete` and step 4 for a local
-Incus **systemd** guest with the exact legacy device layout. It does not
-cover profiles, mixed or duplicate mounts, retained roots, LXD or runit.
+Incus **systemd or runit** guest with the exact legacy device layout. It does
+not cover profiles, mixed or duplicate mounts, retained roots or LXD.
 Run the guest helpers as root from `deploy/provisioning/`. Keep all plan
 output, approvals and receipts private.
 
@@ -183,8 +183,11 @@ installed browser assets. A control-plane door on `8090` is not that
 listener. Do not configure a new listener, change ports or repurpose the
 chatbot door to make a plan pass. If any affected guest lacks this layout,
 obtain separate role-specific approval and a compatible procedure **before**
-publishing. The guest must already have the two managed systemd FUSE units
-and no competing fstab or mount-unit declarations.
+publishing. The guest must have no competing fstab or mount-unit declarations.
+For a native projected first view, retain `opdbus-views` and the existing
+guest UI override; only `threetchedfs.service` needs a guest mount update.
+For runit, both existing mount services must use the shared `guest-fuse-view`
+helper. The separate control tunnel and UI runners are not replaced.
 
 1. **Authorize before stopping.** Verify each affected session, its owner,
    sled and sole native attachment against the committed binding. Obtain
@@ -209,9 +212,10 @@ and no competing fstab or mount-unit declarations.
    to the immutable, receipted release directory, not the moving `current` link.
 4. **Refresh each stopped root.** With the same guest pins, run
    `35-refresh-binaries.sh NAME`, then `37-browser-receiver.sh NAME`.
-   The latter replaces the existing FUSE units in place, moving the historical
-   `/run/mounts/threetchedFS` target to `/run/mounts/threetched` without adding
-   a mount or changing listener, TLS or UI settings. Retain the file backups.
+   The latter updates only the managed FUSE transport, preserving both
+   mount paths (including an existing `/run/mounts/threetchedFS`), listener,
+   TLS and UI settings. Retain the file backups. After start, require exactly
+   one guest-owned secondary view, not both spellings of its path.
 5. **Apply once.** Run `30-provision-container.sh complete --plugins-bus SESSION SHA256`
    with that guest’s approved digest. Require Incus conditional update support,
    successful operation completion and exact stopped-state readback. Only
