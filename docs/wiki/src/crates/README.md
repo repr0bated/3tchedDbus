@@ -27,7 +27,7 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 | [op-dynamic-loader](op-dynamic-loader.md) | yes | 409 | Dynamic Tool Loading Enhancement - Complements existing MCP tool loading with intelligent caching and execution tracking |
 | [op-execution-tracker](op-execution-tracker.md) | yes | 928 | Scoped receipt-linked execution control records and core-proof materialization |
 | [op-gateway](op-gateway.md) | yes | 1877 | MCP Gateway with WireGuard authentication and smart routing |
-| [op-grpc-bridge](op-grpc-bridge.md) | yes | 173829 | Bidirectional D-Bus <-> gRPC bridge with event chain integration |
+| [op-grpc-bridge](op-grpc-bridge.md) | yes | 173961 | Bidirectional D-Bus <-> gRPC bridge with event chain integration |
 | [op-http](op-http.md) | yes | 1040 | Central HTTP/TLS server for all op-dbus modules |
 | [op-identity](op-identity.md) | yes | 6570 | (no description in Cargo.toml) |
 | [op-inspector](op-inspector.md) | yes | 2342 | Inspector Gadget - Universal object inspector with AI gap-filling and Proxmox introspection |
@@ -44,7 +44,7 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 | [op-runit-systemctl](op-runit-systemctl.md) | yes | 997 | D-Bus service for systemctl-to-runit command mapping on Artix Linux |
 | [op-services](op-services.md) | yes | 1429 | System-wide runit service manager |
 | [op-snowball](op-snowball.md) | yes | 5241 | Streaming snowball ledger; timing, vectors, and state are ordinary directories |
-| [op-state-store](op-state-store.md) | yes | 10539 | MCP Execution State Store - Persistent job ledger and state tracking |
+| [op-state-store](op-state-store.md) | yes | 10618 | MCP Execution State Store - Persistent job ledger and state tracking |
 | [op-state](op-state.md) | yes | 2034 | State management system with plugin infrastructure, crypto, and schema validation |
 | [op-tools](op-tools.md) | yes | 11870 | Tool registry and execution for op-dbus-v2 |
 | [op-tunnel-mux](op-tunnel-mux.md) | yes | 656 | Door tunnel: host door spliced into the door-owning container over a shared socket |

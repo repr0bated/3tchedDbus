@@ -7,7 +7,7 @@
 | Path | `crates/op-state-store` |
 | Package | `op-state-store` |
 | Workspace member | yes |
-| Source lines | 10539 |
+| Source lines | 10618 |
 | Entry | `crates/op-state-store/src/lib.rs` |
 
 ## Crate documentation
@@ -53,7 +53,7 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-state-store/src/public_record.rs`: Public record, private detail: the hash-chain side of a record that starts Public: BUNDLE_VERSION `&str`, ENTRY_VERSION `&str`, enum `ProtectionFloor`, enum `FieldClass`, struct `EntryField`, struct `RecordEntry`, enum `BundleField`, struct `PublicBundle`, struct `Reveal`, enum `RecordError`, fn `canonical_json`, fn `value_hash`, and 14 more.
 - `crates/op-state-store/src/public_record_tests.rs`: Shared test vector: subsidiary's `disclosure.test.ts` and
 - `crates/op-state-store/src/public_state.rs`: Plugin-authored policy for projecting internal state into shared public views. Public: struct `PublicStatePolicy`, enum `PublicStateProjectionError`.
-- `crates/op-state-store/src/schema_projection.rs`: Schema-described projection of a method's arguments (OD-64 / OD-91). Public: struct `DescribedField`, fn `described_fields`, fn `commit_with_private_digests`, fn `filter_to_schema`, fn `omit_pii_fields`.
+- `crates/op-state-store/src/schema_projection.rs`: Schema-described projection of a method's arguments (OD-64 / OD-91). Public: struct `DescribedField`, fn `described_fields`, fn `commit_with_private_digests`, fn `omit_secrets`, fn `filter_to_schema`, fn `omit_pii_fields`.
 - `crates/op-state-store/src/schema_validator.rs`: Schema Validation Module Public: struct `ValidationReport`, struct `ValidationError`, struct `SchemaValidator`, enum `ValidatorError`, fn `canonicalize_json`.
 - `crates/op-state-store/src/state_schema_shape.rs`: Bounded producer preflight for the finite FieldType representation. Public: struct `StateSchemaShapeError`, fn `prepare_state_schema`, fn `validate_state_schema`, fn `decode_component`.
 - `crates/op-state-store/src/state_store.rs`: Public: struct `ToolRecord`, trait `StateStore`.
