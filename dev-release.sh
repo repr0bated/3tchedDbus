@@ -106,7 +106,42 @@ echo "packages: ${packages//$'\n'/ }"
 # through this script. The engine refuses dev-release without this marker, set
 # after sudo's env_reset so it reaches the engine.
 engine=$repo/deploy/lib/golden/golden.sh
+
+# A container-bound 3tchedFS view (/run/mounts/by-container/<name>/...) is a
+# bind of the host bridge's FUSE mount. The release restarts the bridge, which
+# leaves every container's bind dead (ENOTCONN) and its guest door down. Once
+# the bridge has the view back, re-add each such disk device and restart the
+# guest door, so the release brings them back itself.
+reattach_views() {
+    local c dev src path deadline
+    while IFS= read -r c; do
+        while IFS=$'\t' read -r dev src path; do
+            [[ $src == /run/mounts/by-container/"$c"/* ]] || continue
+            deadline=$((SECONDS + 180))
+            until sudo -n mountpoint -q "$src"; do
+                if ((SECONDS >= deadline)); then
+                    echo "view $src did not come back; $c device $dev left as is" >&2
+                    continue 2
+                fi
+                sleep 2
+            done
+            sudo -n incus config device remove "$c" "$dev" >/dev/null
+            sudo -n incus config device add "$c" "$dev" disk source="$src" path="$path" >/dev/null
+            if sudo -n incus exec "$c" -- systemctl cat op-grpc-bridge.service >/dev/null 2>&1; then
+                sudo -n incus exec "$c" -- systemctl reset-failed op-grpc-bridge.service 2>/dev/null || true
+                sudo -n incus exec "$c" -- systemctl restart op-grpc-bridge.service
+            fi
+            echo "re-attached $c $dev ($src) and restarted its door"
+        done < <(sudo -n incus query "/1.0/instances/$c" |
+            jq -r '.devices | to_entries[] | select(.value.type == "disk")
+                | [.key, .value.source // "", .value.path // ""] | @tsv')
+    done < <(sudo -n incus list -f json | jq -r '.[] | select(.status == "Running") | .name')
+}
+
 if ((apply)); then
-    exec sudo env OP_DEV_RELEASE_ENTRY=dev-release.sh "$engine" dev-release "${args[@]}" --apply "${extra[@]}"
+    rc=0
+    sudo env OP_DEV_RELEASE_ENTRY=dev-release.sh "$engine" dev-release "${args[@]}" --apply "${extra[@]}" || rc=$?
+    reattach_views
+    exit "$rc"
 fi
 exec sudo env OP_DEV_RELEASE_ENTRY=dev-release.sh "$engine" dev-release "${args[@]}" "${extra[@]}"
