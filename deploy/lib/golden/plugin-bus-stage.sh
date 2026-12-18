@@ -79,8 +79,8 @@ plugin_bus_snapshot() {
                     $(stat -c %u:%g:%a:%h -- "$selector") =~ ^0:0:[46]00:1$ ]] || die 'protected host selectors required'
             done
             timeout 10 jq -e --rawfile session /etc/op-dbus/human-session --rawfile uid /etc/op-dbus/human-call-owner-uid '
-                .mount_identity.kind == "host_session" and .mount_identity.session == ($session | rtrimstr("\\n")) and
-                (.local_call_owner_uid | tostring) == ($uid | rtrimstr("\\n"))
+                .mount_identity.kind == "host_session" and .mount_identity.session == ($session | rtrimstr("\n")) and
+                (.local_call_owner_uid | tostring) == ($uid | rtrimstr("\n"))
             ' /run/mounts/3tchedFS/.3tchedfs.json >/dev/null || die 'host selectors do not match the mounted owner'
         fi
         command -v dbus-daemon >/dev/null && command -v busctl >/dev/null || die 'shared bus requires dbus-daemon and busctl'
