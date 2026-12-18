@@ -241,7 +241,8 @@ pub(super) fn validate_instance(
                         && device["source"] == "/run/opdbus/bus"
                         && device["path"] == "/run/mounts/opdbus/bus"
                         && device["readonly"] == "true"
-                        && device.as_object().is_some_and(|fields| fields.len() == 4)
+                        && device["shift"] == "true"
+                        && device.as_object().is_some_and(|fields| fields.len() == 5)
                 }
                 Some("unix-char") => {
                     device["source"] == "/dev/fuse" && device["path"] == "/dev/fuse"
@@ -1106,13 +1107,19 @@ mod native_policy_tests {
         for field in ["devices", "expanded_devices"] {
             raw[field]["plugins-bus"] = serde_json::json!({
                 "type":"disk", "source":"/run/opdbus/bus",
-                "path":"/run/mounts/opdbus/bus", "readonly":"true"
+                "path":"/run/mounts/opdbus/bus", "readonly":"true", "shift":"true"
             });
         }
         assert!(validate_instance(&raw, sid, key, None).is_ok());
-        let mut shifted = raw.clone();
-        shifted["expanded_devices"]["plugins-bus"]["shift"] = "true".into();
-        assert!(validate_instance(&shifted, sid, key, None).is_err());
+        let mut unshifted = raw.clone();
+        unshifted["expanded_devices"]["plugins-bus"]
+            .as_object_mut()
+            .unwrap()
+            .remove("shift");
+        assert!(validate_instance(&unshifted, sid, key, None).is_err());
+        let mut extra = raw.clone();
+        extra["expanded_devices"]["plugins-bus"]["propagation"] = "rprivate".into();
+        assert!(validate_instance(&extra, sid, key, None).is_err());
         raw["devices"]["plugins-bus"]["path"] = "/run/opdbus/bus".into();
         assert!(validate_instance(&raw, sid, key, None).is_err());
     }

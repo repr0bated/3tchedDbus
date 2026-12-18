@@ -372,7 +372,7 @@ unchanged. No runit guest service tree is distributed.
 | `fuse` | `/dev/fuse` | `/dev/fuse` |
 | `runtime-run` | `tmpfs:` (Incus tmpfs; exactly `{type:disk, source:tmpfs:, path:/run}`, no `initial.mode`: the sealed typed device contract cannot carry it and adoption refuses it, `incus.rs:142,1612`) | `/run` |
 | `opdbus-run` | `/run/opdbus/ct/<name>` | `/run/mounts/opdbus` (shift) |
-| `plugins-bus` | `/run/opdbus/bus` | `/run/mounts/opdbus/bus` (read-only directory) |
+| `plugins-bus` | `/run/opdbus/bus` | `/run/mounts/opdbus/bus` (read-only, shift) |
 | `catalog` | `/var/lib/opdbus/plugin-blobs` (sealed catalog) | same path (ro, shift) |
 | `decoy-trust` | `/etc/op-dbus/decoy-trust.json` | same path (ro, shift) |
 | `sled` | pool volume `identity-<session>` | `/agent/user` (ro) |

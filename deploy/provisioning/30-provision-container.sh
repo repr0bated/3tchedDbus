@@ -145,7 +145,7 @@ wire_devices() { # name, operation
   # adopt an identity whose device has it (incus.rs:142).
   dev_add "$n" runtime-run disk source=tmpfs: path=/run
   dev_add "$n" opdbus-run disk source="$RUNDIR" path=/run/mounts/opdbus shift=true
-  dev_add "$n" plugins-bus disk source=/run/opdbus/bus path=/run/mounts/opdbus/bus readonly=true
+  dev_add "$n" plugins-bus disk source=/run/opdbus/bus path=/run/mounts/opdbus/bus readonly=true shift=true
   # Outside /dev/shm: the guest init mounts its own tmpfs there. This source/path
   # pair is the one the host bridge admits (runtime_identity_native.rs).
   dev_add "$n" catalog disk source="$CATALOG" path=/var/lib/opdbus/plugin-blobs readonly=true shift=true
@@ -229,7 +229,7 @@ if [ "${1:-}" = complete ] && [ "${2:-}" = --plugins-bus ]; then
     fail 'not an exact local legacy binding'
   unset raw
   after=$(printf '%s\n' "$before" | jq -c 'del(.devices.lungs) |
-    .devices["plugins-bus"]={type:"disk",source:"/run/opdbus/bus",path:"/run/mounts/opdbus/bus",readonly:"true"}')
+    .devices["plugins-bus"]={type:"disk",source:"/run/opdbus/bus",path:"/run/mounts/opdbus/bus",readonly:"true",shift:"true"}')
   plan=$(printf '%s\n' "$before" | jq -cS --arg etag "$etag" --arg uuid "$GUEST_NATIVE_UUID" \
     --arg root "$GUEST_ROOT_UUID" --arg sid "$SESSION" --arg name "$NAME" \
     '{name:$name,session:$sid,native_uuid:$uuid,root_uuid:$root,etag:$etag,old:.devices.lungs,new:"plugins-bus-v1"}')
@@ -282,7 +282,7 @@ complete)
     jq -e '.status=="Stopped" and all(.devices,.expanded_devices;
       (has("lungs")|not) and (has("opdbus-lungs")|not) and
       ((has("plugins-bus")|not) or
-        .["plugins-bus"]=={type:"disk",source:"/run/opdbus/bus",path:"/run/mounts/opdbus/bus",readonly:"true"}) and
+        .["plugins-bus"]=={type:"disk",source:"/run/opdbus/bus",path:"/run/mounts/opdbus/bus",readonly:"true",shift:"true"}) and
       all((del(.["plugins-bus"]))[];
         ((.source // "") | test("^/run/opdbus/(lungs|bus)(/|$)") | not) and
         ((.path // "") | test("^/run/(mounts/)?opdbus/(lungs|bus)(/|$)|/\\.\\.?(/|$)|//") | not)))' >/dev/null ||
