@@ -12,8 +12,10 @@ use anyhow::{Context, Result, ensure};
 use op_plugins::state_plugins::{
     project::{ChatMode, ResolvedChatContext},
     snowball_plugin::{
-        AuditEventRecord, EvidenceMatch, QueryEventsInput, QueryEventsOutput, SearchOwnEventsInput,
-        SearchOwnEventsOutput, VerifyChainInput, VerifyChainOutput,
+        AuditEventRecord, EvidenceMatch, ListSealsInput, ListSealsOutput, QueryEventsInput,
+        QueryEventsOutput, SEAL_FIELD_LIMIT, SEAL_TEXT_LIMIT, SearchOwnEventsInput,
+        SearchOwnEventsOutput, Seal, SealReceipt, SealReport, SealToolCall, SealedEntry,
+        SealedRun, SnowballPlugin, VerifyChainInput, VerifyChainOutput,
     },
 };
 use serde_json::{Value, json};
@@ -27,29 +29,188 @@ use crate::{
 pub(super) fn supports(method: &str) -> bool {
     matches!(
         method,
-        "query_events" | "verify_chain" | "search_own_events"
+        "query_events"
+            | "verify_chain"
+            | "search_own_events"
+            | "seal_report"
+            | "seal_tool_call"
+            | "list_seals"
     )
 }
+
+const SEAL_METHODS: [&str; 2] = ["seal_report", "seal_tool_call"];
 
 pub(super) async fn dispatch(
     ctx: &BackendContext<'_>,
     method: &str,
     args: &Value,
 ) -> Result<BackendOutcome, RuntimeError> {
-    let result = match method {
-        "query_events" => query(ctx, decode(args)?).await?,
-        "verify_chain" => verify(ctx, decode(args)?).await?,
-        "search_own_events" => search(ctx, decode(args)?).await?,
+    let (result, state) = match method {
+        "query_events" => (query(ctx, decode(args)?).await?, BackendStateUpdate::Unchanged),
+        "verify_chain" => (verify(ctx, decode(args)?).await?, BackendStateUpdate::Unchanged),
+        "search_own_events" => (search(ctx, decode(args)?).await?, BackendStateUpdate::Unchanged),
+        "seal_report" => seal(Seal::Report(checked_report(decode(args)?)?)).await?,
+        "seal_tool_call" => seal(Seal::ToolCall(checked_tool_call(decode(args)?)?)).await?,
+        "list_seals" => (list_seals(ctx, decode(args)?).await?, BackendStateUpdate::Unchanged),
         _ => return Err(RuntimeError::unsupported("undeclared Snowball method")),
     };
     super::revalidate(ctx).await?;
-    // Results are durable ledger observations, not a replacement Snowball
-    // snapshot state tree and not an in-memory audit authority.
-    Ok(super::private_result(
-        ctx,
-        result,
-        BackendStateUpdate::Unchanged,
+    // Reads are durable ledger observations. A seal is this call's state
+    // publication: the commit path chains it into the ledger, bound to the
+    // caller, exactly like any other method's state.
+    Ok(super::private_result(ctx, result, state))
+}
+
+fn text(field: &str, value: &str, limit: usize) -> Result<(), RuntimeError> {
+    if value.trim().is_empty() || value.len() > limit {
+        return Err(RuntimeError::before_effect(anyhow::anyhow!(
+            "{field} must be 1..={limit} bytes"
+        )));
+    }
+    Ok(())
+}
+
+fn run_id(value: &str) -> Result<(), RuntimeError> {
+    text("run_id", value, 128)?;
+    if !value
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':'))
+    {
+        return Err(RuntimeError::before_effect(anyhow::anyhow!(
+            "run_id may hold only ASCII letters, digits and - _ . :"
+        )));
+    }
+    Ok(())
+}
+
+fn checked_report(report: SealReport) -> Result<SealReport, RuntimeError> {
+    run_id(&report.run_id)?;
+    text("agent", &report.agent, SEAL_FIELD_LIMIT)?;
+    text("task", &report.task, SEAL_TEXT_LIMIT)?;
+    text("summary", &report.summary, SEAL_TEXT_LIMIT)?;
+    if !matches!(report.status.as_str(), "done" | "blocked" | "partial") {
+        return Err(RuntimeError::before_effect(anyhow::anyhow!(
+            "status must be done, blocked or partial"
+        )));
+    }
+    if report.commits.len() > 64 {
+        return Err(RuntimeError::before_effect(anyhow::anyhow!(
+            "at most 64 commits per report"
+        )));
+    }
+    for commit in &report.commits {
+        text("commit", commit, SEAL_FIELD_LIMIT)?;
+    }
+    if let Some(next) = &report.next {
+        text("next", next, SEAL_TEXT_LIMIT)?;
+    }
+    Ok(report)
+}
+
+fn checked_tool_call(call: SealToolCall) -> Result<SealToolCall, RuntimeError> {
+    run_id(&call.run_id)?;
+    text("agent", &call.agent, SEAL_FIELD_LIMIT)?;
+    text("tool", &call.tool, SEAL_FIELD_LIMIT)?;
+    text("input", &call.input, SEAL_TEXT_LIMIT)?;
+    text("outcome", &call.outcome, SEAL_TEXT_LIMIT)?;
+    Ok(call)
+}
+
+async fn seal(seal: Seal) -> Result<(Value, BackendStateUpdate), RuntimeError> {
+    let mut state = SnowballPlugin::new()
+        .read_live()
+        .await
+        .map_err(RuntimeError::before_effect)?;
+    let receipt = SealReceipt {
+        run_id: seal.run_id().to_owned(),
+        kind: match &seal {
+            Seal::Report(_) => "report",
+            Seal::ToolCall(_) => "tool_call",
+        }
+        .into(),
+    };
+    state.seal = Some(seal);
+    Ok((
+        serde_json::to_value(receipt)?,
+        BackendStateUpdate::Replace(serde_json::to_value(state)?),
     ))
+}
+
+fn rfc3339(seconds: i64, nanos: i32) -> Result<String> {
+    Ok(chrono::DateTime::<chrono::Utc>::from_timestamp(
+        seconds,
+        u32::try_from(nanos).context("invalid event timestamp")?,
+    )
+    .context("invalid event timestamp")?
+    .to_rfc3339())
+}
+
+async fn list_seals(ctx: &BackendContext<'_>, input: ListSealsInput) -> Result<Value, RuntimeError> {
+    if let Some(id) = &input.run_id {
+        run_id(id)?;
+    }
+    let limit = input.limit.unwrap_or(50).clamp(1, 200) as usize;
+    let runtime = ctx.runtime.clone();
+    let publications = tokio::task::spawn_blocking(move || {
+        runtime
+            .core()
+            .completed_publications("snowball", &SEAL_METHODS)
+    })
+    .await
+    .map_err(|error| RuntimeError::backend(error.into()))?
+    .map_err(RuntimeError::backend)?;
+    // Runs in order of their latest sealed event; entries oldest first.
+    let mut runs: Vec<(u64, SealedRun)> = Vec::new();
+    let mut index: HashMap<String, usize> = HashMap::new();
+    for publication in publications {
+        let seal: Seal = serde_json::from_value(
+            publication
+                .state
+                .get("seal")
+                .cloned()
+                .context("sealed publication carries no seal")
+                .map_err(RuntimeError::backend)?,
+        )?;
+        if input.run_id.as_deref().is_some_and(|id| id != seal.run_id()) {
+            continue;
+        }
+        let event = publication.event;
+        let entry = SealedEntry {
+            event_id: event.event_id,
+            timestamp: rfc3339(event.timestamp.seconds, event.timestamp.nanos)
+                .map_err(RuntimeError::backend)?,
+            event_hash: event.event_hash,
+            prev_hash: event.prev_hash,
+            actor_id: event.actor_id,
+            operation_id: publication.operation_id,
+            seal,
+        };
+        let slot = *index.entry(entry.seal.run_id().to_owned()).or_insert_with(|| {
+            runs.push((
+                0,
+                SealedRun {
+                    run_id: entry.seal.run_id().to_owned(),
+                    report: None,
+                    tool_calls: Vec::new(),
+                },
+            ));
+            runs.len() - 1
+        });
+        let (latest, run) = &mut runs[slot];
+        *latest = entry.event_id;
+        // A run's newest report is its final word.
+        if matches!(entry.seal, Seal::Report(_)) {
+            run.report = Some(entry);
+        } else {
+            run.tool_calls.push(entry);
+        }
+    }
+    runs.sort_by(|left, right| right.0.cmp(&left.0));
+    let has_more = runs.len() > limit;
+    Ok(serde_json::to_value(ListSealsOutput {
+        runs: runs.into_iter().take(limit).map(|(_, run)| run).collect(),
+        has_more,
+    })?)
 }
 
 fn decode<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T, RuntimeError> {

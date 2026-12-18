@@ -146,6 +146,135 @@ pub struct VerifyChainOutput {
     pub errors: Vec<String>,
 }
 
+// ── Seals: agents' final reports and tool calls on the ledger ───────────────
+//
+// An agent seals its final report, and each tool call it made, as one
+// completed `snowball.seal_report` / `snowball.seal_tool_call` call. The call
+// commits through the same MutationEngine path as every other method, so the
+// seal is the state publication of a hash-chained ledger event bound to the
+// calling identity. `list_seals` reads them back from the chain; there is no
+// second store and no HANDOFF file.
+
+pub const SEAL_CAPABILITY: &str = "snowball.seal";
+pub const SEAL_TEXT_LIMIT: usize = 16 * 1024;
+pub const SEAL_FIELD_LIMIT: usize = 512;
+
+/// Input for `seal_report` — one agent's final report for one run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("x-oscal-subid" = "sch.service.snowball.seal-report@v1"))]
+pub struct SealReport {
+    /// The agent run this report closes; tool calls carry the same id.
+    pub run_id: String,
+    /// Agent and model that did the work.
+    pub agent: String,
+    /// The task, in the owner's words.
+    pub task: String,
+    /// done, blocked or partial.
+    pub status: String,
+    /// What came of the work: results, decisions, risks.
+    pub summary: String,
+    /// Commits made, `<repo>@<sha> subject`.
+    #[serde(default)]
+    pub commits: Vec<String>,
+    /// What is left for the next agent, if anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+/// Input for `seal_tool_call` — one tool call an agent made during a run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("x-oscal-subid" = "sch.service.snowball.seal-tool-call@v1"))]
+pub struct SealToolCall {
+    /// The agent run this call belongs to; ties it to that run's report.
+    pub run_id: String,
+    /// Agent and model that made the call.
+    pub agent: String,
+    /// Tool name, e.g. `bash`, `edit`, `snowball.query_events`.
+    pub tool: String,
+    /// What was asked of the tool (command, path, arguments), no secrets.
+    pub input: String,
+    /// What the tool returned or did, in brief.
+    pub outcome: String,
+    /// False when the call failed.
+    pub ok: bool,
+}
+
+/// One sealed entry as published on the ledger.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[schemars(extend("x-oscal-subid" = "sch.service.snowball.seal@v1"))]
+pub enum Seal {
+    Report(SealReport),
+    ToolCall(SealToolCall),
+}
+
+impl Seal {
+    pub fn run_id(&self) -> &str {
+        match self {
+            Self::Report(report) => &report.run_id,
+            Self::ToolCall(call) => &call.run_id,
+        }
+    }
+}
+
+/// Output for `seal_report` / `seal_tool_call`.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[schemars(extend("x-oscal-subid" = "sch.service.snowball.seal-receipt@v1"))]
+pub struct SealReceipt {
+    pub run_id: String,
+    /// `report` or `tool_call`.
+    pub kind: String,
+}
+
+/// Input for `list_seals`.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, Default)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("x-oscal-subid" = "sch.service.snowball.list-seals-input@v1"))]
+pub struct ListSealsInput {
+    /// Only this run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    /// Most recent runs to return. Default 50, clamped to 200.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+/// One seal with the ledger event it is bound to.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[schemars(extend("x-oscal-subid" = "sch.service.snowball.sealed-entry@v1"))]
+pub struct SealedEntry {
+    pub event_id: u64,
+    pub event_hash: String,
+    pub prev_hash: String,
+    /// RFC 3339.
+    pub timestamp: String,
+    /// The identity that sealed it.
+    pub actor_id: String,
+    pub operation_id: String,
+    pub seal: Seal,
+}
+
+/// One agent run: its report (once sealed) and its tool calls, oldest first.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[schemars(extend("x-oscal-subid" = "sch.service.snowball.sealed-run@v1"))]
+pub struct SealedRun {
+    pub run_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report: Option<SealedEntry>,
+    pub tool_calls: Vec<SealedEntry>,
+}
+
+/// Output for `list_seals`, newest run first.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[schemars(extend("x-oscal-subid" = "sch.service.snowball.list-seals-output@v1"))]
+pub struct ListSealsOutput {
+    pub runs: Vec<SealedRun>,
+    /// True when older runs exist beyond `limit`.
+    pub has_more: bool,
+}
+
 /// Snowball plugin state schema.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[schemars(extend("x-oscal-subid" = "sch.software.plugin.snowball.schema@v1"))]
@@ -157,6 +286,11 @@ pub struct SnowballState {
     /// Snowball base path.
     #[schemars(extend("x-oscal-subid" = "exp.software.snowball.base-path@v1"))]
     pub base_path: String,
+    /// The seal this caller's last `seal_report` / `seal_tool_call` put on the
+    /// ledger. Every seal stays on the chain; `list_seals` reads them all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-oscal-subid" = "obs.software.snowball.seal@v1"))]
+    pub seal: Option<Seal>,
 }
 
 pub struct SnowballPlugin {
@@ -178,7 +312,7 @@ impl SnowballPlugin {
     }
 
     /// Report whether the chain exists on disk. Reading never creates it.
-    async fn read_live(&self) -> Result<SnowballState> {
+    pub async fn read_live(&self) -> Result<SnowballState> {
         let status = if tokio::fs::try_exists(&self.base_path).await? {
             "active"
         } else {
@@ -187,6 +321,7 @@ impl SnowballPlugin {
         Ok(SnowballState {
             status: status.to_string(),
             base_path: self.base_path.display().to_string(),
+            seal: None,
         })
     }
 }
@@ -272,7 +407,7 @@ pub(crate) fn snowball_schema() -> PluginSchema {
     let mut schema = super::schemars_adapter::plugin_schema_from_json(
         "snowball",
         "3.0.0",
-        "Streaming snowball audit chain — event query, chain verification and own-session search",
+        "Streaming snowball audit chain — event query, chain verification, own-session search and agent seals",
         &root,
     );
 
@@ -312,6 +447,43 @@ pub(crate) fn snowball_schema() -> PluginSchema {
             "obs.service.snowball.events.self.search@v1",
         ),
     );
+    schema.methods.insert(
+        "seal_report".to_string(),
+        method_decl_from_schemars_with_output::<SealReport, SealReceipt>(
+            "seal_report",
+            SideEffect::Mutation,
+            false,
+            SEAL_CAPABILITY,
+            "act.service.snowball.seal.report@v1",
+        ),
+    );
+    schema.methods.insert(
+        "seal_tool_call".to_string(),
+        method_decl_from_schemars_with_output::<SealToolCall, SealReceipt>(
+            "seal_tool_call",
+            SideEffect::Mutation,
+            false,
+            SEAL_CAPABILITY,
+            "act.service.snowball.seal.tool-call@v1",
+        ),
+    );
+    schema.methods.insert(
+        "list_seals".to_string(),
+        method_decl_from_schemars_with_output::<ListSealsInput, ListSealsOutput>(
+            "list_seals",
+            SideEffect::Read,
+            true,
+            "snowball.read",
+            "obs.service.snowball.seals.list@v1",
+        ),
+    );
+    schema.capabilities.insert(
+        SEAL_CAPABILITY.to_string(),
+        op_state_store::CapabilityDecl {
+            id: SEAL_CAPABILITY.to_string(),
+            description: "Grants: seal_report, seal_tool_call. Puts the caller's own agent report or tool call on the ledger as a sealed entry bound to the caller's identity.".to_string(),
+        },
+    );
     schema.capabilities.insert(
         SEARCH_OWN_EVENTS_CAPABILITY.to_string(),
         op_state_store::CapabilityDecl {
@@ -323,7 +495,7 @@ pub(crate) fn snowball_schema() -> PluginSchema {
         "snowball.read".to_string(),
         op_state_store::CapabilityDecl {
             id: "snowball.read".to_string(),
-            description: "Grants: query_events, verify_chain.".to_string(),
+            description: "Grants: query_events, verify_chain, list_seals.".to_string(),
         },
     );
     schema

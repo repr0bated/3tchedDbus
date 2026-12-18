@@ -387,6 +387,29 @@ require an explicit workspace request. CI does not establish these results.
 
 HANDOFF.md is retired and no longer in the repo. Do not create, read or update a HANDOFF file. Agents' final reports go on the Snowball ledger as signed entries, shown on the seals UI surface. If you have a question, look at the ledger.
 
+Seal through the `snowball` plugin as 3tchedChatbot (`snowball.seal` grant). Each seal is one MutationEngine call, so it lands on the ledger like every other call: hash-chained, edge-chained and bound to the caller's identity. Pick one `run_id` per agent run (ASCII letters, digits, `-_.:`, up to 128 bytes) and use it for every entry of that run.
+
+- **Each tool call** (bash, edits, searches; 3tched plugin calls are already on the ledger by themselves):
+  `deploy/scripts/3tchedfs-invoke.sh snowball seal_tool_call '{"run_id":"…","agent":"…","tool":"…","input":"…","outcome":"…","ok":true}' --confirm-side-effects`
+- **The final report**, once, at the end of the run:
+  `deploy/scripts/3tchedfs-invoke.sh snowball seal_report '{"run_id":"…","agent":"…","task":"…","status":"done|blocked|partial","summary":"…","commits":["<sha>"],"next":"…"}' --confirm-side-effects`
+- Text fields are capped at 16 KiB, names at 512 bytes, commits at 64. Never put a secret, SID1 or the sled genesis in any field.
+- **Read** with `deploy/scripts/3tchedfs-invoke.sh snowball list_seals '{"limit":50}'` (optional `run_id`), or on the Seals view of the chatbot canvas. Each run shows its report with its tool calls under it.
+
+## Owner rules carried from the retired HANDOFF
+
+- Work from `/srv/git/3tchedDbus` on antix1, on `dev`. Always use the local repo, not GitHub.
+- **The container is the identity.** Find containers by reading the identity sled, not from Incus device config. A mount is not how you pick who is calling.
+- **For Gnoppix work, act as Gnoppix.** Never call as jeremy through the host mount session `fb86888e…` ("you are impersonating me").
+- **Never print** SID1 (`/agent/user/sealed_id`) or the sled `genesis`, not even part of it.
+- **No caches of sealed state.** SHM is the one source of truth.
+- **threetched (zeroclaw) is never modified.**
+- **Dev releases use `./dev-release.sh`** (`--apply` to release), built and released without asking. `./activate-golden.sh` is client delivery only.
+- **No checks or verification before deployment**: "if we run into a problem, we'll run the checks." Exception: "if something's very complicated... then we'll do the checks."
+- On antix1 push with `git -c 'credential.helper=!gh auth git-credential' push origin dev`. Never bypass the gitleaks pre-push hook.
+- When something is wrong, fix it in place; don't build a new thing beside it.
+- Results only: "just tell me the result of whatever you did". No step-by-step narration.
+
 ## Signals and task board
 
 - **Append observations to `SIGNALS.md`** rather than letting them evaporate in chat. Three signal types: `💡 SUGGESTION` · `⚠️ CONCERN` · `👁️ OBSERVATION`. Each row: date · model · signal · optional `→ OD-##` link. Models leave status `open`. Promote anything actionable to `WISHLIST.md` as an `OD-##` and link it back.

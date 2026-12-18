@@ -305,6 +305,15 @@ pub struct JournalEvent {
     pub result_effective_hash: String,
 }
 
+/// A completed method call's published state, bound to its ledger event.
+#[derive(Clone, Debug)]
+pub struct LedgerPublication {
+    pub event: JournalEvent,
+    pub method: String,
+    pub operation_id: String,
+    pub state: serde_json::Value,
+}
+
 /// Everything [`Journal::append`] needs; ids, timestamps and hashes are assigned.
 #[derive(Clone, Debug, Default)]
 pub struct JournalDraft {

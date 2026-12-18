@@ -208,7 +208,24 @@ fn picker_surfaces(config: &Value) -> Result<Vec<UiSurface>> {
             purpose: "gallery".into(),
         },
         desktop_surface(),
+        seals_surface(),
     ])
+}
+
+/// Agents' sealed final reports, each with the tool calls sealed under its
+/// run, read from the Snowball ledger through `snowball.list_seals`.
+fn seals_surface() -> UiSurface {
+    UiSurface {
+        path: "/seals".into(),
+        name: "seals".into(),
+        schema: "snowball.seals".into(),
+        purpose: serde_json::json!({
+            "seals": 1,
+            "list": "snowball.list_seals",
+            "entries": ["report", "tool_call"]
+        })
+        .to_string(),
+    }
 }
 
 /// The desktop frame is a host catalog member. Its props schema is sealed

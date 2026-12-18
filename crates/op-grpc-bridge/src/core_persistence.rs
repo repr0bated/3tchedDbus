@@ -1754,6 +1754,70 @@ impl BridgeCore {
         Ok(events)
     }
 
+    /// Completed `<plugin>.<method>` calls on the durable ledger, across every
+    /// scope, each with its bound event and the state it published. Read from
+    /// the chain itself on every call; nothing is copied or cached.
+    pub fn completed_publications(
+        &self,
+        plugin: &str,
+        methods: &[&str],
+    ) -> Result<Vec<LedgerPublication>> {
+        let _boundary = self
+            .inner
+            .commit
+            .lock()
+            .map_err(|_| anyhow::anyhow!("bridge commit owner poisoned"))?;
+        let owner = self
+            .inner
+            .persistent
+            .as_ref()
+            .context("durable bridge required")?
+            .lock()
+            .map_err(|_| anyhow::anyhow!("durable bridge owner poisoned"))?;
+        owner.require_available()?;
+        let mut found = Vec::new();
+        owner.walk_available(|line| {
+            let record = line.record;
+            if record.event.plugin_id != plugin {
+                return Ok(());
+            }
+            let Some(method) = record
+                .event
+                .method_name
+                .as_deref()
+                .filter(|method| methods.contains(method))
+            else {
+                return Ok(());
+            };
+            let LedgerAction::Terminal {
+                operation_id,
+                status: MethodRecoveryStatus::Completed,
+                publications,
+                ..
+            } = &record.action
+            else {
+                return Ok(());
+            };
+            let Some(state) = publications
+                .iter()
+                .find(|publication| {
+                    publication.plugin_id == plugin && &publication.operation_id == operation_id
+                })
+                .and_then(|publication| publication.state.clone())
+            else {
+                return Ok(());
+            };
+            found.push(LedgerPublication {
+                event: journal_event(&record.event),
+                method: method.to_owned(),
+                operation_id: operation_id.clone(),
+                state,
+            });
+            Ok(())
+        })?;
+        Ok(found)
+    }
+
     pub fn verify_journal(&self, from: u64, to: u64) -> Result<ChainVerification> {
         if self.inner.persistent.is_none() {
             return Ok(self.journal().verify(from, to));
