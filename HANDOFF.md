@@ -1,5 +1,11 @@
 # Agent handoff
 
+## 2026-12-18 — Claude `gnoppix-views-allow` — bridge allows a container's own `opdbus-views` device (owner decision)
+
+- Bridge refused to adopt Gnoppix (`native device 'opdbus-views' exposes an unapproved host resource`), so Gnoppix's own 3tchedFS `call` files returned EACCES. Owner: "allow on bridge".
+- `crates/op-grpc-bridge/src/runtime_identity_native.rs`: a disk device named `opdbus-views` is allowed only when source is `/run/mounts/by-container/<this instance>/3tchedFS`, path is `/run/mounts/3tchedFS`, and it has no other fields.
+- Status: source only; build check pending; not deployed. Part of the current batch of fixes. Next: dev-release `op-grpc-bridge`, then a timed picker call as Gnoppix.
+
 ## 2026-12-18 02:05Z — Claude `turn-tracked-canvas` — op-chat-shell installed, gateway switched
 
 - `golden project --apply` on release `cfcf741cdd2c-484` projected `op-chat-shell` to `/usr/local/libexec/op-dbus/bin/op-chat-shell` (journal `/mnt/@upper/golden-transition.hakT99`).

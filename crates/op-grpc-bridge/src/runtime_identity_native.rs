@@ -271,6 +271,18 @@ pub(super) fn validate_instance(
                             && (device["path"] == "/run/mounts/opdbus"
                                 || device["path"] == "/opt/run-mounts/opdbus")
                             && device["source"] == format!("/run/opdbus/ct/{instance_name}"))
+                        // The container's own bridge-hosted container_bound
+                        // view, shown at its standard path. Pinned to this
+                        // instance's name so another identity's view is refused.
+                        || (name == "opdbus-views"
+                            && device["source"]
+                                == format!("/run/mounts/by-container/{instance_name}/3tchedFS")
+                            && device["path"] == "/run/mounts/3tchedFS"
+                            && device.as_object().is_some_and(|fields| {
+                                fields
+                                    .keys()
+                                    .all(|field| matches!(field.as_str(), "type" | "source" | "path"))
+                            }))
                         || (configured_chatbot
                             && device["shift"] == "true"
                             && ((name == "lungs"
