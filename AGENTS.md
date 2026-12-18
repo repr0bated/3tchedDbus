@@ -47,19 +47,19 @@ looks out at the world, and everything it needs is inside it, reached through
 the FUSE filesystem. 3tchedFS is that local, typed filesystem, projected from
 the sealed blobs and live SHM state.
 
-**Naming: 3tched vs threetched (owner).** Spelled with the digit, `3tched`
-is our own code. Spelled out, `threetched` is the code backed by the ZeroClaw
+**Naming: 3tchedFS vs threetched (owner).** `3tchedFS`, with the digit, is
+our own code. `threetched`, spelled out, is the code backed by the ZeroClaw
 binary. Never mix them. Our filesystem is `3tched-fs`
 (Cargo package `_3tched-fs`, plugin `_3tched_fs`, source directory
 `crates/_3tched-fs`). The ZeroClaw-derived executable and surface
 are `threetched`. Host views are separated: `/run/mounts/3tchedFS` exposes our
-OP-DBUS plugins; `/run/mounts/threetchedFS` exposes `threetched`,
+OP-DBUS plugins; `/run/mounts/threetched` exposes `threetched`,
 `threetched_plugins` and `threetched_skills`. Both views use our FUSE engine and preserve
 the same sealed catalog and identity enforcement. Source definitions do not
 establish that either mount is currently deployed; verify runtime receipts.
 Container runtime layout (owner, 2026-11-22): everything mounted into a
 container lives under `/run/mounts`: both FUSE views (`/run/mounts/3tchedFS`,
-`/run/mounts/threetchedFS`) and the host bind (`/run/mounts/opdbus`, with
+`/run/mounts/threetched`) and the host bind (`/run/mounts/opdbus`, with
 `tunnel/` for the chatbot; `/run/opdbus` links there). `/run`
 is the container's own Incus `tmpfs:` disk so systemd does not cover those
 binds. No `/opt/run-mounts` for these.
