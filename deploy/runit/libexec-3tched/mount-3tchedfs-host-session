@@ -49,7 +49,7 @@ if [ "$name" = 3tchedFS ]; then
     [ ! -L /etc/op-dbus ] && [ "$(stat -c '%u:%g:%a' /etc/op-dbus)" = 0:0:755 ] &&
         protected_file "$session_file" && protected_file "$owner_file" || fail 'unsafe or absent host identity selection'
     session=$(cat "$session_file")
-    [ "${#session}" = 36 ] && printf '%s\n' "$session" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' || fail 'invalid session'
+    [ "${#session}" = 36 ] && printf '%s\n' "$session" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' || fail 'invalid session'
     owner_uid=$(cat "$owner_file")
     case "$owner_uid" in ''|*[!0-9]*) fail 'invalid local caller UID' ;; esac
     [ "$owner_uid" = "$(id -u jeremy)" ] || fail 'local operator UID changed'
