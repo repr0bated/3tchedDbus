@@ -53,6 +53,9 @@ struct Turn {
     document: Option<(u64, Vec<u8>)>,
     cancel: watch::Sender<bool>,
     calls: Vec<TurnCall>,
+    /// The gateway session and agent alias this turn talks to, set before
+    /// its first frame. A shell command from that session belongs to it.
+    gateway: Option<(String, String)>,
     /// How long the turn may stay untouched before it counts as ended: the
     /// turn's own run time, so a long tool call does not drop it.
     lifetime: Duration,
@@ -106,6 +109,7 @@ pub(crate) fn open_turn(operation: Uuid, lifetime: Duration, semantic_search: bo
                 document: None,
                 cancel,
                 calls: Vec::new(),
+                gateway: None,
                 lifetime: lifetime.max(STALE),
                 semantic_search,
             },
@@ -156,6 +160,16 @@ impl TurnGuard {
         }
         turn.revision += 1;
         turn.touched = Instant::now();
+    }
+
+    /// Bind the gateway session and agent alias this turn talks to, so a
+    /// shell command the agent runs in that session is run for this turn.
+    pub(crate) fn bind_gateway(&self, session: &str, agent: &str) {
+        let Ok(mut turns) = TURNS.lock() else { return };
+        if let Some(turn) = turns.get_mut(&self.operation) {
+            turn.gateway = Some((session.to_owned(), agent.to_owned()));
+            turn.touched = Instant::now();
+        }
     }
 
     /// The calls the tracker ran for this turn so far, in completion order.
@@ -222,6 +236,20 @@ pub(crate) fn record_call(turn: Uuid, record: TrackedCall, result: &Value) -> bo
     open.calls.push(TurnCall { record, result });
     open.touched = Instant::now();
     true
+}
+
+/// The running turn bound to a gateway session, and its agent alias. `None`
+/// when no turn or more than one turn is bound to it.
+pub(crate) fn turn_for_session(session: &str) -> Option<(Uuid, String)> {
+    let turns = TURNS.lock().ok()?;
+    let mut bound = turns.iter().filter_map(|(id, turn)| {
+        turn.gateway
+            .as_ref()
+            .filter(|(bound, _)| bound == session)
+            .map(|(_, agent)| (*id, agent.clone()))
+    });
+    let first = bound.next()?;
+    bound.next().is_none().then_some(first)
 }
 
 /// Whether a running turn's tool calls may search vectors and embed text.
@@ -326,6 +354,22 @@ mod tests {
         assert!(calls[1].result.as_str().unwrap().ends_with("not shown]"));
         drop(turn);
         assert!(!record_call(operation, record("c"), &json!({})));
+    }
+
+    #[test]
+    fn a_gateway_session_names_one_running_turn() {
+        let session = format!("op-{}", Uuid::new_v4());
+        assert_eq!(turn_for_session(&session), None);
+        let operation = Uuid::new_v4();
+        let turn = open(operation);
+        turn.bind_gateway(&session, "identity_ab");
+        assert_eq!(turn_for_session(&session), Some((operation, "identity_ab".into())));
+        let second = open(Uuid::new_v4());
+        second.bind_gateway(&session, "identity_ab");
+        assert_eq!(turn_for_session(&session), None);
+        drop(second);
+        drop(turn);
+        assert_eq!(turn_for_session(&session), None);
     }
 
     #[test]

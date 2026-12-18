@@ -198,6 +198,13 @@ pub async fn run_from_env() -> anyhow::Result<()> {
         spawn_owner(&mut workers, "identity MCP", async move {
             crate::identity_mcp::serve(mcp_runtime.as_ref().clone(), mcp_stop).await
         });
+        // The chat agents' shell tool comes back here and runs on the
+        // identity tool path (`chat_shell`), never as a host shell.
+        let shell_runtime = runtime.clone();
+        let shell_stop = receive.clone();
+        spawn_owner(&mut workers, "chat shell", async move {
+            crate::chat_shell::serve(shell_runtime.as_ref().clone(), shell_stop).await
+        });
         spawn_owner(&mut workers, "TLS door", door.serve(stopping(receive.clone())));
         // Host only: a container bridge's door is reached through op-tunnel-door
         // and must not rebind the shared door socket or the door address.

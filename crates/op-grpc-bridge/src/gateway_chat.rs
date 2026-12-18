@@ -174,6 +174,9 @@ pub(crate) async fn turn(
     let end = match target(ctx, &input, chat).await {
         Err(reason) => End::Failed(reason.into()),
         Ok((gateway, agent, session)) => {
+            // A shell command the agent runs in this session comes back to the
+            // bridge (`chat_shell`) and runs for this turn, under its tracker.
+            live.bind_gateway(&session, &agent);
             if !input.keep_memory {
                 fresh_session = Some((gateway, session.clone()));
             }

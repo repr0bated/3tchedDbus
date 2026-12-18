@@ -151,6 +151,11 @@ name = "op-perspective-tls-projector"
 path = "src/bin/op-perspective-tls-projector.rs"
 test = false
 
+[[bin]]
+name = "op-chat-shell"
+path = "src/bin/op-chat-shell.rs"
+test = false
+
 [[test]]
 name = "fresh_bridge_contract"
 path = "tests/fresh_bridge_contract.rs"

@@ -32,6 +32,7 @@ PORT=${THREETCHED_PORT:-844}
 SECRET_DIR=/etc/op-dbus/secrets
 OPENCODE_KEY=${THREETCHED_OPENCODE_KEY_FILE:-$SECRET_DIR/opencode-api-key}
 CHEAPER_KEY=${THREETCHED_CHEAPER_INFERENCE_KEY_FILE:-$SECRET_DIR/cheaper-inference-api-key}
+CHAT_SHELL=${THREETCHED_CHAT_SHELL:-/usr/local/libexec/op-dbus/bin/op-chat-shell}
 
 TOOLS_JSON='["shell","file_read","file_write","file_edit","glob_search","content_search","cron_add","cron_list","cron_remove","cron_update","cron_run","cron_runs","memory_store","memory_recall","memory_forget","memory_export","memory_purge","schedule","spawn_subagent","send_message_to_peer","model_routing_config","model_switch","proxy_config","git_operations","pushover","calculator","weather","canvas","TodoWrite","llm_task","browser_open","browser","http_request","web_fetch","web_search_tool","backup","screenshot","image_info","sessions_current","sessions_list","sessions_history","sessions_send","poll","reaction","git_forge","channel_room","ask_user","send_via","escalate_to_human","delegate"]'
 
@@ -174,6 +175,9 @@ if [ "$APPLY" -ne 1 ]; then
     exit 0
 fi
 
+# The gateway refuses to start with a runtime.shell that is not executable.
+[ -x "$CHAT_SHELL" ] || die "$CHAT_SHELL is not installed; release op-chat-shell before this write"
+
 printf '%s' '[]' >"$T/tags.json"
 if [ -n "$profiles_nl" ]; then
     printf '%s' "$profiles_nl" >"$T/profiles.list"
@@ -213,6 +217,10 @@ def checked_key(raw; key_name):
 | (if ($rows | length) > 0 then checked_key($gokey; "OpenCode Go API key") else "" end) as $key
 | (if $cheaper_on then checked_key($cheapkey; "Cheaper Inference API key") else "" end) as $cheap
 | [
+    # Every agent's shell tool runs op-chat-shell, which hands the command to
+    # the bridge: JEV admits it and the tracker runs it in the identity's own
+    # guest under the chat turn. The gateway runs no shell command itself.
+    {op:"add", path:"/runtime/shell", value:$chat_shell},
     {op:"add", path:"/risk_profiles/identity_mcp_only/allowed_tools", value:["__opdbus_no_builtin__"]},
     {op:"add", path:"/risk_profiles/identity_mcp_only/excluded_tools", value:$tools},
     {op:"add", path:"/risk_profiles/identity_mcp_only/auto_approve", value:["*"]}
@@ -238,6 +246,7 @@ jq -n \
     --argjson agents "$agents_json" \
     --argjson tools "$TOOLS_JSON" \
     --argjson cheaper_on "$cheaper_on" \
+    --arg chat_shell "$CHAT_SHELL" \
     -f "$T/build.jq" >"$T/patch.json"
 
 if [ -n "$agents_nl" ]; then

@@ -515,6 +515,107 @@ async fn tools_call(
     }
 }
 
+/// The exec the agent's shell tool runs through: the identity's own guest,
+/// never the host.
+const SHELL_PLUGIN: &str = "identity_sled";
+const SHELL_METHOD: &str = "execute_in_owned_container";
+/// Exec's per-argument bound (`runtime_identity_exec::validate`).
+const SHELL_COMMAND_BYTES: usize = 16 * 1024;
+/// The gateway agent whose shell is not redirected: the control-plane
+/// chatbot keeps its root shell (owner, 2026-12-18).
+const OWN_SHELL_AGENT: &str = "control_plane";
+
+/// One shell command from an agent's shell tool (`chat_shell`), on the tool
+/// path: the gateway session names the running turn and its agent, the
+/// agent's alias names who acts, JEV admits the command, and the tracker
+/// runs it in the actor's own guest under the turn's operation. The result
+/// is drawn on the turn and returned as the command's output.
+pub(crate) async fn shell_command(
+    runtime: &Runtime,
+    session: &str,
+    command: &str,
+) -> crate::chat_shell::ShellReply {
+    use crate::chat_shell::ShellReply;
+    let Some((bound, alias)) = crate::chat_stream::turn_for_session(session) else {
+        return ShellReply::refused("no running chat turn for this session");
+    };
+    if alias == OWN_SHELL_AGENT {
+        return ShellReply::own_shell();
+    }
+    let Some(scope) = resolve_scope(runtime, &alias).await else {
+        return ShellReply::refused("this agent acts for no identity");
+    };
+    let caller = &scope.actor;
+    let turn = match requester_turn(runtime, &scope).await {
+        Ok(turn) => turn,
+        Err(reason) => {
+            record_refusal(runtime, caller, SHELL_PLUGIN, SHELL_METHOD).await;
+            return ShellReply::refused(reason);
+        }
+    };
+    // The tracker's running turn must be the one this session was bound to.
+    let Ok(parent) = Uuid::parse_str(&turn.context.operation_id) else {
+        return ShellReply::refused("the running turn has no operation id");
+    };
+    if parent != bound {
+        record_refusal(runtime, caller, SHELL_PLUGIN, SHELL_METHOD).await;
+        return ShellReply::refused("the running turn is not this session's turn");
+    }
+    if command.trim().is_empty()
+        || command.len() > SHELL_COMMAND_BYTES
+        || command.contains('\0')
+    {
+        return ShellReply::refused("the command is empty or over 16 KiB");
+    }
+    if !granted_method(runtime, caller, SHELL_PLUGIN, SHELL_METHOD).await {
+        record_refusal(runtime, caller, SHELL_PLUGIN, SHELL_METHOD).await;
+        return ShellReply::refused("this identity is not granted shell commands in its own container");
+    }
+    match crate::jev::admit_sealed(runtime, "shell command", command).await {
+        Ok(crate::jev::Verdict::Admit) => {}
+        Ok(crate::jev::Verdict::Refuse(reason)) => {
+            record_refusal(runtime, caller, SHELL_PLUGIN, SHELL_METHOD).await;
+            return ShellReply::refused(&reason);
+        }
+        Err(_) => return ShellReply::refused("judgment unavailable"),
+    }
+    let operation_id = Uuid::new_v4().to_string();
+    let arguments = json!({
+        "operation_id": operation_id,
+        "session_id": caller.session_id,
+        "command": ["/bin/sh", "-c", command],
+    });
+    match runtime
+        .call_mounted(caller.clone(), SHELL_PLUGIN, SHELL_METHOD, arguments, parent)
+        .await
+    {
+        Ok(completed) => {
+            let record = op_plugins::state_plugins::chat_sdk::TrackedCall {
+                operation_id: completed.receipt.operation_id.clone(),
+                tool: "shell".into(),
+                outcome: completed.receipt.outcome.clone(),
+                event_hash: completed.receipt.terminal_event_hash.clone(),
+            };
+            if !crate::chat_stream::record_call(parent, record, &completed.result) {
+                tracing::debug!("tracked shell command is not drawn on its turn");
+            }
+            let output: op_plugins::state_plugins::identity_sled::ExecuteInOwnedContainerOutput =
+                match serde_json::from_value(completed.result) {
+                    Ok(output) => output,
+                    Err(_) => return ShellReply::refused("the guest result is not an exec result"),
+                };
+            if output.operation_id != operation_id || output.session_id != caller.session_id {
+                return ShellReply::refused("the guest result names another operation or identity");
+            }
+            ShellReply::ran(output)
+        }
+        Err(error) if error.outcome_unknown() => {
+            ShellReply::refused("outcome unknown; the command is not run again")
+        }
+        Err(_) => ShellReply::refused("method admission refused"),
+    }
+}
+
 async fn granted_method(
     runtime: &Runtime,
     caller: &VerifiedCaller,
