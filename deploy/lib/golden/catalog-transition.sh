@@ -143,6 +143,46 @@ tx_catalog_publish() {
     catalog_copy "$LIVE/usr/share/op-dbus/plugin-blobs" "$CATALOG_PERSISTED" publish-persisted || return 1
     catalog_copy "$CATALOG_PERSISTED" "$CATALOG_LIVE" publish-live
 }
+# catalog_copy publishes by exchanging directories, so a container whose disk
+# device binds $CATALOG_PERSISTED keeps the old, renamed .opblob-golden.*
+# directory and its 3tchedFS pins the replaced catalog (ESTALE at every door
+# read). Re-attach each such device on the published directory and restart
+# the container's 3tchedFS views so they reseal against the new catalog.
+catalog_rebind_containers() {
+    local name device args restarted=0 failed=0
+    command -v incus >/dev/null 2>&1 || { warn 'incus absent; container catalog mounts not re-attached'; return 0; }
+    while IFS=$'\t' read -r name device args; do
+        [[ -n $name && -n $device ]] || continue
+        if ! incus config device show "$name" 2>/dev/null | grep -qx "$device:"; then
+            warn "container $name catalog device $device comes from a profile; re-attach it there"; failed=$((failed + 1)); continue
+        fi
+        # shellcheck disable=SC2086 # args is a jq-built list of key=value words
+        if incus config device remove "$name" "$device" >/dev/null &&
+           incus config device add "$name" "$device" disk $args >/dev/null &&
+           incus exec "$name" -- sh -c '
+               if [ -d /run/systemd/system ] && command -v systemctl >/dev/null; then
+                   systemctl daemon-reload
+                   for u in 3tchedfs.service threetchedfs.service; do
+                       systemctl cat "$u" >/dev/null 2>&1 && { systemctl restart "$u" || exit 1; }
+                   done
+               else
+                   for s in 3tchedfs threetchedfs; do
+                       [ -e "/etc/service/$s" ] && { sv -w 30 restart "$s" >/dev/null || exit 1; }
+                   done
+               fi
+               mountpoint -q /run/mounts/3tchedFS'; then
+            log "container $name: catalog re-attached on $CATALOG_PERSISTED; 3tchedFS restarted"; restarted=$((restarted + 1))
+        else
+            warn "container $name: catalog re-attach or 3tchedFS restart failed"; failed=$((failed + 1))
+        fi
+    done < <(incus list --format json | jq -r --arg src "$CATALOG_PERSISTED" '
+        .[] | select(.status == "Running") | .name as $n
+        | (.expanded_devices // {}) | to_entries[]
+        | select(.value.type == "disk" and .value.source == $src)
+        | [$n, .key, (.value | del(.type) | to_entries | map("\(.key)=\(.value)") | join(" "))] | @tsv')
+    log "container catalogs: re-attached=$restarted failed=$failed"
+    [[ $failed == 0 ]]
+}
 tx_catalog_restore() {
     [[ -f $TXN/catalog-attempted ]] || return 0
     catalog_select_before "$TXN/catalog-selection.json" "$TXN/state.before" || return 1
@@ -155,4 +195,5 @@ tx_catalog_restore() {
         [[ $(catalog_files "$destination") != "$expected" ]] || continue
         catalog_copy "$CATALOG_BEFORE_DATA/$kind" "$destination" "restore-$kind" || return 1
     done
+    catalog_rebind_containers || warn 'container catalog mounts not all re-attached after restore'
 }

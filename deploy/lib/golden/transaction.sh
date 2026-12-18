@@ -295,6 +295,8 @@ deploy_candidate() (
     tx_phase fuse
     touch "$TXN/fuse-attempted"; sync -f "$TXN"
     do_activate_fuse
+    tx_phase container-catalogs
+    catalog_rebind_containers || warn 'container catalog mounts not all re-attached; see warnings above'
     tx_phase publishing
     cat "$TXN/candidate.json" | atomic_state
     tx_phase committed
@@ -359,7 +361,7 @@ plan_recover() (
     IFS=$'\t' read -r phase dir <<<"$record"
     case $phase in
         committed|rolled-back) log "no pending recovery (phase=$phase)"; return ;;
-        prepared|overlay-staging|quiescing|catalog-publication|services|aliases|fuse|publishing|restoring|rollback-incomplete) ;;
+        prepared|overlay-staging|quiescing|catalog-publication|services|aliases|fuse|container-catalogs|publishing|restoring|rollback-incomplete) ;;
         *) die 'unknown recovery journal phase' ;;
     esac
     [[ ! -L $dir && -d $dir ]] && cd -P -- "./$dir" && [[ $PWD == "$ROOT/$dir" && -r . && -x . ]] ||
