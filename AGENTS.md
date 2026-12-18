@@ -98,17 +98,6 @@ binds. No `/opt/run-mounts` for these.
   refactoring, new infrastructure, or speculative optimization.
 - When new evidence expands the scope, state why and update the task.
 
-### Evidence and verification
-- Distinguish proposed, implemented, tested, and deployed work.
-- Verify the complete affected workflow, including failure and cancellation
-  paths where relevant. A successful component test is not end-to-end proof.
-- Use disposable fixtures and bounded workloads. Preserve authoritative
-  data and unrelated work.
-- Report failed or unavailable checks honestly. Do not convert missing
-  coverage into a pass or repeatedly run unchanged failing checks.
-- Prefer the smallest evidence-backed fix. Add technology only when a
-  measured problem justifies its complexity.
-
 ### Shared memory and handoff
 - Sync decisions, conversations, and tool results to the shared repository
   with agent identity, timestamps, task ID, and source references.
