@@ -507,12 +507,12 @@
         "description": "Schema-driven plugin object blobs: schemars struct -> PluginSchema (single source of truth) -> sealed zero-copy blob (schema + D-Bus/gRPC identity + reflection descriptors + OSCAL metadata) -> active reflection catalog -> btrfs filesystem image",
         "bins": [],
         "has_lib": true,
-        "rs_files": 17,
-        "loc": 4899,
-        "tests": 43,
+        "rs_files": 18,
+        "loc": 5166,
+        "tests": 44,
         "unsafe_refs": 0,
         "todo": 0,
-        "unwrap_expect": 48
+        "unwrap_expect": 60
       }
     },
     {
@@ -740,7 +740,7 @@
         ],
         "has_lib": true,
         "rs_files": 18,
-        "loc": 8601,
+        "loc": 8613,
         "tests": 12,
         "unsafe_refs": 53,
         "todo": 0,
@@ -811,7 +811,7 @@
         ],
         "has_lib": true,
         "rs_files": 306,
-        "loc": 184126,
+        "loc": 184288,
         "tests": 1092,
         "unsafe_refs": 337,
         "todo": 144,
@@ -1037,7 +1037,7 @@
         ],
         "has_lib": true,
         "rs_files": 185,
-        "loc": 171841,
+        "loc": 171857,
         "tests": 642,
         "unsafe_refs": 23,
         "todo": 1,
@@ -2386,8 +2386,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-18T03:07:16Z",
-        "commit": "6f43f109fa5346b5ee2eeb61b6263ca36e7a3756",
+        "generated_at": "2026-12-18T07:14:32Z",
+        "commit": "2079246b5b402d7561d226c9ce5c6c02586864e0",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -4373,7 +4373,7 @@
       "props": {
         "crate": "op-blob",
         "kind": "src",
-        "loc": 442
+        "loc": 457
       }
     },
     {
@@ -4404,6 +4404,15 @@
       }
     },
     {
+      "id": "mod:crates/op-blob/src/index.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-blob",
+        "kind": "src",
+        "loc": 251
+      }
+    },
+    {
       "id": "mod:crates/op-blob/src/json_schema_proto.rs",
       "label": "module",
       "props": {
@@ -4418,7 +4427,7 @@
       "props": {
         "crate": "op-blob",
         "kind": "src",
-        "loc": 133
+        "loc": 134
       }
     },
     {
@@ -6191,7 +6200,7 @@
       "props": {
         "crate": "op-deployment",
         "kind": "bin",
-        "loc": 1545
+        "loc": 1557
       }
     },
     {
@@ -6983,7 +6992,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2324
+        "loc": 2333
       }
     },
     {
@@ -7721,7 +7730,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 231
+        "loc": 274
       }
     },
     {
@@ -8108,7 +8117,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2251
+        "loc": 2284
       }
     },
     {
@@ -8297,7 +8306,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1094
+        "loc": 1106
       }
     },
     {
@@ -8639,7 +8648,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 369
+        "loc": 434
       }
     },
     {
@@ -10772,7 +10781,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "bin",
-        "loc": 1101
+        "loc": 1117
       }
     },
     {
@@ -17324,6 +17333,12 @@
       "src": "crate:op-blob",
       "rel": "contains",
       "dst": "mod:crates/op-blob/src/identity.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-blob",
+      "rel": "contains",
+      "dst": "mod:crates/op-blob/src/index.rs",
       "props": {}
     },
     {
@@ -33597,6 +33612,14 @@
       }
     },
     {
+      "src": "mod:crates/op-blob/src/index.rs",
+      "rel": "imports",
+      "dst": "crate:op-state-store",
+      "props": {
+        "refs": 3
+      }
+    },
+    {
       "src": "mod:crates/op-blob/src/lib.rs",
       "rel": "imports",
       "dst": "crate:op-state-store",
@@ -38753,7 +38776,7 @@
       "rel": "imports",
       "dst": "crate:op-blob",
       "props": {
-        "refs": 6
+        "refs": 9
       }
     },
     {
@@ -38761,7 +38784,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 4
+        "refs": 5
       }
     },
     {
@@ -38769,7 +38792,7 @@
       "rel": "imports",
       "dst": "crate:op-state-store",
       "props": {
-        "refs": 3
+        "refs": 5
       }
     },
     {
@@ -40145,7 +40168,7 @@
       "rel": "imports",
       "dst": "crate:op-blob",
       "props": {
-        "refs": 2
+        "refs": 4
       }
     },
     {
