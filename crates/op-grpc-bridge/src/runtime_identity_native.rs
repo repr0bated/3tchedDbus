@@ -237,12 +237,15 @@ pub(super) fn validate_instance(
             }
             let allowed = match device["type"].as_str() {
                 _ if name == "plugins-bus" => {
+                    let expected_len = if device.get("shift").is_some() { 5 } else { 4 };
                     device["type"] == "disk"
                         && device["source"] == "/run/opdbus/bus"
                         && device["path"] == "/run/mounts/opdbus/bus"
                         && device["readonly"] == "true"
-                        && device["shift"] == "true"
-                        && device.as_object().is_some_and(|fields| fields.len() == 5)
+                        && device
+                            .get("shift")
+                            .is_none_or(|shift| shift == "true")
+                        && device.as_object().is_some_and(|fields| fields.len() == expected_len)
                 }
                 Some("unix-char") => {
                     device["source"] == "/dev/fuse" && device["path"] == "/dev/fuse"
@@ -1112,11 +1115,16 @@ mod native_policy_tests {
         }
         assert!(validate_instance(&raw, sid, key, None).is_ok());
         let mut unshifted = raw.clone();
-        unshifted["expanded_devices"]["plugins-bus"]
-            .as_object_mut()
-            .unwrap()
-            .remove("shift");
-        assert!(validate_instance(&unshifted, sid, key, None).is_err());
+        for field in ["devices", "expanded_devices"] {
+            unshifted[field]["plugins-bus"]
+                .as_object_mut()
+                .unwrap()
+                .remove("shift");
+        }
+        assert!(validate_instance(&unshifted, sid, key, None).is_ok());
+        let mut shift_false = raw.clone();
+        shift_false["expanded_devices"]["plugins-bus"]["shift"] = "false".into();
+        assert!(validate_instance(&shift_false, sid, key, None).is_err());
         let mut extra = raw.clone();
         extra["expanded_devices"]["plugins-bus"]["propagation"] = "rprivate".into();
         assert!(validate_instance(&extra, sid, key, None).is_err());
