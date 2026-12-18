@@ -22,7 +22,8 @@
 # Log: .git/docs-refresh.log. Off switch: DOCS_REFRESH=0 in the environment.
 #
 # Scope: this is the repository's file graph. The live Cozo system graph
-# (cozo.*_system_graph) is refreshed by the bridge itself as 3tchedChatbot
+# (cozo.*_system_graph) is refreshed by the bridge as Malkovich, the
+# configured control-plane identity resolved from its committed binding
 # (.kiro/specs/system-graph-refresh); a git hook runs as the host user and
 # must not call sealed methods, so it never touches Cozo.
 set -eu

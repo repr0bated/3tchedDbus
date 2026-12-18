@@ -2,11 +2,16 @@
 use op_plugins::state_plugins::identity_sled::ContainerIdentitySled;
 use op_plugins::state_plugins::incus::IncusInstance;
 
-/// Historical adoption label retained only to validate original provenance.
-/// New preparation and in-place rename use the one current native label.
-/// Neither label is identity authority without the exact session/key/UUID.
-pub(crate) const CONTROL_PLANE_CHATBOT_CONTAINER: &str = "3tchedChatbot";
 pub(crate) const RESERVED_CHATBOT_CONTAINER: &str = op_cozo_store::CONTROL_PLANE_NATIVE_NAME;
+
+/// Protect installed bindings and validate historical provenance. Never use
+/// these labels for lookup, identity admission or new native reservations.
+pub(crate) fn retained_chatbot_name(name: &str) -> bool {
+    matches!(
+        name,
+        "3tchedChatbot" | op_cozo_store::HISTORICAL_CONTROL_PLANE_NATIVE_NAME | RESERVED_CHATBOT_CONTAINER
+    )
+}
 
 pub fn configured_chatbot_key() -> Option<String> {
     std::env::var("OP_CONTROL_PLANE_CHATBOT_WIREGUARD_PUBKEY")
@@ -166,7 +171,7 @@ mod tests {
     }
 
     #[test]
-    fn cockpit_named_container_matches_configured_chatbot_without_stored_instance() {
+    fn configured_chatbot_adoption_requires_key_and_session_not_label() {
         use base64::Engine as _;
         let key = base64::engine::general_purpose::STANDARD.encode([7u8; 32]);
         let session = op_identity::session::derive_session_id(&key);
@@ -181,8 +186,8 @@ mod tests {
         }))
         .unwrap();
         assert!(sled.instance.is_none());
-        let instance: IncusInstance = serde_json::from_value(serde_json::json!({
-            "name": "3tchedCockpitBot", "status": "Running", "type": "container",
+        let mut instance: IncusInstance = serde_json::from_value(serde_json::json!({
+            "name": "3tchedChatbot", "status": "Running", "type": "container",
             "config": {
                 "user.opdbus.session_id": session,
                 "user.opdbus.wireguard_public_key": key,
@@ -191,8 +196,10 @@ mod tests {
         }))
         .unwrap();
         assert!(configured_chatbot_instance_matches(&sled, &instance));
+        instance.name = RESERVED_CHATBOT_CONTAINER.into();
+        assert!(configured_chatbot_instance_matches(&sled, &instance));
         // A name alone, or a mismatched key in the instance config, never matches.
-        let mut wrong = instance.clone();
+        let mut wrong = instance;
         wrong.config.as_mut().unwrap().insert(
             "user.opdbus.wireguard_public_key".into(),
             base64::engine::general_purpose::STANDARD.encode([9u8; 32]),

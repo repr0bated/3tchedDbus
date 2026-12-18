@@ -49,11 +49,22 @@ and operations on an existing identity are separate, authorized actions.
   "control-plane chatbot re-provisioned under a new native UUID". The decoy-issued IID1 and
   `sealed_id` checks, the one-instance-per-session check and the key/actor-class checks are
   unchanged. Every other identity still gets "startup import cannot replace an existing native
-  identity UUID". Route: keep the original keys, `30-provision-container.sh new` (name
-  `3tchedChatbot`), then restart the host bridge (`sv restart op-grpc-bridge`).
-* Reference script for the whole flow: `deploy/scripts/provision-container.sh` (systemd
-  Ubuntu seed, names the chatbot `3tchedChatbot`, which on antix1 collides with the old
-  stopped container — hence the `NAME` parameter here).
+  identity UUID". For an approved replacement, retain the original keys, use
+  `30-provision-container.sh new` with the approved native name, then restart
+  the host bridge (`sv restart op-grpc-bridge`).
+* Malkovich is the configured control-plane chatbot. For an existing guest,
+  resolve its native name and UUID from the current committed binding. Do not
+  infer them from the display name or rename a guest to match it.
+  The systemd Ubuntu reference script (`deploy/scripts/provision-container.sh`)
+  historically selected `3tchedChatbot`, colliding with an old stopped
+  container on antix1 — hence the `NAME` parameter here.
+* **Fresh host deployment:** resolve the configured control-plane instance
+  from its committed binding. Verify its `opdbus-run` disk’s host `source`
+  against the approved device record. Set `DOOR_CA_FILE` for `op-web-entry`
+  and `OP_DBUS_GRPC_CA_FILE` for `op-web` explicitly to that source directory
+  plus `/door.crt`. Stop if the source or certificate cannot be verified.
+  Never construct the path from a display or instance name. Retained
+  deployments keep their existing certificate pins and binding history.
 
 ## Steps
 

@@ -1,7 +1,9 @@
 # incus-ct-<name>: Incus identity containers under runit
 
-runit starts and stops each identity container (Jeremy, 3tchedChatbot); Incus
-`boot.autostart` stays false. One service per container, with its own log.
+runit starts and stops each identity container; Incus `boot.autostart` stays
+false. One service per container, with its own log. For Malkovich, use the
+native `<name>` from the configured control-plane chatbot’s current committed
+binding, not the display name.
 
 | File | Installed as |
 |---|---|

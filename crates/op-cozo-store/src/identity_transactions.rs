@@ -23,6 +23,7 @@ pub use clean_provision::{
 };
 pub use container_rename::{
     CONTROL_PLANE_NATIVE_NAME, ContainerRenameJournal, ContainerRenameRequest,
+    HISTORICAL_CONTROL_PLANE_NATIVE_NAME,
     container_rename_native_matches,
 };
 use cozo::{MultiTransaction, TransactionPayload};

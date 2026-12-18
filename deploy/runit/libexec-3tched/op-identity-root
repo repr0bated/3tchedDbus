@@ -823,7 +823,7 @@ seed_boot_name() {
     [ "$seed_name" != "$seed_session" ] || return 0
     # Names select the native target; the existing receipt/native pins below
     # validate the same configured chatbot regardless of its display name.
-    printf '%s' "$seed_name" | grep -Eq '^(3tchedCtlChatbot|3tchedChatbot|ID-[1-9][0-9]*)$' &&
+    printf '%s' "$seed_name" | grep -Eq '^(Malkovich|3tchedCockpitBot|3tchedCtlChatbot|3tchedChatbot|ID-[1-9][0-9]*)$' &&
         [ "${#seed_name}" -le 63 ] &&
         [ "$seed_session" = b0c777e3-0955-cd8b-3d01-ca12998cae28 ] ||
         seed_fail "boot completion requires canonical session name or the pinned chatbot"

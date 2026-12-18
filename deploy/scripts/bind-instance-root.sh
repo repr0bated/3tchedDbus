@@ -12,7 +12,7 @@ secure_path() (
         path=$(dirname -- "$path")
     done
 )
-[[ $# == 1 && $1 =~ ^(3tchedCtlChatbot|3tchedChatbot|ID-[1-9][0-9]*)$ && ${#1} -le 63 && $(id -u) == 0 ]] || fail 'usage: bind-instance-root NAME (existing configured chatbot; host root)'
+[[ $# == 1 && $1 =~ ^(Malkovich|3tchedCockpitBot|3tchedCtlChatbot|3tchedChatbot|ID-[1-9][0-9]*)$ && ${#1} -le 63 && $(id -u) == 0 ]] || fail 'usage: bind-instance-root NAME (existing configured chatbot; host root)'
 umask 077
 name=$1
 
@@ -117,7 +117,7 @@ read_instance
 # Canonical preparation creates the exact guest FUSE device. Do not
 # route drift through generic mutations: the lifecycle guard intentionally
 # denies pre-adoption device/config changes for identity candidates.
-if [[ $name == ID-* || $name == 3tchedCtlChatbot ]]; then
+if [[ $name != 3tchedChatbot ]]; then
     jq -e 'all(.devices,.expanded_devices;
         .fuse=={type:"unix-char",source:"/dev/fuse",path:"/dev/fuse"} and
         (has("3tchedfs")|not) and (has("system-bus")|not))' <<<"$instance" >/dev/null ||
@@ -207,7 +207,7 @@ work=$(mktemp -d "$pool/.provisioning/$name.bind.XXXXXX")
 printf 'Private root-binding evidence: %s\n' "$work"
 mutate_device() {
     local method=$1 device=$2 args=$3
-    [[ $name != ID-* && $name != 3tchedCtlChatbot ]] || fail 'canonical candidate device mutations are not permitted; reconcile canonical preparation'
+    [[ $name == 3tchedChatbot ]] || fail 'canonical candidate device mutations are not permitted; reconcile canonical preparation'
     # Invoke directly: installed preparation helpers need not ship a sibling
     # shell wrapper. The supported client validates schema and same-FD receipt.
     # Canonical dispatch validates full native devices (incus.rs) and publishes

@@ -18,7 +18,6 @@ use op_state_store::SideEffect;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::identity_binding::CONTROL_PLANE_CHATBOT_CONTAINER;
 use crate::runtime::Runtime;
 
 /// The public graph namespace `refresh_system_graph` replaces
@@ -100,13 +99,9 @@ pub(crate) fn push_refresh(runtime: &Runtime) {
 }
 
 async fn refresh_as_chatbot(runtime: &Runtime) -> Result<u64> {
-    let caller = crate::runtime_fuse::resolve_container_caller(
-        runtime,
-        &op_core::projection_shm::shm_state_dir(),
-        CONTROL_PLANE_CHATBOT_CONTAINER,
-    )
-    .await
-    .context("control-plane chatbot has no committed container identity")?;
+    let caller = crate::runtime_fuse::resolve_chatbot_caller(runtime)
+        .await
+        .context("Malkovich has no committed container identity")?;
     // One retry after a revision conflict (requirement 3.1); nothing else is retried.
     for attempt in 0..2 {
         let status = runtime

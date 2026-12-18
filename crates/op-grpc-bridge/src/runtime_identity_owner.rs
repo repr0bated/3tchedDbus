@@ -4,9 +4,9 @@
 use crate::{
     core::{BackendProjection, BackendStateUpdate, StateScope},
     identity_binding::{
-        CONTROL_PLANE_CHATBOT_CONTAINER, RESERVED_CHATBOT_CONTAINER, configured_chatbot_key,
-        control_plane_chatbot_session_id, identity_instance_matches,
-        identity_session_binding_matches, validate_sled,
+        RESERVED_CHATBOT_CONTAINER, configured_chatbot_key, control_plane_chatbot_session_id,
+        identity_instance_matches, identity_session_binding_matches, retained_chatbot_name,
+        validate_sled,
     },
     runtime::{BackendContext, BackendOutcome, Runtime, RuntimeError, VerifiedCaller},
     runtime_identity::record_to_sled,
@@ -499,7 +499,7 @@ pub(crate) fn adopt_issued_identity_at_startup(cozo: &CozoGraphShuttle) -> anyho
             principal_id: op_identity::session::derive_principal_id(&key),
             human_pubkey: key.clone(),
             display_alias: std::env::var("OP_IDENTITY_OWN_DISPLAY_ALIAS")
-                .unwrap_or_else(|_| "control-plane-chatbot".into()),
+                .unwrap_or_else(|_| RESERVED_CHATBOT_CONTAINER.into()),
             registered_at: now(),
             revoked_at: 0,
         })?,
@@ -2428,8 +2428,7 @@ async fn prepare_container(
                 .instances
                 .iter()
                 .any(|instance| instance.name == session
-                    || instance.name == crate::identity_binding::CONTROL_PLANE_CHATBOT_CONTAINER
-                    || instance.name == crate::identity_binding::RESERVED_CHATBOT_CONTAINER
+                    || retained_chatbot_name(&instance.name)
                     || instance.config.as_ref().is_some_and(|config| config
                         .get("user.opdbus.session_id")
                         == Some(&session))),

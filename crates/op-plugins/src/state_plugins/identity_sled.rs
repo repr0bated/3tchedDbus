@@ -150,6 +150,7 @@ pub struct RenameContainerInput {
     pub session_id: String,
     pub native_uuid: String,
     pub old_name: String,
+    #[schemars(extend("const" = op_cozo_store::CONTROL_PLANE_NATIVE_NAME))]
     pub new_name: String,
 }
 
@@ -377,7 +378,7 @@ pub struct IdentitySledState {
     pub events: Vec<SessionEvent>,
 }
 
-const PLUGIN_VERSION: &str = "4.14.0";
+const PLUGIN_VERSION: &str = "4.15.0";
 
 pub struct IdentitySledPlugin;
 
@@ -1419,9 +1420,14 @@ mod tests {
             "operation_id":"00000000-0000-4000-8000-000000000001",
             "session_id":"b0c777e3-0955-cd8b-3d01-ca12998cae28",
             "native_uuid":"d09a6200-6ff1-4dc0-922f-27ebdaa0861a",
-            "old_name":"CockpitBot3tched", "new_name":"3tchedCockpitBot"
+            "old_name":"3tchedChatbot", "new_name":"Malkovich"
         });
         assert!(validator.validate(&args).is_ok());
+        for target in ["3tchedChatbot", "3tchedCockpitBot", "other"] {
+            args["new_name"] = target.into();
+            assert!(validator.validate(&args).is_err());
+        }
+        args["new_name"] = "Malkovich".into();
         args["sealed_id"] = "caller-supplied".into();
         assert!(validator.validate(&args).is_err());
         assert!(serde_json::from_value::<RenameContainerInput>(args).is_err());

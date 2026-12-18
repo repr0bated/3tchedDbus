@@ -4,7 +4,7 @@
 # Host root. Provision one identity container from the shared seed:
 #   1. session id = derived from the key (op-identity-accept derive); it is
 #      the container's lifetime identifier and its hostname.
-#   2. Incus name: 3tchedChatbot for the control-plane chatbot key
+#   2. Incus name: Malkovich for the control-plane chatbot key
 #      (OP_CHATBOT_WIREGUARD_PUBKEY, the decoy WireGuard server key),
 #      otherwise the next free ID-N.
 #   3. incus create --empty on 3tched-pool, then op-container from-seed: the
@@ -53,7 +53,7 @@ TRUST=${OP_DECOY_TRUST_STORE:-/etc/op-dbus/decoy-trust.json}
 CATALOG=${OP_PLUGIN_CATALOG:-/var/lib/opdbus/plugin-blobs}
 ACCEPT=${OP_IDENTITY_ACCEPT:-/usr/local/bin/op-identity-accept}
 OP_CONTAINER=${OP_CONTAINER:-/usr/local/bin/op-container}
-CHATBOT_NAME=3tchedChatbot
+CHATBOT_NAME=Malkovich
 
 fail() { echo "provision-container: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || fail "run as root"
@@ -66,7 +66,8 @@ fail() { echo "provision-container: $*" >&2; exit 1; }
 SESSION=$("$ACCEPT" derive --pubkey "$KEY" | awk '{print $1}')
 [ -n "$SESSION" ] || fail "cannot derive the session id for $KEY"
 
-if incus list -f csv -c n "user.opdbus.session_id=$SESSION" | grep -q .; then
+existing=$(incus list -f csv -c n "user.opdbus.session_id=$SESSION") || fail 'identity inventory unavailable'
+if [ -n "$existing" ]; then
     fail "session $SESSION already has a container"
 fi
 

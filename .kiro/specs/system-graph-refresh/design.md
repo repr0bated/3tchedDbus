@@ -24,11 +24,10 @@ At `due`: `Runtime::call(chatbot_caller, "cozo", "system_graph_status", {})`
 "refresh_system_graph", {"expected_revision": r})` with origin
 `system_graph_auto_refresh`. On a revision-conflict error: status again, one
 retry. Any other error: log once, wait for the next wake.
-`chatbot_caller` is `runtime_fuse::resolve_container_caller(…, "3tchedChatbot")`:
-the verified caller from the chatbot's committed container binding and
-authored identity, the same one its 3tchedFS mount uses (no minting; the
-earlier idea of `bootstrap_control_plane_chatbot_identity` was dropped, it
-yields a session, not a verified SID1). Admission checks the chatbot's grant
+Resolve `chatbot_caller` from Malkovich’s current committed container binding
+and authored identity, using the same verified caller as the control-plane
+chatbot’s 3tchedFS mount. A display name or a bootstrapped session is not a
+verified caller. Never mint a credential. Admission checks the chatbot's grant
 `cap.data.cozo.system-graph.refresh@v1` and records the receipt. Namespace
 `runtime:public`; an absent snapshot is revision 0.
 

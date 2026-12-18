@@ -23,7 +23,7 @@ Env:
   LISTEN_PORT     default 8080
   DOOR_HOST       default 10.0.0.2
   DOOR_PORT       default 8090
-  DOOR_CA_FILE    default /run/opdbus/ct/3tchedChatbot/door.crt
+  DOOR_CA_FILE    supplied by the launcher from the bound door certificate
 """
 from __future__ import annotations
 
@@ -36,9 +36,7 @@ LISTEN_HOST = os.environ.get("LISTEN_HOST", "10.0.0.2").strip()
 LISTEN_PORT = int(os.environ.get("LISTEN_PORT", "8080"))
 DOOR_HOST = os.environ.get("DOOR_HOST", "10.0.0.2").strip()
 DOOR_PORT = int(os.environ.get("DOOR_PORT", "8090"))
-DOOR_CA_FILE = os.environ.get(
-    "DOOR_CA_FILE", "/run/opdbus/ct/3tchedChatbot/door.crt"
-).strip()
+DOOR_CA_FILE = os.environ["DOOR_CA_FILE"].strip()
 
 MAX_HEADER_BYTES = 64 * 1024
 

@@ -26,8 +26,9 @@ async fn admit(
     runtime: &Runtime,
     caller: &VerifiedCaller,
     request: &NativeCreationRequest,
-    renamed: Option<&op_cozo_store::ContainerRenameJournal>,
+    reconciliation: Option<(&str, Option<&op_cozo_store::ContainerRenameJournal>)>,
 ) -> anyhow::Result<()> {
+    let renamed = reconciliation.and_then(|(_, journal)| journal);
     ensure!(
         request.actor_id == caller.principal_id
             && request.caller_session == caller.session_id
@@ -76,13 +77,20 @@ async fn admit(
                 .context("configured chatbot key is absent")?;
             let session = crate::identity_binding::control_plane_chatbot_session_id()
                 .context("configured chatbot session is absent")?;
+            // Only a stored reservation may reconcile a previous name.
+            // A completed rename keeps the original name as provenance.
+            let recorded_name = reconciliation.map(|(name, journal)| {
+                journal.map_or(name, |journal| journal.request.old_name.as_str())
+            });
             ensure!(
                 session == op_identity::session::derive_session_id(&key)
                     && request.logical_target == session
                     && (request.reserved_name.as_deref()
                         == Some(crate::identity_binding::RESERVED_CHATBOT_CONTAINER)
-                        || renamed.is_some_and(|journal| request.reserved_name.as_deref()
-                            == Some(journal.request.old_name.as_str())))
+                        || (matches!(
+                            recorded_name,
+                            Some("3tchedCtlChatbot" | op_cozo_store::HISTORICAL_CONTROL_PLANE_NATIVE_NAME)
+                        ) && request.reserved_name.as_deref() == recorded_name))
                     && body["config"]["user.opdbus.session_id"] == session
                     && body["config"]["user.opdbus.wireguard_public_key"] == key,
                 "reserved native creation requires the exact configured service identity"
@@ -217,13 +225,11 @@ async fn reconcile(
                 journal.committed_revision != 0
                     && journal.request.native_uuid == record.native_uuid
                     && journal.request.new_name == record.name
-                    && journal.request.new_name
-                        == crate::identity_binding::RESERVED_CHATBOT_CONTAINER
             })
     } else {
         None
     };
-    admit(runtime, caller, &record.request, renamed.as_ref()).await?;
+    admit(runtime, caller, &record.request, Some((&record.name, renamed.as_ref()))).await?;
     let native = IncusRootRepairBackend::local();
     let (raw, _) = native
         .instance(&record.name)

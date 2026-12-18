@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use super::safety::{EvidenceDigest, RecordError};
 
-pub const COCKPIT: &str = "3tchedCockpitBot";
+pub const COCKPIT: &str = op_cozo_store::CONTROL_PLANE_NATIVE_NAME;
 pub const MAIN_SESSION: &str = "b0c777e3-0955-cd8b-3d01-ca12998cae28";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -888,7 +888,10 @@ impl EvidenceRecord {
                 nonempty(&record.action)?;
                 nonempty(&record.target_identity)?;
                 nonempty(&record.owner_request)?;
-                if record.target_cockpit != COCKPIT
+                if !matches!(
+                    record.target_cockpit.as_str(),
+                    COCKPIT | op_cozo_store::HISTORICAL_CONTROL_PLANE_NATIVE_NAME
+                )
                     || record.expires_at.is_some_and(|at| at <= record.issued_at)
                 {
                     return Err(RecordError::Invalid(

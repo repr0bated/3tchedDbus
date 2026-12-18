@@ -144,6 +144,11 @@ impl<'a> RecordGuard<'a> {
         record: &super::records::EvidenceRecord,
     ) -> Result<Zeroizing<Vec<u8>>, RecordError> {
         record.validate()?;
+        if let super::records::EvidenceRecord::OwnerAuthorization(authorization) = record
+            && authorization.target_cockpit != super::records::COCKPIT
+        {
+            return Err(RecordError::Invalid("historical cockpit is read-only"));
+        }
         let bytes = Zeroizing::new(serde_json::to_vec(record).map_err(|_| RecordError::Encoding)?);
         self.check(&bytes)?;
         Ok(bytes)

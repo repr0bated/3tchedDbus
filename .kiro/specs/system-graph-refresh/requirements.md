@@ -19,9 +19,9 @@ committed public SHM state, projected into nodes and edges. No host scan, no
 private state, no caller-supplied topology.
 
 ## Glossary
-- **Chatbot identity**: the control-plane chatbot, container `3tchedChatbot`,
-  whose session the bridge derives from `OP_CONTROL_PLANE_CHATBOT_WIREGUARD_PUBKEY`
-  (`MutationEngine::bootstrap_control_plane_chatbot_identity`).
+- **Chatbot identity**: Malkovich, the configured control-plane chatbot.
+  The bridge resolves the verified caller from the current committed
+  container binding, not from a fixed instance name.
 - **Graph-relevant change**: a new catalog manifest (seal, publish,
   activation) or a commit of public SHM state for any plugin.
 

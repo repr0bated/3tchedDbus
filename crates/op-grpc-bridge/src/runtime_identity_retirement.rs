@@ -73,9 +73,8 @@ impl Approval {
                 && self.unit == "chrome-remote-desktop@gnoppix.service"
                 && self.package == "chrome-remote-desktop"
                 && self.caller.valid() && self.target.valid()
-                && self.caller.native_name == CONTROL_PLANE_CHATBOT_CONTAINER
-                && self.target.native_name != CONTROL_PLANE_CHATBOT_CONTAINER
-                && self.target.native_name != RESERVED_CHATBOT_CONTAINER
+                && retained_chatbot_name(&self.caller.native_name)
+                && !retained_chatbot_name(&self.target.native_name)
                 && self.caller.native_uuid != self.target.native_uuid
                 && self.caller.principal_id != self.target.principal_id
                 && self.caller.session_id != self.target.session_id
@@ -333,6 +332,8 @@ mod tests {
         });
         let accepts = |value: &JsonValue| Approval::deserialize(value)
             .is_ok_and(|approval| approval.validate(1200).is_ok());
+        assert!(accepts(&document));
+        document["caller"]["native_name"] = "Malkovich".into();
         assert!(accepts(&document));
         for (field, value) in [
             ("unit", "lightdm.service"), ("package", "xfce4"), ("issuer", "caller"),

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Canonical creation reserves 3tchedCtlChatbot for the configured chatbot;
+# Canonical creation reserves Malkovich for the configured chatbot;
 # ordinary containers receive ID-N. This wrapper never supplies a native name.
 #   sudo ./provision-workspace-subscriber.sh --prepare-container --operation-id UUID
 # Use the returned NAME for the separate external stages, in order:
@@ -38,8 +38,8 @@ root_path() {
 }
 prepare_chatbot_container() (
     # These aliases identify the configured target, never select its native name.
-    [[ ${1:-} != 3tchedChatbot && ${1:-} != 3tchedCtlChatbot ]] || shift
-    [[ $# == 2 && $1 == --operation-id ]] || die 'usage: --prepare-container [3tchedCtlChatbot|3tchedChatbot] --operation-id UUID'
+    case ${1:-} in Malkovich|3tchedCockpitBot|3tchedCtlChatbot|3tchedChatbot) shift;; esac
+    [[ $# == 2 && $1 == --operation-id ]] || die 'usage: --prepare-container [Malkovich] --operation-id UUID'
     operation_id=$2
     valid_uuid "$operation_id" || die 'operation ID must be a canonical UUID'
     [[ $(id -u) == 0 ]] || die 'container preparation requires host root'
@@ -101,7 +101,7 @@ prepare_chatbot_container() (
         select(.plugin_id=="identity_sled" and .method=="prepare_container") |
         .result | select(.success==true and .outcome=="completed" and .plugin_id=="identity_sled" and .method=="prepare_container") |
         .result | select(.session_id==$sid and .operation_id==$op and .phase=="complete" and
-            (.replayed|type=="boolean") and (.name|type=="string" and test("^(3tchedCtlChatbot|ID-[1-9][0-9]*)$") and length<=63) and
+            (.replayed|type=="boolean") and (.name|type=="string" and test("^(Malkovich|3tchedCockpitBot|3tchedCtlChatbot|ID-[1-9][0-9]*)$") and length<=63) and
             (.native_uuid|type=="string" and test("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")))
     ' <<<"$full") || die 'canonical preparation receipt differs; retain intent'
     name=$(jq -er .name <<<"$result")

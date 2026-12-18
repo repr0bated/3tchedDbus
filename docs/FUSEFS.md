@@ -315,7 +315,7 @@ simulation and removal; if exclusivity or that result is uncertain, stop.
    chatbot's exact human owner, **stop here**. A Gnoppix label
    proves nothing. Do not adopt, impersonate, wake or retarget another guest.
 3. Require the existing protected `owned_chatbot_principal_id` link from the
-   target human to the exact configured `3tchedChatbot` service, plus a
+   target human to the configured control-plane service (Malkovich), plus a
    separately approved, directly materialized
    `cap.service.identity-sled.gnoppix-crd.retire@v1` for that service.
    Ownership is not a reverse grant. Group membership, generic exec or
@@ -338,14 +338,15 @@ simulation and removal; if exclusivity or that result is uncertain, stop.
    - `caller` and `target`: distinct objects, each containing exactly
      `principal_id`, `session_id`, `session_genesis`, `native_name` and
      `native_uuid` strings from the approved committed binding. Use canonical
-     UUIDs. The caller name is `3tchedChatbot`; the target name must be the
-     actual approved native name, not a distribution label.
+     UUIDs. Resolve both native names from their current committed bindings.
+     Neither the chatbot’s display name nor a distribution label is evidence.
    - `target_root_plan_sha256`: digest of the target's committed native
      upgrade plan, or attachment plan if never upgraded. `schema_sha256`:
      current sealed identity plugin schema hash. Both are 64 lowercase hex.
 
-Use §4 once on the direct `3tchedChatbot` projection at
-`/run/mounts/by-container/3tchedChatbot/3tchedFS`, using the mounted
+Use §4 once on the direct projection at
+`/run/mounts/by-container/<caller.native_name>/3tchedFS`, substituting the
+approved control-plane instance’s native name. Use the mounted
 `identity_sled.retire_gnoppix_crd` method's `call` file. The single member
 `approval_sha256` is the 64 lowercase hex SHA-256 of the **exact file bytes**.
 Supply no command, operation ID, credentials or identity. Keep the approval

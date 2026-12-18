@@ -150,11 +150,8 @@ pub(super) async fn delete(
     let bound = sled.instance.context("previous native binding is absent")?;
     anyhow::ensure!(
         bound.name == sid
-            || bound.name == RESERVED_CHATBOT_CONTAINER
-            || matches!(
-                bound.name.as_str(),
-                "Chatbot3tched" | "3tchedCtlbot" | "3tchedChatbot"
-            ),
+            || retained_chatbot_name(&bound.name)
+            || matches!(bound.name.as_str(), "Chatbot3tched" | "3tchedCtlbot"),
         "native binding is outside the supported chatbot retirement scope"
     );
     let native = retirement_native(&bound).await?;

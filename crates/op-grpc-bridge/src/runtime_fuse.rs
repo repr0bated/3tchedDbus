@@ -763,6 +763,25 @@ async fn resolve_sled(
     Ok((VerifiedCaller::new(&identity, authority), binding))
 }
 
+/// Resolve the service from its committed identity, not from either its
+/// current display label or an installation's original native name.
+async fn resolve_chatbot(runtime: &Runtime) -> Result<(VerifiedCaller, ContainerBinding)> {
+    let session = crate::identity_binding::control_plane_chatbot_session_id()
+        .context("Malkovich service session is not configured")?;
+    let state_dir = op_core::projection_shm::shm_state_dir();
+    let sled = committed_sled(runtime.catalog_dir(), &state_dir, &session).await?;
+    let instance = sled.instance.as_ref().context("Malkovich has no bound container")?;
+    ensure!(
+        crate::identity_binding::configured_chatbot_instance_matches(&sled, instance),
+        "Malkovich binding differs from the configured service identity"
+    );
+    resolve_sled(runtime, &state_dir, &sled).await
+}
+
+pub(crate) async fn resolve_chatbot_caller(runtime: &Runtime) -> Result<VerifiedCaller> {
+    resolve_chatbot(runtime).await.map(|(caller, _)| caller)
+}
+
 /// The verified caller a container's committed binding resolves to, the same
 /// one its mount uses. For bridge-pushed system calls made as that container.
 pub(crate) async fn resolve_container_caller(
@@ -1550,16 +1569,15 @@ impl RetirementMount {
         operation: &str,
         native_uuid: &str,
     ) -> Result<()> {
-        let name = crate::identity_binding::CONTROL_PLANE_CHATBOT_CONTAINER;
         ensure!(self.operation.to_string() == operation, "wrong maintenance descriptor");
-        let (live, binding) = resolve_container(
-            runtime, &op_core::projection_shm::shm_state_dir(), name,
-        ).await?;
+        let (live, binding) = resolve_chatbot(runtime).await?;
         let mount = runtime.fuse_calls().select(&binding)?;
         ensure!(
-            caller.claims() == live.claims() && binding.native_name == name
+            caller.claims() == live.claims()
                 && binding.native_uuid == native_uuid && mount.key == self.mount
-                && mount.path == Path::new("/run/mounts/by-container/3tchedChatbot/3tchedFS")
+                && mount.path == Path::new("/run/mounts/by-container")
+                    .join(&binding.native_name)
+                    .join("3tchedFS")
                 && !*mount.detached.borrow(),
             "maintenance requires the current control-plane mount"
         );

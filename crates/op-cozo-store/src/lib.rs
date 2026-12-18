@@ -39,6 +39,7 @@ pub use identity_inventory::{
 };
 pub use identity_transactions::{
     CONTROL_PLANE_NATIVE_NAME, CleanProvisionReceipt, ContainerExecJournal, ContainerExecRequest,
+    HISTORICAL_CONTROL_PLANE_NATIVE_NAME,
     ContainerRenameJournal, ContainerRenameRequest, DesktopBinding, DesktopGeneration, DesktopMode,
     DesktopPolicy, IDENTITY_STORAGE_SYSCALL_DENY, IdentityCleanProvision, IdentityCommit,
     IdentityCompareExchange, IdentityIntent,

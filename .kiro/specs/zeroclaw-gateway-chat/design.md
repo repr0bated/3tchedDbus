@@ -358,7 +358,8 @@ shape from `llm_projection.rs:250`: path, name, schema, purpose) named
 - `modes` and `can_select` describe the verified identity's access. When
   admitted, `control_plane` appears as Developer for the owner, Admin for a
   subsidiary, and Control plane for the chatbot. Developer retains the
-  requesting turn as parent; the resolved `3tchedChatbot` is the tool actor.
+  requesting turn as parent. The tool actor is Malkovich, resolved from
+  the configured control-plane chatbot’s committed binding.
   A subsidiary's Admin turn never selects the host chatbot.
 - ZeroClaw's configuration section `GET /api/config/sections/providers.models`
   supplies provider items and help. The bridge calls

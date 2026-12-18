@@ -101,14 +101,14 @@ for receipt in "$physical"/*/state.json; do
         continue
     fi
     private_receipt "$receipt" && private_receipt "$marker" || fail "unsafe physical boot receipts: $name"
-    # Keep existing canonical UUID roots. Both chatbot name forms require the
+    # Keep existing canonical UUID roots. All chatbot name forms require the
     # same pinned session and complete boot/storage receipt; neither grants identity.
     jq -e --arg name "$name" --arg sid "$chatbot_session" '
         .version==1 and .layout=="shared-partition-siblings-v2" and .name==$name and .phase=="ready" and
         (.session|type=="string" and test("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")) and
         (.instance_uuid|type=="string" and test("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")) and
         (.session==$name or (.session==$sid and
-            ($name|test("^(3tchedCtlChatbot|3tchedChatbot|ID-[1-9][0-9]*)$") and length<=63)))
+            ($name|test("^(Malkovich|3tchedCockpitBot|3tchedCtlChatbot|3tchedChatbot|ID-[1-9][0-9]*)$") and length<=63)))
     ' "$receipt" >/dev/null || fail "invalid/incomplete physical boot receipt: $name"
     policy=$(jq -er '.start_on_boot|select(type=="boolean")|tostring' "$marker") || fail "invalid physical boot policy: $name"
     expected=$(jq -cS --argjson start "$policy" '{version,layout,image,members,persist,name,session,instance_uuid,root,seed_fsid,seed_generation,sprout_fsid,leaf,leaf_inode,leaf_size,start_on_boot:$start}' "$receipt") || fail "invalid storage pins: $name"
@@ -162,7 +162,8 @@ if [ "$physical_present" -eq 1 ] || [ "$gpt_present" -eq 1 ]; then
         case "$selected_sessions" in
             *"|$name|"*) echo "legacy identity $name: suppressed by selected boot receipt"; continue ;;
         esac
-        if { [ "$name" = 3tchedChatbot ] || [ "$name" = 3tchedCtlChatbot ]; } && [ "$gpt_present" -eq 1 ]; then
+        if [ "$gpt_present" -eq 1 ] && { [ "$name" = Malkovich ] || [ "$name" = 3tchedCockpitBot ] ||
+            [ "$name" = 3tchedChatbot ] || [ "$name" = 3tchedCtlChatbot ]; }; then
             echo "legacy identity $name: suppressed by GPT boot receipt"
         elif [ -e "$physical/$name/state.json" ] || [ -L "$physical/$name/state.json" ]; then
             echo "legacy identity $name: suppressed by physical seed receipt"

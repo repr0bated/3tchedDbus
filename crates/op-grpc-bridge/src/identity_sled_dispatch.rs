@@ -199,7 +199,7 @@ mod native_power_target_tests {
         assert_eq!(native_identity_power_target(&sled).unwrap(), session);
         sled.instance.as_mut().unwrap().name = "another-container".to_string();
         assert!(native_identity_power_target(&sled).is_err());
-        sled.instance.as_mut().unwrap().name = CONTROL_PLANE_CHATBOT_CONTAINER.to_string();
+        sled.instance.as_mut().unwrap().name = RESERVED_CHATBOT_CONTAINER.to_string();
         // A name alone never authorizes the singleton service exception.
         assert!(native_identity_power_target(&sled).is_err());
     }
@@ -390,7 +390,7 @@ fn sled_to_genesis(sled: &ContainerIdentitySled) -> GenesisInputsRecord {
 }
 
 pub(crate) use crate::identity_binding::{configured_chatbot_key, control_plane_chatbot_session_id, identity_instance_matches};
-use crate::identity_binding::{CONTROL_PLANE_CHATBOT_CONTAINER, RESERVED_CHATBOT_CONTAINER, identity_session_binding_matches, validate_sled};
+use crate::identity_binding::{RESERVED_CHATBOT_CONTAINER, identity_session_binding_matches, retained_chatbot_name, validate_sled};
 
 fn event_from_record(row: &SessionEventRecord) -> anyhow::Result<SessionEvent> {
     anyhow::ensure!(row.seq >= 0, "negative durable session event sequence");
@@ -1646,31 +1646,17 @@ async fn adopt_reserved_chatbot_container(
         return Ok(Some(sled));
     }
     let native = op_plugins::state_plugins::incus::IncusRootRepairBackend::local();
-    // The reserved name is tried first for continuity, but the identity's
-    // container may carry any native name (e.g. a cockpit container sprouted
-    // from the seed rootfs). Adoption is authorized only by the exact
-    // configured session/key binding in the instance's own config, never by
-    // the label; an ambiguous or absent candidate adopts nothing.
-    let mut candidates: Vec<IncusInstance> = Vec::new();
-    if let Ok((metadata, _)) = native.instance(RESERVED_CHATBOT_CONTAINER).await {
-        if let Ok(reserved) = IncusPlugin::instance_from_native_metadata(metadata) {
-            if crate::identity_binding::configured_chatbot_instance_matches(&sled, &reserved) {
-                candidates.push(reserved);
-            }
-        }
-    }
-    if candidates.is_empty() {
-        let Ok(state) = native.default_project_state().await else {
-            return Ok(None);
-        };
-        candidates = state
-            .instances
-            .into_iter()
-            .filter(|instance| {
-                crate::identity_binding::configured_chatbot_instance_matches(&sled, instance)
-            })
-            .collect();
-    }
+    // Never prefer a label over the exact configured binding or hide duplicates.
+    let Ok(state) = native.default_project_state().await else {
+        return Ok(None);
+    };
+    let mut candidates: Vec<IncusInstance> = state
+        .instances
+        .into_iter()
+        .filter(|instance| {
+            crate::identity_binding::configured_chatbot_instance_matches(&sled, instance)
+        })
+        .collect();
     if candidates.len() != 1 {
         if candidates.len() > 1 {
             tracing::warn!(%session_id, "multiple containers claim the chatbot identity; not adopted");
@@ -2522,8 +2508,7 @@ pub(crate) async fn dispatch_identity_sled_method_for_verified_session(
                 let native = op_plugins::state_plugins::incus::IncusRootRepairBackend::local()
                     .default_project_state().await?;
                 anyhow::ensure!(!native.instances.iter().any(|i| i.name == sid
-                    || i.name == CONTROL_PLANE_CHATBOT_CONTAINER
-                    || i.name == RESERVED_CHATBOT_CONTAINER
+                    || retained_chatbot_name(&i.name)
                     || i.config.as_ref().is_some_and(|c| c.get("user.opdbus.session_id") == Some(&sid))),
                     "existing native identity container must be retained or explicitly retired");
                 let body = op_plugins::state_plugins::incus::identity_creation_body(&sid, &input.wireguard_pubkey).await?;

@@ -1226,15 +1226,15 @@ mod tests {
         let sid = "b0c777e3-0955-cd8b-3d01-ca12998cae28";
         let (path, body) = IncusPlugin::bound_identity_session_power_request(
             sid,
-            "3tchedCockpitBot",
+            "Malkovich",
             IdentitySessionPowerState::Running,
         )
         .unwrap();
-        assert_eq!(path, "/1.0/instances/3tchedCockpitBot/state");
+        assert_eq!(path, "/1.0/instances/Malkovich/state");
         assert_eq!(body, r#"{"action":"start"}"#);
         let (_, body) = IncusPlugin::bound_identity_session_power_request(
             sid,
-            "3tchedCockpitBot",
+            "Malkovich",
             IdentitySessionPowerState::Stopped,
         )
         .unwrap();
@@ -1566,7 +1566,7 @@ pub async fn identity_creation_body(session: &str, public_key: &str) -> Result<s
             "boot.autostart":"false","security.syscalls.deny_default":"true",
             "security.syscalls.deny":IDENTITY_STORAGE_SYSCALL_DENY,
             "user.opdbus.session_id":session,"user.opdbus.wireguard_public_key":public_key,
-            "user.display_name":"control-plane-chatbot","raw.lxc":format!("lxc.uts.name = {session}")},
+            "user.display_name":op_cozo_store::CONTROL_PLANE_NATIVE_NAME,"raw.lxc":format!("lxc.uts.name = {session}")},
         "devices":{"root":{"type":"disk","path":"/","pool":"identity-roots"},"runtime-run":runtime,
             "fuse":{"type":"unix-char","source":"/dev/fuse","path":"/dev/fuse"}}
     }))

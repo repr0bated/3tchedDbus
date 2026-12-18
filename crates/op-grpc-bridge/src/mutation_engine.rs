@@ -780,7 +780,7 @@ impl MutationEngine {
                 // Cozo bootstrap or unaudited startup write is permitted.
                 let args = simd_json::serde::to_owned_value(serde_json::json!({
                     "human_pubkey": wireguard_pubkey,
-                    "display_alias": "control-plane-chatbot"
+                    "display_alias": op_cozo_store::CONTROL_PLANE_NATIVE_NAME
                 }))?;
                 self.mutate(
                     "human_principal".to_string(),

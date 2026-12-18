@@ -77,9 +77,10 @@ binds. No `/opt/run-mounts` for these.
 - **System and dev calls run as the control-plane chatbot (owner,
   2026-12-06).** Every automated system call (for example the pushed
   system-graph refresh) and every dev/agent call to a sealed method is made
-  as `3tchedChatbot`, resolved from its committed container binding
-  (`runtime_fuse::resolve_container`); never as the host user, never as
-  another identity, and never by minting a credential. `3tchedChatbot` is
+  as **Malkovich**, the configured control-plane chatbot. Resolve the
+  service identity from its current committed container binding, not from
+  its display name. Never act as the host user or another identity, and
+  never mint a credential. Malkovich is
   the control plane: it is always on, and it is root without execution
   rights, so it delegates execution. It is the DevOps, the brain, the
   memory loop, the learner, the delegator and the orchestrator. Every other
@@ -387,7 +388,7 @@ require an explicit workspace request. CI does not establish these results.
 
 HANDOFF.md is retired and no longer in the repo. Do not create, read or update a HANDOFF file. Agents' final reports go on the Snowball ledger as signed entries, shown on the seals UI surface. If you have a question, look at the ledger.
 
-Seal through the `snowball` plugin as 3tchedChatbot (`snowball.seal` grant). Each seal is one MutationEngine call, so it lands on the ledger like every other call: hash-chained, edge-chained and bound to the caller's identity. Pick one `run_id` per agent run (ASCII letters, digits, `-_.:`, up to 128 bytes) and use it for every entry of that run.
+Seal through the `snowball` plugin as Malkovich, using the configured control-plane identity (`snowball.seal` grant). Each seal is one MutationEngine call, so it lands on the ledger like every other call: hash-chained, edge-chained and bound to the caller's identity. Pick one `run_id` per agent run (ASCII letters, digits, `-_.:`, up to 128 bytes) and use it for every entry of that run.
 
 - **Each tool call** (bash, edits, searches; 3tched plugin calls are already on the ledger by themselves):
   `deploy/scripts/3tchedfs-invoke.sh snowball seal_tool_call '{"run_id":"…","agent":"…","tool":"…","input":"…","outcome":"…","ok":true}' --confirm-side-effects`

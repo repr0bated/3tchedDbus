@@ -167,8 +167,12 @@ pub(super) fn validate(
         || device["attached"] != true
         || instance["status"] != "Stopped"
         || instance["type"] != "container"
-        || !(instance["name"] == "3tchedChatbot"
-            || instance["name"] == CONTROL_PLANE_NATIVE_NAME
+        || !(instance["name"] == CONTROL_PLANE_NATIVE_NAME
+            || (previous.operation_id == operation
+                && matches!(
+                    instance["name"].as_str(),
+                    Some("3tchedChatbot" | HISTORICAL_CONTROL_PLANE_NATIVE_NAME)
+                ))
             || instance["name"]
                 .as_str()
                 .is_some_and(is_numbered_native_name))

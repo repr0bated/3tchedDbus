@@ -334,7 +334,7 @@ mod tests {
             operation_id: "00000000-0000-4000-8000-000000000001".into(),
             session_id: "b0c777e3-0955-cd8b-3d01-ca12998cae28".into(),
             native_uuid: "d09a6200-6ff1-4dc0-922f-27ebdaa0861a".into(),
-            old_name: "CockpitBot3tched".into(),
+            old_name: "3tchedChatbot".into(),
             new_name: RESERVED_CHATBOT_CONTAINER.into(),
             actor_id: "owner".into(),
             caller_session: "owner".into(),

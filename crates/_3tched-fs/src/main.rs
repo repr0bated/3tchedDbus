@@ -1141,7 +1141,7 @@ mod cli_tests {
             "invoke",
             "plugins/identity_sled/operations/upgrade_own_native_root/call",
             "--mount",
-            "/run/mounts/by-container/3tchedChatbot/3tchedFS",
+            "/run/mounts/by-container/Malkovich/3tchedFS",
             "--container-bound",
         ];
         assert!(matches!(

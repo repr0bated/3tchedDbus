@@ -267,14 +267,7 @@ mod tests {
                 .iter()
                 .any(|capability| capability.as_str() == Some(EXEC))
         );
-        let (principal, _) = document
-            .as_object()
-            .unwrap()
-            .iter()
-            .find(|(_, entry)| {
-                entry["display_alias"].as_str() == Some("3tchedChatbot-current-key")
-            })
-            .unwrap();
+        let (_, principal) = chatbot_owner(&document).unwrap().unwrap();
         let grants = capabilities_for_principal(&document, principal);
         assert!(!grants.contains(EXEC));
         for capability in [

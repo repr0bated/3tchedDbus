@@ -321,7 +321,7 @@ pickers the schema declares, so that the UI never invents its own options.
 7. Mode SHALL be the only addition to the unstyled provider and model
    controls. Visibility and labels SHALL come from identity admission.
    Developer SHALL retain the existing `control_plane` wire value and
-   `3tchedChatbot` actor, distinct from subsidiary Admin.
+   configured control-plane actor (Malkovich), distinct from subsidiary Admin.
 
 ### Requirement 8: The chatbot renders its own interface (`chat-ui`)
 

@@ -13,7 +13,7 @@ secure_path() (
         path=$(dirname -- "$path")
     done
 )
-[[ $# == 1 && $1 =~ ^(3tchedCtlChatbot|3tchedChatbot|ID-[1-9][0-9]*)$ && ${#1} -le 63 && $(id -u) == 0 ]] || fail 'usage (host root): prepare-chatbot-adoption NAME (existing configured chatbot)'
+[[ $# == 1 && $1 =~ ^(Malkovich|3tchedCockpitBot|3tchedCtlChatbot|3tchedChatbot|ID-[1-9][0-9]*)$ && ${#1} -le 63 && $(id -u) == 0 ]] || fail 'usage (host root): prepare-chatbot-adoption NAME (existing configured chatbot)'
 umask 077
 name=$1
 

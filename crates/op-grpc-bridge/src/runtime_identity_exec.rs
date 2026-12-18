@@ -28,10 +28,10 @@ fn is_configured_chatbot_principal(principal_id: &str) -> bool {
 
 fn is_configured_chatbot_sled(sled: &ContainerIdentitySled) -> bool {
     is_configured_chatbot(&sled.session_id, &sled.wireguard_pubkey)
-        || sled.instance.as_ref().is_some_and(|instance| {
-            instance.name == CONTROL_PLANE_CHATBOT_CONTAINER
-                || instance.name == RESERVED_CHATBOT_CONTAINER
-        })
+        || sled
+            .instance
+            .as_ref()
+            .is_some_and(|instance| retained_chatbot_name(&instance.name))
 }
 
 fn validate(input: &ExecuteInOwnedContainerInput) -> anyhow::Result<()> {
@@ -99,7 +99,7 @@ async fn prove_target(
         let sled = lxd_subsidiary::prove_exec(engine, store, &row).await?;
         ensure!(
             !is_configured_chatbot_sled(&sled),
-            "configured 3tchedChatbot cannot be targeted by direct identity execution"
+            "Malkovich cannot be targeted by direct identity execution"
         );
         let root = serde_json::json!({"provenance":"lxd-subsidiary","native_uuid":row.native_uuid,
             "request_sha256":format!("{:x}",Sha256::digest(row.request_json.as_bytes()))})
@@ -122,7 +122,7 @@ async fn prove_target(
     );
     ensure!(
         !is_configured_chatbot_sled(&sled),
-        "configured 3tchedChatbot cannot be targeted by direct identity execution"
+        "Malkovich cannot be targeted by direct identity execution"
     );
     let guard = prepare_identity_root_start(
         store,
@@ -220,7 +220,7 @@ pub(super) async fn execute(
             )
             && !caller_is_chatbot
             && !is_configured_chatbot(&input.session_id, ""),
-        "configured 3tchedChatbot cannot call or be targeted by direct identity execution"
+        "Malkovich cannot call or be targeted by direct identity execution"
     );
     crate::method_contract_admission::admit_compiled_method(
         "identity_sled",
@@ -238,7 +238,7 @@ pub(super) async fn execute(
     let (sled, root) = prove_target(engine, store, &input.session_id, None).await?;
     ensure!(
         !is_configured_chatbot_sled(&sled),
-        "configured 3tchedChatbot cannot be targeted by direct identity execution"
+        "Malkovich cannot be targeted by direct identity execution"
     );
     let lxd = lxd_subsidiary::row(&store.cozo, &input.session_id).await?;
     let instance = sled

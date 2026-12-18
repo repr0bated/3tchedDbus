@@ -2024,7 +2024,7 @@ fn clean_provision_fixture(expected: IdentityRevision) -> IdentityCleanProvision
         principal_kind: Some("service".into()),
         org_relation_json: String::new(),
         btrfs_device_json: serde_json::json!({"cozo_id":old.session_id,"attached":true,"device_path":"/fresh/leaf","mount_point":"/fresh/volume","btrfs_uuid":"00000000-0000-4000-8000-000000000009"}).to_string(),
-        instance_json: serde_json::json!({"name":"3tchedChatbot","type":"container","status":"Stopped","status_code":102,"config":{"volatile.uuid":"00000000-0000-4000-8000-000000000008"},"expanded_config":{},"devices":[],"expanded_devices":[]}).to_string(),
+        instance_json: serde_json::json!({"name":CONTROL_PLANE_NATIVE_NAME,"type":"container","status":"Stopped","status_code":102,"config":{"volatile.uuid":"00000000-0000-4000-8000-000000000008"},"expanded_config":{},"devices":[],"expanded_devices":[]}).to_string(),
         session_started_at: 110, last_seen_at: 110, active: false, expires_at: 0,
     };
     let provenance_json = serde_json::json!({"version":2,"session_id":old.session_id,"wireguard_pubkey":old.wireguard_pubkey}).to_string();
@@ -2085,7 +2085,7 @@ fn clean_provision_fresh_same_key_atomic_history_and_replay() {
     assert!(replay.replayed);
     assert_eq!(replay.current, committed.current);
     let mut changed = record;
-    changed.instance_json = changed.instance_json.replace("3tchedChatbot", "foreign");
+    changed.instance_json = changed.instance_json.replace(CONTROL_PLANE_NATIVE_NAME, "foreign");
     assert!(
         store
             .apply_identity_intent(
@@ -2224,7 +2224,7 @@ fn container_rename_fixture(
         "security.privileged": "true"
     });
     let native = serde_json::json!({
-        "name":"CockpitBot3tched", "type":"container", "status":"Stopped", "status_code":102,
+        "name":"3tchedChatbot", "type":"container", "status":"Stopped", "status_code":102,
         "config":config, "expanded_config":config, "devices":[{"name":"persist","device":{"source":"/retained/old-name.img"}}]
     });
     record.instance_json = native.to_string();
@@ -2235,7 +2235,7 @@ fn container_rename_fixture(
         operation_id: "00000000-0000-4000-8000-000000000078".into(),
         session_id: record.session_id.clone(),
         native_uuid: native_uuid.into(),
-        old_name: "CockpitBot3tched".into(),
+        old_name: "3tchedChatbot".into(),
         new_name: CONTROL_PLANE_NATIVE_NAME.into(),
         actor_id: "existing-owner".into(),
         caller_session: "owner-session".into(),
@@ -2267,6 +2267,15 @@ fn container_rename_persists_one_post_permission_and_preserves_identity() {
         let store = CozoGraphShuttle::new_persistent_private(path.clone()).unwrap();
         let (expected, request, before, after) = container_rename_fixture(&store);
         let names = vec![request.old_name.clone()];
+        for target in ["3tchedCockpitBot", "other"] {
+            let mut denied = request.clone();
+            denied.new_name = target.into();
+            assert!(
+                store
+                    .begin_container_rename(denied, &expected, before.clone(), &names)
+                    .is_err()
+            );
+        }
         let (intent, fresh) = store
             .begin_container_rename(request.clone(), &expected, before.clone(), &names)
             .unwrap();

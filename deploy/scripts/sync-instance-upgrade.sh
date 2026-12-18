@@ -54,8 +54,8 @@ jq -e --arg name "$name" 'type=="array" and all(.[]; .name!=$name or .status=="S
 binding=$pool/.provisioning/$name.incus.json
 # ID-N is only a selector for this existing configured chatbot. In particular,
 # a disk filename/regex cannot authorize a new human provisioning path.
-if [[ $name == 3tchedCtlChatbot || $name == 3tchedChatbot || $name == ID-* ]]; then
-    [[ $name =~ ^(3tchedCtlChatbot|3tchedChatbot|ID-[1-9][0-9]*)$ && -f $binding && ! -L $binding ]] || fail 'configured chatbot preparation receipt required'
+if [[ $name == Malkovich || $name == 3tchedCockpitBot || $name == 3tchedCtlChatbot || $name == 3tchedChatbot || $name == ID-* ]]; then
+    [[ $name =~ ^(Malkovich|3tchedCockpitBot|3tchedCtlChatbot|3tchedChatbot|ID-[1-9][0-9]*)$ && -f $binding && ! -L $binding ]] || fail 'configured chatbot preparation receipt required'
     jq -e --arg name "$name" '
         .version==1 and .name==$name and .session_id=="b0c777e3-0955-cd8b-3d01-ca12998cae28" and
         (.phase=="container-defined" or .phase=="root-bound") and

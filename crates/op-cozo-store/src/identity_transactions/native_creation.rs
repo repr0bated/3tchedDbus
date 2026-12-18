@@ -41,7 +41,7 @@ pub fn is_numbered_native_name(name: &str) -> bool {
 fn is_chatbot_reservation(request: &NativeCreationRequest) -> bool {
     matches!(
         request.reserved_name.as_deref(),
-        Some("3tchedCtlChatbot" | CONTROL_PLANE_NATIVE_NAME)
+        Some("3tchedCtlChatbot" | HISTORICAL_CONTROL_PLANE_NATIVE_NAME | CONTROL_PLANE_NATIVE_NAME)
     ) && request.owner_kind == "identity"
         && request.logical_target == "b0c777e3-0955-cd8b-3d01-ca12998cae28"
 }

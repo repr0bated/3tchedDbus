@@ -109,7 +109,7 @@ impl CleanPlan {
     }
     fn validate(&self) -> Result<()> {
         let native_name = self.native_name()?;
-        ensure!(native_name == CONTROL_PLANE_CHATBOT_CONTAINER || native_name == RESERVED_CHATBOT_CONTAINER
+        ensure!(retained_chatbot_name(native_name)
             || op_cozo_store::is_numbered_native_name(native_name),
             "invalid clean native name");
         canonical_key(&self.wireguard_pubkey)?;
@@ -301,6 +301,9 @@ impl CleanPlan {
     }
     fn validate_expected(&self, expected: &IdentityRevision) -> Result<()> {
         self.validate()?;
+        let name = self.native_name()?;
+        ensure!(name == RESERVED_CHATBOT_CONTAINER || op_cozo_store::is_numbered_native_name(name),
+            "historical chatbot names require an existing adoption receipt");
         ensure!(
             expected.session_id == self.session_id
                 && expected.revision == self.expected_revision

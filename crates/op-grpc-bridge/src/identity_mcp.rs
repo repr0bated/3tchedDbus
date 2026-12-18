@@ -202,7 +202,7 @@ struct AliasScope {
 /// Alias → scope, the reverse of `chat_agent_alias`.
 /// - `subsidiary_<32 hex>` acts as that subsidiary, for its own turns.
 /// - `control_plane` acts as the control-plane chatbot (owner, 2026-12-07:
-///   developer mode sends commands as control plane through 3tchedChatbot).
+///   developer mode sends commands as control plane through Malkovich).
 ///   The owner's developer-mode turn or the chatbot's own turn admits it.
 /// - `identity_<32 hex>` acts as that non-subsidiary identity (an evaluation
 ///   instance with its own agent), for its own turns.
@@ -228,17 +228,10 @@ async fn resolve_scope(runtime: &Runtime, alias: &str) -> Option<AliasScope> {
     if !OWNER_ALIASES.contains(&alias) {
         return None;
     }
-    let state = op_core::projection_shm::shm_state_dir();
-    let chatbot = crate::runtime_fuse::resolve_container_caller(
-        runtime,
-        &state,
-        crate::identity_binding::CONTROL_PLANE_CHATBOT_CONTAINER,
-    )
-    .await
-    .ok();
-    let owner = owner_caller(runtime, chatbot.as_ref().map(|bot| bot.session_id.as_str())).await;
+    let session = crate::identity_binding::control_plane_chatbot_session_id();
+    let owner = owner_caller(runtime, session.as_deref()).await;
     if alias == "control_plane" {
-        let actor = chatbot?;
+        let actor = crate::runtime_fuse::resolve_chatbot_caller(runtime).await.ok()?;
         let requesters = owner
             .into_iter()
             .chain(std::iter::once(actor.clone()))
@@ -334,15 +327,7 @@ async fn identity_caller(runtime: &Runtime, hex: &str) -> Option<VerifiedCaller>
     if subsidiaries.iter().any(|row| row.session_id == session) {
         return None;
     }
-    let state = op_core::projection_shm::shm_state_dir();
-    let chatbot = crate::runtime_fuse::resolve_container_caller(
-        runtime,
-        &state,
-        crate::identity_binding::CONTROL_PLANE_CHATBOT_CONTAINER,
-    )
-    .await
-    .ok();
-    if chatbot.is_some_and(|bot| bot.session_id == session) {
+    if crate::identity_binding::control_plane_chatbot_session_id().as_deref() == Some(session.as_str()) {
         return None;
     }
     session_caller(runtime, &session).await

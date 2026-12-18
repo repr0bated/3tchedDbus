@@ -2,7 +2,9 @@
 //! storage and credential receipts remain untouched; only the current binding moves.
 use super::*;
 
-pub const CONTROL_PLANE_NATIVE_NAME: &str = "3tchedCockpitBot";
+pub const CONTROL_PLANE_NATIVE_NAME: &str = "Malkovich";
+/// Read-only provenance for reservations and journals issued before Malkovich.
+pub const HISTORICAL_CONTROL_PLANE_NATIVE_NAME: &str = "3tchedCockpitBot";
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -43,7 +45,10 @@ fn validate_request(request: &ContainerRenameRequest) -> std::result::Result<(),
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
         || request.old_name == request.new_name
-        || request.new_name != CONTROL_PLANE_NATIVE_NAME
+        || !matches!(
+            request.new_name.as_str(),
+            CONTROL_PLANE_NATIVE_NAME | HISTORICAL_CONTROL_PLANE_NATIVE_NAME
+        )
         || request.actor_id.is_empty()
         || request.caller_session.is_empty()
         || request.caller_genesis.is_empty()
@@ -383,6 +388,9 @@ impl CozoGraphShuttle {
         observed_names: &[String],
     ) -> std::result::Result<(ContainerRenameJournal, bool), CozoError> {
         validate_request(&request)?;
+        if request.new_name != CONTROL_PLANE_NATIVE_NAME {
+            return Err(err("rename requires the current configured chatbot name"));
+        }
         if self.identity_directory.is_none() {
             return Err(err("native rename requires persistent identity storage"));
         }
