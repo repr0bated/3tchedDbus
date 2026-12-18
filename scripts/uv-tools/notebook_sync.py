@@ -20,6 +20,7 @@ import json
 import os
 import re
 import sqlite3
+from collections import Counter
 import subprocess
 import sys
 import tempfile
@@ -525,6 +526,11 @@ def model_names(record: Any) -> set[str]:
     return result
 
 
+def primary_model(counts: "Counter[str]") -> str | None:
+    """Most-named model; ties break by name so the choice is stable."""
+    return min(counts, key=lambda name: (-counts[name], name)) if counts else None
+
+
 def group_key(model: str) -> str:
     slug = re.sub(r"[^a-z0-9._-]+", "-", model.lower()).strip("-.") or "unattributed"
     # Avoid collisions between distinct provider-qualified model identifiers.
@@ -702,17 +708,21 @@ def prepare_groups(state_dir: Path, home: Path = HOME, repo: Path | None = None,
                      if path.is_file()})
     captured_names = set()
     for path in native:
-        models: set[str] = set()
+        counts: Counter[str] = Counter()
         with path.open("rb") as stream:
             for line in stream:
                 try:
-                    models.update(model_names(json.loads(line)))
+                    counts.update(model_names(json.loads(line)))
                 except (json.JSONDecodeError, UnicodeDecodeError):
                     pass  # Preserve malformed/partial records in the raw snapshot.
         tool = next((label for part, label in tool_labels.items() if part in path.parts), None)
-        models = models or hints.get(path.name, set()) or {tool or "Unattributed"}
-        for model in sorted(models):
-            bucket(model).capture(path, "native_raw_transcript")
+        fallback = sorted(hints.get(path.name, set())) or [tool or "Unattributed"]
+        # One copy per transcript: it files under the model that answered most
+        # of its records; every other model it names is kept on the input.
+        primary = primary_model(counts) or fallback[0]
+        target = bucket(primary)
+        target.capture(path, "native_raw_transcript")
+        target.inputs[-1]["models"] = sorted(counts) or fallback
         captured_names.add(path.name)
 
     # External applications own SQLite; read raw conversation tables only.
@@ -727,11 +737,16 @@ def prepare_groups(state_dir: Path, home: Path = HOME, repo: Path | None = None,
             connection.row_factory = sqlite3.Row
             connection.execute("BEGIN")
             tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-            for session_row in connection.execute("SELECT * FROM session ORDER BY id"):
+            # opencode moved its sessions to session_v2 with session_part rows.
+            session_table = next((name for name in ("session", "session_v2") if name in tables), None)
+            if session_table is None:
+                continue
+            for session_row in connection.execute(f'SELECT * FROM "{session_table}" ORDER BY id'):
                 sid = session_row["id"]
                 database_sessions.add((cli, sid))
                 rows = [("session", dict(session_row))]
-                for table in ("message", "part", "session_input", "session_message", "session_context_epoch"):
+                for table in ("message", "part", "session_input", "session_message", "session_part",
+                              "session_context_epoch"):
                     if table not in tables:
                         continue
                     columns = {row[1] for row in connection.execute(f'PRAGMA table_info("{table}")')}
@@ -739,21 +754,20 @@ def prepare_groups(state_dir: Path, home: Path = HOME, repo: Path | None = None,
                         continue
                     rows.extend((table, dict(row)) for row in connection.execute(
                         f'SELECT * FROM "{table}" WHERE session_id=? ORDER BY rowid', (sid,)))
-                models = model_names(dict(session_row))
+                counts: Counter[str] = Counter(model_names(dict(session_row)))
                 for table, row in rows:
-                    if table == "message" and isinstance(row.get("data"), str):
+                    if table in ("message", "session_message") and isinstance(row.get("data"), str):
                         try:
-                            models.update(model_names(json.loads(row["data"])))
+                            counts.update(model_names(json.loads(row["data"])))
                         except json.JSONDecodeError:
                             pass
-                for model in sorted(models or {"Unattributed"}):
-                    target = bucket(model)
-                    for table, row in rows:
-                        encoded = {key: {"base64_bytes": base64.b64encode(value).decode()}
-                                   if isinstance(value, bytes) else value for key, value in row.items()}
-                        target.append(compact_json({"database": str(db), "table": table, "row": encoded}) + "\n")
-                    target.inputs.append({"path": str(db), "session_id": sid,
-                                          "kind": "raw_database_rows", "rows": len(rows)})
+                target = bucket(primary_model(counts) or "Unattributed")
+                for table, row in rows:
+                    encoded = {key: {"base64_bytes": base64.b64encode(value).decode()}
+                               if isinstance(value, bytes) else value for key, value in row.items()}
+                    target.append(compact_json({"database": str(db), "table": table, "row": encoded}) + "\n")
+                target.inputs.append({"path": str(db), "session_id": sid, "kind": "raw_database_rows",
+                                      "rows": len(rows), "models": sorted(counts)})
 
     # Antigravity stores protobuf/BLOB fields, not just readable transcripts.
     # Preserve every conversation-table field losslessly; do not guess a model
