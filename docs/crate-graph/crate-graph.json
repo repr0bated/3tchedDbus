@@ -811,11 +811,11 @@
         ],
         "has_lib": true,
         "rs_files": 306,
-        "loc": 183813,
-        "tests": 1088,
+        "loc": 184063,
+        "tests": 1091,
         "unsafe_refs": 338,
         "todo": 144,
-        "unwrap_expect": 2680
+        "unwrap_expect": 2683
       }
     },
     {
@@ -1037,11 +1037,11 @@
         ],
         "has_lib": true,
         "rs_files": 185,
-        "loc": 171738,
-        "tests": 640,
+        "loc": 171841,
+        "tests": 642,
         "unsafe_refs": 23,
         "todo": 1,
-        "unwrap_expect": 1553
+        "unwrap_expect": 1554
       }
     },
     {
@@ -2386,8 +2386,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-18T00:34:41Z",
-        "commit": "a787f83558bee4fee1db4dd7f6bbc83835c71d1a",
+        "generated_at": "2026-12-18T00:40:42Z",
+        "commit": "cc167b6524e8749d0877aa9003e4723607c6712e",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -6776,7 +6776,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 359
+        "loc": 397
       }
     },
     {
@@ -6902,7 +6902,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1694
+        "loc": 1752
       }
     },
     {
@@ -7307,7 +7307,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1120
+        "loc": 1261
       }
     },
     {
@@ -7451,7 +7451,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 801
+        "loc": 811
       }
     },
     {
@@ -8144,7 +8144,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1156
+        "loc": 1159
       }
     },
     {
@@ -10997,7 +10997,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 137
+        "loc": 240
       }
     },
     {
@@ -13868,7 +13868,7 @@
       "label": "plugin",
       "props": {
         "file": "crates/op-plugins/src/state_plugins/chat_sdk.rs",
-        "line": 131,
+        "line": 234,
         "declared": true,
         "dbus_path": "/org/opdbus/v1/plugins/chat_sdk"
       }
@@ -35633,7 +35633,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 14
+        "refs": 15
       }
     },
     {
@@ -35905,7 +35905,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 6
+        "refs": 8
       }
     },
     {
@@ -37505,7 +37505,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 27
+        "refs": 28
       }
     },
     {
