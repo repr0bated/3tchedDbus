@@ -454,7 +454,7 @@ pub(crate) fn snowball_schema() -> PluginSchema {
             SideEffect::Mutation,
             false,
             SEAL_CAPABILITY,
-            "act.service.snowball.seal.report@v1",
+            "mut.service.snowball.seal.report@v1",
         ),
     );
     schema.methods.insert(
@@ -464,7 +464,7 @@ pub(crate) fn snowball_schema() -> PluginSchema {
             SideEffect::Mutation,
             false,
             SEAL_CAPABILITY,
-            "act.service.snowball.seal.tool-call@v1",
+            "mut.service.snowball.seal.tool-call@v1",
         ),
     );
     schema.methods.insert(
