@@ -5,8 +5,26 @@
 - `CLAUDE.md`: keeps `@AGENTS.md` and adds the rules the owner has had to repeat (identity, Gnoppix not jeremy, never print SID1/genesis, no lungs socket, no caches, threetched untouched, `./dev-release.sh`, no checks before deploy, commit and push after every task). Source: `/home/jeremy/claude-handoff/HANDOFF-claude-2026-12-18.md`.
 - `docs/FUSEFS.md`: host session `414fbc56` → live `fb86888e`, instance uuid, catalog hash/generation 80/79 objects, and the upstream host view is `/run/mounts/threetched` (live `guest_kernel`), all read from `/proc/mounts` and each `.3tchedfs.json` today.
 - Kiroween prompt leftover: owner says done; not touched.
-- `--lungs-socket` in `deploy/runit/libexec-3tched/mount-3tchedfs`: NOT removed. Per-container mounts already run socket-free (bridge `Lungs::Local`, `ContainerBound`). The host mount is the only user: the flag is what gives `/run/mounts/3tchedFS` its `call` files as session `fb86888e` (`host_session`, call owner uid 1001). Dropping it alone makes the mount `Unbound` (read-only) and the script's own `ready()` check would then fail at boot. Owner decision (07:06Z): keep it on the host mount for development; pull it when Gnoppix ships. CLAUDE.md says so.
+- `--lungs-socket` in `deploy/runit/libexec-3tched/mount-3tchedfs`: NOT removed. Per-container mounts already run socket-free (bridge `Lungs::Local`, `ContainerBound`). The host mount is the only user: the flag is what gives `/run/mounts/3tchedFS` its `call` files as session `fb86888e` (`host_session`, call owner uid 1001). Dropping it alone makes the mount `Unbound` (read-only) and the script's own `ready()` check would then fail at boot. Owner decision (07:06Z): keep it on the host mount for development; pull it when Gnoppix ships. Recorded in the rules below.
 - No build, no restart, no checks.
+- Owner (07:07Z): no CLAUDE.md in the repo, because he uses many models; rules live here instead. CLAUDE.md removed.
+
+### Rules the owner has had to repeat (every model)
+
+Work from this checkout, `/srv/git/3tchedDbus` on antix1, on `dev`. Always use the local repo, not GitHub. Stale clones such as `~/odbus-combined` have no CLAUDE.md; don't start there.
+
+- **The container is the identity.** WireGuard key → identity sled → container. A call carries that identity (SID1 from the sled) to the door `10.0.0.2:8090`. A mount is not how you pick who is calling.
+- **Find containers by reading the identity sled**, not by inferring from Incus device config.
+- **For the Gnoppix work, act as Gnoppix** ("i am gnoppix now"). Never call as jeremy through the host mount (session `fb86888e…`): "you are impersonating me".
+- **Never print** SID1 (`/agent/user/sealed_id`) or the sled `genesis`, not even part of it.
+- **No lungs socket**; everything is FUSE/identity. Container mounts run without it. The host mount `/run/mounts/3tchedFS` keeps `--lungs-socket` during development (owner, 2026-12-18: "I'm going to keep it for development, and then when we ship Knoppix, we'll pull it"); remove it when Gnoppix ships.
+- **No caches of sealed state.** SHM is the one source of truth.
+- **threetched (zeroclaw) is never modified.**
+- **Dev releases use `./dev-release.sh`** (`--apply` to release). `./activate-golden.sh` is client delivery only; never use it for development.
+- **No checks or verification before deployment**: "if we run into a problem, we'll run the checks. But if we don't run into a problem, then we won't." Exception: "if something's very complicated... then we'll do the checks."
+- **Commit after every task, and push after every task** ("push after every turn"). On antix1 push with `git -c 'credential.helper=!gh auth git-credential' push origin dev`. Never bypass the gitleaks pre-push hook.
+- **No stubs or placeholders.** When something is wrong, fix it in place; don't build a new thing beside it.
+- Results only: "just tell me the result of whatever you did". No step-by-step narration.
 
 ## 2026-12-18 07:15Z — Claude Duet `gnoppix-routing` — blob-method-index is live; dev-release silent exit fixed
 
