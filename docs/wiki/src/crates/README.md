@@ -18,16 +18,16 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 | [op-chat](op-chat.md) | yes | 21669 | Chat functionality and LLM integration for op-dbus-v2 |
 | [op-cognitive](op-cognitive.md) | yes | 12241 | (no description in Cargo.toml) |
 | [op-compliance](op-compliance.md) | yes | 324 | (no description in Cargo.toml) |
-| [op-container](op-container.md) | yes | 932 | Container storage: new Incus containers as writable CoW snapshots of the shared read-only seed |
+| [op-container](op-container.md) | yes | 1841 | Container storage: new Incus containers as writable CoW snapshots of the shared read-only seed |
 | [op-core](op-core.md) | yes | 5143 | Core types and utilities for op-dbus-v2 |
-| [op-cozo-store](op-cozo-store.md) | yes | 26420 | (no description in Cargo.toml) |
+| [op-cozo-store](op-cozo-store.md) | yes | 26433 | (no description in Cargo.toml) |
 | [op-dbus-cli](op-dbus-cli.md) | yes | 3341 | CLI tool for introspecting the org.opdbus.v1.plugins D-Bus tree |
 | [op-dbus-model](op-dbus-model.md) | yes | 113 | (no description in Cargo.toml) |
 | [op-deployment](op-deployment.md) | yes | 8613 | Container and image deployment management |
 | [op-dynamic-loader](op-dynamic-loader.md) | yes | 409 | Dynamic Tool Loading Enhancement - Complements existing MCP tool loading with intelligent caching and execution tracking |
 | [op-execution-tracker](op-execution-tracker.md) | yes | 928 | Scoped receipt-linked execution control records and core-proof materialization |
 | [op-gateway](op-gateway.md) | yes | 1877 | MCP Gateway with WireGuard authentication and smart routing |
-| [op-grpc-bridge](op-grpc-bridge.md) | yes | 172843 | Bidirectional D-Bus <-> gRPC bridge with event chain integration |
+| [op-grpc-bridge](op-grpc-bridge.md) | yes | 173009 | Bidirectional D-Bus <-> gRPC bridge with event chain integration |
 | [op-http](op-http.md) | yes | 1040 | Central HTTP/TLS server for all op-dbus modules |
 | [op-identity](op-identity.md) | yes | 6570 | (no description in Cargo.toml) |
 | [op-inspector](op-inspector.md) | yes | 2342 | Inspector Gadget - Universal object inspector with AI gap-filling and Proxmox introspection |
@@ -40,7 +40,7 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 | [op-network](op-network.md) | yes | 20927 | Native networking: OpenFlow (all versions, pure Rust), OVSDB JSON-RPC, rtnetlink, Proxmox API, container networking |
 | [op-oscal-subid](op-oscal-subid.md) | yes | 426 | OSCAL subid registry taxonomy: the single source of truth for subid categories, component types and subid validation |
 | [op-plugin-lint](op-plugin-lint.md) | yes | 5039 | Static audit of plugin .rs files against PLUGIN-RENDER-CONTRACT.md |
-| [op-plugins](op-plugins.md) | yes | 171405 | Plugin system with state management, domain plugins, and snowball footprints |
+| [op-plugins](op-plugins.md) | yes | 171411 | Plugin system with state management, domain plugins, and snowball footprints |
 | [op-runit-systemctl](op-runit-systemctl.md) | yes | 997 | D-Bus service for systemctl-to-runit command mapping on Artix Linux |
 | [op-services](op-services.md) | yes | 1429 | System-wide runit service manager |
 | [op-snowball](op-snowball.md) | yes | 5241 | Streaming snowball ledger; timing, vectors, and state are ordinary directories |
