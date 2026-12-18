@@ -725,14 +725,23 @@ impl PersistentCore {
                     && expected == MODEL_REGISTRY_CHECKPOINT_BLOB),
             "state schema pin mismatch for {plugin_id}"
         );
-        let current = Catalog::sealed_plugin(&self.catalog_dir, plugin_id)?;
+        // The SHM manifest names the sealed blob by its schema hash, and the
+        // admitted entry was read and verified from the blob at that hash. If
+        // the manifest still names it, the admitted schema is the sealed one;
+        // re-reading the whole blob (6 MB for threetched) on every ledger step
+        // cost most of a call.
+        let current = crate::sealed_schema_reader::manifest_plugins(&self.catalog_dir)?;
         ensure!(
-            current.schema_hash == selected.schema_hash
-                && current.sealed_schema_json == selected.sealed_schema_json,
+            current.get(plugin_id) == Some(&selected.schema_hash),
             "sealed plugin changed since bridge admission"
         );
-        serde_json::from_value(current.schema.context("sealed plugin schema unavailable")?)
-            .map_err(Into::into)
+        serde::Deserialize::deserialize(
+            selected
+                .schema
+                .as_ref()
+                .context("sealed plugin schema unavailable")?,
+        )
+        .map_err(Into::into)
     }
 
     /// State pin. Stable across a purpose-only reseal; the blob hash is not.

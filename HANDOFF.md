@@ -1,5 +1,12 @@
 # Agent handoff
 
+## 2026-12-18 07:20Z — Claude Duet `gnoppix-routing` — ledger pin stops re-reading the sealed blob
+
+- Measured on live 488 (2bfc2866): one threetched PickerOptions call (~9 s) opened and parsed the 6 MB threetched blob 41 times; the method index was read 30 times. 38 of the 41 came from `PersistentCore::pin_schema` (`Catalog::sealed_plugin` → `read_sealed_entry`) on every ledger step: append, record_execution_control, complete_operation, commit, begin, snapshot_at. 3 came from `Runtime::pinned_method_document` (call, checkpoint_preflight). The picker code reads no blob.
+- Fix (owner yes, 07:13Z): `pin_schema` reads the SHM manifest and requires it to still name the admitted entry's schema hash, then uses the admitted entry's schema. No cache added; the manifest is read on every step.
+- Not released yet; the owner decides when. A dev release restarts the host bridge, so Gnoppix's `opdbus-views` device must be removed and re-added after it.
+- Still open, same pattern: `identity_receiver::pinned_identity` reads the identity_sled blob twice per FUSE call (~700 opens per 10 s).
+
 ## 2026-12-18 ~07:20Z — Claude `no-build-items` — CLAUDE.md repeat rules; FUSEFS.md live values; lungs flag needs an owner call
 
 - `CLAUDE.md`: keeps `@AGENTS.md` and adds the rules the owner has had to repeat (identity, Gnoppix not jeremy, never print SID1/genesis, no lungs socket, no caches, threetched untouched, `./dev-release.sh`, no checks before deploy, commit and push after every task). Source: `/home/jeremy/claude-handoff/HANDOFF-claude-2026-12-18.md`.
