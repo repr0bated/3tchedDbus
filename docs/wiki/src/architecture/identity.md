@@ -66,5 +66,6 @@ members. See [Storage](storage.md).
 ## The perspective key
 
 The owner's name for the container's signing key, bound to its WireGuard key,
-is the **perspective key**. See [Perspective](perspective.md); its binding is
-not in this repository.
+is the **perspective key**: an Ed25519 key derived from the same secret as the
+WireGuard key (owner, 2026-12-18). See [Perspective](perspective.md); it is not
+in code yet.

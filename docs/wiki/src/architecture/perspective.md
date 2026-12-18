@@ -9,10 +9,23 @@ The owner named the container's signing key the **perspective key**
 identity says. The name was chosen so the key is not confused with speech; it
 is never called a voice key.
 
-**Unconfirmed in this repository.** The binding between the signing key and the
-WireGuard key, and the signing of identity statements, were designed in the
-Open Agentic Web build work. A search of `3tchedDbus` on 2026-12-14 found no
-code for it. See [What this book could not confirm](../unconfirmed.md).
+**Owner decision (2026-12-18).** The perspective key is an Ed25519 signing key
+derived from the same secret as the container's WireGuard key, with a fixed,
+domain-separated KDF context. The WireGuard key itself is X25519, which is for
+key exchange, so it is not used to sign directly. The Ed25519 public key is
+recorded with the identity so signed ledger entries (agents' sealed reports and
+tool calls) can be verified.
+
+**Not in code yet.** The WireGuard private material is not on antix1, where the
+ledger is written:
+
+- A user identity's key is derived from a BIP39 seed held only on the user's
+  own device (`crates/op-identity/src/recovery.rs`).
+- The control-plane chatbot's identity is the Decoy's WireGuard server key
+  (`deploy/scripts/provision-container.sh`, `OP_CHATBOT_WIREGUARD_PUBKEY`), so
+  its private key is on the Decoy. Containers have no NIC and no WireGuard.
+
+See [What this book could not confirm](../unconfirmed.md).
 
 ## 2. Perspective TLS in 3tchedDbus
 

@@ -5,9 +5,11 @@ two sources disagree. Nothing here was changed to make it agree.
 
 ## Not checked or not found
 
-1. **The perspective key binding.** The design (signing key bound to the
-   container's WireGuard key, signing what the identity says) is not in
-   3tchedDbus. It was planned in the Open Agentic Web build work.
+1. **The perspective key.** The owner decided on 2026-12-18 that it is an
+   Ed25519 key derived from the same secret as the container's WireGuard key.
+   It is not in 3tchedDbus yet, because that secret is not on antix1: user
+   keys come from a seed on the user's device, and the chatbot's key is the
+   Decoy's WireGuard server key. See [Perspective](architecture/perspective.md).
 2. **Cognitive memory works.** The cognitive operations are published on the
    host mount, but this book did not call them. The owner reported on
    2026-12-13 that memory functions do not work; that is tracked as its own
