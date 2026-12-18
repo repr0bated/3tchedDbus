@@ -89,7 +89,7 @@ if [[ -z $packages ]]; then
         sed '/^$/d')
     hit=$(while IFS= read -r file; do
         while IFS= read -r input; do
-            [[ $file == "$input" || $file == "$input"/* ]] && { echo "$file"; break; }
+            if [[ $file == "$input" || $file == "$input"/* ]]; then echo "$file"; break; fi
         done <<<"$inputs"
     done <<<"$changed")
     if [[ -z $hit ]]; then
