@@ -17,6 +17,7 @@ use _3tched_fs::mounted::{
 use anyhow::{Context, Result, bail, ensure};
 use futures::StreamExt;
 use nix::sys::socket::{MsgFlags, SockType, getsockopt, recv, setsockopt, sockopt};
+use uuid::Uuid;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, Interest, unix::AsyncFd}, net::UnixStream,
     time::{Instant, timeout_at},
@@ -376,7 +377,7 @@ pub(crate) async fn handoff(
             let confirm = async {
                 let receipt = receipt.await?;
                 ensure!(receipt.operation_id() == guard.operation_id(), "foreign desktop receipt");
-                tokio::task::spawn_blocking(move || receipt.confirm()).await??
+                tokio::task::spawn_blocking(move || receipt.confirm()).await?
             };
             tokio::try_join!(activated(&guard), confirm)?;
             if cold {

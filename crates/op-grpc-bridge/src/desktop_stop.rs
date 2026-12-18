@@ -5,7 +5,7 @@ use std::{
     collections::{HashMap, VecDeque},
     fs,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
-    sync::{Mutex, mpsc},
+    sync::{LazyLock, Mutex, mpsc},
     time::{Duration, Instant},
 };
 
@@ -30,11 +30,8 @@ struct Board {
     finished: VecDeque<(Uuid, u64)>,
 }
 
-static BOARD: Mutex<Board> = Mutex::new(Board {
-    by_fh: HashMap::new(),
-    by_op: HashMap::new(),
-    finished: VecDeque::new(),
-});
+// HashMap::new is not const (RandomState), so the board is built on first use.
+static BOARD: LazyLock<Mutex<Board>> = LazyLock::new(|| Mutex::new(Board::default()));
 
 fn board() -> std::sync::MutexGuard<'static, Board> {
     BOARD.lock().unwrap_or_else(|error| error.into_inner())

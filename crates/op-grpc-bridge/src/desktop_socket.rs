@@ -104,7 +104,7 @@ pub(super) async fn serve(mut socket: Socket, browser: MountedBrowser, limits: L
     let end = agent::handoff(
         guard,
         agent::prepare_deadline(opened),
-        async move { worker.await.context("desktop open worker lost")?? },
+        async move { worker.await.context("desktop open worker lost")? },
         async |attachment| hold(&mut socket, &mut wire, attachment).await,
     ).await;
     let state = match end {
