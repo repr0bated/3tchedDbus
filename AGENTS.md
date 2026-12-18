@@ -79,7 +79,10 @@ binds. No `/opt/run-mounts` for these.
   system-graph refresh) and every dev/agent call to a sealed method is made
   as `3tchedChatbot`, resolved from its committed container binding
   (`runtime_fuse::resolve_container`); never as the host user, never as
-  another identity, and never by minting a credential.
+  another identity, and never by minting a credential. `3tchedChatbot` is
+  the control plane: it is always on, and it is root without execution
+  rights, so it delegates execution. Users such as Gnoppix are users, never
+  the control plane.
 ## Agent operating contract
 
 ### Scope and execution
