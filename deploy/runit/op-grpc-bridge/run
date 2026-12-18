@@ -270,8 +270,8 @@ export OP_MODEL_PROVIDERS_PATH="${OP_MODEL_PROVIDERS_PATH:-/etc/op-dbus/model-pr
 # Oracle proof from this exact public key before selecting the existing
 # chatbot identity; this is not the chatbot's key or a browser credential.
 export OP_BROWSER_CONTROL_PLANE_PEER_KEY="${OP_BROWSER_CONTROL_PLANE_PEER_KEY:-4V4Wob4v8YxCcQ4nz95Jt3b/aQcAInLq+ABIvvS7/Qg=}"
-# Local human clients use the configured WireGuard principal. The FUSE
-# selector is not a credential and must agree with this derived identity.
+# Implicit host callers default to the configured WireGuard principal.
+# The local FUSE mount explicitly selects its own session, which can differ.
 export OP_LOCAL_HUMAN_WIREGUARD_PUBKEY="${OP_LOCAL_HUMAN_WIREGUARD_PUBKEY:-0I5FNCuHAu62VctaNgOlJ7RgfejJpYe9Qd0VdPGesX8=}"
 human_binding=$(/usr/local/bin/op-identity-accept derive --pubkey "$OP_LOCAL_HUMAN_WIREGUARD_PUBKEY")
 set -- $human_binding
@@ -281,7 +281,11 @@ if [ -e "$selector" ] || [ -L "$selector" ]; then
     [ -f "$selector" ] && [ ! -L "$selector" ] &&
         [ "$(realpath -e "$selector")" = "$selector" ] || exit 78
     case "$(stat -c '%u:%g:%a:%h' "$selector")" in 0:0:400:1|0:0:600:1) ;; *) exit 78 ;; esac
-    [ "$(cat "$selector")" = "$OP_LOCAL_HUMAN_SESSION_ID" ] || { echo 'host session selector mismatch' >&2; exit 78; }
+    fuse_session=$(cat "$selector") || exit 78
+    [ "${#fuse_session}" = 36 ] && printf '%s\n' "$fuse_session" |
+        grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' ||
+        { echo 'invalid host session selector' >&2; exit 78; }
+    unset fuse_session
 fi
 unset human_binding
 set --
