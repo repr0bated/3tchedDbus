@@ -137,6 +137,14 @@
       }
     },
     {
+      "id": "bin:op-chat-shell",
+      "label": "bin",
+      "props": {
+        "crate": "op-grpc-bridge",
+        "src": "crates/op-grpc-bridge/src/bin/op-chat-shell.rs"
+      }
+    },
+    {
       "id": "bin:op-cog-admin",
       "label": "bin",
       "props": {
@@ -798,12 +806,13 @@
           "op-grants-materializer",
           "op-decoy-network",
           "op-browser-route-adapter",
-          "op-perspective-tls-projector"
+          "op-perspective-tls-projector",
+          "op-chat-shell"
         ],
         "has_lib": true,
-        "rs_files": 304,
-        "loc": 183247,
-        "tests": 1083,
+        "rs_files": 306,
+        "loc": 183681,
+        "tests": 1087,
         "unsafe_refs": 338,
         "todo": 144,
         "unwrap_expect": 2680
@@ -2377,8 +2386,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-18T00:13:30Z",
-        "commit": "f7ada91ddc4531e8e439093d1d004d73f6d5aa77",
+        "generated_at": "2026-12-18T00:25:57Z",
+        "commit": "6c6a3bc3299abbe06e6cd7653e05f0967519a82a",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -6564,6 +6573,15 @@
       }
     },
     {
+      "id": "mod:crates/op-grpc-bridge/src/bin/op-chat-shell.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-grpc-bridge",
+        "kind": "bin",
+        "loc": 76
+      }
+    },
+    {
       "id": "mod:crates/op-grpc-bridge/src/bin/op-decoy-network.rs",
       "label": "module",
       "props": {
@@ -6744,12 +6762,21 @@
       }
     },
     {
+      "id": "mod:crates/op-grpc-bridge/src/chat_shell.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-grpc-bridge",
+        "kind": "src",
+        "loc": 210
+      }
+    },
+    {
       "id": "mod:crates/op-grpc-bridge/src/chat_stream.rs",
       "label": "module",
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 315
+        "loc": 359
       }
     },
     {
@@ -7127,7 +7154,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 880
+        "loc": 881
       }
     },
     {
@@ -7190,7 +7217,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 190
+        "loc": 187
       }
     },
     {
@@ -7280,7 +7307,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1117
+        "loc": 1120
       }
     },
     {
@@ -7424,7 +7451,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 706
+        "loc": 801
       }
     },
     {
@@ -7613,7 +7640,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 187
+        "loc": 188
       }
     },
     {
@@ -8090,7 +8117,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 300
+        "loc": 307
       }
     },
     {
@@ -12653,7 +12680,7 @@
       "props": {
         "crate": "op-state-store",
         "kind": "src",
-        "loc": 576
+        "loc": 655
       }
     },
     {
@@ -14861,6 +14888,12 @@
       "src": "bin:op-chat-responder",
       "rel": "bin_entry",
       "dst": "mod:crates/op-chat-responder/src/main.rs",
+      "props": {}
+    },
+    {
+      "src": "bin:op-chat-shell",
+      "rel": "bin_entry",
+      "dst": "mod:crates/op-grpc-bridge/src/bin/op-chat-shell.rs",
       "props": {}
     },
     {
@@ -21932,6 +21965,12 @@
     {
       "src": "crate:op-grpc-bridge",
       "rel": "contains",
+      "dst": "mod:crates/op-grpc-bridge/src/bin/op-chat-shell.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-grpc-bridge",
+      "rel": "contains",
       "dst": "mod:crates/op-grpc-bridge/src/bin/op-decoy-network.rs",
       "props": {}
     },
@@ -22047,6 +22086,12 @@
       "src": "crate:op-grpc-bridge",
       "rel": "contains",
       "dst": "mod:crates/op-grpc-bridge/src/chat_service.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-grpc-bridge",
+      "rel": "contains",
+      "dst": "mod:crates/op-grpc-bridge/src/chat_shell.rs",
       "props": {}
     },
     {
@@ -23863,6 +23908,12 @@
       "src": "crate:op-grpc-bridge",
       "rel": "provides_bin",
       "dst": "bin:op-browser-route-adapter",
+      "props": {}
+    },
+    {
+      "src": "crate:op-grpc-bridge",
+      "rel": "provides_bin",
+      "dst": "bin:op-chat-shell",
       "props": {}
     },
     {
@@ -34778,6 +34829,14 @@
       }
     },
     {
+      "src": "mod:crates/op-grpc-bridge/src/chat_shell.rs",
+      "rel": "imports",
+      "dst": "crate:op-plugins",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
       "src": "mod:crates/op-grpc-bridge/src/chat_stream.rs",
       "rel": "imports",
       "dst": "crate:op-plugins",
@@ -35846,7 +35905,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 4
+        "refs": 6
       }
     },
     {
