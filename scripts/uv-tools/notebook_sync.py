@@ -703,7 +703,7 @@ def prepare_groups(state_dir: Path, home: Path = HOME, repo: Path | None = None,
         ".omp/agent/sessions/**/*.jsonl", ".kiro/sessions/cli/*.jsonl",
     ]
     # Transcripts whose records name no model keep their tool as the label.
-    tool_labels = {".kiro": "kiro-cli"}
+    tool_labels = {".kiro": "kiro-cli", ".cursor": "cursor", ".omp": "omp"}
     native = sorted({path.resolve() for root in history_roots for pattern in patterns for path in root.glob(pattern)
                      if path.is_file()})
     captured_names = set()
