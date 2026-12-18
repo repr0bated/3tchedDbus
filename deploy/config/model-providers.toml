@@ -8,7 +8,7 @@
 # failed refresh and offers no models.
 #
 # The control-plane chatbot calls model_registry.refresh hourly through its
-# lungs: each enabled provider is asked for its current models, new ones are
+# 3tchedFS mount: each enabled provider is asked for its current models, new ones are
 # added, and models a provider stops listing stay in the catalog marked
 # unavailable. OpenCode and OpenRouter change their lists often, which is why
 # this is refreshed rather than written down.

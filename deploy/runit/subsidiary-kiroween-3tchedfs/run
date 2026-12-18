@@ -1,5 +1,5 @@
 #!/bin/bash
-# Project the subsidiary's own FUSE views and shared public lungs listener into
+# Project the subsidiary's own FUSE views and the shared plugins bus socket into
 # the tmpfs its LXD container receives as /run. Native daemon sockets stay private.
 # Only the container's mapped root may write the operation files.
 # No NIC and no egress proxy. Subsidiary networking is not this service:
@@ -27,8 +27,8 @@ STATE=/var/lib/opdbus-subsidiary/$SESSION/empty-state
 # reused.
 OWN=/dev/shm/3tchedfs-subsidiary-kiroween
 i=0
-until [ -S /run/opdbus/lungs/lungs.sock ] && [ -d /dev/shm/opdbus/plugin-blobs ]; do
-    i=$((i + 1)); [ "$i" -lt 120 ] || { echo 'lungs socket or catalog not ready'; exit 1; }
+until [ -S /run/opdbus/bus/plugins.sock ] && [ -d /dev/shm/opdbus/plugin-blobs ]; do
+    i=$((i + 1)); [ "$i" -lt 120 ] || { echo 'plugins bus or catalog not ready'; exit 1; }
     sleep 1
 done
 install -d -m 0755 "$STATE"
@@ -43,11 +43,11 @@ install -d -m 0755 "$RUN/mounts" "$RUN/mounts/3tchedFS" "$RUN/mounts/threetchedF
 install -d -m 0755 "$RUN/mounts/opdbus/tunnel-browser"
 mount --bind /run/opdbus/tunnel-browser "$RUN/mounts/opdbus/tunnel-browser"
 mount -o remount,bind,ro,nosuid,nodev,noexec "$RUN/mounts/opdbus/tunnel-browser"
-# Expose the chatbot-owned listener through the existing recursive /run device.
+# Expose the shared plugins bus through the existing recursive /run device.
 # This target is prepared before the new tmpfs is exposed to the guest.
-install -d -m 0755 "$RUN/mounts/opdbus/lungs"
-mount --bind /run/opdbus/lungs "$RUN/mounts/opdbus/lungs"
-mount -o remount,bind,ro,nosuid,nodev,noexec "$RUN/mounts/opdbus/lungs"
+install -d -m 0755 "$RUN/mounts/opdbus/bus"
+mount --bind /run/opdbus/bus "$RUN/mounts/opdbus/bus"
+mount -o remount,bind,ro,nosuid,nodev,noexec "$RUN/mounts/opdbus/bus"
 # The container's door checks every mounted schema against the same sealed
 # catalog its views were captured from; it reads it here, read-only.
 install -d -m 0755 "$RUN/mounts/opdbus/plugin-blobs"
@@ -67,8 +67,8 @@ esac
     --state "$STATE" --exclude-plugin incus >"$STATE/capture.json" || exit 1
 view() { # fs name, surface, mount directory
     exec "$BIN" --store "$OWN" mount --fs-name "$1" --surface "$2" --state "$STATE" \
-        --catalog /dev/shm/opdbus/plugin-blobs --lungs-socket /run/opdbus/lungs/lungs.sock \
-        --lungs-session "$SESSION" --call-owner-uid "$OWNER" --allow-other --auto-unmount "$RUN/mounts/$3"
+        --catalog /dev/shm/opdbus/plugin-blobs --bus \
+        --session "$SESSION" --call-owner-uid "$OWNER" --allow-other --auto-unmount "$RUN/mounts/$3"
 }
 PIDS=()
 cleanup() {
