@@ -78,6 +78,10 @@ struct Config {
     carrier_timeout: Duration,
     wg_lookup_timeout: Duration,
     request_timeout: Duration,
+    /// The wg-quick file for `iface`. A peer's comment lines there are the
+    /// name the self page shows for that key. Display only: issuance and the
+    /// route bind never read it.
+    wg_config: PathBuf,
 }
 
 fn arg(name: &str) -> Option<String> {
@@ -137,8 +141,15 @@ async fn respond_with(
     let cors = cors_origin
         .map(|origin| format!("Access-Control-Allow-Origin: {origin}\r\nVary: Origin\r\n"))
         .unwrap_or_default();
+    // The self page carries no script and loads nothing; only its own inline
+    // style is allowed, and no other site may frame it.
+    let page_policy = if content_type.starts_with("text/html") {
+        "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n"
+    } else {
+        ""
+    };
     let msg = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nCache-Control: no-store, max-age=0\r\nPragma: no-cache\r\nExpires: 0\r\n{cors}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nCache-Control: no-store, max-age=0\r\nPragma: no-cache\r\nExpires: 0\r\n{cors}{page_policy}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     stream.write_all(msg.as_bytes()).await?;
@@ -248,6 +259,9 @@ async fn handle(
         return;
     }
     let cors_origin = json_pickup.then(|| allowed_origin(&req, cfg)).flatten();
+    // A person opening the self page in the browser gets a readable page; the
+    // UI's fetch (no text/html in Accept, or any Origin) keeps the JSON.
+    let self_page = json_pickup && wants_self_page(&req);
 
     // The source address of a connection that arrived on the WG inner address
     // is the kernel's own verdict about which peer this is.
@@ -361,7 +375,32 @@ async fn handle(
     }
 
     let wire = base64::engine::general_purpose::STANDARD.encode(signed.to_wire());
-    if json_pickup {
+    if self_page {
+        let name = match tokio::fs::read_to_string(&cfg.wg_config).await {
+            Ok(config) => peer_label(&config, &pubkey),
+            Err(error) => {
+                eprintln!("reading {} for the self page name: {error}", cfg.wg_config.display());
+                None
+            }
+        };
+        let body = self_page_html(&SelfPage {
+            name: name.as_deref(),
+            session_id: &lease.session_id.to_string(),
+            tunnel_ip: &inner_ip.to_string(),
+            pubkey: &pubkey,
+            door: &cfg.door,
+            assertion: &wire,
+            expires_at: signed.assertion.expires_at,
+        });
+        let _ = respond_with(
+            &mut stream,
+            "200 OK",
+            "text/html; charset=utf-8",
+            None,
+            &body,
+        )
+        .await;
+    } else if json_pickup {
         let body = pickup_json(&cfg.door, &wire, signed.assertion.expires_at);
         let _ = respond_with(
             &mut stream,
@@ -386,6 +425,163 @@ fn pickup_json(door: &str, assertion_b64: &str, expires_at: i64) -> String {
         "expires_at": expires_at,
     })
     .to_string()
+}
+
+/// A person opening `/identity/self` in the browser: Accept lists
+/// `text/html` and there is no Origin header. A cross-origin fetch always
+/// carries Origin and a plain `fetch()` asks for `*/*`, so the UI keeps JSON.
+fn wants_self_page(req: &str) -> bool {
+    let mut accepts_html = false;
+    for line in req.lines().skip(1) {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if name.eq_ignore_ascii_case("origin") {
+            return false;
+        }
+        if name.eq_ignore_ascii_case("accept") {
+            accepts_html |= value
+                .split(',')
+                .any(|item| item.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("text/html"));
+        }
+    }
+    accepts_html
+}
+
+/// A commented-out setting (`# PublicKey = …`, `#OFF… [Peer]`) is config,
+/// not a name.
+fn is_commented_setting(body: &str) -> bool {
+    let lower = body.to_ascii_lowercase();
+    body.contains('=') || lower.contains("[peer]") || lower.contains("[interface]")
+}
+
+/// The name written for `pubkey` in a wg-quick file: the comment lines inside
+/// its `[Peer]` block before the block's first blank line, plus a comment run
+/// that sits directly on top of its `[Peer]` header. None when the key has no
+/// such comment or is not in the file.
+fn peer_label(config: &str, pubkey: &str) -> Option<String> {
+    struct Block {
+        labels: Vec<String>,
+        key: Option<String>,
+        blank_seen: bool,
+    }
+    fn matches(block: &Option<Block>, pubkey: &str) -> Option<String> {
+        let block = block.as_ref()?;
+        (block.key.as_deref() == Some(pubkey) && !block.labels.is_empty())
+            .then(|| block.labels.join("; "))
+    }
+    fn flush(run: &mut Vec<String>, block: &mut Option<Block>) {
+        if let Some(block) = block.as_mut().filter(|block| !block.blank_seen) {
+            block.labels.append(run);
+        }
+        run.clear();
+    }
+
+    let mut block: Option<Block> = None;
+    let mut run: Vec<String> = Vec::new();
+    for line in config.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            if let Some(label) = matches(&block, pubkey) {
+                return Some(label);
+            }
+            block = line.eq_ignore_ascii_case("[peer]").then(|| Block {
+                labels: std::mem::take(&mut run),
+                key: None,
+                blank_seen: false,
+            });
+            run.clear();
+        } else if let Some(comment) = line.strip_prefix('#') {
+            let body = comment.trim_start_matches('#').trim();
+            if body.is_empty() || is_commented_setting(body) {
+                run.clear();
+            } else {
+                run.push(body.to_owned());
+            }
+        } else if line.is_empty() {
+            flush(&mut run, &mut block);
+            if let Some(block) = block.as_mut() {
+                block.blank_seen = true;
+            }
+        } else {
+            flush(&mut run, &mut block);
+            if let Some((name, value)) = line.split_once('=') {
+                if name.trim().eq_ignore_ascii_case("publickey") {
+                    if let Some(block) = block.as_mut() {
+                        block.key = Some(value.trim().to_owned());
+                    }
+                }
+            }
+        }
+    }
+    flush(&mut run, &mut block);
+    matches(&block, pubkey)
+}
+
+fn html_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+struct SelfPage<'a> {
+    name: Option<&'a str>,
+    session_id: &'a str,
+    tunnel_ip: &'a str,
+    pubkey: &'a str,
+    door: &'a str,
+    assertion: &'a str,
+    expires_at: i64,
+}
+
+/// The readable `/identity/self`: who this key signed in as, what it is, the
+/// way on to the door, and the signed assertion beneath.
+fn self_page_html(page: &SelfPage<'_>) -> String {
+    let name = page
+        .name
+        .map(html_escape)
+        .unwrap_or_else(|| "No name on file for this key".to_owned());
+    let expires = chrono::DateTime::from_timestamp(page.expires_at, 0)
+        .map(|at| at.format("%Y-%m-%d %H:%M:%S UTC").to_string())
+        .unwrap_or_else(|| page.expires_at.to_string());
+    let door = html_escape(page.door);
+    let door_line = if page.door.starts_with("https://") {
+        format!("<a href=\"{door}\">Continue to {door}</a>")
+    } else {
+        format!("Door: {door}")
+    };
+    format!(
+        "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\
+<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+<title>{name} | signed in</title>\
+<style>body{{font-family:system-ui,sans-serif;max-width:44rem;margin:2rem auto;padding:0 1rem;color:#111;background:#fafaf8}}\
+h1{{font-size:1.6rem;margin:0 0 .25rem}}p{{color:#6b7280;margin:0 0 1.5rem}}\
+dl{{display:grid;grid-template-columns:max-content 1fr;gap:.4rem 1rem}}dt{{color:#6b7280}}dd{{margin:0;word-break:break-all}}\
+a{{color:#111}}code{{display:block;word-break:break-all;font-size:.75rem;color:#6b7280;margin-top:.5rem}}</style>\
+</head><body><main>\
+<h1>{name}</h1>\
+<p>Signed in by its WireGuard key, verified by the Decoy.</p>\
+<dl><dt>Session</dt><dd>{session}</dd>\
+<dt>Tunnel address</dt><dd>{ip}</dd>\
+<dt>WireGuard key</dt><dd>{key}</dd>\
+<dt>Sign-in expires</dt><dd>{expires}</dd></dl>\
+<p style=\"margin-top:1.5rem\">{door_line}</p>\
+<details><summary>Identity assertion</summary><code>{assertion}</code></details>\
+</main></body></html>\n",
+        session = html_escape(page.session_id),
+        ip = html_escape(page.tunnel_ip),
+        key = html_escape(page.pubkey),
+        assertion = html_escape(page.assertion),
+    )
 }
 
 /// Keys WireGuard terminates on `iface`: the interface's own key and every
@@ -540,6 +736,10 @@ async fn main() -> Result<()> {
                 .context("parsing --request-timeout")?
                 .unwrap_or(DEFAULT_REQUEST_TIMEOUT_SECS),
         ),
+        wg_config: arg("--wg-config").map(PathBuf::from).unwrap_or_else(|| {
+            let iface = arg("--iface").unwrap_or_else(|| DEFAULT_IFACE.to_string());
+            PathBuf::from(format!("/etc/wireguard/{iface}.conf"))
+        }),
     };
 
     if cfg.listen.ip().is_unspecified() {
@@ -652,7 +852,70 @@ mod tests {
             carrier_timeout: Duration::from_secs(DEFAULT_CARRIER_TIMEOUT_SECS),
             wg_lookup_timeout: Duration::from_secs(2),
             request_timeout: Duration::from_secs(5),
+            wg_config: PathBuf::from("/etc/wireguard/wg-opdbus.conf"),
         }
+    }
+
+    const WG_CONF: &str = "[Interface]\nListenPort = 51821\n\n\
+#OFF-20261217T234848Z [Peer]\n#OFF-20261217T234848Z # peer-05 / current .5\n\
+#OFF-20261217T234848Z PublicKey = OLD=\n#OFF-20261217T234848Z AllowedIPs = 10.0.0.5/32\n\n\
+[Peer]\n# chatbot\nPublicKey = CHAT=\nAllowedIPs = 10.0.0.8/32\n\n\
+# kiroween subsidiary (no routed address)\n[Peer]\nPublicKey = KIRO=\n\n\
+[Peer]\n# gnoppix-demo identity, Gnoppix evaluation instance (2026-12-14)\n\
+PublicKey = GNOP=\nAllowedIPs = 10.0.0.20/32\n\n[Peer]\nPublicKey = BARE=\n";
+
+    #[test]
+    fn peer_label_reads_the_comment_for_that_key_only() {
+        assert_eq!(
+            peer_label(WG_CONF, "GNOP=").as_deref(),
+            Some("gnoppix-demo identity, Gnoppix evaluation instance (2026-12-14)")
+        );
+        assert_eq!(peer_label(WG_CONF, "CHAT=").as_deref(), Some("chatbot"));
+        assert_eq!(
+            peer_label(WG_CONF, "KIRO=").as_deref(),
+            Some("kiroween subsidiary (no routed address)")
+        );
+        assert_eq!(peer_label(WG_CONF, "BARE="), None);
+        assert_eq!(peer_label(WG_CONF, "OLD="), None);
+        assert_eq!(peer_label(WG_CONF, "UNKNOWN="), None);
+    }
+
+    #[test]
+    fn self_page_only_for_a_person_opening_it() {
+        let nav = "GET /identity/self HTTP/1.1\r\nHost: 10.0.0.1:51888\r\nAccept: text/html,application/xhtml+xml;q=0.9,*/*;q=0.8\r\n\r\n";
+        assert!(wants_self_page(nav));
+        let fetch = "GET /identity/self HTTP/1.1\r\nHost: 10.0.0.1:51888\r\nAccept: */*\r\n\r\n";
+        assert!(!wants_self_page(fetch));
+        let cross = "GET /identity/self HTTP/1.1\r\nHost: 10.0.0.1:51888\r\nOrigin: https://my.perspective.3tched.com\r\nAccept: text/html\r\n\r\n";
+        assert!(!wants_self_page(cross));
+    }
+
+    #[test]
+    fn self_page_names_the_identity_and_escapes_everything() {
+        let body = self_page_html(&SelfPage {
+            name: Some("Gnoppix <b>"),
+            session_id: "c56fdfc5-8e90-9f48-cdf0-427472a1b3b3",
+            tunnel_ip: "10.0.0.20",
+            pubkey: "GNOP=",
+            door: "https://my.perspective.3tched.com",
+            assertion: "T0lBMQ==",
+            expires_at: 1_700_000_000,
+        });
+        assert!(body.contains("<h1>Gnoppix &lt;b&gt;</h1>"));
+        assert!(body.contains("c56fdfc5-8e90-9f48-cdf0-427472a1b3b3"));
+        assert!(body.contains("href=\"https://my.perspective.3tched.com\""));
+        assert!(body.contains("T0lBMQ=="));
+        let unnamed = self_page_html(&SelfPage {
+            name: None,
+            session_id: "s",
+            tunnel_ip: "10.0.0.9",
+            pubkey: "K=",
+            door: "javascript:alert(1)",
+            assertion: "A",
+            expires_at: 0,
+        });
+        assert!(unnamed.contains("No name on file for this key"));
+        assert!(!unnamed.contains("href="));
     }
 
     #[test]
