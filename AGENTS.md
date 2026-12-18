@@ -1,7 +1,5 @@
 # AGENTS.md
 
-**Owner authority correction (2026-10-30):** newer source is authoritative; hackathon code takes precedence over older architectural prose. PR #46 contains hackathon HEAD `2a6e40e` and its newer bridge rewrite. Determine relevance from current module graphs and callers. Do not resurrect removed or unlinked implementations to satisfy historical review comments; repair independently demonstrated defects in retained code. This does not authorize deployment or changes to live identities, grants or storage.
-
 This file provides guidance to the AI agent when working with code in this repository.
 
 ## Mandatory skill preload — every agent and model
@@ -41,12 +39,19 @@ Mandatory even when the task does not mention these domains. Every subagent and 
 
 For Incus instance/profile configuration, disk declarations and managed storage volumes, read `incus` before applying lower-level Btrfs operations. Its Btrfs container filesystem volumes are subvolumes; VM disks use backing files. Distinguish a subvolume containing a partitioned disk image from a subvolume used directly as a filesystem, and distinguish pool-level backing from per-instance storage. Do not assume a native volume declaration implements an external seeded-leaf/GPT layout. The skill is project-local guidance sourced from official Incus documentation; it does not authorize bypassing identity-bound provisioning.
 
-The container is the identity. 3tchedFS is its lungs: the local, typed
-filesystem interface projected from the sealed blobs and live SHM state.
+The container is the identity. They are one thing, and it speaks in the first
+person. Identity is proven once, at login, and the user is routed to their own
+container, which is their identity. The identity is the container. After that
+nothing asks it to prove who it is again. The container is a perspective: it
+looks out at the world, and everything it needs is inside it, reached through
+the FUSE filesystem. 3tchedFS is that local, typed filesystem, projected from
+the sealed blobs and live SHM state.
 
-**Owner naming distinction (2026-10-18):** our filesystem is `3tched-fs`
-(Cargo package `_3tched-fs`, plugin `_3tched_fs`, retained source directory
-`crates/_3tched-fs`). The external ZeroClaw-derived executable and surface
+**Naming: 3tched vs threetched (owner).** Spelled with the digit, `3tched`
+is our own code. Spelled out, `threetched` is the code backed by the ZeroClaw
+binary. Never mix them. Our filesystem is `3tched-fs`
+(Cargo package `_3tched-fs`, plugin `_3tched_fs`, source directory
+`crates/_3tched-fs`). The ZeroClaw-derived executable and surface
 are `threetched`. Host views are separated: `/run/mounts/3tchedFS` exposes our
 OP-DBUS plugins; `/run/mounts/threetchedFS` exposes `threetched`,
 `threetched_plugins` and `threetched_skills`. Both views use our FUSE engine and preserve
@@ -54,8 +59,8 @@ the same sealed catalog and identity enforcement. Source definitions do not
 establish that either mount is currently deployed; verify runtime receipts.
 Container runtime layout (owner, 2026-11-22): everything mounted into a
 container lives under `/run/mounts`: both FUSE views (`/run/mounts/3tchedFS`,
-`/run/mounts/threetchedFS`) and the host binds (`/run/mounts/opdbus`, with
-`lungs/` and, for the chatbot, `tunnel/`; `/run/opdbus` links there). `/run`
+`/run/mounts/threetchedFS`) and the host bind (`/run/mounts/opdbus`, with
+`tunnel/` for the chatbot; `/run/opdbus` links there). `/run`
 is the container's own Incus `tmpfs:` disk so systemd does not cover those
 binds. No `/opt/run-mounts` for these.
 
