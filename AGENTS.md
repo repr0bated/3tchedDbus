@@ -98,15 +98,6 @@ binds. No `/opt/run-mounts` for these.
   refactoring, new infrastructure, or speculative optimization.
 - When new evidence expands the scope, state why and update the task.
 
-### Shared memory and handoff
-- Sync decisions, conversations, and tool results to the shared repository
-  with agent identity, timestamps, task ID, and source references.
-- Use NotebookLM to recover context. Verify current code, permissions,
-  configuration, and deployment state against their authoritative sources.
-- Record the current commit, modified files, validation results, unresolved
-  blockers, and exact next action. Update stale conclusions explicitly.
-- Never describe planned work or another agent's claim as completed work.
-
 ### Completion
 - Finish with the outcome, changes, verification, remaining limitations,
   and deployment status.
