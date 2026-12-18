@@ -354,10 +354,15 @@ fn parse_release_receipt(
         ("/usr/local/libexec/op-dbus/bin/op-tunnel-door".into(), tunnel_sha256),
         ("/usr/local/bin/op-identity-accept".into(), accept_sha256),
     ];
-    // Verify the old pin only when reconciling a receipt that declared it.
-    if value["binaries"].get("chat-route").is_some() {
-        let path = "/usr/local/bin/chat-route";
-        binaries.push((path.into(), required_binary(&value, "chat-route", path)?));
+    // Each release must verify the tools it declared, including older
+    // images that predate zcall or still carry chat-route.
+    for (name, path) in [
+        ("chat-route", "/usr/local/bin/chat-route"),
+        ("zcall", "/usr/local/bin/zcall"),
+    ] {
+        if value["binaries"].get(name).is_some() {
+            binaries.push((path.into(), required_binary(&value, name, path)?));
+        }
     }
     Ok(ReleaseReceiptPins {
         path: path

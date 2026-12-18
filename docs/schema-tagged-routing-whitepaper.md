@@ -51,7 +51,7 @@ For example, a draft may associate a redaction role with a schema method and reg
 
 Labels retain their origin: declaration, user selection, keyword match, model proposal or validated transform. Sensitive input retains its constraints when classification is unknown; a reassuring model label cannot erase them.
 
-Container identity is central to ownership. The local 3tchedFS lungs surface binds calls to an identity/session and exposes `call`, `result` and `error`. Canonical admitted dispatch remains the control path, and MutationEngine commits authoritative state to SHM. Current operation receipts and diagnostics can be held locally; their storage need not match state storage. Correlation should connect the request, admitted operation, receipt and committed state observation without turning a receipt buffer into another state authority.
+Container identity is central to ownership. The mount daemon binds the caller through `CallerV1` and dispatches via `PluginV1.CallWithOperationId` on the bound connection. The client writes `call`, syncs and reads the receipt on the same descriptor. Canonical admitted dispatch remains the control path, and MutationEngine commits authoritative state to SHM. Current operation receipts and diagnostics can be held locally; their storage need not match state storage. Correlation should connect the request, admitted operation, receipt and committed state observation without turning a receipt buffer into another state authority.
 
 ## Proposed decision pipeline
 

@@ -666,7 +666,7 @@ impl TypedFuse {
     }
 
     pub(super) fn open_guard(&mut self, ino: u64, uid: u32) -> Result<u64, i32> {
-        if !self.caller_allowed(uid) || !matches!(&self.lungs, Some(Lungs::Local(_)))
+        if !self.caller_allowed(uid) || !matches!(&self.route, Some(CallRoute::Local(_)))
             || self.namespace.surface != crate::namespace::Surface::Our
         {
             return Err(EACCES);

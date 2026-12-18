@@ -11,7 +11,7 @@ PROVENANCE_JSON` is intended only for an externally prepared, unsealed base
 mounted read-write at its Btrfs top level. It requires host root, refuses an
 existing metadata target, and does not adopt or delete prior contents. It also
 ensures ordinary root-owned mode-0755 directories at `@/run/mount/3tchedfs`
-and `@/run/opdbus/lungs`, refusing symlink or non-directory components while
+and `@/run/opdbus/bus`, refusing symlink or non-directory components while
 retaining contents of existing directories.
 
 That path belongs to the existing immutable base metadata contract; do not
@@ -37,7 +37,7 @@ The caller is responsible for downloading and verifying those artifacts before
 calling `prepare`. The helper records the downloaded archive's provenance;
 it does not claim to perform the signature or archive verification itself.
 
-Before metadata preparation, `prepare-lungs-client.sh TOP READ_ONLY_RELEASE`
+Before metadata preparation, `prepare-3tchedfs-client.sh TOP READ_ONLY_RELEASE`
 installs the release's `3tched-fs` client and two public schema-only views in
 the already writable offline base. Both mounts run that same binary, as two
 separately supervised processes. It requires a root-controlled read-only
@@ -47,23 +47,23 @@ retained received release from a native source snapshot; a source snapshot is
 not evidence of receipt or activation. It refuses a base whose immutable image
 metadata already exists, existing client/view targets, and never captures live
 SHM or credentials. The enabled `3tchedfs.service` and
-`threetchedfs.service` mount `/run/mounts/3tchedFS` and `/run/mounts/threetchedFS`:
+`threetchedfs.service` mount `/run/mounts/3tchedFS` and `/run/mounts/threetched`:
 
 ```fstab
 3tchedFS /run/mounts/3tchedFS fuse.3tchedFS noauto,rw,nosuid,nodev,noexec,noatime 0 0
-threetched /run/mounts/threetchedFS fuse.3tchedFS noauto,rw,nosuid,nodev,noexec,noatime 0 0
+threetched /run/mounts/threetched fuse.3tchedFS noauto,rw,nosuid,nodev,noexec,noatime 0 0
 ```
 
 `noauto` prevents competing early-boot mounts; each enabled service starts
 after local filesystems and tmpfiles. `/usr/sbin/mount.fuse.3tchedFS` runs the
 existing preflight and foreground client under service supervision. Manual
 mounts also stay in the foreground. Unsupported mount options are rejected
-rather than silently ignored. The main view excludes `threetched,threetched`;
-the upstream view includes them, matching the host adapter. Both retain the
-same sealed catalog pin and use `/run/3tched-lungs.socket` for canonical writes.
+rather than silently ignored. The main and upstream views partition the
+plugins at the same sealed catalog pin. Both mount daemons use `--bus`
+without `--session`.
 The stores contain immutable declarations, not separate authoritative state.
 The offline empty-state directory does not provide live SHM data-file reads.
-Runtime prerequisites remain `/dev/fuse`, the lungs socket, sealed catalog,
+Runtime prerequisites remain `/dev/fuse`, the shared plugins bus, sealed catalog,
 schema-only views and empty state directory. Offline configuration checks do
 not prove an identity-bound operation or a successful boot.
 
@@ -73,7 +73,7 @@ Do not use the offline-image command on a retained shared seed to update an
 existing container. The same helper has a separate maintenance mode:
 
 ```sh
-sudo deploy/workspace-image/prepare-lungs-client.sh --container \
+sudo deploy/workspace-image/prepare-3tchedfs-client.sh --container \
   "$INSTANCE" "$NATIVE_UUID" "$ROOT_SUBVOLUME_UUID" "$OLD_CLIENT_SHA256" \
   "$READ_ONLY_RELEASE"
 ```
@@ -104,7 +104,7 @@ to Incus-owned storage is **read-only inspection**, never installation.
 Existing client replacement requires the explicit digest pin. Other existing
 payload targets, fstab entries and service overrides are refused rather than
 overwritten. Payload bytes and service links are read back before publishing
-`/usr/share/op-dbus/lungs-client.json`; the receipt records native and root
+`/usr/share/op-dbus/3tchedfs-client.json`; the receipt records native and root
 UUIDs separately. A partial delivery leaves the guest stopped and refuses
 blind replay. Inspect the reported exact target rather than deleting a root
 or running provisioning again.
@@ -167,31 +167,16 @@ guest OS/ABI; retaining an existing guest is not authorization to reimage it.
 Host services remain runit-owned. Guest units are started by the guest's
 existing init on the next authorized Incus start.
 
-After start, check both kernel mount entries, their distinct sources, the
-`guest_kernel` marker in `.3tchedfs.json`, and the same catalog hash/generation
-and complete plugin partition in `view.json`. A successful mount is not
+For the two standalone services in this image, check the distinct kernel
+mount entries and the `guest_kernel` marker in each `.3tchedfs.json`. Check
+the same catalog hash/generation and complete plugin partition in `view.json`. A successful mount is not
 backend readiness. Perform a granted read through each mounted namespace and
-retain its completed, attributed operation receipt. No SID1 file or host
-`--lungs-session` is used:
+retain its completed, attributed operation receipt.
 
-```sh
-incus --force-local --project default exec "$INSTANCE" -- \
-  /usr/local/bin/3tched-fs describe --mount /run/mounts/3tchedFS --guest-kernel
-incus --force-local --project default exec "$INSTANCE" -- \
-  /usr/local/bin/3tched-fs call _3tched_fs get_protocol \
-  --mount /run/mounts/3tchedFS --guest-kernel --args '{}'
-incus --force-local --project default exec "$INSTANCE" -- \
-  /usr/local/bin/3tched-fs describe --mount /run/mounts/threetchedFS --guest-kernel
-incus --force-local --project default exec "$INSTANCE" -- \
-  /usr/local/bin/3tched-fs call threetched GetState \
-  --mount /run/mounts/threetchedFS --guest-kernel --args '{}'
-```
-
-`--guest-kernel` is available on `describe`, `call`, and `invoke`. It requires
-the explicit kernel-bound mode and conflicts with `--expected-session`;
-the existing host-session checks remain unchanged. Transport alternatives
-are still forbidden with mounted invocation. Discover the external view's
-actual sealed methods and arguments before calling them. A denial, missing
+Use the [guest call examples](../../docs/FUSEFS.md#guest-calls) with the
+paths and modes declared by the instance. The image’s upstream mount is
+`/run/mounts/threetched`; do not infer an existing guest’s layout from it.
+Discover the upstream view’s sealed methods before calling it. A denial, missing
 native owner, unsupported method, or unknown outcome is not readiness and
 does not authorize a grant change, alternate transport, or blind retry.
 
@@ -203,20 +188,11 @@ operations use their identity-bound mounted operation files. MCP is retired;
 the presence of a historical CLI subcommand does not make it a supported
 guest interface.
 
-Omitting `--lungs-session` selects `BindCurrentContainer`; the bridge derives
-the caller from its kernel peer process and the committed native container.
-The socket accepts connections with mode `0666` beneath a root-owned `0755`
-directory. Connection permission conveys no plugin authority: binding and
-every operation revalidate the native identity and existing grants. Explicit
-session binding is restricted to root in the bridge's host namespaces.
-
-Incus shares only the host's dedicated `/run/opdbus/lungs` directory, read-only,
-at the same guest path. The installed tmpfiles rule `3tched-lungs.conf` creates
-the guest-local `/run/3tched-lungs.socket` entrypoint pointing to
-`/run/opdbus/lungs/lungs.sock` after `/run` is mounted. The public entrypoint is
-not a second listener. Directory binding keeps socket replacement visible
-after a bridge restart; binding the socket inode alone does not. Never bind
-the host's entire `/run` to provide the public entrypoint.
+The `3tched-bus` profile mounts `/run/opdbus/bus` read-only at that same
+path. In the separate provisioner layout the guest reaches it through
+`/run/opdbus` → `/run/mounts/opdbus`. Neither the socket inode nor any
+caller binding belongs in the image. Guest daemons bind their own running
+container through `CallerV1.BindCurrentContainer`.
 
 Owner correction (2026-10-19): retain the sole `:8090` door. Do not add a
 separate internet-proxy socket attachment to the seed/profile as a workaround.
@@ -254,12 +230,9 @@ manifest's critical hash inventory is deliberately limited to `/etc/os-release`,
 `/etc/fstab`, the systemd executable, and `/usr/sbin/init`; it excludes
 hostname, machine ID, SSH keys, credentials, agent data, persistence contents,
 and runtime state. `@agent_user/persist` is an ordinary directory, not another
-subvolume. The guest-owned `/run/mounts/3tchedFS` and `/run/mounts/threetchedFS`
-FUSE views and per-boot private state under `/dev/shm` are runtime mounts, not seed contents. The
-`3tched-lungs` Incus profile supplies `/run` as tmpfs and mounts the host's
-dedicated `/run/opdbus/lungs` directory read-only at the same guest path.
-Socket permissions and per-connection identity authentication remain the
-responsibility of the socket service.
+subvolume. The two guest-owned FUSE views and per-boot private state under
+`/dev/shm` are runtime mounts, not seed contents. The `3tched-bus` profile
+supplies `/run` as tmpfs. Connection access alone grants no plugin capability.
 
 The base should remain unchanged while any sprout depends on it. Seed recovery
 tools and an external copy of the manifest must remain available outside the

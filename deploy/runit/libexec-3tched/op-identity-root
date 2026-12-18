@@ -11,7 +11,7 @@
 #
 #   1) attaches and mounts the device at <identity>/device,
 #   2) mounts the container root as overlay(Raccoon, device/upper),
-#   3) mounts the identity's lungs (3tchedFS with a call file per method),
+#   3) mounts the identity's 3tchedFS (with a call file per method),
 #   4) starts the Incus container named <session>.
 #
 # The shared lower layer is the read-only Raccoon partition, shown through an
@@ -27,13 +27,13 @@
 #                                  # give an existing identity a device, fresh on Raccoon
 #   sudo op-identity-root seed-create NAME SESSION_UUID LEAF_PATH SIZE_BYTES
 #   sudo op-identity-root seed-preflight # read-only source/helper readiness
-#   sudo op-identity-root seed-profile # prepare exact shared lungs Incus profile
+#   sudo op-identity-root seed-profile # prepare exact shared plugins bus Incus profile
 #   sudo op-identity-root seed-inspect NAME # read-only retained receipt/guidance
 #   sudo op-identity-root seed-up NAME   # mount only; deliberately start separately
 #   sudo op-identity-root seed-down NAME # stopped candidate required; retain leaf
 #   sudo op-identity-root seed-rename OLD SESSION_UUID # after seed-down and Incus rename
 #   sudo op-identity-root seed-check NAME # observe mounted root, including Running
-#   sudo op-identity-root seed-lungs NAME # host-private mount; verify only if Running
+#   sudo op-identity-root seed-fsmount NAME # host-private mount; verify only if Running
 #   sudo op-identity-root seed-enable-boot NAME [true|false] # AFTER authoritative attach/Get proof
 #
 # Environment overrides (defaults shown):
@@ -43,8 +43,7 @@
 #   IDMAP='b:0:1000000:1000000000'         must match the containers' idmap
 #   IDENTITIES=/var/lib/opdbus-runtime/identities
 #   POOL=identity-roots                    Incus dir pool for identity roots
-#   LUNGS_RUN=/run/opdbus-lungs
-#   LUNGS_SOCKET=/run/opdbus/lungs/lungs.sock    the bridge's shared lungs socket
+#   MOUNT_RUN=/run/opdbus-mounts
 #   _3TCHED_FS=/usr/local/libexec/op-dbus/bin/3tched-fs    the host release binary
 #   OP_IDENTITY_IMAGE_HELPER=<selected helper sibling>/op-identity-image
 set -u
@@ -56,11 +55,11 @@ IDMAP=${IDMAP:-b:0:1000000:1000000000}
 IDENTITIES=${IDENTITIES:-/var/lib/opdbus-runtime/identities}
 POOL=${POOL:-identity-roots}
 POOL_PATH=/var/lib/incus/storage-pools/$POOL/containers
-LUNGS_RUN=${LUNGS_RUN:-/run/opdbus-lungs}
-LUNGS_SOCKET=${LUNGS_SOCKET:-/run/opdbus/lungs/lungs.sock}
-# Backing socket inside the dedicated Incus directory bind. Guest tmpfiles
-# exposes it at /run/3tched-lungs.socket; never bind the host's entire /run.
-GUEST_LUNGS_SOCKET=${GUEST_LUNGS_SOCKET:-/run/opdbus/lungs/lungs.sock}
+MOUNT_RUN=${MOUNT_RUN:-/run/opdbus-mounts}
+PLUGIN_BUS_SOCKET=/run/opdbus/bus/plugins.sock
+# Plugins bus socket inside the dedicated Incus directory bind; never bind
+# the host's entire /run.
+GUEST_PLUGIN_BUS_SOCKET=/run/mounts/opdbus/bus/plugins.sock
 _3TCHED_FS=${_3TCHED_FS:-/usr/local/libexec/op-dbus/bin/3tched-fs}
 STATE=/dev/shm/opdbus/state
 CATALOG=/dev/shm/opdbus/plugin-blobs
@@ -219,7 +218,7 @@ mount_root() {
         -o "lowerdir=$SEEDS_IDMAP,upperdir=$dir/upper,workdir=$dir/work" "$root"
 }
 
-# Attach the bridge's shared lungs socket to one identity.
+# Attach the shared plugins bus socket to one identity.
 #
 # The socket is the only thing the host puts in place. The identity mounts its
 # own 3tchedFS from inside, through the seed's `3tchedfs.service`, so the view
@@ -230,41 +229,41 @@ mount_root() {
 # connection, and the bridge resolves each accepted peer to exactly one
 # running committed container. The guest therefore passes no session argument
 # — it calls BindCurrentContainer() and the kernel names it.
-attach_lungs_socket() {
+attach_plugin_bus() {
     session=$1
-    [ -S "$LUNGS_SOCKET" ] || { log "$session: bridge lungs socket absent"; return 1; }
-    # A directory bind, not the socket file: the bridge may recreate the
-    # socket on restart, and a file bind would pin the old inode.
-    socket_dir=$(dirname "$LUNGS_SOCKET")
-    guest_dir=$(dirname "$GUEST_LUNGS_SOCKET")
-    case "$socket_dir:$guest_dir" in
-        /:*|/run:*|*:/|*:/run)
-            log "$session: lungs requires dedicated host and guest socket directories"
-            return 1
-            ;;
-    esac
-    if incus config device get "$session" lungs source >/dev/null 2>&1; then
-        incus config device set "$session" lungs \
-            source="$socket_dir" path="$guest_dir" readonly=true
+    [ -S "$PLUGIN_BUS_SOCKET" ] || { log "$session: plugins bus socket absent"; return 1; }
+    # Bind the directory so a daemon restart can replace the socket inode.
+    # A profile owns the direct /run/opdbus/bus target; this path is only
+    # for native guests with /run/opdbus linked to /run/mounts/opdbus.
+    [ ! -L "$PLUGIN_BUS_SOCKET" ] || return 1
+    socket_dir=${PLUGIN_BUS_SOCKET%/*}
+    guest_dir=${GUEST_PLUGIN_BUS_SOCKET%/*}
+    [ "$(realpath -e "$socket_dir")" = "$socket_dir" ] &&
+        [ "$(stat -c '%u:%g:%a' "$socket_dir")" = 0:0:755 ] || return 1
+    devices=$(incus query "/1.0/instances/$session" | jq -ce '.expanded_devices | objects') || return 1
+    if printf '%s\n' "$devices" | jq -e 'has("plugins-bus")' >/dev/null; then
+        printf '%s\n' "$devices" | jq -e --arg source "$socket_dir" --arg target "$guest_dir" '
+            .["plugins-bus"] == {type:"disk",source:$source,path:$target,readonly:"true"}
+        ' >/dev/null
     else
-        incus config device add "$session" lungs disk \
+        incus config device add "$session" plugins-bus disk \
             source="$socket_dir" path="$guest_dir" readonly=true >/dev/null
     fi
 }
 
-# Remove a retired host-side lungs mount and its Incus disk device.
+# Remove a retired host-side 3tchedFS mount and its Incus disk device.
 #
 # Earlier releases mounted 3tchedFS on the host per session and bound that
 # mount in at /opt/run-mounts/3tched. Identities that were provisioned then
 # still carry the device, so starting one would otherwise keep the host mount
 # alive beside the in-guest one.
-retire_host_lungs_mount() {
+retire_host_fsmount() {
     session=$1
     if incus config device get "$session" 3tched source >/dev/null 2>&1; then
         incus config device remove "$session" 3tched >/dev/null 2>&1 ||
             log "$session: could not remove the retired 3tched disk device"
     fi
-    mountpoint -q "$LUNGS_RUN/$session" && umount "$LUNGS_RUN/$session"
+    mountpoint -q "$MOUNT_RUN/$session" && umount "$MOUNT_RUN/$session"
     return 0
 }
 
@@ -277,12 +276,8 @@ up_one() {
     mount_device "$session" || { log "$session: device failed"; return 1; }
     ensure_soul "$session" || log "$session: soul subvolumes failed"
     mount_root "$session" || { log "$session: root overlay failed"; return 1; }
-    retire_host_lungs_mount "$session"
-    if attach_lungs_socket "$session"; then
-        log "$session: lungs socket attached at $GUEST_LUNGS_SOCKET"
-    else
-        log "$session: lungs socket unavailable; identity starts without them"
-    fi
+    attach_plugin_bus "$session" || { log "$session: plugins bus unavailable or device mismatch"; return 1; }
+    retire_host_fsmount "$session"
     if container_running "$session"; then
         return 0
     fi
@@ -293,7 +288,7 @@ down_one() {
     session=$1
     valid_session "$session" || return 1
     incus stop "$session" 2>/dev/null
-    mountpoint -q "$LUNGS_RUN/$session" && umount "$LUNGS_RUN/$session"
+    mountpoint -q "$MOUNT_RUN/$session" && umount "$MOUNT_RUN/$session"
     root=$POOL_PATH/$session/rootfs
     mountpoint -q "$root" && umount "$root"
     dev=$IDENTITIES/$session/device
@@ -369,10 +364,10 @@ all_sessions() {
 
 status() {
     for session in $(all_sessions); do
-        printf '%s device=%s root=%s lungs=%s ct=%s\n' "$session" \
+        printf '%s device=%s root=%s fsmount=%s ct=%s\n' "$session" \
             "$(mountpoint -q "$IDENTITIES/$session/device" && echo up || echo down)" \
             "$(mountpoint -q "$POOL_PATH/$session/rootfs" && echo up || echo down)" \
-            "$(mountpoint -q "$LUNGS_RUN/$session" && echo up || echo down)" \
+            "$(mountpoint -q "$MOUNT_RUN/$session" && echo up || echo down)" \
             "$(incus list "$session" -c s -f csv 2>/dev/null || echo absent)"
     done
 }
@@ -542,44 +537,44 @@ seed_profile_dir() {
 }
 seed_profile_validate_json() {
     printf '%s\n' "$1" | jq -e --argjson devices "$seed_profile_devices" '
-        .name == "3tched-lungs" and .description == "" and .config == {} and .devices == $devices
-    ' >/dev/null || seed_fail "existing 3tched-lungs profile differs; refusing to overwrite it"
+        .name == "3tched-bus" and .description == "" and .config == {} and .devices == $devices
+    ' >/dev/null || seed_fail "existing 3tched-bus profile differs; refusing to overwrite it"
 }
 seed_profile() (
     set -eu
     [ "$(id -u)" = 0 ] || seed_fail "profile preparation requires root"
     seed_profile_dir /run
     seed_profile_dir /run/opdbus
-    seed_profile_dir /run/opdbus/lungs
+    seed_profile_dir /run/opdbus/bus
     seed_profile_runtime=$(jq -cn '{type:"disk",source:"tmpfs:",path:"/run","initial.mode":"0755"}')
-    seed_profile_socket=$(jq -cn '{type:"disk",source:"/run/opdbus/lungs",path:"/run/opdbus/lungs",readonly:"true"}')
+    seed_profile_socket=$(jq -cn '{type:"disk",source:"/run/opdbus/bus",path:"/run/opdbus/bus",readonly:"true"}')
     seed_profile_devices=$(jq -cn --argjson runtime "$seed_profile_runtime" --argjson socket "$seed_profile_socket" \
-        '{"runtime-run":$runtime,"lungs-socket-dir":$socket}')
+        '{"runtime-run":$runtime,"plugins-bus":$socket}')
     seed_profile_create=$(jq -cn --argjson devices "$seed_profile_devices" \
-        '{name:"3tched-lungs",description:"",config:{},devices:$devices}')
+        '{name:"3tched-bus",description:"",config:{},devices:$devices}')
     profile_list=$(incus query '/1.0/profiles?recursion=1') || seed_fail "cannot inspect Incus profiles"
     printf '%s\n' "$profile_list" | jq -e 'type == "array" and all(.[]; type == "object" and (.name | type == "string"))' >/dev/null ||
         seed_fail "Incus profile inventory is invalid"
-    profile_matches=$(printf '%s\n' "$profile_list" | jq --arg name 3tched-lungs '[.[] | select(.name == $name)] | length')
+    profile_matches=$(printf '%s\n' "$profile_list" | jq --arg name 3tched-bus '[.[] | select(.name == $name)] | length')
     case "$profile_matches" in
         0)
             if ! incus query -X POST /1.0/profiles -d "$seed_profile_create" >/dev/null; then
                 # A concurrent exact creator is harmless; a partial or foreign
                 # profile is never adopted or rewritten.
-                profile_json=$(incus query /1.0/profiles/3tched-lungs 2>/dev/null) ||
-                    seed_fail "cannot create 3tched-lungs profile"
+                profile_json=$(incus query /1.0/profiles/3tched-bus 2>/dev/null) ||
+                    seed_fail "cannot create 3tched-bus profile"
                 seed_profile_validate_json "$profile_json"
             fi
             ;;
         1)
-            profile_json=$(printf '%s\n' "$profile_list" | jq -c --arg name 3tched-lungs '[.[] | select(.name == $name)][0]')
+            profile_json=$(printf '%s\n' "$profile_list" | jq -c --arg name 3tched-bus '[.[] | select(.name == $name)][0]')
             seed_profile_validate_json "$profile_json"
             ;;
-        *) seed_fail "duplicate 3tched-lungs profiles in Incus inventory" ;;
+        *) seed_fail "duplicate 3tched-bus profiles in Incus inventory" ;;
     esac
-    profile_json=$(incus query /1.0/profiles/3tched-lungs) || seed_fail "cannot read back 3tched-lungs profile"
+    profile_json=$(incus query /1.0/profiles/3tched-bus) || seed_fail "cannot read back 3tched-bus profile"
     seed_profile_validate_json "$profile_json"
-    printf '3tched-lungs profile ready; shared socket calls require authenticated host or native container identity\n'
+    printf '3tched-bus profile ready; shared socket calls require authenticated host or native container identity\n'
 )
 seed_image_helper_ready() {
     # A selected release must use its own dependency closure, not a stale base
@@ -640,112 +635,111 @@ seed_empty_native_root() {
     seed_native_root_path
     [ -z "$(find "$native_root" -mindepth 1 -maxdepth 1 -print -quit)" ] || seed_fail "native root is not empty"
 }
-seed_verify_lungs_hook() {
-    if [ -e "$seed_dir/lungs-disk.json" ] || [ -L "$seed_dir/lungs-disk.json" ]; then
-        [ ! -e "$seed_dir/lungs-hook" ] && [ ! -L "$seed_dir/lungs-hook" ] || seed_fail "ambiguous lungs attachment receipts"
-        seed_secure_path "$seed_dir/lungs-disk.json"
-        [ -f "$seed_dir/lungs-disk.json" ] && [ "$(stat -c %a "$seed_dir/lungs-disk.json")" = 600 ] &&
-            [ "$(stat -c %s "$seed_dir/lungs-disk.json")" -le 8192 ] || seed_fail "unsafe lungs disk receipt"
-        seed_lungs_disk_expected
-        [ "$(jq -cS . "$seed_dir/lungs-disk.json")" = "$(jq -cnS --arg session "$seed_session" --argjson device "$lungs_device" '{session:$session,device:$device}')" ] || seed_fail "lungs disk receipt scope changed"
-        seed_lungs_disk_validate true
+seed_verify_fsmount_hook() {
+    if [ -e "$seed_dir/mount-disk.json" ] || [ -L "$seed_dir/mount-disk.json" ]; then
+        [ ! -e "$seed_dir/mount-hook" ] && [ ! -L "$seed_dir/mount-hook" ] || seed_fail "ambiguous 3tchedFS mount attachment receipts"
+        seed_secure_path "$seed_dir/mount-disk.json"
+        [ -f "$seed_dir/mount-disk.json" ] && [ "$(stat -c %a "$seed_dir/mount-disk.json")" = 600 ] &&
+            [ "$(stat -c %s "$seed_dir/mount-disk.json")" -le 8192 ] || seed_fail "unsafe 3tchedFS mount disk receipt"
+        seed_fsmount_disk_expected
+        [ "$(jq -cS . "$seed_dir/mount-disk.json")" = "$(jq -cnS --arg session "$seed_session" --argjson device "$fsmount_device" '{session:$session,device:$device}')" ] || seed_fail "3tchedFS mount disk receipt scope changed"
+        seed_fsmount_disk_validate true
         [ "$(printf '%s\n' "$native" | jq -r '.config["raw.lxc"] // ""')" = "lxc.uts.name = $seed_session" ] || seed_fail "native session hostname configuration changed"
         return
     fi
     # Historical hook receipts remain observational; new provisioning never
     # selects or converts them implicitly.
-    [ -e "$seed_dir/lungs-hook" ] || [ -L "$seed_dir/lungs-hook" ] || return 0
-    seed_secure_path "$seed_dir/lungs-hook"
-    [ -f "$seed_dir/lungs-hook" ] && [ "$(stat -c %a "$seed_dir/lungs-hook")" = 600 ] &&
-        [ "$(stat -c %s "$seed_dir/lungs-hook")" -le 8192 ] || seed_fail "unsafe persistent lungs hook marker"
-    hook_selection=$(cat "$seed_dir/lungs-hook")
+    [ -e "$seed_dir/mount-hook" ] || [ -L "$seed_dir/mount-hook" ] || return 0
+    seed_secure_path "$seed_dir/mount-hook"
+    [ -f "$seed_dir/mount-hook" ] && [ "$(stat -c %a "$seed_dir/mount-hook")" = 600 ] &&
+        [ "$(stat -c %s "$seed_dir/mount-hook")" -le 8192 ] || seed_fail "unsafe persistent 3tchedFS mount hook marker"
+    hook_selection=$(cat "$seed_dir/mount-hook")
     hook_path=$(printf '%s\n' "$hook_selection" | sed -n '2s/^lxc.hook.start-host = //p')
     legacy_selection=$(printf 'lxc.hook.version = 1\nlxc.hook.start-host = %s' "$hook_path")
     hostname_selection=$(printf '%s\nlxc.uts.name = %s' "$legacy_selection" "$seed_session")
     # Retain existing receipts; newly provisioned guests also pin their UTS
     # hostname to the identity, independent of the native/display name.
-    [ "$hook_selection" = "$legacy_selection" ] || [ "$hook_selection" = "$hostname_selection" ] || seed_fail "invalid persistent lungs hook marker"
+    [ "$hook_selection" = "$legacy_selection" ] || [ "$hook_selection" = "$hostname_selection" ] || seed_fail "invalid persistent 3tchedFS mount hook marker"
     printf '%s' "$hook_path" | grep -Eq '^/[A-Za-z0-9_./-]+$' || seed_fail "unsafe hook path"
     seed_secure_path "$hook_path"
-    [ -f "$hook_path" ] && [ -x "$hook_path" ] || seed_fail "selected lungs hook is not executable"
-    [ "$(printf '%s\n' "$native" | jq -r '.config["raw.lxc"] // ""')" = "$hook_selection" ] || seed_fail "native persistent lungs hook differs from selected marker"
+    [ -f "$hook_path" ] && [ -x "$hook_path" ] || seed_fail "selected 3tchedFS mount hook is not executable"
+    [ "$(printf '%s\n' "$native" | jq -r '.config["raw.lxc"] // ""')" = "$hook_selection" ] || seed_fail "native persistent 3tchedFS mount hook differs from selected marker"
 }
-seed_select_lungs_hook() {
-    if [ -e "$seed_dir/lungs-disk.json" ] || [ -L "$seed_dir/lungs-disk.json" ]; then seed_verify_lungs_hook; return; fi
-    if [ -e "$seed_dir/lungs-hook" ] || [ -L "$seed_dir/lungs-hook" ]; then seed_verify_lungs_hook; return; fi
-    [ "$(printf '%s\n' "$native" | jq -r '.status')" = Stopped ] || seed_fail "new lungs disk selection requires stopped instance"
-    lungs_selected_uuid=$native_uuid
-    seed_lungs_disk_expected
-    seed_lungs_disk_validate false
+seed_select_fsmount_hook() {
+    if [ -e "$seed_dir/mount-disk.json" ] || [ -L "$seed_dir/mount-disk.json" ]; then seed_verify_fsmount_hook; return; fi
+    if [ -e "$seed_dir/mount-hook" ] || [ -L "$seed_dir/mount-hook" ]; then seed_verify_fsmount_hook; return; fi
+    [ "$(printf '%s\n' "$native" | jq -r '.status')" = Stopped ] || seed_fail "new 3tchedFS mount disk selection requires stopped instance"
+    fsmount_selected_uuid=$native_uuid
+    seed_fsmount_disk_expected
+    seed_fsmount_disk_validate false
     hook_selection="lxc.uts.name = $seed_session"
     existing_raw=$(printf '%s\n' "$native" | jq -r '.config["raw.lxc"] // ""')
     [ -z "$existing_raw" ] || [ "$existing_raw" = "$hook_selection" ] || seed_fail "unrelated raw.lxc configuration; refusing overwrite"
     if [ -z "$existing_raw" ]; then
         incus config set "$seed_name" "raw.lxc=$hook_selection"
         seed_instance
-        [ "$native_uuid" = "$lungs_selected_uuid" ] || seed_fail "native instance changed during hostname selection"
+        [ "$native_uuid" = "$fsmount_selected_uuid" ] || seed_fail "native instance changed during hostname selection"
         [ "$(printf '%s\n' "$native" | jq -r '.config["raw.lxc"] // ""')" = "$hook_selection" ] || seed_fail "native hostname configuration did not persist"
     fi
     if printf '%s\n' "$native" | jq -e '.devices["3tched"] == null' >/dev/null; then
-        incus config device add "$seed_name" 3tched disk source="$lungs_disk_source" path=/run/mount/3tchedFS readonly=false
+        incus config device add "$seed_name" 3tched disk source="$fsmount_disk_source" path=/run/mounts/3tchedFS readonly=false
     fi
     seed_instance
-    [ "$native_uuid" = "$lungs_selected_uuid" ] || seed_fail "native instance changed during lungs disk selection"
-    seed_lungs_disk_validate true
-    ( set -C; jq -cn --arg session "$seed_session" --argjson device "$lungs_device" '{session:$session,device:$device}' > "$seed_dir/lungs-disk.json" )
-    sync -f "$seed_dir/lungs-disk.json"
+    [ "$native_uuid" = "$fsmount_selected_uuid" ] || seed_fail "native instance changed during 3tchedFS mount disk selection"
+    seed_fsmount_disk_validate true
+    ( set -C; jq -cn --arg session "$seed_session" --argjson device "$fsmount_device" '{session:$session,device:$device}' > "$seed_dir/mount-disk.json" )
+    sync -f "$seed_dir/mount-disk.json"
     sync -f "$seed_dir"
-    seed_verify_lungs_hook
+    seed_verify_fsmount_hook
 }
-seed_lungs_disk_expected() {
-    lungs_disk_source=${OP_IDENTITY_SEED_LUNGS_DIR:-/dev/shm/opdbus-physical-lungs}/$native_uuid/mount
-    lungs_device=$(jq -cn --arg source "$lungs_disk_source" '{type:"disk",source:$source,path:"/run/mount/3tchedFS",readonly:"false"}')
+seed_fsmount_disk_expected() {
+    fsmount_disk_source=${OP_IDENTITY_SEED_MOUNT_DIR:-/dev/shm/opdbus-physical-mounts}/$native_uuid/mount
+    fsmount_device=$(jq -cn --arg source "$fsmount_disk_source" '{type:"disk",source:$source,path:"/run/mounts/3tchedFS",readonly:"false"}')
 }
-seed_lungs_profile_expected() {
-    lungs_runtime_device=$(jq -cn '{type:"disk",source:"tmpfs:",path:"/run","initial.mode":"0755"}')
-    lungs_socket_dir_device=$(jq -cn '{type:"disk",source:"/run/opdbus/lungs",path:"/run/opdbus/lungs",readonly:"true"}')
+seed_fsmount_profile_expected() {
+    fsmount_runtime_device=$(jq -cn '{type:"disk",source:"tmpfs:",path:"/run","initial.mode":"0755"}')
+    fsmount_socket_dir_device=$(jq -cn '{type:"disk",source:"/run/opdbus/bus",path:"/run/opdbus/bus",readonly:"true"}')
 }
-seed_lungs_profile_validate() {
-    lungs_config_device=$(jq -cn '{type:"disk",source:"/etc/3tched",path:"/etc/3tched",readonly:"true",shift:"true"}')
-    printf '%s\n' "$native" | jq -e --argjson runtime "$lungs_runtime_device" --argjson socket "$lungs_socket_dir_device" --argjson config "$lungs_config_device" '
-        .profiles == ["3tched-lungs"] and
+seed_fsmount_profile_validate() {
+    fsmount_config_device=$(jq -cn '{type:"disk",source:"/etc/3tched",path:"/etc/3tched",readonly:"true",shift:"true"}')
+    printf '%s\n' "$native" | jq -e --argjson runtime "$fsmount_runtime_device" --argjson socket "$fsmount_socket_dir_device" --argjson config "$fsmount_config_device" '
+        .profiles == ["3tched-bus"] and
         ((.devices|keys|sort) as $keys |
             ($keys == ["root"] or $keys == ["3tched-config","root"] or
              $keys == ["3tched","root"] or $keys == ["3tched","3tched-config","root"])) and
         .devices.root == .expanded_devices.root and
         .expanded_devices["runtime-run"] == $runtime and
-        .expanded_devices["lungs-socket-dir"] == $socket and
+        .expanded_devices["plugins-bus"] == $socket and
         ((.devices["3tched-config"] == null and .expanded_devices["3tched-config"] == null) or
          (.devices["3tched-config"] == $config and .expanded_devices["3tched-config"] == $config)) and
         ((.devices["3tched"] == null and .expanded_devices["3tched"] == null) or
          (.devices["3tched"] != null and .expanded_devices["3tched"] == .devices["3tched"])) and
         ((.expanded_devices|keys|sort) as $keys |
-            ($keys == ["lungs-socket-dir","root","runtime-run"] or
-             $keys == ["3tched-config","lungs-socket-dir","root","runtime-run"] or
-             $keys == ["3tched","lungs-socket-dir","root","runtime-run"] or
-             $keys == ["3tched","3tched-config","lungs-socket-dir","root","runtime-run"]))
-    ' >/dev/null || seed_fail "candidate profile or inherited runtime devices differ from 3tched-lungs contract"
+            ($keys == ["plugins-bus","root","runtime-run"] or
+             $keys == ["3tched-config","plugins-bus","root","runtime-run"] or
+             $keys == ["3tched","plugins-bus","root","runtime-run"] or
+             $keys == ["3tched","3tched-config","plugins-bus","root","runtime-run"]))
+    ' >/dev/null || seed_fail "candidate profile or inherited runtime devices differ from 3tched-bus contract"
 }
-seed_lungs_disk_validate() {
-    printf '%s\n' "$native" | jq -e --argjson expected "$lungs_device" --argjson required "$1" '
+seed_fsmount_disk_validate() {
+    printf '%s\n' "$native" | jq -e --argjson expected "$fsmount_device" --argjson required "$1" '
         ((.devices["3tched"]==$expected and .expanded_devices["3tched"]==$expected) or
          ($required|not) and .devices["3tched"]==null and .expanded_devices["3tched"]==null) and
         all(.expanded_devices | to_entries[];
             .value.type=="disk" and (.value.path | type=="string" and startswith("/") and (test("[[:cntrl:]]")|not)) and
-            (.key=="root" or .key=="3tched" or .key=="3tched-config" or .key=="runtime-run" or .key=="lungs-socket-dir" or
+            (.key=="root" or .key=="3tched" or .key=="3tched-config" or .key=="runtime-run" or .key=="plugins-bus" or
              (.value.path!="/" and .value.path!="/run" and
-              (.value.path|startswith("/run/")|not) and .value.path!="/run/mount" and
-              .value.path!="/run/mount/3tchedFS" and (.value.path|startswith("/run/mount/3tchedFS/")|not))))
-    ' >/dev/null || seed_fail "conflicting or inherited lungs disk attachment"
-    seed_lungs_profile_expected
-    seed_lungs_profile_validate
+              (.value.path|startswith("/run/")|not))))
+    ' >/dev/null || seed_fail "conflicting or inherited 3tchedFS mount disk attachment"
+    seed_fsmount_profile_expected
+    seed_fsmount_profile_validate
     for disk_path in $(printf '%s\n' "$native" | jq -r '.expanded_devices[] | .path'); do
         [ "$(realpath -ms -- "$disk_path")" = "$disk_path" ] || seed_fail "noncanonical disk target"
     done
 }
 seed_instance() {
     native=$(incus query "/1.0/instances/$seed_name")
-    seed_lungs_profile_expected
+    seed_fsmount_profile_expected
     printf '%s\n' "$native" | jq -e --arg name "$seed_name" --arg sid "$seed_session" --argjson running "$seed_allow_running" '
         .name == $name and .type == "container" and (.status == "Stopped" or ($running and .status == "Running")) and
         .config["user.opdbus.session_id"] == $sid and
@@ -757,7 +751,7 @@ seed_instance() {
         .expanded_devices.root == .devices.root and
         (.config["volatile.uuid"] | type == "string" and length > 0)
     ' >/dev/null || seed_fail "candidate must be stopped, unprivileged, disk-only, session-bound and non-autostart"
-    seed_lungs_profile_validate
+    seed_fsmount_profile_validate
     printf '%s\n' "$native" | jq -e '
         .expanded_config as $c |
         ($c["raw.seccomp"] // "") == "" and
@@ -785,7 +779,7 @@ seed_instance() {
     seed_secure_path "$pool_source"
     [ "$(stat -c '%d:%i' "$native_state/storage-pools/$native_pool")" = "$(stat -c '%d:%i' "$pool_source")" ] || seed_fail "native pool mount does not match the reported source"
     seed_native_root_path
-    seed_verify_lungs_hook
+    seed_verify_fsmount_hook
 }
 seed_write() {
     # All parents are private/root-controlled; exclusive staging plus rename
@@ -859,10 +853,10 @@ seed_verify_boot_marker() {
 seed_enable_boot() {
     boot_policy=$1
     seed_boot_name
-    [ -e "$seed_dir/lungs-hook" ] || [ -e "$seed_dir/lungs-disk.json" ] || seed_fail "boot completion requires selected persistent lungs attachment"
-    seed_verify_lungs_hook
-    seed_lungs_paths
-    seed_lungs_verify
+    [ -e "$seed_dir/mount-hook" ] || [ -e "$seed_dir/mount-disk.json" ] || seed_fail "boot completion requires selected persistent 3tchedFS mount attachment"
+    seed_verify_fsmount_hook
+    seed_fsmount_paths
+    seed_fsmount_verify
     # This is an explicit host-owner attestation AFTER supported authoritative
     # attachment/Get and requested power-state proof. No Cozo authority is
     # inferred from storage, and this command never starts a guest.
@@ -916,15 +910,15 @@ seed_rename() {
     exec 8>"$new_dir/lock"
     flock -n 8 || seed_fail "destination lifecycle already owned"
     mkdir -- "$new_dir/volume"
-    if [ -e "$old_dir/lungs-hook" ]; then
-        seed_verify_lungs_hook
-        ( set -C; cat "$old_dir/lungs-hook" > "$new_dir/lungs-hook" )
-        sync -f "$new_dir/lungs-hook"
+    if [ -e "$old_dir/mount-hook" ]; then
+        seed_verify_fsmount_hook
+        ( set -C; cat "$old_dir/mount-hook" > "$new_dir/mount-hook" )
+        sync -f "$new_dir/mount-hook"
     fi
-    if [ -e "$old_dir/lungs-disk.json" ]; then
-        seed_verify_lungs_hook
-        ( set -C; cat "$old_dir/lungs-disk.json" > "$new_dir/lungs-disk.json" )
-        sync -f "$new_dir/lungs-disk.json"
+    if [ -e "$old_dir/mount-disk.json" ]; then
+        seed_verify_fsmount_hook
+        ( set -C; cat "$old_dir/mount-disk.json" > "$new_dir/mount-disk.json" )
+        sync -f "$new_dir/mount-disk.json"
     fi
     ( set -C; jq --arg name "$new_name" --arg root "$native_root" --arg boot "$boot_id" \
         '.name=$name | .root=$root | .boot_id=$boot' "$old_dir/state.json" > "$new_dir/state.tmp" )
@@ -950,97 +944,97 @@ seed_verify_loop() {
 seed_record_loops() {
     seed_write --arg seed "$seed_view" --arg leaf "$leaf_loop" '.seed_loop=$seed | .leaf_loop=$leaf'
 }
-seed_lungs_paths() {
-    lungs_base=${OP_IDENTITY_SEED_LUNGS_DIR:-/dev/shm/opdbus-physical-lungs}
-    seed_secure_path "$(dirname -- "$lungs_base")"
-    [ "$(stat -f -c %T "$(dirname -- "$lungs_base")")" = tmpfs ] || seed_fail "private lungs store must be on tmpfs"
-    lungs_private=$lungs_base/$native_uuid
-    lungs_target=$lungs_private/mount
+seed_fsmount_paths() {
+    fsmount_base=${OP_IDENTITY_SEED_MOUNT_DIR:-/dev/shm/opdbus-physical-mounts}
+    seed_secure_path "$(dirname -- "$fsmount_base")"
+    [ "$(stat -f -c %T "$(dirname -- "$fsmount_base")")" = tmpfs ] || seed_fail "private 3tchedFS mount store must be on tmpfs"
+    fsmount_private=$fsmount_base/$native_uuid
+    fsmount_target=$fsmount_private/mount
     if [ "$(printf '%s\n' "$native" | jq -r '.status')" = Running ]; then
-        seed_secure_path "$lungs_private"
-        mountpoint -q "$lungs_target" || seed_fail "running instance has no existing host lungs mount"
+        seed_secure_path "$fsmount_private"
+        mountpoint -q "$fsmount_target" || seed_fail "running instance has no existing host 3tchedFS mount"
     else
-        seed_private_dir "$lungs_base"
-        seed_private_dir "$lungs_private"
-        if ! mountpoint -q "$lungs_target"; then seed_private_dir "$lungs_target"; fi
+        seed_private_dir "$fsmount_base"
+        seed_private_dir "$fsmount_private"
+        if ! mountpoint -q "$fsmount_target"; then seed_private_dir "$fsmount_target"; fi
     fi
 }
-seed_lungs_verify() {
-    seed_secure_path "$lungs_private/mount.json"
-    [ -f "$lungs_private/mount.json" ] && [ "$(stat -c %a "$lungs_private/mount.json")" = 600 ] &&
-        [ "$(stat -c %s "$lungs_private/mount.json")" -le 8192 ] || seed_fail "unsafe lungs process receipt"
-    jq -e --arg boot "$boot_id" --arg session "$seed_session" --arg target "$lungs_target" --arg store "$lungs_private/store" --arg state "$lungs_private/empty-state" '
+seed_fsmount_verify() {
+    seed_secure_path "$fsmount_private/mount.json"
+    [ -f "$fsmount_private/mount.json" ] && [ "$(stat -c %a "$fsmount_private/mount.json")" = 600 ] &&
+        [ "$(stat -c %s "$fsmount_private/mount.json")" -le 8192 ] || seed_fail "unsafe 3tchedFS mount process receipt"
+    jq -e --arg boot "$boot_id" --arg session "$seed_session" --arg target "$fsmount_target" --arg store "$fsmount_private/store" --arg state "$fsmount_private/empty-state" '
         (keys | sort) == (["boot_id","session","target","pid","start","args","mount_id"] | sort) and
         .boot_id == $boot and .session == $session and .target == $target and
         (.pid | type == "number" and . > 1 and floor == .) and
         (.start | type == "string") and (.args | type == "array" and all(.[]; type == "string")) and
-        .args == [.args[0],"--store",$store,"mount","--allow-other","--auto-unmount","--state",$state,"--lungs-socket","/run/opdbus/lungs/lungs.sock","--lungs-session",$session,$target]
-    ' "$lungs_private/mount.json" >/dev/null || seed_fail "lungs receipt scope changed"
-    lungs_pid=$(jq -er '.pid' "$lungs_private/mount.json")
-    [ -r "/proc/$lungs_pid/stat" ] &&
-        [ "$(sed 's/^.*) //' "/proc/$lungs_pid/stat" | awk '{print $20}')" = "$(jq -er '.start' "$lungs_private/mount.json")" ] || seed_fail "lungs daemon no longer belongs to receipt"
-    [ "$(awk '/^Uid:/ {print $2":"$3":"$4":"$5}' "/proc/$lungs_pid/status")" = 0:0:0:0 ] || seed_fail "lungs daemon is not host root"
-    receipt_binary=$(jq -er '.args[0]' "$lungs_private/mount.json")
+        .args == [.args[0],"--store",$store,"mount","--allow-other","--auto-unmount","--state",$state,"--bus","--session",$session,$target]
+    ' "$fsmount_private/mount.json" >/dev/null || seed_fail "3tchedFS mount receipt scope changed"
+    fsmount_pid=$(jq -er '.pid' "$fsmount_private/mount.json")
+    [ -r "/proc/$fsmount_pid/stat" ] &&
+        [ "$(sed 's/^.*) //' "/proc/$fsmount_pid/stat" | awk '{print $20}')" = "$(jq -er '.start' "$fsmount_private/mount.json")" ] || seed_fail "3tchedFS mount daemon no longer belongs to receipt"
+    [ "$(awk '/^Uid:/ {print $2":"$3":"$4":"$5}' "/proc/$fsmount_pid/status")" = 0:0:0:0 ] || seed_fail "3tchedFS mount daemon is not host root"
+    receipt_binary=$(jq -er '.args[0]' "$fsmount_private/mount.json")
     seed_secure_path "$receipt_binary"
-    [ "$(readlink -f "/proc/$lungs_pid/exe")" = "$receipt_binary" ] || seed_fail "lungs daemon executable changed"
-    process_args=$(jq -Rsc 'split("\u0000")[:-1]' "/proc/$lungs_pid/cmdline")
-    [ "$process_args" = "$(jq -c '.args' "$lungs_private/mount.json")" ] || seed_fail "lungs daemon arguments changed"
-    [ "$(findmnt -rn -M "$lungs_target" -o FSTYPE)" = fuse.3tchedFS ] &&
-        [ "$(findmnt -rn -M "$lungs_target" -o SOURCE)" = 3tchedFS ] &&
-        [ "$(findmnt -rn -M "$lungs_target" -o ID)" = "$(jq -er '.mount_id' "$lungs_private/mount.json")" ] || seed_fail "unexpected lungs mount"
+    [ "$(readlink -f "/proc/$fsmount_pid/exe")" = "$receipt_binary" ] || seed_fail "3tchedFS mount daemon executable changed"
+    process_args=$(jq -Rsc 'split("\u0000")[:-1]' "/proc/$fsmount_pid/cmdline")
+    [ "$process_args" = "$(jq -c '.args' "$fsmount_private/mount.json")" ] || seed_fail "3tchedFS mount daemon arguments changed"
+    [ "$(findmnt -rn -M "$fsmount_target" -o FSTYPE)" = fuse.3tchedFS ] &&
+        [ "$(findmnt -rn -M "$fsmount_target" -o SOURCE)" = 3tchedFS ] &&
+        [ "$(findmnt -rn -M "$fsmount_target" -o ID)" = "$(jq -er '.mount_id' "$fsmount_private/mount.json")" ] || seed_fail "unexpected 3tchedFS mount"
 }
-seed_lungs() {
-    seed_lungs_paths
-    seed_select_lungs_hook
-    if mountpoint -q "$lungs_target"; then seed_lungs_verify; return; fi
-    [ "$(printf '%s\n' "$native" | jq -r '.status')" = Stopped ] || seed_fail "lungs spawn requires stopped instance"
-    [ ! -e "$lungs_private/mount.json" ] && [ ! -L "$lungs_private/mount.json" ] || seed_fail "stale lungs receipt; inspect before retry"
-    [ -z "$(find "$lungs_target" -mindepth 1 -maxdepth 1 -print -quit)" ] || seed_fail "guest lungs directory is not empty"
-    lungs_binary=$(readlink -f -- "$_3TCHED_FS")
-    seed_secure_path "$lungs_binary"
-    [ -f "$lungs_binary" ] && [ -x "$lungs_binary" ] || seed_fail "missing host 3tchedFS executable"
-    lungs_catalog=${OP_IDENTITY_SEED_CATALOG:-/var/lib/opdbus/plugin-blobs}
-    seed_secure_path "$lungs_catalog"
-    seed_private_dir "$lungs_private/store"
-    seed_private_dir "$lungs_private/empty-state"
-    [ -z "$(find "$lungs_private/empty-state" -mindepth 1 -maxdepth 1 -print -quit)" ] || seed_fail "lungs capture state must remain empty"
-    "$lungs_binary" --store "$lungs_private/store" capture --catalog "$lungs_catalog" --state "$lungs_private/empty-state" > "$lungs_private/capture.log" 2>&1
+seed_fsmount() {
+    seed_fsmount_paths
+    seed_select_fsmount_hook
+    if mountpoint -q "$fsmount_target"; then seed_fsmount_verify; return; fi
+    [ "$(printf '%s\n' "$native" | jq -r '.status')" = Stopped ] || seed_fail "3tchedFS mount spawn requires stopped instance"
+    [ ! -e "$fsmount_private/mount.json" ] && [ ! -L "$fsmount_private/mount.json" ] || seed_fail "stale 3tchedFS mount receipt; inspect before retry"
+    [ -z "$(find "$fsmount_target" -mindepth 1 -maxdepth 1 -print -quit)" ] || seed_fail "guest 3tchedFS mount directory is not empty"
+    fsmount_binary=$(readlink -f -- "$_3TCHED_FS")
+    seed_secure_path "$fsmount_binary"
+    [ -f "$fsmount_binary" ] && [ -x "$fsmount_binary" ] || seed_fail "missing host 3tchedFS executable"
+    fsmount_catalog=${OP_IDENTITY_SEED_CATALOG:-/var/lib/opdbus/plugin-blobs}
+    seed_secure_path "$fsmount_catalog"
+    seed_private_dir "$fsmount_private/store"
+    seed_private_dir "$fsmount_private/empty-state"
+    [ -z "$(find "$fsmount_private/empty-state" -mindepth 1 -maxdepth 1 -print -quit)" ] || seed_fail "3tchedFS mount capture state must remain empty"
+    "$fsmount_binary" --store "$fsmount_private/store" capture --catalog "$fsmount_catalog" --state "$fsmount_private/empty-state" > "$fsmount_private/capture.log" 2>&1
     # Socket existence is deliberately irrelevant: connection happens only
     # on a call, after bridge startup. No SID1 or global/private SHM capture.
-    setsid "$lungs_binary" --store "$lungs_private/store" mount --allow-other --auto-unmount \
-        --state "$lungs_private/empty-state" --lungs-socket /run/opdbus/lungs/lungs.sock --lungs-session "$seed_session" \
-        "$lungs_target" 8>&- 9>&- </dev/null > "$lungs_private/mount.log" 2>&1 &
-    lungs_pid=$!
+    setsid "$fsmount_binary" --store "$fsmount_private/store" mount --allow-other --auto-unmount \
+        --state "$fsmount_private/empty-state" --bus --session "$seed_session" \
+        "$fsmount_target" 8>&- 9>&- </dev/null > "$fsmount_private/mount.log" 2>&1 &
+    fsmount_pid=$!
     i=0
-    until mountpoint -q "$lungs_target"; do
+    until mountpoint -q "$fsmount_target"; do
         i=$((i + 1))
-        [ "$i" -lt 40 ] && kill -0 "$lungs_pid" 2>/dev/null || seed_fail "lungs failed to mount; retained private logs"
+        [ "$i" -lt 40 ] && kill -0 "$fsmount_pid" 2>/dev/null || seed_fail "3tchedFS mount failed to mount; retained private logs"
         sleep 0.1
     done
-    ( set -C; jq -n --arg boot "$boot_id" --arg session "$seed_session" --arg target "$lungs_target" --argjson pid "$lungs_pid" \
-        --arg start "$(sed 's/^.*) //' "/proc/$lungs_pid/stat" | awk '{print $20}')" \
-        --argjson args "$(jq -Rsc 'split("\u0000")[:-1]' "/proc/$lungs_pid/cmdline")" --arg mount "$(findmnt -rn -M "$lungs_target" -o ID)" \
-        '{boot_id:$boot,session:$session,target:$target,pid:$pid,start:$start,args:$args,mount_id:$mount}' > "$lungs_private/mount.json" )
-    seed_lungs_verify
+    ( set -C; jq -n --arg boot "$boot_id" --arg session "$seed_session" --arg target "$fsmount_target" --argjson pid "$fsmount_pid" \
+        --arg start "$(sed 's/^.*) //' "/proc/$fsmount_pid/stat" | awk '{print $20}')" \
+        --argjson args "$(jq -Rsc 'split("\u0000")[:-1]' "/proc/$fsmount_pid/cmdline")" --arg mount "$(findmnt -rn -M "$fsmount_target" -o ID)" \
+        '{boot_id:$boot,session:$session,target:$target,pid:$pid,start:$start,args:$args,mount_id:$mount}' > "$fsmount_private/mount.json" )
+    seed_fsmount_verify
 }
-seed_unlungs() {
-    # Storage-only roots without a lungs mount/receipt need no tmpfs setup.
-    unlungs_private=${OP_IDENTITY_SEED_LUNGS_DIR:-/dev/shm/opdbus-physical-lungs}/$native_uuid
-    if ! mountpoint -q "$unlungs_private/mount" && [ ! -e "$unlungs_private/mount.json" ]; then return; fi
-    seed_lungs_paths
-    if mountpoint -q "$lungs_target"; then
-        seed_lungs_verify
-        umount "$lungs_target"
+seed_unfsmount() {
+    # Storage-only roots without a 3tchedFS mount/receipt need no tmpfs setup.
+    unfsmount_private=${OP_IDENTITY_SEED_MOUNT_DIR:-/dev/shm/opdbus-physical-mounts}/$native_uuid
+    if ! mountpoint -q "$unfsmount_private/mount" && [ ! -e "$unfsmount_private/mount.json" ]; then return; fi
+    seed_fsmount_paths
+    if mountpoint -q "$fsmount_target"; then
+        seed_fsmount_verify
+        umount "$fsmount_target"
         i=0
-        while [ -r "/proc/$lungs_pid/stat" ] &&
-            [ "$(sed 's/^.*) //' "/proc/$lungs_pid/stat" | awk '{print $20}')" = "$(jq -er '.start' "$lungs_private/mount.json")" ]; do
+        while [ -r "/proc/$fsmount_pid/stat" ] &&
+            [ "$(sed 's/^.*) //' "/proc/$fsmount_pid/stat" | awk '{print $20}')" = "$(jq -er '.start' "$fsmount_private/mount.json")" ]; do
             i=$((i + 1))
-            [ "$i" -lt 40 ] || seed_fail "unmounted lungs daemon has not exited; no PID was killed"
+            [ "$i" -lt 40 ] || seed_fail "unmounted 3tchedFS mount daemon has not exited; no PID was killed"
             sleep 0.1
         done
-        rm -- "$lungs_private/mount.json"
-    elif [ -e "$lungs_private/mount.json" ]; then
-        seed_fail "lungs receipt exists without mount; inspect retained process receipt"
+        rm -- "$fsmount_private/mount.json"
+    elif [ -e "$fsmount_private/mount.json" ]; then
+        seed_fail "3tchedFS mount receipt exists without mount; inspect retained process receipt"
     fi
 }
 seed_attach() {
@@ -1129,7 +1123,7 @@ seed_bind_member() {
     [ -d "$member_root" ] && [ ! -L "$member_root" ] || seed_fail "unsafe guest member target: $member_root"
     if ! mountpoint -q "$member_root"; then
         case "$mode" in
-            seed-check|seed-lungs|seed-enable-boot) seed_fail "guest member mount missing: $member_root" ;;
+            seed-check|seed-fsmount|seed-enable-boot) seed_fail "guest member mount missing: $member_root" ;;
             seed-down) return ;;
         esac
         [ -z "$(find "$member_root" -mindepth 1 -maxdepth 1 -print -quit)" ] || seed_fail "guest member target is not empty"
@@ -1155,7 +1149,7 @@ seed_mount_guest() {
             [ "$(findmnt -rn -M "$native_root" -o FSTYPE)" = btrfs ] &&
             [ "$(findmnt -rn -M "$native_root" -o FSROOT)" = /@ ] || seed_fail "unexpected guest-root mount"
     else
-        case "$mode" in seed-check|seed-lungs|seed-enable-boot) seed_fail "guest-root mount missing" ;; esac
+        case "$mode" in seed-check|seed-fsmount|seed-enable-boot) seed_fail "guest-root mount missing" ;; esac
         seed_empty_native_root
         mount --bind "$guest" "$native_root"
     fi
@@ -1289,7 +1283,7 @@ seed_mode() (
     mode=$1 seed_name=$2
 
     seed_allow_running=false
-    case "$mode" in seed-check|seed-lungs|seed-enable-boot) seed_allow_running=true ;; esac
+    case "$mode" in seed-check|seed-fsmount|seed-enable-boot) seed_allow_running=true ;; esac
     printf '%s' "$seed_name" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$' || seed_fail "unsafe instance name"
     seed_state=${OP_IDENTITY_SEED_STATE:-/var/lib/opdbus-runtime/seed-identities}
     seed_secure_path "$(dirname -- "$seed_state")"
@@ -1306,14 +1300,14 @@ seed_mode() (
     case "$mode" in
     seed-create) seed_create "$3" "$4" "$5" ;;
     seed-rename) seed_rename "$3" ;;
-    seed-lungs)
+    seed-fsmount)
         seed_load
         [ -n "$seed_view" ] && [ -n "$leaf_loop" ] &&
-            mountpoint -q "$seed_dir/volume" && mountpoint -q "$native_root" || seed_fail "lungs require mounted own guest root"
+            mountpoint -q "$seed_dir/volume" && mountpoint -q "$native_root" || seed_fail "3tchedFS mount requires mounted own guest root"
         seed_verify_loop "$seed_view" "$seed_device" 1
         seed_verify_loop "$leaf_loop" "$leaf" 0
         seed_mount_guest
-        seed_lungs
+        seed_fsmount
         ;;
     seed-check|seed-enable-boot)
         seed_load
@@ -1339,7 +1333,7 @@ seed_mode() (
         [ -n "$leaf_loop" ] && seed_verify_loop "$leaf_loop" "$leaf" 0
         if mountpoint -q "$native_root"; then
             seed_mount_guest
-            seed_unlungs
+            seed_unfsmount
             seed_unmount_guest
         fi
         if mountpoint -q "$seed_dir/volume"; then seed_verify_volume; umount "$seed_dir/volume"; fi
@@ -1383,7 +1377,7 @@ seed-enable-boot)
     case "${2:-true}" in true|false) ;; *) log "boot start policy must be true or false"; exit 2 ;; esac
     seed_mode seed-enable-boot "$1" "${2:-true}"
     ;;
-seed-up|seed-down|seed-check|seed-lungs)
+seed-up|seed-down|seed-check|seed-fsmount)
     [ "$#" -eq 1 ] || { log "usage: $0 $command NAME"; exit 2; }
     seed_mode "$command" "$1"
     ;;

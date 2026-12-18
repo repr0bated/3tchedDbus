@@ -65,7 +65,7 @@ wait_dep ovsdb-server
 wait_dep_if_enabled opdbus-rundirs
 wait_dep_if_enabled unified-execution
 wait_dep_if_enabled op-runit-systemctl
-wait_dep_if_enabled op-session-bus
+wait_dep op-session-bus
 wait_dep_if_enabled threetched
 wait_dep_if_enabled threetched-gateway
 # Identity storage restoration is owned independently by identity-roots. The
@@ -81,27 +81,23 @@ set -a
 [ -r /etc/op-dbus/decoy-network-client.env ] && . /etc/op-dbus/decoy-network-client.env
 set +a
 
-# A dedicated directory can be mounted through Incus without exposing the
-# bridge's other runtime sockets. The bridge authenticates host callers or
-# derives guest identity from kernel peer credentials and native Incus state.
-export OPDBUS_LUNGS_SOCKET=/run/opdbus/lungs/lungs.sock
-# The chatbot may own the listener while this runtime retains kernel admission.
-lungs_owner=/etc/op-dbus/env/OPDBUS_LUNGS_OWNER
-if [ -e "$lungs_owner" ] || [ -L "$lungs_owner" ]; then
-    [ -f "$lungs_owner" ] && [ ! -L "$lungs_owner" ] &&
-        [ "$(stat -c %u:%g:%a "$lungs_owner")" = 0:0:600 ] || exit 78
-    OPDBUS_LUNGS_OWNER=$(cat "$lungs_owner")
-    export OPDBUS_LUNGS_OWNER
-fi
-# The shared raw browser entry (spec ui-networking-authoritative-2026-11-27):
-# accepted sockets go, unread, to the identity container waiting on lungs.
-ingress_listen=/etc/op-dbus/env/OP_BROWSER_INGRESS_LISTEN
-if [ -e "$ingress_listen" ] || [ -L "$ingress_listen" ]; then
-    [ -f "$ingress_listen" ] && [ ! -L "$ingress_listen" ] &&
-        [ "$(stat -c %u:%g:%a "$ingress_listen")" = 0:0:600 ] || exit 78
-    OP_BROWSER_INGRESS_LISTEN=$(cat "$ingress_listen")
-    export OP_BROWSER_INGRESS_LISTEN
-fi
+# The shared plugins bus. Every container mounts its directory read-only;
+# the bridge owns org.opdbus.v1.plugins there and binds each sender to its
+# identity from the kernel pid the bus daemon reports.
+export OPDBUS_PLUGIN_BUS_ADDRESS=unix:path=/run/opdbus/bus/plugins.sock
+export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/opdbus/session-bus.sock
+# Preserve the host's receipt-pinned login upgrade selection. These settings
+# do not authenticate the caller; the signed carrier and login owner do.
+for name in OP_BROWSER_LOGIN_UPGRADE_SESSION_ID OP_BROWSER_LOGIN_UPGRADE_RECEIPT_SHA256; do
+    setting=/etc/op-dbus/env/$name
+    if [ -e "$setting" ] || [ -L "$setting" ]; then
+        [ -f "$setting" ] && [ ! -L "$setting" ] &&
+            [ "$(stat -c %u:%g:%a:%h "$setting")" = 0:0:600:1 ] || exit 78
+        value=$(cat "$setting")
+        export "$name=$value"
+    fi
+done
+unset value
 # ZeroClaw config dir. It must equal the directory recorded in the sealed
 # threetched blob (prepare_command compares the paths as text); seals use the
 # capture dir, which /etc/fstab binds to /var/lib/zeroclaw (owner, 2026-12-07).
@@ -111,21 +107,6 @@ if [ -e "$threetched_config_dir" ] || [ -L "$threetched_config_dir" ]; then
         [ "$(stat -c %u:%g:%a "$threetched_config_dir")" = 0:0:600 ] || exit 78
     THREETCHED_CONFIG_DIR=$(cat "$threetched_config_dir")
     export THREETCHED_CONFIG_DIR
-fi
-# Optional plain-port alias (default derived as <ingress-ip>:8085 when unset).
-alias_listen=/etc/op-dbus/env/OP_BROWSER_ALIAS_LISTEN
-if [ -e "$alias_listen" ] || [ -L "$alias_listen" ]; then
-    [ -f "$alias_listen" ] && [ ! -L "$alias_listen" ] &&
-        [ "$(stat -c %u:%g:%a "$alias_listen")" = 0:0:600 ] || exit 78
-    OP_BROWSER_ALIAS_LISTEN=$(cat "$alias_listen")
-    export OP_BROWSER_ALIAS_LISTEN
-fi
-alias_port=/etc/op-dbus/env/OP_BROWSER_ALIAS_PORT
-if [ -e "$alias_port" ] || [ -L "$alias_port" ]; then
-    [ -f "$alias_port" ] && [ ! -L "$alias_port" ] &&
-        [ "$(stat -c %u:%g:%a "$alias_port")" = 0:0:600 ] || exit 78
-    OP_BROWSER_ALIAS_PORT=$(cat "$alias_port")
-    export OP_BROWSER_ALIAS_PORT
 fi
 
 # The gateway listens on loopback with pairing off. The bridge does not read
@@ -175,7 +156,7 @@ startup_phase private-door-address-ready
 # its own tonic door ends TLS. This bridge owns the door tunnel (sealed plugin
 # `tunnel`): 10.0.0.2:8090 is spliced over /run/opdbus/tunnel/tunnel.sock into
 # that container. The host bridge's own tonic listens on loopback only, for
-# host-local callers. Filesystem callers use OPDBUS_LUNGS_SOCKET.
+# host-local callers. Filesystem callers use OPDBUS_PLUGIN_BUS_ADDRESS.
 # OP_TUNNEL_DOOR is what makes this bridge the tunnel owner
 # (crates/op-grpc-bridge/src/runtime_tunnel.rs owns_tunnel_from_env); container
 # bridges leave it unset and never start the tunnel owner.
@@ -183,9 +164,8 @@ FABRIC_BIND="127.0.0.1:8090"
 export OP_GRPC_BRIDGE_LISTEN="$FABRIC_BIND"
 export OP_TUNNEL_DOOR="10.0.0.2:8090"
 export OP_TUNNEL_SOCKET=/run/opdbus/tunnel/tunnel.sock
-# Browsers enter only at the shared :8080 ingress (OP_BROWSER_INGRESS_LISTEN)
-# and are pushed over each identity's lungs connection. No per-identity
-# browser ports, no browser waiter socket.
+# The login owner routes the signed browser carrier to the guest UI's
+# mounted TLS stream. No host browser listener or alias selects an identity.
 unset OP_BROWSER_DOOR OP_BROWSER_SOCKET
 # Socketless bridge-hosted FUSE mounts (spec fusefs-socketless-dispatch):
 # container:3tched_mount:threetched_mount:call_owner_uid[:store_root], ';'-separated.
@@ -194,7 +174,7 @@ unset OP_BROWSER_DOOR OP_BROWSER_SOCKET
 # /run/mounts/by-container/<native-name>/{3tchedFS,threetched}; an explicit
 # entry wins over the auto spec for that same container; the value
 # off/none/disabled turns bridge-hosted mounts off entirely. Never point an
-# entry at /run/mounts/3tchedFS or /run/mounts/threetchedFS (standalone-owned).
+# entry at /run/mounts/3tchedFS or /run/mounts/threetched (standalone-owned).
 export OP_FUSE_LOCAL_MOUNTS="${OP_FUSE_LOCAL_MOUNTS:-}"
 unset OP_DBUS_GRPC_LISTEN THREETCHED_BIND_ADDR GRPC_BIND THREETCHED_UNIX_SOCKET
 export THREETCHED_TLS_CERT_FILE="${THREETCHED_TLS_CERT_FILE:-/etc/op-dbus/tls/tonic-svc0.crt}"
@@ -262,13 +242,19 @@ export OP_MODEL_PROVIDERS_PATH="${OP_MODEL_PROVIDERS_PATH:-/etc/op-dbus/model-pr
 # Oracle proof from this exact public key before selecting the existing
 # chatbot identity; this is not the chatbot's key or a browser credential.
 export OP_BROWSER_CONTROL_PLANE_PEER_KEY="${OP_BROWSER_CONTROL_PLANE_PEER_KEY:-4V4Wob4v8YxCcQ4nz95Jt3b/aQcAInLq+ABIvvS7/Qg=}"
-# Local interactive clients, including Codex, authenticate as the existing
-# human WireGuard principal. The MutationEngine mints SID1 into this same sled;
-# there is deliberately no Codex-specific service identity.
+# Local human clients use the configured WireGuard principal. The FUSE
+# selector is not a credential and must agree with this derived identity.
 export OP_LOCAL_HUMAN_WIREGUARD_PUBKEY="${OP_LOCAL_HUMAN_WIREGUARD_PUBKEY:-0I5FNCuHAu62VctaNgOlJ7RgfejJpYe9Qd0VdPGesX8=}"
 human_binding=$(/usr/local/bin/op-identity-accept derive --pubkey "$OP_LOCAL_HUMAN_WIREGUARD_PUBKEY")
 set -- $human_binding
 export OP_LOCAL_HUMAN_SESSION_ID="$1" OP_LOCAL_HUMAN_PRINCIPAL_ID="$2"
+selector=/etc/op-dbus/human-session
+if [ -e "$selector" ] || [ -L "$selector" ]; then
+    [ -f "$selector" ] && [ ! -L "$selector" ] &&
+        [ "$(realpath -e "$selector")" = "$selector" ] || exit 78
+    case "$(stat -c '%u:%g:%a:%h' "$selector")" in 0:0:400:1|0:0:600:1) ;; *) exit 78 ;; esac
+    [ "$(cat "$selector")" = "$OP_LOCAL_HUMAN_SESSION_ID" ] || { echo 'host session selector mismatch' >&2; exit 78; }
+fi
 unset human_binding
 set --
 export OP_LOCAL_HUMAN_DISPLAY_ALIAS="${OP_LOCAL_HUMAN_DISPLAY_ALIAS:-jeremy-wg-f036}"
@@ -277,9 +263,9 @@ export OP_LOCAL_HUMAN_DISPLAY_ALIAS="${OP_LOCAL_HUMAN_DISPLAY_ALIAS:-jeremy-wg-f
 # registered human key rather than TCP-source equality.
 export OP_ORACLE_ASSERTION_SOURCE_BINDING="${OP_ORACLE_ASSERTION_SOURCE_BINDING:-trusted-decoy-signature}"
 export RUST_LOG="${GRPC_RUST_LOG:-info}"
-# FUSE callers enter through the authenticated lungs socket above. These URLs
+# FUSE callers enter through the plugins bus above. These URLs
 # select the bridge's native Qdrant backend: HTTP for the qdrant plugin and
-# gRPC for the cognitive shuttle. They are not client-facing lungs addresses.
+# gRPC for the cognitive shuttle. They are not client-facing bus addresses.
 export QDRANT_HTTP_URL="${QDRANT_HTTP_URL:-http://127.0.0.1:6333}"
 export QDRANT_GRPC_URL="${QDRANT_GRPC_URL:-http://127.0.0.1:6334}"
 export COGNITIVE_QDRANT_URL="${COGNITIVE_QDRANT_URL:-$QDRANT_GRPC_URL}"

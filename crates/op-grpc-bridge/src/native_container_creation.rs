@@ -118,8 +118,8 @@ pub(crate) async fn reconcile_locked(engine: &MutationEngine, record: NativeCrea
             ensure!(expanded.len() == 4 && expanded.get("root") == body["devices"].get("root")
                 && expanded.get("runtime-run") == body["devices"].get("runtime-run")
                 && expanded.get("fuse") == body["devices"].get("fuse")
-                && expanded.get("lungs-socket-dir") == Some(&json!({"type":"disk", "source":"/run/opdbus/lungs",
-                    "path":"/run/opdbus/lungs", "readonly":"true"})), "expanded identity devices differ");
+                && expanded.get("plugins-bus") == Some(&json!({"type":"disk", "source":"/run/opdbus/bus",
+                    "path":"/run/opdbus/bus", "readonly":"true"})), "expanded identity devices differ");
         }
         for (key, value) in body["config"].as_object().context("creation config missing")? {
             ensure!(raw["config"].get(key) == Some(value), "native creation config differs");

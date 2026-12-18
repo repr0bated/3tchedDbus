@@ -239,7 +239,7 @@ once it exists, decides each row.
 ## [D] Container, guest systemd unit, guest socket — sequence note only
 
 Starts only after the host FUSE `call` path works (R6.1.4). The guest path
-reuses the same `zeroclaw` directory and blob over the guest's lungs socket; it
+reuses the same `zeroclaw` directory and blob through the guest mount; it
 adds no second schema and no second method table. In this revision it is a
 sequencing note, not a set of tasks.
 

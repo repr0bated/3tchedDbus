@@ -35,7 +35,7 @@ bridge, 3tchedFS, pools, the seed, the overlay or sealed blobs.
     labels, root-only devices plus manifest-declared extras, `START=1` via
     `incus.start_instance`.
   - Refuse identity options; never plan sled, IID1, `/agent/user`, `fuse`,
-    `lungs`, `catalog`, `decoy-trust`, `tunnel`, `opdbus-run`.
+    `plugins-bus`, `catalog`, `decoy-trust`, `tunnel`, `opdbus-run`.
   - Tests: exact config/device sets, no identity artefacts, `nic` without ACL
     refused, golden `system-dns-forwarder.dry-run.txt`.
   - _Requirements: 2.1–2.4, 4.1–4.7, 9.3_

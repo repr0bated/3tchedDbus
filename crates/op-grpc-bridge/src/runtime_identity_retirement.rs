@@ -229,7 +229,7 @@ pub(in crate::runtime_identity_owner) async fn execute(
     // Keep the original target kernel/process/namespace binding until the
     // final observation. Never act *as* that target or inherit its grants.
     let live = crate::runtime_fuse::resolve_container_caller(
-        engine.runtime.catalog_dir(), &projection_shm::shm_state_dir(), &pin.native_name,
+        &engine.runtime, &projection_shm::shm_state_dir(), &pin.native_name,
     ).await?;
     ensure!(pin.matches(&live), "wrong live target");
     let (instance, root) = target(engine, store, &plan).await?;

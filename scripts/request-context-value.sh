@@ -1,8 +1,8 @@
 #!/bin/sh
 # Print the value for this request context.
 #
-#   lungs
-#       identity_sled schema hash compared on the lungs read
+#   identity_sled
+#       identity_sled schema hash used by caller binding
 #   sealed_id_digest
 #       blake3 hex of the sealed-id bytes on stdin
 #   grants <principal-id> <capability>
@@ -13,7 +13,7 @@ catalog_dir="${OP_BLOB_CATALOG_DIR:-/dev/shm/opdbus/plugin-blobs}"
 grants_path="${OP_GRANTS_PATH:-/dev/shm/opdbus/capability-grants.json}"
 
 usage() {
-    echo "usage: request-context-value.sh lungs" >&2
+    echo "usage: request-context-value.sh identity_sled" >&2
     echo "       request-context-value.sh sealed_id_digest   # sealed id on stdin" >&2
     echo "       request-context-value.sh grants <principal-id> <capability>" >&2
     exit 2
@@ -24,7 +24,7 @@ context=$1
 shift
 
 case "$context" in
-lungs)
+identity_sled)
     [ $# -eq 0 ] || usage
     [ -r "$catalog_dir/.manifest.json" ] || {
         echo "sealed catalog manifest unavailable" >&2

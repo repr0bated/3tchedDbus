@@ -35,7 +35,7 @@ Rules for every task:
 - [ ] 2. Unpatched build (Req 1.1, 1.5; D1.1)
   - `vendor/threetched/build-threetched.sh`: drop the patch variable, apply
     step and `patches` manifest field; `source.mode = "upstream"`.
-  - Delete `vendor/threetched/patches/0001-native-stateless-lungs-admission.patch`;
+  - Keep the former native-generation admission patch out of the vendor tree;
     update `vendor/threetched/README.md`.
   - `deploy/runit/threetched*/run`, `deploy/lib/golden/build-golden.sh`:
     accept the manifest without `patches`, refuse one with it.

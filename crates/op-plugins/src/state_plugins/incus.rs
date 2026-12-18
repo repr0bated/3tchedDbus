@@ -1531,37 +1531,37 @@ pub async fn identity_creation_body(session: &str, public_key: &str) -> Result<s
         "identity-roots pool differs from trusted preparation policy"
     );
     let profile = IncusApi::local()
-        .call("GET", "/1.0/profiles/3tched-lungs", None, None)
+        .call("GET", "/1.0/profiles/3tched-bus", None, None)
         .await?;
     let devices = profile["devices"]
         .as_object()
-        .context("3tched-lungs devices missing")?;
+        .context("3tched-bus devices missing")?;
     anyhow::ensure!(
         devices
             .keys()
-            .all(|key| matches!(key.as_str(), "runtime-run" | "lungs-socket-dir"))
-            && devices.get("lungs-socket-dir")
+            .all(|key| matches!(key.as_str(), "runtime-run" | "plugins-bus"))
+            && devices.get("plugins-bus")
                 == Some(&serde_json::json!({
-            "type":"disk","source":"/run/opdbus/lungs","path":"/run/opdbus/lungs","readonly":"true"})),
-        "3tched-lungs devices differ from trusted socket-only profile"
+            "type":"disk","source":"/run/opdbus/bus","path":"/run/opdbus/bus","readonly":"true"})),
+        "3tched-bus devices differ from trusted bus-only profile"
     );
     anyhow::ensure!(
         profile["config"]
             .as_object()
             .is_some_and(|config| config.is_empty()),
-        "3tched-lungs profile config must be empty"
+        "3tched-bus profile config must be empty"
     );
     let mut runtime = profile["devices"]["runtime-run"].clone();
     let runtime_object = runtime
         .as_object_mut()
-        .context("3tched-lungs runtime-run disk missing")?;
+        .context("3tched-bus runtime-run disk missing")?;
     runtime_object.remove("initial.mode");
     anyhow::ensure!(
         runtime == serde_json::json!({"type":"disk","source":"tmpfs:","path":"/run"}),
         "runtime-run differs from trusted tmpfs disk"
     );
     Ok(serde_json::json!({
-        "type":"container","ephemeral":false,"source":{"type":"none"},"profiles":["3tched-lungs"],
+        "type":"container","ephemeral":false,"source":{"type":"none"},"profiles":["3tched-bus"],
         "config":{"security.privileged":"false","security.nesting":"false","security.protection.shift":"true",
             "boot.autostart":"false","security.syscalls.deny_default":"true",
             "security.syscalls.deny":IDENTITY_STORAGE_SYSCALL_DENY,
@@ -1641,8 +1641,8 @@ pub async fn native_identity_creation_body(
                 "source":format!("identity-{session}"),"readonly":"true"},
             "runtime-run":{"type":"disk","source":"tmpfs:","path":"/run"},
             "fuse":{"type":"unix-char","source":"/dev/fuse","path":"/dev/fuse"},
-            "lungs-socket-dir":{"type":"disk","source":"/run/opdbus/lungs",
-                "path":"/run/mounts/opdbus/lungs","readonly":"true"},
+            "plugins-bus":{"type":"disk","source":"/run/opdbus/bus",
+                "path":"/run/mounts/opdbus/bus","readonly":"true"},
             "catalog":{"type":"disk","source":"/var/lib/opdbus/plugin-blobs",
                 "path":"/var/lib/opdbus/plugin-blobs","readonly":"true"},
             "decoy-trust":{"type":"disk","source":"/etc/op-dbus/decoy-trust.json",
@@ -1833,7 +1833,7 @@ impl IncusRootRepairBackend {
             .collect())
     }
 
-    /// Read the current running init PID for kernel-authenticated local lungs.
+    /// Read the current running init PID for a kernel-authenticated local caller.
     /// The instance name comes from the committed identity binding, never a
     /// guest-selected REST path. This performs no lifecycle effect.
     pub async fn instance_init_pid(&self, name: &str) -> Result<u32> {
@@ -1841,7 +1841,7 @@ impl IncusRootRepairBackend {
         let server = self.api.call("GET", "/1.0", None, None).await?;
         anyhow::ensure!(
             server["environment"]["server_clustered"].as_bool() == Some(false),
-            "local lungs require a non-clustered Incus server"
+            "local callers require a non-clustered Incus server"
         );
         let state = self.api.call("GET", &path, None, None).await?;
         anyhow::ensure!(
@@ -3493,7 +3493,7 @@ mod transport_tests {
     use tokio_tungstenite::tungstenite::Message;
 
     #[tokio::test]
-    async fn lungs_native_init_pid_requires_a_current_running_positive_pid() -> anyhow::Result<()> {
+    async fn native_init_pid_requires_a_current_running_positive_pid() -> anyhow::Result<()> {
         for (metadata, clustered, expected) in [
             (
                 serde_json::json!({"status":"Running","status_code":103,"pid":42}),

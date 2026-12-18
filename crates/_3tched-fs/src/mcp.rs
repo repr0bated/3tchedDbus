@@ -6,7 +6,7 @@
 //! calls use only that identity's FUSE namespace: a tool call writes the
 //! mounted `call` file and reads its receipt. `--plugin cognitive` is the
 //! external-client surface: every sealed cognitive method is a tool, and
-//! each call still goes through that mount. The store-and-lungs path remains
+//! each call still goes through that mount. The store-and-bus path remains
 //! for a schema-only guest that has no mount. Nothing here grants authority.
 //! The server speaks stdio through the reference Rust SDK (`rmcp`), so any
 //! IDE that launches an MCP server can use it.
@@ -31,8 +31,8 @@ use rmcp::service::RequestContext;
 use rmcp::{ErrorData as McpError, RoleServer, ServerHandler, ServiceExt};
 use serde_json::{Value, json};
 
-use crate::dispatch::{self, LungsError};
-use crate::fuse_fs::Lungs;
+use crate::dispatch::{self, CallError};
+use crate::fuse_fs::CallRoute;
 use crate::model::{PluginSchema, SideEffect, StateValueScope, TypedObjectBlob};
 use crate::mounted::{MountedDiagnostic, MountedNamespace};
 use crate::namespace::ProjectionTarget;
@@ -92,7 +92,7 @@ struct ToolRef {
 }
 
 /// Sealed declarations only. Mounted delivery keeps its provenance in the
-/// pinned namespace; lungs delivery also needs the source hash for state reads.
+/// pinned namespace; direct delivery also needs the source hash for state reads.
 #[derive(Clone)]
 struct CatalogDeclaration {
     schema: PluginSchema,
@@ -309,8 +309,8 @@ fn cursor(request: &Option<PaginatedRequestParams>) -> Option<&str> {
 
 fn mounted_call_error(error: anyhow::Error) -> CallToolResult {
     let stage = error
-        .downcast_ref::<LungsError>()
-        .map(LungsError::stage)
+        .downcast_ref::<CallError>()
+        .map(CallError::stage)
         .or_else(|| error.downcast_ref::<MountedDiagnostic>().map(|_| "call"))
         .unwrap_or("mount");
     text_result(&json!({"error": error.to_string(), "stage": stage}), true)
@@ -332,13 +332,13 @@ fn text_result(value: &Value, error: bool) -> CallToolResult {
 /// Where this MCP server reads declarations and submits calls.
 #[derive(Clone)]
 enum Delivery {
-    /// Schema-only guest: object store plus a direct lungs connection.
-    Lungs {
+    /// Schema-only guest: object store plus a direct plugins-bus route.
+    Direct {
         store: ObjectStore,
         catalog_dir: PathBuf,
         target: ProjectionTarget,
         state_dir: PathBuf,
-        lungs: Arc<Lungs>,
+        route: Arc<CallRoute>,
         view_id: String,
     },
     /// Identity mount: every read and call stays inside that namespace.
@@ -362,7 +362,7 @@ impl IdentityMcp {
         store: ObjectStore,
         target: ProjectionTarget,
         state_dir: PathBuf,
-        lungs: Lungs,
+        route: CallRoute,
         surface: Surface,
     ) -> Result<Self> {
         let catalog = Catalog::load(&store, &target).context("load the projected catalog")?;
@@ -371,12 +371,12 @@ impl IdentityMcp {
             ProjectionTarget::Workspace(id) => store.read_workspace(id)?.base_view,
         };
         Ok(Self {
-            delivery: Delivery::Lungs {
+            delivery: Delivery::Direct {
                 store,
                 catalog_dir: crate::source::DEFAULT_CATALOG_DIR.into(),
                 target,
                 state_dir,
-                lungs: Arc::new(lungs),
+                route: Arc::new(route),
                 view_id,
             },
             surface,
@@ -419,7 +419,7 @@ impl IdentityMcp {
     }
 
     pub fn with_catalog_dir(mut self, catalog_dir: PathBuf) -> Self {
-        if let Delivery::Lungs {
+        if let Delivery::Direct {
             catalog_dir: slot, ..
         } = &mut self.delivery
         {
@@ -430,7 +430,7 @@ impl IdentityMcp {
 
     fn view_id(&self) -> &str {
         match &self.delivery {
-            Delivery::Lungs { view_id, .. } | Delivery::Mount { view_id, .. } => view_id,
+            Delivery::Direct { view_id, .. } | Delivery::Mount { view_id, .. } => view_id,
         }
     }
 
@@ -613,7 +613,7 @@ impl IdentityMcp {
 
     fn live_state(&self, plugin: &str, object: &CatalogDeclaration) -> Result<Value, McpError> {
         let read = || -> Result<Value> {
-            let Delivery::Lungs {
+            let Delivery::Direct {
                 store,
                 catalog_dir,
                 target,
@@ -623,7 +623,7 @@ impl IdentityMcp {
             } = &self.delivery
             else {
                 let Delivery::Mount { namespace, .. } = &self.delivery else {
-                    unreachable!("delivery is mount when it is not lungs");
+                    unreachable!("delivery is mount when it is not direct");
                 };
                 return namespace.state(plugin);
             };
@@ -698,35 +698,20 @@ impl IdentityMcp {
                 }
             };
         }
-        let Delivery::Lungs { lungs, .. } = &self.delivery else {
+        let Delivery::Direct { route, .. } = &self.delivery else {
             return text_result(
                 &json!({"error": "mount delivery was not dispatched", "stage": "mount"}),
                 true,
             );
         };
-        let outcome: Result<_, LungsError> = async {
-            dispatch::validate_arguments(&decl, &arguments)?;
-            match lungs.as_ref() {
-                Lungs::Socket { path, session } => {
-                    dispatch::call_over_socket(path, session, plugin, method, &decl, arguments)
+        let outcome: Result<_, CallError> = async {
+            match route.as_ref() {
+                CallRoute::Bus { address, session } => {
+                    dispatch::call_over_bus(address, session, plugin, method, &decl, arguments)
                         .await
                 }
-                Lungs::Credential {
-                    bus_address,
-                    credential,
-                } => {
-                    let credential = dispatch::read_credential(credential)?;
-                    dispatch::call_as_identity(
-                        bus_address,
-                        plugin,
-                        method,
-                        &decl,
-                        arguments,
-                        credential,
-                    )
-                    .await
-                }
-                Lungs::Local(executor) => {
+                CallRoute::Local(executor) => {
+                    dispatch::validate_arguments(&decl, &arguments)?;
                     let operation_id = uuid::Uuid::new_v4().to_string();
                     let result = executor
                         .call(plugin, method, &decl, arguments, &operation_id)
@@ -910,7 +895,7 @@ impl IdentityMcp {
         let catalog = self.catalog();
         if path == "view" {
             let target = match &self.delivery {
-                Delivery::Lungs { target, .. } => match target {
+                Delivery::Direct { target, .. } => match target {
                     ProjectionTarget::View(id) => json!({"view": id}),
                     ProjectionTarget::Workspace(id) => json!({"workspace": id}),
                 },
@@ -1333,15 +1318,15 @@ mod tests {
         ]);
         let source = crate::source::tests::fixture_catalog(directory.path(), &schema);
         let view = store.capture(&source, true).unwrap();
-        let lungs = Lungs::Socket {
-            path: directory.path().join("no-lungs.sock"),
+        let route = CallRoute::Bus {
+            address: format!("unix:path={}", directory.path().join("no-bus.sock").display()),
             session: "session".into(),
         };
         let server = IdentityMcp::new(
             store,
             ProjectionTarget::View(view.view_id),
             state,
-            lungs,
+            route,
             surface,
         )
         .unwrap()
@@ -1359,8 +1344,8 @@ mod tests {
         let value = server.read("3tched://plugins/demo/state").unwrap();
         assert_eq!(value, json!({"mode":"live","nested":{"n":7}}));
         assert!(server.read("3tched://plugins/demo/state/secret").is_err());
-        let Delivery::Lungs { state_dir, .. } = &server.delivery else {
-            panic!("fixture uses lungs delivery");
+        let Delivery::Direct { state_dir, .. } = &server.delivery else {
+            panic!("fixture uses direct delivery");
         };
         op_core::projection_shm::update_projection_in(state_dir.to_str().unwrap(), "demo", |_| {
             Ok(None)
@@ -1372,8 +1357,8 @@ mod tests {
     #[test]
     fn resources_refuse_a_catalog_that_no_longer_authorizes_the_pin() {
         let (_directory, server) = fixture();
-        let Delivery::Lungs { catalog_dir, .. } = &server.delivery else {
-            panic!("fixture uses lungs delivery");
+        let Delivery::Direct { catalog_dir, .. } = &server.delivery else {
+            panic!("fixture uses direct delivery");
         };
         let path = catalog_dir.join(".manifest.json");
         let mut manifest: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
@@ -1433,7 +1418,7 @@ mod tests {
             text(&refused)
         );
 
-        // A valid call goes to the identity's lungs; here there are none.
+        // A valid call goes over the identity's bus route; here there is no bus.
         let unreachable = client
             .call_tool(
                 CallToolRequestParams::new("demo__get_status")

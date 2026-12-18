@@ -37,7 +37,7 @@ Each task: `implemented: no | built: no | deployed: no | tested: no`
     - _Requirements: 9.1_
 
 - [ ] 2. Project the plugin on the `3tched` surface only
-  - Confirm `Namespace::build_lungs` in `crates/_3tched-fs/src/namespace.rs`
+  - Confirm callable namespace construction in `crates/_3tched-fs/src/namespace.rs`
     gives the five `call` files with no engine change.
   - Confirm a view mount and a `threetched` mount do not.
   - _Requirements: 1.1, 1.5, 1.6_

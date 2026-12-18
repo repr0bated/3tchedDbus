@@ -62,14 +62,13 @@ only verifies externally mounted storage. Never edit sled rows directly.
 
 ## How a subsidiary acts
 
-1. The subsidiary's identity runs in its own container with a 3tchedFS mount
-   (lungs). **Proven** for `<subsidiary-session>`.
+1. The subsidiary acts through its own mounted 3tchedFS namespace.
 2. On the host, the same identity's mount is exposed inside the
    subsidiary's home, e.g. `/home/<user>/<Subsidiary>/3tchedfs` and
    `/home/<user>/<Subsidiary>/threetched`, bound to that session
-   (`--lungs-session`) with call files owned by that Linux user only
+   (`--bus --session` on the host mount daemon) with call files owned by that Linux user only
    (call-owner UID). Other users can read schemas but cannot act. **Planned.**
-3. Every call: kernel or credential identifies the identity → bridge checks the
+3. Every call: verified caller binding → bridge checks the
    exact capability → MutationEngine commits → receipt. **Proven.**
 4. threetched (model/agent) operations used by a subsidiary are its own:
    one router agent per subsidiary with its own model, tool set and budget

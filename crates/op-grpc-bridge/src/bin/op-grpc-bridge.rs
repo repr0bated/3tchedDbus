@@ -1,4 +1,4 @@
-//! Start the authenticated production door, native lungs and required owners.
+//! Start the authenticated production door, the plugins bus seat and required owners.
 //!
 //! `op-grpc-bridge acknowledge-omitted [ledger-dir]` records an unapplied
 //! tail and checkpoints past it. The service must be stopped.

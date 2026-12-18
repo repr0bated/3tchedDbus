@@ -35,8 +35,8 @@ per turn (the tracker receipt in the snowball), one picker, one release.
 - `vendor/threetched/build-threetched.sh`: delete `native_generation_patch`
   (line 7), its apply step and `patches.native_generation_sha256` in the
   manifest (line 239). Manifest `source.mode` becomes `"upstream"`.
-- Delete `vendor/threetched/patches/0001-native-stateless-lungs-admission.patch`
-  and the README section describing it.
+- Keep the former native-generation admission patch out of the vendor tree
+  and the build instructions.
 - `deploy/runit/threetched*/run` and `build-golden.sh` provenance checks:
   accept the manifest without `patches`; refuse one that still has it.
 

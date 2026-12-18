@@ -89,9 +89,9 @@ bridge.
 
 ### Decision: The protocol is one OVS bridge, not OVN
 
-**Context:** Containers need their own network, plus access to lungs and to
-the 3tched backend. Most of their calls are disk I/O through 3tchedFS. A
-subsidiary was proposed as OVN, as a second bridge, or as an Incus proxy.
+**Context:** Network access is separate from backend calls. Containers use
+identity-bound 3tchedFS views for backend operations. A subsidiary was
+proposed as OVN, as a second bridge, or as an Incus proxy.
 
 **Decision:** One OVS bridge. A container's own network is a port on that
 bridge. The port is unaddressed on the host. The bridge holds the addresses.
@@ -104,26 +104,14 @@ switch and no Incus proxy device.
 and those methods are D-Bus. A plugin operation is dispatched only through
 `org.opdbus.v1.PluginV1.CallWithOperationId`.
 
-The FUSE mount carries the identity. The host mount is pinned to
-`mount_identity.session` and the caller UID. On a call, the daemon registers
-that credential on the D-Bus connection with `RegisterCurrentSender` before
-`PluginV1.CallWithOperationId`. The bus peer does not have to be the
-container. A session-bus listener can carry these calls. The container writes
-the mirror and does not hold the credential.
-
-The socket path is separate. `BindCurrentContainer` still takes the identity
-from the kernel peer of `lungs.sock`, and that path sends no credential.
-Whether a container write arrives at that socket is still unresolved. A
-catalog-only mount has no `call` file. The path confirmed on 2026-10-28 is
-the shared profile `3tched-lungs`, read-only disk `lungs-socket-dir`. That
-profile can be attached to many containers. It is not a proxy. End-to-end
-bind from the guest was not proven.
+The plugins bus is local to the host. Incus exposes a read-only directory
+so a guest mount can connect to `unix:path=/run/opdbus/bus/plugins.sock` without
+a NIC, gateway or proxy. A catalog-only mount has no `call` file.
 
 **Rationale:** OVN gives a subsidiary its own logical switch, which is another
 network behind a router, realized on `br-int` rather than a port on this
 bridge. An Incus proxy device belongs to one instance and cannot be shared.
-A profile can. The backend is 3tched. Lungs reachability through FUSE stays
-an open question, with the shared profile as the known alternative.
+A profile can. Backend calls use the identity’s own mounted views.
 
 **Rationale:** Incus can include an unconfigured NIC with
 `bridge.external_interfaces` and put a static `ipv4.address` on the bridge.

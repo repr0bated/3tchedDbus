@@ -2,7 +2,7 @@
 //!
 //! A chat turn registers the exact authored SID1 and requested route before
 //! opening the loopback WebSocket. The root-owned gateway must then bind its
-//! Lungs connection to that same identity, prepare the same route, and consume
+//! plugins bus sender to that same identity, prepare the same route, and consume
 //! the admission immediately before provider egress. Tokens are random,
 //! bounded, short lived, process local, and never identity credentials.
 
@@ -235,7 +235,7 @@ pub(crate) async fn prepare(
         .context("native generation identity is no longer current")?;
     ensure!(
         caller.claims() == forwarded.claims(),
-        "native generation Lungs binding differs from the forwarded identity"
+        "native generation caller binding differs from the forwarded identity"
     );
 
     let now = Instant::now();

@@ -63,7 +63,12 @@ write_pin() {
     cp -p "$D/conf" "$backup"
     tmp=$(mktemp "$D/.conf.XXXXXX")
     sed -e "s|^OPDBUS_FUSE_BINARY=.*|OPDBUS_FUSE_BINARY='$new'|" \
-        -e "s|^OPDBUS_FUSE_BINARY_SHA256=.*|OPDBUS_FUSE_BINARY_SHA256='$newsha'|" "$D/conf" > "$tmp"
+        -e "s|^OPDBUS_FUSE_BINARY_SHA256=.*|OPDBUS_FUSE_BINARY_SHA256='$newsha'|" \
+        -e "${adapter_edit:-}" "$D/conf" > "$tmp"
+    grep -qxF "OPDBUS_FUSE_BINARY='$new'" "$tmp" &&
+        grep -qxF "OPDBUS_FUSE_BINARY_SHA256='$newsha'" "$tmp" &&
+        { [ -z "$adapter" ] || grep -qxF "OPDBUS_FUSE_ADAPTER='$adapter'" "$tmp"; } ||
+        { rm -f -- "$tmp"; log 'missing FUSE conf pin'; exit 1; }
     chown 0:0 "$tmp"; chmod 600 "$tmp"; mv -f "$tmp" "$D/conf"
 }
 
@@ -84,14 +89,19 @@ if [ "$apply" = --restore ]; then
     log 'original conf restored, but health is NOT verified'
     exit 2
 fi
+adapter=${5:-}
+if [ -n "$adapter" ]; then
+    case "$adapter" in *[!A-Za-z0-9._/-]*|*..*) exit 1 ;; /*) ;; *) exit 1 ;; esac
+    [ -f "$adapter" ] && [ -x "$adapter" ] && [ "$(realpath -e "$adapter")" = "$adapter" ] &&
+        [ "$(stat -c '%u:%g:%a:%h' "$adapter")" = 0:0:755:1 ] || exit 1
+    adapter_edit="s|^OPDBUS_FUSE_ADAPTER=.*|OPDBUS_FUSE_ADAPTER='$adapter'|"
+fi
 if [ "$apply" = --pin-down ]; then
     [ "$(id -u)" = 0 ] || { echo "--pin-down must run as root" >&2; exit 1; }
     [ -e "$D/down" ] || { log "not administratively down; refusing pin-only update"; exit 1; }
     ! mountpoint -q "/run/mounts/$view" || { log "view is mounted; refusing pin-only update"; exit 1; }
     newsha=$(sha256sum "$new" | cut -d' ' -f1)
     write_pin
-    grep -qxF "OPDBUS_FUSE_BINARY='$new'" "$D/conf" && grep -qxF "OPDBUS_FUSE_BINARY_SHA256='$newsha'" "$D/conf" ||
-        { log "conf has no OPDBUS_FUSE_BINARY/_SHA256 pin lines to rewrite"; exit 1; }
     log "pinned $new sha256=$newsha; service left down (down file kept); mount unverified"
     exit 0
 fi
@@ -107,7 +117,8 @@ if [ "$apply" != --apply ] && [ "$apply" != --transaction ]; then
     exit 0
 fi
 [ "$(id -u)" = 0 ] || { echo "--apply must run as root" >&2; exit 1; }
-if [ "$cur" = "$new" ] && [ "/proc/$(svpid)/exe" -ef "$new" ] && fuse_health; then
+if [ "$cur" = "$new" ] && [ "/proc/$(svpid)/exe" -ef "$new" ] &&
+    { [ -z "$adapter" ] || grep -qxF "OPDBUS_FUSE_ADAPTER='$adapter'" "$D/conf"; } && fuse_health; then
     log "already healthy on the release binary"
     exit 0
 fi

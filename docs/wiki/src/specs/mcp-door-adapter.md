@@ -17,9 +17,8 @@ endpoint on the door: MCP Streamable HTTP over TLS only, on its own port by
 default. Behind it there is only FUSE: every tool call becomes one write to
 a `plugins/<p>/operations/<m>/call` file on the caller's mount and one
 receipt read from the same handle. The door never speaks gRPC, D-Bus, or any
-bridge socket itself, and does not depend on the lungs socket. What serves a
-FUSE call behind the mount (the bridge, over D-Bus or gRPC) is not the door's
-concern.
+bridge socket itself. Binding the caller and dispatching `PluginV1` operations
+are the mount daemon’s responsibility.
 
 In scope: tool generation from the mounted operation schemas; two endpoints
 (`/mcp/full` curated, `/mcp/loader` five meta-tools); a toolsets file

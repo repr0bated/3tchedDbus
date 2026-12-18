@@ -160,6 +160,9 @@ tx_stop_service() {
 }
 tx_restore_owners() {
     local dir svc path health view binary failed=0
+    if [[ -f $TXN/plugin-bus-attempted ]]; then
+        plugin_bus_install "$TXN/plugin-bus" || return 1
+    fi
     # FUSE views first: op-grpc-bridge readiness waits on the host views, so
     # they are restored (catalog already restored by the caller) and verified
     # before any service restart.
@@ -268,6 +271,7 @@ deploy_candidate() (
     ACT_STATE=$TXN/candidate.json
     browser_route_tx_snapshot
     tx_snapshot_owners
+    plugin_bus_snapshot
     sync -f "$TXN"
     tx_phase prepared
     committed=0
@@ -288,7 +292,14 @@ deploy_candidate() (
     tx_catalog_publish
     tx_phase services
     touch "$TXN/services-attempted"; sync -f "$TXN"
+    if [[ -d $TXN/plugin-bus ]]; then
+        touch "$TXN/plugin-bus-attempted"; sync -f "$TXN"
+        plugin_bus_install "$PLUGIN_BUS_CANDIDATE" || die 'session bus or bridge launcher installation failed'
+    fi
     do_activate
+    if [[ -d $TXN/plugin-bus ]]; then
+        act_ledger_put .plugin_bus_transaction "$(jq -nc --arg path "$TXN" '$path')"
+    fi
     tx_phase aliases
     tx_mount_switch 0
     tx_mount_switch 1
@@ -296,7 +307,7 @@ deploy_candidate() (
     touch "$TXN/fuse-attempted"; sync -f "$TXN"
     do_activate_fuse
     tx_phase container-catalogs
-    catalog_rebind_containers || warn 'container catalog mounts not all re-attached; see warnings above'
+    catalog_rebind_containers "${1:-activate}" || die 'container catalog mounts not all re-attached; rolling back'
     tx_phase publishing
     cat "$TXN/candidate.json" | atomic_state
     tx_phase committed

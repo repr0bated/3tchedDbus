@@ -58,7 +58,7 @@ enforcement. The view for an operation is selected by what runs the operation.
 - Requirement 11: Integrate the fresh chat interface without legacy chat code
 - Requirement 12: Retain and decouple ctl_plane_chatbot
 - Requirement 13: Preserve the threetched service boundary
-- Requirement 14: Keep lungs as the only host channel
+- Requirement 14: Keep host access behind the mounted views
 - Requirement 15: Exclude product MCP
 - Requirement 16: Validate mutations and require confirmation
 - Requirement 17: Handle denials as permission boundaries

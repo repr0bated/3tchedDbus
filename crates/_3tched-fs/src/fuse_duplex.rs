@@ -1,7 +1,7 @@
 //! Descriptor table for schema-derived opaque duplex byte streams.
 //!
 //! `open(2)` is the accept operation. It is completed asynchronously when the
-//! identity-bound local executor or lungs connection supplies an already-
+//! identity-bound local executor or plugins-bus connection supplies an already-
 //! admitted transport, so the serialized FUSE dispatcher never waits for a
 //! browser connection. Every I/O operation revalidates the route locally or at
 //! the bridge and preserves the exact mounted identity and capability.
@@ -141,9 +141,9 @@ impl TypedFuse {
             reply.error(EINVAL);
             return;
         };
-        let transport = match self.lungs.clone() {
-            Some(Lungs::Local(executor)) => Some((Some(executor), None)),
-            Some(Lungs::Socket { path, session }) => Some((None, Some((path, session)))),
+        let transport = match self.route.clone() {
+            Some(CallRoute::Local(executor)) => Some((Some(executor), None)),
+            Some(CallRoute::Bus { address, session }) => Some((None, Some((address, session)))),
             _ => None,
         };
         let Some((executor, socket)) = transport else {
@@ -211,7 +211,7 @@ impl TypedFuse {
                     .accept_duplex(&plugin_id, &stream, &schema_hash, &declaration)
                     .await
             } else if let Some((path, session)) = socket {
-                dispatch::duplex_over_socket(
+                dispatch::duplex_over_bus(
                     &path,
                     &session,
                     &plugin_id,
@@ -221,7 +221,7 @@ impl TypedFuse {
                 )
                 .await
             } else {
-                Err(LungsError::Refused(
+                Err(CallError::Refused(
                     "duplex stream transport is unavailable".into(),
                 ))
             };

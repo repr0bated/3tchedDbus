@@ -8,14 +8,14 @@ set -a
 set +a
 # A stale file or another process listening on the door is not readiness.
 ready=${OPDBUS_READY_PATH:-/run/opdbus/runit-ready/op-grpc-bridge}
-lungs=${OPDBUS_LUNGS_SOCKET:-/run/opdbus/lungs/lungs.sock}
+bus=unix:path=/run/opdbus/bus/plugins.sock
 [ ! -L "$ready" ] && [ -f "$ready" ] || exit 1
 [ "$(stat -c %u:%a "$ready")" = 0:600 ] || exit 1
-process=$(jq -er --arg lungs "$lungs" '
+process=$(jq -er --arg bus "$bus" '
     select(.schema == "opdbus.bridge-ready.v1"
         and .listen_addr == "127.0.0.1:8090" and .transport == "tls"
-        and .runtime_ready == true and .lungs_ready == true
-        and .lungs_socket == $lungs
+        and .runtime_ready == true and .plugin_bus_ready == true
+        and .plugin_bus_address == $bus
         and ((.exhook_ready == false and .exhook_addr == null)
             or (.exhook_ready == true and .exhook_addr == "127.0.0.1:9000")))
     | [.pid, .start_time_ticks]
@@ -30,7 +30,12 @@ kill -0 "$pid" 2>/dev/null || exit 1
 [ "/proc/$pid/exe" -ef /usr/local/libexec/op-dbus/bin/op-grpc-bridge ] || exit 1
 actual_start=$(awk '{ sub(/^.*\) /, ""); print $20 }' "/proc/$pid/stat") || exit 1
 [ "$actual_start" = "$start_time_ticks" ] || exit 1
-[ ! -L "$lungs" ] && [ -S "$lungs" ] || exit 1
+socket=${bus#unix:path=}
+[ ! -L "$socket" ] && [ -S "$socket" ] || exit 1
+owner=$(busctl --address="$bus" --timeout=2 call org.freedesktop.DBus \
+    /org/freedesktop/DBus org.freedesktop.DBus GetConnectionUnixProcessID \
+    s org.opdbus.v1.plugins) || exit 1
+[ "$owner" = "u $pid" ] || exit 1
 
 # The host bridge's own tonic listens on loopback (run: FABRIC_BIND); 10.0.0.2
 # is the chatbot container's door, reached through the tunnel, not this service.

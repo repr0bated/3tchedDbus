@@ -16,10 +16,9 @@ possible, never deletes a seed or a container, and starts nothing unless `START=
   that instance is a container carrying `user.opdbus.wireguard_public_key`, the key derives
   the session; `issued_identity.iid1` verifies against the decoy trust store; `sealed_id`
   equals the SID1. Then it commits the Cozo identity record (`commit_volume_identity`, `:358-408`).
-* It runs at bridge startup (`runtime.rs:413`) **and** whenever a container connects to the
-  host `lungs.sock` and asks to bind (`runtime_lungs_identity.rs:268-277`) — so a container
-  provisioned for a session with no identity record yet is adopted on first contact; the
-  host bridge does not need a restart.
+* The bridge can adopt unindexed volumes at startup and when resolving
+  `CallerV1.BindCurrentContainer` (`runtime_caller_identity.rs`). Connecting
+  to the bus alone neither adopts an identity nor authorizes a call.
 * **Re-provisioning an existing identity is not adopted.** Once the Cozo record holds an
   instance, adoption requires the same instance name and the same `volatile.uuid`
   (`runtime_identity_owner.rs:496-499`, `startup import cannot replace an existing native
@@ -139,10 +138,10 @@ responses are marked `mock: true` and carry no live admission.
 | 2 | `20-seed-overlay.sh [--toolchain]` | Add the extras to a **runit** seed, then seal it read-only (details below). Takes a ro backup snapshot `images/<seed>.pre-overlay-<stamp>` first. |
 | 2b | `25-build-in-chroot.sh` | Release design: cargo build inside a chroot of the seed OS (needs `20-seed-overlay.sh --toolchain`), then re-run step 2 with `BIN_*` pointing at the chroot build. **Required for `@antix-seed`** (glibc below). |
 | 3 | `30-provision-container.sh new <pubkey> <iid1> [NAME]` | New container from the sealed seed + new identity sled volume, labels, devices. |
-| 3 | `30-provision-container.sh complete <NAME>` | Existing container that already has its sled (e.g. `3xcontrolchatbot`): verify sled, set labels, add missing devices. |
-| 3b | `35-refresh-binaries.sh <NAME>` | Existing stopped container: copy current `3tched-fs` (dup-path fix), `op-grpc-bridge`, `op-tunnel-door`, `op-identity-accept` into its rootfs; old files kept as `.pre-<stamp>`; refuses if the rootfs glibc is too old. |
+| 3 | `30-provision-container.sh complete <NAME>` | Verify an existing sled, set labels and add missing devices. Not for [legacy device migration](#stopped-guest-migration-operator-only). |
+| 3b | `35-refresh-binaries.sh <NAME>` | Refresh `3tched-fs`, `op-grpc-bridge` and `zcall` from a pinned, receipted release on a stopped root. Checks guest libc and keeps `.pre-<stamp>` backups. Does not install units or change devices. |
 | 3c | `sv/threetched-gateway` | **Host, before any bridge**: zero claw (`threetched`) in gateway mode on root-exclusive `127.0.0.1:844`. Pairing is off; do not issue a gateway token. |
-| 4 | `START=1 …` / `incus start <NAME>` | Start. In-container runit brings up mounts → bridge; host bridge adopts the sled on the first lungs bind. |
+| 4 | `START=1 …` / `incus start <NAME>` | Start. In-container runit brings up mounts → bridge; the guest mount binds with `CallerV1.BindCurrentContainer`. |
 | 5 | `40-verify.sh [NAME]` | Read-only: seeds ro state, sled→container count (must be 1), devices, in-container service status, threetched gateway health. A leftover runtime-token file is reported and removed by the release. |
 
 Select the seed with `SEED_NAME` (default `@seed`; `@antix-seed` is not in the pool). Settings
@@ -154,36 +153,62 @@ Containers are `incus create --empty` placeholders swapped for a writable CoW sn
 the seed (`op-container from-seed` for `@seed`, `crates/op-container/src/seed.rs:56`;
 the same swap by hand for other seeds, in step 3).
 
-## Chatbot-owned shared lungs listener
+## Shared plugins bus
 
-After deploying the bridge with shared-listener support, run
-`sudo deploy/provisioning/36-share-chatbot-lungs.sh --apply`.
-The procedure installs `opdbus-shared-lungs.socket` inside the configured
-systemd chatbot and restarts the chatbot and host bridge. It retains the
-previous device and listener settings for recovery.
+`op-session-bus` supervises the host `dbus-daemon`. `30-provision-container.sh` maps
+host `/run/opdbus/bus` read-only to `/run/mounts/opdbus/bus` in the guest.
+The `/run/opdbus` link makes the socket available as `/run/opdbus/bus/plugins.sock`.
+The `3tched-bus` profile instead targets `/run/opdbus/bus` directly. Use one
+layout, not both, and bind the directory rather than the replaceable socket.
 
-The chatbot creates `/run/opdbus/lungs/lungs.sock` through socket activation
-before either guest FUSE service starts. Its lungs directory device is writable.
-Other containers receive a read-only directory bind. LXD subsidiaries receive
-the directory through their existing recursive `/run` projection.
-
-The host bridge imports the chatbot init process's exact AF_UNIX listening
-descriptor using `pidfd_getfd`. It verifies the committed chatbot identity,
-native UUID, init PID and listener address before accepting. Connections keep
-their original kernel peer credentials. Every method still goes through the
-existing identity checks and tracked runtime dispatch. When the chatbot init
-process exits, the host stops this listener and waits for supervision to restart
-it. Each caller retains its own principal.
-
-`/etc/op-dbus/env/OPDBUS_LUNGS_OWNER` selects `chatbot` or `local` on the host.
-The chatbot autostarts so the listener is recreated after host reboot.
-The socket inode lives under `/run`; its service and Incus device definitions
-are the persistent configuration.
+The standalone guest services use `--bus` without `--session`. The bridge
+resolves `CallerV1.BindCurrentContainer` from the D-Bus sender’s process
+and committed container binding. Inspect each existing mount separately;
+[guest calls](../../docs/FUSEFS.md#guest-calls) can span different binding modes.
 
 The Golden activation startup allowance defaults to 90 seconds; the bridge's
 observed cold start takes about 45 seconds. `GOLDEN_RESTART_WAIT` overrides it.
-Before rolling back to a bridge without shared-listener support, restore the
-host-owned listener using the settings retained by the provisioning procedure.
+
+### Stopped-guest migration (operator only)
+
+Use this procedure instead of ordinary `complete` and step 4 for a local
+Incus **systemd** guest with the exact legacy device layout. It does not
+cover profiles, mixed or duplicate mounts, retained roots, LXD or runit.
+Run the guest helpers as root from `deploy/provisioning/`. Keep all plan
+output, approvals and receipts private.
+
+1. **Authorize before stopping.** Verify each affected session, its owner,
+   sled and sole native attachment against the committed binding. Obtain
+   each owner’s approval for the stop and migration. Reserve an exclusive
+   maintenance window: no concurrent lifecycle, device or root changes.
+   Stop the guests through the authorized lifecycle owner. Keep `START` unset.
+2. **Plan each guest before publishing.** Export `GUEST_NATIVE_UUID` and
+   `GUEST_ROOT_UUID` from that guest’s approved records (Incus instance and
+   writable `3tched-pool` root subvolume, respectively). Run
+   `30-provision-container.sh complete --plugins-bus SESSION` without a digest.
+   This only plans the change. Verify the resolved `NAME`, pins and proposed
+   device replacement; obtain approval for the exact plan SHA-256. Do not
+   derive approval from the guest name or reuse pins across guests.
+3. **Publish the host release once.** With all affected guests stopped and
+   plans approved, retain the previous release and publish the approved
+   build with `./dev-release.sh --apply` from the repository root. Require
+   successful publication and a ready shared plugins bus. Pin `GUEST_RELEASE`
+   to the immutable, receipted release directory, not the moving `current` link.
+4. **Refresh each stopped root.** With the same guest pins, run
+   `35-refresh-binaries.sh NAME`, then `37-browser-receiver.sh NAME [UI_ASSETS_DIR]`
+   for the matching systemd units and mounted browser UI. Supply approved
+   guest assets if absent. Retain the file backups.
+5. **Apply once.** Run `30-provision-container.sh complete --plugins-bus SESSION SHA256`
+   with that guest’s approved digest. Require Incus conditional update support,
+   successful operation completion and exact stopped-state readback. Only
+   then may the authorized lifecycle owner start the guest separately.
+
+On any mismatch, failed phase, prior intent or uncertain outcome, **leave
+the guest stopped**. Inspect the private `before.json`, `operation` and
+`complete` records as available under `/var/lib/opdbus-release/guest-bus-<digest>/`.
+Do not retry blindly, bypass the conditional update or start on partial
+state. Rollback requires reconciling the native device state and restoring
+the matching previous host release and guest backups before restart.
 
 ## What the image carries (step 2, runit seed)
 
@@ -194,8 +219,8 @@ Port of `deploy/seed/rootfs/` (systemd units) to runit (`runit/`):
 | `core-services/90-opdbus.sh` (stage 1) | `tmpfiles.d/opdbus-sockets.conf` | `/run/opdbus -> /run/mounts/opdbus`, mountpoints, `/dev/shm/opdbus/state`, hostname |
 | `opdbus-lo` | `opdbus-lo.service` | **networking**: no NIC; `10.0.0.2/32` on `lo` for the door |
 | `door-tls-init` | same | door TLS pair generated inside the container; cert exported to host `/run/opdbus/ct/<name>/door.crt` |
-| `3tchedfs` | `3tchedfs.service` | capture + mount `3tchedFS` (surface `3tched`) at `/run/mounts/3tchedFS` over the host lungs socket |
-| `threetchedfs` | `threetchedfs.service` | capture (whole sealed catalog, no filter) + mount `threetched` (surface `3tched`: guests do not ship the threetched CLI) at `/run/mounts/threetchedFS`; needs the duplicate-path-fixed `3tched-fs` (host `3tched-fs-dupfix-b37bffa2`) |
+| `3tchedfs` | `3tchedfs.service` | mount the 3tched view at `/run/mounts/3tchedFS` with `--bus` |
+| `threetchedfs` | `threetchedfs.service` | mount the upstream view at `/run/mounts/threetched` with `--bus` |
 | `op-grpc-bridge` | `op-grpc-bridge.service` | waits for both mounts + lo + TLS, loads `/etc/op-dbus/bridge.env`, runs the existing `op-grpc-bridge` binary on `10.0.0.2:8090` |
 | `op-tunnel-door` | same | chatbot only (tunnel device present): splices host door socket into the container door |
 | `threetched-gateway` (`sv/`, host template) | `deploy/runit/threetched` (`gateway start`) | zero claw **gateway mode** on root-exclusive `127.0.0.1:844` with `/var/lib/zeroclaw` |
@@ -217,7 +242,7 @@ The Ubuntu/systemd `@seed` already carries the systemd versions of these units
 | `fuse` | `/dev/fuse` | `/dev/fuse` |
 | `runtime-run` | `tmpfs:` (Incus tmpfs; exactly `{type:disk, source:tmpfs:, path:/run}`, no `initial.mode`: the sealed typed device contract cannot carry it and adoption refuses it, `incus.rs:142,1612`) | `/run` |
 | `opdbus-run` | `/run/opdbus/ct/<name>` | `/run/mounts/opdbus` (shift) |
-| `lungs` | `/run/opdbus/lungs` | `/run/mounts/opdbus/lungs` (ro, shift) |
+| `plugins-bus` | `/run/opdbus/bus` | `/run/mounts/opdbus/bus` (read-only directory) |
 | `catalog` | `/var/lib/opdbus/plugin-blobs` (sealed catalog) | same path (ro, shift) |
 | `decoy-trust` | `/etc/op-dbus/decoy-trust.json` | same path (ro, shift) |
 | `sled` | pool volume `identity-<session>` | `/agent/user` (ro) |
@@ -225,7 +250,7 @@ The Ubuntu/systemd `@seed` already carries the systemd versions of these units
 | `tunnel-browser` | `/run/opdbus/tunnel-browser` | `/run/mounts/opdbus/tunnel-browser` (read-only, users only) |
 
 Mount layering: no mount covers another. Each parent is mounted before anything under it:
-`runtime-run` (`/run`) before `opdbus-run`, `opdbus-run` before `lungs`/`tunnel` (Incus orders disks by path).
+`runtime-run` (`/run`) precedes `opdbus-run`, which precedes `plugins-bus` and its sibling tunnel mounts.
 The catalog is not under `/dev/shm`: the guest init mounts its own tmpfs there. The earlier
 `shm` disk was a workaround for that placement and the bridge refuses it on human containers;
 it is not added to new containers. The running chatbot still has it until it is rewired. S96
@@ -233,48 +258,21 @@ recreates the `/run/opdbus/ct` host dirs at boot; it still creates the old `shm`
 
 ### Container UI door
 
-The UI door (`crates/op-grpc-bridge/src/container_ui_door.rs`) serves the UI
-assets, `ListPlugins`, `GetSchema`, `CallMethod` and `Subscribe` through the
-container's own FuseFS mount. It is off unless `/etc/op-dbus/env/OP_UI_LISTEN`
-in the guest differs from `OP_GRPC_BRIDGE_LISTEN`; it then requires
-`CHAT_UI_DIR`. Use a guest-local address (`127.0.0.1:8443`, the container's own loopback), the same
-one as `/agent/user/OP_UI_LISTEN`. Passing `OP_UI_LISTEN` to
-`30-provision-container.sh` writes both. The container is the
-identity and is already authenticated; the browser is never authenticated again.
+The guest UI (`crates/op-grpc-bridge/src/container_ui_door.rs`) serves assets,
+`ListPlugins`, `GetSchema`, `CallMethod` and `Subscribe` through the guest’s
+own mount. The local listener and the carrier use the same TLS service.
 
 ### Browser delivery and existing guests
 
-There is no per-identity browser port (removed 2026-12-02, `ui-networking-authoritative`).
-Every browser enters at the shared ingress (`/etc/op-dbus/env/OP_BROWSER_INGRESS_LISTEN`,
-`100.96.0.9:8080`); the host decrypts the identity's `session_id` from the SNI label of
-`<label>.perspective.3tched.com` and pushes the untouched socket over that identity's
-lungs connection (`ReceiveBrowser`). `browser-port.py` only publishes the guest-local
-`OP_UI_LISTEN` on the committed identity volume and removes any old `browser_port`.
-The old reservations under `/var/lib/op-dbus/browser-ports` are no longer read.
+The guest UI calls `MountedNamespace::accept_browser_tls` on the sealed
+`browser_carrier.browser_tls` stream and terminates TLS locally. Admission requires
+a matching pinned stream declaration, a live identity binding and the exact
+`cap.network.browser-carrier.open@v1` grant. A missing or denied carrier is
+not permission to forward traffic to another identity.
 
-For existing Incus guests, confirm the instance has only its own `sled` at
-`/agent/user`, no control device, and a TLS listener owned by that guest.
-Example for Jeremy (run from the repo as host root):
-
-```sh
-n=Jeremy
-sled=$(incus config device get "$n" sled source)
-sid=$(incus config get "$n" user.opdbus.session_id)
-test "$sled" = "identity-$sid" && test "$(incus config device get "$n" sled readonly)" = true || exit 1
-install -d -m 0755 "/run/opdbus/ct/$n/tunnel-browser"
-incus config device add "$n" tunnel-browser disk source=/run/opdbus/tunnel-browser path=/run/mounts/opdbus/tunnel-browser readonly=true shift=true
-python3 deploy/provisioning/browser-port.py "$sid" 10.0.0.2:8090 "/var/lib/incus/storage-pools/3tched-pool/custom/default_$sled"
-incus file push --mode 0755 deploy/provisioning/runit/op-tunnel-door/run "$n/usr/local/libexec/op-dbus/tunnel-door-run"
-incus file push --mode 0644 deploy/seed/rootfs/etc/systemd/system/op-tunnel-door.service "$n/etc/systemd/system/op-tunnel-door.service"
-incus exec "$n" -- systemctl daemon-reload
-incus exec "$n" -- systemctl enable op-tunnel-door.service
-incus exec "$n" -- systemctl restart op-tunnel-door.service
-```
-
-The host socket must exist before starting the waiter; if it was idle, restart
-it after the mount appears. Install the verified binary under
-`/usr/local/libexec/op-dbus/bin/op-tunnel-door` if the guest image lacks it.
-The browser branch does not depend on a guest-local threetchedFS mount.
+For an existing Incus guest, retain its own sled and both mounted views.
+Use the guest’s own TLS configuration. Do not add a per-identity browser port,
+a socket-push receiver or a second bus.
 
 For new LXD subsidiaries set `OP_UI_LISTEN` to the subsidiary's own TLS UI
 when provisioning; the four-device request includes only the read-only browser

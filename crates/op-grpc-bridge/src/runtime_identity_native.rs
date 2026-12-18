@@ -234,6 +234,13 @@ pub(super) fn validate_instance(
                 continue;
             }
             let allowed = match device["type"].as_str() {
+                _ if name == "plugins-bus" => {
+                    device["type"] == "disk"
+                        && device["source"] == "/run/opdbus/bus"
+                        && device["path"] == "/run/mounts/opdbus/bus"
+                        && device["readonly"] == "true"
+                        && device.as_object().is_some_and(|fields| fields.len() == 4)
+                }
                 Some("unix-char") => {
                     device["source"] == "/dev/fuse" && device["path"] == "/dev/fuse"
                 }
@@ -243,13 +250,6 @@ pub(super) fn validate_instance(
                         && matches!(
                             pair,
                             (
-                                Some("/run/opdbus/lungs"),
-                                Some(
-                                    "/run/opdbus/lungs"
-                                        | "/run/mounts/opdbus/lungs"
-                                        | "/opt/run-mounts/opdbus/lungs"
-                                )
-                            ) | (
                                 Some("/run/opdbus/tunnel-browser"),
                                 Some("/run/mounts/opdbus/tunnel-browser")
                             ) | (
@@ -285,20 +285,13 @@ pub(super) fn validate_instance(
                             }))
                         || (configured_chatbot
                             && device["shift"] == "true"
-                            && ((name == "lungs"
-                                && pair
-                                    == (
-                                        Some("/run/opdbus/lungs"),
-                                        Some("/run/mounts/opdbus/lungs"),
-                                    )
-                                && device["readonly"] == "false")
-                                || (name == "tunnel"
-                                    && pair
-                                        == (
-                                            Some("/run/opdbus/tunnel"),
-                                            Some("/run/mounts/opdbus/tunnel"),
-                                        )
-                                    && device.get("readonly").is_none())))
+                            && name == "tunnel"
+                            && pair
+                                == (
+                                    Some("/run/opdbus/tunnel"),
+                                    Some("/run/mounts/opdbus/tunnel"),
+                                )
+                            && device.get("readonly").is_none())
                         || (configured_chatbot
                             && name == "shm"
                             && pair
@@ -1082,6 +1075,26 @@ mod native_policy_tests {
             )
             .is_ok()
         );
+    }
+
+    #[test]
+    fn native_bus_rejects_retargeting_and_extra_device_options() {
+        let mut raw = trusted_human();
+        let config = raw["config"].clone();
+        let sid = config["user.opdbus.session_id"].as_str().unwrap();
+        let key = config["user.opdbus.wireguard_public_key"].as_str().unwrap();
+        for field in ["devices", "expanded_devices"] {
+            raw[field]["plugins-bus"] = serde_json::json!({
+                "type":"disk", "source":"/run/opdbus/bus",
+                "path":"/run/mounts/opdbus/bus", "readonly":"true"
+            });
+        }
+        assert!(validate_instance(&raw, sid, key, None).is_ok());
+        let mut shifted = raw.clone();
+        shifted["expanded_devices"]["plugins-bus"]["shift"] = "true".into();
+        assert!(validate_instance(&shifted, sid, key, None).is_err());
+        raw["devices"]["plugins-bus"]["path"] = "/run/opdbus/bus".into();
+        assert!(validate_instance(&raw, sid, key, None).is_err());
     }
 
     #[test]

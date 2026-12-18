@@ -123,7 +123,7 @@ primary agent owns source, decisions, and the survey/report.
 ## Sequence note — container, guest systemd unit, guest socket (not tasks here)
 
 After the host FUSE `call` path works, the guest path reuses the same `zeroclaw`
-directory and blob over the guest lungs socket, adding no second schema and no
+directory and blob through the guest mount, adding no second schema and no
 second method table. This is a sequencing note for a later revision, not a task
 in this one (R6.1.4, R6.3).
 

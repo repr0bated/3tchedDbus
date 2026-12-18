@@ -51,10 +51,11 @@ through, and the user's browser renders it. See `container-chat`.
 ### 3tchedFS and the bridge
 
 The bridge is our code. It includes 3tchedFS. 3tchedFS is the FUSE mirror of
-runtime shared memory, and the mount carries the identity. One lungs socket,
-`/run/opdbus/lungs/lungs.sock`, accepts connections from containers. The
-kernel peer distinguishes callers. The network does not implement this
-socket and does not listen on `10.0.0.2:8090`.
+runtime shared memory, and the mount carries the identity.
+`op-session-bus` runs one `dbus-daemon`. The bridge owns `org.opdbus.v1.plugins`
+at `unix:path=/run/opdbus/bus/plugins.sock`. The mount binds once per connection
+through `CallerV1`, then dispatches `PluginV1.CallWithOperationId` on it.
+The network does not provide the plugins bus or listen on `10.0.0.2:8090`.
 
 ### What 3tched does not absorb
 

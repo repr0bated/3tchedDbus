@@ -3,7 +3,7 @@
 //!
 //! The container is the identity. A mount's caller is derived from the
 //! committed identity sled whose native Incus container is running under the
-//! recorded UUID, exactly as the lungs socket's `BindCurrentContainer` derives
+//! recorded UUID, exactly as the plugins bus `BindCurrentContainer` derives
 //! it. No credential is read from a file, accepted from a caller, or copied
 //! into a guest; the authored SID1 is resolved bridge-side from the sled
 //! registry and pinned in the executor. Every call revalidates the native
@@ -28,7 +28,7 @@ use op_plugins::state_plugins::identity_sled::ContainerIdentitySled;
 use op_plugins::state_plugins::incus::{IncusInstance, IncusPlugin, IncusRootRepairBackend};
 use serde_json::Value;
 
-use _3tched_fs::dispatch::LungsError;
+use _3tched_fs::dispatch::CallError;
 use _3tched_fs::fuse_fs::{BoundDuplexStream, BoundLocalCall, LocalExecutor, TypedFuse};
 use _3tched_fs::model::{DuplexStreamDecl, MethodDecl};
 use _3tched_fs::namespace::{ProjectionTarget, Surface};
@@ -445,7 +445,7 @@ fn ensure_shared_mounts_root(root: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Keep namespace handles open, like the lungs ProcessIdentity binding, so
+/// Keep namespace handles open, like the caller ProcessIdentity binding, so
 /// namespace inode recycling cannot turn a stale process into authority.
 #[derive(Debug, Clone)]
 struct NamespaceIdentity {
@@ -539,10 +539,14 @@ fn instance_uuid(instance: &IncusInstance) -> Result<String> {
     Ok(value.clone())
 }
 
-/// Derive the pinned binding for one sled from its native container, the same
-/// checks `LungsIdentity::container_binding` performs (minus the socket peer,
-/// which a hosted mount does not have).
-async fn container_binding(sled: &ContainerIdentitySled) -> Result<ContainerBinding> {
+/// Both a bus peer and a host-projected mount must pin the same live
+/// container. The committed relation determines its native owner; a failed
+/// lookup must never fall back to another daemon with a matching name.
+pub(crate) async fn pin_container_init<'a, T>(
+    identity_store: &Arc<op_cozo_store::CozoGraphShuttle>,
+    sled: &'a ContainerIdentitySled,
+    pin: impl FnOnce(u32) -> Result<T>,
+) -> Result<(&'a str, String, T)> {
     ensure!(sled.active && sled.is_anchored(), "identity is not active");
     ensure!(
         sled.expires_at
@@ -558,6 +562,17 @@ async fn container_binding(sled: &ContainerIdentitySled) -> Result<ContainerBind
         "identity container does not match"
     );
     let native_uuid = instance_uuid(stored)?;
+    if sled.org_relation.as_ref().is_some_and(|relation| {
+        relation.kind == op_plugins::state_plugins::identity_sled::OrgRelationKind::Subsidiary
+    }) {
+        let init = crate::runtime_identity_owner::lxd_subsidiary::pin_init(
+            identity_store,
+            sled,
+            pin,
+        )
+        .await?;
+        return Ok((&stored.name, native_uuid, init));
+    }
     let native = IncusRootRepairBackend::local();
     let (metadata, _) = native.instance(&stored.name).await?;
     let current = IncusPlugin::instance_from_native_metadata(metadata)?;
@@ -572,9 +587,28 @@ async fn container_binding(sled: &ContainerIdentitySled) -> Result<ContainerBind
         "native identity container does not match"
     );
     let init_pid = native.instance_init_pid(&stored.name).await?;
-    let init_start_ticks = read_start_ticks(init_pid)?;
-    let init_user_namespace = NamespaceIdentity::read(init_pid, "user")?;
-    let init_pid_namespace = NamespaceIdentity::read(init_pid, "pid")?;
+    let init = pin(init_pid)?;
+    ensure!(
+        native.instance_init_pid(&stored.name).await? == init_pid,
+        "identity container restarted"
+    );
+    Ok((&stored.name, native_uuid, init))
+}
+
+async fn container_binding(
+    identity_store: &Arc<op_cozo_store::CozoGraphShuttle>,
+    sled: &ContainerIdentitySled,
+) -> Result<ContainerBinding> {
+    let (native_name, native_uuid, (init_pid, init_start_ticks, init_user_namespace, init_pid_namespace)) =
+        pin_container_init(identity_store, sled, |pid| {
+            Ok((
+                pid,
+                read_start_ticks(pid)?,
+                NamespaceIdentity::read(pid, "user")?,
+                NamespaceIdentity::read(pid, "pid")?,
+            ))
+        })
+        .await?;
     let host_user_namespace = NamespaceIdentity::read(std::process::id(), "user")?;
     let host_pid_namespace = NamespaceIdentity::read(std::process::id(), "pid")?;
     ensure!(
@@ -582,8 +616,7 @@ async fn container_binding(sled: &ContainerIdentitySled) -> Result<ContainerBind
         "host process has no container binding"
     );
     ensure!(
-        native.instance_init_pid(&stored.name).await? == init_pid
-            && read_start_ticks(init_pid)? == init_start_ticks
+        read_start_ticks(init_pid)? == init_start_ticks
             && NamespaceIdentity::read(init_pid, "user")? == init_user_namespace
             && NamespaceIdentity::read(init_pid, "pid")? == init_pid_namespace,
         "identity container restarted"
@@ -594,7 +627,7 @@ async fn container_binding(sled: &ContainerIdentitySled) -> Result<ContainerBind
             .genesis
             .clone()
             .context("identity anchor unavailable")?,
-        native_name: stored.name.clone(),
+        native_name: native_name.to_owned(),
         native_uuid,
         init_pid,
         init_start_ticks,
@@ -644,8 +677,9 @@ async fn authored_identity(
 
 /// Per-call authority: the pinned container binding must still be the live
 /// binding, and the authored identity term must be unchanged. This is the
-/// `LungsAuthority` contract without a socket peer.
+/// `BusCallerAuthority` contract without a bus peer.
 struct ContainerAuthority {
+    identity_store: Arc<op_cozo_store::CozoGraphShuttle>,
     catalog_dir: PathBuf,
     state_dir: String,
     binding: ContainerBinding,
@@ -657,7 +691,7 @@ impl CallerAuthority for ContainerAuthority {
     async fn revalidate(&self) -> Result<()> {
         let sled =
             committed_sled(&self.catalog_dir, &self.state_dir, &self.binding.session_id).await?;
-        let current = container_binding(&sled).await?;
+        let current = container_binding(&self.identity_store, &sled).await?;
         ensure!(
             current == self.binding,
             "identity container binding changed"
@@ -676,12 +710,12 @@ impl CallerAuthority for ContainerAuthority {
 /// comes from bridge configuration only; exactly one active anchored sled may
 /// own that container.
 async fn resolve_container(
-    catalog_dir: &Path,
+    runtime: &Runtime,
     state_dir: &str,
     container: &str,
 ) -> Result<(VerifiedCaller, ContainerBinding)> {
     let sessions = {
-        let catalog_dir = catalog_dir.to_path_buf();
+        let catalog_dir = runtime.catalog_dir().to_path_buf();
         let state_dir = state_dir.to_owned();
         tokio::task::spawn_blocking(move || {
             crate::identity_receiver::committed_sessions_in(&catalog_dir, &state_dir)
@@ -704,14 +738,23 @@ async fn resolve_container(
     }
     let sled =
         candidate.with_context(|| format!("no committed identity owns container {container}"))?;
-    let binding = container_binding(sled).await?;
-    let identity = authored_identity(catalog_dir, state_dir, &binding.session_id).await?;
+    resolve_sled(runtime, state_dir, sled).await
+}
+
+async fn resolve_sled(
+    runtime: &Runtime,
+    state_dir: &str,
+    sled: &ContainerIdentitySled,
+) -> Result<(VerifiedCaller, ContainerBinding)> {
+    let binding = container_binding(runtime.identity_store(), sled).await?;
+    let identity = authored_identity(runtime.catalog_dir(), state_dir, &binding.session_id).await?;
     ensure!(
         binding.session_genesis == identity.claims().session_genesis,
         "identity anchor changed during binding"
     );
     let authority = Arc::new(ContainerAuthority {
-        catalog_dir: catalog_dir.to_path_buf(),
+        identity_store: runtime.identity_store().clone(),
+        catalog_dir: runtime.catalog_dir().to_path_buf(),
         state_dir: state_dir.to_owned(),
         binding: binding.clone(),
         identity: identity.clone(),
@@ -723,57 +766,37 @@ async fn resolve_container(
 /// The verified caller a container's committed binding resolves to, the same
 /// one its mount uses. For bridge-pushed system calls made as that container.
 pub(crate) async fn resolve_container_caller(
-    catalog_dir: &Path,
+    runtime: &Runtime,
     state_dir: &str,
     container: &str,
 ) -> Result<VerifiedCaller> {
-    resolve_container(catalog_dir, state_dir, container)
+    resolve_container(runtime, state_dir, container)
         .await
         .map(|(caller, _)| caller)
 }
 
 /// The verified caller for one committed session, the same binding its mount uses.
 async fn resolve_session(
-    catalog_dir: &Path,
+    runtime: &Runtime,
     state_dir: &str,
     session_id: &str,
 ) -> Result<(VerifiedCaller, ContainerBinding, i64)> {
-    let sled = committed_sled(catalog_dir, state_dir, session_id).await?;
-    ensure!(
-        sled.active && sled.is_anchored(),
-        "identity session is not an active anchored container"
-    );
-    let binding = container_binding(&sled).await?;
-    let identity = authored_identity(catalog_dir, state_dir, &binding.session_id).await?;
-    ensure!(
-        binding.session_genesis == identity.claims().session_genesis,
-        "identity anchor changed during binding"
-    );
-    let authority = Arc::new(ContainerAuthority {
-        catalog_dir: catalog_dir.to_path_buf(),
-        state_dir: state_dir.to_owned(),
-        binding: binding.clone(),
-        identity: identity.clone(),
-    });
-    authority.revalidate().await?;
+    let sled = committed_sled(runtime.catalog_dir(), state_dir, session_id).await?;
+    let (caller, binding) = resolve_sled(runtime, state_dir, &sled).await?;
     let expires_at = sled
         .expires_at
         .filter(|expiry| *expiry > 0)
         .unwrap_or(i64::MAX);
-    Ok((
-        VerifiedCaller::new(&identity, authority),
-        binding,
-        expires_at,
-    ))
+    Ok((caller, binding, expires_at))
 }
 
 /// The verified caller for one committed session, the same binding its mount uses.
 pub(crate) async fn resolve_session_caller(
-    catalog_dir: &Path,
+    runtime: &Runtime,
     state_dir: &str,
     session_id: &str,
 ) -> Result<VerifiedCaller> {
-    resolve_session(catalog_dir, state_dir, session_id)
+    resolve_session(runtime, state_dir, session_id)
         .await
         .map(|(caller, _, _)| caller)
 }
@@ -879,7 +902,7 @@ impl AdmittedBrowserRoute {
         );
         let state_dir = op_core::projection_shm::shm_state_dir();
         let (caller, binding, _) = resolve_session(
-            runtime.catalog_dir(),
+            runtime,
             &state_dir,
             self.lease.session_id(),
         )
@@ -985,8 +1008,7 @@ pub(crate) async fn establish_browser_route(
     session_id: &str,
 ) -> Result<AdmittedBrowserRoute> {
     let state_dir = op_core::projection_shm::shm_state_dir();
-    let (caller, binding, expires_at) =
-        resolve_session(runtime.catalog_dir(), &state_dir, session_id).await?;
+    let (caller, binding, expires_at) = resolve_session(runtime, &state_dir, session_id).await?;
     let (pinned, _) = runtime
         .pinned_duplex_stream(BROWSER_CARRIER_PLUGIN, BROWSER_CARRIER_STREAM)
         .map_err(|error| anyhow::anyhow!(error))?;
@@ -1175,10 +1197,10 @@ impl BoundDuplexStream for RuntimeDuplex {
         schema_hash: &str,
         declaration: &MethodDecl,
         exchange: _3tched_fs::fuse_fs::DesktopExchange,
-    ) -> Result<Box<dyn BoundLocalCall>, LungsError> {
-        self.require_active().map_err(|_| LungsError::Refused("browser carrier ended".into()))?;
+    ) -> Result<Box<dyn BoundLocalCall>, CallError> {
+        self.require_active().map_err(|_| CallError::Refused("browser carrier ended".into()))?;
         self.desktop.as_ref()
-            .ok_or_else(|| LungsError::Unsupported("no mounted browser authority".into()))?
+            .ok_or_else(|| CallError::Unsupported("no mounted browser authority".into()))?
             .bind(instance, schema_hash, declaration, exchange)
     }
 
@@ -1241,13 +1263,14 @@ impl Drop for RuntimeDuplex {
     }
 }
 
-/// One accepted carrier as seen by a guest-kernel/socket-backed 3tchedFS
-/// mount. The socket remains in the bridge; LungsV1 exchanges only bounded
+/// One accepted carrier as seen by a bus-backed 3tchedFS
+/// mount. The socket remains in the bridge; CallerV1 exchanges only bounded
 /// chunks and revalidates the exact peer, route generation, schema and grant
 /// for every operation.
-pub(crate) struct LungsDuplex {
+pub(crate) struct CallerDuplex {
     runtime: Arc<Runtime>,
     caller: VerifiedCaller,
+    route_caller: VerifiedCaller,
     fingerprint: crate::browser_route_generation::ExactBindingFingerprint,
     schema_hash: String,
     declaration: DuplexStreamDecl,
@@ -1256,13 +1279,20 @@ pub(crate) struct LungsDuplex {
     writer: tokio::sync::Mutex<()>,
 }
 
-impl LungsDuplex {
-    async fn authorize(&self) -> Result<(), LungsError> {
+impl CallerDuplex {
+    async fn authorize(&self) -> Result<(), CallError> {
+        // For a projected mount the bus sender lives on the host. Its
+        // pidfd alone cannot detect a restart of the guest behind the route.
+        self.route_caller
+            .authority
+            .revalidate()
+            .await
+            .map_err(|_| CallError::Refused("browser container binding changed".into()))?;
         self.caller
             .authority
             .revalidate()
             .await
-            .map_err(|_| LungsError::Refused("native lungs identity changed".into()))?;
+            .map_err(|_| CallError::Refused("native caller identity changed".into()))?;
         self.runtime
             .fuse_calls()
             .routes
@@ -1271,15 +1301,15 @@ impl LungsDuplex {
                 &self.fingerprint,
                 chrono::Utc::now().timestamp(),
             )
-            .map_err(|_| LungsError::Refused("browser route generation is inactive".into()))?;
+            .map_err(|_| CallError::Refused("browser route generation is inactive".into()))?;
         let (pinned, declaration) = self
             .runtime
             .pinned_duplex_stream(BROWSER_CARRIER_PLUGIN, BROWSER_CARRIER_STREAM)
-            .map_err(|_| LungsError::Refused("sealed browser carrier unavailable".into()))?;
+            .map_err(|_| CallError::Refused("sealed browser carrier unavailable".into()))?;
         if pinned.schema_hash != self.schema_hash
             || !same_duplex_declaration(&declaration, &self.declaration)
         {
-            return Err(LungsError::Refused(
+            return Err(CallError::Refused(
                 "sealed browser carrier declaration changed".into(),
             ));
         }
@@ -1290,7 +1320,7 @@ impl LungsDuplex {
                 BROWSER_CARRIER_STREAM,
             )
             .await
-            .map_err(|_| LungsError::Refused("current browser carrier grant denied".into()))
+            .map_err(|_| CallError::Refused("current browser carrier grant denied".into()))
     }
 
     async fn wait_ready(&self, write: bool) -> std::io::Result<()> {
@@ -1314,12 +1344,12 @@ impl LungsDuplex {
         ready
     }
 
-    pub(crate) async fn read(&self, maximum: usize) -> Result<(Vec<u8>, bool), LungsError> {
+    pub(crate) async fn read(&self, maximum: usize) -> Result<(Vec<u8>, bool), CallError> {
         let _reader = self.reader.lock().await;
         let declared = usize::try_from(self.declaration.max_chunk_bytes)
-            .map_err(|_| LungsError::Contract("duplex chunk limit exceeds usize".into()))?;
+            .map_err(|_| CallError::Contract("duplex chunk limit exceeds usize".into()))?;
         if maximum == 0 || maximum > declared {
-            return Err(LungsError::Contract(
+            return Err(CallError::Contract(
                 "duplex read exceeds sealed chunk bound".into(),
             ));
         }
@@ -1334,19 +1364,19 @@ impl LungsDuplex {
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                     self.wait_ready(false)
                         .await
-                        .map_err(|error| LungsError::Transport(error.to_string()))?;
+                        .map_err(|error| CallError::Transport(error.to_string()))?;
                 }
-                Err(error) => return Err(LungsError::Transport(error.to_string())),
+                Err(error) => return Err(CallError::Transport(error.to_string())),
             }
         }
     }
 
-    pub(crate) async fn write(&self, bytes: &[u8]) -> Result<usize, LungsError> {
+    pub(crate) async fn write(&self, bytes: &[u8]) -> Result<usize, CallError> {
         let _writer = self.writer.lock().await;
         let declared = usize::try_from(self.declaration.max_chunk_bytes)
-            .map_err(|_| LungsError::Contract("duplex chunk limit exceeds usize".into()))?;
+            .map_err(|_| CallError::Contract("duplex chunk limit exceeds usize".into()))?;
         if bytes.is_empty() || bytes.len() > declared {
-            return Err(LungsError::Contract(
+            return Err(CallError::Contract(
                 "duplex write exceeds sealed chunk bound".into(),
             ));
         }
@@ -1357,19 +1387,19 @@ impl LungsDuplex {
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                     self.wait_ready(true)
                         .await
-                        .map_err(|error| LungsError::Transport(error.to_string()))?;
+                        .map_err(|error| CallError::Transport(error.to_string()))?;
                 }
-                Err(error) => return Err(LungsError::Transport(error.to_string())),
+                Err(error) => return Err(CallError::Transport(error.to_string())),
             }
         }
     }
 
-    pub(crate) async fn shutdown_write(&self) -> Result<(), LungsError> {
+    pub(crate) async fn shutdown_write(&self) -> Result<(), CallError> {
         let _writer = self.writer.lock().await;
         self.authorize().await?;
         self.endpoint
             .shutdown_write()
-            .map_err(|error| LungsError::Transport(error.to_string()))
+            .map_err(|error| CallError::Transport(error.to_string()))
     }
 
     pub(crate) fn abort(&self) {
@@ -1381,19 +1411,19 @@ impl LungsDuplex {
     }
 }
 
-/// Accept the next route generation that belongs to this exact verified lungs
+/// Accept the next route generation that belongs to this exact verified caller
 /// peer and declaration. No session or destination is accepted from browser
-/// bytes; the caller was fixed by `BindCurrentContainer` on this connection.
-pub(crate) async fn accept_lungs_duplex(
+/// bytes; the caller was fixed by the one binding on this connection.
+pub(crate) async fn accept_caller_duplex(
     runtime: &Arc<Runtime>,
     caller: VerifiedCaller,
     plugin: &str,
     stream: &str,
     schema_hash: &str,
     declaration: &DuplexStreamDecl,
-) -> Result<Arc<LungsDuplex>, LungsError> {
+) -> Result<Arc<CallerDuplex>, CallError> {
     if plugin != BROWSER_CARRIER_PLUGIN || stream != BROWSER_CARRIER_STREAM {
-        return Err(LungsError::Refused(
+        return Err(CallError::Refused(
             "mounted duplex stream has no bridge carrier".into(),
         ));
     }
@@ -1403,27 +1433,23 @@ pub(crate) async fn accept_lungs_duplex(
             .authority
             .revalidate()
             .await
-            .map_err(|_| LungsError::Refused("native lungs identity changed".into()))?;
-        let (resolved, binding, _) = resolve_session(
-            runtime.catalog_dir(),
-            &state_dir,
-            &caller.session_id,
-        )
-        .await
-        .map_err(|_| LungsError::Refused("committed browser identity changed".into()))?;
+            .map_err(|_| CallError::Refused("native caller identity changed".into()))?;
+        let (resolved, binding, _) = resolve_session(runtime, &state_dir, &caller.session_id)
+            .await
+            .map_err(|_| CallError::Refused("committed browser identity changed".into()))?;
         let fingerprint = binding_fingerprint(&binding);
         if resolved.claims() != caller.claims()
             || resolved.principal_id != caller.principal_id
             || resolved.session_genesis != caller.session_genesis
         {
-            return Err(LungsError::Refused(
-                "lungs peer differs from committed browser identity".into(),
+            return Err(CallError::Refused(
+                "caller differs from committed browser identity".into(),
             ));
         }
         let notified = runtime.fuse_calls().duplex_ready.notified();
         let prepared = {
             let mut pending = runtime.fuse_calls().duplex.lock().map_err(|_| {
-                LungsError::Executor("mounted browser carrier queue poisoned".into())
+                CallError::Executor("mounted browser carrier queue poisoned".into())
             })?;
             let position = pending.iter().position(|prepared| {
                 prepared.binding == binding
@@ -1438,14 +1464,11 @@ pub(crate) async fn accept_lungs_duplex(
                 .authority
                 .revalidate()
                 .await
-                .map_err(|_| LungsError::Refused("native lungs identity changed".into()))?;
-            let (current, current_binding, _) = resolve_session(
-                runtime.catalog_dir(),
-                &state_dir,
-                &caller.session_id,
-            )
-            .await
-            .map_err(|_| LungsError::Refused("committed browser identity changed".into()))?;
+                .map_err(|_| CallError::Refused("native caller identity changed".into()))?;
+            let (current, current_binding, _) =
+                resolve_session(runtime, &state_dir, &caller.session_id)
+                    .await
+                    .map_err(|_| CallError::Refused("committed browser identity changed".into()))?;
             if prepared.fingerprint != fingerprint
                 || current_binding != binding
                 || binding_fingerprint(&current_binding) != fingerprint
@@ -1455,8 +1478,8 @@ pub(crate) async fn accept_lungs_duplex(
                 || prepared.caller.principal_id != caller.principal_id
                 || prepared.caller.session_genesis != caller.session_genesis
             {
-                return Err(LungsError::Refused(
-                    "browser carrier differs from lungs identity or schema".into(),
+                return Err(CallError::Refused(
+                    "browser carrier differs from caller identity or schema".into(),
                 ));
             }
             runtime
@@ -1468,15 +1491,15 @@ pub(crate) async fn accept_lungs_duplex(
                     chrono::Utc::now().timestamp(),
                 )
                 .map_err(|_| {
-                    LungsError::Refused("browser route generation is inactive".into())
+                    CallError::Refused("browser route generation is inactive".into())
                 })?;
             let (pinned, actual) = runtime
                 .pinned_duplex_stream(plugin, stream)
-                .map_err(|_| LungsError::Refused("sealed browser carrier unavailable".into()))?;
+                .map_err(|_| CallError::Refused("sealed browser carrier unavailable".into()))?;
             if pinned.schema_hash != schema_hash
                 || !same_duplex_declaration(&actual, declaration)
             {
-                return Err(LungsError::Refused(
+                return Err(CallError::Refused(
                     "sealed browser carrier declaration changed".into(),
                 ));
             }
@@ -1484,7 +1507,7 @@ pub(crate) async fn accept_lungs_duplex(
                 .authorize_duplex_stream(&caller, plugin, stream)
                 .await
                 .map_err(|_| {
-                    LungsError::Refused("current browser carrier grant denied".into())
+                    CallError::Refused("current browser carrier grant denied".into())
                 })?;
             let endpoint = Arc::new(
                 RuntimeDuplex::new(
@@ -1493,11 +1516,12 @@ pub(crate) async fn accept_lungs_duplex(
                     tokio::runtime::Handle::current(),
                     None,
                 )
-                .map_err(|error| LungsError::Executor(error.to_string()))?,
+                .map_err(|error| CallError::Executor(error.to_string()))?,
             );
-            return Ok(Arc::new(LungsDuplex {
+            return Ok(Arc::new(CallerDuplex {
                 runtime: runtime.clone(),
                 caller,
+                route_caller: current,
                 fingerprint,
                 schema_hash: schema_hash.to_owned(),
                 declaration: declaration.clone(),
@@ -1529,7 +1553,7 @@ impl RetirementMount {
         let name = crate::identity_binding::CONTROL_PLANE_CHATBOT_CONTAINER;
         ensure!(self.operation.to_string() == operation, "wrong maintenance descriptor");
         let (live, binding) = resolve_container(
-            runtime.catalog_dir(), &op_core::projection_shm::shm_state_dir(), name,
+            runtime, &op_core::projection_shm::shm_state_dir(), name,
         ).await?;
         let mount = runtime.fuse_calls().select(&binding)?;
         ensure!(
@@ -1605,11 +1629,11 @@ impl LocalExecutor for FuseExecutor {
     }
     /// The mount's caller stopped waiting for its running call (the chat
     /// turn's browser went away). Only a running chat turn can stop early.
-    fn cancel(&self, operation_id: uuid::Uuid) -> Result<(), LungsError> {
+    fn cancel(&self, operation_id: uuid::Uuid) -> Result<(), CallError> {
         if crate::chat_stream::cancel(operation_id) {
             Ok(())
         } else {
-            Err(LungsError::Unsupported(
+            Err(CallError::Unsupported(
                 "this operation cannot be cancelled".into(),
             ))
         }
@@ -1621,7 +1645,7 @@ impl LocalExecutor for FuseExecutor {
         schema_hash: &'a str,
         declaration: &'a DuplexStreamDecl,
     ) -> Pin<
-        Box<dyn Future<Output = Result<Box<dyn BoundDuplexStream>, LungsError>> + Send + 'a>,
+        Box<dyn Future<Output = Result<Box<dyn BoundDuplexStream>, CallError>> + Send + 'a>,
     > {
         Box::pin(async move {
             loop {
@@ -1629,18 +1653,18 @@ impl LocalExecutor for FuseExecutor {
                     .authority
                     .revalidate()
                     .await
-                    .map_err(|_| LungsError::Refused("native mounted identity changed".into()))?;
+                    .map_err(|_| CallError::Refused("native mounted identity changed".into()))?;
                 let expected_binding = self
                     .runtime
                     .fuse_calls()
                     .binding_for_mount(self.mount)
                     .ok_or_else(|| {
-                        LungsError::Refused("mounted browser carrier disappeared".into())
+                        CallError::Refused("mounted browser carrier disappeared".into())
                     })?;
                 let notified = self.runtime.fuse_calls().duplex_ready.notified();
                 let prepared = {
                     let mut pending = self.runtime.fuse_calls().duplex.lock().map_err(|_| {
-                        LungsError::Executor("mounted browser carrier queue poisoned".into())
+                        CallError::Executor("mounted browser carrier queue poisoned".into())
                     })?;
                     let position = pending.iter().position(|prepared| {
                         prepared.binding == expected_binding
@@ -1656,7 +1680,7 @@ impl LocalExecutor for FuseExecutor {
                         .fuse_calls()
                         .binding_for_mount(self.mount)
                         .ok_or_else(|| {
-                            LungsError::Refused("mounted browser carrier disappeared".into())
+                            CallError::Refused("mounted browser carrier disappeared".into())
                         })?;
                     if prepared.binding != current_binding
                         || binding_fingerprint(&prepared.binding) != prepared.fingerprint
@@ -1666,7 +1690,7 @@ impl LocalExecutor for FuseExecutor {
                         || prepared.caller.session_id != self.caller.session_id
                         || prepared.caller.session_genesis != self.caller.session_genesis
                     {
-                        return Err(LungsError::Refused(
+                        return Err(CallError::Refused(
                             "browser carrier differs from mounted identity or schema".into(),
                         ));
                     }
@@ -1679,7 +1703,7 @@ impl LocalExecutor for FuseExecutor {
                             chrono::Utc::now().timestamp(),
                         )
                         .map_err(|_| {
-                            LungsError::Refused("browser route generation is inactive".into())
+                            CallError::Refused("browser route generation is inactive".into())
                         })?;
                     prepared
                         .caller
@@ -1687,20 +1711,20 @@ impl LocalExecutor for FuseExecutor {
                         .revalidate()
                         .await
                         .map_err(|_| {
-                            LungsError::Refused("admitted browser identity changed".into())
+                            CallError::Refused("admitted browser identity changed".into())
                         })?;
                     let (pinned, actual) = self
                         .runtime
                         .pinned_duplex_stream(plugin, stream)
                         .map_err(|_| {
-                            LungsError::Refused(
+                            CallError::Refused(
                                 "sealed browser carrier declaration unavailable".into(),
                             )
                         })?;
                     if pinned.schema_hash != schema_hash
                         || !same_duplex_declaration(&actual, declaration)
                     {
-                        return Err(LungsError::Refused(
+                        return Err(CallError::Refused(
                             "sealed browser carrier declaration changed".into(),
                         ));
                     }
@@ -1708,7 +1732,7 @@ impl LocalExecutor for FuseExecutor {
                         .authorize_duplex_stream(&prepared.caller, plugin, stream)
                         .await
                         .map_err(|_| {
-                            LungsError::Refused(
+                            CallError::Refused(
                                 "current exact browser carrier grant denied".into(),
                             )
                         })?;
@@ -1720,12 +1744,12 @@ impl LocalExecutor for FuseExecutor {
                         self.handle.clone(),
                         desktop,
                     )
-                    .map_err(|error| LungsError::Executor(error.to_string()))?;
+                    .map_err(|error| CallError::Executor(error.to_string()))?;
                     let endpoint: Box<dyn BoundDuplexStream> = Box::new(endpoint);
                     return Ok(endpoint);
                 }
                 if !self.runtime.fuse_calls().contains_mount(self.mount) {
-                    return Err(LungsError::Refused(
+                    return Err(CallError::Refused(
                         "mounted browser carrier disappeared".into(),
                     ));
                 }
@@ -1738,28 +1762,28 @@ impl LocalExecutor for FuseExecutor {
         plugin: &str,
         stream: &str,
         declaration: &DuplexStreamDecl,
-    ) -> Result<(), LungsError> {
+    ) -> Result<(), CallError> {
         self.handle.block_on(async {
             self.caller
                 .authority
                 .revalidate()
                 .await
-                .map_err(|_| LungsError::Refused("native mounted identity changed".into()))?;
+                .map_err(|_| CallError::Refused("native mounted identity changed".into()))?;
             let (_, actual) = self
                 .runtime
                 .pinned_duplex_stream(plugin, stream)
                 .map_err(|_| {
-                    LungsError::Refused("sealed mounted stream declaration unavailable".into())
+                    CallError::Refused("sealed mounted stream declaration unavailable".into())
                 })?;
             if !same_duplex_declaration(&actual, declaration) {
-                return Err(LungsError::Refused(
+                return Err(CallError::Refused(
                     "sealed mounted stream declaration changed".into(),
                 ));
             }
             self.runtime
                 .authorize_duplex_stream(&self.caller, plugin, stream)
                 .await
-                .map_err(|_| LungsError::Refused("current exact mounted grant denied".into()))
+                .map_err(|_| CallError::Refused("current exact mounted grant denied".into()))
         })
     }
     fn authorize(
@@ -1767,25 +1791,25 @@ impl LocalExecutor for FuseExecutor {
         plugin: &str,
         method: &str,
         declaration: &MethodDecl,
-    ) -> Result<(), LungsError> {
+    ) -> Result<(), CallError> {
         self.handle.block_on(async {
             self.caller
                 .authority
                 .revalidate()
                 .await
-                .map_err(|_| LungsError::Refused("native mounted identity changed".into()))?;
+                .map_err(|_| CallError::Refused("native mounted identity changed".into()))?;
             let (_, actual) = self.runtime.pinned_method(plugin, method).map_err(|_| {
-                LungsError::Refused("sealed mounted declaration unavailable".into())
+                CallError::Refused("sealed mounted declaration unavailable".into())
             })?;
             if !same_declaration(&actual, declaration) {
-                return Err(LungsError::Refused(
+                return Err(CallError::Refused(
                     "sealed mounted declaration changed".into(),
                 ));
             }
             self.runtime
                 .authorize_nested(&self.caller, plugin, method)
                 .await
-                .map_err(|_| LungsError::Refused("current exact mounted grant denied".into()))
+                .map_err(|_| CallError::Refused("current exact mounted grant denied".into()))
         })
     }
     fn bind_call(
@@ -1795,13 +1819,13 @@ impl LocalExecutor for FuseExecutor {
         method: &str,
         schema_hash: &str,
         declaration: &MethodDecl,
-    ) -> Result<Box<dyn BoundLocalCall>, LungsError> {
+    ) -> Result<Box<dyn BoundLocalCall>, CallError> {
         let (_, actual) = self
             .runtime
             .pinned_method(plugin, method)
-            .map_err(|_| LungsError::Refused("sealed binding declaration unavailable".into()))?;
+            .map_err(|_| CallError::Refused("sealed binding declaration unavailable".into()))?;
         if !same_declaration(&actual, declaration) {
-            return Err(LungsError::Refused(
+            return Err(CallError::Refused(
                 "sealed binding declaration changed".into(),
             ));
         }
@@ -1810,9 +1834,9 @@ impl LocalExecutor for FuseExecutor {
             .fuse_calls()
             .pending
             .lock()
-            .map_err(|_| LungsError::Executor("private binding owner unavailable".into()))?;
+            .map_err(|_| CallError::Executor("private binding owner unavailable".into()))?;
         let call = calls.get(&token).ok_or_else(|| {
-            LungsError::Refused("private binding absent or already consumed".into())
+            CallError::Refused("private binding absent or already consumed".into())
         })?;
         if call.mount != self.mount
             || call.target.plugin_id != plugin
@@ -1823,7 +1847,7 @@ impl LocalExecutor for FuseExecutor {
             || call.caller.session_id != self.caller.session_id
             || call.caller.session_genesis != self.caller.session_genesis
         {
-            return Err(LungsError::Refused(
+            return Err(CallError::Refused(
                 "private binding differs from actual mounted identity/target".into(),
             ));
         }
@@ -1831,11 +1855,11 @@ impl LocalExecutor for FuseExecutor {
             .0
             .compare_exchange(REGISTERED, BOUND, Ordering::AcqRel, Ordering::Acquire)
             .map_err(|_| {
-                LungsError::Refused("private binding cannot be transferred or replayed".into())
+                CallError::Refused("private binding cannot be transferred or replayed".into())
             })?;
         let call = calls
             .remove(&token)
-            .ok_or_else(|| LungsError::Refused("private binding already consumed".into()))?;
+            .ok_or_else(|| CallError::Refused("private binding already consumed".into()))?;
         Ok(Box::new(PreparedExecutor {
             runtime: self.runtime.clone(),
             mount_caller: self.caller.clone(),
@@ -1849,10 +1873,10 @@ impl LocalExecutor for FuseExecutor {
         _method: &'a MethodDecl,
         arguments: Value,
         operation_id: &'a str,
-    ) -> Pin<Box<dyn Future<Output = Result<Value, LungsError>> + Send + 'a>> {
+    ) -> Pin<Box<dyn Future<Output = Result<Value, CallError>> + Send + 'a>> {
         Box::pin(async move {
             let operation = uuid::Uuid::parse_str(operation_id)
-                .map_err(|_| LungsError::Executor("operation id is not canonical".into()))?;
+                .map_err(|_| CallError::Executor("operation id is not canonical".into()))?;
             let mut caller = self.caller.clone();
             if plugin_id == "identity_sled"
                 && method_name == op_plugins::state_plugins::identity_sled::RETIRE_GNOPPIX_CRD
@@ -1861,7 +1885,7 @@ impl LocalExecutor for FuseExecutor {
             }
             if crate::runtime_desktop::policy::is_settings(plugin_id, method_name) {
                 caller.settings_mount = Some(SettingsMount::new(&self.runtime, self.mount, operation)
-                    .map_err(|_| LungsError::Refused("direct settings mount required".into()))?);
+                    .map_err(|_| CallError::Refused("direct settings mount required".into()))?);
             }
             let completed = self
                 .runtime
@@ -1872,12 +1896,12 @@ impl LocalExecutor for FuseExecutor {
                 .receipt
                 .validate_attribution(plugin_id, method_name)
                 .map_err(|_| {
-                    LungsError::OutcomeUnknown(format!(
+                    CallError::OutcomeUnknown(format!(
                         "operation_id={operation_id}; runtime receipt is invalid"
                     ))
                 })?;
             if completed.receipt.operation_id != operation_id {
-                return Err(LungsError::OutcomeUnknown(format!(
+                return Err(CallError::OutcomeUnknown(format!(
                     "operation_id={operation_id}; runtime receipt operation mismatch"
                 )));
             }
@@ -1888,10 +1912,10 @@ impl LocalExecutor for FuseExecutor {
             if crate::runtime_desktop::policy::is_settings(plugin_id, method_name)
                 && !self.runtime.fuse_calls().contains_mount(self.mount)
             {
-                return Err(LungsError::OutcomeUnknown("desktop settings mount changed".into()));
+                return Err(CallError::OutcomeUnknown("desktop settings mount changed".into()));
             }
             serde_json::to_value(&completed.receipt).map_err(|error| {
-                LungsError::OutcomeUnknown(format!(
+                CallError::OutcomeUnknown(format!(
                     "operation_id={operation_id}; runtime receipt cannot be encoded: {error}"
                 ))
             })
@@ -1968,25 +1992,25 @@ impl LocalExecutor for FuseExecutor {
     }
 }
 
-/// Same canonical classification as the lungs socket's `runtime_error`: only
+/// Same canonical classification as the plugins bus `runtime_error`: only
 /// the class and the operation locator cross to the writer.
-fn runtime_error(error: &RuntimeError, operation: uuid::Uuid) -> LungsError {
+fn runtime_error(error: &RuntimeError, operation: uuid::Uuid) -> CallError {
     if error.outcome_unknown() {
-        LungsError::OutcomeUnknown(format!(
+        CallError::OutcomeUnknown(format!(
             "operation_id={operation}; canonical execution did not establish disclosure; do not retry automatically"
         ))
     } else if error.is_denied() {
-        LungsError::Refused(format!(
+        CallError::Refused(format!(
             "method admission refused; operation_id={operation}"
         ))
     } else if error.failed_before_effect() {
-        LungsError::Unsupported(format!(
+        CallError::Unsupported(format!(
             "method_failed_before_effect; operation_id={operation}"
         ))
     } else if error.is_unsupported() {
-        LungsError::Unsupported(format!("method not admitted; operation_id={operation}"))
+        CallError::Unsupported(format!("method not admitted; operation_id={operation}"))
     } else {
-        LungsError::OutcomeUnknown(format!(
+        CallError::OutcomeUnknown(format!(
             "operation_id={operation}; canonical runtime failed; do not retry automatically"
         ))
     }
@@ -2007,7 +2031,7 @@ impl BoundLocalCall for PreparedExecutor {
         method: String,
         declaration: MethodDecl,
         arguments: Value,
-    ) -> Pin<Box<dyn Future<Output = Result<Value, LungsError>> + Send>> {
+    ) -> Pin<Box<dyn Future<Output = Result<Value, CallError>> + Send>> {
         let bridge = match &self.call.completed {
             PreparedCompletion::Desktop(_, handle) => Some(handle.clone()),
             PreparedCompletion::Private(_) => None,
@@ -2081,7 +2105,7 @@ impl BoundLocalCall for PreparedExecutor {
                     match serde_json::to_value(&completed.receipt) {
                         Ok(wire) => {
                             if !call.completed.send(Ok(completed)) && mounted_desktop {
-                                return Err(LungsError::OutcomeUnknown(format!(
+                                return Err(CallError::OutcomeUnknown(format!(
                                     "operation_id={operation}; mounted completion was not confirmed"
                                 )));
                             }
@@ -2109,7 +2133,7 @@ impl BoundLocalCall for PreparedExecutor {
             None => Box::pin(execute),
             Some(handle) => Box::pin(async move {
                 handle.spawn(execute).await.map_err(|_| {
-                    LungsError::OutcomeUnknown("desktop execution owner ended".into())
+                    CallError::OutcomeUnknown("desktop execution owner ended".into())
                 })?
             }),
         }
@@ -2190,7 +2214,7 @@ impl Drop for LocalMounts {
 async fn start_identity_mounts(runtime: Arc<Runtime>, spec: &FuseMountSpec) -> Result<LocalMounts> {
     let catalog_dir = runtime.catalog_dir().to_path_buf();
     let state_dir = op_core::projection_shm::shm_state_dir();
-    let (caller, binding) = resolve_container(&catalog_dir, &state_dir, &spec.container).await?;
+    let (caller, binding) = resolve_container(&runtime, &state_dir, &spec.container).await?;
     let owner = match spec.call_owner_uid {
         Some(uid) => uid,
         None => native_root_uid(binding.init_pid)?,
@@ -2457,7 +2481,7 @@ pub(crate) async fn invoke_bound(
     let sled = committed_sled(runtime.catalog_dir(), &state_dir, &caller.session_id)
         .await
         .map_err(|_| invocation_failure(operation, &state))?;
-    let binding = container_binding(&sled)
+    let binding = container_binding(runtime.identity_store(), &sled)
         .await
         .map_err(|_| invocation_failure(operation, &state))?;
     let identity = authored_identity(runtime.catalog_dir(), &state_dir, &caller.session_id)
@@ -2553,7 +2577,7 @@ impl Runtime {
             .await
             .map_err(RuntimeError::from)?;
         let (mut caller, _) = resolve_container(
-            self.catalog_dir(),
+            self,
             &op_core::projection_shm::shm_state_dir(),
             container,
         )

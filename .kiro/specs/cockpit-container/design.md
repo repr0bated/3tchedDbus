@@ -51,7 +51,7 @@ immutable Seed, writable Leaf, and exactly these seven Btrfs subvolumes: `@`,
 
 The design adds no cockpit creation, clone, rename, reimage, rebuild, reseed,
 repurpose, or duplicate path. It adds no grant or credential authority. It
-uses the pinned identity, lifecycle, 3tched-fs, PluginV1, lungs, backend,
+uses the pinned identity, lifecycle, 3tched-fs, PluginV1, backend,
 op-execution-tracker, and receipt interfaces as they exist. Source changes to
 pinned dependencies are excluded except for separately authorized removal of
 legacy chat code and the minimum separately authorized decoupling needed to
@@ -102,7 +102,7 @@ or threetched view, follows this evidence path:
 ```text
 Operation_File
   -> 3tched-fs
-  -> PluginV1 over the existing lungs path
+  -> PluginV1.CallWithOperationId on the bound connection
   -> backend plugin dispatch
   -> op-execution-tracker Attempt_Record
   -> backend outcome
@@ -124,12 +124,11 @@ provider, or persistence design. Cockpit glue supplies the existing identity,
 both mounted views, and the strict Tool_Call evidence policy.
 
 The product has no direct op-dbus, D-Bus, backend-store, SHM, container-runtime,
-or lungs client. The D-Bus/PluginV1 work beneath 3tched-fs is a pinned internal
+or plugins-bus client. The D-Bus/PluginV1 work beneath 3tched-fs is a pinned internal
 implementation detail, not an interface available to cockpit code. Product code
 contains no MCP server, client, transport, or tool source. The integration adds
 no socket, listener, proxy device, network interface, shared host directory,
-or inbound network door. The existing lungs socket remains the cockpit's only
-host channel.
+or inbound network door. Only the mount daemon accesses the plugins bus.
 
 ## Research Findings and Design Decisions
 
@@ -145,7 +144,7 @@ Read-only design inspection used these sources:
 - `/srv/git/odbus-verified/crates/_3tched-fs/src/fuse_fs.rs` for FUSE call-file
   execution and terminal diagnostics;
 - `/srv/git/odbus-verified/crates/_3tched-fs/src/dispatch.rs` for schema
-  validation, operation-ID creation, lungs binding, PluginV1
+  validation, operation-ID creation, CallerV1 binding, PluginV1
   `CallWithOperationId`, receipt validation, and unknown-outcome handling;
 - `/srv/git/odbus-verified/crates/op-state-store/src/method_receipt.rs` for the
   existing receipt fields and attempt/terminal event proofs;
@@ -433,8 +432,7 @@ flowchart LR
   Route -->|/usr/bin/threetched| VT[/run/mounts/threetchedFS Operation_File]
   V3 --> FS[3tched-fs]
   VT --> FS
-  FS --> Lungs[Existing lungs path]
-  Lungs --> PluginV1[PluginV1 CallWithOperationId]
+  FS --> PluginV1[PluginV1.CallWithOperationId]
   PluginV1 --> Backend[Backend plugin dispatch]
   Backend --> Attempt[Attempt_Record]
   Attempt --> Outcome[Backend outcome]
@@ -457,7 +455,7 @@ sequenceDiagram
   participant C as Chat_Interface / CockpitChatGlue
   participant R as DualViewRegistry
   participant F as Matching FUSE view
-  participant P as 3tched-fs + PluginV1/lungs
+  participant P as 3tched-fs + PluginV1
   participant B as Backend
   participant T as op-execution-tracker
   participant E as TrackerEvidenceEvaluator
@@ -1402,7 +1400,7 @@ After deployment and explicit owner request, scoped checks verify:
   chat code;
 - the main identity, `ctl_plane_chatbot`, and threetched services remain;
 - `ctl_plane_chatbot` has no dependency on threetched-service internals;
-- no direct SHM, D-Bus, backend-store, lungs, or raw container-runtime client
+- no direct SHM, D-Bus, backend-store, or raw container-runtime client
   exists in cockpit or Chat_Interface product code;
 - no alternate-view or alternate-transport fallback exists;
 - no product MCP dependency, import, server, client, transport, or tool source

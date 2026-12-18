@@ -53,8 +53,8 @@ impl Carrier {
         schema_hash: &str,
         declaration: &MethodDecl,
         exchange: DesktopExchange,
-    ) -> Result<Box<dyn BoundLocalCall>, LungsError> {
-        let denied = || LungsError::Refused("mounted desktop binding unavailable".into());
+    ) -> Result<Box<dyn BoundLocalCall>, CallError> {
+        let denied = || CallError::Refused("mounted desktop binding unavailable".into());
         let mount = self.runtime.fuse_calls().select(&self.binding).map_err(|_| denied())?;
         let (pinned, method) = self.runtime.pinned_method(PLUGIN_NAME, OPEN).map_err(|_| denied())?;
         if mount.key != self.mount || mount.instance != instance

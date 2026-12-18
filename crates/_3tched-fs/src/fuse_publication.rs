@@ -84,7 +84,7 @@ impl TypedFuse {
     pub(super) fn is_publication(&self, ino: u64) -> bool { self.namespace.node(ino).is_some_and(Files::is_node) }
     pub(super) fn publication_open(&mut self, ino: u64, uid: u32, flags: i32, reply: ReplyOpen) {
         if flags & libc::O_ACCMODE != libc::O_RDONLY || !self.caller_allowed(uid) { reply.error(EACCES); return; }
-        let (Some(lungs @ (Lungs::Socket{..} | Lungs::Local(_))), ProjectionTarget::View(view), Some(rt)) = (self.lungs.clone(), self.namespace.target.clone(), self.publications.rt.clone()) else { reply.error(EACCES); return; };
+        let (Some(route), ProjectionTarget::View(view), Some(rt)) = (self.route.clone(), self.namespace.target.clone(), self.publications.rt.clone()) else { reply.error(EACCES); return; };
         let slot = match self.slots.take(1, HANDLE_LIMIT) { Ok(s) => s, Err(e) => { reply.error(e); return; } };
         let fh = self.next_handle();
         let store = self.store.clone();
@@ -97,10 +97,9 @@ impl TypedFuse {
                 let view = store.read_view(&view).map_err(|_| ESTALE)?;
                 let hash = &view.source_catalog_hash;
                 let generation = view.source_catalog_generation;
-                let source = match lungs {
-                    Lungs::Socket {path,session} => dispatch::publication(&path,&session,hash,generation).await?,
-                    Lungs::Local(executor) => executor.publication(hash,generation).await?,
-                    Lungs::Credential{..} => return Err(EACCES),
+                let source = match route {
+                    CallRoute::Bus {address,session} => dispatch::publication(&address,&session,hash,generation).await?,
+                    CallRoute::Local(executor) => executor.publication(hash,generation).await?,
                 };
                 let mut selected = Selected { source, bytes:None, budget, store, catalog, view, selected:None, ready:ready.clone() };
                 selected.check().await?;

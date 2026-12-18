@@ -14,7 +14,7 @@ Source material:
   notes in `research_notes/ZeroClaw gateway vs MCP tool calling/` (pinned
   ZeroClaw v0.8.4, commit `a56c345d`, read from source; nothing run).
 - AGENTS.md "MCP retired", and its exception recorded 2026-12-06 (`87d0fdd7`).
-- Patch review of `vendor/threetched/patches/0001-native-stateless-lungs-admission.patch`
+- Review of the former native-generation admission patch
   (HANDOFF row `zeroclaw-mcp-chat-20261206`).
 
 Related specs. This spec replaces the chat path they describe where it says
@@ -121,7 +121,7 @@ for any gateway client, so that we carry no fork and no second credential.
 
 1. The release SHALL build `threetched` from the pinned upstream source with
    no patches. `vendor/threetched/build-threetched.sh` SHALL NOT apply
-   `0001-native-stateless-lungs-admission.patch`, and the emitted manifest
+   a native-generation admission patch, and the emitted manifest
    SHALL NOT carry `patches.native_generation_sha256`.
 2. The runtime config SHALL set `[gateway] require_pairing = false`,
    `host = "127.0.0.1"`, `allow_public_bind = false` and

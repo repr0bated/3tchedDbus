@@ -21,6 +21,11 @@ SOURCE_OPTIONAL_INPUTS=(vendor .cargo rust-toolchain rust-toolchain.toml
     deploy/config/threetched-skills/default/ui-authoring/sources.json
     deploy/config/toolsets/cognitive.toolsets.json
     deploy/runit/libexec-3tched/emqx-prepare
+    deploy/runit/libexec-3tched/mount-3tchedfs-host-session
+    deploy/runit/op-session-bus/run
+    deploy/runit/op-session-bus/check
+    deploy/runit/op-grpc-bridge/run
+    deploy/runit/op-grpc-bridge/check
     deploy/runit/libexec-3tched/opdbus-rundirs-up
     deploy/runit/enabled-services
     deploy/runit/op-browser-route-adapter
@@ -74,11 +79,11 @@ capture_pair() {
 }
 # Cargo --exclude does not clean prior builds. Both the visible target and
 # the directory under its bind mount can survive across Golden releases.
-RETIRED_CHAT_BINARIES=(chat-route op-chat-responder)
+RETIRED_BINARIES=(chat-route op-chat-responder rust-network-mgr rust-network-mgr-mcp)
 record_build_receipt() {
     local digest=$1 commit=$2 dirty=$3 artifacts='{}' path name sha tmp partial
     [[ $(source_digest "$SOURCE_REPO") == "$digest" ]] || die 'source changed during the build; receipt refused'
-    for name in "${RETIRED_CHAT_BINARIES[@]}"; do
+    for name in "${RETIRED_BINARIES[@]}"; do
         rm -f -- "$WORK$NATIVE_ARTIFACT_DIR/$name" || die "cannot retire $name"
     done
     while IFS= read -r -d '' path; do
@@ -106,7 +111,7 @@ verify_build_receipt() {
     # Historical snapshots still verify every original pin. A new seal or
     # cut must not accept a pre-retirement build or a repopulated target.
     if [[ -n $source_root ]]; then
-        for name in "${RETIRED_CHAT_BINARIES[@]}"; do
+        for name in "${RETIRED_BINARIES[@]}"; do
             [[ ! -e $base$NATIVE_ARTIFACT_DIR/$name && ! -L $base$NATIVE_ARTIFACT_DIR/$name ]] ||
                 die "retired artifact in build target: $name"
         done
@@ -129,6 +134,7 @@ verify_release_inputs() {
     # A root-executed first-install service is accepted only when its binary,
     # immutable unit and lifecycle declaration are pinned by the same receipt.
     browser_route_verify_release_provenance "$base"
+    plugin_bus_verify "$base" "$source_root"
 }
 # fstab binds /var/lib/golden-build/target onto $WORK/opt/op-build/target.
 # A snapshot of the OS subvolume does not include that mount, so the receipt
@@ -170,7 +176,7 @@ stage_mounted_target_artifacts() {
             mv -T -- "$release/.$name.tmp" "$release/$name"
         done
         sync -f "$release"
-    ' bash "$parent" "$release" "$stage" "${RETIRED_CHAT_BINARIES[@]}" || die 'could not copy receipt artifacts under the target bind'
+    ' bash "$parent" "$release" "$stage" "${RETIRED_BINARIES[@]}" || die 'could not copy receipt artifacts under the target bind'
     rm -rf -- "$stage"
     log "copied receipt artifacts onto the directory under the target bind"
 }

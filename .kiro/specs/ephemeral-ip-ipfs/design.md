@@ -140,10 +140,9 @@ through the private swarm. Those three never cross.
 `plugins/<plugin>/{object.blob.json, schema.json, value.json,
 capabilities.json, object.hash, data/, operations/<method>/}`, with
 `input.schema.json`, `output.schema.json`, `metadata.json` per method and a
-`call` file (`NodeKind::CallFile`) on lungs mounts. A complete JSON write is
-submitted on flush or release and the result is read back on the same handle
-(`readable_bytes` in `crates/_3tched-fs/src/fuse_fs.rs`). Dispatch goes
-through `RegisterCurrentSender` then `CallWithOperationId`
+`call` file (`NodeKind::CallFile`) on a callable mount. Write the JSON request,
+`fsync`, and read the receipt on the same handle. The mount daemon binds the
+caller through `CallerV1` and dispatches via `PluginV1.CallWithOperationId` on the bound connection
 (`crates/_3tched-fs/src/dispatch.rs`).
 
 **Assumed** paths for this feature, on the `3tched` surface only:
@@ -239,8 +238,8 @@ uses ct-egress and leaves the mux inbound-only. See Open question 3.
 
 ### Identity and trust (Found)
 
-- Owner: `MountIdentity` (`HostSession { session }`, `GuestKernel`,
-  `Credential`, `Unbound`) on the mount. The bridge resolves it to one
+- Owner: the mount’s bound caller (`HostSession`, `GuestKernel` or
+  `ContainerBound`); `Unbound` cannot dispatch. The bridge resolves the caller to one
   `ContainerIdentitySled` (`session_id`, `active`, `expires_at`,
   `sealed_id`, `principal_kind`).
 - SID1 (`crates/op-identity/src/sealed_id.rs`) stays the session identity.
@@ -318,7 +317,7 @@ cheap insurance.
 
 | Condition | Result | Requirement |
 | --- | --- | --- |
-| Mount is `Unbound` or has no lungs | Refuse, no `call` file or `Unbound` error | 1.5, 2.2 |
+| Mount is `Unbound` or has no dispatch route | Refuse, no `call` file or `Unbound` error | 1.5, 2.2 |
 | Sled inactive or expired | `owner_inactive` | 2.4 |
 | Schema invalid | Validation error on the same handle | 1.4 |
 | No address source available | `no_address_source`; never the host public IPv4 | 3.5 |
@@ -344,7 +343,7 @@ one cargo process at a time, per `.kiro/steering/subagent-cargo.md`.
   public IPv4 is never returned; no source means a typed error.
 - Unit, record: `LeaseRecord` serialization contains no `session_id`, SID1,
   OIA1, uid or container name.
-- Namespace: a lungs mount on `3tched` shows the five `call` files; a view
+- Namespace: a callable mount on `3tched` shows the five `call` files; a view
   mount shows none; a `threetched` mount has no `ephemeral_address`.
 - IPFS: two in-memory private nodes with the same test swarm key publish and
   fetch a lease view; a tampered block is rejected (extends the existing

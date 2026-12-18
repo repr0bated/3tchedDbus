@@ -1,0 +1,156 @@
+# Sourced by golden.sh. The daemon, launcher and mount adapter are a single
+# release input: never run a script from the mutable checkout during activation.
+PLUGIN_BUS_STAGE=/opt/op-build/plugin-bus
+PLUGIN_BUS_FILES=(op-session-bus/run op-session-bus/check op-grpc-bridge/run op-grpc-bridge/check
+    libexec-3tched/mount-3tchedfs-host-session)
+
+plugin_bus_script() {
+    [[ -f $1 && ! -L $1 && $(realpath -e -- "$1") == "$1" && $(stat -c %u:%g:%a:%h -- "$1") == 0:0:755:1 ]]
+}
+
+plugin_bus_copy() {
+    local src=$1 dest=$2 tmp
+    tmp=$(mktemp "${dest%/*}/.golden-bus.XXXXXX") || return 1
+    install -m 0755 -- "$src" "$tmp" && mv -T -- "$tmp" "$dest" || { rm -f -- "$tmp"; return 1; }
+}
+
+plugin_bus_build() {
+    local receipt=$WORK/opt/op-build/execution-receipt.json src dst file pins='{}' tmp
+    [[ $APPLY == 1 ]] || { would 'stage session bus, bridge launcher and mount adapter'; return; }
+    for file in "${PLUGIN_BUS_FILES[@]}"; do
+        src=$SOURCE_REPO/deploy/runit/$file
+        dst=$WORK$PLUGIN_BUS_STAGE/$file
+        [[ -f $src && -x $src && $(realpath -e -- "$src") == "$src" ]] || die "invalid release input: $file"
+        br_prepare_contained_parent "$WORK" "$dst" || die "unsafe staging path: $dst"
+        plugin_bus_copy "$src" "$dst"
+        pins=$(jq -c --arg file "$file" --arg sha "$(act_sha "$dst")" '.[$file]=$sha' <<<"$pins")
+    done
+    tmp=$(mktemp "$WORK/opt/op-build/.execution-receipt.XXXXXX")
+    jq --argjson pins "$pins" '.plugin_bus=$pins' "$receipt" >"$tmp"
+    sync -f "$tmp"; mv -T -- "$tmp" "$receipt"; sync -f "$WORK/opt/op-build"
+}
+
+plugin_bus_verify() {
+    local root=$1 source=${2:-} receipt=$1/opt/op-build/execution-receipt.json file path sha
+    if ! jq -e 'has("plugin_bus")' "$receipt" >/dev/null; then
+        # Historical releases carry no launcher pin; they can only recover
+        # through their own journal, not by inheriting the new launcher.
+        [[ -z $source || ! -e $source/deploy/runit/op-session-bus/run ]] || die 'missing session bus receipt'
+        return 0
+    fi
+    for file in "${PLUGIN_BUS_FILES[@]}"; do
+        path=$root$PLUGIN_BUS_STAGE/$file
+        plugin_bus_script "$path" || die "unsafe release script: $file"
+        sha=$(jq -er --arg file "$file" '.plugin_bus[$file]' "$receipt") || die "missing script pin: $file"
+        [[ $(act_sha "$path") == "$sha" ]] || die "release script changed: $file"
+        [[ -z $source ]] || cmp -s -- "$source/deploy/runit/$file" "$path" || die "script source changed: $file"
+    done
+}
+
+# Never cut the bridge out from under a running identity whose only transport
+# belongs to the previous release. Presence of an additional disk is not proof
+# that the guest's client was upgraded. Do not edit guest devices here.
+plugin_bus_preflight() {
+    local unsupported=${1:-/run/opdbus/lungs}
+    incus list --project default --format json | jq -e --arg old "$unsupported" '
+        def under($p): . == $p or startswith($p + "/");
+        def incompatible:
+            .type == "disk" and
+            any([(.source // ""), (.path // "")][]; under($old) or under($old | sub("^/run/"; "/run/mounts/")));
+        type == "array" and all(.[];
+            (.status | type == "string") and
+            (.status != "Running" or
+                ((.expanded_devices | type == "object") and all(.expanded_devices[]; incompatible | not))))
+    ' >/dev/null || die 'guest transport preflight failed; coordinate approved guest migration before switching the bridge'
+}
+plugin_bus_snapshot() {
+    local BR_SERVICE=op-session-bus snapshot=$TXN/plugin-bus prior enabled unit bridge part
+    local receipt=$LIVE/opt/op-build/execution-receipt.json
+    [[ -f $receipt ]] || return 0
+    if jq -e 'has("plugin_bus")' "$receipt" >/dev/null; then
+        plugin_bus_preflight
+        PLUGIN_BUS_CANDIDATE=$LIVE$PLUGIN_BUS_STAGE
+        if [[ -f $TXN/fuse-3tchedFS/identity.json ]]; then
+            # Verify the exact selectors against the currently mounted owner
+            # before interrupting service. Never bootstrap them from metadata.
+            local selector
+            for selector in /etc/op-dbus/human-session /etc/op-dbus/human-call-owner-uid; do
+                [[ -f $selector && $(realpath -e -- "$selector") == "$selector" &&
+                    $(stat -c %u:%g:%a:%h -- "$selector") =~ ^0:0:[46]00:1$ ]] || die 'protected host selectors required'
+            done
+            timeout 10 jq -e --rawfile session /etc/op-dbus/human-session --rawfile uid /etc/op-dbus/human-call-owner-uid '
+                .mount_identity.kind == "host_session" and .mount_identity.session == ($session | rtrimstr("\\n")) and
+                (.local_call_owner_uid | tostring) == ($uid | rtrimstr("\\n"))
+            ' /run/mounts/3tchedFS/.3tchedfs.json >/dev/null || die 'host selectors do not match the mounted owner'
+        fi
+        command -v dbus-daemon >/dev/null && command -v busctl >/dev/null || die 'shared bus requires dbus-daemon and busctl'
+    elif [[ -f $TXN/ledger.before ]] && prior=$(jq -er '.active.plugin_bus_transaction // empty' "$TXN/ledger.before"); then
+        [[ $prior == "$ROOT"/golden-transition.* && ${prior##*/} =~ ^golden-transition\.[a-zA-Z0-9]+$ &&
+            $(realpath -e -- "$prior") == "$prior" && $(stat -c %u:%a "$prior") == 0:700 &&
+            $(jq -er .live.path "$prior/state.before") == "$LIVE" ]] || die 'rollback launcher journal does not match the selected release'
+        PLUGIN_BUS_CANDIDATE=$prior/plugin-bus
+        plugin_bus_preflight /run/opdbus/bus
+    else
+        return 0
+    fi
+    grep -qxF op-grpc-bridge "$TXN"/service-*/service || die 'shared bus activation requires the enabled bridge owner'
+    bridge=$(realpath -e -- "$ACT_ENABLED_DIR/op-grpc-bridge")
+    [[ $bridge == "$ACT_SV_DIR/op-grpc-bridge" && $(stat -c %u:%g:%a "$bridge") == 0:0:755 ]] || die 'unexpected active bridge directory'
+    mkdir -m 0700 -- "$snapshot" "$snapshot/op-grpc-bridge"
+    for part in run check; do
+        plugin_bus_script "$bridge/$part" || die "unsafe prior bridge $part"
+        cp -p -- "$bridge/$part" "$snapshot/op-grpc-bridge/$part"
+    done
+    enabled=$(br_enabled); unit=$(br_host_unit)
+    if [[ ! -e $enabled && ! -L $enabled && ! -e $unit && ! -L $unit ]]; then
+        touch "$snapshot/bus-absent"
+    else
+        [[ -L $enabled && $(readlink -- "$enabled") == "$unit" && ! -e $unit/down && ! -L $unit/down &&
+            $(stat -c %u:%g:%a "$unit") == 0:0:755 && -n $(act_pid "$BR_SERVICE") ]] || die 'refusing foreign or disabled session bus'
+        mkdir -m 0700 -- "$snapshot/op-session-bus"
+        for part in run check; do
+            plugin_bus_script "$unit/$part" || die "unsafe session bus $part"
+            cp -p -- "$unit/$part" "$snapshot/op-session-bus/$part"
+        done
+    fi
+}
+
+# Called with the bridge quiesced, for both forward installation and recovery.
+plugin_bus_install() {
+    local BR_SERVICE=op-session-bus source=$1 enabled unit bridge part
+    enabled=$(br_enabled); unit=$(br_host_unit)
+    bridge=$(realpath -e -- "$ACT_ENABLED_DIR/op-grpc-bridge") || return 1
+    [[ $bridge == "$ACT_SV_DIR/op-grpc-bridge" ]] || return 1
+    for part in run check; do
+        plugin_bus_script "$source/op-grpc-bridge/$part" || return 1
+        plugin_bus_copy "$source/op-grpc-bridge/$part" "$bridge/$part" || return 1
+    done
+    sync -f "$bridge" || return 1
+    if [[ -f $source/bus-absent ]]; then
+        br_disable_live || return 1
+        [[ ! -e $unit && ! -L $unit ]] && return 0
+        [[ -d $unit && ! -L $unit && $(realpath -e "$unit") == "$unit" ]] || return 1
+        mountpoint -q "$unit" && return 1
+        # The bus has no logger/finish script. Remove only the two installed
+        # files and runsv's detached control directory, never a foreign unit.
+        if [[ -d $unit/supervise && ! -L $unit/supervise ]]; then
+            mountpoint -q "$unit/supervise" && return 1
+            rm -f -- "$unit"/supervise/{control,lock,ok,pid,stat,status} || return 1
+            rmdir -- "$unit/supervise" || return 1
+        fi
+        rm -f -- "$unit/run" "$unit/check" && rmdir -- "$unit"
+        return
+    fi
+    br_prepare_sv_root || return 1
+    [[ ! -L $unit ]] || return 1
+    if [[ ! -e $unit ]]; then mkdir -m 0755 -- "$unit" || return 1; fi
+    if ! cmp -s -- "$source/op-session-bus/run" "$unit/run" || ! cmp -s -- "$source/op-session-bus/check" "$unit/check"; then
+        if [[ -L $enabled ]]; then tx_stop_service "$enabled" || return 1; fi
+        for part in run check; do
+            plugin_bus_script "$source/op-session-bus/$part" || return 1
+            plugin_bus_copy "$source/op-session-bus/$part" "$unit/$part" || return 1
+        done
+        sync -f "$unit" || return 1
+    fi
+    br_enable_live && br_wait_ready "$enabled"
+}

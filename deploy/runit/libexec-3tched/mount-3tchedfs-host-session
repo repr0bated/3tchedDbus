@@ -2,8 +2,8 @@
 # Foreground runit owner, host-session variant of the opdbus-fuse-bootstrap
 # adapter. Same interface (run|check 3tchedFS|threetched) and checks, but the
 # 3tchedFS view mounts as the recorded host identity: the session and local
-# call owner come from the root-only selectors /etc/op-dbus/human-lungs-session
-# and /etc/op-dbus/human-lungs-call-owner-uid (the same files and rules as
+# call owner come from the root-only selectors /etc/op-dbus/human-session
+# and /etc/op-dbus/human-call-owner-uid (the same files and rules as
 # deploy/runit/libexec-3tched/mount-3tchedfs). threetched keeps guest_kernel.
 # Both views mirror the same authoritative runtime SHM.
 set -eu
@@ -42,14 +42,15 @@ owner_uid=
 if [ "$name" = 3tchedFS ]; then
     protected_file() {
         [ -f "$1" ] && [ ! -L "$1" ] || return 1
-        case "$(stat -c '%u:%g:%a' "$1")" in 0:0:400|0:0:600) return 0 ;; *) return 1 ;; esac
+        case "$(stat -c '%u:%g:%a:%h' "$1")" in 0:0:400:1|0:0:600:1) return 0 ;; *) return 1 ;; esac
     }
-    session_file=/etc/op-dbus/human-lungs-session
-    owner_file=/etc/op-dbus/human-lungs-call-owner-uid
-    protected_file "$session_file" && protected_file "$owner_file" || fail 'unsafe or absent host identity selection'
-    session=$(tr -d '[:space:]' <"$session_file")
-    printf '%s\n' "$session" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' || fail 'invalid session'
-    owner_uid=$(tr -d '[:space:]' <"$owner_file")
+    session_file=/etc/op-dbus/human-session
+    owner_file=/etc/op-dbus/human-call-owner-uid
+    [ ! -L /etc/op-dbus ] && [ "$(stat -c '%u:%g:%a' /etc/op-dbus)" = 0:0:755 ] &&
+        protected_file "$session_file" && protected_file "$owner_file" || fail 'unsafe or absent host identity selection'
+    session=$(cat "$session_file")
+    [ "${#session}" = 36 ] && printf '%s\n' "$session" | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' || fail 'invalid session'
+    owner_uid=$(cat "$owner_file")
     case "$owner_uid" in ''|*[!0-9]*) fail 'invalid local caller UID' ;; esac
     [ "$owner_uid" = "$(id -u jeremy)" ] || fail 'local operator UID changed'
     identity=host_session
@@ -131,12 +132,12 @@ if [ "$identity" = host_session ]; then
     # The bridge binds this root host peer to the selected committed session;
     # no credential is injected and readiness does not wait on the bridge.
     exec "$binary" --store "$store" mount --fs-name "$name" --surface "$surface" \
-        --catalog "$catalog" --state "$state" --lungs-socket /run/opdbus/lungs/lungs.sock \
-        --lungs-session "$session" --call-owner-uid "$owner_uid" \
+        --catalog "$catalog" --state "$state" --bus \
+        --session "$session" --call-owner-uid "$owner_uid" \
         --allow-other --auto-unmount "$mount_path"
 fi
 # GuestKernel derives the container identity from the actual native peer.
 # No credential/session injection or eager bridge/socket readiness prerequisite.
 exec "$binary" --store "$store" mount --fs-name "$name" --surface "$surface" \
-    --catalog "$catalog" --state "$state" --lungs-socket /run/opdbus/lungs/lungs.sock \
+    --catalog "$catalog" --state "$state" --bus \
     --allow-other --auto-unmount "$mount_path"

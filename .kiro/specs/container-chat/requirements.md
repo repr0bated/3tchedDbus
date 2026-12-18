@@ -120,7 +120,8 @@ written down, so that a later edit does not merge the three repos.
    cognitive layer, and 3tchedFS.
 3. WHEN chat selects a model, provider, or skill THEN it SHALL call the
    threetched binary.
-4. WHEN chat uses lungs THEN it SHALL connect to the one 3tched socket and
-   SHALL NOT bind its own listener.
+4. WHEN chat calls the bridge THEN it SHALL use the mounted 3tchedFS views.
+   The guest mount SHALL bind with `CallerV1.BindCurrentContainer` and call
+   `PluginV1.CallWithOperationId` on that same connection. Chat SHALL NOT add a listener.
 5. The network SHALL remain the proof transport to `10.0.0.2:8090` and
    SHALL NOT gain chat, the binary, or the gate.

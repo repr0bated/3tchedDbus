@@ -506,7 +506,7 @@ commits and pushes to other branches; `git config core.hooksPath .githooks` must
 ## Ingress, tracker and egress (owner, 2026-11-22)
 
 - The door is the sole ingress. Every tool/method call, whatever its origin or
-  caller (door CallMethod/Mutate/SetProperty, FUSE, lungs, agents, workflows,
+  caller (door CallMethod/Mutate/SetProperty, FUSE, PluginV1, agents, workflows,
   workstacks, nested calls, the exchange point), enters `Runtime::call`
   (`crates/op-grpc-bridge/src/runtime.rs`).
 - The execution tracker is the sole gate before real egress: core operations

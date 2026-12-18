@@ -193,7 +193,7 @@ Contract (decide and document each before T4f/T5):
 - T4a Authoritative identity→container→mount lookup (not from request body) (R11.1).
 - T4b Mount ownership + supported provisioning lifecycle; no add/remove Btrfs members on
   login; executor opens, never creates/rebinds (R11.2, NG9).
-- T4c Exact caller-binding verification beyond `MountIdentity::Credential` mode: cross-check
+- T4c Exact caller-binding verification beyond the declared mount mode: cross-check
   `.3tchedfs.json` instance_uuid + declared identity against the verified caller (R11.3).
 - T4d Credential refresh, revocation, concurrent requests, mount replacement — no shared
   credential-file swapping; revoked/replaced mount fails closed (R11.4).
@@ -229,7 +229,7 @@ Files: `grpc_server.rs`/`plugin_method_routes.rs`/`mutation_engine.rs` dispatch;
 Contract: admission (interceptor grant + method decl + version + arg validation) stays the
 gate; executor runs under the caller; assert the acyclic lock order (design §3.10).
 Ingress routing boundary (R10.5): `fuse_executor` is the ONLY door-reached ingress entry;
-the inner backend (D-Bus plugin handlers, `run_lungs_call`, sealed plugin dispatch) SHALL NOT
+the inner backend (D-Bus plugin handlers, `PluginV1.CallWithOperationId`, sealed plugin dispatch) SHALL NOT
 reference or call the ingress entry — structural separation, NOT a client-controlled bypass
 flag and NOT merely a runtime "am I re-entrant" check. Name the ingress entry point and the
 backend return path; inner FUSE-originated D-Bus calls must not re-enter the outer adapter.

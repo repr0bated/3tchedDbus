@@ -43,7 +43,7 @@ export OP_DBUS_GRPC_CA_FILE="${OP_DBUS_GRPC_CA_FILE:-/run/opdbus/ct/3tchedChatbo
 # Serve the existing private HTTP endpoint. The ready bridge above proves
 # its host-owned TLS door is bound; no decoy or tunnel daemon is a dependency.
 unset OP_WEB_TLS_BIND
-# Live subscribe is tonic-web on lungs (10.0.0.2:8090), not HTTP SSE.
+# Live subscribe uses the tonic-web door (10.0.0.2:8090), not HTTP SSE.
 # OP_WEB_SSE_BRIDGE / OP_WEB_SSE_HYDRATE stay unset (off). Allowlist only
 # matters if an operator re-enables legacy hydrate.
 # Human browsers obtain OIA1 from the decoy's authenticated WireGuard pickup.

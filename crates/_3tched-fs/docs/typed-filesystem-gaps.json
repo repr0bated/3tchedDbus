@@ -113,7 +113,7 @@
       "rank": 11,
       "id": "mount-modes-and-cancellation",
       "status": "implemented-source-unverified",
-      "finding": "Exact typed host/guest/credential identity mode+UUID pin; local UID/access enforcement; bounded async jobs with single execution and durable owned attempt/backend/terminal across caller cancellation. No backend cancellation/rollback API fabricated.",
+      "finding": "Exact typed host/guest/container-bound identity mode+UUID pin; local UID/access enforcement; bounded async jobs with single execution and durable owned attempt/backend/terminal across caller cancellation. No backend cancellation/rollback API fabricated.",
       "source_refs": [
         "crates/_3tched-fs/src/mounted.rs:39-181",
         "crates/_3tched-fs/src/fuse_fs.rs:202-581",

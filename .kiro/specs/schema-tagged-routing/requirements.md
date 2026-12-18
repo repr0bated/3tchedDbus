@@ -15,7 +15,7 @@ here into `WISHLIST.md` as an `OD-##` and link it back.
 
 The whitepaper's September observations were re-verified against current source
 on this branch; see `design.md` §1 for the file/line map and the few
-corrections (lungs socket location/path, `ChatMode` location, xray
+corrections (plugins bus path, `ChatMode` location, xray
 restart/trace retirement). Where this spec says "existing," it means verified in
 current source; where it says "proposed," no such method/field exists yet.
 
@@ -45,7 +45,7 @@ classification rules across more plugins.
   `/etc/opdbus/capability-grants.json`, enforced per RPC by the interceptor /
   MutationEngine.
 - **Verified identity** — principal + container + session + permitted project
-  scope, supplied by identity validation (interceptor / lungs kernel-auth),
+  scope, supplied by the interceptor or the verified `CallerV1` binding,
   **never** derived from model output.
 - **Classification proposal** — a draft `{tag, taxonomy_revision,
   classifier_version, uncertainty}` suggestion. Advisory input to the gate,
@@ -209,8 +209,8 @@ classification rules across more plugins.
 ## R2 · Identity is verified, never modelled
 
 - WHEN any decision record is created THEN its verified-identity fields come
-  from the interceptor-anchored session or the lungs kernel-authenticated
-  binding (`LungsV1.Bind` / `BindCurrentContainer`), never from classifier or
+  from the anchored session or verified `CallerV1` binding,
+  never from classifier or
   model output.
 - WHEN a model proposes a classification, plan, destination or identity label
   THEN that output is untrusted gate input and MUST NOT widen principal,
@@ -422,7 +422,7 @@ structured overlay.
   traffic; it does not by itself identify the request's dataplane traffic.
   Controller mutations require authenticated operation attribution and an
   authoritative identity-to-traffic binding. Missing bindings hold forwarding.
-- OVS/OpenFlow integration is required for this feature. Lungs owns local
+- OVS/OpenFlow integration is required for this feature. The bridge owns local
   identity-bound admission; OVS owns packet forwarding. Xray is not the routing
   controller for this feature. Existing controller denial of unattributed
   mutations must remain enforced until attributed admission is implemented.
@@ -561,7 +561,7 @@ structured overlay.
 - NG5 · No invented threetched commands, argument types, provider lists, or
   parallel schemas; discovery is from the pinned binary + sealed contract.
 - NG6 · No new SSE/streaming control plane; reads ride committed SHM via the
-  single shared lungs socket / 3tchedFS mirror (consistent with OD-108).
+  3tchedFS mirror (consistent with OD-108).
 - NG7 · This spec does not replace `WISHLIST.md`, does not seal blobs, does not
   deploy, and does not modify identity, grants, seeds, or services.
 - NG8 · No model/provider identity is treated as proof of execution locality.

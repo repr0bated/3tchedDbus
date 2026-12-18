@@ -19,5 +19,5 @@ rm -f "$R/etc/resolv.conf"; cp -L /etc/resolv.conf "$R/etc/resolv.conf"
 mount -t proc proc "$R/proc"
 trap 'umount "$R/proc"; rm -f "$R/etc/resolv.conf"; [ -e "$t/resolv" ] || [ -L "$t/resolv" ] && cp -a "$t/resolv" "$R/etc/resolv.conf"; rm -rf "$t"' EXIT
 chroot "$R" sh -c 'cd /opt/op-build.src && CARGO_TARGET_DIR=/opt/op-build/target \
-  /root/.cargo/bin/cargo build --release -p op-grpc-bridge -p _3tched-fs -p op-tunnel-mux -p op-identity'
-ls -la "$R/opt/op-build/target/release/" | grep -E "op-grpc-bridge|3tched-fs|op-tunnel-door|op-identity-accept"
+  /root/.cargo/bin/cargo build --release -p op-grpc-bridge -p _3tched-fs -p op-tunnel-mux -p op-identity -p op-dbus-cli'
+ls -la "$R/opt/op-build/target/release/" | grep -E "op-grpc-bridge|3tched-fs|op-tunnel-door|op-identity-accept|zcall"

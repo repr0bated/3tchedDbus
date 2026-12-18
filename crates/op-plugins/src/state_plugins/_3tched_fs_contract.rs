@@ -1032,10 +1032,10 @@ const CONTRACT: &str = r########"
           "enum": [
             "parse",
             "validate",
-            "credential",
             "register",
             "call",
             "transport",
+            "executor",
             "admission",
             "outcome_unknown",
             "contract",
@@ -1295,7 +1295,7 @@ const CONTRACT: &str = r########"
             "kind": {
               "enum": [
                 "guest_kernel",
-                "credential",
+                "container_bound",
                 "unbound"
               ]
             }
@@ -1572,8 +1572,8 @@ const CONTRACT: &str = r########"
         "path": "crates/op-grpc-bridge/src/chatbot_episode_state.rs"
       },
       {
-        "sha256": "9fc05dc5308c309ea6371d2889bfd126a920feebc0ecae9d97cb37f4a5b16a26",
-        "path": "crates/op-grpc-bridge/src/lungs_socket.rs"
+        "sha256": "9f18be82aba4da32af0d7fa877d93ced6ea59a0efe882e5c22e807e0490c80bf",
+        "path": "crates/op-grpc-bridge/src/runtime_plugin_bus.rs"
       },
       {
         "sha256": "71152d6c0e3dc8c17828748e21cefa2986243441e1a9b7e1ea919d23c88c2d32",
@@ -1814,7 +1814,7 @@ const CONTRACT: &str = r########"
     "SessionId": {
       "kind": "validated_string",
       "validator": "session",
-      "validation_origin": "canonical lungs bootstrap grammar plus exact mounted session match",
+      "validation_origin": "public host session selector: 1-128 ASCII letters, digits, hyphens or underscores; exact mounted session match",
       "source_refs": [
         "crates/_3tched-fs/src/typed_runtime.rs:92-101"
       ],
@@ -2676,10 +2676,10 @@ const CONTRACT: &str = r########"
       "variants": {
         "Parse": null,
         "Validate": null,
-        "Credential": null,
         "Register": null,
         "Call": null,
         "Transport": null,
+        "Executor": null,
         "Admission": null,
         "OutcomeUnknown": null,
         "Contract": null,
@@ -4216,7 +4216,7 @@ const CONTRACT: &str = r########"
         "locator_status": "no independent persistent locator"
       },
       "content_type": "application/json (arguments on write; terminal receipt/diagnostic on same handle read)",
-      "existence_condition": "Lungs identity mount; declared method. Missing output contract blocks dispatch before any effect.",
+      "existence_condition": "Identity-bound mount; declared method. Missing output contract blocks dispatch before any effect.",
       "source_refs": [
         "crates/_3tched-fs/src/namespace.rs:844-873"
       ],
@@ -5409,7 +5409,7 @@ const CONTRACT: &str = r########"
       "identity_and_admission": [
         {
           "id": "typed-mount-modes",
-          "statement": "HostSession carries public named-session selector; GuestKernel carries no selector and binds current native container using kernel peer evidence; Credential rereads SID1 and registers on the same D-Bus connection; Unbound cannot invoke. Mounted and typed factories require exact declared mode and canonical mount instance UUID; no cross-mode transport fallback occurs.",
+          "statement": "With --bus, HostSession uses CallerV1.Bind(session) and GuestKernel uses CallerV1.BindCurrentContainer() without a selector. The bridge binds the sender on the shared op-session-bus using kernel ProcessID and ProcessFD evidence from dbus-daemon. ContainerBound is bound by the in-process hosting executor; Unbound cannot invoke. Mounted and typed factories require the exact declared mode and canonical mount instance UUID, with no cross-mode fallback.",
           "basis": "current source",
           "verification": "implemented source; build, deployment and tests pending",
           "source_refs": [
@@ -5420,14 +5420,13 @@ const CONTRACT: &str = r########"
         },
         {
           "id": "canonical-stable-operation-id",
-          "statement": "Dispatch creates a canonical UUID before submission and calls PluginV1.CallWithOperationId through the same verified connection/admission. UUID is correlation only; receiver-derived actor/session and exact sealed capabilities select authority. Backend denial cannot be routed around; failed/unknown calls never automatically retry.",
+          "statement": "Bus dispatch submits the declared method, arguments and operation UUID to PluginV1.CallWithOperationId on the same bound connection. Runtime::call applies grants and tracker admission before execution. The UUID correlates the attributed receipt; it never selects the caller or grants. Failed or uncertain calls never retry automatically.",
           "basis": "current source",
           "verification": "implemented source; build, deployment and tests pending",
           "source_refs": [
             "crates/_3tched-fs/src/dispatch.rs:67-92",
             "crates/_3tched-fs/src/dispatch.rs:347-456",
-            "crates/op-grpc-bridge/src/schema_router.rs:841-930",
-            "crates/op-grpc-bridge/src/schema_router.rs:961-1036"
+            "crates/op-grpc-bridge/src/runtime_plugin_bus.rs:499-563"
           ]
         }
       ],
@@ -5503,7 +5502,7 @@ const CONTRACT: &str = r########"
       "source_refresh": [
         {
           "id": "source-current-surfaces",
-          "statement": "CLI strict or explicit schema-only capture and bounded invocation input remain. Mounted CLI/MCP delivery starts before ObjectStore resolution, derives declarations without reading object/state payloads, and reads addressed public state/calls solely through its assigned namespace. Existing lungs resources retain fresh canonical public-state/workspace reads with active catalog checks. MCP retains declarations and tool registry, never live state values.",
+          "statement": "CLI strict or explicit schema-only capture and bounded invocation input remain. Mounted CLI/MCP delivery starts before ObjectStore resolution, derives declarations without reading object/state payloads, and reads addressed public state/calls solely through its assigned namespace. MCP retains declarations and tool registry, never live state values.",
           "basis": "current source",
           "verification": "implemented-source-unverified",
           "source_refs": [
@@ -5574,7 +5573,7 @@ const CONTRACT: &str = r########"
       {
         "id": "pin-mounted-instance",
         "steps": [
-          "Pin kernel mount identity/root descriptor, metadata/view and canonical instance UUID; require exact host/guest/credential/workspace mode and reject replacement."
+          "Pin kernel mount identity/root descriptor, metadata/view and canonical instance UUID; require exact host/guest/container-bound/workspace mode and reject replacement."
         ],
         "status": "implemented-source-unverified",
         "source_refs": [
@@ -5601,7 +5600,7 @@ const CONTRACT: &str = r########"
         "status": "implemented-source-unverified",
         "source_refs": [
           "crates/_3tched-fs/src/dispatch.rs:174-407",
-          "crates/op-grpc-bridge/src/schema_router.rs:841-930"
+          "crates/op-grpc-bridge/src/runtime_plugin_bus.rs:499-563"
         ]
       },
       {
@@ -13106,7 +13105,7 @@ const CONTRACT: &str = r########"
       "verification": "implemented-source-unverified"
     },
     {
-      "statement": "mcp --mount uses the assigned identity-bound namespace, with direct store/view/workspace/lungs/state/catalog selectors excluded. Mounted delivery reads only schema.json/object.hash and verifies mount/view/identity for declaration discovery; present resource values use the addressed value.json and operations use call files with the existing canonical receipt validation. Missing or changed mount identity/declaration and target read/dispatch errors propagate; no alternate delivery fallback. Existing lungs delivery remains for schema-only guests. No FUSE metadata or node shape is added.",
+      "statement": "mcp --mount uses the assigned identity-bound namespace, with direct store/view/workspace/bus/state/catalog selectors excluded. Mounted delivery reads only schema.json/object.hash and verifies mount/view/identity for declaration discovery; present resource values use the addressed value.json and operations use call files with the existing canonical receipt validation. Missing or changed mount identity/declaration and target read/dispatch errors propagate; no alternate delivery fallback. No FUSE metadata or node shape is added.",
       "sources": [
         "crates/_3tched-fs/src/main.rs:168-198",
         "crates/_3tched-fs/src/main.rs:358-387",
@@ -14595,7 +14594,7 @@ const CONTRACT: &str = r########"
         "crates/_3tched-fs/src/dispatch.rs:432-456"
       ]
     },
-    "LungsDiagnostic": {
+    "OperationDiagnostic": {
       "type": "OperationDiagnostic",
       "schema": {
         "$ref": "#/$defs/OperationDiagnostic"
@@ -14635,10 +14634,10 @@ const CONTRACT: &str = r########"
     "errno_by_stage": {
       "parse": "EINVAL",
       "validate": "EINVAL",
-      "credential": "EACCES",
       "register": "EACCES",
-      "call": "EACCES",
+      "call": "EACCES on denial; EOPNOTSUPP if unsupported",
       "transport": "EIO",
+      "executor": "EIO",
       "admission": "EBUSY",
       "outcome_unknown": "EIO",
       "contract": "EPROTO (binding condition InvalidValue; errno is diagnostic)"
@@ -14880,7 +14879,7 @@ const CONTRACT: &str = r########"
         ]
       },
       {
-        "signature": "TypedFilesystem::via_credential_fuse(MountRoot)",
+        "signature": "TypedFilesystem::via_container_bound_fuse(MountRoot)",
         "route": "via-fuse",
         "source_refs": [
           "crates/_3tched-fs/src/typed_runtime.rs:638-643"
@@ -14991,7 +14990,7 @@ const CONTRACT: &str = r########"
       },
       "EACCES": {
         "condition": "PermissionDenied",
-        "source_condition": "Exact UID, mount mode, credential, session or capability admission refused",
+        "source_condition": "Exact UID, mount mode, caller binding, session or capability admission refused",
         "source_refs": [
           "crates/_3tched-fs/src/typed_runtime.rs:1636-1651",
           "crates/_3tched-fs/src/fuse_fs.rs:60-92",
@@ -15125,7 +15124,6 @@ const CONTRACT: &str = r########"
       "canonical_method_owners": 32,
       "method_receipt_bytes": 16777216,
       "journal_document_bytes": 8192,
-      "credential_bytes": 16384,
       "source_snapshot_bytes": 67108864,
       "topology_nodes": 100000
     },
@@ -15246,7 +15244,7 @@ const CONTRACT: &str = r########"
         "rank": 11,
         "id": "mount-modes-and-cancellation",
         "status": "implemented-source-unverified",
-        "finding": "Exact typed host/guest/credential identity mode+UUID pin; local UID/access enforcement; bounded async jobs with single execution and durable owned attempt/backend/terminal across caller cancellation. No backend cancellation/rollback API fabricated.",
+        "finding": "Exact typed host/guest/container-bound identity mode+UUID pin; local UID/access enforcement; bounded async jobs with single execution and durable owned attempt/backend/terminal across caller cancellation. No backend cancellation/rollback API fabricated.",
         "source_refs": [
           "crates/_3tched-fs/src/mounted.rs:39-181",
           "crates/_3tched-fs/src/fuse_fs.rs:202-581",
@@ -15433,7 +15431,6 @@ const CONTRACT: &str = r########"
         "async_fuse_jobs": 4,
         "reply_waiters_per_handle": 32,
         "canonical_engine_owners": 32,
-        "credential_bytes": 16384,
         "journal_document_bytes": 8192,
         "source_snapshot_bytes": 67108864,
         "topology_nodes": 100000,

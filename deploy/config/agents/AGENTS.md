@@ -17,10 +17,9 @@ copies would hide seed upgrades. Keep private instructions, generated files and 
 identity-specific data in the identity's existing persistent storage at
 `/opt/run-mounts/persist`, with its existing access controls.
 
-Use the identity's granted 3tchedFS methods for operations when its lungs are
-mounted at `/opt/run-mounts/3tched`. A shared file or script does not grant a
-capability. Preserve the caller's identity and use the existing admitted
-D-Bus path when appropriate.
+Use the identity’s own mounted 3tchedFS methods. For Gnoppix, run
+`incus exec Gnoppix -- zcall list` to discover the guest’s sealed surface.
+No file, script or mount grants a capability or permits a host identity override.
 
 Conversation history remains in its existing scoped Cozo store. This bundle
 does not copy private chat transcripts, mount a database or enable chat search

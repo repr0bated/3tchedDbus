@@ -1,5 +1,5 @@
 //! Bounded client side of a schema-declared duplex stream over the existing
-//! identity-bound lungs connection.
+//! identity-bound plugins-bus connection.
 //!
 //! The browser socket is never transferred. The FUSE daemon exchanges bounded
 //! byte chunks with the bridge, while the process using the mount sees only a
@@ -15,7 +15,7 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use zbus::Proxy;
 
-use crate::dispatch::LungsError;
+use crate::dispatch::CallError;
 use crate::fuse_fs::BoundDuplexStream;
 use crate::model::DuplexStreamDecl;
 
@@ -123,22 +123,22 @@ impl RemoteDuplex {
         stream: &str,
         schema_hash: &str,
         declaration: &DuplexStreamDecl,
-    ) -> Result<Box<dyn BoundDuplexStream>, LungsError> {
+    ) -> Result<Box<dyn BoundDuplexStream>, CallError> {
         let status: i32 = proxy
             .call("OpenDuplex", &(plugin, stream, schema_hash))
             .await
-            .map_err(|error| LungsError::Transport(format!("open duplex stream: {error}")))?;
+            .map_err(|error| CallError::Transport(format!("open duplex stream: {error}")))?;
         if status != 0 {
-            return Err(LungsError::Refused(format!(
+            return Err(CallError::Refused(format!(
                 "bridge refused duplex stream with errno {status}"
             )));
         }
         let max_chunk = usize::try_from(declaration.max_chunk_bytes)
-            .map_err(|_| LungsError::Contract("duplex chunk limit exceeds usize".into()))?;
+            .map_err(|_| CallError::Contract("duplex chunk limit exceeds usize".into()))?;
         let buffer_limit = usize::try_from(declaration.buffer_bytes)
-            .map_err(|_| LungsError::Contract("duplex buffer limit exceeds usize".into()))?;
+            .map_err(|_| CallError::Contract("duplex buffer limit exceeds usize".into()))?;
         if max_chunk == 0 || buffer_limit < max_chunk {
-            return Err(LungsError::Contract(
+            return Err(CallError::Contract(
                 "invalid sealed duplex stream bounds".into(),
             ));
         }

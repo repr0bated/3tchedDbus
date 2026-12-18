@@ -138,11 +138,11 @@ does not do them.
 - EMQX. It is not part of identity establishment or transport.
 - gRPC and tonic. They begin only when an authoritative service binds the dumb
   port. The bridge is that service. The network does not introduce them.
-- OpenFlow on `10.200.0.1`, schema-tag flows, `lungs.sock`, and the Xray
+- OpenFlow on `10.200.0.1`, schema-tag flows, the plugins bus, and the Xray
   egress socket.
 - Implementing 3tchedFS. The protocol is already decided: a container's own
-  network is an unaddressed port on this OVS bridge. Calls to lungs and to
-  the 3tched backend are disk I/O through the shared 3tchedFS. Not OVN. Not
+  network is an unaddressed port on this OVS bridge. Backend calls are
+  disk I/O through the identity’s 3tchedFS views. Not OVN. Not
   an Incus proxy. Not a second bridge. Not the hackathon gate `etched0`.
 - A second internal port such as `pub0`, and DHCP on the enslaved NIC.
 

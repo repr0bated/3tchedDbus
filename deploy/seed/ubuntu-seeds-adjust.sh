@@ -4,7 +4,8 @@
 # @ubuntu-subsidiary and seal both read-only. Run as root from the repo.
 # Never touches @seed, the source seed.img, or any container.
 set -eu
-REPO=/srv/git/odbus-verified
+REPO=$(cd "$(dirname -- "$0")/../.." && pwd)
+. "$REPO/deploy/provisioning/lib.sh"
 P=/var/lib/incus/storage-pools/3tched-pool/images
 U=$P/@ubuntu-user; S=$P/@ubuntu-subsidiary; SEED=$P/@seed/rootfs
 ST=$(date +%Y%m%d-%H%M%S)
@@ -33,10 +34,10 @@ git -C "$REPO" ls-files -s deploy/seed/rootfs | while read -r mode _ _ path; do
 done
 install -m 0755 "$REPO/deploy/provisioning/runit/op-tunnel-door/run" "$R/usr/local/libexec/op-dbus/tunnel-door-run"
 
-# 2. binaries: byte-identical with the current @seed
-for f in usr/local/libexec/op-dbus/bin/3tched-fs usr/local/libexec/op-dbus/bin/op-grpc-bridge \
-         usr/local/libexec/op-dbus/bin/op-tunnel-door usr/local/bin/op-identity-accept \
-         usr/local/bin/zcall usr/share/bash-completion/completions/zcall usr/bin/nextdns; do
+# 2. Clients from the activated release; distro helpers from the current seed.
+install_seed_clients "$R"
+for f in usr/local/libexec/op-dbus/bin/op-tunnel-door usr/local/bin/op-identity-accept \
+         usr/share/bash-completion/completions/zcall usr/bin/nextdns; do
   [ -e "$SEED/$f" ] || fail "@seed lacks $f"
   if [ -e "$R/$f" ] && cmp -s "$SEED/$f" "$R/$f"; then continue; fi
   install -d -m 0755 "$(dirname "$R/$f")"; keep "$R/$f"
@@ -45,10 +46,11 @@ done
 # the image's old op-grpc-bridge symlink in /usr/bin points into /usr/libexec; drop if dangling
 [ -L "$R/usr/bin/op-grpc-bridge" ] && [ ! -e "$R/usr/bin/op-grpc-bridge" ] && { keep "$R/usr/bin/op-grpc-bridge"; log "dangling /usr/bin/op-grpc-bridge kept aside"; }
 
-# 3. enable the same op units as @seed (multi-user.target.wants)
+# 3. Enable only the current guest owners.
 W=$R/etc/systemd/system/multi-user.target.wants; install -d -m 0755 "$W"
-for u in $(ls "$SEED/etc/systemd/system/multi-user.target.wants" | grep -E '^(3tchedfs|threetchedfs|opdbus-lo|door-tls-init|op-grpc-bridge|op-tunnel-door|nextdns)\.service$'); do
-  ln -sfn "/etc/systemd/system/$u" "$W/$u"; log "enabled $u"
+for u in 3tchedfs threetchedfs opdbus-lo door-tls-init op-grpc-bridge nextdns; do
+  [ -e "$R/etc/systemd/system/$u.service" ] || fail "unit $u.service missing"
+  ln -sfn "/etc/systemd/system/$u.service" "$W/$u.service"; log "enabled $u"
 done
 # gRPC-ready client config: profile store + defaults (see LXD template).
 install -m 0644 "$REPO/deploy/config/profile.d/op-dbus-env.sh" "$R/etc/profile.d/op-dbus-env.sh"

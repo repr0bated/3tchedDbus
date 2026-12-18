@@ -14,12 +14,6 @@ pub mod proxy;
 
 pub use proxy::{DoorProxy, DoorTarget};
 
-/// The door socket, at the path a container sees after it is mounted in.
-///
-/// Same path the bridge binds and the in-container 3tchedFS client consumes,
-/// so host and guest name one socket rather than two conventions.
-pub const DEFAULT_LUNGS_SOCKET: &str = "/run/opdbus/lungs/lungs.sock";
-
 /// Bounded queue depth between a transport and the door.
 ///
 /// When this fills, ingress sheds rather than buffering: a stalled door must

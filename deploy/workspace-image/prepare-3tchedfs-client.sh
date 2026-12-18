@@ -2,7 +2,7 @@
 # Prepare an offline image or deliver to a stopped, UUID-pinned private Incus root.
 # Never starts a guest/service, changes storage, or copies identity credentials.
 set -euo pipefail
-fail() { printf 'prepare-lungs-client: %s\n' "$*" >&2; exit 1; }
+fail() { printf 'prepare-3tchedfs-client: %s\n' "$*" >&2; exit 1; }
 usage='usage (host root): TOP READ_ONLY_RELEASE | --container NAME NATIVE_UUID ROOT_SUBVOLUME_UUID OLD_CLIENT_SHA256_OR_absent READ_ONLY_RELEASE'
 [[ $(id -u) == 0 ]] || fail "$usage"
 mode=image
@@ -64,16 +64,16 @@ check_private_path() {
     fi
 }
 directories=(usr usr/sbin usr/local usr/local/bin usr/local/libexec usr/local/libexec/3tched
-    usr/lib usr/lib/systemd usr/lib/systemd/system usr/lib/tmpfiles.d
+    usr/lib usr/lib/systemd usr/lib/systemd/system
     etc etc/systemd etc/systemd/system etc/systemd/system/multi-user.target.wants
     usr/share usr/share/op-dbus)
-targets=(usr/share/op-dbus/lungs-view usr/share/op-dbus/threetched-view
-    usr/share/op-dbus/lungs-empty-state usr/share/op-dbus/lungs-catalog
-    usr/share/op-dbus/lungs-client.json usr/lib/systemd/system/3tchedfs.service
+targets=(usr/share/op-dbus/3tchedfs-view usr/share/op-dbus/threetched-view
+    usr/share/op-dbus/3tchedfs-empty-state usr/share/op-dbus/3tchedfs-catalog
+    usr/share/op-dbus/3tchedfs-client.json usr/lib/systemd/system/3tchedfs.service
     usr/lib/systemd/system/threetchedfs.service
     etc/systemd/system/multi-user.target.wants/3tchedfs.service
     etc/systemd/system/multi-user.target.wants/threetchedfs.service
-    usr/local/libexec/3tched/3tchedfs-mount-preflight usr/lib/tmpfiles.d/3tched-lungs.conf
+    usr/local/libexec/3tched/3tchedfs-mount-preflight
     usr/sbin/mount.fuse.3tchedFS)
 if [[ $mode == image ]]; then
     [[ $(findmnt -rn -M "$top" -o FSTYPE) == btrfs ]] || fail 'image top must be an existing Btrfs mount'
@@ -84,7 +84,7 @@ if [[ $mode == image ]]; then
 else
     # Native file delivery owns writes. Host access below is inspection only;
     # no chroot, root copy, device change or Incus-owned directory write.
-    lock_dir=/run/prepare-lungs-client
+    lock_dir=/run/prepare-3tchedfs-client
     if [[ ! -e $lock_dir && ! -L $lock_dir ]]; then mkdir -m 0700 "$lock_dir"; fi
     [[ -d $lock_dir && ! -L $lock_dir && $(stat -c %u:%g:%a "$lock_dir") == 0:0:700 ]] || fail 'unsafe preparation lock directory'
     exec 9>"$lock_dir/$native_uuid.lock"
@@ -148,7 +148,7 @@ else
     fi
     [[ -f $private_root/etc/fstab ]] || fail 'missing private fstab'
     fstab_pin=$(sha256sum "$private_root/etc/fstab" | cut -d ' ' -f1)
-    stage=$(mktemp -d /var/tmp/prepare-lungs-client.XXXXXXXX)
+    stage=$(mktemp -d /var/tmp/prepare-3tchedfs-client.XXXXXXXX)
     trap 'rm -rf -- "$stage"' EXIT
     guest=$stage/rootfs
     install -d -m 0755 "$guest" "$guest/etc"
@@ -158,7 +158,7 @@ assets=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 client=$release/bin/3tched-fs
 catalog=$release/usr/share/op-dbus/plugin-blobs
 [[ -f $client && ! -L $client && -x $client && -d $catalog && ! -L $catalog ]] || fail 'release client or sealed public catalog absent'
-for asset in 3tchedfs.service threetchedfs.service 3tchedfs-mount-preflight 3tched-lungs.conf mount.fuse.3tchedFS 3tchedfs.fstab; do
+for asset in 3tchedfs.service threetchedfs.service 3tchedfs-mount-preflight mount.fuse.3tchedFS 3tchedfs.fstab; do
     [[ -f $assets/$asset ]] || fail "guest mount asset is absent: $asset"
 done
 [[ -z $(find "$catalog" -type l -print -quit) ]] || fail 'sealed catalog contains a symlink'
@@ -167,33 +167,32 @@ for rel in "${directories[@]}"; do
     if [[ ! -e $path && ! -L $path ]]; then mkdir -m 0755 "$path"; fi
     [[ -d $path && ! -L $path && $(stat -c %u "$path") == 0 ]] || fail "unsafe image directory: $rel"
 done
-store=$guest/usr/share/op-dbus/lungs-view
+store=$guest/usr/share/op-dbus/3tchedfs-view
 upstream_store=$guest/usr/share/op-dbus/threetched-view
-empty=$guest/usr/share/op-dbus/lungs-empty-state
-guest_catalog=$guest/usr/share/op-dbus/lungs-catalog
+empty=$guest/usr/share/op-dbus/3tchedfs-empty-state
+guest_catalog=$guest/usr/share/op-dbus/3tchedfs-catalog
 unit=$guest/usr/lib/systemd/system/3tchedfs.service
 unit_link=$guest/etc/systemd/system/multi-user.target.wants/3tchedfs.service
 upstream_unit=$guest/usr/lib/systemd/system/threetchedfs.service
 upstream_unit_link=$guest/etc/systemd/system/multi-user.target.wants/threetchedfs.service
 preflight=$guest/usr/local/libexec/3tched/3tchedfs-mount-preflight
-socket_link_config=$guest/usr/lib/tmpfiles.d/3tched-lungs.conf
 mount_helper=$guest/usr/sbin/mount.fuse.3tchedFS
 fstab=$guest/etc/fstab
 [[ -f $fstab && ! -L $fstab && $(stat -c %u "$fstab") == 0 ]] || fail 'unsafe or absent guest fstab'
 if findmnt --fstab --tab-file "$fstab" -rn -o TARGET | grep -iExq '/run/mounts?/(3tchedfs|threetched)'; then
     fail 'guest fstab already declares a FUSE view; inspect before replacing'
 fi
-[[ ! -e $store && ! -L $store && ! -e $empty && ! -L $empty && ! -e $guest_catalog && ! -L $guest_catalog ]] || fail 'lungs client view or catalog already prepared; inspect existing image'
+[[ ! -e $store && ! -L $store && ! -e $empty && ! -L $empty && ! -e $guest_catalog && ! -L $guest_catalog ]] || fail '3tchedFS client view or catalog already prepared; inspect existing image'
 [[ ! -e $upstream_store && ! -L $upstream_store ]] || fail 'threetched view already prepared; inspect existing image'
-[[ ! -e $guest/usr/share/op-dbus/lungs-client.json && ! -L $guest/usr/share/op-dbus/lungs-client.json ]] || fail 'preparation receipt already exists'
+[[ ! -e $guest/usr/share/op-dbus/3tchedfs-client.json && ! -L $guest/usr/share/op-dbus/3tchedfs-client.json ]] || fail 'preparation receipt already exists'
 [[ ! -e $guest/usr/local/bin/3tched-fs && ! -L $guest/usr/local/bin/3tched-fs ]] || fail 'client already exists; inspect before replacing'
-for path in "$unit" "$unit_link" "$upstream_unit" "$upstream_unit_link" "$preflight" "$socket_link_config" "$mount_helper"; do
+for path in "$unit" "$unit_link" "$upstream_unit" "$upstream_unit_link" "$preflight" "$mount_helper"; do
     [[ ! -e $path && ! -L $path ]] || fail "guest mount service already exists: $path"
 done
 install -m 0755 "$client" "$guest/usr/local/bin/3tched-fs"
 install -d -m 0755 "$empty" "$store" "$upstream_store"
 # Same selection as the host adapter; only declarations are delivered, never
-# live state or credentials. Both mounts write through the same lungs endpoint.
+# live state or credentials. Both mounts write through the same plugins bus.
 upstream_plugins=threetched
 "$client" --store "$store" capture --schema-only --catalog "$catalog" --state "$empty" \
     --exclude-plugin "$upstream_plugins"
@@ -210,7 +209,6 @@ cmp "$catalog/.manifest.json" "$guest_catalog/.manifest.json"
 install -m 0755 "$assets/3tchedfs-mount-preflight" "$preflight"
 install -m 0644 "$assets/3tchedfs.service" "$unit"
 install -m 0644 "$assets/threetchedfs.service" "$upstream_unit"
-install -m 0644 "$assets/3tched-lungs.conf" "$socket_link_config"
 install -m 0755 "$assets/mount.fuse.3tchedFS" "$mount_helper"
 printf '\n' >> "$fstab"
 cat "$assets/3tchedfs.fstab" >> "$fstab"
@@ -223,12 +221,12 @@ jq -n --arg release "${release##*/}" --arg release_kind "$release_kind" \
     '{release:$release,release_kind:$release_kind,delivery:$delivery,
       container:(if $delivery == "container" then {name:$container,native_uuid:$native_uuid,root_subvolume_uuid:$root_uuid,previous_client_sha256:$old_client_sha256} else null end),
       client_sha256:$client_sha256,catalog_manifest_sha256:$catalog_sha256,
-      socket:"/run/3tched-lungs.socket",binding:"BindCurrentContainer",state:"empty",
-      mounts:[{service:"3tchedfs.service",mountpoint:"/run/mounts/3tchedFS",store:"/usr/share/op-dbus/lungs-view"},
-              {service:"threetchedfs.service",mountpoint:"/run/mounts/threetchedFS",store:"/usr/share/op-dbus/threetched-view"}],
+      bus_address:"unix:path=/run/opdbus/bus/plugins.sock",binding:"guest_kernel",state:"empty",
+      mounts:[{service:"3tchedfs.service",mountpoint:"/run/mounts/3tchedFS",store:"/usr/share/op-dbus/3tchedfs-view"},
+              {service:"threetchedfs.service",mountpoint:"/run/mounts/threetched",store:"/usr/share/op-dbus/threetched-view"}],
       mount_table:"/etc/fstab"}' \
-    > "$guest/usr/share/op-dbus/lungs-client.json"
-chmod 0644 "$guest/usr/share/op-dbus/lungs-client.json"
+    > "$guest/usr/share/op-dbus/3tchedfs-client.json"
+chmod 0644 "$guest/usr/share/op-dbus/3tchedfs-client.json"
 if [[ $mode == container ]]; then
     assert_container
     [[ $(sha256sum "$private_root/etc/fstab" | cut -d ' ' -f1) == "$fstab_pin" ]] || fail 'guest fstab changed during preparation'
@@ -240,13 +238,13 @@ if [[ $mode == container ]]; then
                 --mode 0755 --uid 0 --gid 0 "$container/$rel"
         fi
     done
-    for rel in lungs-view threetched-view lungs-empty-state lungs-catalog; do
+    for rel in 3tchedfs-view threetched-view 3tchedfs-empty-state 3tchedfs-catalog; do
         incus --force-local --project default file push --archive --uid 0 --gid 0 \
             "$guest/usr/share/op-dbus/$rel" "$container/usr/share/op-dbus/"
     done
     for rel in usr/local/bin/3tched-fs usr/local/libexec/3tched/3tchedfs-mount-preflight \
         usr/sbin/mount.fuse.3tchedFS usr/lib/systemd/system/3tchedfs.service \
-        usr/lib/systemd/system/threetchedfs.service usr/lib/tmpfiles.d/3tched-lungs.conf etc/fstab; do
+        usr/lib/systemd/system/threetchedfs.service etc/fstab; do
         incus --force-local --project default file push --uid 0 --gid 0 \
             --mode "$(stat -c %a "$guest/$rel")" "$guest/$rel" "$container/$rel"
     done
@@ -258,7 +256,7 @@ if [[ $mode == container ]]; then
     assert_container
     while IFS= read -r -d '' path; do
         rel=${path#"$guest/"}
-        [[ $rel != usr/share/op-dbus/lungs-client.json ]] || continue
+        [[ $rel != usr/share/op-dbus/3tchedfs-client.json ]] || continue
         check_private_path "$rel"
         cmp -- "$path" "$private_root/$rel"
     done < <(find "$guest" -type f -print0)
@@ -266,8 +264,8 @@ if [[ $mode == container ]]; then
         [[ $(readlink "$private_root/etc/systemd/system/multi-user.target.wants/$service.service") == "/usr/lib/systemd/system/$service.service" ]] || fail 'guest service enablement differs'
     done
     incus --force-local --project default file push --uid 0 --gid 0 --mode 0644 \
-        "$guest/usr/share/op-dbus/lungs-client.json" "$container/usr/share/op-dbus/lungs-client.json"
-    cmp -- "$guest/usr/share/op-dbus/lungs-client.json" "$private_root/usr/share/op-dbus/lungs-client.json"
+        "$guest/usr/share/op-dbus/3tchedfs-client.json" "$container/usr/share/op-dbus/3tchedfs-client.json"
+    cmp -- "$guest/usr/share/op-dbus/3tchedfs-client.json" "$private_root/usr/share/op-dbus/3tchedfs-client.json"
     assert_container
 fi
 printf 'Prepared two guest FUSE mounts using one 3tched-fs binary from %s %s.\n' "$release_kind" "${release##*/}"

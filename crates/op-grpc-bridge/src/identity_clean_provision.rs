@@ -218,7 +218,7 @@ impl CleanPlan {
             );
         }
         ensure!(
-            self.instance["profiles"] == serde_json::json!(["3tched-lungs"]),
+            self.instance["profiles"] == serde_json::json!(["3tched-bus"]),
             "unexpected fresh native profiles"
         );
         for config_field in ["config", "expanded_config"] {
@@ -682,7 +682,7 @@ mod tests {
     #[test]
     fn clean_binding_allows_power_but_pins_uuid_devices_and_policy() {
         let before = serde_json::json!({"name":"3tchedChatbot","status":"Stopped","status_code":102,"last_used_at":"old",
-            "config":{"volatile.uuid":"native-id","volatile.idmap.next":"prepared","security.privileged":"false"},"expanded_config":{},"devices":[{"name":"root"}],"profiles":["3tched-lungs"]});
+            "config":{"volatile.uuid":"native-id","volatile.idmap.next":"prepared","security.privileged":"false"},"expanded_config":{},"devices":[{"name":"root"}],"profiles":["3tched-bus"]});
         let mut running = before.clone();
         running["status"] = "Running".into();
         running["status_code"] = 103.into();

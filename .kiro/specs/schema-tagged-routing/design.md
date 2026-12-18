@@ -13,7 +13,7 @@ Terminology: the autonomous router binary is `threetched` (lowercase); the
 it is `tched_router`.
 
 Owner clarification, 2026-10-11: OVS forwarding under the existing OpenFlow
-controller is required. Lungs supplies identity-bound admission, while the
+controller is required. The bridge supplies identity-bound admission, while the
 controller requires authenticated operation attribution and a verified
 identity-to-traffic binding. Xray is not the controller for this feature.
 Canonical OSCAL mappings in Qdrant are required policy inputs; the new tag
@@ -170,18 +170,12 @@ source. "CONFIRMED" = still true; "CHANGED" = corrected below.
   `FlowObservation {flow, installed}` written under
   `.../observed_flows/{bridge}/{sha256 flow identity}` (`:34-57`).
 
-### 1.7 Lungs / 3tchedFS — CHANGED (corrections)
+### 1.7 Plugins bus / 3tchedFS
 
-- Transport socket lives in the bridge, **not** in `threetched-fs`:
-  `crates/op-grpc-bridge/src/lungs_socket.rs`, zbus interface
-  `org.opdbus.v1.LungsV1` on `LungsBootstrap` (`:436`), methods
-  `bind(session_id)` (`:438`) and `bind_current_container()` (`:446`).
-- **Socket path correction:** `DEFAULT_LUNGS_SOCKET =
-  "/run/opdbus/lungs/lungs.sock"` (`:27`) — a nested `lungs/` dir, not
-  `/run/opdbus/lungs.sock`. Object path `/org/opdbus/v1/lungs` (`:28`). One
-  shared kernel-authenticated socket; host root uses `Bind(session_id)`, guests
-  use `BindCurrentContainer()`.
-- FUSE surface in `crates/threetched-fs/src/namespace.rs`: each method exposes a
+- Route attribution comes from the bridge’s verified `CallerV1` binding,
+  not a routing tag. `runtime_plugin_bus.rs` binds the unique sender and
+  accepts `PluginV1.CallWithOperationId` on the same connection.
+- FUSE surface in `crates/_3tched-fs/src/namespace.rs`: each method exposes a
   **single `call` file** (`NodeKind::CallFile {plugin_id, method}` `:1026-1037`),
   not separate `call`/`result`/`error` files. A method directory's leaves are
   `["call", "input.schema.json", "metadata.json"]` for a method with no return
@@ -189,13 +183,13 @@ source. "CONFIRMED" = still true; "CHANGED" = corrected below.
   output schema (`namespace.rs:282-302`, `:817-833`; the fixed three-leaf list
   at `:1474` is the no-output case). Mount meta file `.3tchedfs.json`, format
   `"3tchedfs/1"`. `MountIdentity = HostSession{session} | GuestKernel | Unbound`.
-  Default mount `/opt/run-mounts/3tched` (env `LUNGS_MOUNT`).
+  The host mount for our plugins is `/run/mounts/3tchedFS`.
 - These are **sealed public projections**: reading a plugin's files through the
   FUSE/3tchedFS surface exposes the sealed schema and public committed state. It
   is **not** a private read channel — private, caller-scoped decision records
   (§5) require their own admitted read methods, not a raw FUSE file read.
 - `respond_to_user` is an op-chat forced-execution tool
-  (`crates/op-chat/src/forced_execution.rs:200`), **not** a lungs subid.
+  (`crates/op-chat/src/forced_execution.rs:200`).
 - `ThreetchedSurface` (`crates/threetched-fs/src/threetched-surface.rs`)
   enumerates method ids discovered from the pinned binary — not a fixed list.
   This is the discovery contract R8 depends on. The registered `threetched`
@@ -305,13 +299,13 @@ registered via `inventory::submit!{PluginReg::new(...)}`, scaffolded with
 | Tag declaration + semantics | `schema_tag_registry` **(proposed)** | declared tags, tag→semantics descriptors, versioned vocabulary | `PluginSchema.tags`, `oscal_subid_registry` for subid linkage |
 | Field/subtree classification | `oscal_subid_registry` **(existing owner; extension proposed)** | reviewed classification references, scoped inheritance rules, coverage and provenance | existing subid bindings, exact plugin-owned schema roots |
 | Decision gate + records | `routing_decision` **(proposed)** | decision records, gate outcomes, shadow-mode comparisons, receipt correlation index | `MethodExecutionReceipt`, MutationEngine commit, `capability-grants` |
-| Local transform (redaction) | `content_transform` **(proposed, later phase)** | bounded transform methods, findings, residual-validation results | lungs admission, bounded reservations |
+| Local transform (redaction) | `content_transform` **(proposed, later phase)** | bounded transform methods, findings, residual-validation results | bridge admission, bounded reservations |
 | Compliance read bridge | `compliance_evidence` **(proposed, later phase)** | sealed read methods over the maintained package (mappings/route/scope) | maintained `compliance-index`, `compliance_context_v1` scope |
 
 Classification proposals stay in `gemma_brain`; authoritative field
 classification belongs to the shared OSCAL owner. Route resolution stays in
 `tched_router`; network stays in
-`openflow`/`ovsdb_bridge`/`xray`; identity stays in the interceptor + lungs.
+`openflow`/`ovsdb_bridge`/`xray`; identity comes from the interceptor or the verified `CallerV1` binding.
 
 ### 2b. Redaction-first structured visual demo (proposed)
 
@@ -717,7 +711,7 @@ extends the identity protection (R2) to outcomes and evidence.
 
 | Field | Author | Rule |
 |---|---|---|
-| `verified_identity` | backend | from session/lungs; a caller-supplied value is ignored |
+| `verified_identity` | backend | from the anchored session or verified `CallerV1` binding; a caller-supplied value is ignored |
 | `classification_proposal` | caller (advisory) | retained as data; never a decision |
 | `operation_ref` | backend | resolved from the sealed catalog (T0.2); a caller-supplied ref is re-resolved, not trusted |
 | `policy` / revisions | backend | the revisions the gate actually evaluated |
@@ -759,7 +753,7 @@ Tag **semantics are data** until the gate implements and tests them (R1).
 ```jsonc
 {
   "decision_id": "…",
-  "verified_identity": {                   // from session/lungs, never model
+  "verified_identity": {                   // from the anchored session or verified `CallerV1` binding, never model
     "principal_id": "…", "session_id": "…",
     "container": "…", "project_scope": "…"
   },
@@ -920,7 +914,7 @@ therefore paired with the immutable event-chain reference that witnessed it.
   active-generation Qdrant scope. The repo stores only review fixtures under
   `reports/compliance-scaffold/`.
 
-Public reads ride committed SHM through the single shared lungs socket /
+Public reads ride committed SHM through the
 3tchedFS mirror (NG6, consistent with OD-108's "no SSE/streaming" direction);
 private decision-record reads go through the admitted read methods above.
 
@@ -929,7 +923,7 @@ private decision-record reads go through the admitted read methods above.
 ## 6. Integration points (existing surfaces to reuse)
 
 - Identity: interceptor anchoring (`crates/op-grpc-bridge/src/interceptor.rs`),
-  lungs `LungsV1.Bind` (`lungs_socket.rs`).
+  caller binding (`crates/op-grpc-bridge/src/runtime_plugin_bus.rs`).
 - Dispatch/commit: `MutationEngine` (`mutation_engine.rs`), commit-before-notify.
 - Classification: `gemma_brain` `classify`/`analyze_intent` (advisory only).
 - Route resolution: `tched_router.ResolveRoute` (unchanged signature).

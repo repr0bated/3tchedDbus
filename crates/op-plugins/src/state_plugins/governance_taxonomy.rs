@@ -143,8 +143,8 @@ impl GovernanceTaxonomy {
             Capability {
                 id: "shell.execute".to_string(),
                 name: "Shell Execution".to_string(),
-                description: "Execute shell commands through lungs".to_string(),
-                operations: ["lungs.call_shell".to_string()].iter().cloned().collect(),
+                description: "Execute shell commands through the plugins bus".to_string(),
+                operations: ["plugins.call_shell".to_string()].iter().cloned().collect(),
                 org_scoped: false,
                 audit_required: true,
             },
@@ -157,7 +157,7 @@ impl GovernanceTaxonomy {
                 id: "state.read".to_string(),
                 name: "State Read".to_string(),
                 description: "Read identity state and Cozo sled".to_string(),
-                operations: ["lungs.call_read".to_string(), "cozo.query".to_string()]
+                operations: ["plugins.call_read".to_string(), "cozo.query".to_string()]
                     .iter()
                     .cloned()
                     .collect(),
@@ -173,7 +173,7 @@ impl GovernanceTaxonomy {
                 id: "state.write".to_string(),
                 name: "State Write".to_string(),
                 description: "Mutate identity state and Cozo sled".to_string(),
-                operations: ["lungs.call_write".to_string(), "cozo.mutate".to_string()]
+                operations: ["plugins.call_write".to_string(), "cozo.mutate".to_string()]
                     .iter()
                     .cloned()
                     .collect(),

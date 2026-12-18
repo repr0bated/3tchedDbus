@@ -25,12 +25,9 @@ then `ln -s /etc/sv/<name> /etc/service/<name>`.
 
 ## User browser doors
 
-Browsers use one shared entry, `https://<label>.perspective.3tched.com:8080/`. The SNI
-label (the identity's encrypted `session_id`) names the identity; the host pushes the
-accepted socket over that identity's lungs connection (`ReceiveBrowser`) and the
-container ends TLS at its own `127.0.0.1:8443`. There are no assigned browser ports,
-no browser waiters and no `tunnel-browser/browser.sock` path (removed 2026-12-02).
-An unknown label or a missing SNI gets no bytes. `OP_BROWSER_DOOR` is unset.
+The mesh VIP and chatbot control tunnel do not select a browser identity.
+The guest UI terminates TLS on its own `browser_carrier.browser_tls` duplex
+stream, not a connection selected by a hostname or port alias.
 
 The bridge can replay a tunnel 1.0 observation under the sealed 1.1 contract
 without rewriting the ledger. Once a 1.1 observation is committed, a 1.0

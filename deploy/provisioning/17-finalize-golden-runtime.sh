@@ -39,7 +39,7 @@ artifact_pins=$(jq -e --arg bridge "$bridge_sha" --arg catalog "$catalog_sha" --
   | select(.) | $build[0].artifacts
 ' "$seal_receipt") || die 'bridge, catalog and container UI must come from the same receipted Golden build'
 declare -A abi_sha=()
-for binary in 3tched-fs op-grpc-bridge op-tunnel-door op-identity-accept; do
+for binary in 3tched-fs op-grpc-bridge op-tunnel-door op-identity-accept zcall; do
   abi_sha[$binary]=$(jq -er --arg name "$binary" '.[$name] | select(test("^[0-9a-f]{64}$"))' <<<"$artifact_pins")
   [[ -f $artifacts/$binary && -x $artifacts/$binary && ! -L $artifacts/$binary &&
      $(sha256sum "$artifacts/$binary" | cut -d' ' -f1) == "${abi_sha[$binary]}" ]] ||
@@ -59,9 +59,9 @@ id=$(btrfs inspect-internal rootid "$seed")
 [[ $id =~ ^[0-9]+$ ]] && (( id >= 256 )) || die 'seed is not a native identity subvolume'
 [[ $(realpath -e "$R/usr/local/bin") == "$R/usr/local/bin" ]] || exit 1
 manifest='{}'
-for binary in 3tched-fs op-grpc-bridge op-tunnel-door op-identity-accept; do
+for binary in 3tched-fs op-grpc-bridge op-tunnel-door op-identity-accept zcall; do
   [[ -f $artifacts/$binary && -x $artifacts/$binary && ! -L $artifacts/$binary ]] || exit 1
-  case $binary in op-identity-accept) path=/usr/local/bin/$binary;; *) path=/usr/local/libexec/op-dbus/bin/$binary;; esac
+  case $binary in op-identity-accept|zcall) path=/usr/local/bin/$binary;; *) path=/usr/local/libexec/op-dbus/bin/$binary;; esac
   install -m 0755 "$artifacts/$binary" "$R$path.new"
   sha=${abi_sha[$binary]}
   [[ $(sha256sum "$R$path.new" | cut -d' ' -f1) == "$sha" ]] || exit 1

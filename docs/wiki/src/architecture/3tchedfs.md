@@ -4,10 +4,9 @@ Sources: the Library page [FUSEFS.md](../library/docs/FUSEFS.md) (the full
 protocol), `AGENTS.md` (MCP retirement), crate page
 [_3tched-fs](../crates/_3tched-fs.md), runit `deploy/runit/3tched-fs/run`.
 
-3tchedFS is the schema filesystem. It is the container's "lungs": an identity
-reads and calls the sealed methods it is allowed to use through its own mounted
-namespace, and every call is admitted and receipted by the bridge. It replaced
-MCP (owner, 2026-10-28).
+3tchedFS exposes sealed schemas and admitted calls through an identity’s
+mounted namespace. The mount daemon binds the D-Bus sender through
+`CallerV1`; the bridge admits `PluginV1` calls on that same connection.
 
 - Package `_3tched-fs` (Rust 2024), directory `crates/_3tched-fs`, binary
   `3tched-fs`.
@@ -19,11 +18,13 @@ MCP (owner, 2026-10-28).
 
 | Path | What |
 | --- | --- |
-| `/run/mounts/3tchedFS` | The host mount. |
-| `/run/mounts/threetchedFS`, `/run/mounts/threetched` | threetched views. |
-| `/run/mounts/by-container/<name>/3tchedFS` | A container's own namespace. |
-| `/run/mounts/by-session/...` | Per-session views. |
-| `/run/opdbus/lungs/lungs.sock` | The lungs socket: `LungsV1.Bind`, `LungsV1.BindCurrentContainer`, `PluginV1.CallWithOperationId`. |
+| `/run/mounts/3tchedFS` | OP-DBUS plugins. |
+| `/run/mounts/threetched` | Upstream surface in the host and guest image definitions. |
+| `/run/mounts/threetchedFS` | Earlier guest path for the upstream surface. |
+| `/run/opdbus/bus` | Guest-visible directory for the shared plugins bus. |
+
+The browser UI consumes a separate sealed duplex stream,
+`browser_carrier.browser_tls`, through the guest’s mounted namespace.
 
 ## What a mount contains
 
@@ -57,8 +58,8 @@ call, 4 concurrent jobs, 32 waiters.
 
 ## Identity modes
 
-`host_session`, `guest_kernel`, `credential`, `container_bound`, `unbound`.
-The mode decides which identity a call runs as. See [Identity](identity.md).
+`host_session`, `guest_kernel`, `container_bound`, `unbound`. The mode
+describes the binding; it does not grant access. See [Identity](identity.md).
 
 ## Live plugin list
 

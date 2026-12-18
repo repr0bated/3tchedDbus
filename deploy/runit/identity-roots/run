@@ -140,11 +140,11 @@ for name in $physical_names; do
     case "$state" in
         Running)
             if "$helper" seed-check "$name"; then
-                "$helper" seed-lungs "$name" || failed=$((failed + 1))
+                "$helper" seed-fsmount "$name" || failed=$((failed + 1))
             else failed=$((failed + 1)); fi
             ;;
         Stopped)
-            if "$helper" seed-up "$name" && "$helper" seed-lungs "$name"; then
+            if "$helper" seed-up "$name" && "$helper" seed-fsmount "$name"; then
                 if [ "$start_on_boot" = true ]; then incus start "$name" || failed=$((failed + 1))
                 else echo "physical seed $name: storage restored; boot start disabled"; fi
             else failed=$((failed + 1)); fi

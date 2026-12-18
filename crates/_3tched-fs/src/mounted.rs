@@ -72,7 +72,6 @@ pub enum IdentityMode {
     #[default]
     HostSession,
     GuestKernel,
-    Credential,
     ContainerBound,
 }
 
@@ -95,7 +94,6 @@ impl IdentityMode {
                 );
             }
             (Self::GuestKernel, MountIdentity::GuestKernel)
-            | (Self::Credential, MountIdentity::Credential)
             | (Self::ContainerBound, MountIdentity::ContainerBound) => {
                 ensure!(
                     expected_session.is_none(),
@@ -255,7 +253,7 @@ impl MountedNamespace {
                 MountIdentity::HostSession { .. } => IdentityMode::HostSession.check(mode, Some(session), metadata),
                 MountIdentity::GuestKernel => IdentityMode::GuestKernel.check(mode, None, metadata),
                 MountIdentity::ContainerBound => IdentityMode::ContainerBound.check(mode, None, metadata),
-                MountIdentity::Credential | MountIdentity::Unbound => bail!("not the guest's own mount"),
+                MountIdentity::Unbound => bail!("not the guest's own mount"),
             }
         })
     }
@@ -282,7 +280,6 @@ impl MountedNamespace {
             }
             let expectation = identity_mode.unwrap_or_else(|| match expected_mode {
                 Some(MountIdentity::GuestKernel) => IdentityMode::GuestKernel,
-                Some(MountIdentity::Credential) => IdentityMode::Credential,
                 Some(MountIdentity::ContainerBound) => IdentityMode::ContainerBound,
                 _ => IdentityMode::HostSession,
             });
@@ -1405,7 +1402,6 @@ pub(crate) mod tests {
         let (directory, mount, _) = fixture();
         for mode in [
             MountIdentity::GuestKernel,
-            MountIdentity::Credential,
             MountIdentity::ContainerBound,
         ] {
             let mut metadata = mount.metadata.clone();
@@ -1431,10 +1427,8 @@ pub(crate) mod tests {
                     .is_err()
             );
             let other = match mode {
-                MountIdentity::GuestKernel => MountIdentity::Credential,
-                MountIdentity::Credential | MountIdentity::ContainerBound => {
-                    MountIdentity::GuestKernel
-                }
+                MountIdentity::GuestKernel => MountIdentity::ContainerBound,
+                MountIdentity::ContainerBound => MountIdentity::GuestKernel,
                 MountIdentity::HostSession { .. } | MountIdentity::Unbound => unreachable!(),
             };
             assert!(

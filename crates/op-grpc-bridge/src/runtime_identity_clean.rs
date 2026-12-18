@@ -249,7 +249,7 @@ impl CleanPlan {
             );
         }
         ensure!(
-            self.instance["profiles"] == serde_json::json!(["3tched-lungs"]),
+            self.instance["profiles"] == serde_json::json!(["3tched-bus"]),
             "unexpected fresh native profiles"
         );
         for config_field in ["config", "expanded_config"] {

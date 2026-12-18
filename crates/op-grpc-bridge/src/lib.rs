@@ -125,8 +125,8 @@ pub(crate) mod runtime_execution_delegation;
 pub(crate) mod runtime_identity;
 #[path = "runtime_identity_owner.rs"]
 pub(crate) mod runtime_identity_owner;
-#[path = "runtime_lungs.rs"]
-pub(crate) mod runtime_lungs;
+#[path = "runtime_plugin_bus.rs"]
+pub(crate) mod runtime_plugin_bus;
 mod runtime_publication;
 #[path = "runtime_misc.rs"]
 pub(crate) mod runtime_misc;

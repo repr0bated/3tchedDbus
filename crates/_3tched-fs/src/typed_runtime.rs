@@ -125,7 +125,7 @@ pub fn validate_session(value: &str) -> Result<(), NodeError> {
             && value
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'),
-        "invalid lungs session selector",
+        "invalid caller session selector",
     )
 }
 pub fn validate_plugin(value: &str) -> Result<(), NodeError> {
@@ -664,10 +664,10 @@ impl TypedFilesystem {
             None,
         )?)
     }
-    pub fn via_credential_fuse(root: MountRoot) -> Result<Self, NodeError> {
+    pub fn via_container_bound_fuse(root: MountRoot) -> Result<Self, NodeError> {
         Self::mounted(Mount::open_for_mode(
             Path::new(root.as_str()),
-            &MountIdentity::Credential,
+            &MountIdentity::ContainerBound,
             None,
         )?)
     }
@@ -1693,10 +1693,8 @@ fn terminal_diagnostic(value: serde_json::Value) -> NodeError {
     };
     let condition = match diagnostic.stage {
         DiagnosticStage::Parse | DiagnosticStage::Validate => FsCondition::InvalidValue,
-        DiagnosticStage::Credential | DiagnosticStage::Register | DiagnosticStage::Call => {
-            FsCondition::PermissionDenied
-        }
-        DiagnosticStage::Transport => FsCondition::BackendUnavailable,
+        DiagnosticStage::Register | DiagnosticStage::Call => FsCondition::PermissionDenied,
+        DiagnosticStage::Transport | DiagnosticStage::Executor => FsCondition::BackendUnavailable,
         DiagnosticStage::Admission => FsCondition::Busy,
         DiagnosticStage::Contract => FsCondition::InvalidValue,
         DiagnosticStage::Limits => FsCondition::TooLarge,
@@ -1948,7 +1946,7 @@ mod tests {
         for (stage, expected) in [
             ("parse", FsCondition::InvalidValue),
             ("validate", FsCondition::InvalidValue),
-            ("credential", FsCondition::PermissionDenied),
+            ("executor", FsCondition::BackendUnavailable),
             ("register", FsCondition::PermissionDenied),
             ("call", FsCondition::PermissionDenied),
             ("transport", FsCondition::BackendUnavailable),

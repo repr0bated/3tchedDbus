@@ -1,2 +1,12 @@
 #!/bin/sh
-[ -S /run/opdbus/session-bus.sock ]
+set -eu
+# A leftover socket inode is not a running daemon. Both addresses must
+# complete a driver call and return the same bus ID.
+bus_id() {
+    [ ! -L "$1" ] && [ -S "$1" ] || return 1
+    busctl --address="unix:path=$1" --timeout=2 call org.freedesktop.DBus \
+        /org/freedesktop/DBus org.freedesktop.DBus GetId
+}
+session=$(bus_id /run/opdbus/session-bus.sock)
+plugins=$(bus_id /run/opdbus/bus/plugins.sock)
+[ -n "$session" ] && [ "$session" = "$plugins" ]

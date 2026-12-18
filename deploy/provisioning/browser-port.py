@@ -1,5 +1,4 @@
 """Publish one verified identity's guest-local UI listener. Host root only."""
-import ipaddress
 import os
 from pathlib import Path
 import sys
@@ -33,13 +32,9 @@ def assign(session, target, volume):
                for runtime, pool in [('incus', '3tched-pool'), ('lxd', 'lxd-pool')]]
     if sled not in allowed or (sled / 'session_id').read_text().strip() != session:
         raise ValueError('unexpected host identity volume')
-    host, port = target.rsplit(':', 1)
-    addr = ipaddress.ip_address(host.strip('[]'))
-    if not 0 < int(port) < 65536 or not (addr.is_loopback or str(addr) == '10.0.0.2'):
-        raise ValueError('expected a guest-local UI listener')
-    target = f'[{addr}]:{int(port)}' if addr.version == 6 else f'{addr}:{int(port)}'
-    # The browser reaches this identity only through the shared :8080 ingress
-    # (SNI label -> lungs ReceiveBrowser push). No per-identity port is assigned.
+    if target != '127.0.0.1:8443':
+        raise ValueError('guest-ui requires 127.0.0.1:8443')
+    # The mounted browser carrier delivers the stream; no per-identity port.
     publish(sled / 'OP_UI_LISTEN', target, 0o644)
     (sled / 'browser_port').unlink(missing_ok=True)
     return target

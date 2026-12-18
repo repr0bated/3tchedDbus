@@ -320,7 +320,7 @@ impl AppState {
     pub fn start_event_bridge(self: Arc<Self>) {
         let state = self.clone();
 
-        // Lungs owns live subscribe. Keep this bridge off unless an operator
+        // The tonic door owns live subscribe. Keep this bridge off unless an operator
         // explicitly re-enables the legacy HTTP SSE fan-out.
         let bridge_enabled = matches!(
             std::env::var("OP_WEB_SSE_BRIDGE").as_deref(),
@@ -328,7 +328,7 @@ impl AppState {
         );
         if !bridge_enabled {
             info!(
-                "gRPC -> SSE bridge disabled (lungs owns live state; set OP_WEB_SSE_BRIDGE=1 to re-enable)"
+                "gRPC -> SSE bridge disabled (the tonic door owns live state; set OP_WEB_SSE_BRIDGE=1 to re-enable)"
             );
             return;
         }

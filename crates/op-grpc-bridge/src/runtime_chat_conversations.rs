@@ -631,7 +631,7 @@ impl ConversationBackend {
                     evidence: Vec::new(),
                 },
             );
-        // The answer is not a lungs chat-responder wake. The browser turn is
+        // The answer is not a chat-responder wake. The browser turn is
         // chat_sdk.Turn on the identity mount; this pending row is the record.
         Ok(unchanged(
             ctx,

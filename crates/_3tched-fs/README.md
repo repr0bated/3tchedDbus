@@ -58,31 +58,33 @@ The `_3tched_fs` plugin describes our filesystem protocol itself. Our executable
 is `3tched-fs` (Cargo package `_3tched-fs`); the upstream executable remains
 `threetched`. Host mounts separate our OP-DBUS plugins at
 `/run/mounts/3tchedFS` from the upstream integration plugins at
-`/run/mounts/threetchedFS`, using `capture --exclude-plugin` and
+`/run/mounts/threetched`, using `capture --exclude-plugin` and
 `capture --include-plugin` with the same sealed catalog pin.
 
 The bridge does not start an embedded global FUSE mount. The strict host
 `mount.fuse.3tchedFS` adapter owns the existing identity namespace, reading
-root-protected `/etc/op-dbus/human-lungs-session` and
-`/etc/op-dbus/human-lungs-call-owner-uid` selectors. Guest mount services bind
-their own container identity without an identity argument. The library's
+root-protected session and call-owner UID selectors from `/etc/op-dbus/`.
+Standalone guest mount services bind their own container without a session
+argument. Bridge-hosted views use a pinned local executor. The library’s
 `existing_identity_mount()` inspects the already-mounted host view and rejects
 wrong identities, caller UIDs, filesystem sources and stale catalog pins; it
 does not mount, capture, repair or fall back to a read-only global view.
 
-The new bridge listens on `OPDBUS_LUNGS_SOCKET` (default
-`/run/opdbus/lungs/lungs.sock`). `LungsV1.Bind` requires host root in the bridge's
-user and PID namespaces; `BindCurrentContainer` instead resolves the peer to
-exactly one active committed Incus identity. Original-peer pidfds, held
-namespace descriptors, native instance UUID/init PID and the active principal
-registry are rechecked for operations. The canonical runtime performs exact
+`CallRoute::Bus` uses `unix:path=/run/opdbus/bus/plugins.sock`, where the bridge owns
+`org.opdbus.v1.plugins`. `mount --bus` binds the current container with
+`CallerV1.BindCurrentContainer`. Only root in the host bridge’s user and PID
+namespaces may add `--session` to request `CallerV1.Bind(session)`. The CLI does not
+accept a credential file. The bridge verifies the sender’s PID and
+pidfd from `dbus-daemon` against the committed identity and rechecks the
+binding on calls. `dispatch::call_over_bus` uses that same connection for
+`PluginV1.CallWithOperationId`. The canonical runtime performs exact
 sealed-method and grant admission and owns durable attempt/terminal receipts.
 Lost replies and cancellation never imply that retrying is safe; recover the
 operation through the declared `_3tched_fs.get_method_receipt` method under the
 same principal and session. Mount presence is not bridge startup readiness,
 method authorization or evidence of backend completion.
 
-Calls use the identity-bound lungs connection, canonical method admission,
+Calls use the bound D-Bus connection, canonical method admission,
 exact per-command capabilities and the existing operation receipt. Queued calls
 recheck the caller and pinned seal under the shared threetched runtime guard.
 The backend verifies the installed binary and manifest against sealed digests,
@@ -206,26 +208,12 @@ also writable through their projected `.value.json` file.
 
 ## Operations
 
-Operation inputs are validated against the JSON Schema sealed into the selected
-view or workspace before D-Bus dispatch:
+Use the guest’s mounted namespace, for example
+`incus exec Gnoppix -- zcall _3tched_fs get_protocol`. For the two view
+paths and the host/guest distinction, see [Guest calls](../../docs/FUSEFS.md#guest-calls).
 
-```sh
-./target/release/3tched-fs call adc get_status --args '{}'
-```
-
-Mutation and external operations additionally require
-`--confirm-side-effects`. The default bus address is
-`unix:path=/run/opdbus/session-bus.sock`.
-
-Calls can use an existing identity-bound FUSE mount directly:
-
-```sh
-3tched-fs call demo get_status --mount /run/mount/3tchedFS --args '{}'
-# Optionally require the mount's declared session to match an expected owner:
-3tched-fs call demo get_status --mount /run/mount/3tchedFS --expected-session <session-id> --args '{}'
-# Or use the exact mount-relative operation path discovered in the namespace:
-3tched-fs invoke plugins/demo/operations/get_status/call --mount /run/mount/3tchedFS --args '{}'
-```
+Mounted clients validate operation inputs against the selected sealed schema.
+Use `--yes` with `zcall` only for an explicitly authorized side effect.
 
 Mounted mode reads the catalog and target method's sealed declarations through that
 namespace only. It pins the kernel mount instance and declared session/catalog,
@@ -251,79 +239,12 @@ remains defined by the plugin's sealed schema. Exposing the new plugin requires
 catalog sealing and release activation. The `invoke` helper also works with
 existing compatible identity mounts that do not yet contain that plugin.
 
-## MCP server (the identity's own)
+## Browser carrier
 
-`3tched-fs mcp` serves one identity over MCP on stdio, using the reference
-Rust SDK (`rmcp`). Any IDE that launches an MCP server can use it; the IDE
-holds no credential, because the connection is the identity.
-
-On a host or guest that already has this identity's FUSE mount, the server
-uses that namespace for tools, resources and calls. The process opens only
-the mount:
-
-```json
-{
-  "mcpServers": {
-    "opdbus": {
-      "command": "3tched-fs",
-      "args": ["mcp", "--mount", "/run/mount/3tchedFS",
-               "--expected-session", "<session-id>"]
-    }
-  }
-}
-```
-
-A schema-only guest image that has no mount still launches the server against
-its captured view and the lungs socket:
-
-```json
-{
-  "mcpServers": {
-    "opdbus": {
-      "command": "3tched-fs",
-      "args": ["--store", "/usr/share/op-dbus/lungs-view", "mcp",
-               "--state", "/usr/share/op-dbus/lungs-empty-state",
-               "--lungs-socket", "/run/opdbus/lungs/lungs.sock"]
-    }
-  }
-}
-```
-
-Inside a provisioned container, omit `--lungs-session`: the bridge derives the
-identity from the socket's kernel peer process and the exact running Incus
-container binding. The schema-only store and empty state directory are prepared
-in the shared base; no private state or credential is captured there. `--view`
-selects a view hash in that store, not a mounted FUSE path. Host FUSE callers
-running as root in the bridge's own user and PID namespaces may additionally
-supply `--lungs-session <session>`.
-
-- **Tools**: every sealed method in the view, named `plugin__method`, with
-  the sealed argument schema as its input schema. Read methods are marked
-  read-only and mutations destructive, so the IDE confirms them. Arguments
-  are validated before dispatch; each call runs as the identity under its
-  own grants.
-- **Resources**: `3tched://view`, and per plugin
-  `3tched://plugins/<plugin>/schema` and `.../state` (the mount's `value.json`
-  for `--mount`, live SHM state for a lungs-backed view, the staged value for
-  a workspace), plus templates including
-  `3tched://plugins/{plugin}/state/{+pointer}`.
-- **Prompts**: `plugin` (one plugin's methods, tools and state fields) and
-  `catalog` (every plugin, one line each).
-- **Completions**: plugin ids for the `plugin` prompt and resource templates.
-- **Toolsets** (the default): a connection starts with one `toolsets` tool
-  and loads what it needs (`{"operation":"load","ids":["net"]}`); the list
-  changes and the client is notified. Sets are derived from the sealed
-  catalog, one per plugin, so there is no hand-kept manifest. Loading only
-  shapes the list: the identity can still call any method it is granted.
-  `--load <set>` preloads, `--all` lists every method.
-- **EMQX**: `--announce-toolsets` (or `3tched-fs toolsets --publish`)
-  feeds the manifest to the broker through the sealed
-  `emqx.publish_toolsets` method, as this identity. The broker keeps it
-  retained on `opdbus/toolsets`; only live identities may subscribe, and
-  nobody may publish there directly.
-- `--compact` replaces the per-method tools with four meta-tools
-  (`list_plugins`, `search_tools`, `get_tool_schema`, `execute_tool`) for
-  small-context clients.
+`MountedNamespace::accept_browser_tls` checks the pinned declaration of
+`browser_carrier.browser_tls` before returning an opaque duplex stream.
+The carrier requires `cap.network.browser-carrier.open@v1`; it does not grant
+permission to call methods.
 
 ## Namespace
 

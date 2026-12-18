@@ -96,7 +96,6 @@
       "async_fuse_jobs": 4,
       "reply_waiters_per_handle": 32,
       "canonical_engine_owners": 32,
-      "credential_bytes": 16384,
       "journal_document_bytes": 8192,
       "source_snapshot_bytes": 67108864,
       "topology_nodes": 100000,

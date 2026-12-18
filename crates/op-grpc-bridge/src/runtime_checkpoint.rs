@@ -255,7 +255,7 @@ impl Runtime {
         }
         // Only operations explicitly marked as tool calls, chat or delegated
         // execution (`requires_checkpoint`) need a grounding owner. A plain
-        // direct call (gRPC door, lungs, mounted FUSE) is admitted by its exact
+        // direct call (gRPC door, plugins bus, mounted FUSE) is admitted by its exact
         // sealed grant and input contract above and is still recorded by the
         // execution tracker in `Runtime::call`.
         let Some(checkpoint) = caller.checkpoint.as_ref() else {

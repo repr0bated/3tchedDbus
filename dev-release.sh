@@ -107,41 +107,89 @@ echo "packages: ${packages//$'\n'/ }"
 # after sudo's env_reset so it reaches the engine.
 engine=$repo/deploy/lib/golden/golden.sh
 
-# A container-bound 3tchedFS view (/run/mounts/by-container/<name>/...) is a
-# bind of the host bridge's FUSE mount. The release restarts the bridge, which
-# leaves every container's bind dead (ENOTCONN) and its guest door down. Once
-# the bridge has the view back, re-add each such disk device and restart the
-# guest door, so the release brings them back itself.
-reattach_views() {
-    local c dev src path deadline
-    while IFS= read -r c; do
-        while IFS=$'\t' read -r dev src path; do
-            [[ $src == /run/mounts/by-container/"$c"/* ]] || continue
-            deadline=$((SECONDS + 180))
-            until sudo -n mountpoint -q "$src"; do
-                if ((SECONDS >= deadline)); then
-                    echo "view $src did not come back; $c device $dev left as is" >&2
-                    continue 2
-                fi
-                sleep 2
-            done
-            sudo -n incus config device remove "$c" "$dev" >/dev/null
-            sudo -n incus config device add "$c" "$dev" disk source="$src" path="$path" >/dev/null
-            if sudo -n incus exec "$c" -- systemctl cat op-grpc-bridge.service >/dev/null 2>&1; then
-                sudo -n incus exec "$c" -- systemctl reset-failed op-grpc-bridge.service 2>/dev/null || true
-                sudo -n incus exec "$c" -- systemctl restart op-grpc-bridge.service
-            fi
-            echo "re-attached $c $dev ($src) and restarted its door"
-        done < <(sudo -n incus query "/1.0/instances/$c" |
-            jq -r '.devices | to_entries[] | select(.value.type == "disk")
-                | [.key, .value.source // "", .value.path // ""] | @tsv')
-    done < <(sudo -n incus list -f json | jq -r '.[] | select(.status == "Running") | .name')
+# Pin only the existing native projection. Never discover new targets after
+# activation or reinterpret an arbitrary by-container disk as an identity.
+view_bindings() {
+    sudo -n incus --force-local --project default list --format=json | jq -r '
+        .[] | select(.type == "container" and .status == "Running")
+        | select(.expanded_devices["opdbus-views"] != null)
+        | {type:"disk",source:("/run/mounts/by-container/"+.name+"/3tchedFS"),
+           path:"/run/mounts/3tchedFS"} as $disk
+        | .config["volatile.uuid"] as $uuid
+        | (.config["volatile.idmap.base"] | tonumber) as $uid
+        | if (.name | test("^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$"))
+             and ($uuid | test("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"))
+             and .devices["opdbus-views"] == $disk and .expanded_devices["opdbus-views"] == $disk
+             and .expanded_config["security.idmap.isolated"] == "true" and $uid >= 65536
+             and (.config["volatile.idmap.current"] | fromjson |
+                  any(.Isuid and .Nsid == 0 and .Hostid == $uid and .Maprange == 65536))
+          then [.name,$uuid,$uid] | @tsv
+          else error("unrecognized native opdbus-views binding") end'
+}
+
+view_generation() {
+    local src=/run/mounts/by-container/$1/3tchedFS
+    case $(sudo -n findmnt -rn -M "$src" -o FSTYPE) in fuse|fuse.3tchedFS) ;; *) return 1;; esac
+    sudo -n timeout 3 jq -er --argjson uid "$2" '
+        select(.format == "3tchedfs/1" and .workspace_id == null and
+               .mount_identity.kind == "container_bound" and .local_call_owner_uid == $uid
+               and .surface == "3tched" and .mount_name == "3tched_fs")
+        | .instance_uuid | strings | select(test("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"))
+    ' "$src/.3tchedfs.json"
+}
+
+# Both a successful activation and a rollback can replace the host FUSE
+# session. A build/preflight failure leaves its generation intact: no writes.
+reattach_view() {
+    local c=$1 uuid=$2 uid=$3 old=$4 release_rc=$5 generation current deadline=$((SECONDS + 180))
+    local second=/run/mounts/threetched
+    local -a native=(sudo -n incus --force-local --project default)
+    until generation=$(view_generation "$c" "$uid" 2>/dev/null); do
+        ((SECONDS < deadline)) || { echo "$c: no attested replacement view" >&2; return 1; }
+        sleep 2
+    done
+    [[ $generation != "$old" ]] || return 0
+    current=$(view_bindings) || return 1
+    grep -Fxq -- "$c"$'\t'"$uuid"$'\t'"$uid" <<<"$current" ||
+        { echo "$c: native binding changed; refusing reattachment" >&2; return 1; }
+    "${native[@]}" config device remove "$c" opdbus-views >/dev/null || return 1
+    "${native[@]}" config device add "$c" opdbus-views disk \
+        source="/run/mounts/by-container/$c/3tchedFS" path=/run/mounts/3tchedFS >/dev/null || return 1
+    # The second mount is guest-owned. Never replace or unmount it here.
+    "${native[@]}" exec "$c" -- zcall --mount /run/mounts/3tchedFS \
+        --identity-mode container_bound methods identity_sled >/dev/null || return 1
+    # Rollback may have restored a guest that predates the path rename.
+    # Select the installed path first; never fall back from a failed probe.
+    if ((release_rc != 0)) && "${native[@]}" exec "$c" -- test ! -e "$second"; then
+        second=/run/mounts/threetchedFS
+    fi
+    "${native[@]}" exec "$c" -- zcall --mount "$second" \
+        --identity-mode guest_kernel methods threetched >/dev/null || return 1
+    if "${native[@]}" exec "$c" -- systemctl cat op-grpc-bridge.service >/dev/null 2>&1; then
+        "${native[@]}" exec "$c" -- systemctl reset-failed op-grpc-bridge.service || return 1
+        "${native[@]}" exec "$c" -- systemctl restart op-grpc-bridge.service || return 1
+    fi
+    echo "$c: reattached opdbus-views"
 }
 
 if ((apply)); then
+    bindings=$(view_bindings)
+    declare -A generations=()
+    while IFS=$'\t' read -r c uuid uid; do
+        [[ -n $c ]] || continue
+        generations[$c]=$(view_generation "$c" "$uid") ||
+            { echo "$c: cannot pin existing container-bound view" >&2; exit 1; }
+    done <<<"$bindings"
     rc=0
     sudo env OP_DEV_RELEASE_ENTRY=dev-release.sh "$engine" dev-release "${args[@]}" --apply "${extra[@]}" || rc=$?
-    reattach_views
+    release_rc=$rc
+    while IFS=$'\t' read -r c uuid uid; do
+        [[ -n $c ]] || continue
+        if ! reattach_view "$c" "$uuid" "$uid" "${generations[$c]}" "$release_rc"; then
+            echo "$c: view recovery incomplete; inspect before retrying" >&2
+            ((rc != 0)) || rc=1
+        fi
+    done <<<"$bindings"
     exit "$rc"
 fi
 exec sudo env OP_DEV_RELEASE_ENTRY=dev-release.sh "$engine" dev-release "${args[@]}" "${extra[@]}"

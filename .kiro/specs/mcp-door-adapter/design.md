@@ -20,9 +20,8 @@ code is changed by this spec.
 1. **All calls go through FUSE.** The door talks only to 3tchedFS mounts.
    It never opens gRPC, D-Bus or any bridge socket. Behind a FUSE call the
    bridge may use D-Bus or gRPC; that is its business, not the door's.
-2. **Lungs is out of the path.** The door does not reference or depend on the
-   lungs socket. A missing lungs socket is not a door blocker; at worst a call
-   returns the mount's own diagnostic or an unknown outcome.
+2. **The door uses the mount.** Only the mount daemon opens the plugins bus.
+   A failed call returns the mount’s own diagnostic or an unknown outcome.
 3. **The door is still needed for external connections**, and the MCP server
    lives there: external clients (Cursor, LLMs) connect through the door;
    internal traffic stays on FUSE.
@@ -78,7 +77,7 @@ Crate `crates/op-mcp-door` (workspace member), binary `op-mcp-door`.
 
 - Mount root carries `.3tchedfs.json` with `format == "3tchedfs/1"`,
   `workspace_id == null`, a canonical `instance_uuid`, and `mount_identity`
-  (`{"kind":"host_session","session":…}`, `guest_kernel`, `credential`;
+  (`{"kind":"host_session","session":…}`, `guest_kernel`, `container_bound`;
   `unbound` refuses calls). The door compares `mount_identity` with the mode
   configured for that mount (Req 3.3).
 - Operation directory: `plugins/<enc(plugin)>/operations/<enc(method)>/`

@@ -14,16 +14,16 @@ wait_dep() {
     done
 }
 /usr/local/libexec/op-dbus/helpers/opdbus-rundirs-up
-[ ! -L /run/opdbus/lungs ] || { echo "lungs directory must not be a symlink" >&2; exit 1; }
-if [ -e /run/opdbus/lungs ]; then
-    [ -d /run/opdbus/lungs ] && [ "$(stat -c '%u:%a' /run/opdbus/lungs)" = 0:755 ] || {
-        echo "existing lungs directory ownership or mode conflicts" >&2; exit 1;
+[ ! -L /run/opdbus/bus ] || { echo "plugins bus directory must not be a symlink" >&2; exit 1; }
+if [ -e /run/opdbus/bus ]; then
+    [ -d /run/opdbus/bus ] && [ "$(stat -c '%u:%a' /run/opdbus/bus)" = 0:755 ] || {
+        echo "existing plugins bus directory ownership or mode conflicts" >&2; exit 1;
     }
 fi
-install -d -o root -g root -m 0755 /run/opdbus/lungs
-[ "$(realpath -e /run/opdbus/lungs)" = /run/opdbus/lungs ] &&
-    [ "$(stat -c '%u:%a' /run/opdbus/lungs)" = 0:755 ] || {
-    echo "unsafe dedicated lungs directory" >&2; exit 1;
+install -d -o root -g root -m 0755 /run/opdbus/bus
+[ "$(realpath -e /run/opdbus/bus)" = /run/opdbus/bus ] &&
+    [ "$(stat -c '%u:%a' /run/opdbus/bus)" = 0:755 ] || {
+    echo "unsafe dedicated plugins bus directory" >&2; exit 1;
 }
 install -d -m 0755 /run/opdbus/runit-ready
 touch /run/opdbus/runit-ready/opdbus-rundirs

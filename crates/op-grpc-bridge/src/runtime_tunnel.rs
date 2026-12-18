@@ -135,7 +135,7 @@ pub(crate) async fn dispatch(
                     .ok_or_else(unavailable)?
                     .mux
                     .set_open(input.open),
-                // Browsers are pushed over each identity's lungs connection;
+                // Browsers are pushed over each identity's plugins bus connection;
                 // there is no host browser door to open or close.
                 Door::Browser => return Err(unavailable()),
             };

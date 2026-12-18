@@ -48,7 +48,7 @@ pub(crate) fn open_publications(mount: &Path) -> Result<(MountedNamespace, _3tch
 /// bound to that container's own session (`host_session`); the host bridge
 /// hosts the container's socketless view, pinned to that container when it
 /// built the mount, and binds it in (`container_bound`). Only that last form
-/// streams a running chat turn, with no lungs socket on the path. A view bound
+/// streams a running chat turn, with no bus socket on the path. A view bound
 /// to any other session, a credential or nothing is not this container's.
 pub(crate) fn open_own_mount(mount: &Path) -> Result<MountedNamespace> {
     MountedNamespace::open_guest_ui(mount, &own_session()?)

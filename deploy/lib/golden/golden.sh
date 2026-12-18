@@ -320,6 +320,7 @@ do_build() {
     # The browser route adapter's immutable runit definition ships in the
     # release-owned service inventory; live first-install is transactional.
     do_browser_route_build
+    plugin_bus_build
 }
 do_cut() {
     if [[ $APPLY != 1 ]]; then
@@ -432,6 +433,9 @@ do_dev_release() {
         do_deploy
         return
     fi
+    # Admission can change during the build. Check again in the transaction
+    # immediately before live publication and quiescence.
+    plugin_bus_preflight
     do_build
     record_catalog_seal
     do_deploy
@@ -456,6 +460,7 @@ record_stage() {
 . "$SCRIPT_DIR/ui-stage.sh"
 . "$SCRIPT_DIR/web-entry-stage.sh"
 . "$SCRIPT_DIR/browser-route-stage.sh"
+. "$SCRIPT_DIR/plugin-bus-stage.sh"
 . "$SCRIPT_DIR/preflight.sh"
 . "$SCRIPT_DIR/catalog-transition.sh"
 . "$SCRIPT_DIR/transaction.sh"

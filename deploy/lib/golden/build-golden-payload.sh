@@ -99,6 +99,7 @@ RELEASE_HELPER_INPUTS='0755 runit/libexec-3tched/emqx-prepare emqx-prepare
 0755 runit/libexec-3tched/http-entry-relay.py http-entry-relay.py
 0755 runit/libexec-3tched/socket-relay socket-relay
 0755 runit/libexec-3tched/mount-3tchedfs mount-3tchedfs
+0755 runit/libexec-3tched/mount-3tchedfs-host-session mount-3tchedfs-host-session
 0755 scripts/provision-workspace-subscriber.sh provision-workspace-subscriber
 0755 scripts/prepare-instance-disk.sh prepare-instance-disk
 0755 scripts/sync-instance-upgrade.sh sync-instance-upgrade
@@ -108,13 +109,12 @@ RELEASE_HELPER_INPUTS='0755 runit/libexec-3tched/emqx-prepare emqx-prepare
 0755 runit/libexec-3tched/op-identity-root op-identity-root
 0755 runit/libexec-3tched/op-identity-image op-identity-image
 0755 runit/libexec-3tched/attach-host-workspace-folders attach-host-workspace-folders
-0755 workspace-image/prepare-lungs-client.sh prepare-lungs-client
+0755 workspace-image/prepare-3tchedfs-client.sh prepare-3tchedfs-client
 0755 workspace-image/3tchedfs-mount-preflight 3tchedfs-mount-preflight
 0755 workspace-image/mount.fuse.3tchedFS mount.fuse.3tchedFS
 0644 workspace-image/3tchedfs.service 3tchedfs.service
 0644 workspace-image/threetchedfs.service threetchedfs.service
-0644 workspace-image/3tchedfs.fstab 3tchedfs.fstab
-0644 workspace-image/3tched-lungs.conf 3tched-lungs.conf'
+0644 workspace-image/3tchedfs.fstab 3tchedfs.fstab'
 
 log() { printf '\033[0;34m[golden]\033[0m %s\n' "$*"; }
 ok()  { printf '\033[0;32m[ ok  ]\033[0m %s\n' "$*"; }
@@ -471,7 +471,7 @@ build_golden() {
             continue
         fi
         case "$(basename "$old")" in
-            xray-config-mount-up|mcp-provider-probe|op-identity-lungs-hook|op-lungs-check) ;;
+            xray-config-mount-up|mcp-provider-probe|op-identity-lungs-hook|op-lungs-check|prepare-lungs-client|3tched-lungs.conf) ;;
             *) die "unrecognized helper preserved: $old" ;;
         esac
         run rm -- "$old"

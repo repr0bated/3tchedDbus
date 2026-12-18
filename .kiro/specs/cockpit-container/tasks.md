@@ -16,7 +16,7 @@ Implementation uses Rust for all repository-owned cockpit code (identity binding
 - Each leaf task is complete only when its named component/procedure and evidence deliverables satisfy every listed criterion. Implementation leaves corresponding verification stages pending until section 14; a blocked task records the missing prerequisite and dependent IDs, with no stub, partial substitute, or guessed contract.
 - `Depends on` lists are authoritative; the waves at the end are their topological ordering. Tasks in the same wave are only eligible for parallel execution when they do not edit the same file. Use one owner per shared file and respect the other repositories' handoff rules.
 - Product tests, review, lint, type checking, build verification, and smoke execution remain post-deployment and explicitly requested, as specified by this design. Read-only discovery and validation of this planning document are not product verification. An applied deployment may remain `deployment-unconfirmed`; that status must not prevent the checks needed to confirm it.
-- Owner architecture clarification (2026-11-09): the Rust Chat_Route runs on the VPS host, using host Mounted_Views bound to the existing main identity/session. Browser UI and server share the private `10.0.0.2` origin over WireGuard via the decoy, not Door_8090/Tonic. Both Vercel SDKs remain browser-side; this is not Vercel hosting. Preserve Tonic's independent backend duties and the cockpit guest's lungs-only boundary. B-33, B-30, D-47 and identity-chat Task 24 remain reserved; do not choose their contracts or implement dependent work.
+- Owner architecture clarification (2026-11-09): the Rust Chat_Route runs on the VPS host, using host Mounted_Views bound to the existing main identity/session. Browser UI and server share the private `10.0.0.2` origin over WireGuard via the decoy, not Door_8090/Tonic. Both Vercel SDKs remain browser-side; this is not Vercel hosting. Preserve Tonic's independent backend duties and the cockpit guest's mounted-view boundary. B-33, B-30, D-47 and identity-chat Task 24 remain reserved; do not choose their contracts or implement dependent work.
 
 ## Tasks
 
@@ -30,7 +30,7 @@ Implementation uses Rust for all repository-owned cockpit code (identity binding
 
   - [ ] 1.2 Implement the pinned-source baseline collector and operation-path tracer
     - Add a read-only collector that records accepted 40-character commit pins, paths, symbol signatures, file digests, callers, and source-only/not-found classifications for every pinned interface.
-    - Trace 3tched and threetched Operation_File writes separately through 3tched-fs, PluginV1/lungs, backend dispatch, Attempt_Record creation, terminal recording, Receipt construction, and same-file return.
+    - Trace 3tched and threetched Operation_File writes separately through 3tched-fs, PluginV1.CallWithOperationId, backend dispatch, Attempt_Record creation, terminal recording, Receipt construction, and same-file return.
     - Stop each trace at its first unresolved transition, record the last proven symbol, and mark dependent view work deployment-unconfirmed without modifying the pinned dependency components in `/srv/git/odbus-verified`.
     - **Depends on:** 1.1.
     - _Requirements: 2.1, 2.2, 2.3, 8.1, 8.2, 8.3, 8.4, 8.5, 8.6, 8.7, 8.8, 8.9, 8.10, 8.11, 8.12, 8.13, 23.2, 23.3, 23.4_
@@ -54,7 +54,7 @@ Implementation uses Rust for all repository-owned cockpit code (identity binding
     - Resolve the bootstrap ordering: observe both views and kernel attribution, derive only the granted descriptors needed for the tracked identity read, execute it with full evidence, then expose the session/tools. Configuration supplies expectations, never caller authority.
     - Record the operation-ID/confirmation contract explicitly: Requirement 16.2 binds confirmation to `operation_id`, while design D-05 creates that ID during FUSE admission and D-08 permits a pre-admission request ID. Require a source-proven reservation/binding contract satisfying the requirement; otherwise block mutation implementation and return the conflict for requirements/design clarification. Never substitute a UI/request ID or modify pinned dispatch to manufacture compliance.
     - Record how finite supporting tracker, receipt-recovery, and state reads retain their own authenticated attempt/terminal/Receipt evidence without recursively calling the subject-completion pipeline. Resolve any conflict between D-05's supporting-read rule and Requirement 8.4 before implementing dependent completion behavior.
-    - Confirm the identity-chat-interface boundary supplies the needed integration contracts and an existing browser/provider delivery path within the lungs-only boundary. Missing chat functionality remains owned by its spec; this plan adds no listener or alternate channel.
+    - Confirm the identity-chat-interface boundary supplies the needed integration contracts and an existing browser/provider delivery path within the mounted-view boundary. Missing chat functionality remains owned by its spec; this plan adds no listener or alternate channel.
     - Record how deployment artifacts are produced under the prescribed deferred-verification policy, separately from build activation and post-deployment build verification. If no approved existing artifact-production path exists, block deployment rather than install missing or unverified substitute artifacts.
     - **Done when:** the baseline names supported contracts and an executable bootstrap/evidence sequence; every unresolved discrepancy has a blocker and the exact dependent tasks remain proposed. Recording a blocker does not release those tasks.
     - **Depends on:** 1.4.
@@ -141,7 +141,7 @@ Implementation uses Rust for all repository-owned cockpit code (identity binding
     - _Requirements: 2.10, 6.1, 8.4, 8.5, 8.9, 8.10, 12.4, 20.7_
 
   - [ ] 4.6 Implement one TrackedToolExecutor pipeline for every read and mutation
-    - Enforce `Operation_File -> 3tched-fs -> PluginV1/lungs -> backend -> Attempt_Record -> exactly one Terminal_Record -> Receipt -> matching Authoritative_State` for every Tool_Call in either view.
+    - Enforce `Operation_File -> 3tched-fs -> PluginV1.CallWithOperationId -> backend -> Attempt_Record -> exactly one Terminal_Record -> Receipt -> matching Authoritative_State` for every Tool_Call in either view.
     - Report complete only after 4.4 and 4.5 succeed; distinguish model output, UI state, tracker evidence, Receipt, and Authoritative_State in the returned status model.
     - Never dispatch via another view, identity, transport, direct backend, SHM, container runtime, or local substitute after any result.
     - **Depends on:** 3.3, 4.2, 4.5, 5.1, 5.4.
@@ -358,7 +358,7 @@ Implementation uses Rust for all repository-owned cockpit code (identity binding
 
   - [ ] 13.3 Generate the authorized fresh-chat cutover plan and rollback conditions
     - Generate a plan whose execution requires separate cutover authorization after the reseal, deployment, and restart actions have recorded target-matched execution outcomes. Full cutover/deployment verification is established by section 14, not presumed here.
-    - Preserve the main identity, Main_Session, Native_UUID, Grant_Set, Seed, Leaf, Seven_Subvolumes, Mounted_Views, lungs-only host channel, and threetched boundary.
+    - Preserve the main identity, Main_Session, Native_UUID, Grant_Set, Seed, Leaf, Seven_Subvolumes, Mounted_Views, mounted host access, and threetched boundary.
     - Define stop and owner-directed rollback conditions for binding failure, missing tracker/Receipt/state evidence, broken `ctl_plane_chatbot`, broken view, changed preservation snapshot, or any new host surface. A rollback needs its own exact authorization, preserves identity/storage, and must not revive removed legacy chat or bypass a denial. If no compliant rollback exists, stop and preserve the cockpit; do not execute cutover in this planning task.
     - **Depends on:** 13.2.
     - _Requirements: 1.1-1.5, 10.1-10.12, 11.8, 11.9, 11.10, 14.1-14.8, 19.1-19.7, 21.6, 21.7, 21.8_
@@ -422,7 +422,7 @@ Implementation uses Rust for all repository-owned cockpit code (identity binding
 
   - [ ] 15.5 Verify clean-slate cutover and preserved host/storage boundaries
     - Exercise the real fresh chat surface bound to the main identity and observe that model text, UI state, tracker evidence, Receipt, and authoritative state remain distinct. Confirm no legacy route remains active and no alternate product transport or MCP path is enabled.
-    - Combine the no-remnant search with the active sealed catalog: removed legacy plugins absent, retained `ctl_plane_chatbot` present with the permitted contract. Compare the complete post-cutover preservation snapshot against the pre-change snapshot, including channels/listeners and the unchanged read-only lungs mount.
+    - Combine the no-remnant search with the active sealed catalog: removed legacy plugins absent, retained `ctl_plane_chatbot` present with the permitted contract. Compare the complete post-cutover preservation snapshot against the pre-change snapshot, including channels/listeners and the unchanged read-only plugins bus directory.
     - **Done when:** every cutover criterion has evidence; any new host surface, storage/identity difference, broken view, or retained-plugin failure makes cutover incomplete and stops deployment. No automatic repair or resurrection of legacy chat is allowed.
     - **Depends on:** 14.4.
     - _Requirements: 8.12, 11.8, 12.7, 12.8, 14.1, 14.2, 14.3, 14.4, 14.6, 14.7, 14.8, 15.1, 15.2, 15.3, 21.1, 21.2, 21.3, 21.4, 21.5, 21.6, 21.7, 21.8_

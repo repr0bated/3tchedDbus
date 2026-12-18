@@ -3,7 +3,7 @@
 //! catalog they are folded into.
 //!
 //! The caller holds the method's exact grant, rechecked here; the
-//! control-plane chatbot runs `refresh` hourly through its lungs, and any
+//! control-plane chatbot runs `refresh` hourly over the plugins bus, and any
 //! granted identity reads. Keys come only from root-owned 0400/0600 files
 //! under /etc/op-dbus/secrets/ that the provider entry names, are sent only
 //! to that provider's own `models_url` (no redirects are followed), and are

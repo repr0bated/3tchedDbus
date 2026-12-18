@@ -25,16 +25,15 @@ gap blocking Web3 adoption.
 
 ## Proven today
 
-- **Identity container**: `3tchedCtlChatbot` (Incus, pool `3tched`, profile
-  `3tched-lungs`), identity session `<subsidiary-session>`,
+- **Identity container**: `3tchedCtlChatbot` (Incus, pool `3tched`),
+  identity session `<subsidiary-session>`,
   service principal, persist volume, kept running by runit `chatbot-identity`.
 - **First-person operation call**: inside the container, write the plain JSON
   arguments to `/run/mount/3tchedfs/operations/<plugin>/<method>/call` (open
   read-write, write, fsync, read back on the same handle). Example
   `identity_sled/get_own_identity` with `{}` returned the identity, operation
   `51c8f91c-c2f1-4688-a985-fb41684adfff`, chain events 10389/10390, outcome
-  completed. The bridge identifies the caller from the kernel peer over the
-  lungs Unix socket, checks the exact capability, commits via MutationEngine.
+  completed. The bridge checks the exact capability and commits through MutationEngine.
 - **Infrastructure operations available to the identity**: `incus/*`
   (create/start/stop/snapshot/devices), `ovsdb_bridge/*` (bridges, ports,
   transact), plus ~70 plugins. Each call is checked against the identity's
@@ -131,10 +130,9 @@ or "certified" (an assessor declares compliance).
 
 WireGuard is only the establishment step: the peer key proves the identity
 once, the decoy issues the signed peer proof (OIA1) and the session gets its
-sealed credential (SID1). After that it is zero trust — every call carries the
-credential and the door's interceptor re-verifies it, over any transport
-(internet, Cloudflare). 3tched-fs `Credential` mode is the remote form of the
-lungs. The mechanism exists; it needs testing and refinement, not a rebuild.
+sealed credential (SID1). The remote door checks the credential. Local
+operations instead use the identity’s mounted namespace: the mount daemon
+binds its D-Bus sender through `CallerV1`, not a stored credential file.
 Do not add a mesh (Netmaker/Cloudflare) as an identity layer.
 
 ## Progress log

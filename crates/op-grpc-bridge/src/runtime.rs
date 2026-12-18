@@ -1,4 +1,4 @@
-//! Shared authenticated execution owner for the TLS door and identity-bound lungs.
+//! Shared authenticated execution owner for the TLS door and the identity-bound plugins bus.
 //! Native effects outlive a disconnected transport, and only committed backend
 //! observations enter SHM. A lost response is recovered by operation id, not replay.
 use crate::{
@@ -152,7 +152,7 @@ impl VerifiedCaller {
 
     /// Explicit marker for the paths that must go through the execution
     /// tracker with a trusted checkpoint: model/agent tool calls and chat.
-    /// Plain direct calls (door, lungs, mounted FUSE) carry no marker.
+    /// Plain direct calls (door, plugins bus, mounted FUSE) carry no marker.
     pub(crate) fn require_execution_checkpoint(&mut self) {
         self.requires_checkpoint = true;
     }
@@ -1811,7 +1811,7 @@ impl Runtime {
             // binding; the original authority remains correctly pinned to the
             // pre-upgrade process and is never weakened.
             let mut current = crate::runtime_fuse::resolve_session_caller(
-                self.catalog_dir(),
+                self,
                 &op_core::projection_shm::shm_state_dir(),
                 &caller.session_id,
             )

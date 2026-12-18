@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Root-owned disposable stubs only; never connects to Incus, Cozo or live lungs.
+# Root-owned disposable stubs only; never connects to Incus, Cozo or live fuse.
 set -euo pipefail
 [[ $(id -u) == 0 ]] || { printf 'Run with sudo bash %s\n' "$0" >&2; exit 1; }
 PROVISIONER=$(cd "$(dirname "$0")/.." && pwd)/provision-workspace-subscriber.sh
@@ -13,25 +13,23 @@ export OPERATOR=414fbc56-03fb-20ab-758a-bcc7a7cbdc0e
 export KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 export FSID=806e2801-8be0-4b0d-919c-3e319452667b
 export PATH="$T/bin:/usr/bin:/bin"
-# Rewrite only the mount/socket paths in a disposable copy. Production has no
-# override allowing an arbitrary directory to impersonate the mounted lungs.
-sed -e "s|^LUNGS_MOUNT=/run/mount/3tchedFS$|LUNGS_MOUNT=$T/lungs|" \
-    -e 's/\[\[ -S $INCUS_SOCKET \]\]/[[ -f $FIX\/socket-fixture ]]/' \
+export OP_3TCHEDFS_MOUNT="$T/fuse"
+sed -e 's/\[\[ -S $INCUS_SOCKET \]\]/[[ -f $FIX\/socket-fixture ]]/' \
     "$PROVISIONER" > "$T/provisioner"
 chmod 700 "$T/provisioner"
 PROVISIONER="$T/provisioner"
 : > "$T/socket-fixture"
 printf '{"catalog_hash":"fixture-catalog"}\n' > "$T/catalog/.manifest.json"
-mkdir -p "$T/lungs/plugins/identity_sled/operations"
+mkdir -p "$T/fuse/plugins/identity_sled/operations"
 for method in inspect_identity_inventory inspect_provision_preflight provision_container get_identity touch_session; do
- mkdir "$T/lungs/plugins/identity_sled/operations/$method"
+ mkdir "$T/fuse/plugins/identity_sled/operations/$method"
  for file in input.schema.json call result error; do
-  : > "$T/lungs/plugins/identity_sled/operations/$method/$file"
+  : > "$T/fuse/plugins/identity_sled/operations/$method/$file"
  done
 done
 cat > "$T/bin/findmnt" <<'STUB'
 #!/usr/bin/env bash
-[[ "$*" == "-rn -M $FIX/lungs -o FSTYPE" ]] || exit 99
+[[ "$*" == "-rn -M $FIX/fuse -o FSTYPE" ]] || exit 99
 [[ ${MOUNT_ABSENT:-0} == 0 ]] || exit 1
 printf 'fuse.3tchedFS\n'
 STUB
@@ -39,7 +37,7 @@ cat > "$T/bin/jq" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 last=${!#}
-if [[ $last == "$FIX/lungs/plugins/identity_sled/operations/"*/result ]]; then
+if [[ $last == "$FIX/fuse/plugins/identity_sled/operations/"*/result ]]; then
  operation=${last%/result}; method=${operation##*/}
  "$FIX/bin/operation-result" "$method" "$operation/call" > "$FIX/response.json"
  /usr/bin/jq -c --arg method "$method" '{plugin_id:"identity_sled",method:$method,result:.result.structuredContent}' "$FIX/response.json" > "$last"
@@ -73,7 +71,7 @@ query)
  esac ;;
 init)
  [[ $2 == --empty && $3 == "$NATIVE_NAME" ]] || exit 99
- [[ "$*" == *'--storage identity-roots --profile 3tched-lungs'* ]] || exit 99
+ [[ "$*" == *'--storage identity-roots --profile 3tched-bus'* ]] || exit 99
  [[ "$*" == *'security.syscalls.deny_default=true'* ]] || exit 99
  [[ "$*" == *'security.protection.shift=true'* ]] || exit 99
  for request in 0x4008941a 0x5000940f 0x5000943f; do
@@ -107,7 +105,7 @@ seed-create)
      "@agent_soul":{id:"262",uuid:"fixture-vector"}},persist:{inode:"456"},root:"/fixture/root"}' > "$OP_IDENTITY_SEED_STATE/$NATIVE_NAME/state.json"
  chmod 600 "$OP_IDENTITY_SEED_STATE/$NATIVE_NAME/state.json" ;;
 seed-preflight|seed-profile) [[ $# == 1 ]] || exit 99 ;;
-seed-check|seed-lungs) [[ "$2" == "$NATIVE_NAME" ]] || exit 99 ;;
+seed-check|seed-fsmount) [[ "$2" == "$NATIVE_NAME" ]] || exit 99 ;;
 seed-enable-boot)
  [[ "$2" == "$NATIVE_NAME" && ( "$3" == true || "$3" == false ) ]] || exit 99
  [[ "$(cat "$FIX/native-status")" == "$([[ $3 == true ]] && printf Running || printf Stopped)" ]] || exit 99
@@ -120,7 +118,7 @@ cat > "$T/bin/operation-result" <<'STUB'
 set -euo pipefail
 tool=identity_sled__$1
 line=$(jq -cn --arg name "$tool" --slurpfile args "$2" '{params:{name:$name,arguments:$args[0]}}')
-printf 'lungs:%s\n' "$tool" >> "$EVENT_LOG"
+printf 'fuse:%s\n' "$tool" >> "$EVENT_LOG"
 [[ ${MCP_FAIL:-} != "$tool" ]] || { printf '{"result":{"structuredContent":{"success":false}}}\n'; exit 0; }
   case "$tool" in
   identity_sled__inspect_identity_inventory)
@@ -158,7 +156,7 @@ printf 'lungs:%s\n' "$tool" >> "$EVENT_LOG"
          else .previous_instance.name==env.SID and .previous_instance.status=="Stopped"
               and .previous_instance_etag=="\"prior-etag\"" end)
     and .pool_source=="/fixture/pool" and (.members|length)==7
-    and .instance.devices.lungs.type=="disk" and .instance.devices.workspace.type=="disk"
+    and .instance.devices["plugins-bus"].type=="disk" and .instance.devices.workspace.type=="disk"
     and .seed_device==env.OP_IDENTITY_SEED_DEVICE and .leaf_inode==123 and .persist_inode==456' "$plan" >/dev/null || exit 99
    ! grep -E 'SECRET|keep-interface|100.69.0.10|KEEP_OWNER_KEY' "$plan" >/dev/null || exit 99
    jq -n --arg sid "$SID" --arg key "$KEY" --arg name "$NATIVE_NAME" --slurpfile plan "$plan" '{
@@ -210,9 +208,9 @@ printf 'HTTP/1.1 200 OK\r\n' > "$headers"
 [[ ${MISSING_ETAG:-0} == 1 ]] || printf 'ETag: "fresh-etag"\r\n' >> "$headers"
 [[ ${AMBIGUOUS_ETAG:-0} == 0 ]] || printf 'ETag: "second-etag"\r\n' >> "$headers"
 jq -cn --arg sid "$SID" --arg name "$NATIVE_NAME" --arg status "${PIN_STATUS:-Stopped}" '{type:"sync",status_code:200,metadata:{
- name:$name,type:"container",status:$status,profiles:["3tched-lungs"],
+ name:$name,type:"container",status:$status,profiles:["3tched-bus"],
  config:{"user.opdbus.session_id":$sid},devices:{root:{type:"disk",path:"/",pool:"identity-roots"},
-  lungs:{type:"disk",path:"/run/opdbus/lungs"},workspace:{type:"disk",path:"/workspace"}}}}' > "$response"
+  "plugins-bus":{type:"disk",source:"/run/opdbus/bus",path:"/run/opdbus/bus",readonly:"true"},workspace:{type:"disk",path:"/workspace"}}}}' > "$response"
 STUB
 chmod 755 "$T/bin/"*
 
@@ -235,7 +233,7 @@ reset_fixture() {
  chmod 600 "$T/grants.json"
  : > "$EVENT_LOG"
  jq -cn --arg sid "${MOUNT_SESSION_OVERRIDE:-$OPERATOR}" --arg hash "${MOUNT_CATALOG_OVERRIDE:-fixture-catalog}" \
-  '{session_id:$sid,source_catalog_hash:$hash}' > "$T/lungs/.3tchedfs.json"
+  '{session_id:$sid,source_catalog_hash:$hash}' > "$T/fuse/.3tchedfs.json"
  jq -n --arg sid "$SID" --arg key "$KEY" '{
   session_id:$sid,wireguard_pubkey:$key,sealed_id:"SID1_SECRET_SENTINEL",genesis:"GENESIS_SECRET_SENTINEL",
   arrival_timestamp:1,chain_head_at_arrival:"CHAIN_SECRET_SENTINEL",
@@ -263,13 +261,13 @@ reset_fixture
 if "$PROVISIONER" owner --session-id "$SID" --pubkey "$KEY" --operator-session "$OPERATOR" \
     --leaf-path "$T/leaf/new.img" > "$T/output" 2>&1; then fail 'missing principal group was accepted'; fi
 grep -q -- '--principal-group is required' "$T/output" || fail 'missing principal group was not explained'
-assert_no 'lungs:'
+assert_no 'fuse:'
 reset_fixture
 export PRINCIPAL_GROUP_OVERRIDE='$NOPE'
 if run_flow --no-start > "$T/output" 2>&1; then fail 'unknown principal group was accepted'; fi
 grep -q 'unknown principal group' "$T/output" || fail 'unknown principal group was not explained'
 unset PRINCIPAL_GROUP_OVERRIDE
-assert_no 'lungs:'
+assert_no 'fuse:'
 reset_fixture
 run_flow --no-start > "$T/output" 2>&1
 jq -e '.principal_group=="$ROOT"' "$T/plans/$SID.json" >/dev/null || fail 'plan omitted principal group'
@@ -286,31 +284,31 @@ reset_fixture
 jq '.active=true' "$T/current.json" > "$T/change.json"; mv "$T/change.json" "$T/current.json"
 run_flow --no-start > "$T/output" 2>&1
 jq -e '.active==false' "$T/current.json" >/dev/null || fail '--no-start retained prior active metadata'
-assert_no 'lungs:identity_sled__touch_session|incus:start'
+assert_no 'fuse:identity_sled__touch_session|incus:start'
 reset_fixture; export PREVIOUS_RUNNING=1
-expect_failure; assert_no 'incus:init|helper:|lungs:identity_sled__provision'; unset PREVIOUS_RUNNING
+expect_failure; assert_no 'incus:init|helper:|fuse:identity_sled__provision'; unset PREVIOUS_RUNNING
 # Same-key read before native mutation, mounted native ETag before adoption, adoption before activation.
 reset_fixture
 jq '.active=false' "$T/current.json" > "$T/change.json"; mv "$T/change.json" "$T/current.json"
 run_flow > "$T/output" 2>&1
 jq -e '.active==true' "$T/current.json" >/dev/null || fail 'canonical activation left identity inactive'
 [[ $(cat "$T/boot-policy") == true ]] || fail 'normal boot policy does not start guest'
-awk '/lungs:identity_sled__inspect_identity_inventory/{gate=NR}
- /lungs:identity_sled__inspect_provision_preflight/{if (!before) before=NR; else recheck=NR}
- /helper:seed-preflight/{preflight=NR} /helper:seed-profile/{profile=NR} /incus:init/{init=NR} /host-folders/{folders=NR} /helper:seed-lungs/{lungs=NR}
+awk '/fuse:identity_sled__inspect_identity_inventory/{gate=NR}
+ /fuse:identity_sled__inspect_provision_preflight/{if (!before) before=NR; else recheck=NR}
+ /helper:seed-preflight/{preflight=NR} /helper:seed-profile/{profile=NR} /incus:init/{init=NR} /host-folders/{folders=NR} /helper:seed-fsmount/{fuse=NR}
  /curl:native-pin/{pin=NR}
- /lungs:identity_sled__provision_container/{adopt=NR}
- /lungs:identity_sled__touch_session/{start=NR} /helper:seed-enable-boot/{boot=NR}
- END{exit !(gate<before && before<preflight && preflight<profile && profile<init && init<folders && folders<lungs && lungs<pin && pin<recheck && recheck<adopt && adopt<start && start<boot)}' "$EVENT_LOG" || fail 'unsafe ordering'
+ /fuse:identity_sled__provision_container/{adopt=NR}
+ /fuse:identity_sled__touch_session/{start=NR} /helper:seed-enable-boot/{boot=NR}
+ END{exit !(gate<before && before<preflight && preflight<profile && profile<init && init<folders && folders<fuse && fuse<pin && pin<recheck && recheck<adopt && adopt<start && start<boot)}' "$EVENT_LOG" || fail 'unsafe ordering'
 reset_fixture
 export HOST_FOLDERS_FAIL=1
-expect_failure; assert_no 'helper:seed-lungs|lungs:identity_sled__provision_container|lungs:identity_sled__touch_session|incus:start'
+expect_failure; assert_no 'helper:seed-fsmount|fuse:identity_sled__provision_container|fuse:identity_sled__touch_session|incus:start'
 unset HOST_FOLDERS_FAIL
 assert_no 'incus:start'
 reset_fixture; export MCP_FAIL=identity_sled__inspect_identity_inventory
-expect_failure; assert_no 'incus:|helper:|lungs:identity_sled__provision'; unset MCP_FAIL
+expect_failure; assert_no 'incus:|helper:|fuse:identity_sled__provision'; unset MCP_FAIL
 reset_fixture; export EXISTING=1
-expect_failure; assert_no 'incus:init|helper:|lungs:identity_sled__provision'; unset EXISTING
+expect_failure; assert_no 'incus:init|helper:|fuse:identity_sled__provision'; unset EXISTING
 reset_fixture
 export NATIVE_NAME_OVERRIDE=3tchedChatbot INSTANCE_NAME_OVERRIDE="$SID" SERVICE_KIND_OVERRIDE=service
 reset_fixture
@@ -325,39 +323,39 @@ jq -e --arg sid "$SID" --arg name "$NATIVE_NAME" '.name==$name and .session==$si
 unset NATIVE_NAME_OVERRIDE INSTANCE_NAME_OVERRIDE SERVICE_KIND_OVERRIDE
 export NATIVE_NAME_OVERRIDE="$SID"
 reset_fixture
-expect_failure; assert_no 'capture|incus:|helper:|lungs:'; unset NATIVE_NAME_OVERRIDE
+expect_failure; assert_no 'capture|incus:|helper:|fuse:'; unset NATIVE_NAME_OVERRIDE
 export NATIVE_NAME_OVERRIDE=3tchedChatbot-old-20261005 INSTANCE_NAME_OVERRIDE=3tchedChatbot-old-20261005 SERVICE_KIND_OVERRIDE=service
 reset_fixture
-expect_failure; assert_no 'incus:|helper:|lungs:'; unset NATIVE_NAME_OVERRIDE INSTANCE_NAME_OVERRIDE SERVICE_KIND_OVERRIDE
+expect_failure; assert_no 'incus:|helper:|fuse:'; unset NATIVE_NAME_OVERRIDE INSTANCE_NAME_OVERRIDE SERVICE_KIND_OVERRIDE
 export NATIVE_NAME_OVERRIDE=3tchedChatbot SESSION_ID_OVERRIDE=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa INSTANCE_NAME_OVERRIDE=3tchedChatbot SERVICE_KIND_OVERRIDE=service
 reset_fixture
-expect_failure; assert_no 'incus:|helper:|lungs:identity_sled__provision'; unset NATIVE_NAME_OVERRIDE SESSION_ID_OVERRIDE INSTANCE_NAME_OVERRIDE SERVICE_KIND_OVERRIDE
+expect_failure; assert_no 'incus:|helper:|fuse:identity_sled__provision'; unset NATIVE_NAME_OVERRIDE SESSION_ID_OVERRIDE INSTANCE_NAME_OVERRIDE SERVICE_KIND_OVERRIDE
 reset_fixture; export HELPER_FAIL=seed-preflight
-expect_failure; assert_no 'incus:init|helper:seed-create|lungs:identity_sled__provision'; unset HELPER_FAIL
+expect_failure; assert_no 'incus:init|helper:seed-create|fuse:identity_sled__provision'; unset HELPER_FAIL
 reset_fixture; export HELPER_FAIL=seed-profile
-expect_failure; assert_no 'incus:init|helper:seed-create|lungs:identity_sled__provision'; unset HELPER_FAIL
+expect_failure; assert_no 'incus:init|helper:seed-create|fuse:identity_sled__provision'; unset HELPER_FAIL
 reset_fixture
 mkdir -m 700 "$T/receipts"
 umask 077; : > "$T/receipts/$SID.lock"; chmod 600 "$T/receipts/$SID.lock"
 exec {held_lock}>>"$T/receipts/$SID.lock"
 flock -n "$held_lock" || fail 'fixture failed to hold identity lock'
-expect_failure; assert_no 'incus:|helper:|lungs:'
+expect_failure; assert_no 'incus:|helper:|fuse:'
 exec {held_lock}>&-
 reset_fixture; export HELPER_FAIL=seed-check
-expect_failure; assert_no 'lungs:identity_sled__provision|incus:start'; unset HELPER_FAIL
-reset_fixture; export HELPER_FAIL=seed-lungs
-expect_failure; assert_no 'lungs:identity_sled__provision|lungs:identity_sled__touch_session|incus:start'; unset HELPER_FAIL
+expect_failure; assert_no 'fuse:identity_sled__provision|incus:start'; unset HELPER_FAIL
+reset_fixture; export HELPER_FAIL=seed-fsmount
+expect_failure; assert_no 'fuse:identity_sled__provision|fuse:identity_sled__touch_session|incus:start'; unset HELPER_FAIL
 reset_fixture; export RECEIPT_LAYOUT=shared-partition-siblings-v1
-expect_failure; assert_no 'lungs:identity_sled__provision|lungs:identity_sled__touch_session|incus:start'; unset RECEIPT_LAYOUT
+expect_failure; assert_no 'fuse:identity_sled__provision|fuse:identity_sled__touch_session|incus:start'; unset RECEIPT_LAYOUT
 reset_fixture; export CHANGE_DURING_PREP=1
-expect_failure; assert_no 'lungs:identity_sled__provision|incus:start'; unset CHANGE_DURING_PREP
+expect_failure; assert_no 'fuse:identity_sled__provision|incus:start'; unset CHANGE_DURING_PREP
 for tool in identity_sled__provision_container identity_sled__get_identity identity_sled__touch_session; do
  reset_fixture; export MCP_FAIL="$tool"
  expect_failure; assert_no 'incus:start'; unset MCP_FAIL
  [[ ! -e "$T/boot-policy" ]] || fail 'failed operation enabled boot'
 done
 reset_fixture; export INIT_FAIL=1
-expect_failure; assert_no 'helper:seed-create|lungs:identity_sled__provision|incus:start'; unset INIT_FAIL
+expect_failure; assert_no 'helper:seed-create|fuse:identity_sled__provision|incus:start'; unset INIT_FAIL
 reset_fixture; export NATIVE_STATUS_OVERRIDE=Broken
 expect_failure; assert_no 'helper:seed-enable-boot'; unset NATIVE_STATUS_OVERRIDE
 reset_fixture; export HELPER_FAIL=seed-enable-boot
@@ -369,24 +367,24 @@ for option in --recreate --private-key-file --identity-dir --ghostbridge; do
 done
 reset_fixture; export BAD_ADOPTION_DIGEST=1
 expect_failure
-awk '/lungs:identity_sled__provision_container/{seen=1} seen && /lungs:identity_sled__get_identity/{bad=1} END{exit bad}' "$EVENT_LOG" || fail 'bad adoption continued to identity readback'
-assert_no 'lungs:identity_sled__touch_session'
+awk '/fuse:identity_sled__provision_container/{seen=1} seen && /fuse:identity_sled__get_identity/{bad=1} END{exit bad}' "$EVENT_LOG" || fail 'bad adoption continued to identity readback'
+assert_no 'fuse:identity_sled__touch_session'
 unset BAD_ADOPTION_DIGEST
 reset_fixture; export CURL_FAIL=1
-expect_failure; assert_no 'lungs:identity_sled__provision_container|lungs:identity_sled__touch_session'; unset CURL_FAIL
+expect_failure; assert_no 'fuse:identity_sled__provision_container|fuse:identity_sled__touch_session'; unset CURL_FAIL
 reset_fixture; export MISSING_ETAG=1
-expect_failure; assert_no 'lungs:identity_sled__provision_container|lungs:identity_sled__touch_session'; unset MISSING_ETAG
+expect_failure; assert_no 'fuse:identity_sled__provision_container|fuse:identity_sled__touch_session'; unset MISSING_ETAG
 reset_fixture; export AMBIGUOUS_ETAG=1
-expect_failure; assert_no 'lungs:identity_sled__provision_container|lungs:identity_sled__touch_session'; unset AMBIGUOUS_ETAG
+expect_failure; assert_no 'fuse:identity_sled__provision_container|fuse:identity_sled__touch_session'; unset AMBIGUOUS_ETAG
 reset_fixture; export PIN_STATUS=Running
-expect_failure; assert_no 'lungs:identity_sled__provision_container|lungs:identity_sled__touch_session'; unset PIN_STATUS
+expect_failure; assert_no 'fuse:identity_sled__provision_container|fuse:identity_sled__touch_session'; unset PIN_STATUS
 reset_fixture; export CHANGE_OPERATION_DURING_PREP=1
-expect_failure; assert_no 'lungs:identity_sled__provision_container|lungs:identity_sled__touch_session'; unset CHANGE_OPERATION_DURING_PREP
+expect_failure; assert_no 'fuse:identity_sled__provision_container|fuse:identity_sled__touch_session'; unset CHANGE_OPERATION_DURING_PREP
 reset_fixture
 mkdir -m 700 "$T/plans"
 ln -s "$T/current.json" "$T/plans/$SID.json"
-expect_failure; assert_no 'lungs:identity_sled__provision_container|lungs:identity_sled__touch_session'
-assert_no 'lungs:identity_sled__write_identity|lungs:identity_sled__attach_btrfs_device'
+expect_failure; assert_no 'fuse:identity_sled__provision_container|fuse:identity_sled__touch_session'
+assert_no 'fuse:identity_sled__write_identity|fuse:identity_sled__attach_btrfs_device'
 
 reset_fixture; export DELETED=1
 run_flow --no-start > "$T/output" 2>&1
@@ -395,7 +393,7 @@ unset DELETED
 for flag in MOUNT_ABSENT MOUNT_SESSION_OVERRIDE MOUNT_CATALOG_OVERRIDE; do
  export "$flag=1"
  reset_fixture
- expect_failure; assert_no 'incus:|helper:|lungs:'
+ expect_failure; assert_no 'incus:|helper:|fuse:'
  unset "$flag"
 done
 

@@ -18,7 +18,7 @@ pub(crate) struct ResponderWake {
     pub conversation_id: Option<String>,
 }
 
-/// Retired. Callers must not queue a turn on the lungs chat-responder socket.
+/// Retired. Callers must not queue a turn on the chat-responder socket.
 pub(crate) async fn publish_responder_wake(
     _wake: ResponderWake,
     _responder_principal_id: &str,
@@ -70,9 +70,9 @@ mod tests {
         assert!(!json_minimal.contains("preview"));
     }
 
-    /// A turn is the mount call. Nothing queues the lungs chat-responder socket.
+    /// A turn is the mount call. Nothing queues the chat-responder socket.
     #[test]
-    fn turn_does_not_wake_the_lungs_chat_responder() {
+    fn turn_does_not_wake_the_chat_responder() {
         let conversations = include_str!("runtime_chat_conversations.rs");
         let chat_link = include_str!("chat_link.rs")
             .split("#[cfg(test)]")
@@ -80,7 +80,7 @@ mod tests {
             .expect("chat_link.rs keeps production code above the test module");
         assert!(
             !conversations.contains("publish_responder_wake("),
-            "submit_turn must not wake the lungs chat responder"
+            "submit_turn must not wake the chat responder"
         );
         assert!(
             !chat_link.contains("Command::new("),
@@ -96,7 +96,7 @@ mod tests {
             .expect("responder_wake.rs keeps production code above the test module");
         assert!(
             !wake_source.contains("chat-responder.sock"),
-            "the wake must not dial the lungs chat-responder socket"
+            "the wake must not dial the chat-responder socket"
         );
     }
 }

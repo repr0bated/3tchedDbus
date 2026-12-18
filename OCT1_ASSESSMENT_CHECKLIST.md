@@ -24,11 +24,11 @@
 
 ---
 
-## Chatbot Identity & Lungs
+## Chatbot Identity
 
 - [ ] Chatbot container is up and has an identity
-- [ ] Run: `op-lungs-check` (or equivalent) — **PASS**
-- [ ] Lungs socket exists and is readable: `/run/opdbus/lungs.sock`
+- [ ] The bridge owns `org.opdbus.v1.plugins` on `unix:path=/run/opdbus/bus/plugins.sock`.
+- [ ] The guest mount binds with `CallerV1.BindCurrentContainer`.
 - [ ] Chatbot can read its own identity from 3tchedFS mount
 
 **Critical:** This is the foundation for everything else.

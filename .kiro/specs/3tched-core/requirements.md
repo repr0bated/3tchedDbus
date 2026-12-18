@@ -74,9 +74,10 @@ it serves, so that the door cannot ship without it.
 1. WHEN the bridge is built THEN the bridge SHALL include 3tchedFS.
 2. IF a bridge build has no 3tchedFS THEN the build SHALL fail closed.
 3. WHERE 3tchedFS is mounted, the mount SHALL carry the caller identity.
-4. WHERE lungs is served, 3tched SHALL serve one socket,
-   `/run/opdbus/lungs/lungs.sock`. Containers connect to it. 3tched SHALL
-   NOT create a socket per container.
+4. WHERE 3tchedFS calls the bridge, the mount SHALL bind its caller through
+   `CallerV1` and call `PluginV1.CallWithOperationId` on the same connection
+   to `unix:path=/run/opdbus/bus/plugins.sock`. The bridge SHALL own
+   `org.opdbus.v1.plugins`. 3tched SHALL NOT create a socket per container.
 
 ### Requirement 4: Shared surfaces stay owned at install
 

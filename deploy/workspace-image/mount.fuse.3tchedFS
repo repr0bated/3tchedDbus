@@ -1,12 +1,12 @@
 #!/bin/sh
 # Foreground helper: each guest FUSE service supervises mount(8) and this daemon.
-# Both views use the same deployed FUSE engine and canonical lungs write path.
+# Both views use the same deployed FUSE engine and canonical plugins bus.
 set -eu
 fail() { printf 'mount.fuse.3tchedFS: %s\n' "$*" >&2; exit 1; }
 [ "$#" = 4 ] && [ "$3" = -o ] || fail 'expected an /etc/fstab fuse.3tchedFS entry'
 case "$1:$2" in
-    3tchedFS:/run/mounts/3tchedFS) store=/usr/share/op-dbus/lungs-view ;;
-    threetched:/run/mounts/threetchedFS) store=/usr/share/op-dbus/threetched-view ;;
+    3tchedFS:/run/mounts/3tchedFS) store=/usr/share/op-dbus/3tchedfs-view ;;
+    threetched:/run/mounts/threetched) store=/usr/share/op-dbus/threetched-view ;;
     *) fail "unsupported 3tchedFS source/mountpoint: $1 $2" ;;
 esac
 # The client enforces these fixed kernel options; never silently accept others.
@@ -24,6 +24,6 @@ while [ -n "$options" ]; do
 done
 /usr/local/libexec/3tched/3tchedfs-mount-preflight "$2" "$store"
 exec /usr/local/bin/3tched-fs --store "$store" mount --fs-name "$1" \
-    --state /usr/share/op-dbus/lungs-empty-state \
-    --catalog /usr/share/op-dbus/lungs-catalog \
-    --lungs-socket /run/3tched-lungs.socket --allow-other --auto-unmount "$2"
+    --state /usr/share/op-dbus/3tchedfs-empty-state \
+    --catalog /usr/share/op-dbus/3tchedfs-catalog \
+    --bus --surface 3tched --allow-other --auto-unmount "$2"

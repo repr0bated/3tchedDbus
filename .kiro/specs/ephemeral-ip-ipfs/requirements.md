@@ -96,9 +96,9 @@ client, socket, or credential of my own.
    surface as `plugins/ephemeral_address/` with `operations/lease/`,
    `operations/renew/`, `operations/release/`, `operations/resolve/`, and
    `operations/status/`, each with `input.schema.json`, `output.schema.json`,
-   `metadata.json`, and, on a lungs mount, a `call` file.
+   `metadata.json`, and, on a callable mount, a `call` file.
 2. WHEN an identity writes a complete JSON request to a lease plugin `call`
-   file and closes or flushes it THE SYSTEM SHALL validate the request against
+   file and calls `fsync` THE SYSTEM SHALL validate the request against
    the sealed method schema and dispatch it as the mount identity through
    `org.opdbus.v1.PluginV1.CallWithOperationId`.
 3. WHEN that dispatch completes THE SYSTEM SHALL make the method output
@@ -106,7 +106,7 @@ client, socket, or credential of my own.
    does.
 4. IF a request fails schema validation THEN THE SYSTEM SHALL return the
    validation error on that handle AND SHALL NOT allocate an address.
-5. WHERE a mount has no lungs identity (catalog-only or view mount) THE SYSTEM
+5. WHERE a mount has no bound caller (catalog-only mount) THE SYSTEM
    SHALL expose no `call` file for the lease plugin.
 6. THE SYSTEM SHALL NOT project the lease plugin on the `threetched` surface.
 

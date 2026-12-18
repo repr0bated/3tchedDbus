@@ -27,7 +27,7 @@ sled).
 `deploy/provisioning/30-provision-container.sh` provisions identity
 containers today (`new`, `complete`): every container gets an identity sled
 (`identity-<session>` at `/agent/user`), an IID1/SID1, `/dev/fuse`, the host
-`lungs` socket, the sealed catalog and the decoy trust store. This feature adds
+read-only plugins bus directory, the sealed catalog and the decoy trust store. This feature adds
 two modes to that script:
 
 1. `--system <function>`: a system container with **no identity** that runs
@@ -75,7 +75,7 @@ so that a single-purpose service can never act as a principal.
 
 1. WHEN `--system` runs THEN THE SYSTEM SHALL create no identity volume, no sled device, no `/agent/user`, no IID1/SID1, no `user.opdbus.session_id` and no `user.opdbus.wireguard_public_key`.
 2. IF any identity option (`--pubkey`, `--iid1`, `--session-id`, `--child-key`, `--child-iid1`) is given with `--system` THEN THE SYSTEM SHALL exit non-zero before any external call.
-3. THE SYSTEM SHALL NOT attach `/dev/fuse`, the host `lungs` socket, the sealed catalog, the decoy trust store, the door tunnel or `/run/opdbus/ct/<name>` to a system container.
+3. THE SYSTEM SHALL NOT attach `/dev/fuse`, the host plugins bus directory, the sealed catalog, the decoy trust store, the door tunnel or `/run/opdbus/ct/<name>` to a system container.
 4. THE SYSTEM SHALL label the instance `user.opdbus.mode=system`, `user.opdbus.system_function=<function>` and `user.opdbus.function_manifest_sha256=<sha256>`, so the host bridge's identity adoption never matches it.
 
 ### Requirement 3 — `--system`: one declared function
@@ -120,7 +120,7 @@ silently.
 1. THE SYSTEM SHALL NOT write, edit or materialize any grants document.
 2. WHEN the manifest names an operation THEN THE SYSTEM SHALL write a grant delta proposal for the service principal `system:<function>` containing exactly that one capability, and print its path.
 3. IF the per-function operation projection required by the design is not available on the host THEN THE SYSTEM SHALL refuse a real run for a function with an operation and name the missing contract; a function without an operation SHALL still be provisionable.
-4. THE SYSTEM SHALL expose the operation to the container only through that projection, never through a full 3tchedFS mount, the lungs socket or the catalog.
+4. THE SYSTEM SHALL expose the operation to the container only through that projection, never through a full 3tchedFS mount, the plugins bus directory or the catalog.
 
 ### Requirement 6 — `--subsidiary`: parent preflight
 
@@ -142,7 +142,7 @@ sealed `lxd` plugin, so that LXD is driven by the same governed control plane.
 #### Acceptance Criteria
 
 1. THE SYSTEM SHALL copy (never move) the parent: the parent's root, config, sled and labels SHALL be unchanged except for one snapshot that is kept and listed in the receipt.
-2. THE SYSTEM SHALL export from a stopped staging copy that has no identity devices (`sled`, `decoy-trust`, `lungs`, `catalog`, `fuse`, `opdbus-run`, `tunnel`) and no `user.opdbus.*` labels.
+2. THE SYSTEM SHALL export from a stopped staging copy that has no identity devices (`sled`, `decoy-trust`, `plugins-bus`, `catalog`, `fuse`, `opdbus-run`, `tunnel`) and no `user.opdbus.*` labels.
 3. WHERE an Incus operation exists in the `incus` plugin THE SYSTEM SHALL call it through `plugins/incus/operations/<method>/call`; WHERE none exists THE SYSTEM SHALL use the native `incus` command and list it in the receipt as a plugin gap.
 4. THE SYSTEM SHALL perform every LXD step through `plugins/lxd/operations/<method>/call` and SHALL never invoke `lxc` or `lxd` directly.
 5. THE SYSTEM SHALL import into LXD with a locked-down profile equivalent to the identity profile (unprivileged, no nesting, isolated idmap) and SHALL NOT start the subsidiary.

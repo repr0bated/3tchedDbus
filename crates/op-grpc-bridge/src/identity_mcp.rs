@@ -228,10 +228,9 @@ async fn resolve_scope(runtime: &Runtime, alias: &str) -> Option<AliasScope> {
     if !OWNER_ALIASES.contains(&alias) {
         return None;
     }
-    let catalog = runtime.catalog_dir().to_path_buf();
     let state = op_core::projection_shm::shm_state_dir();
     let chatbot = crate::runtime_fuse::resolve_container_caller(
-        &catalog,
+        runtime,
         &state,
         crate::identity_binding::CONTROL_PLANE_CHATBOT_CONTAINER,
     )
@@ -335,10 +334,9 @@ async fn identity_caller(runtime: &Runtime, hex: &str) -> Option<VerifiedCaller>
     if subsidiaries.iter().any(|row| row.session_id == session) {
         return None;
     }
-    let catalog = runtime.catalog_dir().to_path_buf();
     let state = op_core::projection_shm::shm_state_dir();
     let chatbot = crate::runtime_fuse::resolve_container_caller(
-        &catalog,
+        runtime,
         &state,
         crate::identity_binding::CONTROL_PLANE_CHATBOT_CONTAINER,
     )
@@ -351,9 +349,8 @@ async fn identity_caller(runtime: &Runtime, hex: &str) -> Option<VerifiedCaller>
 }
 
 async fn session_caller(runtime: &Runtime, session: &str) -> Option<VerifiedCaller> {
-    let catalog = runtime.catalog_dir().to_path_buf();
     let state = op_core::projection_shm::shm_state_dir();
-    crate::runtime_fuse::resolve_session_caller(&catalog, &state, session)
+    crate::runtime_fuse::resolve_session_caller(runtime, &state, session)
         .await
         .ok()
 }

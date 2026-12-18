@@ -36,7 +36,7 @@
     "SessionId": {
       "kind": "validated_string",
       "validator": "session",
-      "validation_origin": "canonical lungs bootstrap grammar plus exact mounted session match",
+      "validation_origin": "public host session selector: 1-128 ASCII letters, digits, hyphens or underscores; exact mounted session match",
       "source_refs": [
         "crates/_3tched-fs/src/typed_runtime.rs:92-101"
       ],
@@ -898,10 +898,10 @@
       "variants": {
         "Parse": null,
         "Validate": null,
-        "Credential": null,
         "Register": null,
         "Call": null,
         "Transport": null,
+        "Executor": null,
         "Admission": null,
         "OutcomeUnknown": null,
         "Contract": null,
@@ -2066,7 +2066,7 @@
         ]
       },
       {
-        "signature": "TypedFilesystem::via_credential_fuse(MountRoot)",
+        "signature": "TypedFilesystem::via_container_bound_fuse(MountRoot)",
         "route": "via-fuse",
         "source_refs": [
           "crates/_3tched-fs/src/typed_runtime.rs:638-643"
@@ -2177,7 +2177,7 @@
       },
       "EACCES": {
         "condition": "PermissionDenied",
-        "source_condition": "Exact UID, mount mode, credential, session or capability admission refused",
+        "source_condition": "Exact UID, mount mode, caller binding, session or capability admission refused",
         "source_refs": [
           "crates/_3tched-fs/src/typed_runtime.rs:1636-1651",
           "crates/_3tched-fs/src/fuse_fs.rs:60-92",
@@ -2311,7 +2311,6 @@
       "canonical_method_owners": 32,
       "method_receipt_bytes": 16777216,
       "journal_document_bytes": 8192,
-      "credential_bytes": 16384,
       "source_snapshot_bytes": 67108864,
       "topology_nodes": 100000
     },

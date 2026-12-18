@@ -58,12 +58,12 @@ did not resolve which is intended.
 | `/etc/op-dbus/secrets/` | One file per secret. The only place for secrets. |
 | `/etc/op-dbus/env/` | One file per setting. |
 | `/etc/op-dbus/tls/` | TLS material. |
-| `/etc/op-dbus/` | Also `bridge.env`, `model-providers.toml` and the human lungs session files. |
+| `/etc/op-dbus/` | Also `bridge.env`, `model-providers.toml` and the host mount’s protected session and UID selectors. |
 | `/usr/local/libexec/op-dbus/bin/` | Installed binaries such as `opblob`. |
 | `/usr/local/share/op-dbus/dashboard/` | The static UI that op-web serves. |
 | `/opt/op-dbus/current` | The active release. See [Golden releases](golden.md). |
 | `/run/mounts/` | 3tchedFS mounts. See [3tchedFS](../architecture/3tchedfs.md). |
-| `/run/opdbus/` | Runtime sockets (lungs, tunnel). |
+| `/run/opdbus/` | Runtime sockets (`bus/plugins.sock`, tunnel). |
 | `/dev/shm/opdbus/` | Sealed blobs, state, grants. |
 | `/var/lib/opdbus/` | Containers, identity, plugin blobs, backups. |
 

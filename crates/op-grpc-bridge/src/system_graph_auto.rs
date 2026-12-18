@@ -101,7 +101,7 @@ pub(crate) fn push_refresh(runtime: &Runtime) {
 
 async fn refresh_as_chatbot(runtime: &Runtime) -> Result<u64> {
     let caller = crate::runtime_fuse::resolve_container_caller(
-        runtime.catalog_dir(),
+        runtime,
         &op_core::projection_shm::shm_state_dir(),
         CONTROL_PLANE_CHATBOT_CONTAINER,
     )

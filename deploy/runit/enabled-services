@@ -24,7 +24,7 @@ unified-execution
 notebook-sources-sync
 
 # Identity-centric storage: restore completed physical roots and their scoped
-# lungs after incusd, then honor each explicit boot-completion start policy.
+# plugins bus after incusd, then honor each explicit boot-completion start policy.
 identity-roots
 chatbot-identity
 subsidiary-hackathon-3tchedfs

@@ -66,8 +66,8 @@ separate owner step.
 
 - Input: `--surface 3tched` or `--surface threetched`
 - Output: a mount whose view names `3tched_fs` or `threetched_fs`
-- Dependencies: existing lungs socket or credential flags in
-  `crates/_3tched-fs/src/main.rs`
+- Dependencies: the mount’s `--bus` flag (`crates/_3tched-fs/src/main.rs`)
+  selects the shared plugins bus. Only host root supplies `--session`.
 
 Missing or unknown values refuse the mount. `threetched` is the only flag that
 grafts `ThreetchedSurface`. `3tched` does not.

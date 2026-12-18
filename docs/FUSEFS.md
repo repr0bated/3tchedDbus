@@ -2,7 +2,7 @@
 
 One-file reference for the two live FUSE views, how a call works, and how the bridge relates to mounts it did not create.
 
-Sources: `crates/_3tched-fs/src/{fuse_fs,dispatch,namespace,mounted,fused_mount}.rs`, `crates/op-grpc-bridge/src/{runtime,runtime_fuse,runtime_lungs,runtime_lungs_identity,runtime_checkpoint,admission}.rs`, `deploy/runit/libexec-3tched/mount-3tchedfs`, `deploy/runit/3tched-fs/run`, `deploy/scripts/3tchedfs-invoke.sh`.
+Sources: `crates/_3tched-fs/src/{fuse_fs,dispatch,namespace,mounted,fused_mount}.rs`, `crates/op-grpc-bridge/src/{runtime,runtime_fuse,runtime_plugin_bus,runtime_caller_identity,runtime_checkpoint,admission}.rs`, `deploy/runit/libexec-3tched/mount-3tchedfs`, `deploy/runit/3tched-fs/run`, `deploy/scripts/3tchedfs-invoke.sh`.
 
 Live numbers below were read from `/proc/mounts` and each mount's `.3tchedfs.json` on this host on 2026-12-18. Re-read those before trusting a generation, hash, or session id.
 
@@ -45,7 +45,7 @@ flowchart LR
   App["Caller"] -->|open write fsync| Mount["/run/mounts/3tchedFS or threetched"]
   Mount --> Daemon["3tched-fs daemon /dev/fuse"]
   Daemon -->|read no socket| SHM["plugin-blobs and state"]
-  Daemon -->|lungs or in-process| Bridge["op-grpc-bridge"]
+  Daemon -->|PluginV1 or in-process| Bridge["op-grpc-bridge"]
   Bridge --> Handlers["plugin handlers"]
   Handlers --> Receipt["receipt on the same FD"]
 ```
@@ -84,9 +84,8 @@ Example: `incus.start_instance` requires capability `cap.service.incus.instance.
 
 | Kind | How the bridge proves the caller |
 |---|---|
-| `host_session` | `LungsV1.Bind(session)`. Peer must be host root in the bridge's namespaces. Session is the canonical UUID. The bridge loads that session's SID1 from the committed sled. |
-| `guest_kernel` | `BindCurrentContainer()`. Exactly one running container sled whose namespaces contain the socket peer. |
-| `credential` | SID1 file, re-read per call, `RegisterCurrentSender` on the session bus. The current bridge does not serve plugin methods on that bus. |
+| `host_session` | `CallerV1.Bind(session)` requires root in the bridge’s user and PID namespaces and an existing committed session. |
+| `guest_kernel` | `CallerV1.BindCurrentContainer` resolves the sender to exactly one active committed container. The guest supplies no session. |
 | `container_bound` | Bridge-hosted in-process mount. The bridge pinned the caller when it built the mount. No socket and no credential in the guest. |
 | `unbound` | No call dispatch. |
 
@@ -98,73 +97,43 @@ One call is one file descriptor:
 
 1. Open `call` read-write.
 2. Write one complete JSON argument object (at most 1 MiB).
-3. `fsync` or close. That is the only dispatch. A raw write only buffers.
+3. `fsync` the open descriptor. A raw write only buffers.
 4. Seek to 0 and read the terminal receipt from that same descriptor.
 
 A second `fsync` on the same handle does not run the method again. There is no separate result file and no error file. Arguments are checked in the daemon and again in the bridge.
 
 Do not retry automatically when the result is `EIO` or the stage is `outcome_unknown`. The effect may already have happened. Keep `operation_id`. A duplicate id at the bridge is recovery, not a second execution.
 
-### Shell
+### Guest calls
 
-Fragile. Prefer the Python or CLI form. Discover the schema before inventing arguments.
+On Gnoppix, `zcall` discovery reported a different binding for each view:
 
-```sh
-M=/run/mounts/3tchedFS
-cat "$M/plugins/adc/operations/get_status/metadata.json"
-cat "$M/plugins/adc/operations/get_status/input.schema.json"
-exec 3<>"$M/plugins/adc/operations/get_status/call"
-printf '%s' '{}' >&3
-python3 -c 'import os; os.fsync(3)'
-cat <&3
-exec 3<&- 3>&-
-```
+| Guest mount | Surface | `mount_identity.kind` |
+|---|---|---|
+| `/run/mounts/3tchedFS` | OP-DBUS plugins | `container_bound` |
+| `/run/mounts/threetchedFS` | Upstream binary | `guest_kernel` |
 
-### Python
-
-Same sequence as `mounted.rs` `execute_descriptor`: write, `fsync`, seek, read.
-
-```python
-import json, os
-path = "/run/mounts/3tchedFS/plugins/adc/operations/get_status/call"
-fd = os.open(path, os.O_RDWR)
-try:
-    os.write(fd, json.dumps({}).encode())
-    os.fsync(fd)
-    os.lseek(fd, 0, os.SEEK_SET)
-    body = b""
-    while chunk := os.read(fd, 65536):
-        body += chunk
-finally:
-    os.close(fd)
-receipt = json.loads(body)
-result = receipt["result"]
-```
-
-### CLI and the repo helper
-
-The helper checks the mount is `fuse` or `fuse.3tchedFS`, checks the operation directory and input schema, then execs `3tched-fs invoke`. It does not retry and it does not fall back to another transport.
+The host and new image definitions use `/run/mounts/threetched` for the
+upstream view. Use the running guest’s paths. Let `zcall` use each mount’s
+declared mode; do not force a common mode, host session or credential file.
 
 ```sh
-deploy/scripts/3tchedfs-invoke.sh adc get_status '{}'
-deploy/scripts/3tchedfs-invoke.sh incus start_instance '{"name":"3tchedChatbot"}' --confirm-side-effects
+incus exec Gnoppix -- zcall list
+incus exec Gnoppix -- zcall methods _3tched_fs
+incus exec Gnoppix -- zcall _3tched_fs get_protocol
+incus exec Gnoppix -- zcall --mount /run/mounts/threetchedFS methods threetched
 ```
 
-`OP_3TCHEDFS_MOUNT` selects the mount (default `/run/mounts/3tchedFS`). `_3TCHED_FS` selects the client binary. Mutations need `--confirm-side-effects`.
+`zcall` uses the mounted method’s declared schema. A method missing from
+the view, a grant denial or a changed mount is not permission to switch
+identities. Keep the receipt and operation ID; never retry an uncertain call.
 
-Direct equivalents:
+### Host automation
 
-```sh
-3tched-fs describe --mount /run/mounts/3tchedFS --expected-session fb86888e-d6ab-d4f7-6278-9fe116c46b1c --plugin adc
-3tched-fs invoke 'plugins/adc/operations/get_status/call' \
-  --mount /run/mounts/3tchedFS \
-  --expected-session fb86888e-d6ab-d4f7-6278-9fe116c46b1c \
-  --args '{}'
-```
-
-Use `--guest-kernel` only when `.3tchedfs.json` says `guest_kernel`. A mismatch fails before any write. The client re-reads the mount after the call. "mount changed during operation; do not retry automatically" means do not submit again.
-
-`3tched-fs call` without `--mount` opens the session bus directly. That server side is not the live bridge. Do not build on it.
+`deploy/scripts/3tchedfs-invoke.sh` requires a mounted, identity-bound
+namespace and a sealed input schema. It runs `3tched-fs invoke` against
+that mount and requires `--confirm-side-effects` for non-read calls. It
+does not rebind the mount or fall back to another transport.
 
 ## 5. Receipts and errno
 
@@ -174,7 +143,7 @@ Failure on the same descriptor is `{plugin, method, stage, error, operation_id?}
 
 | Errno | Meaning |
 |---|---|
-| `EACCES` | Grant, bind, or credential refusal. For a prepared local mount this is also a writable `call` opened without the current grant, before a job is charged. |
+| `EACCES` | Grant or caller-binding refusal. For a prepared local mount this is also a writable `call` opened without the current grant, before a job is charged. |
 | `EIO` | Transport failure, unknown outcome, contained worker panic, or a catalog/state refresh failure. |
 | `ENOENT` | Unknown name. |
 | `EINVAL` | Bad flags or arguments that are not the sealed JSON. |
@@ -185,37 +154,57 @@ Failure on the same descriptor is `{plugin, method, stage, error, operation_id?}
 
 Bridge order on success: durable ledger append, shared-memory publish, notification, then the receipt. A lost reply does not mean the effect was skipped.
 
-The lungs socket maps a bridge `Denied` to `org.freedesktop.DBus.Error.AccessDenied` with `method admission refused; operation_id=...` (`runtime_lungs.rs`). That string is the class only. It does not say which check failed.
+`PluginV1` maps a bridge `Denied` to `org.freedesktop.DBus.Error.AccessDenied` with `method admission refused; operation_id=...` (`runtime_plugin_bus.rs`). That string is the class only. It does not say which check failed.
 
 ## 6. Transports
 
 | Path | What it is |
 |---|---|
 | `/dev/fuse` | Kernel fd for the daemon. Not an IPC socket to the bridge. |
-| `/run/opdbus/lungs/lungs.sock` | Bridge p2p D-Bus. Each standalone-daemon call opens a connection, `Bind` or `BindCurrentContainer`, then `CallWithOperationId`. The bridge records the **daemon** peer, not the process that wrote the file. |
-| `/run/opdbus/session-bus.sock` | Credential registration only. Plugin methods are not served here. |
+| `unix:path=/run/opdbus/bus/plugins.sock` | `op-session-bus` runs the shared `dbus-daemon`. The bridge owns `org.opdbus.v1.plugins`. |
+| `/run/opdbus/session-bus.sock` | Host session address of the same daemon. Do not mount it into guests. |
 | `:8090` | gRPC door. Same runtime core. FUSE does not dial it. |
 | `/dev/shm/opdbus/plugin-blobs`, `state`, `capability-grants.json` | Files, not sockets. |
 
 ### Standalone daemon (what is mounted now)
 
-`deploy/runit/libexec-3tched/mount-3tchedfs` captures a schema-only view and runs `3tched-fs mount` with `--lungs-socket /run/opdbus/lungs/lungs.sock` and `--lungs-session`. A `call` fsync becomes `dispatch::call_over_socket`. The chatbot's own mounts do the same from inside the container: `guest_kernel` uses `BindCurrentContainer`.
+The host adapter `deploy/runit/libexec-3tched/mount-3tchedfs` captures a
+schema-only view and uses `3tched-fs mount --bus --session "$session"`.
+Standalone guest mount daemons use `--bus` alone. Provisioned guests see the host’s
+`/run/opdbus/bus` directory read-only at `/run/mounts/opdbus/bus`. The link
+`/run/opdbus` → `/run/mounts/opdbus` resolves the usual socket address.
+The `3tched-bus` profile binds the directory directly at `/run/opdbus/bus`
+instead. Both layouts keep socket replacement visible.
 
-### Bridge-hosted mounts (linked, not running)
+For a `call` file, `dispatch::call_over_bus` binds the mount daemon’s
+unique sender via `CallerV1`, then calls `PluginV1.CallWithOperationId` on the bound connection.
+The bridge gets the daemon’s PID and pidfd from D-Bus, checks the process
+and namespaces against the committed identity, and enforces method grants.
+The file writer’s UID is a local access check, not the bus identity.
 
-`op-grpc-bridge` links `_3tched-fs` and can serve mounts inside the bridge process (`runtime_fuse.rs`, `Lungs::Local`). `runtime_bootstrap.rs` calls `start_local_mounts` after the lungs listener. That function reads `OP_FUSE_LOCAL_MOUNTS`. The deployed run script sets it to empty, so startup mounts nothing. An empty setting is a no-op, not a mount of `/run/mounts/3tchedFS`.
+The guest UI accepts opaque TLS bytes through the sealed
+`browser_carrier.browser_tls` duplex stream on its own 3tchedFS mount.
+The guest terminates TLS. Neither a hostname nor a port selects the identity.
+A duplex stream is distinct from a unary `call` file.
+
+### Bridge-hosted mounts
+
+`op-grpc-bridge` can serve mounts in-process (`runtime_fuse.rs`,
+`CallRoute::Local`). During startup, `start_local_mounts` reads
+`OP_FUSE_LOCAL_MOUNTS`. An empty setting requests no additional mounts;
+it does not describe the bindings on an existing guest.
 
 A spec, if set, is `container:3tched_mount:threetched_mount:call_owner_uid[:store_root]`. The container name must be a running Incus instance with exactly one committed sled. The bridge then `mount2`s both surfaces itself. Dropping the bridge `MNT_DETACH`s them. A bad spec fails bridge startup.
 
-Prepared calls (`invoke_bound`) ioctl `BIND_CALL_IOCTL` on the `call` descriptor **before** any write. The daemon accepts that ioctl only when the mount's lungs mode is `Lungs::Local` (`fuse_fs.rs` ioctl). A socket mount, including the chatbot's mount and the current host pair, returns `EACCES` and the write never happens. That is why pointing the bridge at the chatbot's existing mount does not execute a prepared call.
+Prepared calls (`invoke_bound`) ioctl `BIND_CALL_IOCTL` on the `call` descriptor **before** any write. The daemon accepts that ioctl only when the route is `CallRoute::Local` (`fuse_fs.rs` ioctl). A bus-backed mount, including the chatbot's mount and the current host pair, returns `EACCES` and the write never happens. That is why pointing the bridge at the chatbot's existing mount does not execute a prepared call.
 
 ### Why received calls are not bounced back onto those mounts
 
-A call that already arrived on the lungs socket **came through** the chatbot or host mount. The bridge's job is to admit and run it.
+A `PluginV1` call submitted by the mount daemon has already crossed FUSE. The bridge admits it and executes it once.
 
 Writing that same call back out to the mount would:
 
-- open a second lungs call into this bridge if the daemon is the socket kind, or
+- submit another `PluginV1` call if the daemon uses the bus, or
 - fail the prepared ioctl immediately if the code uses `invoke_bound`.
 
 The socket round-trip also cannot keep the caller's `operation_id`. The daemon allocates its own. Fallback after `fsync` could run the effect twice. Fallback is valid only when the descriptor never reached dispatch (`CallState` still not `EXECUTING`, `abort_before_dispatch`).
@@ -223,7 +212,7 @@ The socket round-trip also cannot keep the caller's `operation_id`. The daemon a
 So the automatic path is:
 
 1. Caller writes the identity's existing `call` file. That is the FUSE hop.
-2. The daemon delivers one lungs call, or a local executor callback if the mount is bridge-hosted.
+2. The daemon delivers one `PluginV1.CallWithOperationId` call or, on a bridge-hosted mount, one local executor callback.
 3. The bridge runs `Runtime::call` once.
 4. If the mount is missing or the prepared ioctl fails **before** dispatch, the bridge may run that same `operation_id` in-process. That is the fallback.
 5. If dispatch may have started, the result is `outcome_unknown` and nothing is submitted again.
@@ -242,20 +231,10 @@ The helper reached the mount, validated `{"name":"3tchedChatbot"}`, and the brid
 2. Argument checks against the pinned seal.
 3. `checkpoint_preflight`, which returns `Denied` with "operation has no trusted grounding policy owner" when `caller.checkpoint` is `None`.
 
-A lungs caller is built by `LungsIdentity::caller` as `VerifiedCaller::new`. That value has no checkpoint. Only `invoke_fuse_with_checkpoint`, result-reader recovery, and checkpoint reconciliation attach one. The lungs error text is the same for a missing grant and a missing checkpoint owner.
-
-Discriminate before changing policy:
-
-```sh
-deploy/scripts/3tchedfs-invoke.sh identity_sled get_own_identity '{}'
-sudo jq -r 'to_entries[] | select(.value.capabilities | index("cap.service.incus.instance.start@v1")) | .key' \
-  /etc/opdbus/capability-grants.json
-```
-
-- The read fails with the same `AccessDenied`: the process is dying in `checkpoint_preflight` (or an earlier check shared by every method), not in the incus grant.
-- The read succeeds and the principal's entry lacks `cap.service.incus.instance.start@v1`: the grant is the refusal. Adding that one capability is an owner-approved edit of `/etc/opdbus/capability-grants.json` plus `op-grants-materializer`. Do not add other capabilities, edit Cozo by hand, or mint a SID1 outside the identity subsystem.
-
-Routing this call through a second FUSE write does not fix either check. The lungs delivery already is the FUSE hop.
+`CallerV1` establishes the caller, not a checkpoint owner. A missing grant
+and a missing checkpoint owner can both produce `AccessDenied`. Use the
+operation ID and bridge admission evidence to distinguish them. Do not
+change grants, switch identity or write the same operation back to FUSE.
 
 ## 8. Engine limits
 
@@ -275,7 +254,7 @@ Services are runit: `sudo sv status 3tched-fs threetched-fs op-grpc-bridge`. Do 
 |---|---|
 | No `/run/mounts`, no `fuse.3tchedFS` in `/proc/mounts` | `sv status 3tched-fs threetched-fs`. Read `/etc/sv/3tched-fs/run` and `conf`. |
 | Reads work, every call is `EACCES` / `method admission refused` | §7. Session in `.3tchedfs.json`, then grant, then whether the caller has a checkpoint. |
-| `EIO` stage `transport` | `/run/opdbus/lungs/lungs.sock` present, not only `lungs.sock.lock`. Bridge process up. |
+| `EIO` stage `transport` | Check `op-session-bus`, `/run/opdbus/bus/plugins.sock` and bridge ownership of `org.opdbus.v1.plugins`. A socket alone does not establish readiness. |
 | `EIO` stage `outcome_unknown` | Keep `operation_id`. Do not retry. |
 | `EBUSY` | Fewer than 4 concurrent calls. Open a new descriptor only after the refusal is known to be pre-dispatch. |
 | Whole mount `EIO` or `ENODEV` | Daemon gone or the kernel connection aborted. `/sys/fs/fuse/connections/<id>/waiting` and the service log. |
@@ -397,7 +376,7 @@ approval. Do not restart or re-enable CRD as part of reconciliation.
 ## 10. Invariants
 
 - The sealed blob is the plugin. Daemon schema checks do not replace bridge admission.
-- The bridge pins identity from the kernel peer or the container sled. A path, uid, or file name grants nothing.
+- The bridge pins identity from the daemon-provided PID and pidfd plus the committed identity, or from the pinned local executor. A path, uid, or file name grants nothing.
 - Grants are read again at the call and at the effect boundary.
 - Commit, then notify, then show the receipt.
 - One writer: `BridgeCore` and `ExecutionAdmission`.
@@ -410,8 +389,8 @@ approval. Do not restart or re-enable CRD as part of reconciliation.
 | Both host mounts are on `/run/mounts` as `fuse.3tchedFS`, generation 80 | Read from `/proc/mounts` and `.3tchedfs.json` while writing this file |
 | Host view identity is `host_session` `fb86888e-d6ab-d4f7-6278-9fe116c46b1c` | Same read |
 | `OP_FUSE_LOCAL_MOUNTS` defaults empty, so the bridge does not mount at startup | `deploy/runit/op-grpc-bridge/run` and `start_local_mounts` |
-| Prepared ioctl works only for `Lungs::Local` | `fuse_fs.rs` ioctl |
-| Lungs `AccessDenied` hides grant vs checkpoint | `runtime_lungs.rs` `runtime_error`, `call_owned`, `checkpoint_preflight` |
+| Prepared ioctl works only for `CallRoute::Local` | `fuse_fs.rs` ioctl |
+| `PluginV1` `AccessDenied` hides grant vs checkpoint | `runtime_plugin_bus.rs`, `call_owned`, `checkpoint_preflight` |
 | Tests, clippy, fmt | Not run |
 
 Manual check when you want one: `findmnt -t fuse.3tchedFS`; read one `metadata.json`; one read-only call; confirm state from `plugins/<plugin>/value.json`, not from the write alone.
@@ -435,7 +414,7 @@ Schema has exactly one authority chain:
 1. Each plugin declares its `PluginSchema` (state type, methods, `required_capability`, `side_effect`, `public_state.paths`) in `crates/op-plugins/src/state_plugins/`.
 2. `opblob seal-shm` seals it into `/dev/shm/opdbus/plugin-blobs/<plugin>.<schema_hash16>.blob` (`OPBLOB01`; schema JSON is section 1, SHA-256 pinned in the header) plus `.manifest.json` (`catalog_hash`, monotonic `generation`).
 3. `3tched-fs capture` (`_3tched-fs/src/source.rs`) decodes the manifest-pinned blobs, pairs them with committed state (below), and stores immutable, BLAKE3-content-addressed objects and a pinned view in the `ObjectStore`. **Schema is frozen at capture**; state is not.
-4. The FUSE daemon projects the view (§2): `plugins/<plugin>/schema.json`, `object.blob.json`, `object.hash`, `capabilities.json`, and under `operations/<method>/`: `input.schema.json`, `output.schema.json`, `metadata.json`, `call`. Views live at `/run/mounts/3tchedFS` (our plugins) and `/run/mounts/threetched` (upstream binary), and per-container under `/run/mounts/by-container/<name>/`.
+4. The FUSE daemon projects the view (§2): `plugins/<plugin>/schema.json`, `object.blob.json`, `object.hash`, `capabilities.json`, and under `operations/<method>/`: `input.schema.json`, `output.schema.json`, `metadata.json`, `call`. Host views live at `/run/mounts/3tchedFS` (our plugins) and `/run/mounts/threetched` (upstream binary), and per-container under `/run/mounts/by-container/<name>/`.
 5. The bridge carries the schema from the container's own mounts to the browser. The UI is static assets (`CHAT_UI_DIR`) served by `container_ui.rs` only after its mount verifies. When the renderer asks, `fuse.get_catalog` (`runtime_catalog.rs`) opens **both** mounts with `MountedNamespace` (`_3tched-fs/src/mounted.rs`: descriptor walk with `O_NOFOLLOW`, `.3tchedfs.json` cross-checked against `view.json`, mount `instance_uuid` pinned) **inside the container**, reads each `plugins/<plugin>/schema.json`, and **hard-fails if it differs from the sealed runtime catalog** — the UI can never render a schema the backend will not enforce.
 
 `get_catalog` returns `GetCatalogOutput { views[] { view_id, source_catalog_hash, source_catalog_generation, plugins[] { plugin_id, object_hash, schema_hash, schema, operations[] { method, call_path, metadata_path, currently_granted }, state: "not_requested" } } }`.
@@ -455,7 +434,7 @@ Freshness for the browser comes from `StateSync`, a gRPC/gRPC-Web service on the
 - **Hydrate, then wake.** The client subscribes before reading. `production_subscribe` opens the commit-notice receiver first (no race), then sends hydration frames: committed state for the public scope plus the caller's own private scope (`include_initial_state`), and one schema frame per catalog plugin (`include_schema`).
 - **Notices carry no state.** `Core::subscribe_commits()` emits metadata-only `StateNotice`s after a durable commit. For each notice in scope, the server re-reads the committed SHM value (`committed_frame`) and emits a `StateChange` with the fresh value and `state_generation`, deduplicated per `(plugin, scope, generation)`.
 - **Lag means re-read, not trust.** A lagged receiver gets `Status::data_loss("committed state stream lagged; hydrate again")`. Heartbeats keep the stream alive; they carry no new data. The rule for any UI client is: hydrate once, treat each frame as "state changed, here is the re-read value", and on disconnect/lag/catalog change, hydrate again. Never poll on a timer; if polling is unavoidable, key it on the SHM `generation`, not the clock.
-- **Not an authority.** StateSync frames are not the schema authority (the sealed catalog is), carry no grants, and execute nothing. Actions taken on rendered UI still go through `call` files / lungs / `Runtime::call` as the human (§4).
+- **Not an authority.** StateSync frames are not the schema authority (the sealed catalog is), carry no grants, and execute nothing. Actions taken on rendered UI still go through `call` files / `PluginV1` / `Runtime::call` as the human (§4).
 
 ### 12.4 The renderer principal (separating rendering from identity)
 
@@ -490,4 +469,4 @@ sequenceDiagram
   Br->>Br: Runtime::call — human grants enforced; renderer never executes
 ```
 
-Operational notes: the renderer principal currently sits in the `$ROOT` group of the durable grants document, which is broader than rendering needs; the code paths above only ever exercise it against read gates and committed-state reads, but a future `$RENDERER` group (all `Read` capabilities, no mutations, regenerated from the sealed catalog like `$ROOT`) would narrow it without changing this design. Lungs/`call`-file admission, MQTT wake doorbells, and the special private streams (chatbot episodes, generation jobs, UI workspace) keep their own identity checks and are not covered by the renderer gate.
+Operational notes: the renderer principal currently sits in the `$ROOT` group of the durable grants document, which is broader than rendering needs; the code paths above only ever exercise it against read gates and committed-state reads, but a future `$RENDERER` group (all `Read` capabilities, no mutations, regenerated from the sealed catalog like `$ROOT`) would narrow it without changing this design. `PluginV1`/`call`-file admission, MQTT wake doorbells, and the special private streams (chatbot episodes, generation jobs, UI workspace) keep their own identity checks and are not covered by the renderer gate.

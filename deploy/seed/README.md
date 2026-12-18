@@ -5,15 +5,16 @@ its base OS. They were first placed by hand on 2026-11-16 during recovery;
 this directory is their source.
 
 The seed init is systemd; the host stays runit. The antiX runit and sysvinit
-packages are purged from the seed. Containers have no NIC: the default
-profile has only the root disk (on 3tched-pool) and the shared lungs socket.
-`/run` is an Incus `tmpfs:` disk (`runtime-run`), so the opdbus binds under
-`/run/mounts/opdbus/{lungs,tunnel}` are not covered by systemd's own `/run` tmpfs.
+packages are purged from the seed. Containers have no NIC. The guest sees
+the plugins bus at `/run/opdbus/bus`. The `3tched-bus` profile mounts that
+directory directly; the provisioner mounts it read-only under `/run/mounts/opdbus`
+and supplies the `/run/opdbus` link.
 
 - `op-grpc-bridge.service`, `opdbus-lo.service`: the container owns its door,
   op-grpc-bridge on lo `10.0.0.2:8090`.
-- `3tchedfs.service`, `threetchedfs.service`: both 3tchedFS views, mounted in
-  the container over the **host's** `lungs.sock`.
+- `3tchedfs.service`, `threetchedfs.service`: mount both views with `--bus`
+  and no session argument. The guest mounts use `CallerV1.BindCurrentContainer`
+  before dispatching `PluginV1.CallWithOperationId` on the bound connection.
 - `3tchedfs.service.d/10-fuse-first.conf`,
   `threetchedfs.service.d/10-fuse-first.conf`: order is dbus, then both FUSE
   units (the base units keep `After=dbus.service`), then everything else:
@@ -22,21 +23,17 @@ profile has only the root disk (on 3tched-pool) and the shared lungs socket.
   used to start before dbus), and `op-grpc-bridge` Requires/After FUSE, lo and TLS. No `DefaultDependencies=no` /
   `Before=sysinit.target`: antiX dbus starts after sysinit, so that made an
   ordering cycle and systemd dropped both units. Each checks `/dev/fuse`, the catalog manifest, and the
-  lungs socket, and is only treated as started once the FUSE is mounted.
-- `opdbus-runtime.conf`: creates `/run/mounts`, `/run/mounts/3tchedFS`,
-  `/run/mounts/threetchedFS`, and `/dev/shm/opdbus/state` at boot, plus an empty
+  plugins bus socket, and is only treated as started once the FUSE is mounted.
+- `opdbus-runtime.conf`: on new images, creates `/run/mounts/3tchedFS`,
+  `/run/mounts/threetched` and `/dev/shm/opdbus/state` at boot, plus an empty
   `/var/lib/op-dbus/identity-cozo` (0700): `op-grpc-bridge` refuses to start without
   its durable identity owner directory (`crates/op-grpc-bridge/src/runtime.rs` `Runtime::open`).
 - `sysusers.d/opdbus.conf`: creates the `secrets` group at boot. The bridge's identity
   projection needs its credential reader group (`OP_IDENTITY_PROJECTION_GROUP`, default
   `secrets`, `crates/op-grpc-bridge/src/runtime_identity.rs`); the host has it, the seed did not.
-- `op-tunnel-door.service`: runs the shared guest launcher `tunnel-door-run`
-  (install `deploy/provisioning/runit/op-tunnel-door/run` mode 0755). Only the chatbot
-  receives the control socket; user guests receive the read-only browser socket
-  directory and forward to their own TLS UI at `/agent/user/OP_UI_LISTEN`.
-- `opdbus-sockets.conf`: `/run/opdbus` -> `/run/mounts/opdbus`, where
-  provisioning binds the host directories (`lungs` read-only, `tunnel` for
-  the chatbot).
+- `op-tunnel-door.service`: the chatbot’s control tunnel is separate from
+  the guest UI, which accepts `browser_carrier.browser_tls` through 3tchedFS.
+- `opdbus-sockets.conf`: `/run/opdbus` links to `/run/mounts/opdbus`.
 - gRPC-ready client config (2026-11-23): `etc/profile.d/op-dbus-env.sh`
   (canonical copy of `deploy/config/profile.d/op-dbus-env.sh`, previously
   missing from guests, so `guest-env` had nothing to source) plus the env
@@ -46,7 +43,7 @@ profile has only the root disk (on 3tched-pool) and the shared lungs socket.
   `https-proxy` settings: outbound gRPC (and everything else) dials
   directly and the host BPF egress (`ct-egress-bpf-<instance>`) carries
   it; local door (`10.0.0.2:8090`) and loopback gRPC must never be
-  proxied. Internal gRPC stays on `lungs.sock` / the door, not IP. Env
+  proxied. Plugin operations use the mounted views, not gRPC. Env
   files are gitignored as a class, so the seed builders
   (`ubuntu-seeds-adjust.sh`, `deploy/lxd/finish-resolute-template.sh`)
   write these two defaults explicitly. Applied live to `@seed`,
@@ -62,11 +59,8 @@ profile has only the root disk (on 3tched-pool) and the shared lungs socket.
   network; the profile ID is not logged. Enable with
   `systemctl --root=<rootfs> enable nextdns.service`. Upstream DoH needs container
   egress, which the network spec does not yet provide (see `HANDOFF.md`).
-- `bridge.env`: the container bridge's own lungs socket is private
-  (`/run/op-grpc-bridge/lungs.sock`). Lungs stay on the host; the bridge's
-  `bind_socket` unlinks an existing socket, so it must never share the
-  host's path. Door TLS uses the container's own pair in
-  `/var/lib/op-dbus/door-tls/`.
+- `bridge.env`: the guest does not own the plugins listener. Door TLS uses
+  the container’s own pair in `/var/lib/op-dbus/door-tls/`.
 - `door-tls-init.service` + `usr/local/libexec/op-dbus/door-tls-init`:
   generates the door key and self-signed certificate once, inside the
   container; the key never exists on the host. Only the public certificate is

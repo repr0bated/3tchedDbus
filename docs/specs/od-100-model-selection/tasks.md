@@ -135,11 +135,9 @@ stored only as an episodic-memory episode; the reserved turn is never filled.
 
 This is **by design**, not a bridge bug. Per the code comments and
 `DELEGATION_CONTRACT.md`, the reply is the chatbot identity's own
-`respond_to_user` write. Verified live: the chatbot principal's 3tchedFS **lungs**
-mount (`/run/opdbus-lungs/<b0>/…`, bound into the guest as
-`/opt/run-mounts/3tched` via the Incus `3tched` disk device) exposes a callable
-`plugins/chat_response/operations/respond_to_user/{call,error,result,…}`. The
-transport already exists and is callable through the filesystem. The gap is that
+`respond_to_user` write. The chatbot’s identity-bound mount exposes
+`plugins/chat_response/operations/respond_to_user/call`. The client writes,
+syncs and reads the receipt on that same handle. The gap is that
 the control-plane chatbot is not performing that `respond_to_user` write after
 producing a reply — a chatbot-orchestration gap, not a Rust change.
 Auto-committing the reply inside the `Chat` arm was explicitly rejected: it would

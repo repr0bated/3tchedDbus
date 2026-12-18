@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Invoke one plugin method through the supported same-handle mounted client.
 # The mount must already be bound to the caller's identity
-# (e.g. /run/mounts/3tchedFS + /run/opdbus/lungs/lungs.sock).
+# (e.g. /run/mounts/3tchedFS).
 #
 # Capability grants and op-grants-materializer are not exposed here; durable policy
 # stays under /etc/opdbus/local/ with owner-approved deltas only.

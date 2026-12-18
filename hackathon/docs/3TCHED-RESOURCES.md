@@ -6,11 +6,10 @@ and are used through their interfaces. Status as of 2026-10-28.
 ## The identity and its mount
 
 - **Identity container** `3tchedCtlChatbot` — session
-  `<subsidiary-session>`, Incus pool `3tched`, profile
-  `3tched-lungs`, persist volume, kept up by runit `chatbot-identity`. **Proven.**
-- **3tchedFS mount** inside it at `/run/mount/3tchedfs` (and the threetched
-  view at `/run/mount/threetched`), served over the lungs Unix socket
-  `/run/opdbus/lungs/lungs.sock` (in-guest symlink `/run/3tched-lungs.socket`).
+  `<subsidiary-session>`, Incus pool `3tched`, persist volume, kept up by
+  runit `chatbot-identity`. **Proven.**
+- **3tchedFS mount**: the demonstration used `/run/mount/3tchedfs` and
+  `/run/mount/threetched`. Use each mounted view’s own declared binding.
 - Layout: `plugins/<id>/` (schema, capabilities, object metadata),
   `operations/<plugin>/<method>/{call,metadata.json,input.schema.json,output.schema.json}`,
   `capabilities/`, `relationships/`, `view.json`.

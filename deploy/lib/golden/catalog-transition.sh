@@ -149,9 +149,9 @@ tx_catalog_publish() {
 # read). Re-attach each such device on the published directory and restart
 # the container's 3tchedFS views so they reseal against the new catalog.
 catalog_rebind_containers() {
-    local name device args restarted=0 failed=0
+    local name device projected args restarted=0 failed=0 mode=${1:-activate}
     command -v incus >/dev/null 2>&1 || { warn 'incus absent; container catalog mounts not re-attached'; return 0; }
-    while IFS=$'\t' read -r name device args; do
+    while IFS=$'\t' read -r name device projected args; do
         [[ -n $name && -n $device ]] || continue
         if ! incus config device show "$name" 2>/dev/null | grep -qx "$device:"; then
             warn "container $name catalog device $device comes from a profile; re-attach it there"; failed=$((failed + 1)); continue
@@ -160,29 +160,39 @@ catalog_rebind_containers() {
         if incus config device remove "$name" "$device" >/dev/null &&
            incus config device add "$name" "$device" disk $args >/dev/null &&
            incus exec "$name" -- sh -c '
+               # A bridge-owned first view is reattached by dev-release; never
+               # overmount it with a second 3tchedfs.service inside the guest.
+               projected=$1
                if [ -d /run/systemd/system ] && command -v systemctl >/dev/null; then
                    systemctl daemon-reload
                    for u in 3tchedfs.service threetchedfs.service; do
+                       if [ "$projected" = true ] && [ "$u" = 3tchedfs.service ]; then continue; fi
                        systemctl cat "$u" >/dev/null 2>&1 && { systemctl restart "$u" || exit 1; }
                    done
                else
                    for s in 3tchedfs threetchedfs; do
+                       if [ "$projected" = true ] && [ "$s" = 3tchedfs ]; then continue; fi
                        [ -e "/etc/service/$s" ] && { sv -w 30 restart "$s" >/dev/null || exit 1; }
                    done
                fi
                i=0
-               until mountpoint -q /run/mounts/3tchedFS; do
+               until { [ "$projected" = true ] || mountpoint -q /run/mounts/3tchedFS; } &&
+                   { mountpoint -q /run/mounts/threetched ||
+                     { [ "$2" = rollback ] && mountpoint -q /run/mounts/threetchedFS; }; }; do
                    i=$((i + 1)); [ "$i" -le 30 ] || exit 1; sleep 1
-               done'; then
+               done' sh "$projected" "$mode"; then
             log "container $name: catalog re-attached on $CATALOG_PERSISTED; 3tchedFS restarted"; restarted=$((restarted + 1))
         else
             warn "container $name: catalog re-attach or 3tchedFS restart failed"; failed=$((failed + 1))
         fi
     done < <(incus list --format json | jq -r --arg src "$CATALOG_PERSISTED" '
         .[] | select(.status == "Running") | .name as $n
-        | (.expanded_devices // {}) | to_entries[]
+        | (.expanded_devices // {}) as $devices
+        | (($devices | has("opdbus-views")) or
+            ($devices["3tched"].type == "disk" and $devices["3tched"].path == "/run/mounts/3tchedFS")) as $projected
+        | $devices | to_entries[]
         | select(.value.type == "disk" and .value.source == $src)
-        | [$n, .key, (.value | del(.type) | to_entries | map("\(.key)=\(.value)") | join(" "))] | @tsv')
+        | [$n, .key, $projected, (.value | del(.type) | to_entries | map("\(.key)=\(.value)") | join(" "))] | @tsv')
     log "container catalogs: re-attached=$restarted failed=$failed"
     [[ $failed == 0 ]]
 }
@@ -198,5 +208,5 @@ tx_catalog_restore() {
         [[ $(catalog_files "$destination") != "$expected" ]] || continue
         catalog_copy "$CATALOG_BEFORE_DATA/$kind" "$destination" "restore-$kind" || return 1
     done
-    catalog_rebind_containers || warn 'container catalog mounts not all re-attached after restore'
+    catalog_rebind_containers rollback || warn 'container catalog mounts not all re-attached after restore'
 }

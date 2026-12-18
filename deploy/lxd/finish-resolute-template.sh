@@ -22,13 +22,13 @@ if findmnt -rn -o TARGET | awk -v root="$R" '$0==root || index($0,root"/")==1 {f
     echo 'refusing a mounted template root' >&2; exit 78
 fi
 jq -e '.exit == 0 and (.source_commit | test("^[0-9a-f]{40}$"))' "$BUILD/execution-receipt.json" >/dev/null
-for name in zcall op-guest-backend op-identity-accept op-tunnel-door op-grpc-bridge; do
+for name in zcall op-guest-backend op-identity-accept op-grpc-bridge; do
     sha=$(jq -er --arg name "$name" '.artifacts[$name] | select(test("^[0-9a-f]{64}$"))' "$BUILD/execution-receipt.json")
     bin=$BUILD/target/x86_64-unknown-linux-gnu/release/$name
     printf '%s  %s\n' "$sha" "$bin" | sha256sum -c -
     dest=$R/usr/local/bin/$name
     [[ $name != op-guest-backend ]] || dest=$R/usr/local/libexec/op-dbus/$name
-    [[ $name != op-tunnel-door && $name != op-grpc-bridge ]] || dest=$R/usr/local/libexec/op-dbus/bin/$name
+    [[ $name != op-grpc-bridge ]] || dest=$R/usr/local/libexec/op-dbus/bin/$name
     install -D -m 0755 "$bin" "$dest"
     printf '%s  %s\n' "$sha" "$dest" | sha256sum -c -
 done
@@ -63,9 +63,6 @@ rm -f "$R"/etc/systemd/system/opdbus-egress-{proxy,dns,nextdns}.service \
     "$R/etc/apt/apt.conf.d/95opdbus-egress-proxy" "$R/etc/profile.d/opdbus-egress.sh" \
     "$R/etc/op-dbus/env/nextdns-bootstrap"
 install -m 0644 "$REPO/deploy/seed/rootfs/etc/systemd/system/nextdns.service" "$R/etc/systemd/system/nextdns.service"
-install -m 0755 "$REPO/deploy/provisioning/runit/op-tunnel-door/run" "$R/usr/local/libexec/op-dbus/tunnel-door-run"
-install -m 0644 "$REPO/deploy/seed/rootfs/etc/systemd/system/op-tunnel-door.service" "$R/etc/systemd/system/op-tunnel-door.service"
-ln -sfn ../op-tunnel-door.service "$R/etc/systemd/system/multi-user.target.wants/op-tunnel-door.service"
 # The container's own door (owner 2026-11-25): the bridge serves the browser UI on
 # 127.0.0.1:8443 (the container's own loopback) over this container's own 3tchedFS, which the host projects into
 # /run with the sealed catalog beside it (deploy/runit/subsidiary-*-3tchedfs).
@@ -76,15 +73,11 @@ for unit in opdbus-lo door-tls-init; do
     install -m 0644 "$S/etc/systemd/system/$unit.service" "$R/etc/systemd/system/$unit.service"
 done
 install -m 0644 "$L/etc/systemd/system/op-grpc-bridge.service" "$R/etc/systemd/system/op-grpc-bridge.service"
-install -m 0644 "$L/etc/op-dbus/bridge.env" "$R/etc/op-dbus/bridge.env"
-install -m 0644 "$L/etc/tmpfiles.d/opdbus-runtime.conf" "$R/etc/tmpfiles.d/opdbus-runtime.conf"
 install -m 0644 "$S/etc/sysusers.d/opdbus.conf" "$R/etc/sysusers.d/opdbus.conf"
 for unit in opdbus-lo door-tls-init op-grpc-bridge; do
     ln -sfn "../$unit.service" "$R/etc/systemd/system/multi-user.target.wants/$unit.service"
 done
-printf '%s\n' 127.0.0.1:8443 >"$R/etc/op-dbus/env/OP_UI_LISTEN"
-printf '%s\n' /usr/local/share/op-browser-ui >"$R/etc/op-dbus/env/CHAT_UI_DIR"
-chmod 0600 "$R/etc/op-dbus/env/OP_UI_LISTEN" "$R/etc/op-dbus/env/CHAT_UI_DIR"
+( . "$REPO/deploy/provisioning/lib.sh"; write_guest_bridge_settings "$R" )
 cp -R --no-preserve=ownership "$UI/." "$R/usr/local/share/op-browser-ui/"
 install -m 0644 "$REPO/deploy/seed/rootfs/etc/resolv.conf" "$R/etc/resolv.conf"
 ln -sfn "../nextdns.service" "$R/etc/systemd/system/multi-user.target.wants/nextdns.service"

@@ -25,7 +25,7 @@ mod tests {
         metadata["mount_name"] = Surface::Our.mount_name().into();
         assert!(open(&metadata).is_err()); // even a matching HostSession is not transferable
         metadata["session_id"] = Value::Null;
-        for mode in [MountIdentity::Credential, MountIdentity::GuestKernel, MountIdentity::Unbound] {
+        for mode in [MountIdentity::GuestKernel, MountIdentity::Unbound] {
             metadata["mount_identity"] = serde_json::to_value(mode).unwrap();
             assert!(open(&metadata).is_err());
         }

@@ -265,7 +265,7 @@ ovsbr0     system     standalone   Switching fabric
 `ovsbr0` carries addresses `10.0.0.2`, `100.96.0.5` and the OpenFlow address `10.200.0.1`. EMQX is `10.0.0.3/32`. The host Qdrant alias number is unset.
 There is no `svc0` port and no per-service interface. `10.200.0.1` is a single address, not a fabric: no `10.200.0.0/24` network exists.
 Administrative SSH enters through decoy WireGuard at `10.0.0.1`. There is no WireGuard on the host.
-The shared container socket is `/run/3tched-lungs.socket`, backed by `/run/opdbus/lungs/lungs.sock`.
+Use zcall through the identity's mounted 3tchedFS. The host plugins bus is `unix:path=/run/opdbus/bus/plugins.sock`; a projected mount needs no guest bus.
 
 ### Incus Containers
 ```

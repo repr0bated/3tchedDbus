@@ -1,5 +1,5 @@
 //! Leftover HTTP SSE framing (`GET /api/events`). Live schema/state belongs to
-//! tonic-web / lungs at `10.0.0.2:8090` (`Subscribe` / `CallMethod`), not here.
+//! tonic-web / the tonic door at `10.0.0.2:8090` (`Subscribe` / `CallMethod`), not here.
 //! Default: readiness frames only (no catalog dump). Opt-in hydrate is legacy.
 //! Deprecated compatibility route: its 15-second SSE keepalive is timer-driven;
 //! state refresh is event-driven. Route removal requires owner approval.
@@ -195,7 +195,7 @@ fn hydration_from_tree(tree: CommittedStateTree) -> Result<Hydration> {
         catalog_hash: tree.catalog_hash,
         generation: tree.projection_generation,
     };
-    // Lungs (`10.0.0.2:8090`) is the one endpoint for live schema/state.
+    // The tonic door (`10.0.0.2:8090`) is the one endpoint for live schema/state.
     // This leftover HTTP SSE only announces readiness so browsers are not
     // hung by a multi-megabyte catalog dump. Opt back into bounded hydrate
     // with OP_WEB_SSE_HYDRATE=1 (still filtered by OP_WEB_SSE_PLUGINS).
@@ -380,7 +380,7 @@ fn state_event_stream(
 }
 
 /// GET /api/events — leftover HTTP path. Live updates go through tonic-web on
-/// lungs (`10.0.0.2:8090`). Default stream is readiness-only (no SHM dump).
+/// the tonic door (`10.0.0.2:8090`). Default stream is readiness-only (no SHM dump).
 pub async fn sse_handler(
     Extension(state): Extension<Arc<AppState>>,
 ) -> Sse<impl Stream<Item = std::result::Result<Event, Infallible>>> {

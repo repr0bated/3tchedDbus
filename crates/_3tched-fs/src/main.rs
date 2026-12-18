@@ -31,7 +31,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::dispatch::DEFAULT_BUS_ADDRESS;
-use crate::fuse_fs::{Lungs, TypedFuse};
+use crate::fuse_fs::{CallRoute, TypedFuse};
 use crate::namespace::{Namespace, NodeKind, ProjectionTarget};
 use crate::source::{DEFAULT_CATALOG_DIR, DEFAULT_STATE_DIR, SourceCatalog};
 use crate::store::{DEFAULT_STORE_DIR, ObjectStore};
@@ -211,19 +211,14 @@ enum Command {
         /// Ask libfuse to unmount on exit (may require user_allow_other).
         #[arg(long)]
         auto_unmount: bool,
-        /// Mount as one identity's lungs: every method gets a `call` file,
-        /// and a write is dispatched as that identity using the SID1 at this
-        /// path on its own device.
-        #[arg(long, conflicts_with_all = ["workspace", "lungs_socket"])]
-        lungs_credential: Option<PathBuf>,
-        /// Mount as one identity's lungs, dispatching every `call` write over
-        /// the bridge's shared lungs socket. Without --lungs-session the
-        /// bridge derives the current container identity from its kernel peer.
+        /// Mount as one identity, dispatching every `call` write over the
+        /// shared plugins bus at --bus-address. Without --session the bridge
+        /// derives the current container identity from the calling process.
         #[arg(long, conflicts_with = "workspace")]
-        lungs_socket: Option<PathBuf>,
-        /// Host root only: the session these lungs breathe for.
-        #[arg(long, requires = "lungs_socket")]
-        lungs_session: Option<String>,
+        bus: bool,
+        /// Host root only: the session this mount calls for.
+        #[arg(long, requires = "bus")]
+        session: Option<String>,
         #[arg(long, default_value = DEFAULT_BUS_ADDRESS)]
         bus_address: String,
     },
@@ -235,16 +230,16 @@ enum Command {
         #[command(flatten)]
         target: TargetArgs,
         #[command(flatten)]
-        lungs: LungsArgs,
+        call: CallArgs,
         /// Identity-bound FUSE mount. Tools, resources and calls use this
-        /// namespace and do not open the object store, SHM state or lungs socket.
+        /// namespace and do not open the object store, SHM state or plugins bus.
         #[arg(
             long,
             conflicts_with_all = [
                 "view",
                 "workspace",
-                "lungs_socket",
-                "lungs_credential",
+                "bus",
+                "bus_address",
                 "state",
                 "catalog",
                 "store"
@@ -281,7 +276,7 @@ enum Command {
         #[command(flatten)]
         target: TargetArgs,
         #[command(flatten)]
-        lungs: LungsArgs,
+        call: CallArgs,
         #[arg(long)]
         publish: bool,
     },
@@ -413,35 +408,26 @@ async fn run_ipfs(store: &ObjectStore, command: IpfsCommand) -> Result<()> {
     Ok(())
 }
 
-/// An identity's lungs: the shared socket authenticates the current container
-/// unless host root explicitly supplies a session.
+/// How an identity's calls leave this process: the shared plugins bus
+/// identifies the calling container unless host root names a session.
 #[derive(Debug, Args, Clone)]
-struct LungsArgs {
-    #[arg(long, conflicts_with = "lungs_credential")]
-    lungs_socket: Option<PathBuf>,
-    /// Host root only: the session this identity breathes for.
-    #[arg(long, requires = "lungs_socket")]
-    lungs_session: Option<String>,
-    /// The identity's SID1 on its own device, registered per call.
+struct CallArgs {
+    /// Dispatch over the shared plugins bus at --bus-address.
     #[arg(long)]
-    lungs_credential: Option<PathBuf>,
+    bus: bool,
+    /// Host root only: the session this identity calls for.
+    #[arg(long, requires = "bus")]
+    session: Option<String>,
     #[arg(long, default_value = DEFAULT_BUS_ADDRESS)]
     bus_address: String,
 }
 
-impl LungsArgs {
-    fn lungs(self) -> Option<Lungs> {
-        match (self.lungs_socket, self.lungs_credential) {
-            (Some(path), _) => Some(Lungs::Socket {
-                path,
-                session: self.lungs_session.unwrap_or_default(),
-            }),
-            (None, Some(credential)) => Some(Lungs::Credential {
-                bus_address: self.bus_address,
-                credential,
-            }),
-            (None, None) => None,
-        }
+impl CallArgs {
+    fn route(self) -> Option<CallRoute> {
+        self.bus.then(|| CallRoute::Bus {
+            address: self.bus_address,
+            session: self.session.unwrap_or_default(),
+        })
     }
 }
 
@@ -777,7 +763,7 @@ async fn main() -> Result<()> {
         }
         Command::Mcp {
             target,
-            lungs,
+            call,
             mount: None,
             state,
             catalog,
@@ -788,15 +774,15 @@ async fn main() -> Result<()> {
             ..
         } => {
             let target = resolve_target(&store, &target)?;
-            let lungs = lungs
-                .lungs()
-                .context("the MCP server needs this identity's lungs")?;
+            let route = call
+                .route()
+                .context("the direct MCP server requires --bus")?;
             let surface = match (all, compact) {
                 (true, _) => mcp::Surface::Full,
                 (_, true) => mcp::Surface::Compact,
                 _ => mcp::Surface::Toolsets,
             };
-            let server = mcp::IdentityMcp::new(store, target, state, lungs, surface)?
+            let server = mcp::IdentityMcp::new(store, target, state, route, surface)?
                 .with_catalog_dir(catalog);
             server.preload(&load)?;
             if announce_toolsets {
@@ -810,24 +796,24 @@ async fn main() -> Result<()> {
         }
         Command::Toolsets {
             target,
-            lungs,
+            call,
             publish,
         } => {
             let target = resolve_target(&store, &target)?;
-            let lungs = lungs.lungs();
-            if publish && lungs.is_none() {
-                bail!("--publish needs this identity's lungs");
+            let route = call.route();
+            if publish && route.is_none() {
+                bail!("--publish requires --bus");
             }
-            // Without lungs the manifest is only printed; nothing dispatches.
-            let lungs = lungs.unwrap_or(Lungs::Socket {
-                path: PathBuf::new(),
+            // Without a route the manifest is only printed; nothing dispatches.
+            let route = route.unwrap_or(CallRoute::Bus {
+                address: String::new(),
                 session: String::new(),
             });
             let server = mcp::IdentityMcp::new(
                 store,
                 target,
                 PathBuf::from(DEFAULT_STATE_DIR),
-                lungs,
+                route,
                 mcp::Surface::Toolsets,
             )?;
             if publish {
@@ -846,9 +832,8 @@ async fn main() -> Result<()> {
             allow_other,
             call_owner_uid,
             auto_unmount,
-            lungs_credential,
-            lungs_socket,
-            lungs_session,
+            bus,
+            session,
             bus_address,
         } => {
             let surface = namespace::Surface::parse(&surface_str)?;
@@ -868,24 +853,17 @@ async fn main() -> Result<()> {
                 bail!("mountpoint {} is not a directory", mountpoint.display());
             }
             let target = resolve_target(&store, &target)?;
-            let lungs = match (lungs_socket, lungs_credential) {
-                (Some(path), _) => Some(Lungs::Socket {
-                    path,
-                    session: lungs_session.unwrap_or_default(),
-                }),
-                (None, Some(credential)) => Some(Lungs::Credential {
-                    bus_address,
-                    credential,
-                }),
-                (None, None) => None,
-            };
-            // Lungs call files need a writable mount; every other node still
+            let route = bus.then(|| CallRoute::Bus {
+                address: bus_address,
+                session: session.unwrap_or_default(),
+            });
+            // CallRoute call files need a writable mount; every other node still
             // refuses writes on its own.
-            let writable = lungs.is_some() || matches!(target, ProjectionTarget::Workspace(_));
+            let writable = route.is_some() || matches!(target, ProjectionTarget::Workspace(_));
             // View mounts read live state from SHM; workspace mounts use
             // frozen COW objects and don't need the state directory.
-            let mut filesystem = match lungs {
-                Some(lungs) => TypedFuse::lungs_as(store, target, state, lungs, surface)?,
+            let mut filesystem = match route {
+                Some(route) => TypedFuse::callable_as(store, target, state, route, surface)?,
                 None if matches!(target, ProjectionTarget::Workspace(_)) => {
                     TypedFuse::new_as(store, target, surface)?
                 }
@@ -1037,14 +1015,13 @@ mod cli_tests {
                 }
             ));
             for alternate in [
-                ["--expected-session", "host"],
-                ["--bus-address", "unix:path=/alternate"],
-                ["--lungs-credential", "/alternate"],
-                ["--lungs-socket", "/alternate"],
-                ["--store", "/alternate"],
+                &["--expected-session", "host"][..],
+                &["--bus-address", "unix:path=/alternate"],
+                &["--bus"],
+                &["--store", "/alternate"],
             ] {
                 let mut conflicting = args.clone();
-                conflicting.extend(alternate);
+                conflicting.extend_from_slice(alternate);
                 assert!(Cli::try_parse_from(conflicting).is_err());
             }
         }
@@ -1097,8 +1074,7 @@ mod cli_tests {
                 "mcp",
                 "--mount",
                 "/run/mount/3tchedFS",
-                "--lungs-socket",
-                "/run/opdbus/lungs/lungs.sock",
+                "--bus",
             ])
             .is_err()
         );
@@ -1146,14 +1122,14 @@ mod cli_tests {
             .is_err()
         );
         for alternate in [
-            "--view",
-            "--workspace",
-            "--store",
-            "--bus-address",
-            "--lungs-socket",
+            &["--view", "alternate"][..],
+            &["--workspace", "alternate"],
+            &["--store", "alternate"],
+            &["--bus-address", "unix:path=/alternate"],
+            &["--bus"],
         ] {
             let mut conflict = args.to_vec();
-            conflict.extend([alternate, "alternate"]);
+            conflict.extend_from_slice(alternate);
             assert!(Cli::try_parse_from(conflict).is_err());
         }
     }
@@ -1192,43 +1168,41 @@ mod cli_tests {
     }
 
     #[test]
-    fn guest_mcp_socket_requires_no_session_input() {
+    fn guest_mcp_bus_requires_no_session_input() {
         let cli = Cli::try_parse_from([
             "3tched-fs",
             "--store",
-            "/usr/share/op-dbus/lungs-view",
+            "/usr/share/op-dbus/view",
             "mcp",
-            "--lungs-socket",
-            "/run/opdbus/lungs/lungs.sock",
+            "--bus",
             "--all",
         ])
         .unwrap();
-        let Command::Mcp { lungs, .. } = cli.command else {
+        let Command::Mcp { call, .. } = cli.command else {
             panic!("MCP command expected")
         };
-        let Some(Lungs::Socket { session, .. }) = lungs.lungs() else {
-            panic!("socket expected")
+        let Some(CallRoute::Bus { session, .. }) = call.route() else {
+            panic!("bus route expected")
         };
         assert!(session.is_empty());
     }
 
     #[test]
-    fn host_session_still_requires_socket_and_preserves_selected_identity() {
-        assert!(Cli::try_parse_from(["3tched-fs", "mcp", "--lungs-session", "session"]).is_err());
+    fn host_session_still_requires_bus_and_preserves_selected_identity() {
+        assert!(Cli::try_parse_from(["3tched-fs", "mcp", "--session", "session"]).is_err());
         let cli = Cli::try_parse_from([
             "3tched-fs",
             "mcp",
-            "--lungs-socket",
-            "/run/opdbus/lungs/lungs.sock",
-            "--lungs-session",
+            "--bus",
+            "--session",
             "session",
         ])
         .unwrap();
-        let Command::Mcp { lungs, .. } = cli.command else {
+        let Command::Mcp { call, .. } = cli.command else {
             panic!("MCP command expected")
         };
-        let Some(Lungs::Socket { session, .. }) = lungs.lungs() else {
-            panic!("socket expected")
+        let Some(CallRoute::Bus { session, .. }) = call.route() else {
+            panic!("bus route expected")
         };
         assert_eq!(session, "session");
     }

@@ -1,7 +1,7 @@
 //! `op-tunnel-door [--socket PATH] [--door ADDR] [--waiters N]`
 //!
 //! This is only the control-plane door (`10.0.0.2:8090`) of the chatbot
-//! container. Browser routing has no waiter or lungs receiver in this binary.
+//! container. Browser routing has no waiter or bus receiver in this binary.
 
 use std::time::Duration;
 

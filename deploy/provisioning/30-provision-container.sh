@@ -6,6 +6,13 @@
 #       an existing container that already carries its identity sled
 #       (e.g. 3xcontrolchatbot): verify the sled, set the session labels and
 #       add the missing devices. Idempotent; prints every change.
+# Offline migration only, under exclusive lifecycle maintenance:
+#   complete --plugins-bus SESSION   (print plan digest; no changes)
+#   complete --plugins-bus SESSION SHA256   (apply approved digest once)
+# Pin GUEST_NATIVE_UUID and GUEST_ROOT_UUID from the approved identity binding.
+# Stop first; stage the receipted release, refresh the stopped root with 35/37,
+# migrate, then start through the identity owner. Never start on an unknown
+# outcome. Restore the matching prior release and guest backups before rollback.
 # Nothing is started unless START=1. Nothing is deleted. A failure leaves the
 # stopped container for inspection (same contract as deploy/scripts/provision-container.sh).
 if [ "${1:-}" = --subsidiary ]; then
@@ -15,9 +22,6 @@ fi
 . "$(dirname -- "$0")/lib.sh"; need_root
 . /etc/profile.d/op-dbus-env.sh 2>/dev/null || true
 CHATBOT_KEY=${OP_CHATBOT_WIREGUARD_PUBKEY:-}
-mkdir -p "$LOGDIR"
-[ -S /run/opdbus/lungs/lungs.sock ] || fail "host lungs socket absent (host op-grpc-bridge must be running)"
-[ -r "$CATALOG/.manifest.json" ] || fail "sealed catalog $CATALOG absent"
 [ -r "$TRUST" ] || fail "decoy trust store $TRUST absent"
 # Unprivileged (isolated idmap) containers must traverse the pool containers
 # dir to mount their credentials; Incus creates it 0711. 0700 makes every start
@@ -38,9 +42,9 @@ verify_sled() { # dir session key
   rm -f "$t"; echo "  sled verified (IID1 vs trust store, sealed_id matches)"; }
 wire_devices() { # name
   n=$1; RUNDIR=/run/opdbus/ct/$n
-  # lungs and tunnel are mounted inside the opdbus-run disk; with idmapped
+  # bus and optional control tunnel are mounted inside the opdbus-run disk; with idmapped
   # mounts Incus does not create nested targets, so start fails without them.
-  install -d -m 0755 "$RUNDIR" "$RUNDIR/lungs" "$RUNDIR/tunnel"
+  install -d -m 0755 "$RUNDIR" "$RUNDIR/bus" "$RUNDIR/tunnel"
   dev_add "$n" fuse unix-char source=/dev/fuse path=/dev/fuse mode=0666
   # /run is its own Incus tmpfs disk (not a nested bind under systemd's tmpfs): systemd finds /run
   # already mounted and does not cover the nested /run/mounts/opdbus binds with
@@ -51,15 +55,12 @@ wire_devices() { # name
   # adopt an identity whose device has it (incus.rs:142).
   dev_add "$n" runtime-run disk source=tmpfs: path=/run
   dev_add "$n" opdbus-run disk source="$RUNDIR" path=/run/mounts/opdbus shift=true
-  dev_add "$n" lungs disk source=/run/opdbus/lungs path=/run/mounts/opdbus/lungs readonly=true shift=true
+  dev_add "$n" plugins-bus disk source=/run/opdbus/bus path=/run/mounts/opdbus/bus readonly=true
   # Outside /dev/shm: the guest init mounts its own tmpfs there. This source/path
   # pair is the one the host bridge admits (runtime_identity_native.rs).
   dev_add "$n" catalog disk source="$CATALOG" path=/var/lib/opdbus/plugin-blobs readonly=true shift=true
   dev_add "$n" decoy-trust disk source="$TRUST" path=/etc/op-dbus/decoy-trust.json readonly=true shift=true
-  # Browser UI: every identity (including the control-plane chatbot) gets the
-  # push receiver path — host SNI/alias ingress → ReceiveBrowser → container
-  # UiDoor TLS. The framed tunnel.sock → 8090 path is legacy
-  # (OP_CHATBOT_TUNNEL_LEGACY / OP_TUNNEL_CONTROL_LEGACY only).
+  # The guest-ui door owns the mounted browser carrier.
   OP_UI_LISTEN=${OP_UI_LISTEN:-127.0.0.1:8443}
   python3 "$HERE/browser-port.py" "$SESSION" "$OP_UI_LISTEN" "$DIR"
   if [ -n "${OP_UI_LISTEN:-}" ]; then
@@ -71,21 +72,117 @@ wire_devices() { # name
       dev_add "$n" tunnel disk source=/run/opdbus/tunnel path=/run/mounts/opdbus/tunnel shift=true
       echo "  legacy control tunnel retained (OP_CHATBOT_TUNNEL_LEGACY)"
     else
-      echo "  chatbot uses browser push (no tunnel.sock); set OP_CHATBOT_TUNNEL_LEGACY=1 to keep framed 8090"
+      echo "  chatbot uses the mounted browser carrier (no tunnel.sock); set OP_CHATBOT_TUNNEL_LEGACY=1 to keep framed 8090"
     fi
   else
     dev_has "$n" tunnel && fail "refusing browser provisioning for a container with a control tunnel"
-    [ ! -L "$RUNDIR/tunnel-browser" ] || fail "unsafe browser mount target"
-    mkdir -p "$RUNDIR/tunnel-browser"
-    dev_add "$n" tunnel-browser disk source=/run/opdbus/tunnel-browser path=/run/mounts/opdbus/tunnel-browser readonly=true shift=true
   fi; }
 
+if [ "${1:-}" = complete ] && [ "${2:-}" = --plugins-bus ]; then
+  [ "$#" = 3 ] || [ "$#" = 4 ] || fail 'expected SESSION [approved digest]'
+  [ "${START:-0}" = 0 ] || fail 'offline maintenance cannot start a guest'
+  umask 077
+  SESSION=$3
+  [ "${#SESSION}" = 36 ] && printf '%s\n' "$SESSION" | grep -Eq '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' ||
+    fail 'canonical approved session required'
+  DIR=$POOL_DIR/custom/default_identity-$SESSION
+  [ "$(realpath -e "$DIR")" = "$DIR" ] || fail 'unsafe identity volume'
+  for file in session_id wireguard_pubkey issued_identity.iid1 sealed_id; do
+    [ -f "$DIR/$file" ] && [ ! -L "$DIR/$file" ] || fail 'unverified identity volume'
+  done
+  KEY=$(cat "$DIR/wireguard_pubkey")
+  [ "$(session_of "$KEY")" = "$SESSION" ] || fail 'wrong identity key'
+  verify_sled "$DIR" "$SESSION" "$KEY"
+  # Only after proving the sled, resolve its single native attachment.
+  NAME=$(incus --force-local --project default list --format=json |
+    jq -er --arg sid "$SESSION" '[.[] | select(.config["user.opdbus.session_id"]==$sid
+      or any(.expanded_devices[]; .source==("identity-"+$sid)))] |
+      select(length==1) | .[0].name') || fail 'ambiguous or missing native attachment'
+  stopped_guest_root "$NAME"
+  endpoint=/1.0/instances/$NAME?project=default
+  # As in 40-verify.sh, read only from the local Incus socket. The CLI
+  # discards response headers, so capture the ETag and representation together.
+  raw=$(curl -q -fsS -i --max-time 30 --unix-socket /var/lib/incus/unix.socket "http://incus$endpoint")
+  etag=$(printf '%s\n' "$raw" | awk 'tolower($1)=="etag:" {sub(/\r$/, "", $2); print $2}')
+  printf '%s\n' "$etag" | grep -Eq '^"[a-f0-9]{64}"$' || fail 'missing native ETag'
+  legacy_ro=true
+  if [ -n "$CHATBOT_KEY" ] && [ "$KEY" = "$CHATBOT_KEY" ]; then legacy_ro=false; fi
+  before=$(printf '%s\n' "$raw" | sed '1,/^\r*$/d' |
+    jq -ce --arg sid "$SESSION" --arg key "$KEY" --arg name "$NAME" --arg uuid "$GUEST_NATIVE_UUID" --arg ro "$legacy_ro" '
+      .metadata | .devices as $d |
+      select(.status=="Stopped" and .name==$name and .config["volatile.uuid"]==$uuid
+        and .config["user.opdbus.session_id"]==$sid and .config["user.opdbus.wireguard_public_key"]==$key
+        and .profiles==[] and .expanded_devices==$d and $d.sled.source==("identity-"+$sid)
+        and $d["opdbus-run"]=={type:"disk",source:("/run/opdbus/ct/"+$name),path:"/run/mounts/opdbus",shift:"true"}
+        and $d["runtime-run"]=={type:"disk",source:"tmpfs:",path:"/run"}
+        and ($d | has("plugins-bus") | not)
+        and $d.lungs=={type:"disk",source:"/run/opdbus/lungs",path:"/run/mounts/opdbus/lungs",shift:"true",readonly:$ro}
+        and all(($d | del(.root,.lungs,.["runtime-run"],.["opdbus-run"]))[];
+          ((.source // "") | test("^/run/opdbus/(lungs|bus)(/|$)") | not) and
+          ((.path // "") | test("^/run/(mounts$|(mounts/)?opdbus($|/(bus|lungs)(/|$)))|/\\.\\.?(/|$)|//") | not)))
+      | {architecture,config,description,devices,ephemeral,profiles}') ||
+    fail 'not an exact local legacy binding'
+  unset raw
+  after=$(printf '%s\n' "$before" | jq -c 'del(.devices.lungs) |
+    .devices["plugins-bus"]={type:"disk",source:"/run/opdbus/bus",path:"/run/mounts/opdbus/bus",readonly:"true"}')
+  plan=$(printf '%s\n' "$before" | jq -cS --arg etag "$etag" --arg uuid "$GUEST_NATIVE_UUID" \
+    --arg root "$GUEST_ROOT_UUID" --arg sid "$SESSION" --arg name "$NAME" \
+    '{name:$name,session:$sid,native_uuid:$uuid,root_uuid:$root,etag:$etag,old:.devices.lungs,new:"plugins-bus-v1"}')
+  digest=$(printf '%s\n' "$plan" | sha256sum | cut -d' ' -f1)
+  if [ "$#" = 3 ]; then printf '%s\n%s\n' "$plan" "$digest"; exit 0; fi
+  [ "$4" = "$digest" ] || fail 'approved plan changed'
+  [ -S /run/opdbus/bus/plugins.sock ] || fail 'shared plugins bus absent'
+  record=/var/lib/opdbus-release
+  [ "$(realpath -e "$record")" = "$record" ] || fail 'canonical release receipt directory required'
+  case $(stat -c %u:%a "$record") in 0:700|0:750|0:755) ;; *) fail 'unsafe release receipt directory';; esac
+  record=$record/guest-bus-$digest
+  mkdir -m 0700 "$record" || fail 'prior intent exists; inspect before proceeding'
+  printf '%s\n' "$plan" >"$record/before.json"
+  sync -f "$record"
+  stopped_guest_root "$NAME"
+  rundir=/run/opdbus/ct/$NAME
+  [ "$(realpath -e "$rundir")" = "$rundir" ] && [ ! -L "$rundir/bus" ] || fail 'unsafe runtime target'
+  [ -d "$rundir/bus" ] || mkdir -m 0755 -- "$rundir/bus"
+  # One guarded native operation. Pass the preserved config only over stdin;
+  # --raw retains the async envelope and its operation URL, not just metadata.
+  op=$(printf '%s\n' "$after" | timeout 45 incus --force-local query --raw -X PUT \
+    -H "If-Match: $etag" -H 'Content-Type: application/json' --data-file - "$endpoint" 2>/dev/null |
+    jq -er 'select(.type=="async") | .operation | split("?")[0]
+      | select(test("^/1[.]0/operations/[a-f0-9-]{36}$"))') ||
+    fail 'native outcome unknown; inspect intent, do not retry'
+  printf '%s\n' "$op" >"$record/operation"
+  sync -f "$record"
+  timeout 45 incus --force-local query --raw "$op/wait?project=default&timeout=30" 2>/dev/null |
+    jq -e --arg op "$op" '.type=="sync" and .metadata.status_code==200 and
+      .metadata.id==($op | split("/")[-1])' >/dev/null ||
+    fail 'native outcome unknown; inspect recorded operation'
+  actual=$(incus --force-local query "$endpoint" | jq -ceS 'select(.status=="Stopped" and .devices==.expanded_devices)
+    | {architecture,config,description,devices,ephemeral,profiles}')
+  [ "$actual" = "$(printf '%s\n' "$after" | jq -cS .)" ] || fail 'unexpected native readback; keep stopped'
+  stopped_guest_root "$NAME"
+  printf '%s\n' "$digest" >"$record/complete"
+  sync -f "$record"
+  echo "$NAME offline migration recorded in $record; not started"
+  exit 0
+fi
+mkdir -p "$LOGDIR"
+[ -S /run/opdbus/bus/plugins.sock ] || fail "shared plugins bus is absent"
+[ -r "$CATALOG/.manifest.json" ] || fail "sealed catalog $CATALOG absent"
 case ${1:-} in
 complete)
+  [ "$#" = 2 ] || fail 'expected one container name'
   NAME=${2:?container name}
-  incus info "$NAME" >/dev/null 2>&1 || fail "no container $NAME"
-  [ "$(incus list -f csv -c s "^$NAME\$")" = STOPPED ] || fail "$NAME must be stopped to rewire"
-  incus config show "$NAME" >"$LOGDIR/$NAME.config.before-$STAMP.yaml"
+  case $NAME in ''|*[!A-Za-z0-9_-]*|-*) fail 'invalid container name';; esac
+  incus --force-local query "/1.0/instances/$NAME?project=default" |
+    jq -e '.status=="Stopped" and all(.devices,.expanded_devices;
+      (has("lungs")|not) and (has("opdbus-lungs")|not) and
+      ((has("plugins-bus")|not) or
+        .["plugins-bus"]=={type:"disk",source:"/run/opdbus/bus",path:"/run/mounts/opdbus/bus",readonly:"true"}) and
+      all((del(.["plugins-bus"]))[];
+        ((.source // "") | test("^/run/opdbus/(lungs|bus)(/|$)") | not) and
+        ((.path // "") | test("^/run/(mounts/)?opdbus/(lungs|bus)(/|$)|/\\.\\.?(/|$)|//") | not)))' >/dev/null ||
+    fail 'expected a stopped guest without a legacy or conflicting transport; migration requires an approved offline plan'
+  incus() { command incus --force-local --project default "$@"; }
   SLED=$(incus config device get "$NAME" sled source 2>/dev/null) || fail "$NAME has no sled device"
   SESSION=${SLED#identity-}; DIR=$POOL_DIR/custom/default_$SLED
   KEY=$(incus config get "$NAME" user.opdbus.wireguard_public_key)

@@ -102,7 +102,7 @@ the router, and the 3tched.com UI.
 
 ```
           internet only                      local filesystem only
-  Meta model API  ◄──┐                 ┌──► 3tchedFS mount (lungs) ──► 3tched bridge
+  Meta model API  ◄──┐                 ┌──► 3tchedFS mount (PluginV1) ──► 3tched bridge
   blockchain      ◄──┤   IDENTITY      │      kernel-peer identity, capability check,
                      └── CONTAINER  ───┘      MutationEngine commit, receipt
                           (the twin)

@@ -51,8 +51,7 @@ The source baseline is `dev` at `108c85d`, not a claim about a live installation
 - [Route admission](../../../crates/op-grpc-bridge/src/runtime_fuse.rs) binds a
   login generation to the exact running container. The [guest UI door](../../../crates/op-grpc-bridge/src/container_ui_door.rs)
   accepts `browser_carrier.browser_tls` through 3tchedFS and terminates TLS in
-  the guest. The older [browser handoff](../browser-lungs-handoff/requirements.md)
-  describes SNI selection and a lungs receiver; neither is a desktop selector.
+  the guest. The superseded browser handoff design does not select desktops.
   Permission to open the opaque carrier does **not** permit viewing or input.
 - [Gnoppix seed preparation](../../../deploy/seed/make-gnoppix-seed.sh) retains
   the guest filesystem and selects text boot. **Owner-reported Gnoppix fixture,

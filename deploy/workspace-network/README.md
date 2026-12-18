@@ -108,10 +108,9 @@ or per-identity authorization.
 This provides proxy-aware TCP/UDP access. An ordinary application's arbitrary
 `connect` or `sendto` call still needs SOCKS support or a separate interception
 mechanism. Loopback alone supplies neither interception nor a default internet
-route. `nmrs` is a NetworkManager D-Bus binding, and the separately installed
-`sparesparrow/rust-network-mgr` manages interfaces through its control socket;
-neither is the VLESS traffic carrier demonstrated here. Transparent application
-integration remains unresolved and is not claimed by this proposal.
+route. Interface management is separate from the VLESS traffic carrier.
+Transparent application integration remains unresolved and is not claimed
+by this proposal.
 
 ## Relay source recovery (2026-10-16)
 
@@ -128,4 +127,4 @@ has no new build, runtime-smoke or deployment result. No relay service was
 enabled. The relay does not depend on regular NetworkManager and is not itself
 an internet gateway. Its historical Unix-listener mode removes an existing
 pathname and makes the socket world-connectable; do not apply old listener
-configuration to the identity-bound shared lungs socket.
+configuration to the shared plugins bus.

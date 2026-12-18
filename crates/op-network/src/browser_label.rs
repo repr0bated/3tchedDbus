@@ -70,7 +70,7 @@ impl LabelKey {
 
     /// The `session_id` a label carries. `None` for anything that is not a
     /// 32-character lowercase hex label. A forged label decrypts to an
-    /// unknown `session_id`, which has no lungs connection.
+    /// unknown `session_id`, which has no bus connection.
     pub fn session_id(&self, label: &str) -> Option<String> {
         if label.len() != LABEL_HEX_LEN
             || !label

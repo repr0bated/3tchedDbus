@@ -14,16 +14,17 @@ chmod 0755 /run/mounts
 mountpoint -q /run/mounts || mount --bind /run/mounts /run/mounts
 mount --make-rshared /run/mounts
 # Per-container host run dirs (Incus "opdbus-run" disk source and the nested
-# idmapped lungs/tunnel targets). /run is tmpfs, and these were only created at
+# bus/tunnel targets). /run is tmpfs, and these were only created at
 # provision time, so containers failed to start after a reboot.
 # Each entry is a symlink into its storage pool, which is not mounted yet this
 # early in boot (the pool is on the cozo ublk disk), so test for the link, not
 # the directory it points to; only the name is needed here.
+install -d -o root -g root -m 0755 /run/opdbus /run/opdbus/bus
 for c in /var/lib/incus/containers/*; do
 	[ -e "$c" ] || [ -L "$c" ] || continue
 	n=${c##*/}
 	install -d -o root -g root -m 0755 "/run/opdbus" "/run/opdbus/ct" \
-		"/run/opdbus/ct/$n" "/run/opdbus/ct/$n/lungs" "/run/opdbus/ct/$n/tunnel"
+		"/run/opdbus/ct/$n" "/run/opdbus/ct/$n/bus" "/run/opdbus/ct/$n/tunnel"
 	install -d -o root -g root -m 0755 "/run/opdbus/ct/$n/tunnel-browser" /run/opdbus/tunnel-browser
 	# Host door tunnel dir (the chatbot's `tunnel` disk source; the host
 	# bridge's OP_TUNNEL_SOCKET lives here). Missing after the 2026-12-01

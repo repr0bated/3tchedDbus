@@ -413,22 +413,17 @@ fn validate_instance(args: &Value, caller: &str) -> Result<()> {
         .as_array()
         .context("devices are absent")?;
     ensure!(
-        devices.len() == 4,
-        "a new subsidiary requires four fixed devices"
+        devices.len() == 3,
+        "a new subsidiary requires three fixed devices"
     );
     let root = json!({"name":"root","device":{"type":"disk","path":"/","pool":POOL}});
     let sled = json!({"name":"sled","device":{"type":"disk","path":"/agent/user","pool":POOL,
         "source":format!("identity-{session}"),"readonly":"true"}});
     let run = json!({"name":"run","device":{"type":"disk","path":"/run",
         "source":lxd_subsidiary::run_source(session),"recursive":"true"}});
-    let lungs = json!({"name":"lungs","device":{"type":"disk","path":"/run/mounts/opdbus/lungs",
-        "source":"/run/opdbus/lungs","readonly":"true"}});
     ensure!(
-        devices.contains(&root)
-            && devices.contains(&sled)
-            && devices.contains(&run)
-            && devices.contains(&lungs),
-        "subsidiary requires its root, identity sled, private run directory, and read-only lungs"
+        devices.contains(&root) && devices.contains(&sled) && devices.contains(&run),
+        "subsidiary requires its root, identity sled and private run directory"
     );
     Ok(())
 }
@@ -563,7 +558,7 @@ async fn prepare_state(ctx: &BackendContext<'_>, args: &Value) -> Result<(), Run
     let mounts = tokio::fs::read_to_string("/proc/self/mountinfo")
         .await
         .map_err(|error| RuntimeError::backend(error.into()))?;
-    for view in ["3tchedFS", "threetchedFS"] {
+    for view in ["3tchedFS", "threetched"] {
         let mountpoint = format!(
             "{}/mounts/{view}",
             lxd_subsidiary::run_source(&row.session_id)

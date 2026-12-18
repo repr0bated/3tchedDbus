@@ -38,8 +38,8 @@ Historical revision 1 → 2 changes (owner architecture correction + nine review
 - F1: one authoritative Svelte whole-application UI contract + registry migrated together
   (§3.5, §3.11); not a loosened validator.
 - F2: concrete chatbot execution-boundary tasks, not UID docs only (§3.9, §3.12).
-- F3: caller→mount lifecycle resolved before the executor (§3.3, §3.13); `Lungs::Credential`
-  reframed as mount-daemon config.
+- F3: caller→mount lifecycle resolved before the executor (§3.3, §3.13);
+  the mount daemon binds the sender through `CallerV1`.
 - F4: explicit human→chatbot response handoff (§3.7).
 - F5: UI-generation model-selection path included (`json_render_generation_dispatch.rs`,
   §3.6).
@@ -195,22 +195,21 @@ into one responder-committed workflow.
     `read_bounded(MAX_RECEIPT)`, `terminal_receipt` (Err on `error`; else validate
     plugin/method/subid/capability/side_effect/result). `invoke_with` requires
     `--confirm-side-effects` for non-Read; no auto-retry.
-- FUSE engine (`fuse_fs.rs`): `TypedFuse` holds `Lungs` (`Socket{path,session}` or
-  `Credential{bus_address, credential: PathBuf}`), `budget`/`slots`/`jobs`, `target_guards`
+- FUSE engine (`fuse_fs.rs`): `TypedFuse` holds the call route,
+  `budget`/`slots`/`jobs` and `target_guards`
   (per-`(workspace_id,plugin_id)` write CAS → `EBUSY`). `open_handle` takes a slot
   (`slots.take(1, HANDLE_LIMIT)`), runs the call on a spawned `3tchedfs-operation` thread
-  (`catch_unwind`), returns the receipt on the fd. Production dispatch = `run_lungs_call` →
-  `dispatch::call_as_identity(bus_address, plugin, method, decl, args, credential)` (D-Bus)
-  or `call_over_socket(path, session, …)`. The `#[cfg(test)]` threetched-binary branch is
-  for lifecycle fixtures; production uses the sealed backend route.
-  - `Lungs` is MOUNT-DAEMON CONFIG: `main.rs` takes `--mount <path>` to use an existing
-    namespace, and `--bus_address` (default `unix:path=/run/opdbus/session-bus.sock`) +
-    a credential file; the credential is a FILE PATH baked into the daemon, not a per-request
-    argument (finding 3).
+  (`catch_unwind`) and returns the receipt on the fd. The `--bus` route uses
+  `dispatch::call_over_bus` (`crates/_3tched-fs/src/dispatch.rs`).
+  - A client uses `--mount <path>` to open the existing namespace.
+    The daemon binds its D-Bus sender using `CallerV1.Bind(session)` on the
+    host or `CallerV1.BindCurrentContainer` in a guest. The executor does not
+    pass identity information in method arguments.
+    Call arguments cannot override the mount identity (finding 3).
 - Budgets (`fuse_buffers.rs`): `INPUT_LIMIT=1 MiB`, `DOCUMENT_LIMIT=16 MiB`,
   `TOTAL_LIMIT=64 MiB`, `HANDLE_LIMIT=256`; `Charge::Drop` subtracts (RAII).
 - EIO: `open_handle` maps `refresh_for_inode` failure → EIO (the live-value path backing
-  `value.json`); lungs-call failures → `Err((EIO, …))`. So value.json EIO can coexist with
+  `value.json`); dispatch failures → `Err((EIO, …))`. So value.json EIO can coexist with
   readable schema/metadata (R3.5).
 
 ### 2.4 Browser admission (door only; finding — net-new adapter)
@@ -268,7 +267,7 @@ settled decoy-mints/interceptor-anchors model. Tracked SEPARATELY (R15; §3.15).
 Collapse "two transports" into one by moving the HTTP/WS callers onto the established
 threetched FUSE mechanism (§0). The application's only path to plugins/schemas/model ops/UI
 generation is the caller's identity-bound mount, reached from the browser through an
-authenticated adapter, and from the mount to the backend through the existing D-Bus lungs
+authenticated adapter, and from the mount to the backend through identity-bound D-Bus
 dispatch, ending in the established explicit threetched binary execution.
 
 ```
@@ -284,7 +283,7 @@ op-web door_connector ──TLS──▶ op-grpc-bridge :8090 interceptor (verif
                          MountedNamespace.call(plugins/<p>/operations/<m>/call)
                                    │ same-fd write→fsync→seek→read receipt (R1.5/R9)
                                    ▼
-                         FUSE engine run_lungs_call → D-Bus call_as_identity
+                         FUSE engine → PluginV1.CallWithOperationId
                                    ▼
                          sealed threetched binary backend / unrelated json_render contract
                                    ▼
@@ -447,8 +446,8 @@ one-way edge, not a shared dispatch with a "no recursion" caveat:
 - **Outer ingress adapter** = `fuse_executor` (new), the ONLY entry reached from the gRPC
   door (`door_proxy` → interceptor → executor). It opens the caller's mount and issues the
   mounted `call`. This is the sole ingress; it is not re-entrant.
-- **Inner backend path** = `MountedNamespace.call` → FUSE engine `run_lungs_call` → D-Bus
-  `call_as_identity` → sealed plugin backend → (threetched methods) explicit binary exec.
+- **Inner backend path** = `MountedNamespace.call` → FUSE engine →
+  `PluginV1.CallWithOperationId` → sealed plugin backend → (threetched methods) explicit binary exec.
 - **Edge rule**: inner FUSE-originated D-Bus calls return results to the engine/plugin; they
   SHALL NOT call back into `fuse_executor` (the outer ingress). The executor is not exported
   to, nor reachable from, the inner D-Bus plugin handlers. The separation is STRUCTURAL —
@@ -641,7 +640,7 @@ Acyclic order for a browser→FUSE op:
 ```
 interceptor (no engine lock) → FUSE executor opens caller mount
   → open_handle: take slot (atomic), per-object write CAS (EBUSY if held)
-    → spawned 3tchedfs-operation thread: run_lungs_call → D-Bus call_as_identity
+    → spawned 3tchedfs-operation thread: PluginV1.CallWithOperationId
       → sealed plugin backend (MutationEngine folds result, commits SHM under state_publication)
         → (threetched methods) explicit binary exec in chatbot env
 ```
@@ -686,7 +685,7 @@ that container identity or grant additional authority to the requesting caller.*
   operation reports failure/unknown accurately and cleans up; no recovery (NG10).
 
 ### 3.13 Caller→mount lifecycle (finding 3; R11)
-Replaces revision 1's assumed "open caller-scoped `Lungs::Credential`".
+Replaces revision 1’s assumption of a per-caller credential file.
 - **Lookup (R11.1)**: verified caller (OIA1/SID1 → principal/session) → identity→container→
   mount resolved authoritatively from the identity subsystem / Cozo identity records, not
   from the request body.
@@ -694,12 +693,12 @@ Replaces revision 1's assumed "open caller-scoped `Lungs::Credential`".
   external host provisioner adds a blank leaf once at creation; login/start/stop do NOT add/
   remove Btrfs members. The executor OPENS an existing mount (`open_for_mode`); it does NOT
   create or rebind one.
-- **Binding verification (R11.3)**: beyond `MountIdentity::Credential` mode, cross-check the
+- **Binding verification (R11.3)**: beyond the declared mount mode, cross-check the
   mount's `.3tchedfs.json` `instance_uuid` + declared identity against the verified caller,
   so a mount cannot serve the wrong caller. (`open_for_mode` already checks the mode;
   binding-to-caller is the added check.)
-- **Refresh/revocation/concurrency/replacement (R11.4)**: `Lungs::Credential` is daemon
-  config (a credential FILE); do NOT swap a shared credential file per request. A revoked or
+- **Refresh/revocation/concurrency/replacement (R11.4)**: the bridge binds the
+  mount daemon’s connection, not a caller-selected identity per request. A revoked or
   replaced mount fails closed (`verify()` re-pin detects an instance/catalog change →
   "mount changed; do not retry automatically"). Concurrent requests share the mount daemon;
   per-object write CAS serializes writers (`EBUSY`).

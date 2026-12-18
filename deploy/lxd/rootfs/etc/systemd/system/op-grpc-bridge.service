@@ -1,16 +1,13 @@
 [Unit]
-Description=Subsidiary door (op-grpc-bridge) on 10.0.0.2, over this container's own 3tchedFS
-# The host projects this container's 3tchedFS and threetchedFS into /run
-# (subsidiary-<name>-3tchedfs); there are no in-guest FUSE units to wait for.
+Description=Guest UI over the host-projected browser carrier
 After=opdbus-lo.service door-tls-init.service
 Requires=opdbus-lo.service door-tls-init.service
 ConditionPathIsMountPoint=/run/mounts/3tchedFS
+ConditionPathIsMountPoint=/run/mounts/threetched
 
 [Service]
 Type=simple
-EnvironmentFile=/etc/op-dbus/bridge.env
-RuntimeDirectory=op-grpc-bridge
-ExecStart=/usr/local/libexec/op-dbus/bin/op-grpc-bridge
+ExecStart=/usr/local/libexec/op-dbus/bin/op-grpc-bridge guest-ui
 Restart=on-failure
 RestartSec=5
 

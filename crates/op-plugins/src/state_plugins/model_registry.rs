@@ -9,7 +9,7 @@
 //! provider stops listing is kept but marked unavailable, and a provider that
 //! cannot be reached keeps its last good list. OpenCode and OpenRouter change
 //! their lists constantly, so the control-plane chatbot runs `refresh` hourly
-//! through its own lungs, and every identity reads the catalog with
+//! over the plugins bus, and every identity reads the catalog with
 //! `list_providers` and `list_models`.
 //!
 //! The list is the owner's keyed providers: each entry names the variable in

@@ -62,11 +62,7 @@ payload=$(jq -nc --arg name "$name" --arg parent "$parent" --arg session "$sessi
         {name:"sled",device:{type:"disk",path:"/agent/user",pool:$pool,
           source:("identity-" + $session),readonly:"true"}},
         {name:"run",device:{type:"disk",path:"/run",recursive:"true",
-          source:("/run/opdbus/subsidiary/" + $session + "/run")}},
-        {name:"lungs",device:{type:"disk",path:"/run/mounts/opdbus/lungs",
-          source:"/run/opdbus/lungs",readonly:"true"}},
-        {name:"tunnel-browser",device:{type:"disk",path:"/run/mounts/opdbus/tunnel-browser",
-          source:"/run/opdbus/tunnel-browser",readonly:"true"}}],
+          source:("/run/opdbus/subsidiary/" + $session + "/run")}}],
       config:{
         "boot.autostart":"false",
         "security.privileged":"false",
@@ -92,7 +88,7 @@ payload=$(jq -nc --arg name "$name" --arg parent "$parent" --arg session "$sessi
 
 plan() {
     local capability
-    capability=$(jq -er .required_capability "$mount/operations/lxd/$1/metadata.json") ||
+    capability=$(jq -er .required_capability "$mount/plugins/lxd/operations/$1/metadata.json") ||
         fail "sealed LXD operation unavailable: $1"
     printf 'lxd.%s [%s]\n' "$1" "$capability"
 }
@@ -124,7 +120,7 @@ jq -e '.result.result.result | .status_code == 200' <<<"$outcome" >/dev/null ||
 instance=$("$invoke" lxd get_instance "$(jq -nc --arg name "$name" '{name:$name}')")
 jq -e --argjson want "$payload" '.result.result.result | . as $got
     | select(.name == $want.instance.name and .status == "Stopped" and .profiles == []
-        and (.expanded_devices | length) == 5)
+        and (.expanded_devices | length) == ($want.instance.devices | length))
     | select(all($want.instance.config | to_entries[]; $got.expanded_config[.key] == .value))
     | select(([$got.expanded_config | keys[] | select(startswith("raw."))] | length) == 0)
     | {name, status, admission:.config["user.opdbus.admission"]}' <<<"$instance" ||

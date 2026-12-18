@@ -9,21 +9,15 @@
 #      otherwise the next free ID-N.
 #   3. incus create --empty on 3tched-pool, then op-container from-seed: the
 #      container volume becomes a writable CoW snapshot of images/@seed.
-#      No NIC. Inside the container, opdbus-lo puts 10.0.0.2/32 on lo and the
-#      seed's op-grpc-bridge serves the door on 10.0.0.2:8090; 3tchedfs and
-#      threetchedfs mount both views. Lungs stay on the host: the host
-#      bridge's lungs.sock is shared into every container, which it binds to
-#      the calling container (BindCurrentContainer). An isolated idmap gives
-#      each container its own host uid range. Devices (idmap-shifted):
+#      No NIC. Both guest FUSE clients use the shared plugins bus. The host
+#      binds each peer to its native process; guest-ui serves browser_carrier.
 #        /dev/fuse                     for the in-container 3tchedFS mounts
 #        /run                          Incus tmpfs (source=tmpfs:), so systemd
 #                                      does not cover the binds below it
 #        /run/mounts/opdbus            host /run/opdbus/ct/<name> (the seed
 #                                      links /run/opdbus here)
-#        .../opdbus/lungs              host /run/opdbus/lungs, read-only, so
-#                                      nothing in the container can replace
-#                                      the host socket
-#        /dev/shm/opdbus/plugin-blobs  the host's sealed catalog, read-only
+#        .../opdbus/bus                shared plugins bus, read-only, unshifted
+#        /var/lib/opdbus/plugin-blobs  the host's sealed catalog, read-only
 #        .../opdbus/tunnel             chatbot only: the shared door socket
 #                                      (op-tunnel-mux) its door connects out on
 #      The door's TLS key is generated inside the container on first boot
@@ -67,7 +61,7 @@ fail() { echo "provision-container: $*" >&2; exit 1; }
 [ -r "$TRUST" ] || fail "decoy trust store $TRUST is absent"
 [ -x "$ACCEPT" ] && [ -x "$OP_CONTAINER" ] || fail "op-identity-accept and op-container are required"
 [ -d "$CATALOG" ] || fail "sealed catalog $CATALOG is absent"
-[ -S /run/opdbus/lungs/lungs.sock ] || fail "host lungs socket /run/opdbus/lungs/lungs.sock is absent"
+[ -S /run/opdbus/bus/plugins.sock ] || fail "shared plugins bus is absent"
 
 SESSION=$("$ACCEPT" derive --pubkey "$KEY" | awk '{print $1}')
 [ -n "$SESSION" ] || fail "cannot derive the session id for $KEY"
@@ -96,16 +90,13 @@ incus create --empty "$NAME" -s "$POOL" --no-profiles \
 lxc.mount.auto = cgroup2:force"
 incus config device add "$NAME" fuse unix-char source=/dev/fuse path=/dev/fuse mode=0666 >/dev/null
 RUNDIR=/run/opdbus/ct/$NAME
-install -d -m 0755 "$RUNDIR" "$RUNDIR/lungs" "$RUNDIR/tunnel"   # nested idmapped mount targets
+install -d -m 0755 "$RUNDIR" "$RUNDIR/bus" "$RUNDIR/tunnel"   # nested idmapped mount targets
 incus config device add "$NAME" runtime-run disk source=tmpfs: path=/run >/dev/null   # trusted shape, incus.rs:1612; no initial.mode
 incus config device add "$NAME" opdbus-run disk source="$RUNDIR" path=/run/mounts/opdbus shift=true >/dev/null
-incus config device add "$NAME" lungs disk source=/run/opdbus/lungs path=/run/mounts/opdbus/lungs readonly=true shift=true >/dev/null
-incus config device add "$NAME" catalog disk source="$CATALOG" path=/dev/shm/opdbus/plugin-blobs readonly=true shift=true >/dev/null
-if [ "$NAME" = "$CHATBOT_NAME" ]; then
+incus config device add "$NAME" plugins-bus disk source=/run/opdbus/bus path=/run/mounts/opdbus/bus readonly=true >/dev/null
+incus config device add "$NAME" catalog disk source="$CATALOG" path=/var/lib/opdbus/plugin-blobs readonly=true shift=true >/dev/null
+if [ "$NAME" = "$CHATBOT_NAME" ] && [ -n "${OP_CHATBOT_TUNNEL_LEGACY:-}" ]; then
     incus config device add "$NAME" tunnel disk source=/run/opdbus/tunnel path=/run/mounts/opdbus/tunnel shift=true >/dev/null
-else
-    mkdir "$RUNDIR/tunnel-browser"
-    incus config device add "$NAME" tunnel-browser disk source=/run/opdbus/tunnel-browser path=/run/mounts/opdbus/tunnel-browser readonly=true shift=true >/dev/null
 fi
 
 "$OP_CONTAINER" from-seed "$NAME"

@@ -168,7 +168,7 @@ fn identity(decl: &MountDeclaration) -> Result<(String, u32)> {
             && parts.iter().zip(shape).all(|(part, len)| {
                 part.len() == len && part.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
             }),
-        "invalid lungs session in {}",
+        "invalid host session in {}",
         decl.identity.session_file
     );
     let owner_uid = read_protected(&decl.identity.call_owner_uid_file)?
@@ -184,7 +184,7 @@ fn identity(decl: &MountDeclaration) -> Result<(String, u32)> {
 
 /// Translate the declared options into `3tched-fs mount` flags. The binary
 /// always applies default_permissions,nodev,nosuid,noexec,noatime and is rw
-/// for a lungs-backed mount; a declaration that asks otherwise is rejected
+/// for a bus-backed mount; a declaration that asks otherwise is rejected
 /// rather than silently ignored.
 fn option_flags(decl: &MountDeclaration) -> Result<Vec<String>> {
     let o = &decl.options;
@@ -194,7 +194,7 @@ fn option_flags(decl: &MountDeclaration) -> Result<Vec<String>> {
     );
     ensure!(
         !o.read_only,
-        "a lungs-backed 3tchedFS view is always rw (call files are written)"
+        "a bus-backed 3tchedFS view is always rw (call files are written)"
     );
     let mut flags = Vec::new();
     if o.allow_other {
@@ -272,9 +272,10 @@ fn prepare(filesystem_type: &str, decl: &MountDeclaration) -> Result<Option<Comm
         .args(flags)
         .args(["--call-owner-uid", &owner_uid.to_string()])
         .args([
-            "--lungs-socket",
-            &b.lungs_socket,
-            "--lungs-session",
+            "--bus",
+            "--bus-address",
+            &b.bus_address,
+            "--session",
             &session,
         ])
         .arg(&decl.target)

@@ -18,7 +18,7 @@ The decoy listener admits administrative SSH only from WireGuard. Temporary publ
 
 `ovsbr0` itself has exactly three service IPv4 aliases: EMQX, OpenFlow, and host Qdrant. There are no per-service interfaces.
 
-The shared container socket path is `/run/3tched-lungs.socket`. That guest entrypoint points at the host backing socket `/run/opdbus/lungs/lungs.sock`. Shared directories follow the seed subvolume layout:
+Incus exposes `/run/opdbus/bus` read-only. Mount daemons use `unix:path=/run/opdbus/bus/plugins.sock` for identity-bound plugin operations, independently of network routing. Shared directories follow the seed subvolume layout:
 
 - `@`
 - `@agent_memory`

@@ -19,7 +19,7 @@ struct ReadyReceipt {
 impl ReadyReceipt {
     fn publish(
         listen: SocketAddr,
-        lungs: &std::path::Path,
+        plugin_bus: &str,
         exhook: Option<SocketAddr>,
         browser_owner_readiness: &std::path::Path,
     ) -> anyhow::Result<Self> {
@@ -63,7 +63,7 @@ impl ReadyReceipt {
                 &serde_json::json!({
                     "schema":"opdbus.bridge-ready.v1", "pid":pid, "start_time_ticks":start,
                     "listen_addr":listen.to_string(), "transport":"tls", "runtime_ready":true,
-                    "lungs_ready":true, "lungs_socket":lungs, "exhook_ready":exhook.is_some(),
+                    "plugin_bus_ready":true, "plugin_bus_address":plugin_bus, "exhook_ready":exhook.is_some(),
                     "exhook_addr":exhook.map(|addr| addr.to_string()),
                     "browser_owner_readiness":browser_owner_readiness,
                     "browser_route_ready":false,
@@ -157,7 +157,7 @@ pub async fn run_from_env() -> anyhow::Result<()> {
     let identity = PemIdentity::from_root_owned_files(cert, key)?;
     let door = crate::server::bind_production(addr, service, identity).await?;
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
-    let mut lungs = crate::runtime_lungs::start(runtime.clone()).await?;
+    let mut plugin_bus = crate::runtime_plugin_bus::start(runtime.clone()).await?;
     // Bridge-hosted FUSE mounts (socketless local dispatch): auto-enumerated
     // from committed sleds after Runtime::open's adopt/recover, plus any
     // OP_FUSE_LOCAL_MOUNTS overrides. Fault-isolating per identity inside
@@ -169,7 +169,7 @@ pub async fn run_from_env() -> anyhow::Result<()> {
     let (stop, receive) = watch::channel(false);
     let mut workers = JoinSet::new();
     let mut ready = None;
-    // Every failure after lungs starts accepting uses the same bounded teardown.
+    // Every failure after the plugins bus seat starts accepting uses the same bounded teardown.
     let result = async {
         let exhook_addr = if exhook_enabled {
             let exhook = crate::runtime_mqtt::ExHookServer::bind_from_env(runtime.clone(), oracle).await?;
@@ -188,7 +188,7 @@ pub async fn run_from_env() -> anyhow::Result<()> {
             crate::browser_login_owner::BrowserLoginOwner::bind_from_env(runtime.clone()).await?;
         ready = Some(ReadyReceipt::publish(
             door.local_addr(),
-            lungs.socket_path(),
+            plugin_bus.address(),
             exhook_addr,
             browser_login_owner.readiness_path(),
         )?);
@@ -231,13 +231,13 @@ pub async fn run_from_env() -> anyhow::Result<()> {
         });
         tracing::info!(%addr, plugins = runtime.catalog().plugins().len(), "authenticated bridge owners are ready");
         ensure!(
-            !lungs.is_finished(),
-            "lungs owner finished before readiness was published"
+            !plugin_bus.is_finished(),
+            "plugins bus seat finished before readiness was published"
         );
         tokio::select! {
             result = tokio::signal::ctrl_c() => result.map_err(anyhow::Error::from),
             _ = terminate.recv() => Ok(()),
-            result = lungs.terminated() => result.and_then(|_| anyhow::bail!("lungs owner exited unexpectedly")),
+            result = plugin_bus.terminated() => result.and_then(|_| anyhow::bail!("plugins bus seat exited unexpectedly")),
             result = workers.join_next() => match result {
                 Some(Ok(Err(error))) => Err(error),
                 Some(Err(error)) => Err(error.into()),
@@ -248,7 +248,7 @@ pub async fn run_from_env() -> anyhow::Result<()> {
     drop(fuse_mounts);
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(35);
     runtime.begin_shutdown();
-    lungs.begin_shutdown();
+    plugin_bus.begin_shutdown();
     drop(ready);
     stop.send_replace(true);
     let drained = tokio::time::timeout_at(deadline, async {
@@ -275,8 +275,8 @@ pub async fn run_from_env() -> anyhow::Result<()> {
         };
         // Neither an owner error nor a stuck network teardown may skip drainage
         // of the other transports or move it outside the overall deadline.
-        let (lungs_result, owners_result, ()) = tokio::join!(lungs.shutdown(), owners, native);
-        lungs_result?;
+        let (plugin_bus_result, owners_result, ()) = tokio::join!(plugin_bus.shutdown(), owners, native);
+        plugin_bus_result?;
         owners_result
     })
     .await;

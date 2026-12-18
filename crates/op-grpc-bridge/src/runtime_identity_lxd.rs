@@ -125,7 +125,7 @@ pub(super) async fn row(
 
 /// Pin the daemon's init process to the exact admitted LXD subsidiary.
 /// `pin` opens and checks its process namespaces before the second PID read.
-pub(crate) async fn pin_browser_init<T>(
+pub(crate) async fn pin_init<T>(
     cozo: &Arc<CozoGraphShuttle>,
     sled: &ContainerIdentitySled,
     pin: impl FnOnce(u32) -> anyhow::Result<T>,

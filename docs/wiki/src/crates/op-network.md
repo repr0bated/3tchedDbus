@@ -40,7 +40,6 @@ This crate provides:
 Each file's first `//!` line and its top-level `pub` items, read from the source.
 
 - `crates/op-network/src/bin/op-identity-storage.rs`: Root-only identity storage preparation and Incus boot prerequisite.
-- `crates/op-network/src/bin/op-identity-storage/lungs_attach.rs`: Operator-only FD transfer: clone in host namespace, then attach after idmap.
 - `crates/op-network/src/bin/op-of-controller.rs`: OpenFlow 1.5 mTLS controller for ovsbr0
 - `crates/op-network/src/bin/op-ovsbr0-setup.rs`: op-ovsbr0-setup — ensure ovsbr0 exists with datapath_type=system and add ports.
 - `crates/op-network/src/bin/op-rtnetlink-init.rs`: Native rtnetlink boot configuration for the ovsbr0 service chain.
@@ -53,7 +52,7 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-network/src/controller_native_tests.rs`: Isolated native OVS userspace datapath. Every socket and database is private;
 - `crates/op-network/src/datapath_safe.rs`: Safe OVS datapath attach helpers (plugin contract). Public: FALLBACK_COOKIE `u64`, MANAGED_COOKIE `u64`, fn `ensure_fallback_normal`, fn `fallback_present`, fn `set_fail_mode`, fn `ensure_controller_in_band`, fn `del_controller`, fn `set_controller`, struct `DatapathHealth`, fn `get_datapath_health`, fn `attach_controller_safe`.
 - `crates/op-network/src/dbus_tls.rs`: Private native D-Bus transport between the admitted bridge and a decoy. Public: fn `client_config`, fn `server_config`, struct `TlsDbusSocket`, struct `TlsRead`, struct `TlsWrite`.
-- `crates/op-network/src/door/mod.rs`: Handoff to the door over its local socket. Public: mod `proxy`, DEFAULT_LUNGS_SOCKET `&str`, HANDOFF_QUEUE_DEPTH `usize`.
+- `crates/op-network/src/door/mod.rs`: Handoff to the door over its local socket. Public: mod `proxy`, HANDOFF_QUEUE_DEPTH `usize`.
 - `crates/op-network/src/door/proxy.rs`: Handoff from a terminated transport into the door's local socket. Public: struct `DoorTarget`, struct `DoorProxy`.
 - `crates/op-network/src/error.rs`: Error types for the user-space ingress stack. Public: enum `NetworkError`.
 - `crates/op-network/src/identity/mod.rs`: Carrying the decoy's credential into gRPC metadata. Public: mod `sealed_id`, ASSERTION_METADATA_KEY `&str`, trait `IdentityMetadataInjector`, struct `PassthroughInjector`.

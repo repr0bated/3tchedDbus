@@ -265,9 +265,9 @@ async fn reconcile(
                         && expanded.get("root") == body["devices"].get("root")
                         && expanded.get("runtime-run") == body["devices"].get("runtime-run")
                         && expanded.get("fuse") == body["devices"].get("fuse")
-                        && expanded.get("lungs-socket-dir")
-                            == Some(&json!({"type":"disk", "source":"/run/opdbus/lungs",
-                            "path":"/run/opdbus/lungs", "readonly":"true"}))
+                        && expanded.get("plugins-bus")
+                            == Some(&json!({"type":"disk", "source":"/run/opdbus/bus",
+                            "path":"/run/opdbus/bus", "readonly":"true"}))
                 }),
                 "expanded identity devices differ"
             );

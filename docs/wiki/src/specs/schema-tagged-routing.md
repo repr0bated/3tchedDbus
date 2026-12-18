@@ -14,7 +14,7 @@ here into `WISHLIST.md` as an `OD-##` and link it back.
 
 The whitepaper's September observations were re-verified against current source
 on this branch; see `design.md` §1 for the file/line map and the few
-corrections (lungs socket location/path, `ChatMode` location, xray
+corrections (plugins bus path, `ChatMode` location, xray
 restart/trace retirement). Where this spec says "existing," it means verified in
 current source; where it says "proposed," no such method/field exists yet.
 

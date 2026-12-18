@@ -1,5 +1,6 @@
 [Unit]
 Description=3tchedFS sealed plugin mount for this identity
+ConditionPathIsMountPoint=!/run/mounts/3tchedFS
 After=local-fs.target systemd-tmpfiles-setup.service
 StartLimitIntervalSec=0
 

@@ -37,7 +37,7 @@ pub async fn serve_with_listener(listener: TcpListener, core: BridgeCore) -> any
 }
 
 /// A fully configured, bound production door. Binding does not publish
-/// readiness: the caller must also have initialized runtime, lungs and ExHook.
+/// readiness: the caller must also have initialized runtime, the plugins bus seat and ExHook.
 pub struct ProductionServer {
     listener: TcpListener,
     addr: SocketAddr,

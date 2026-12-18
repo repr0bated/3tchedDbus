@@ -217,7 +217,7 @@ Each task: files · contract · acceptance evidence. Maintain per task when work
        --surface "$surface" \
        --catalog /dev/shm/opdbus/plugin-blobs --state /dev/shm/opdbus/state \
        --allow-other --auto-unmount --call-owner-uid "$owner_uid" \
-       --lungs-socket /run/opdbus/lungs/lungs.sock --lungs-session "$session" \
+       --bus --session "$session" \
        --fs-name "$fs_name" \
        "$mount_path" >"$runtime/daemon.log" 2>&1 </dev/null 9>&- &
    ```

@@ -2,7 +2,7 @@
 //! suite:
 //!
 //! * The door is the sole ingress; every tool/method call from any origin
-//!   (door CallMethod/Mutate/SetProperty, FUSE, lungs, nested agent/workflow/
+//!   (door CallMethod/Mutate/SetProperty, FUSE, plugins bus, nested agent/workflow/
 //!   chat calls, the exchange point) enters `Runtime::call`.
 //! * The execution tracker is the sole gate before real egress: a plugin
 //!   effect needs a core operation (`begin_operation*`) and a `BackendContext`,
@@ -169,8 +169,7 @@ fn sled_ledger_is_written_only_from_the_tracker_commit() {
 /// * Inside a tracked call (`BackendContext`, after the `Running` commit):
 ///   gateway_chat (ZeroClaw gateway), model_registry_dispatch (provider HTTP),
 ///   runtime_platform (EMQX plugin), runtime_chat_conversations (approval wake),
-///   proxy_methods (forwarder configured by a tracked call), runtime_lungs
-///   (lungs socket), nlm_cli (via runtime_cognitive), runtime_misc_cozo
+///   proxy_methods (forwarder configured by a tracked call), nlm_cli (via runtime_cognitive), runtime_misc_cozo
 ///   (generic Cozo), publish_backend_state
 ///   callers (state projections of tracked operations; never the sled).
 /// * runtime_mqtt_wake: content-free wake for a commit the tracker already
@@ -180,7 +179,7 @@ fn sled_ledger_is_written_only_from_the_tracker_commit() {
 /// * Accepted untracked, recorded in the spec: compliance_http (the
 ///   /compliance/api proxy, behind the verified door identity since the owner
 ///   decision of 2026-11-22). A browser turn is chat_sdk.Turn on the identity
-///   mount. ChatLink and the lungs chat-responder wake do not carry it.
+///   mount. ChatLink and the chat-responder wake do not carry it.
 #[test]
 fn real_egress_sites_are_the_audited_set() {
     let live = live(&sources());
@@ -220,7 +219,7 @@ fn real_egress_sites_are_the_audited_set() {
             "TcpStream::connect",
             &["mqtt_doorbell_relay.rs", "proxy_methods.rs", "tls_door.rs"],
         ),
-        ("UnixStream::connect", &["runtime_lungs.rs"]),
+        ("UnixStream::connect", &[]),
         ("dispatch_cozo_method(", &["runtime_misc_cozo.rs"]),
     ];
     for (needle, expected) in audited {

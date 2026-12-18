@@ -9,7 +9,7 @@ use std::sync::{
 };
 use std::time::{Duration, UNIX_EPOCH};
 
-use crate::dispatch::{self, CallReceipt, LungsError};
+use crate::dispatch::{self, CallReceipt, CallError};
 use crate::fuse_buffers as buffers;
 #[cfg(test)]
 use crate::fuse_process as process;
@@ -196,8 +196,8 @@ pub trait LocalExecutor: Send + Sync {
         _method: &str,
         _schema_hash: &str,
         _declaration: &crate::model::MethodDecl,
-    ) -> Result<Box<dyn BoundLocalCall>, LungsError> {
-        Err(LungsError::Refused(
+    ) -> Result<Box<dyn BoundLocalCall>, CallError> {
+        Err(CallError::Refused(
             "prepared descriptor binding is unavailable".into(),
         ))
     }
@@ -213,10 +213,10 @@ pub trait LocalExecutor: Send + Sync {
         _schema_hash: &'a str,
         _declaration: &'a crate::model::DuplexStreamDecl,
     ) -> std::pin::Pin<
-        Box<dyn Future<Output = Result<Box<dyn BoundDuplexStream>, LungsError>> + Send + 'a>,
+        Box<dyn Future<Output = Result<Box<dyn BoundDuplexStream>, CallError>> + Send + 'a>,
     > {
         Box::pin(async {
-            Err(LungsError::Refused(
+            Err(CallError::Refused(
                 "duplex stream acceptance is unavailable".into(),
             ))
         })
@@ -228,8 +228,8 @@ pub trait LocalExecutor: Send + Sync {
         _plugin: &str,
         _stream: &str,
         declaration: &crate::model::DuplexStreamDecl,
-    ) -> Result<(), LungsError> {
-        Err(LungsError::Refused(format!(
+    ) -> Result<(), CallError> {
+        Err(CallError::Refused(format!(
             "current authorizer missing; required_capability={}",
             declaration.required_capability
         )))
@@ -241,8 +241,8 @@ pub trait LocalExecutor: Send + Sync {
         _plugin: &str,
         _method: &str,
         declaration: &crate::model::MethodDecl,
-    ) -> Result<(), LungsError> {
-        Err(LungsError::Refused(format!(
+    ) -> Result<(), CallError> {
+        Err(CallError::Refused(format!(
             "current authorizer missing; required_capability={}",
             declaration
                 .required_capability
@@ -257,7 +257,7 @@ pub trait LocalExecutor: Send + Sync {
         method: &'a crate::model::MethodDecl,
         arguments: Value,
         operation_id: &'a str,
-    ) -> std::pin::Pin<Box<dyn Future<Output = Result<Value, LungsError>> + Send + 'a>>;
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<Value, CallError>> + Send + 'a>>;
     /// What this operation has produced so far, while it still runs: one JSON
     /// document the method publishes for its own caller (for example the
     /// tokens of a model reply). `None` when it publishes nothing. Called on
@@ -267,8 +267,8 @@ pub trait LocalExecutor: Send + Sync {
     }
     /// Ask a running operation to stop, for the caller that started it on this
     /// descriptor. Called on the serialized mount loop, so it must only signal.
-    fn cancel(&self, _operation_id: uuid::Uuid) -> Result<(), LungsError> {
-        Err(LungsError::Unsupported(
+    fn cancel(&self, _operation_id: uuid::Uuid) -> Result<(), CallError> {
+        Err(CallError::Unsupported(
             "this operation cannot be cancelled".into(),
         ))
     }
@@ -295,8 +295,8 @@ pub trait BoundDuplexStream: Send + Sync {
         _schema_hash: &str,
         _declaration: &crate::model::MethodDecl,
         _exchange: DesktopExchange,
-    ) -> Result<Box<dyn BoundLocalCall>, LungsError> {
-        Err(LungsError::Unsupported("no mounted desktop binding".into()))
+    ) -> Result<Box<dyn BoundLocalCall>, CallError> {
+        Err(CallError::Unsupported("no mounted desktop binding".into()))
     }
     /// Fail closed when the transport has learned that its bound route or
     /// authority ended. Local executors perform their exact grant check next
@@ -324,18 +324,16 @@ pub trait BoundLocalCall: Send {
         method: String,
         declaration: crate::model::MethodDecl,
         arguments: Value,
-    ) -> std::pin::Pin<Box<dyn Future<Output = Result<Value, LungsError>> + Send>>;
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<Value, CallError>> + Send>>;
 }
 
 #[derive(Clone)]
-pub enum Lungs {
-    Socket {
-        path: PathBuf,
+pub enum CallRoute {
+    /// Dispatch over the shared plugins bus at `address`. An empty session
+    /// binds the calling container; a named session is host-root only.
+    Bus {
+        address: String,
         session: String,
-    },
-    Credential {
-        bus_address: String,
-        credential: PathBuf,
     },
     /// Dispatch in-process through the hosting executor; no socket is opened.
     Local(Arc<dyn LocalExecutor>),
@@ -353,7 +351,7 @@ pub struct TypedFuse {
     uid: u32,
     gid: u32,
     call_owner_uid: u32,
-    lungs: Option<Lungs>,
+    route: Option<CallRoute>,
     budget: Arc<Budget>,
     slots: Arc<Budget>,
     jobs: Arc<Budget>,
@@ -373,24 +371,24 @@ impl TypedFuse {
         let namespace = Namespace::build(&store, target, Some(&state_dir))?;
         Self::from_parts(store, namespace, None)
     }
-    pub fn lungs(
+    pub fn callable(
         store: ObjectStore,
         target: ProjectionTarget,
         state_dir: PathBuf,
-        lungs: Lungs,
+        route: CallRoute,
     ) -> anyhow::Result<Self> {
-        let namespace = Namespace::build_lungs(&store, target, &state_dir)?;
-        Self::from_parts(store, namespace, Some(lungs))
+        let namespace = Namespace::build_callable(&store, target, &state_dir)?;
+        Self::from_parts(store, namespace, Some(route))
     }
-    pub fn lungs_as(
+    pub fn callable_as(
         store: ObjectStore,
         target: ProjectionTarget,
         state_dir: PathBuf,
-        lungs: Lungs,
+        route: CallRoute,
         surface: crate::namespace::Surface,
     ) -> anyhow::Result<Self> {
-        let namespace = Namespace::build_lungs_as(&store, target, &state_dir, surface)?;
-        Self::from_parts(store, namespace, Some(lungs))
+        let namespace = Namespace::build_callable_as(&store, target, &state_dir, surface)?;
+        Self::from_parts(store, namespace, Some(route))
     }
     /// Mount bound in-process to one container identity through `executor`.
     /// The hosting process derives and pins that identity (the container is
@@ -402,8 +400,8 @@ impl TypedFuse {
         executor: Arc<dyn LocalExecutor>,
         surface: crate::namespace::Surface,
     ) -> anyhow::Result<Self> {
-        let namespace = Namespace::build_lungs_as(&store, target, &state_dir, surface)?;
-        Self::from_parts(store, namespace, Some(Lungs::Local(executor)))
+        let namespace = Namespace::build_callable_as(&store, target, &state_dir, surface)?;
+        Self::from_parts(store, namespace, Some(CallRoute::Local(executor)))
     }
     pub fn with_state_dir_as(
         store: ObjectStore,
@@ -425,17 +423,16 @@ impl TypedFuse {
     fn from_parts(
         store: ObjectStore,
         mut namespace: Namespace,
-        lungs: Option<Lungs>,
+        route: Option<CallRoute>,
     ) -> anyhow::Result<Self> {
-        let identity = match &lungs {
-            Some(Lungs::Socket { session, .. }) if !session.is_empty() => {
+        let identity = match &route {
+            Some(CallRoute::Bus { session, .. }) if !session.is_empty() => {
                 MountIdentity::HostSession {
                     session: session.clone(),
                 }
             }
-            Some(Lungs::Socket { .. }) => MountIdentity::GuestKernel,
-            Some(Lungs::Credential { .. }) => MountIdentity::Credential,
-            Some(Lungs::Local(_)) => MountIdentity::ContainerBound,
+            Some(CallRoute::Bus { .. }) => MountIdentity::GuestKernel,
+            Some(CallRoute::Local(_)) => MountIdentity::ContainerBound,
             None => MountIdentity::Unbound,
         };
         namespace.declare_mount_mode(identity, Some(&uuid::Uuid::new_v4().to_string()))?;
@@ -453,7 +450,7 @@ impl TypedFuse {
             uid,
             gid: unsafe { libc::getgid() },
             call_owner_uid: uid,
-            lungs,
+            route,
             budget: Arc::new(Budget::default()),
             slots: Arc::new(Budget::default()),
             jobs: Arc::new(Budget::default()),
@@ -608,7 +605,7 @@ impl TypedFuse {
             authorize_node(
                 &self.store,
                 &self.namespace.target,
-                self.lungs.as_ref(),
+                self.route.as_ref(),
                 &node,
             )
             .map_err(|_| EACCES)?;
@@ -742,7 +739,7 @@ impl TypedFuse {
         if let Err(error) = authorize_node(
             &self.store,
             &self.namespace.target,
-            self.lungs.as_ref(),
+            self.route.as_ref(),
             &handle.node,
         ) {
             handle.dirty = false;
@@ -790,13 +787,13 @@ impl TypedFuse {
         if let NodeKind::CallFile { plugin_id, method } = &node.kind
             && plugin_id == dispatch::DESKTOP_PLUGIN
             && method == "set_mode"
-            && let Some(Lungs::Local(executor)) = &self.lungs
+            && let Some(CallRoute::Local(executor)) = &self.route
         {
             executor.bind_settings(fh, operation);
         }
         let store = self.store.clone();
         let target = self.namespace.target.clone();
-        let lungs = self.lungs.clone();
+        let route = self.route.clone();
         let cancelled = self.cancelled.clone();
         let budget = self.budget.clone();
         let failure_state = state.clone();
@@ -810,7 +807,7 @@ impl TypedFuse {
                     execute(
                         &store,
                         &target,
-                        lungs.as_ref(),
+                        route.as_ref(),
                         threetched.as_deref(),
                         &node,
                         bytes,
@@ -881,7 +878,7 @@ enum Execution {
 fn execute(
     store: &ObjectStore,
     target: &ProjectionTarget,
-    lungs: Option<&Lungs>,
+    route: Option<&CallRoute>,
     _threetched: Option<&ThreetchedSurface>,
     node: &Node,
     bytes: Buffer,
@@ -890,7 +887,7 @@ fn execute(
     bound_call: Option<Box<dyn BoundLocalCall>>,
     operation: Option<uuid::Uuid>,
 ) -> Execution {
-    if let Err(error) = authorize_node(store, target, lungs, node) {
+    if let Err(error) = authorize_node(store, target, route, node) {
         return Execution::Call(Err((
             EACCES,
             diagnostic(budget, node, "authorization", &error.to_string(), None),
@@ -918,10 +915,10 @@ fn execute(
                 },
             );
         }
-        let outcome = run_lungs_call(
+        let outcome = run_call(
             store,
             target,
-            lungs,
+            route,
             plugin_id,
             method,
             &bytes.bytes,
@@ -1153,87 +1150,83 @@ impl ThreetchedCallError {
 fn authorize_node(
     store: &ObjectStore,
     target: &ProjectionTarget,
-    lungs: Option<&Lungs>,
+    route: Option<&CallRoute>,
     node: &Node,
-) -> Result<(), LungsError> {
+) -> Result<(), CallError> {
     let NodeKind::CallFile { plugin_id, method } = &node.kind else {
         return Ok(());
     };
     let declaration = dispatch::method_decl(store, target, plugin_id, method)
-        .map_err(|_| LungsError::Refused("pinned method declaration unavailable".into()))?;
+        .map_err(|_| CallError::Refused("pinned method declaration unavailable".into()))?;
     let capability = declaration
         .required_capability
         .as_deref()
         .filter(|value| !value.is_empty())
         .ok_or_else(|| {
-            LungsError::Refused("sealed method has no exact required capability".into())
+            CallError::Refused("sealed method has no exact required capability".into())
         })?;
-    let lungs = lungs.ok_or_else(|| {
-        LungsError::Refused(format!(
+    let route = route.ok_or_else(|| {
+        CallError::Refused(format!(
             "authorizer missing; required_capability={capability}"
         ))
     })?;
-    let outcome = match lungs {
-        Lungs::Local(executor) => executor.authorize(plugin_id, method, &declaration),
+    let outcome = match route {
+        CallRoute::Local(executor) => executor.authorize(plugin_id, method, &declaration),
         _ => tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|_| {
-                LungsError::Refused(format!(
+                CallError::Refused(format!(
                     "authorizer unavailable; required_capability={capability}"
                 ))
             })?
             .block_on(dispatch::authorize_transport(
-                lungs,
+                route,
                 plugin_id,
                 method,
                 &declaration,
             )),
     };
     outcome.map_err(|_| {
-        LungsError::Refused(format!(
+        CallError::Refused(format!(
             "current exact grant refused; required_capability={capability}"
         ))
     })
 }
 
-fn run_lungs_call(
+fn run_call(
     store: &ObjectStore,
     target: &ProjectionTarget,
-    lungs: Option<&Lungs>,
+    route: Option<&CallRoute>,
     plugin_id: &str,
     method_name: &str,
     bytes: &[u8],
     bound_call: Option<Box<dyn BoundLocalCall>>,
     operation: Option<uuid::Uuid>,
-) -> Result<CallReceipt, LungsError> {
-    let lungs = lungs.ok_or_else(|| LungsError::Transport("not a lungs mount".into()))?;
+) -> Result<CallReceipt, CallError> {
+    let route = route.ok_or_else(|| CallError::Transport("not a callable mount".into()))?;
     if dispatch::desktop_open(plugin_id, method_name)
-        && (!matches!(lungs, Lungs::Local(_)) || bound_call.is_none())
+        && (!matches!(route, CallRoute::Local(_)) || bound_call.is_none())
     {
-        return Err(LungsError::Refused("desktop requires its own live browser carrier".into()));
+        return Err(CallError::Refused("desktop requires its own live browser carrier".into()));
     }
     if plugin_id == dispatch::DESKTOP_PLUGIN && method_name == "set_mode"
-        && (!matches!(lungs, Lungs::Local(_)) || bound_call.is_some())
+        && (!matches!(route, CallRoute::Local(_)) || bound_call.is_some())
     {
-        return Err(LungsError::Refused("direct mounted desktop settings required".into()));
+        return Err(CallError::Refused("direct mounted desktop settings required".into()));
     }
     let arguments: Value =
-        serde_json::from_slice(bytes).map_err(|error| LungsError::Json(error.to_string()))?;
+        serde_json::from_slice(bytes).map_err(|error| CallError::Json(error.to_string()))?;
     let method = dispatch::method_decl(store, target, plugin_id, method_name)
-        .map_err(|error| LungsError::Arguments(error.to_string()))?;
-    dispatch::validate_arguments(&method, &arguments)?;
-    let credential = match lungs {
-        Lungs::Credential { credential, .. } => Some(dispatch::read_credential(credential)?),
-        _ => None,
-    };
+        .map_err(|error| CallError::Arguments(error.to_string()))?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
-        .map_err(|error| LungsError::Transport(format!("runtime: {error}")))?;
+        .map_err(|error| CallError::Transport(format!("runtime: {error}")))?;
     runtime.block_on(async {
-        match (lungs, credential) {
-            (Lungs::Local(executor), _) => {
+        match route {
+            CallRoute::Local(executor) => {
+                dispatch::validate_arguments(&method, &arguments)?;
                 let operation_id = bound_call
                     .as_ref()
                     .map(|bound| bound.operation_id())
@@ -1265,20 +1258,9 @@ fn run_lungs_call(
                     &operation_id,
                 )
             }
-            (Lungs::Credential { bus_address, .. }, Some(credential)) => {
-                dispatch::call_as_identity(
-                    bus_address,
-                    plugin_id,
-                    method_name,
-                    &method,
-                    arguments,
-                    credential,
-                )
-                .await
-            }
-            (Lungs::Socket { path, session }, _) => {
-                dispatch::call_over_socket(
-                    path,
+            CallRoute::Bus { address, session } => {
+                dispatch::call_over_bus(
+                    address,
                     session,
                     plugin_id,
                     method_name,
@@ -1287,7 +1269,6 @@ fn run_lungs_call(
                 )
                 .await
             }
-            _ => Err(LungsError::Credential("credential was not read".into())),
         }
     })
 }
@@ -1320,7 +1301,7 @@ impl TypedFuse {
             Ok(running) => running,
             Err(error) => { reply.error(error); return; }
         };
-        let Some(Lungs::Local(executor)) = &self.lungs else {
+        let Some(CallRoute::Local(executor)) = &self.route else {
             reply.error(EACCES);
             return;
         };
@@ -1441,8 +1422,8 @@ impl Filesystem for TypedFuse {
                 reply.error(EACCES);
                 return;
             }
-            let (true, Some(operation), Some(Lungs::Local(executor))) =
-                (handle.running, handle.operation, &self.lungs)
+            let (true, Some(operation), Some(CallRoute::Local(executor))) =
+                (handle.running, handle.operation, &self.route)
             else {
                 reply.error(EINVAL);
                 return;
@@ -1483,7 +1464,7 @@ impl Filesystem for TypedFuse {
         if authorize_node(
             &self.store,
             &self.namespace.target,
-            self.lungs.as_ref(),
+            self.route.as_ref(),
             &handle.node,
         )
         .is_err()
@@ -1491,7 +1472,7 @@ impl Filesystem for TypedFuse {
             reply.error(EACCES);
             return;
         }
-        let Some(Lungs::Local(executor)) = &self.lungs else {
+        let Some(CallRoute::Local(executor)) = &self.route else {
             reply.error(EACCES);
             return;
         };
@@ -1637,7 +1618,7 @@ impl Filesystem for TypedFuse {
         if let Err(error) = authorize_node(
             &self.store,
             &self.namespace.target,
-            self.lungs.as_ref(),
+            self.route.as_ref(),
             &handle.node,
         ) {
             handle.dirty = false;
@@ -1740,7 +1721,7 @@ impl Filesystem for TypedFuse {
         if handle.running {
             // A read while the call runs returns what the operation has
             // published so far; the receipt is read after fsync, as before.
-            let (Some(Lungs::Local(executor)), Some(operation)) = (&self.lungs, handle.operation)
+            let (Some(CallRoute::Local(executor)), Some(operation)) = (&self.route, handle.operation)
             else {
                 reply.error(EAGAIN);
                 return;
@@ -1752,7 +1733,7 @@ impl Filesystem for TypedFuse {
                 if authorize_node(
                     &self.store,
                     &self.namespace.target,
-                    self.lungs.as_ref(),
+                    self.route.as_ref(),
                     &handle.node,
                 )
                 .is_err()
@@ -1775,7 +1756,7 @@ impl Filesystem for TypedFuse {
             if let Err(error) = authorize_node(
                 &self.store,
                 &self.namespace.target,
-                self.lungs.as_ref(),
+                self.route.as_ref(),
                 &handle.node,
             ) {
                 let body = diagnostic(
@@ -1834,7 +1815,7 @@ impl Filesystem for TypedFuse {
         if let Err(error) = authorize_node(
             &self.store,
             &self.namespace.target,
-            self.lungs.as_ref(),
+            self.route.as_ref(),
             &handle.node,
         ) {
             handle.dirty = false;
@@ -2133,18 +2114,18 @@ mod tests {
     use crate::source::SourceSnapshot;
     use std::collections::BTreeMap;
     use tempfile::tempdir;
-    fn lungs_fixture(credential: PathBuf) -> (tempfile::TempDir, TypedFuse) {
-        lungs_fixture_with(Lungs::Credential {
-            bus_address: "unix:path=/nonexistent/lungs-test.sock".into(),
-            credential,
+    fn call_fixture() -> (tempfile::TempDir, TypedFuse) {
+        call_fixture_with(CallRoute::Bus {
+            address: "unix:path=/nonexistent/plugins.sock".into(),
+            session: String::new(),
         })
     }
 
-    fn lungs_fixture_with(lungs: Lungs) -> (tempfile::TempDir, TypedFuse) {
-        lungs_fixture_plugin(lungs, "demo")
+    fn call_fixture_with(route: CallRoute) -> (tempfile::TempDir, TypedFuse) {
+        call_fixture_plugin(route, "demo")
     }
 
-    fn lungs_fixture_plugin(lungs: Lungs, plugin: &str) -> (tempfile::TempDir, TypedFuse) {
+    fn call_fixture_plugin(route: CallRoute, plugin: &str) -> (tempfile::TempDir, TypedFuse) {
         let directory = tempdir().unwrap();
         let state = directory.path().join("state");
         std::fs::create_dir_all(&state).unwrap();
@@ -2201,7 +2182,7 @@ mod tests {
             )
             .unwrap();
         let target = ProjectionTarget::View(store.current_view_id().unwrap().unwrap());
-        let fs = TypedFuse::lungs(store, target, state, lungs).unwrap();
+        let fs = TypedFuse::callable(store, target, state, route).unwrap();
         (directory, fs)
     }
 
@@ -2254,7 +2235,7 @@ mod tests {
             execute(
                 &fs.store,
                 &fs.namespace.target,
-                fs.lungs.as_ref(),
+                fs.route.as_ref(),
                 surface.as_deref(),
                 &node,
                 bytes,
@@ -2276,7 +2257,7 @@ mod tests {
     }
     #[test]
     fn ordinary_calls_cannot_be_substituted_for_a_bound_desktop() {
-        let (_directory, mut fs) = lungs_fixture("/nonexistent/sid1".into());
+        let (_directory, mut fs) = call_fixture();
         let fh = stage_call(&mut fs, b"");
         let mut file = fs.open_files[&fh].lock();
         let ino = file.node.ino;
@@ -2298,7 +2279,7 @@ mod tests {
 
     #[test]
     fn rejected_desktop_settings_do_not_echo_the_supplied_confirmation() {
-        let (_directory, fs) = lungs_fixture("/nonexistent/sid1".into());
+        let (_directory, fs) = call_fixture();
         let mut node = method_node(&fs, "call").clone();
         node.kind = NodeKind::CallFile {
             plugin_id: "browser_desktop".into(),
@@ -2313,7 +2294,7 @@ mod tests {
 
     #[test]
     fn zero_ttl_private_calls_and_public_schema() {
-        let (_directory, fs) = lungs_fixture("/nonexistent/sid1".into());
+        let (_directory, fs) = call_fixture();
         let call = method_node(&fs, "call");
         assert_eq!(fs.attr(call, None).unwrap().perm, 0o600);
         assert_eq!(
@@ -2336,7 +2317,7 @@ mod tests {
     }
     #[test]
     fn terminal_errors_are_same_fd_only_and_empty_handles_never_execute() {
-        let (_directory, mut fs) = lungs_fixture("/nonexistent/sid1".into());
+        let (_directory, mut fs) = call_fixture();
         let first = stage_call(&mut fs, b"not json");
         let second = stage_call(&mut fs, br#"{"event":7}"#);
         let empty = stage_call(&mut fs, b"");
@@ -2356,23 +2337,13 @@ mod tests {
         );
     }
     #[test]
-    fn delivered_sid1_and_socket_modes_preserve_bootstrap_stages() {
-        let (_directory, mut fs) = lungs_fixture("/nonexistent/sid1".into());
-        let fh = stage_call(&mut fs, br#"{"event":"arrival"}"#);
-        assert_eq!(run_staged(&mut fs, fh), Err(EACCES));
-        assert_eq!(handle_json(&fs, fh)["stage"], "credential");
-        let directory = tempdir().unwrap();
-        let credential = directory.path().join("sid1");
-        std::fs::write(&credential, b"OIA1-not-a-session").unwrap();
-        let (_fixture, mut fs) = lungs_fixture(credential.clone());
-        let fh = stage_call(&mut fs, br#"{"event":"arrival"}"#);
-        assert_eq!(run_staged(&mut fs, fh), Err(EACCES));
-        std::fs::write(&credential, b"SID1 fixture envelope").unwrap();
+    fn anonymous_and_named_bind_failures_before_connection_are_transport_errors() {
+        let (_directory, mut fs) = call_fixture();
         let fh = stage_call(&mut fs, br#"{"event":"arrival"}"#);
         assert_eq!(run_staged(&mut fs, fh), Err(EIO));
         assert_eq!(handle_json(&fs, fh)["stage"], "transport");
-        let (_fixture, mut fs) = lungs_fixture_with(Lungs::Socket {
-            path: "/nonexistent/lungs.sock".into(),
+        let (_fixture, mut fs) = call_fixture_with(CallRoute::Bus {
+            address: "unix:path=/nonexistent/plugins.sock".into(),
             session: "session".into(),
         });
         let fh = stage_call(&mut fs, br#"{"event":"arrival"}"#);
@@ -2381,30 +2352,23 @@ mod tests {
     }
     #[test]
     fn mount_modes_uuid_and_local_owner_survive_refresh() {
-        for (lungs, identity) in [
+        for (route, identity) in [
             (
-                Lungs::Socket {
-                    path: "/nonexistent/lungs".into(),
+                CallRoute::Bus {
+                    address: "unix:path=/nonexistent/plugins.sock".into(),
                     session: "declared-session".into(),
                 },
                 "host_session",
             ),
             (
-                Lungs::Socket {
-                    path: "/nonexistent/lungs".into(),
+                CallRoute::Bus {
+                    address: "unix:path=/nonexistent/plugins.sock".into(),
                     session: String::new(),
                 },
                 "guest_kernel",
             ),
-            (
-                Lungs::Credential {
-                    bus_address: "unix:path=/nonexistent".into(),
-                    credential: "/nonexistent/sid1".into(),
-                },
-                "credential",
-            ),
         ] {
-            let (_directory, mut fs) = lungs_fixture_with(lungs);
+            let (_directory, mut fs) = call_fixture_with(route);
             let instance = fs.namespace.instance_uuid.clone().unwrap();
             uuid::Uuid::parse_str(&instance).unwrap();
             for _ in 0..2 {
@@ -2424,7 +2388,7 @@ mod tests {
     }
     #[test]
     fn handles_enforce_access_uid_and_keep_descriptor_after_shape_change() {
-        let (_directory, mut fs) = lungs_fixture("/nonexistent/sid1".into());
+        let (_directory, mut fs) = call_fixture();
         let node = method_node(&fs, "input.schema.json").clone();
         let fh = fs.open_handle(node.ino, libc::O_RDONLY, fs.uid).unwrap();
         let state = fs.open_files[&fh].clone();
@@ -2592,12 +2556,12 @@ mod tests {
                 "plugin_id":"demo","method":method,"result":{"method":method,"args":json_args}}).to_string()
         }
     }
-    struct FixtureLungs {
+    struct FixtureCaller {
         bound: Arc<Mutex<Option<String>>>,
         refuse: bool,
     }
-    #[zbus::interface(name = "org.opdbus.v1.LungsV1")]
-    impl FixtureLungs {
+    #[zbus::interface(name = "org.opdbus.v1.CallerV1")]
+    impl FixtureCaller {
         async fn bind(&self, session_id: String) -> zbus::fdo::Result<bool> {
             if self.refuse {
                 return Err(zbus::fdo::Error::AccessDenied("fixture refusal".into()));
@@ -2610,9 +2574,90 @@ mod tests {
             true
         }
     }
+
+    /// A private dbus-daemon for one test, configured like the plugins bus
+    /// (ANONYMOUS accepted), so the client takes the production path.
+    struct TestBus {
+        child: std::process::Child,
+        address: String,
+        _directory: tempfile::TempDir,
+    }
+    impl TestBus {
+        fn start() -> Self {
+            let directory = tempdir().unwrap();
+            let socket = directory.path().join("plugins.sock");
+            let config = directory.path().join("bus.conf");
+            std::fs::write(
+                &config,
+                format!(
+                    "<!DOCTYPE busconfig PUBLIC \"-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN\" \
+                     \"http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd\">\n\
+                     <busconfig><type>session</type><listen>unix:path={}</listen>\
+                     <auth>EXTERNAL</auth><auth>ANONYMOUS</auth><allow_anonymous/>\
+                     <policy context=\"default\"><allow user=\"*\"/><allow own=\"*\"/>\
+                     <allow send_destination=\"*\"/><allow receive_sender=\"*\"/></policy></busconfig>\n",
+                    socket.display()
+                ),
+            )
+            .unwrap();
+            let child = std::process::Command::new("dbus-daemon")
+                .arg(format!("--config-file={}", config.display()))
+                .arg("--nofork")
+                .arg("--nopidfile")
+                .spawn()
+                .expect("dbus-daemon is required for plugins-bus tests");
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while !socket.exists() {
+                assert!(std::time::Instant::now() < deadline, "test bus did not start");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Self {
+                child,
+                address: format!("unix:path={}", socket.display()),
+                _directory: directory,
+            }
+        }
+    }
+    impl Drop for TestBus {
+        fn drop(&mut self) {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+    /// Own the plugins name on `bus` and serve the fixture objects until
+    /// `stop` fires; `ready` fires once the name is owned.
+    fn serve_fixture_bus(
+        address: String,
+        bridge: Option<FixtureBridge>,
+        caller: FixtureCaller,
+        ready: std::sync::mpsc::Sender<()>,
+        stop: tokio::sync::oneshot::Receiver<()>,
+    ) -> std::thread::JoinHandle<()> {
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async move {
+                let mut builder = zbus::connection::Builder::address(address.as_str())
+                    .unwrap()
+                    .name(crate::dispatch::PLUGIN_BUS_NAME)
+                    .unwrap()
+                    .serve_at(crate::dispatch::CALLER_OBJECT_PATH, caller)
+                    .unwrap();
+                if let Some(bridge) = bridge {
+                    builder = builder.serve_at("/org/opdbus/v1/plugins/demo", bridge).unwrap();
+                }
+                let connection = builder.build().await.unwrap();
+                ready.send(()).unwrap();
+                let _ = stop.await;
+                drop(connection);
+            });
+        })
+    }
     #[test]
     fn restricted_description_cannot_read_or_submit_its_sibling_calls_receipt() {
-        let (_directory, mut fs) = lungs_fixture(PathBuf::from("non-hosted"));
+        let (_directory, mut fs) = call_fixture();
         let ino = method_node(&fs, "call").ino;
         let uid = fs.uid;
         assert!(matches!(fs.open_guard(ino, uid), Err(EACCES)));
@@ -2642,54 +2687,30 @@ mod tests {
     #[test]
     fn async_dispatch_duplicate_flush_release_and_guest_bind_are_one_operation() {
         for session in ["", "named-session"] {
-            let directory = tempdir().unwrap();
-            let socket = directory.path().join("lungs.sock");
-            let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-            listener.set_nonblocking(true).unwrap();
+            let bus = TestBus::start();
             let (entered, received) = std::sync::mpsc::channel();
             let resume = Arc::new(tokio::sync::Notify::new());
             let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let bound = Arc::new(Mutex::new(None));
-            let (server_resume, server_calls, server_bound) =
-                (resume.clone(), calls.clone(), bound.clone());
-            let server = std::thread::spawn(move || {
-                let runtime = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .unwrap();
-                runtime.block_on(async move {
-                    let listener = tokio::net::UnixListener::from_std(listener).unwrap();
-                    let (stream, _) = listener.accept().await.unwrap();
-                    let connection = zbus::connection::Builder::unix_stream(stream)
-                        .server(zbus::Guid::generate())
-                        .unwrap()
-                        .p2p()
-                        .auth_mechanism(zbus::connection::AuthMechanism::Anonymous)
-                        .serve_at(
-                            "/org/opdbus/v1/plugins/demo",
-                            FixtureBridge {
-                                entered,
-                                resume: server_resume,
-                                calls: server_calls,
-                            },
-                        )
-                        .unwrap()
-                        .serve_at(
-                            "/org/opdbus/v1/lungs",
-                            FixtureLungs {
-                                bound: server_bound,
-                                refuse: false,
-                            },
-                        )
-                        .unwrap()
-                        .build()
-                        .await
-                        .unwrap();
-                    connection.closed().await;
-                });
-            });
-            let (_fixture, mut fs) = lungs_fixture_with(Lungs::Socket {
-                path: socket,
+            let (ready, ready_rx) = std::sync::mpsc::channel();
+            let (stop, stop_rx) = tokio::sync::oneshot::channel();
+            let server = serve_fixture_bus(
+                bus.address.clone(),
+                Some(FixtureBridge {
+                    entered,
+                    resume: resume.clone(),
+                    calls: calls.clone(),
+                }),
+                FixtureCaller {
+                    bound: bound.clone(),
+                    refuse: false,
+                },
+                ready,
+                stop_rx,
+            );
+            ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            let (_fixture, mut fs) = call_fixture_with(CallRoute::Bus {
+                address: bus.address.clone(),
                 session: session.into(),
             });
             let fh = stage_call(&mut fs, br#"{"event":"arrival"}"#);
@@ -2723,12 +2744,13 @@ mod tests {
                     session
                 })
             );
+            stop.send(()).unwrap();
             server.join().unwrap();
         }
     }
     #[test]
     fn local_owner_assignment_requires_operator_and_handles_stay_private() {
-        let (_directory, fs) = lungs_fixture("/nonexistent/sid1".into());
+        let (_directory, fs) = call_fixture();
         let daemon_uid = fs.uid;
         let owner = daemon_uid.wrapping_add(7);
         if daemon_uid == 0 {
@@ -2748,85 +2770,52 @@ mod tests {
         }
     }
     #[test]
-    fn socket_refusal_is_terminal_before_plugin_execution() {
-        let directory = tempdir().unwrap();
-        let socket = directory.path().join("lungs.sock");
-        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let server = std::thread::spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            runtime.block_on(async move {
-                let listener = tokio::net::UnixListener::from_std(listener).unwrap();
-                let (stream, _) = listener.accept().await.unwrap();
-                let connection = zbus::connection::Builder::unix_stream(stream)
-                    .server(zbus::Guid::generate())
-                    .unwrap()
-                    .p2p()
-                    .auth_mechanism(zbus::connection::AuthMechanism::Anonymous)
-                    .serve_at(
-                        "/org/opdbus/v1/lungs",
-                        FixtureLungs {
-                            bound: Arc::new(Mutex::new(None)),
-                            refuse: true,
-                        },
-                    )
-                    .unwrap()
-                    .build()
-                    .await
-                    .unwrap();
-                connection.closed().await;
-            });
-        });
-        let (_fixture, mut fs) = lungs_fixture_with(Lungs::Socket {
-            path: socket,
+    fn bus_binding_refusal_is_terminal_before_plugin_execution() {
+        let bus = TestBus::start();
+        let (ready, ready_rx) = std::sync::mpsc::channel();
+        let (stop, stop_rx) = tokio::sync::oneshot::channel();
+        let server = serve_fixture_bus(
+            bus.address.clone(),
+            None,
+            FixtureCaller {
+                bound: Arc::new(Mutex::new(None)),
+                refuse: true,
+            },
+            ready,
+            stop_rx,
+        );
+        ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (_fixture, mut fs) = call_fixture_with(CallRoute::Bus {
+            address: bus.address.clone(),
             session: "named-session".into(),
         });
         let fh = stage_call(&mut fs, br#"{"event":"arrival"}"#);
         assert_eq!(run_staged(&mut fs, fh), Err(EACCES));
         assert_eq!(handle_json(&fs, fh)["stage"], "register");
         assert_eq!(run_staged(&mut fs, fh), Err(EACCES));
+        stop.send(()).unwrap();
         server.join().unwrap();
     }
 
     #[test]
-    fn sealed_threetched_call_without_fixture_surface_requires_lungs_admission() {
-        let directory = tempdir().unwrap();
-        let socket = directory.path().join("sealed-lungs.sock");
-        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let server = std::thread::spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            runtime.block_on(async move {
-                let listener = tokio::net::UnixListener::from_std(listener).unwrap();
-                let (stream, _) = listener.accept().await.unwrap();
-                let connection = zbus::connection::Builder::unix_stream(stream)
-                    .server(zbus::Guid::generate())
-                    .unwrap()
-                    .p2p()
-                    .auth_mechanism(zbus::connection::AuthMechanism::Anonymous)
-                    .serve_at(
-                        "/org/opdbus/v1/lungs",
-                        FixtureLungs {
-                            bound: Arc::new(Mutex::new(None)),
-                            refuse: true,
-                        },
-                    )
-                    .unwrap()
-                    .build()
-                    .await
-                    .unwrap();
-                connection.closed().await;
-            });
-        });
-        let (_fixture, mut fs) = lungs_fixture_plugin(
-            Lungs::Socket {
-                path: socket,
+    fn sealed_threetched_call_without_fixture_surface_requires_bus_admission() {
+        let bus = TestBus::start();
+        let (ready, ready_rx) = std::sync::mpsc::channel();
+        let (stop, stop_rx) = tokio::sync::oneshot::channel();
+        let server = serve_fixture_bus(
+            bus.address.clone(),
+            None,
+            FixtureCaller {
+                bound: Arc::new(Mutex::new(None)),
+                refuse: true,
+            },
+            ready,
+            stop_rx,
+        );
+        ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let (_fixture, mut fs) = call_fixture_plugin(
+            CallRoute::Bus {
+                address: bus.address.clone(),
                 session: "named-session".into(),
             },
             "threetched",
@@ -2850,6 +2839,7 @@ mod tests {
         assert_eq!(run_staged(&mut fs, fh), Err(EACCES));
         assert_eq!(handle_json(&fs, fh)["stage"], "register");
         assert_eq!(run_staged(&mut fs, fh), Err(EACCES));
+        stop.send(()).unwrap();
         server.join().unwrap();
     }
     #[test]
@@ -2916,7 +2906,7 @@ mod tests {
     fn upstream_kernel_nonroot_handle_lifecycle() {
         use std::os::unix::{fs::PermissionsExt, process::CommandExt};
         assert_eq!(unsafe { libc::geteuid() }, 0, "run explicitly as root");
-        let (directory, mut fs) = lungs_fixture("/nonexistent".into());
+        let (directory, mut fs) = call_fixture();
         let binary = crate::threetched_surface::test_fixture_binary(directory.path());
         fs.graft_threetched(ThreetchedSurface::capture(&binary).unwrap())
             .unwrap();
@@ -3005,7 +2995,7 @@ mod tests {
 
     #[test]
     fn upstream_open_pins_surface_and_kernel_release_drains_exact_limit() {
-        let (directory, mut fs) = lungs_fixture("/nonexistent".into());
+        let (directory, mut fs) = call_fixture();
         let binary = crate::threetched_surface::test_fixture_binary(directory.path());
         fs.graft_threetched(ThreetchedSurface::capture(&binary).unwrap())
             .unwrap();
@@ -3043,7 +3033,7 @@ mod tests {
 
     #[test]
     fn upstream_rejected_fsync_stays_terminal_under_job_and_byte_exhaustion() {
-        let (directory, mut fs) = lungs_fixture("/nonexistent".into());
+        let (directory, mut fs) = call_fixture();
         let binary = crate::threetched_surface::test_fixture_binary(directory.path());
         fs.graft_threetched(ThreetchedSurface::capture(&binary).unwrap())
             .unwrap();
@@ -3092,7 +3082,7 @@ mod tests {
 
     #[test]
     fn upstream_cancelled_before_spawn_keeps_admission_when_diagnostics_cannot_allocate() {
-        let (directory, mut fs) = lungs_fixture("/nonexistent".into());
+        let (directory, mut fs) = call_fixture();
         let binary = crate::threetched_surface::test_fixture_binary(directory.path());
         fs.graft_threetched(ThreetchedSurface::capture(&binary).unwrap())
             .unwrap();
@@ -3132,7 +3122,7 @@ mod tests {
     #[test]
     fn upstream_discovered_method_executes_exact_flags_and_positionals() {
         use std::os::unix::fs::PermissionsExt;
-        let (directory, mut fs) = lungs_fixture("/nonexistent".into());
+        let (directory, mut fs) = call_fixture();
         let binary = directory.path().join("discovered-cli");
         std::fs::write(
             &binary,
@@ -3210,7 +3200,7 @@ esac
 
     #[test]
     fn upstream_exec_uses_captured_binary_and_retains_same_descriptor_receipt() {
-        let (directory, mut fs) = lungs_fixture("/nonexistent".into());
+        let (directory, mut fs) = call_fixture();
         let binary = crate::threetched_surface::test_fixture_binary(directory.path());
         fs.graft_threetched(ThreetchedSurface::capture(&binary).unwrap())
             .unwrap();
@@ -3280,7 +3270,7 @@ esac
 
     #[test]
     fn kernel_release_reclaims_nonroot_handles_without_weakening_io_checks() {
-        let (_directory, mut fs) = lungs_fixture(PathBuf::from("/nonexistent"));
+        let (_directory, mut fs) = call_fixture();
         let ino = method_node(&fs, "input.schema.json").ino;
         let owner = 1001;
         for _ in 0..HANDLE_LIMIT * 2 {

@@ -1,49 +1,37 @@
-//! Native peer proof for the new bridge's local lungs transport.
-//! No credential is accepted from the peer, minted, or copied into a guest.
+//! Native caller proof for the plugins bus.
+//! The bus daemon names the connecting process; the bridge pins it by pidfd,
+//! start time and namespaces. No credential is accepted from the caller,
+//! minted, or copied into a guest.
 
 use std::fs::File;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, RwLock};
 
 use anyhow::{Context, Result, ensure};
 use op_plugins::state_plugins::identity_sled::ContainerIdentitySled;
-use op_plugins::state_plugins::incus::{IncusInstance, IncusPlugin, IncusRootRepairBackend};
 
 use super::NEGOTIATION_TIMEOUT;
 use crate::identity_receiver::VerifiedSid1;
 use crate::runtime::{CallerAuthority, VerifiedCaller};
 
-/// SO_PEERPIDFD refers to the original connector, not a reusable numeric PID.
+/// A pidfd names the original caller process, not a reusable numeric PID.
 struct PeerLifetime(OwnedFd);
 
 impl PeerLifetime {
-    fn from_socket(socket: &impl AsRawFd) -> Result<Self> {
-        let mut fd: libc::c_int = -1;
-        let mut length = std::mem::size_of_val(&fd) as libc::socklen_t;
-        // SAFETY: the borrowed socket and both correctly sized outputs live
-        // through getsockopt. Successful SO_PEERPIDFD transfers one owned fd.
-        let result = unsafe {
-            libc::getsockopt(
-                socket.as_raw_fd(),
-                libc::SOL_SOCKET,
-                libc::SO_PEERPIDFD,
-                (&mut fd as *mut libc::c_int).cast(),
-                &mut length,
-            )
-        };
-        if result != 0 {
-            return Err(std::io::Error::last_os_error())
-                .context("socket peer lifetime unavailable");
-        }
-        ensure!(fd >= 0, "socket peer lifetime unavailable");
-        // SAFETY: the successful getsockopt returned a new close-on-exec fd.
-        let lifetime = Self(unsafe { OwnedFd::from_raw_fd(fd) });
-        ensure!(
-            length as usize == std::mem::size_of_val(&fd),
-            "invalid socket peer lifetime"
-        );
+    /// Adopt the pidfd the bus daemon handed over for a sender, after checking
+    /// that it names `pid` in this pid namespace and that the process lives.
+    fn from_pidfd(fd: OwnedFd, pid: u32) -> Result<Self> {
+        let fdinfo = std::fs::read_to_string(format!("/proc/self/fdinfo/{}", fd.as_raw_fd()))
+            .context("caller pidfd unavailable")?;
+        let named = fdinfo
+            .lines()
+            .find_map(|line| line.strip_prefix("Pid:"))
+            .and_then(|value| value.trim().parse::<i64>().ok())
+            .context("caller fd is not a pidfd")?;
+        ensure!(named == i64::from(pid), "caller pidfd names another process");
+        let lifetime = Self(fd);
         lifetime.ensure_alive()?;
         Ok(lifetime)
     }
@@ -97,6 +85,7 @@ impl Eq for NamespaceIdentity {}
 pub(super) struct ProcessIdentity {
     pid: u32,
     start_ticks: u64,
+    effective_uid: u32,
     user_namespace: NamespaceIdentity,
     pid_namespace: NamespaceIdentity,
 }
@@ -121,6 +110,7 @@ impl ProcessIdentity {
         let identity = Self {
             pid,
             start_ticks,
+            effective_uid: read_effective_uid(pid)?,
             user_namespace: namespace("user")?,
             pid_namespace: namespace("pid")?,
         };
@@ -139,6 +129,21 @@ impl ProcessIdentity {
         ensure!(Self::read(self.pid)? == *self, "peer process changed");
         Ok(())
     }
+}
+
+fn read_effective_uid(pid: u32) -> Result<u32> {
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status"))?;
+    parse_effective_uid(&status).context("invalid process credentials")
+}
+
+fn parse_effective_uid(status: &str) -> Option<u32> {
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix("Uid:"))?
+        .split_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()
 }
 
 fn read_start_ticks(pid: u32) -> Result<u64> {
@@ -178,8 +183,7 @@ struct PinnedBinding {
 /// One connection binds once. Every operation rechecks the pinned native term,
 /// private identity projection and unrevoked principal registry, including at
 /// Runtime's effect boundary through CallerAuthority.
-pub(super) struct LungsIdentity {
-    peer_uid: u32,
+pub(super) struct CallerIdentity {
     peer: ProcessIdentity,
     peer_lifetime: PeerLifetime,
     host: Arc<ProcessIdentity>,
@@ -189,7 +193,6 @@ pub(super) struct LungsIdentity {
     identity_store: Arc<op_cozo_store::CozoGraphShuttle>,
     binding: OnceLock<PinnedBinding>,
     bootstrap: tokio::sync::Mutex<()>,
-    bound: tokio::sync::Notify,
 }
 
 fn host_binding(cmdline: &[u8]) -> Result<Binding> {
@@ -206,24 +209,21 @@ fn committed_binding(candidate: Option<ContainerBinding>) -> Result<Binding> {
         .context("peer has no committed live identity container")
 }
 
-impl LungsIdentity {
-    pub(super) fn capture(
-        stream: &tokio::net::UnixStream,
+impl CallerIdentity {
+    /// Pin the process the bus daemon reported for a sender. The effective
+    /// uid is read between liveness checks, so it belongs to that process.
+    pub(super) fn capture_process(
+        pidfd: OwnedFd,
+        pid: u32,
         host: Arc<ProcessIdentity>,
         catalog_dir: PathBuf,
         state_dir: String,
         identity_store: Arc<op_cozo_store::CozoGraphShuttle>,
     ) -> Result<Arc<Self>> {
-        // Capture the kernel's original-peer lifetime before any /proc lookup.
-        let peer_lifetime = PeerLifetime::from_socket(stream)?;
-        let credentials = stream.peer_cred()?;
-        let pid = credentials
-            .pid()
-            .and_then(|pid| u32::try_from(pid).ok())
-            .context("socket peer PID unavailable")?;
+        let peer_lifetime = PeerLifetime::from_pidfd(pidfd, pid)?;
         let peer = peer_lifetime.read_process(pid)?;
+        peer_lifetime.revalidate(&peer)?;
         Ok(Arc::new(Self {
-            peer_uid: credentials.uid(),
             peer,
             peer_lifetime,
             host,
@@ -232,12 +232,11 @@ impl LungsIdentity {
             identity_store,
             binding: OnceLock::new(),
             bootstrap: tokio::sync::Mutex::new(()),
-            bound: tokio::sync::Notify::new(),
         }))
     }
 
     fn host_root(&self) -> bool {
-        self.peer_uid == 0 && self.peer.same_namespaces(&self.host)
+        self.peer.effective_uid == 0 && self.peer.same_namespaces(&self.host)
     }
 
     fn revalidate_peer(&self) -> Result<()> {
@@ -271,21 +270,6 @@ impl LungsIdentity {
 
     async fn container_binding(&self, sled: &ContainerIdentitySled) -> Result<ContainerBinding> {
         self.revalidate_peer()?;
-        ensure!(sled.active && sled.is_anchored(), "identity is not active");
-        ensure!(
-            sled.expires_at
-                .is_none_or(|expiry| expiry == 0 || expiry > chrono::Utc::now().timestamp()),
-            "identity has expired"
-        );
-        let stored = sled
-            .instance
-            .as_ref()
-            .context("identity container unavailable")?;
-        ensure!(
-            crate::identity_binding::identity_instance_matches(sled, stored),
-            "identity container does not match"
-        );
-        let native_uuid = instance_uuid(stored)?;
         let pin = |pid| {
             let init = ProcessIdentity::read(pid)?;
             ensure!(
@@ -296,37 +280,8 @@ impl LungsIdentity {
             init.revalidate()?;
             Ok(init)
         };
-        let init = if sled.org_relation.as_ref().is_some_and(|r| {
-            r.kind == op_plugins::state_plugins::identity_sled::OrgRelationKind::Subsidiary
-        }) {
-            crate::runtime_identity_owner::lxd_subsidiary::pin_browser_init(
-                &self.identity_store,
-                sled,
-                pin,
-            )
-            .await?
-        } else {
-            let native = IncusRootRepairBackend::local();
-            let (metadata, _) = native.instance(&stored.name).await?;
-            let current = IncusPlugin::instance_from_native_metadata(metadata)?;
-            ensure!(
-                current.name == stored.name
-                    && current.instance_type == "container"
-                    && current.status == "Running"
-                    && current.project.as_deref() == Some("default")
-                    && current.location.as_deref() == Some("none")
-                    && instance_uuid(&current)? == native_uuid
-                    && crate::identity_binding::identity_instance_matches(sled, &current),
-                "native identity container does not match"
-            );
-            let pid = native.instance_init_pid(&stored.name).await?;
-            let init = pin(pid)?;
-            ensure!(
-                native.instance_init_pid(&stored.name).await? == pid,
-                "identity container restarted"
-            );
-            init
-        };
+        let (native_name, native_uuid, init) =
+            crate::runtime_fuse::pin_container_init(&self.identity_store, sled, pin).await?;
         init.revalidate()?;
         self.revalidate_peer()?;
         Ok(ContainerBinding {
@@ -335,7 +290,7 @@ impl LungsIdentity {
                 .genesis
                 .clone()
                 .context("identity anchor unavailable")?,
-            native_name: stored.name.clone(),
+            native_name: native_name.to_owned(),
             native_uuid,
             init,
         })
@@ -349,6 +304,7 @@ impl LungsIdentity {
                 self.host_root(),
                 "host binding requires root in both host namespaces"
             );
+            let binding = self.current_binding().await?;
             let session = uuid::Uuid::parse_str(session_id)?;
             ensure!(
                 session.to_string() == session_id,
@@ -356,16 +312,15 @@ impl LungsIdentity {
             );
             ensure!(
                 self.binding.get().is_none(),
-                "lungs connection is already bound"
+                "caller is already bound"
             );
             // An LXD subsidiary is projected by its host mount: index its
             // sled volume before binding, as guest binding does for Incus.
-            if self.host_root()
-                && crate::runtime_identity_owner::lxd_subsidiary::adopt(
-                    self.identity_store.clone(),
-                    session_id,
-                )
-                .await?
+            if crate::runtime_identity_owner::lxd_subsidiary::adopt(
+                self.identity_store.clone(),
+                session_id,
+            )
+            .await?
             {
                 crate::runtime_identity::recover_startup(
                     self.identity_store.clone(),
@@ -374,7 +329,7 @@ impl LungsIdentity {
                 .await?;
                 self.revalidate_peer()?;
             }
-            self.publish_binding(Binding::Host, session_id).await
+            self.publish_binding(binding, session_id).await
         })
         .await
         .context("host binding timed out")?
@@ -385,9 +340,9 @@ impl LungsIdentity {
             let _bootstrap = self.bootstrap.lock().await;
             ensure!(
                 self.binding.get().is_none(),
-                "lungs connection is already bound"
+                "caller is already bound"
             );
-            let binding = self.current_binding(false).await?;
+            let binding = self.current_binding().await?;
             let session_id = match &binding {
                 Binding::Host => {
                     host_peer_session(self.host_root(), |name| std::env::var(name).ok())?
@@ -400,7 +355,7 @@ impl LungsIdentity {
         .context("container binding timed out")?
     }
 
-    async fn current_binding(&self, browser: bool) -> Result<Binding> {
+    async fn current_binding(&self) -> Result<Binding> {
         self.revalidate_peer()?;
         if self.peer.pid_namespace == self.host.pid_namespace {
             let cmdline = std::fs::read(format!("/proc/{}/cmdline", self.peer.pid))
@@ -409,7 +364,7 @@ impl LungsIdentity {
             return host_binding(&cmdline);
         }
         let mut candidate = self.find_container_binding().await?;
-        if candidate.is_none() && !browser {
+        if candidate.is_none() {
             // The sled volume is authoritative: adopt unindexed volumes once.
             let adopted =
                 crate::runtime_identity_owner::adopt_identity_volumes(self.identity_store.clone())
@@ -456,29 +411,18 @@ impl LungsIdentity {
                 target,
                 identity: RwLock::new(identity),
             })
-            .map_err(|_| anyhow::anyhow!("lungs connection is already bound"))?;
-        self.bound.notify_one();
+            .map_err(|_| anyhow::anyhow!("caller is already bound"))?;
         Ok(())
     }
 
-    pub(super) async fn wait_bound(&self) -> Result<()> {
-        tokio::time::timeout(NEGOTIATION_TIMEOUT, async {
-            while self.binding.get().is_none() {
-                self.bound.notified().await;
-            }
-        })
-        .await
-        .context("lungs identity bootstrap timed out")
-    }
-
     pub(super) async fn caller(self: &Arc<Self>) -> Result<VerifiedCaller> {
-        let pinned = self.binding.get().context("lungs identity is not bound")?;
+        let pinned = self.binding.get().context("caller identity is not bound")?;
         let identity = pinned
             .identity
             .read()
             .map_err(|_| anyhow::anyhow!("bound identity poisoned"))?
             .clone();
-        let authority = Arc::new(LungsAuthority {
+        let authority = Arc::new(BusCallerAuthority {
             peer: self.clone(),
             identity: identity.clone(),
         });
@@ -487,7 +431,7 @@ impl LungsIdentity {
     }
 
     async fn revalidate_native_binding(&self) -> Result<()> {
-        let pinned = self.binding.get().context("lungs identity is not bound")?;
+        let pinned = self.binding.get().context("caller identity is not bound")?;
         self.revalidate_peer()?;
         match &pinned.target {
             Binding::Host => ensure!(self.host_root(), "host peer changed"),
@@ -506,7 +450,7 @@ impl LungsIdentity {
     }
 
     async fn revalidate_binding(&self, expected: &VerifiedSid1) -> Result<()> {
-        let pinned = self.binding.get().context("lungs identity is not bound")?;
+        let pinned = self.binding.get().context("caller identity is not bound")?;
         ensure!(
             pinned
                 .identity
@@ -531,7 +475,7 @@ impl LungsIdentity {
         &self,
         refresh: &crate::runtime_identity::CredentialRefresh,
     ) -> Result<()> {
-        let pinned = self.binding.get().context("lungs identity is not bound")?;
+        let pinned = self.binding.get().context("caller identity is not bound")?;
         ensure!(
             pinned
                 .identity
@@ -565,13 +509,13 @@ impl LungsIdentity {
     }
 }
 
-struct LungsAuthority {
-    peer: Arc<LungsIdentity>,
+struct BusCallerAuthority {
+    peer: Arc<CallerIdentity>,
     identity: VerifiedSid1,
 }
 
 #[async_trait::async_trait]
-impl CallerAuthority for LungsAuthority {
+impl CallerAuthority for BusCallerAuthority {
     async fn revalidate(&self) -> Result<()> {
         tokio::time::timeout(
             NEGOTIATION_TIMEOUT,
@@ -587,7 +531,7 @@ impl CallerAuthority for LungsAuthority {
     ) -> Result<Arc<dyn CallerAuthority>> {
         ensure!(
             self.identity.claims() == refresh.previous(),
-            "refresh original lungs authority differs"
+            "refresh original caller authority differs"
         );
         tokio::time::timeout(NEGOTIATION_TIMEOUT, self.peer.accept_refresh(refresh))
             .await
@@ -636,28 +580,23 @@ fn is_incus_forkproxy(cmdline: &[u8]) -> bool {
     daemon && args.next() == Some(b"forkproxy".as_slice())
 }
 
-fn instance_uuid(instance: &IncusInstance) -> Result<String> {
-    let value = instance
-        .config
-        .as_ref()
-        .and_then(|config| config.get("volatile.uuid"))
-        .context("native instance UUID unavailable")?;
-    ensure!(
-        uuid::Uuid::parse_str(value).is_ok_and(|uuid| uuid.to_string() == *value),
-        "native instance UUID is invalid"
-    );
-    Ok(value.clone())
-}
-
-pub(super) fn require_peer_pidfd() -> Result<()> {
-    let (socket, _peer) = std::os::unix::net::UnixStream::pair()?;
-    PeerLifetime::from_socket(&socket)?;
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changed_effective_uid_invalidates_pinned_process() {
+        let mut pinned = ProcessIdentity::current().unwrap();
+        pinned.effective_uid = pinned.effective_uid.wrapping_add(1);
+        assert!(pinned.revalidate().is_err());
+    }
+
+    #[test]
+    fn effective_uid_is_the_second_uid_field() {
+        let status = "Name:\tx\nUid:\t1000000\t0\t0\t0\nGid:\t0\t0\t0\t0\n";
+        assert_eq!(parse_effective_uid(status), Some(0));
+        assert_eq!(parse_effective_uid("Name:\tx\n"), None);
+    }
 
     #[test]
     fn host_forkproxy_has_no_container_binding() {

@@ -9,7 +9,7 @@ Spec `provisioning-system-subsidiary`, source `.kiro/specs/provisioning-system-s
 `deploy/provisioning/30-provision-container.sh` provisions identity
 containers today (`new`, `complete`): every container gets an identity sled
 (`identity-<session>` at `/agent/user`), an IID1/SID1, `/dev/fuse`, the host
-`lungs` socket, the sealed catalog and the decoy trust store. This feature adds
+read-only plugins bus directory, the sealed catalog and the decoy trust store. This feature adds
 two modes to that script:
 
 1. `--system <function>`: a system container with **no identity** that runs

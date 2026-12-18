@@ -1,6 +1,7 @@
 #!/bin/sh
 # op-dbus-release: application
 exec 2>&1
+set -eu
 wait_dep() {
     sv start "$1" >/dev/null 2>&1 || true
     i=0
@@ -12,16 +13,64 @@ wait_dep() {
 }
 wait_dep dbus
 wait_dep opdbus-rundirs
-# 3tched SESSION bus — the identity-gated plugin surface. EARLY by design.
-set -a; [ -r /etc/op-dbus/environment ] && . /etc/op-dbus/environment; set +a
-: "${DBUS_SESSION_BUS_ADDRESS:=unix:path=/run/opdbus/session-bus.sock}"
-SOCKET_PATH="${DBUS_SESSION_BUS_ADDRESS#unix:path=}"
-install -d -m 0755 "$(dirname "$SOCKET_PATH")"
-rm -f "$SOCKET_PATH"
+# 3tched shared bus: the identity-gated plugins surface. EARLY by design.
+# One dbus-daemon listens on the host session address and on the plugins
+# socket that every container mounts read-only at the same path. Container
+# root is uid-remapped, so EXTERNAL fails for it; ANONYMOUS lets it connect,
+# and the bridge binds each sender to its container from the kernel pid that
+# GetConnectionCredentials reports. Only root owns org.opdbus.v1.plugins.
+SESSION_SOCKET=/run/opdbus/session-bus.sock
+PLUGIN_SOCKET=/run/opdbus/bus/plugins.sock
+for dir in /run/opdbus /run/opdbus/bus; do
+    if [ ! -e "$dir" ] && [ ! -L "$dir" ]; then mkdir -m 0755 "$dir"; fi
+    [ -d "$dir" ] && [ "$(realpath -e "$dir")" = "$dir" ] &&
+        [ "$(stat -c '%u:%g:%a' "$dir")" = 0:0:755 ] || exit 78
+done
+for socket in "$SESSION_SOCKET" "$PLUGIN_SOCKET"; do
+    [ ! -L "$socket" ] && { [ ! -e "$socket" ] || [ -S "$socket" ]; } || exit 78
+    rm -f -- "$socket"
+done
+CONFIG=/run/opdbus/plugins-bus.conf
+umask 077
+tmp=$(mktemp /run/opdbus/.plugins-bus.XXXXXX)
+trap 'rm -f -- "$tmp"' EXIT
+cat > "$tmp" <<EOF
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:path=$SESSION_SOCKET</listen>
+  <listen>unix:path=$PLUGIN_SOCKET</listen>
+  <auth>EXTERNAL</auth>
+  <auth>ANONYMOUS</auth>
+  <allow_anonymous/>
+  <policy context="default">
+    <allow user="*"/>
+    <deny own="*"/>
+    <deny send_destination="*"/>
+    <deny receive_sender="*"/>
+    <allow send_destination="org.freedesktop.DBus" send_interface="org.freedesktop.DBus" send_member="Hello"/>
+    <allow send_destination="org.freedesktop.DBus" send_interface="org.freedesktop.DBus" send_member="GetNameOwner"/>
+    <allow send_destination="org.freedesktop.DBus" send_interface="org.freedesktop.DBus" send_member="NameHasOwner"/>
+    <allow send_destination="org.freedesktop.DBus" send_interface="org.freedesktop.DBus" send_member="AddMatch"/>
+    <allow send_destination="org.freedesktop.DBus" send_interface="org.freedesktop.DBus" send_member="RemoveMatch"/>
+    <allow send_type="method_call" send_destination="org.opdbus.v1.plugins" send_interface="org.opdbus.v1.CallerV1" send_path="/org/opdbus/v1/caller"/>
+    <allow send_type="method_call" send_destination="org.opdbus.v1.plugins" send_interface="org.opdbus.v1.PluginV1"/>
+    <allow receive_type="signal" receive_sender="org.freedesktop.DBus"/>
+    <allow receive_type="method_return" receive_requested_reply="true"/>
+    <allow receive_type="error" receive_requested_reply="true"/>
+  </policy>
+  <policy user="root">
+    <allow own="org.opdbus.v1.plugins"/>
+    <allow send_destination="org.freedesktop.DBus"/>
+    <allow send_type="method_return" send_requested_reply="true"/>
+    <allow send_type="error" send_requested_reply="true"/>
+    <allow receive_type="method_call"/>
+  </policy>
+  <limit name="max_connections_per_user">512</limit>
+  <limit name="max_completed_connections">2048</limit>
+</busconfig>
+EOF
+mv -fT "$tmp" "$CONFIG"
 umask 000
-if command -v busd >/dev/null 2>&1; then
-    /usr/local/libexec/op-dbus/helpers/runit-ready-signal op-session-bus
-    exec busd -a "$DBUS_SESSION_BUS_ADDRESS"
-fi
-/usr/local/libexec/op-dbus/helpers/runit-ready-signal op-session-bus
-exec dbus-daemon --session --nofork --nopidfile --address="$DBUS_SESSION_BUS_ADDRESS"
+exec dbus-daemon --config-file="$CONFIG" --nofork --nopidfile

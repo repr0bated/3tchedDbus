@@ -74,13 +74,13 @@ implement the stated interim behaviour now; the remainder is gated.
     - For each discovered Branch and each candidate Deployment_Target
       (its Identity_Container and the Host_Dashboard): present or absent for
       the `3tched` view (`/run/mounts/3tchedFS`), the `threetched` view
-      (`/run/mounts/threetchedFS`), the Lungs_Socket, Door_8090 and the
+      (`/run/mounts/threetchedFS`), the Plugins_Bus, Door_8090 and the
       Op_Web_Connector, with exact command, output or error text and UTC
       timestamp to the second. Unobserved items are recorded as absent.
     - Re-observe every owner-brief fact the design relies on (catalog
-      generation 144 contents, op-web `:8080` forward, Lungs_Socket paths,
+      generation 144 contents, op-web `:8080` forward, Plugins_Bus paths,
       no in-container egress) before any later task relies on it.
-    - Record B-02 (no mount or Lungs_Socket for the current user) and B-03
+    - Record B-02 (no mount or Plugins_Bus for the current user) and B-03
       (no 3tchedW3_Identity) if they still hold.
     - _Requirements: 1.2, 1.3, 1.6, 1.9_
   - [~] 1.3 Record the Bound_Identity and Execution_Record operations per mounted Branch (BLOCKED: B-02, B-01)
@@ -383,7 +383,7 @@ implement the stated interim behaviour now; the remainder is gated.
       plugin, method and view from the pinned registry and mount path from
       the server-side binding; verify mount identity, catalog and mounted
       method metadata/schema before submission.
-    - Reject missing/changed mounts, unbound or credential-mode mounts and
+    - Reject missing/changed mounts, unbound mounts and
       paths outside the pinned declaration. Preserve mount-id checks and
       descriptor-relative no-symlink protections; record a blocker if the
       runtime cannot implement them rather than weakening the contract.
@@ -849,7 +849,7 @@ implement the stated interim behaviour now; the remainder is gated.
     - **BLOCKED (proposed):** record the actual existing ingress-to-TypeScript
       connection, including endpoint, protocol, owner, permissions and both
       process identities. Do not treat `.add_service` or the existence of
-      Lungs_Socket as proof of a working hop.
+      Plugins_Bus as proof of a working hop.
     - Define Chat_Link messages in a protobuf file in the Hackathon_Repository.
       Use unary and server-streaming RPCs only. Map requests into Chat SDK
       intake; frame AI SDK output chunks unchanged after Secret_Guard checks.
@@ -860,8 +860,8 @@ implement the stated interim behaviour now; the remainder is gated.
       browser carriage where the recorded ingress requires it; any pinned
       connection change requires separate dated Owner_Authorization.
     - Verify that the listening-socket set is unchanged. The Chat_Route opens
-      no listener; any local socket hop uses only Lungs_Socket as a client,
-      after its required protocol support is established. Keep containers on
+      no listener and uses mounted operations, not a direct Plugins_Bus
+      connection. Keep containers on
       their existing host channel with no Incus proxy, `egress-socket`,
       HTTP proxy or extra socket.
     - Record absent/refused path errors without trying another path. Gate
@@ -1021,7 +1021,7 @@ implement the stated interim behaviour now; the remainder is gated.
     Rust Chat_Route (this is task 10.1/10.6 in `3tched.com:crates/op-chat-interface`).
     Container repo; not started here.
   - Verified 2026-11-22: every live bridge entry (door PluginService
-    `service.rs` CallMethod, FUSE `runtime_fuse.rs`, lungs `runtime_lungs.rs`,
+    `service.rs` CallMethod, FUSE `runtime_fuse.rs`, `PluginV1` in `runtime_plugin_bus.rs`,
     nested `Runtime::call_nested`, exchange point) is `Runtime::call`, which
     reserves and commits the tracker record. ChatLink (`chat_link.rs`) forwards
     a turn to the external worker; that turn is tracked only once the worker
@@ -1148,7 +1148,7 @@ implement the stated interim behaviour now; the remainder is gated.
 - All tests run against the in-process host, the `ai/test` mock model, the
   fake two-view Operation_File adapter, the fake clock and
   Synthetic_Fixtures (D-28). No test touches a live mount, the
-  Lungs_Socket, Door_8090, the Op_Web_Connector, a Model_Provider, a
+  Plugins_Bus, Door_8090, the Op_Web_Connector, a Model_Provider, a
   container or a grant.
 - Jev answers are evidence, not authority. They never authorize a removal,
   a Live_Change or a grant change.

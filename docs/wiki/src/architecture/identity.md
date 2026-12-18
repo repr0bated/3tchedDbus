@@ -60,8 +60,8 @@ members. See [Storage](storage.md).
 
 ## Identity modes on 3tchedFS
 
-3tchedFS knows the modes `host_session`, `guest_kernel`, `credential`,
-`container_bound` and `unbound`. See [3tchedFS](3tchedfs.md).
+The mount declares `host_session`, `guest_kernel`, `container_bound` or
+`unbound`. Read the mode for each view independently. See [3tchedFS](3tchedfs.md).
 
 ## The perspective key
 

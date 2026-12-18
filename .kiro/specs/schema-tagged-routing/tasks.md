@@ -96,7 +96,7 @@ explicit owner choice.
   - Input contract (anti-forgery, R2 extended): the caller submits
     **proposals only** (`classification_proposal`, a candidate operation request,
     `shadow_mode`). The backend authors the trusted fields —
-    `verified_identity` (from session/lungs), `operation_ref` (re-resolved via
+    `verified_identity` (from the anchored session or verified `CallerV1` binding), `operation_ref` (re-resolved via
     T0.2, not trusted from the caller), `gate_outcome` (computed by the
     evaluator), `policy`/revisions, and any `execution_ref` — and validates
     **receipt ownership** (the referenced `operation_id`/event ids must belong

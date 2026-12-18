@@ -160,7 +160,7 @@ raw.lxc:
 ```
 
 Profiles: none. Devices: `root` (pool) only, plus the optional items in
-Req 4.5. No `fuse`, `lungs`, `catalog`, `decoy-trust`, `tunnel`,
+Req 4.5. No `fuse`, `plugins-bus`, `catalog`, `decoy-trust`, `tunnel`,
 `opdbus-run`, `sled`.
 
 Root: `source_mode=empty`, then the same seed swap as `new`
@@ -227,7 +227,7 @@ for the owner to apply through the existing owner-approved path
    (`cap.service.incus.instance.snapshot@v1`). Kept; listed in the receipt.
 3. Staging copy: **plugin gap G1**, `incus copy <parent>/sub-<stamp>
    sub-staging-<stamp> --instance-only --stateless --no-profiles` (native).
-4. Strip identity: `incus.remove_device` for each of `sled decoy-trust lungs
+4. Strip identity: `incus.remove_device` for each of `sled decoy-trust plugins-bus
    catalog fuse opdbus-run tunnel` present; `incus.modify_instance` to unset
    `user.opdbus.*` and `raw.lxc` `lxc.uts.name` (set the child's later).
 5. Export: **plugin gap G1**, `incus export sub-staging-<stamp>
@@ -347,7 +347,7 @@ at validation.
    a real export/import, which is out of scope here.
 6. **G3 child sled on LXD.** Filling an LXD custom volume needs the LXD host's
    filesystem or a file API, and the LXD-side bridge must adopt it. Where does
-   the subsidiary's bridge/lungs run?
+   the subsidiary’s bridge run?
 7. **Per-function projection** for `--system` operations (Wonder's FUSE
    contract): path `/run/opdbus/sys/<function>/` and service principal
    `system:<function>` are assumptions.

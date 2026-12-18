@@ -10,7 +10,7 @@ transport) matches **SPIFFE/SPIRE**, the CNCF standard for workload identity:
 
 | This identity layer | SPIFFE/SPIRE equivalent |
 |---|---|
-| Kernel-peer check on the lungs Unix socket | SPIRE Unix workload attestor — identifies the calling process over a Unix socket using kernel peer credentials (same mechanism) |
+| `CallerV1` checks the D-Bus sender’s PID and pidfd against a committed identity | SPIRE Unix workload attestor — also uses process evidence for local workload identity |
 | WireGuard key establishes the identity once (decoy issues OIA1, session gets SID1) | Node attestation: the machine proves itself once (cloud identity document, TPM, join token) |
 | Sealed credential (SID1), then zero trust over any transport | Short-lived SVIDs (X.509/JWT) verified on every connection (mutual TLS) |
 | Door interceptor re-verifies every call | Each service verifies the peer's SVID per request |

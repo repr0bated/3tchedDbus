@@ -25,12 +25,7 @@ const GLOBAL: [(&str, &str); 4] = [
 ];
 
 const GLOBAL_WITH_VALUE: [&str; 2] = ["--mount", "--identity-mode"];
-const IDENTITY_MODES: [&str; 4] = [
-    "host_session",
-    "guest_kernel",
-    "credential",
-    "container_bound",
-];
+const IDENTITY_MODES: [&str; 3] = ["host_session", "guest_kernel", "container_bound"];
 
 pub enum Shell {
     Bash,

@@ -38,12 +38,6 @@ impl DoorTarget {
     }
 }
 
-impl Default for DoorTarget {
-    fn default() -> Self {
-        Self::new(super::DEFAULT_LUNGS_SOCKET)
-    }
-}
-
 /// Forwards terminated transport streams into the door's socket.
 #[derive(Debug, Clone)]
 pub struct DoorProxy {
@@ -125,7 +119,7 @@ mod tests {
 
     #[test]
     fn each_credential_lands_on_its_own_metadata_key() {
-        let proxy = DoorProxy::new(DoorTarget::default());
+        let proxy = DoorProxy::new(DoorTarget::new("/nonexistent/door.sock"));
         let sid = blob(b"SID1");
         let metadata = proxy.metadata_for(&sid).expect("SID1 maps to metadata");
         let written = metadata
@@ -144,7 +138,7 @@ mod tests {
     #[tokio::test]
     async fn bytes_cross_the_socket_in_both_directions() {
         let dir = tempfile::tempdir().expect("temp dir");
-        let path = dir.path().join("lungs.sock");
+        let path = dir.path().join("door.sock");
         let listener = UnixListener::bind(&path).expect("bind door socket");
 
         let door = tokio::spawn(async move {

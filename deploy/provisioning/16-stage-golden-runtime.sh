@@ -71,7 +71,7 @@ install -m 0644 "$HERE/runit/core-services/90-opdbus.sh" "$R/etc/runit/core-serv
 install -m 0755 "$HERE/runit/core-services/opdbus-guest-layout" "$R/etc/init.d/opdbus-guest-layout"
 ln -s /etc/init.d/opdbus-guest-layout "$R/etc/rcS.d/S99opdbus-guest-layout"
 printf '/etc/init.d/opdbus-guest-layout start\n' >"$R/etc/runit/boot-run/S99-opdbus-guest-layout.stage1.sh"
-for service in opdbus-lo door-tls-init 3tchedfs threetchedfs op-grpc-bridge op-tunnel-door nextdns; do
+for service in opdbus-lo door-tls-init 3tchedfs threetchedfs op-grpc-bridge nextdns; do
   [[ ! -e $R/etc/sv/$service && ! -L $R/etc/runit/runsvdir/default/$service ]] || fail "preexisting service $service"
   cp -a "$HERE/runit/$service" "$R/etc/sv/$service"
   ln -s "/etc/sv/$service" "$R/etc/runit/runsvdir/default/$service"
@@ -98,7 +98,7 @@ grep -q '/etc/rcS.d/S' "$R/etc/runit/1" || fail 'unsupported stage-1 owner'
 [[ $(readlink "$R/sbin/init") == *runit* && -d $R/root && -d $R/etc ]] || exit 1
 [[ -z $(btrfs subvolume list -o "$seed") ]] || fail 'nested subvolume would be omitted by snapshots'
 jq -n --arg base "$base" --arg uuid "$base_uuid" --argjson binaries "$manifest" \
-  '{version:1,base_seed:$base,base_seed_uuid:$uuid,binaries:$binaries,services:["opdbus-lo","door-tls-init","3tchedfs","threetchedfs","op-grpc-bridge","op-tunnel-door","nextdns"],credentials:"own readonly identity sled only; no image credentials",settings:"/etc/op-dbus/env/<name>",runtime_staged:false,payload_prepared:true,guest_readiness_verified:false}' >"$R/usr/share/op-dbus/golden-runtime.json"
+  '{version:1,base_seed:$base,base_seed_uuid:$uuid,binaries:$binaries,services:["opdbus-lo","door-tls-init","3tchedfs","threetchedfs","op-grpc-bridge","nextdns"],credentials:"own readonly identity sled only; no image credentials",settings:"/etc/op-dbus/env/<name>",runtime_staged:false,payload_prepared:true,guest_readiness_verified:false}' >"$R/usr/share/op-dbus/golden-runtime.json"
 sync -f "$seed"
 # Keep this private candidate writable until fresh same-source artifacts and
 # catalog are assembled by 17-finalize-golden-runtime.sh.

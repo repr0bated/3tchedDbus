@@ -257,7 +257,6 @@ mod tests {
             "--polling-mode",
             "--dbus-dest",
             "--dbus-path",
-            "--lungs-mount",
         ] {
             assert_eq!(
                 args(&[retired]).unwrap_err().kind(),

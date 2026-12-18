@@ -18,10 +18,11 @@ installed. The tasks separate shared surfaces.
     - The identity used at the gate is the container.
     - _Requirements: 2.2_
 
-- [ ] 3. Keep one lungs socket
-  - Serve `/run/opdbus/lungs/lungs.sock` from 3tched.
-  - Do not add a socket per container.
-  - Distinguish callers by the kernel peer.
+- [ ] 3. Keep one shared plugins bus
+  - Use the `op-session-bus` daemon at `unix:path=/run/opdbus/bus/plugins.sock`.
+    The bridge owns `org.opdbus.v1.plugins` there.
+  - Bind the host session or current container through `CallerV1` and call
+    `PluginV1.CallWithOperationId` on that connection. Do not add a per-container socket.
   - _Requirements: 3.4_
 
 - [ ] 4. Refuse ownership that belongs to the other two repos

@@ -1,6 +1,6 @@
 //! Inspect the identity namespace owned by the existing host mount service.
 //!
-//! The bridge owns the lungs server, not a second FUSE daemon. Missing mounts,
+//! The bridge owns the plugins bus seat, not a second FUSE daemon. Missing mounts,
 //! wrong identity selectors and stale views are errors, never a reason to
 //! capture a global view or silently fall back to an unauthenticated mount.
 
@@ -14,8 +14,8 @@ use serde_json::Value;
 
 /// Target owned by the host's strict mount.fuse.3tchedFS adapter.
 pub const FUSED_MOUNTPOINT: &str = "/run/mounts/3tchedFS";
-const SESSION_FILE: &str = "/etc/op-dbus/human-lungs-session";
-const OWNER_FILE: &str = "/etc/op-dbus/human-lungs-call-owner-uid";
+const SESSION_FILE: &str = "/etc/op-dbus/human-session";
+const OWNER_FILE: &str = "/etc/op-dbus/human-call-owner-uid";
 const MAX_VIEW_BYTES: u64 = 16 * 1024 * 1024;
 
 fn protected_selector(path: &str) -> Result<String> {
@@ -147,7 +147,7 @@ fn validate_namespace(
 /// The strict host mount adapter owns creation, capture, caller-UID assignment
 /// and teardown. Guest mount services own their separate container namespaces.
 /// This inspection is optional to bridge startup: requiring a mount before
-/// starting lungs would create a circular service dependency.
+/// starting the plugins bus seat would create a circular service dependency.
 pub fn existing_identity_mount() -> Result<PathBuf> {
     let before = std::fs::read_to_string("/proc/self/mountinfo")?;
     let mount_id = mounted_id(&before)?;

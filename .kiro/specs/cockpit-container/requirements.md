@@ -115,13 +115,15 @@ this document differs from a workspace steering rule, the steering rule wins.
 - **Guest_Kernel_Identity**: The caller identity and session attributed by the
   guest-kernel mounted-view path, without a caller-supplied SID1 path or
   session override.
-- **Lungs_Socket**: `/run/opdbus/lungs/lungs.sock`, exposed to the Cockpit as
-  the existing lungs channel used by 3tched-fs. The Lungs_Socket is the
-  Cockpit's only host channel.
+- **Plugins_Bus**: the shared D-Bus at `unix:path=/run/opdbus/bus/plugins.sock`.
+  The bridge owns `org.opdbus.v1.plugins`. The guest mount daemon calls
+  `CallerV1.BindCurrentContainer` and then `PluginV1.CallWithOperationId` on the bound connection.
+  The bridge checks the PID and pidfd supplied by the bus daemon against
+  the committed container identity. Cockpit code uses the mounted views only.
 - **Operation_File**: A mounted path of the form
   `operations/<plugin>/<method>/call` in a Matching_View.
 - **PluginV1_Path**: The existing operation protocol path that processes an
-  Operation_File write through PluginV1, lungs, backend dispatch,
+  Operation_File write through PluginV1, backend dispatch,
   op-execution-tracker, and the returned Receipt.
 - **Tool_Call**: One requested invocation of one plugin method with one input,
   one `subid`, and one `operation_id`.
@@ -207,7 +209,7 @@ evidence type supports only the claim that the evidence establishes.
 #### Acceptance Criteria
 
 1. THE Baseline_Record SHALL identify the pinned commit, source path, symbol signature, file digest, and current callers for each pinned interface used by this specification.
-2. THE Baseline_Record SHALL cover `identity_sled`, the identity-bound container lifecycle, 3tched-fs, PluginV1, lungs dispatch, backend plugin dispatch, op-execution-tracker, Receipt creation, Sealed_Catalog enforcement, and Guest_Kernel_Identity enforcement.
+2. THE Baseline_Record SHALL cover `identity_sled`, the identity-bound container lifecycle, 3tched-fs, CallerV1 binding, PluginV1 dispatch, backend plugin dispatch, op-execution-tracker, Receipt creation, Sealed_Catalog enforcement, and Guest_Kernel_Identity enforcement.
 3. THE Implementer SHALL perform source discovery with read-only operations.
 4. THE Runtime_Record SHALL classify each finding as observed runtime evidence, source definition only, or not found.
 5. THE Runtime_Record SHALL record each Mounted_Views mount path, kernel mount source, owning process, Sealed_Catalog hash, Sealed_Catalog generation, and observed Guest_Kernel_Identity.
@@ -235,7 +237,7 @@ sealed identity and grants, so that chat integration cannot broaden authority.
 7. THE Chat_Interface SHALL contain no path that changes a credential of an identity other than the 3tched_Identity.
 8. WHEN a credential operation for the 3tched_Identity is requested, THE Chat_Interface SHALL apply the Sealed_Catalog capability, validation, confirmation, tracker, Receipt, and Authoritative_State requirements of this specification.
 9. THE Chatbot_Glue SHALL use Guest_Kernel_Identity for every Operation_File call.
-10. THE Chatbot_Glue SHALL supply no SID1 file path or caller-selected lungs session value.
+10. THE Chatbot_Glue SHALL supply no SID1 file path or caller-selected session value.
 
 ### Requirement 4: Preserve both mounted views and strict routing
 
@@ -310,8 +312,8 @@ implementation rather than inferred from mounted files.
 #### Acceptance Criteria
 
 1. THE Baseline_Record SHALL trace an Operation_File write from the 3tched-fs write handler into the PluginV1_Path.
-2. THE Baseline_Record SHALL trace the PluginV1_Path through the lungs dispatch entry.
-3. THE Baseline_Record SHALL trace the lungs dispatch entry into backend plugin dispatch.
+2. THE Baseline_Record SHALL trace the mount daemon’s `CallerV1` binding.
+3. THE Baseline_Record SHALL trace `PluginV1.CallWithOperationId` on the bound connection into backend plugin dispatch.
 4. THE Baseline_Record SHALL trace backend plugin dispatch into op-execution-tracker attempt recording.
 5. THE Baseline_Record SHALL trace backend completion into op-execution-tracker terminal recording.
 6. THE Baseline_Record SHALL trace the Terminal_Record into Receipt construction.
@@ -435,19 +437,19 @@ threetched view.
 7. IF a threetched upgrade changes only the Threetched_View schemas, THEN THE Chat_Interface SHALL leave 3tched_View tool definitions unchanged.
 8. THE Legacy_Chat_Inventory SHALL record defective historical names of threetched services without using those names as new interface names.
 
-### Requirement 14: Keep lungs as the only host channel
+### Requirement 14: Keep host access behind the mounted views
 
 **User Story:** As the owner, I want the cockpit's host boundary unchanged, so
 that fresh chat integration adds no host channel or inbound network surface.
 
 #### Acceptance Criteria
 
-1. THE Cockpit SHALL use the Lungs_Socket as its only host channel.
+1. THE Cockpit SHALL reach host operations only through the Mounted_Views.
 2. THE Chat_Interface SHALL add no host socket, proxy device, network interface, shared host directory, or host API to the Cockpit.
 3. THE Chat_Interface SHALL add no listening TCP socket, listening UDP socket, or inbound network door to the Cockpit.
 4. THE Chat_Interface SHALL initiate no direct connection from the Cockpit to a host address, Door_8090, D-Bus endpoint, container-runtime endpoint, or backend store.
 5. THE Chat_Interface SHALL use the Mounted_Views for every product operation.
-6. THE Cockpit SHALL preserve the existing read-only lungs directory mount and guest socket location.
+6. THE Cockpit SHALL preserve the guest mount daemon’s read-only Plugins_Bus directory at `/run/opdbus/bus`.
 7. WHEN deployment is verified, THE Runtime_Record SHALL compare the Cockpit's host channels and listening sockets before and after deployment.
 8. IF deployment adds a host channel or listening socket, THEN THE Implementer SHALL report deployment as incomplete and create a Blocker_Record.
 9. THE Chat_Route serving the 3tched_Identity SHALL run on the VPS host and not inside the Cockpit (owner, 2026-11-09); its one listener (identity-chat-interface Requirement 32.8) is on the host and SHALL NOT count as a Cockpit listener under criteria 3 and 8.

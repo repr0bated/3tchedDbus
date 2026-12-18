@@ -9,28 +9,16 @@
       "runtime": "private-glibc-loader-bundle",
       "archive": "mail-3tched-x86_64-linux-gnu-bundle.tar",
       "binary": "/usr/local/bin/op-mail-admin"
-    },
-    "rust-network-mgr": {
-      "installer": "cargo_git",
-      "git": "https://github.com/sparesparrow/rust-network-mgr",
-      "rev": "117087cb1bf99cb55ba3e8e40b9e27752cd08f46",
-      "target": "x86_64-unknown-linux-musl",
-      "binary": "/usr/local/bin/rust-network-mgr"
     }
   },
   "containers": [
     {
       "name": "88629c76-33f4-8ae8-f682-b3fd2d432092",
       "role": "user",
-      "depends_on": [
-        "artifact:rust-network-mgr",
-        "service:rust-network-mgr.service"
-      ],
-      "services": [
-        "rust-network-mgr.service"
-      ],
+      "depends_on": [],
+      "services": [],
       "unix_sockets": [
-        "/run/opdbus/lungs/lungs.sock"
+        "/run/opdbus/bus/plugins.sock"
       ],
       "tcp_ports": []
     },
@@ -38,18 +26,15 @@
       "name": "assistant",
       "role": "legacy-assistant-rollback",
       "depends_on": [
-        "artifact:rust-network-mgr",
-        "service:rust-network-mgr.service",
         "socket:rust_service.socket",
         "service:rust_service.service"
       ],
       "services": [
-        "rust-network-mgr.service",
         "rust_service.socket",
         "rust_service.service"
       ],
       "unix_sockets": [
-        "/run/opdbus/lungs/lungs.sock",
+        "/run/opdbus/bus/plugins.sock",
         "/tmp/rust_service.sock"
       ],
       "tcp_ports": []
@@ -58,17 +43,14 @@
       "name": "fa2f0210-926a-7cf4-4044-16186cb8085a",
       "role": "control-plane-chatbot",
       "depends_on": [
-        "artifact:rust-network-mgr",
-        "service:rust-network-mgr.service",
         "mount:controlplane-runtime",
         "service:controlplane-ui.service"
       ],
       "services": [
-        "rust-network-mgr.service",
         "controlplane-ui.service"
       ],
       "unix_sockets": [
-        "/run/opdbus/lungs/lungs.sock",
+        "/run/opdbus/bus/plugins.sock",
         "/run/assistant-controlplane/http.sock",
         "/run/assistant-controlplane/http1.sock"
       ],
@@ -80,17 +62,14 @@
       "name": "netmaker",
       "role": "network-control",
       "depends_on": [
-        "artifact:rust-network-mgr",
-        "service:rust-network-mgr.service",
         "mount:netmaker-runtime"
       ],
       "services": [
-        "rust-network-mgr.service",
         "netmaker.service",
         "netmaker-exporter.service"
       ],
       "unix_sockets": [
-        "/run/opdbus/lungs/lungs.sock",
+        "/run/opdbus/bus/plugins.sock",
         "/var/lib/netmaker-runtime/netmaker.sock"
       ],
       "tcp_ports": [
@@ -102,18 +81,15 @@
       "name": "qdrant",
       "role": "semantic-store",
       "depends_on": [
-        "artifact:rust-network-mgr",
-        "service:rust-network-mgr.service",
         "service:qdrant.service",
         "service:qdrant-socat-grpc.service"
       ],
       "services": [
-        "rust-network-mgr.service",
         "qdrant.service",
         "qdrant-socat-grpc.service"
       ],
       "unix_sockets": [
-        "/run/opdbus/lungs/lungs.sock"
+        "/run/opdbus/bus/plugins.sock"
       ],
       "tcp_ports": [
         6333,
@@ -126,18 +102,15 @@
       "depends_on": [
         "artifact:op-mail-admin",
         "service:op-mail-admin",
-        "artifact:rust-network-mgr",
-        "service:rust-network-mgr.service",
         "process:postfix",
         "process:dovecot"
       ],
       "services": [
-        "op-mail-admin",
-        "rust-network-mgr.service"
+        "op-mail-admin"
       ],
       "unix_sockets": [
-        "/opt/run-mounts/ghostbridge/mail/admin.sock",
-        "/run/opdbus/lungs/lungs.sock"
+        "/run/opdbus/bus/plugins.sock",
+        "/opt/run-mounts/ghostbridge/mail/admin.sock"
       ],
       "tcp_ports": [
         25,
@@ -152,15 +125,11 @@
       "name": "cozo",
       "role": "identity-store",
       "depends_on": [
-        "artifact:rust-network-mgr",
-        "service:rust-network-mgr.service",
         "workload:cozo"
       ],
-      "services": [
-        "rust-network-mgr.service"
-      ],
+      "services": [],
       "unix_sockets": [
-        "/run/opdbus/lungs/lungs.sock"
+        "/run/opdbus/bus/plugins.sock"
       ],
       "tcp_ports": [],
       "require_endpoint": true

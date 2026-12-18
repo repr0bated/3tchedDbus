@@ -164,7 +164,7 @@ pub struct PluginSelection {
 }
 
 /// Kernel/FUSE mount options. `3tched-fs mount` always applies
-/// default_permissions,nodev,nosuid,noexec,noatime and is rw for a lungs-backed
+/// default_permissions,nodev,nosuid,noexec,noatime and is rw for a bus-backed
 /// view, so those are declared for the record and checked, not toggled.
 /// The backing store is a content-addressed object store on /dev/shm (tmpfs):
 /// btrfs subvol/compress options do not apply and are deliberately absent.
@@ -193,7 +193,8 @@ pub struct MountBacking {
     /// Active SHM catalog the mounted view must keep matching.
     pub catalog: String,
     pub state: String,
-    pub lungs_socket: String,
+    /// The shared plugins bus the mount dispatches calls over.
+    pub bus_address: String,
 }
 
 /// Where the host identity is read from; values are never in public state.
@@ -250,11 +251,11 @@ impl Default for MountDeclaration {
                 capture_catalog: "/usr/share/op-dbus/plugin-blobs".into(),
                 catalog: "/dev/shm/opdbus/plugin-blobs".into(),
                 state: "/dev/shm/opdbus/state".into(),
-                lungs_socket: "/run/opdbus/lungs/lungs.sock".into(),
+                bus_address: "unix:path=/run/opdbus/bus/plugins.sock".into(),
             },
             identity: MountIdentitySource {
-                session_file: "/etc/op-dbus/human-lungs-session".into(),
-                call_owner_uid_file: "/etc/op-dbus/human-lungs-call-owner-uid".into(),
+                session_file: "/etc/op-dbus/human-session".into(),
+                call_owner_uid_file: "/etc/op-dbus/human-call-owner-uid".into(),
             },
             runtime_dir: "/run/opdbus/host-fuse/3tchedFS".into(),
             unmount_command: "fusermount3".into(),

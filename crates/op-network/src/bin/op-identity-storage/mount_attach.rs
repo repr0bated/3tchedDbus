@@ -19,7 +19,7 @@ const FS_INFO: libc::c_ulong = 0x8400_941f;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct LungsReceipt {
+struct MountReceipt {
     boot_id: String,
     session: String,
     target: PathBuf,
@@ -175,7 +175,7 @@ fn target(root: &OwnedFd) -> Result<OwnedFd> {
     };
     ensure!(
         fd >= 0,
-        "unsafe or unavailable lungs target: {}",
+        "unsafe or unavailable mount target: {}",
         std::io::Error::last_os_error()
     );
     Ok(unsafe { OwnedFd::from_raw_fd(fd as i32) })
@@ -236,23 +236,23 @@ pub(super) fn attach(name: &str, pid: u32, expected_start: u64, source: &Path) -
         "native root pin changed"
     );
     let private = PathBuf::from(
-        std::env::var_os("OP_IDENTITY_SEED_LUNGS_DIR")
-            .unwrap_or_else(|| "/dev/shm/opdbus-physical-lungs".into()),
+        std::env::var_os("OP_IDENTITY_SEED_MOUNT_DIR")
+            .unwrap_or_else(|| "/dev/shm/opdbus-physical-mounts".into()),
     )
     .join(native_uuid);
     ensure!(
         source == private.join("mount"),
-        "source is not this native instance's private lungs mount"
+        "source is not this native instance's private 3tchedFS mount"
     );
     trusted(&private)?;
-    let receipt: LungsReceipt = serde_json::from_value(json(&private.join("mount.json"))?)?;
+    let receipt: MountReceipt = serde_json::from_value(json(&private.join("mount.json"))?)?;
     let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
     ensure!(
         storage["boot_id"] == boot.trim()
             && receipt.boot_id == boot.trim()
             && receipt.session == session
             && receipt.target == source,
-        "lungs receipt binding changed"
+        "mount receipt binding changed"
     );
     let source_fd = fd_open(source, libc::O_PATH | libc::O_DIRECTORY | libc::O_NOFOLLOW)?;
     ensure!(
@@ -269,7 +269,7 @@ pub(super) fn attach(name: &str, pid: u32, expected_start: u64, source: &Path) -
             && flags.f_flag & required == required,
         "source lacks required safe mount flags"
     );
-    let binary = receipt.args.first().context("missing lungs binary")?;
+    let binary = receipt.args.first().context("missing 3tchedFS binary")?;
     trusted(Path::new(binary))?;
     let expected_args = vec![
         binary.clone(),
@@ -280,15 +280,14 @@ pub(super) fn attach(name: &str, pid: u32, expected_start: u64, source: &Path) -
         "--auto-unmount".into(),
         "--state".into(),
         private.join("empty-state").to_string_lossy().into_owned(),
-        "--lungs-socket".into(),
-        "/run/opdbus/lungs/lungs.sock".into(),
-        "--lungs-session".into(),
+        "--bus".into(),
+        "--session".into(),
         session.into(),
         source.to_string_lossy().into_owned(),
     ];
     ensure!(
         receipt.args == expected_args,
-        "lungs arguments do not match session/store/socket"
+        "mount arguments do not match session/store/bus"
     );
     let daemon = fd_open(
         Path::new(&format!("/proc/{}", receipt.pid)),
@@ -296,12 +295,12 @@ pub(super) fn attach(name: &str, pid: u32, expected_start: u64, source: &Path) -
     )?;
     ensure!(
         metadata(&daemon)?.uid() == 0 && start_time(&daemon)? == receipt.start.parse::<u64>()?,
-        "lungs daemon process pin changed"
+        "3tchedFS daemon process pin changed"
     );
     let cmd = proc_open(&daemon, "cmdline", libc::O_RDONLY | libc::O_NOFOLLOW)?;
     let mut bytes = Vec::new();
     File::from(cmd).take(16385).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() <= 16384, "oversized lungs command line");
+    ensure!(bytes.len() <= 16384, "oversized 3tchedFS command line");
     let actual: Vec<&str> = std::str::from_utf8(&bytes)?
         .trim_end_matches('\0')
         .split('\0')
@@ -311,11 +310,11 @@ pub(super) fn attach(name: &str, pid: u32, expected_start: u64, source: &Path) -
             .iter()
             .copied()
             .eq(expected_args.iter().map(String::as_str)),
-        "lungs daemon arguments changed"
+        "3tchedFS daemon arguments changed"
     );
     ensure!(
         fs::read_link(format!("/proc/{}/exe", receipt.pid))? == Path::new(binary),
-        "lungs daemon executable changed"
+        "3tchedFS daemon executable changed"
     );
     let proc = fd_open(
         Path::new(&format!("/proc/{pid}")),

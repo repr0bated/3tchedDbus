@@ -678,7 +678,7 @@ mod local_human_tests {
 /// container at /agent/user and holding the decoy-issued IID1 and its SID1.
 /// The volume is the source. This verifies each volume against the decoy
 /// trust store and the container that carries its session and key, then
-/// commits the Cozo identity record lungs binds by, or refreshes its
+/// commits the Cozo identity record the plugins bus binds by, or refreshes its
 /// container binding. Cozo stays an index. Returns how many records changed.
 pub(crate) async fn adopt_identity_volumes(cozo: Arc<CozoGraphShuttle>) -> anyhow::Result<usize> {
     let pool = std::env::var("OP_CONTAINER_POOL").unwrap_or_else(|_| "3tched-pool".into());

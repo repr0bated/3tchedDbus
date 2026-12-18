@@ -26,10 +26,8 @@ Checked on the host 2026-10-30. **Proven** means a command showed it that day.
    `cc59ab57-d94a-8334-222b-8077ef033320` to Incus instance `etched-hackathon`.
    Do not edit sled or Cozo rows by hand. Do not add a Btrfs member from
    login or start.
-3. Prove the binding. A `get_own_identity` call on a mount whose
-   `--lungs-session` is `cc59ab57-d94a-8334-222b-8077ef033320` must return that
-   session. Until it does, leave `/etc/sv/subsidiary-hackathon-3tchedfs/run`
-   on the root session `b0c777e3-0955-cd8b-3d01-ca12998cae28`.
+3. Prove the binding. A `get_own_identity` call on the child’s mount must
+   identify that same child. If it does not, stop; never call as the parent.
 4. After that proof, change `SESSION=` in that run script to the clone
    session and restart `subsidiary-hackathon-3tchedfs`. A call as Linux user
    `3tched` through `/home/3tched/Hackathon/3tchedfs` must then return the
@@ -58,7 +56,7 @@ New on 2026-10-30, because the sealed identity path cannot assign the key:
 | Public key | `Wycws7Udq0XTSN7I45JPP+CL9ZS4MxhXlhM4zAn8FX0=` |
 | Private key | `/root/etched-hackathon.key` inside the container, mode 600, root. The host copy was removed. |
 | Disk | Its own root volume on pool `3tched`. The root chatbot's persist volume is not attached. |
-| Profile | `3tched-lungs`, so a later start can see the lungs socket |
+| Mount access | Requires an admitted identity; a profile alone cannot authorize calls. |
 | NIC | `eth0`, bridged, parent `etched0` only. Not `ovsbr0`, not `hackbr0`. |
 | Sled | Not registered. This container is not yet an identity. |
 

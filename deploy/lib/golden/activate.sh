@@ -195,7 +195,7 @@ act_print_plan() {
     printf '  admin-down FUSE views: stage live 3tched-fs and rewrite the conf pin only; never started, down file kept\n'
     act_print_grants_plan
     act_print_ui_plan
-    act_print_web_entry_plan
+    printf '  receipt-pinned session bus, bridge launcher and host FUSE adapter switch together with the catalog\n'
     browser_route_act_print_plan
     while IFS='|' read -r svc bin path health decision detail; do
         printf '\n  service %s: %s\n' "$svc" "$decision"
@@ -357,7 +357,7 @@ act_stage_binary() {
 # pinned in their conf exactly as a swap writes it, but are never started and
 # keep their down file. admin-down-only leaves running views to activate.
 do_activate_fuse() {
-    local mode=${1:-all} rid src stage view service dir sha
+    local mode=${1:-all} rid src stage view service dir sha adapter helper=mount-3tchedfs-host-session
     local staged=0
     rid=$(act_release_id) || die "state.json has no live commit/id"
     subvol_readonly "$LIVE" || die "live slot is not read-only"
@@ -375,9 +375,22 @@ do_activate_fuse() {
             continue
         fi
         [ "$(id -u)" = 0 ] || die "activate-fuse --apply must run as root"
+        adapter=
+        if [[ -f $LIVE/opt/op-build/execution-receipt.json ]] &&
+            jq -e 'has("plugin_bus")' "$LIVE/opt/op-build/execution-receipt.json" >/dev/null; then
+            if [[ $staged == 0 ]]; then
+                act_stage_binary "$LIVE$PLUGIN_BUS_STAGE/libexec-3tched" "$ACT_RELEASES/$rid/helpers" "$helper"
+            fi
+            adapter=$ACT_RELEASES/$rid/helpers/$helper
+        elif [[ -n ${PLUGIN_BUS_CANDIDATE:-} ]]; then
+            # A pre-bus rollback uses the exact adapter from each saved conf,
+            # never the checkout or the new adapter with an old executable.
+            adapter=$(sed -n "s/^OPDBUS_FUSE_ADAPTER='\\([^']*\\)'$/\\1/p" "${PLUGIN_BUS_CANDIDATE%/*}/fuse-$view/conf")
+            [[ -n $adapter ]] || die "prior FUSE adapter unavailable: $view"
+        fi
         if [ -n "${TXN:-}" ] && [ -f "$TXN/fuse-$view/admin-down" ]; then
             if [ "$staged" = 0 ]; then act_stage_binary "$src" "$stage" 3tched-fs; staged=1; fi
-            "$SCRIPT_DIR/fuse-swap.sh" "$dir" "$view" "$stage/3tched-fs" --pin-down
+            "$SCRIPT_DIR/fuse-swap.sh" "$dir" "$view" "$stage/3tched-fs" --pin-down "$adapter"
             sha=$(act_sha "$stage/3tched-fs")
             act_ledger_put ".fuse_pins[\"$view\"]" "$(jq -nc --arg s "$service" --arg b "$stage/3tched-fs" --arg sha "$sha" \
                 '{service:$s,binary:$b,sha256:$sha,state:"admin-down"}')"
@@ -385,7 +398,7 @@ do_activate_fuse() {
         fi
         [ "$mode" = all ] || { log "$service is running; its swap belongs to activate"; continue; }
         if [ "$staged" = 0 ]; then act_stage_binary "$src" "$stage" 3tched-fs; staged=1; fi
-        "$SCRIPT_DIR/fuse-swap.sh" "$dir" "$view" "$stage/3tched-fs" --transaction
+        "$SCRIPT_DIR/fuse-swap.sh" "$dir" "$view" "$stage/3tched-fs" --transaction "$adapter"
     done
 }
 

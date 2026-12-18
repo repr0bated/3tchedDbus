@@ -33,7 +33,7 @@ rebuild the 3tched base to begin this list.
   - _Requirements: 4.1, 4.2, 4.3, 4.4, 4.5_
 
 - [ ] 5. Keep the shared sockets on their owners
-  - Chat connects to the one lungs socket and does not bind another.
+  - Keep `CallerV1` binding and `PluginV1.CallWithOperationId` in the mount daemon. Do not add a chat listener.
   - Chat uses 3tchedFS as disk I/O.
   - The network is not given chat, the binary, or the gate.
   - _Requirements: 5.1, 5.3, 5.4, 5.5_

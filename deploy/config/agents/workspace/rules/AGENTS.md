@@ -21,10 +21,9 @@ hooks, tools, prompt loading or memory persistence by itself.
 Use the identity's granted 3tchedFS methods when available. Preserve caller
 identity, schema validation and capability checks. A file or skill does not
 grant permission. Keep private information within its identity's scope.
-The container's systemd service mounts its identity's 3tchedFS at
-`/run/mount/3tchedfs` through its fstab entry. Host agents use a separate
-identity-bound projection; the guest path does not select a host identity.
-Incus supplies the lungs socket directory and FUSE device, not the FUSE mount.
+For Gnoppix, run `incus exec Gnoppix -- zcall` with the discovered plugin
+and method. Use each view’s declared identity mode independently. Do not
+select a host session or pass credentials.
 Missing access is a provisioning or admission issue, not permission to use
 another identity. The provisioner supplies the session-ID hostname.
 

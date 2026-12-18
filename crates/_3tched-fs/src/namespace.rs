@@ -20,7 +20,6 @@ pub enum MountIdentity {
         session: String,
     },
     GuestKernel,
-    Credential,
     /// Bound in-process to one container identity by the hosting executor
     /// process (the container is the identity; see MountIdentity docs in
     /// fuse_fs::LocalExecutor). No credential is held by this mount.
@@ -97,9 +96,9 @@ pub struct Namespace {
     /// SHM state directory for live reads (`/dev/shm/opdbus/state`).
     /// Only used for view mounts; workspace mounts use frozen COW objects.
     pub state_dir: Option<std::path::PathBuf>,
-    /// Lungs mounts belong to one identity and expose a `call` file per
+    /// CallRoute mounts belong to one identity and expose a `call` file per
     /// method, so a write is that identity's canonical call.
-    pub lungs: bool,
+    pub callable: bool,
     pub mount_identity: MountIdentity,
     pub instance_uuid: Option<String>,
     pub local_call_owner_uid: Option<u32>,
@@ -135,14 +134,14 @@ pub enum NodeKind {
         pointer: String,
     },
     Symlink(String),
-    /// Lungs control file. A complete JSON write, flushed on close, is
+    /// CallRoute control file. A complete JSON write, flushed on close, is
     /// validated against the sealed method schema and dispatched as the
     /// mount's identity. Nothing is stored in the file itself.
     CallFile {
         plugin_id: String,
         method: String,
     },
-    /// Lungs-only opaque full-duplex carrier. The mounted filesystem owns the
+    /// CallRoute-only opaque full-duplex carrier. The mounted filesystem owns the
     /// descriptor lifetime; bytes are neither synthetic files nor plugin state.
     DuplexStream {
         plugin_id: String,
@@ -167,26 +166,26 @@ impl Namespace {
         Self::build_with(store, target, state_dir, false)
     }
 
-    /// A live view for one identity, with a lungs `call` file per method.
-    pub fn build_lungs(
+    /// A live view for one identity, with a `call` file per method.
+    pub fn build_callable(
         store: &ObjectStore,
         target: ProjectionTarget,
         state_dir: &std::path::Path,
     ) -> Result<Self> {
         if !matches!(target, ProjectionTarget::View(_)) {
-            bail!("a lungs mount projects a pinned view, not a workspace");
+            bail!("a callable mount projects a pinned view, not a workspace");
         }
         Self::build_with(store, target, Some(state_dir), true)
     }
 
-    pub fn build_lungs_as(
+    pub fn build_callable_as(
         store: &ObjectStore,
         target: ProjectionTarget,
         state_dir: &std::path::Path,
         surface: Surface,
     ) -> Result<Self> {
         if !matches!(target, ProjectionTarget::View(_)) {
-            bail!("a lungs mount projects a pinned view, not a workspace");
+            bail!("a callable mount projects a pinned view, not a workspace");
         }
         Self::build_with_catalog_as(
             store,
@@ -218,13 +217,13 @@ impl Namespace {
         store: &ObjectStore,
         target: ProjectionTarget,
         state_dir: Option<&std::path::Path>,
-        lungs: bool,
+        callable: bool,
     ) -> Result<Self> {
         Self::build_with_catalog(
             store,
             target,
             state_dir,
-            lungs,
+            callable,
             std::path::Path::new(crate::source::DEFAULT_CATALOG_DIR),
         )
     }
@@ -233,17 +232,17 @@ impl Namespace {
         store: &ObjectStore,
         target: ProjectionTarget,
         state_dir: Option<&std::path::Path>,
-        lungs: bool,
+        callable: bool,
         catalog_dir: &std::path::Path,
     ) -> Result<Self> {
-        Self::build_with_catalog_as(store, target, state_dir, lungs, catalog_dir, Surface::Our)
+        Self::build_with_catalog_as(store, target, state_dir, callable, catalog_dir, Surface::Our)
     }
 
     pub fn build_with_catalog_as(
         store: &ObjectStore,
         target: ProjectionTarget,
         state_dir: Option<&std::path::Path>,
-        lungs: bool,
+        callable: bool,
         catalog_dir: &std::path::Path,
         surface: Surface,
     ) -> Result<Self> {
@@ -257,7 +256,7 @@ impl Namespace {
         };
         let live = workspace.is_none() && state_dir.is_some();
         let mut builder =
-            NamespaceBuilder::new(target.clone(), state_dir.map(|p| p.to_path_buf()), lungs);
+            NamespaceBuilder::new(target.clone(), state_dir.map(|p| p.to_path_buf()), callable);
         builder.namespace.surface = surface;
         builder.namespace.declare_catalog_dir(catalog_dir)?;
         builder.object_hashes = workspace
@@ -272,7 +271,7 @@ impl Namespace {
         // Startup and static traversal never acquire the state transaction lock.
         let live_values: BTreeMap<String, Value> = BTreeMap::new();
         builder.add_root_metadata(&view, workspace.as_ref())?;
-        if lungs && workspace.is_none() && surface == Surface::Our {
+        if callable && workspace.is_none() && surface == Surface::Our {
             builder.add_file(ROOT_INO, crate::publication::NODE, FileSource::Publications, None)?;
         }
 
@@ -407,8 +406,8 @@ impl Namespace {
                     },
                     None,
                 )?;
-                if lungs {
-                    builder.add_lungs_files(method_dir, plugin_id, method_name)?;
+                if callable {
+                    builder.add_call_files(method_dir, plugin_id, method_name)?;
                 }
                 builder.add_symlink(
                     root_methods_dir,
@@ -441,7 +440,7 @@ impl Namespace {
                     },
                     None,
                 )?;
-                if lungs {
+                if callable {
                     builder.add_duplex_stream(stream_dir, plugin_id, stream_name)?;
                 }
                 builder.add_symlink(
@@ -488,16 +487,6 @@ impl Namespace {
     }
 
     /// Public mount declaration, never a credential or inferred identity.
-    /// The caller supplies only the socket mount's declared session selector.
-    pub fn declare_socket_session(&mut self, session: &str) -> Result<()> {
-        self.declare_mount_mode(
-            MountIdentity::HostSession {
-                session: session.to_owned(),
-            },
-            None,
-        )
-    }
-
     pub fn declare_mount_mode(
         &mut self,
         identity: MountIdentity,
@@ -525,7 +514,7 @@ impl Namespace {
             store,
             self.target.clone(),
             self.state_dir.as_deref(),
-            self.lungs,
+            self.callable,
             &self.declared_catalog_dir,
             self.surface,
         )?;
@@ -562,9 +551,9 @@ impl Namespace {
             .get(&ROOT_INO)
             .and_then(|children| children.get(&OsString::from("operations")))
             .context("operations directory is missing")?;
-        let lungs = self.lungs;
+        let callable = self.callable;
         let mut builder = NamespaceBuilder::rehydrate(self.clone());
-        builder.attach_threetched(plugins, operations, surface, lungs)?;
+        builder.attach_threetched(plugins, operations, surface, callable)?;
         *self = builder.finish();
         Ok(())
     }
@@ -895,7 +884,7 @@ impl NamespaceBuilder {
         }
     }
 
-    fn new(target: ProjectionTarget, state_dir: Option<std::path::PathBuf>, lungs: bool) -> Self {
+    fn new(target: ProjectionTarget, state_dir: Option<std::path::PathBuf>, callable: bool) -> Self {
         let root = Node {
             ino: ROOT_INO,
             parent: ROOT_INO,
@@ -910,7 +899,7 @@ impl NamespaceBuilder {
                 children: HashMap::from([(ROOT_INO, BTreeMap::new())]),
                 target,
                 state_dir,
-                lungs,
+                callable,
                 mount_identity: MountIdentity::Unbound,
                 instance_uuid: None,
                 local_call_owner_uid: None,
@@ -933,7 +922,7 @@ impl NamespaceBuilder {
         plugins_parent: u64,
         operations_parent: u64,
         surface: Arc<crate::threetched_surface::ThreetchedSurface>,
-        lungs: bool,
+        callable: bool,
     ) -> Result<()> {
         self.namespace.threetched_surface = Some(surface);
         let commands: Vec<String> = self
@@ -1023,8 +1012,8 @@ impl NamespaceBuilder {
                 },
                 None,
             )?;
-            if lungs {
-                self.add_lungs_files(method_dir, plugin_id, &command)?;
+            if callable {
+                self.add_call_files(method_dir, plugin_id, &command)?;
             }
             self.add_symlink(
                 root_methods_dir,
@@ -1039,12 +1028,12 @@ impl NamespaceBuilder {
     pub fn build_with_threetched_surface(
         view_id: String,
         surface: crate::threetched_surface::ThreetchedSurface,
-        lungs: bool,
+        callable: bool,
     ) -> Result<Namespace> {
-        let mut builder = NamespaceBuilder::new(ProjectionTarget::View(view_id), None, lungs);
+        let mut builder = NamespaceBuilder::new(ProjectionTarget::View(view_id), None, callable);
         let plugins = builder.add_dir(ROOT_INO, "plugins")?;
         let operations = builder.add_dir(ROOT_INO, "operations")?;
-        builder.attach_threetched(plugins, operations, Arc::new(surface), lungs)?;
+        builder.attach_threetched(plugins, operations, Arc::new(surface), callable)?;
         Ok(builder.namespace)
     }
 
@@ -1211,7 +1200,7 @@ impl NamespaceBuilder {
         )
     }
 
-    fn add_lungs_files(&mut self, method_dir: u64, plugin_id: &str, method: &str) -> Result<()> {
+    fn add_call_files(&mut self, method_dir: u64, plugin_id: &str, method: &str) -> Result<()> {
         self.add_node(
             method_dir,
             "call",

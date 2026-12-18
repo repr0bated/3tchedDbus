@@ -61,7 +61,7 @@ Blocker_Records instead of working around them:
 1. **No Chat_Route location satisfies Requirement 13 on either
    Deployment_Target.** A SvelteKit server route needs an HTTP listener. The
    Identity_Container may expose no listening port (Cockpit_Spec 19.3) and
-   has only the Lungs_Socket to the host. The Host_Dashboard browser may
+   has only the Plugins_Bus to the host. The Host_Dashboard browser may
    reach only Door_8090 (`PluginService/CallMethod`) or the Op_Web_Connector,
    and both forward only to sealed plugin methods. Hosting the Chat_Route
    behind either would mean a new plugin in op-dbus, which is pinned. The
@@ -84,7 +84,7 @@ Blocker_Records instead of working around them:
 A fourth fact limits live feeds. A mount must exist before the Chat_Route can
 read one (B-01, B-02). Browser delivery uses the custom Vercel AI SDK
 transport over gRPC-Web (Requirement 32). The existing ingress-to-TypeScript
-connection is unresolved (D-45, B-24); the Lungs_Socket's existence does not
+connection is unresolved (D-45, B-24); the Plugins_Bus's existence does not
 establish a gRPC hop. Any required pinned mux change needs its own
 authorization. The 2026-11-08 EMQX approval stays on record and is not the
 chat path (D-37). The gallery schema change is authorized, not yet applied
@@ -115,7 +115,7 @@ sha256.
 |---|---|---|
 | `crates/threetched-fs/src/main.rs` | `Command::Call { plugin, method, --mount, --expected-session, --guest-kernel, --args, --args-file, --confirm-side-effects }`, `Command::Describe`, `Command::Invoke` | WT: `--guest-kernel` and optional `--expected-session` on `describe` exist only in the working tree |
 | `crates/threetched-fs/src/mounted.rs` | `MountedNamespace::{open, open_for_mode, verify, describe, method_decl, call}`, `terminal_receipt`, `MountedDiagnostic` | clean |
-| `crates/threetched-fs/README.md` | lungs bridge admission; "Lost replies and cancellation never imply that retrying is safe; recover the operation through the declared ... `get_method_receipt` method"; namespace layout | WT |
+| `crates/_3tched-fs/README.md` | `CallerV1` binding, `PluginV1` admission, same-handle receipts and recovery via `_3tched_fs.get_method_receipt`; namespace layout | WT |
 | `crates/threetched-fs/src/model.rs` | `MethodDecl { name, args, returns, side_effect, idempotent, required_capability, subid }`, `SideEffect { Read, Mutation }` | not re-checked |
 | `crates/op-state-store/src/method_receipt.rs` | `MethodExecutionReceipt { success, operation_id, outcome, event_id, event_hash, terminal_event_id, terminal_event_hash, plugin_id, method, result }`, `GetMethodReceiptInput { operation_id }`, `MethodReceiptRecovery` | clean |
 | `crates/op-execution-tracker/src/record.rs` | `ExecutionRecord { id, prev_hash, exec_hash, ... }`, `verify_integrity`, `hash_execution` | clean |
@@ -152,9 +152,9 @@ tree for HEAD content.
 Facts from the owner brief that this design relies on but did not observe:
 live sealed catalog generation 144 contains `threetched` and `chat_router`
 and no `tched_router`; op-web serves static UI on `:8080` and forwards
-gRPC-Web to `10.0.0.2:8090`; the Lungs_Socket is
-`/run/opdbus/lungs/lungs.sock` on the host and `/run/3tched-lungs.socket` in
-the guest; there is no in-container egress. Each must be re-observed into the
+gRPC-Web to `10.0.0.2:8090`; the Plugins_Bus is at
+`unix:path=/run/opdbus/bus/plugins.sock` for Incus mount daemons.
+Record the observed transport and guest egress separately in the
 Runtime_Record before a task relies on it (Requirement 1).
 
 ## Architecture
@@ -1396,8 +1396,7 @@ symbol whose name contains `MCP` (Requirement 3.5).
   files. The FUSE engine supplies the existing backend channel; the route
   neither spawns the CLI nor connects directly to that channel.
 - **Sources:** Cockpit_Spec 19.3 and 11.4; requirements 13.x; owner brief
-  facts on op-web and Door_8090; `threetched-fs/README.md` (WT) on the lungs
-  bridge. Read 2026-11-08.
+  facts on op-web and Door_8090; `crates/_3tched-fs/README.md` on mount admission.
 
 ### D-07 Egress_Path per Deployment_Target
 
@@ -1411,9 +1410,9 @@ symbol whose name contains `MCP` (Requirement 3.5).
   `<mount>/view.json`, the pinned catalog and mounted method declarations
   directly in the Chat_Route process. Re-verify the mount around calls.
   CLI `describe` is reference material, not a product discovery transport.
-  `mount_identity.kind` decides the target:
-  `guest_kernel` is Identity_Container, `host_session` is Host_Dashboard.
-  `credential` and `unbound` are refused. The mount path comes only from the
+  Read `mount_identity.kind` independently for each view. `guest_kernel`
+  and `container_bound` identify container bindings; `host_session` identifies
+  a host session. Refuse `unbound`. The mount path comes only from the
   host binding, which must equal the profile's `mount_paths` entry for the
   same View_Kind. Both views are observed this way (D-35).
 - **Reason:** the pinned `MountedNamespace::open_with_mode_and_probe`
@@ -1856,7 +1855,7 @@ reference to the grant file or `op-grants-materializer`), `check-pins.ts`
   for schema and state delivery, on the private local endpoint
   `127.0.0.1:9000`. This is an owner exception to the steering line "no new
   control plane", for EMQX only. Every other steering rule still applies: no
-  new inbound door, the Lungs_Socket stays the container's only host
+  new inbound door, the Plugins_Bus stays the container's only host
   channel, the Secret_Guard rules, identity enforcement, and pinned op-dbus
   stays read-only. The authorization does **not** authorize any change to
   pinned op-dbus; each pinned change listed in B-16 to B-19 needs its own
@@ -2149,8 +2148,8 @@ Read from `crates/_3tched-fs/src/mounted.rs` at `/srv/git/odbus-verified` HEAD `
 - **FUSE:** every op-dbus call, including identity, tools, feeds and gallery staging, uses local file I/O (D-44). The SDK transport is not an alternative op-dbus execution path.
 - **Existing ingress:** the browser cannot perform mounted file I/O. It uses the Chat_Link on the existing Door_8090 or Op_Web_Connector path allowed by Requirement 13. The source previously inspected places the TLS service set in `grpc_server.rs::build_operation_routes`; it includes StateSync, PluginService and EventChainService. Its `ChatService` is legacy and fails closed, not a usable replacement chat path.
 - **SDK boundary:** the production host adapter maps protobuf requests to Chat SDK intake and AI SDK output to Chat_Link frames. Internal Fetch objects do not imply an HTTP/SSE browser endpoint. All outbound items still pass through Secret_Guard.
-- **Unresolved Mux_Hop (B-24):** record the exact endpoint, wire protocol, owner, permissions and process identities before implementing the ingress-to-TypeScript connection. Adding `.add_service` alone does not establish that connection. The existing `lungs_socket.rs` contract is D-Bus operation transport, not evidence of gRPC carriage; Jev previously assigned 0.20 to that claim. Do not equate Door_8090 with the Lungs_Socket.
-- **Socket and authorization boundary:** the Chat_Route opens no listener. If a local socket is required, only the existing Lungs_Socket is permitted, with the route as client, and its protocol must first support the required hop. No second socket or D-Bus chat forwarder is authorized. A required pinned mux change remains proposed until separately authorized under Requirement 32.9; this spec correction and OA-2026-11-09-GALLERY-SCHEMA do not authorize it.
+- **Unresolved Mux_Hop (B-24):** record the exact endpoint, wire protocol, owner, permissions and process identities before implementing the ingress-to-TypeScript connection. Adding `.add_service` alone does not establish that connection. The Plugins_Bus carries D-Bus operations, not gRPC-Web. Do not equate it with Door_8090.
+- **Socket and authorization boundary:** the Chat_Route opens no listener. Only the mount daemon uses the Plugins_Bus. No second socket or D-Bus chat forwarder is authorized. A required pinned mux change remains proposed until separately authorized under Requirement 32.9; this spec correction and OA-2026-11-09-GALLERY-SCHEMA do not authorize it.
 - **Model_Provider:** separate from the browser RPC transport and op-dbus calls. Egress remains unnamed (D-07, B-06, B-07).
 
 ### D-46 Generated elements
@@ -2201,7 +2200,7 @@ timestamp before relying on them. "Held" lists the work that stays proposed.
 | ID | Operation / item | Caller | Missing capability or policy | Error or evidence | Observed | Held |
 |---|---|---|---|---|---|---|
 | B-01 | `mount-3tchedfs` host view | host operator | sealed catalog lacks `tched_router`; op-dbus source fix exists, not deployed | "selected plugin '…' is absent from the sealed catalog" (string at `main.rs` capture path) | reported | every task needing a host 3tchedFS view (1.11) |
-| B-02 | 3tchedFS mount and Lungs_Socket for the current user | Implementer | none mounted | Cockpit_Spec discovery | reported | every task running the Chat_Interface under any Branch (1.8) |
+| B-02 | 3tchedFS mount and Plugins_Bus for the current user | Implementer | none mounted | Cockpit_Spec discovery | reported | every task running the Chat_Interface under any Branch (1.8) |
 | B-03 | 3tchedW3_Identity | Implementer | identity absent | Cockpit_Spec discovery | reported | 3tchedW3 deployment tasks |
 | B-04 | Chat_Route location, Host_Dashboard | design | no pre-existing hop from browser to a Chat_Route (13.4, 13.2) | D-06 analysis | 2026-11-08 design | Host_Dashboard Chat_Route tasks (13.5) |
 | B-05 | Chat_Route location, Identity_Container | design | no inbound door (13.2, 13.3, Cockpit_Spec 19.3) | D-06 analysis | 2026-11-08 design | Identity_Container Chat_Route tasks (13.5) |
@@ -2219,7 +2218,7 @@ timestamp before relying on them. "Held" lists the work that stays proposed.
 | B-17 | grant-based ExHook gate per plugin | design | pinned op-dbus change needing its own Owner_Authorization: pinned `wake_doorbell::authorize` checks only "live sled derives client id" and admits any filter starting with the schema or state prefix, so `opdbus/schema/#` shows every plugin's schema to every live identity; no `required_capability` check; no revocation republish | `wake_doorbell.rs` lines 169-218 at `154a1b9` | 2026-11-08 design | opening any feed (D-39) |
 | B-18 | View_Kind in feed topics | design | pinned op-dbus change: pinned topics `opdbus/schema/<plugin>` and `opdbus/state/<plugin>` carry neither View_Kind nor owner key | `emqx.rs` lines 62-70 | 2026-11-08 design | view-separated feeds (D-39, steering `naming-3tched-threetched.md`) |
 | B-19 | relay from the EMQX-gated subscription to tonic-web `StateSync/Subscribe` | design | pinned op-dbus change: `StateSync::subscribe` is fed from `mutation_engine.change_tx()` and the public SHM snapshot, emits whole PluginSchemas, and has no EMQX link; relay admission to EMQX as the caller's owner key is undesigned (one-time OIA1) | `grpc_server.rs` line 1557 onward at `154a1b9` | 2026-11-08 design | Feed_Consumer enablement (D-40) |
-| B-20 | feeds for an Identity_Container Chat_Route or Chat_UI | design | no existing path: the Lungs_Socket carries operation-file calls only; `127.0.0.1:9000`, EMQX listeners and Door_8090 are host loopback or forbidden from the container (13.3); an Incus proxy device is forbidden (13.7) | D-06, Cockpit_Spec 19.3, 11.4 | 2026-11-08 design | container feed tasks; containers use `describe` and pin checks only |
+| B-20 | feeds for an Identity_Container Chat_Route or Chat_UI | design | no existing path: a Plugins_Bus connection does not authorize feeds; `127.0.0.1:9000`, EMQX listeners and Door_8090 are host loopback or forbidden from the container (13.3); an Incus proxy device is forbidden (13.7) | D-06, Cockpit_Spec 19.3, 11.4 | 2026-11-08 design | container feed tasks; containers use `describe` and pin checks only |
 | B-21 | server-side Secret_Guard and identity equality for direct-to-browser feeds | owner | Requirement 5.6 requires the server-side guard before any byte reaches the Chat_UI, but the owner flow sends feeds from Door_8090 to the browser without the Chat_Route; the Door_8090 caller may differ from the Bound_Identity; the requirements do not mention feeds | D-41 | 2026-11-08 design | Feed_Consumer enablement; may need a return to requirements |
 | B-22 | port `127.0.0.1:9000` collision | Implementer | runtime observation pending: `fwd-mail-php-9000/run` waits for and relays to `127.0.0.1:9000` (PHP-FPM) while op-grpc-bridge binds ExHook there | `deploy/runit/fwd-mail-php-9000/run` lines 4, 14, 15; `deploy/runit/op-grpc-bridge/run:158` (pinned) | reported (owner `ss -ltnp` shows a listener on `127.0.0.1:9000`; owner not recorded) | every task relying on the ExHook endpoint |
 | B-23 | pinned baseline drift for EMQX | owner | `/srv/git/odbus-verified` HEAD `a2773e1` is ahead of pinned `154a1b9`; at HEAD the ExHook provider is `runtime_mqtt*`, which denies every `opdbus/` topic except the exact own wake topic, and states "MQTT never carries state" (`runtime_mqtt.rs:5`), contrary to owner input (1) unless state feeds stay hints; the 2026-09-19 decision in `wake_doorbell.rs` ("no authoritative state on the broker") needs reconciling with the 2026-11-08 input | `git rev-parse HEAD`; `runtime_mqtt_auth.rs:233-244` | 2026-11-08 design | every feed task until the Baseline_Record re-pins and the owner reconciles |
@@ -2227,7 +2226,7 @@ timestamp before relying on them. "Held" lists the work that stays proposed.
 | B-25 | json_render_gallery content schema | Implementer | authorized, not applied; Candidate and CatalogEntry differ and neither holds Svelte source | json_render_gallery.rs at a2773e1 | 2026-11-09 design | staging and promotion tasks (33.11, 33.17) |
 | B-26 | Chat_Link path for an Identity_Container | design | no path recorded | D-43, D-45 | 2026-11-09 design | Identity_Container Plugin_Feed tasks (26.7) |
 | B-27 | deployed 3tchedFS mount-contract parity | Implementer | deployed mounts' `.3tchedfs.json` omits `surface`, which current `namespace.rs:626` emits; the Chat_Route refuses them with `identity-mismatch` (no check weakened) | Status, "Backend replacement verification — 2026-11-09"; on 2026-11-09 a later host `mount` listing showed no `fuse.3tchedFS` mount | 2026-11-09 | every live Branch task; supersedes mount presence (B-02) as the first gate once a mount exists |
-| B-28 | Door_8090 and Lungs_Socket identity | owner | the owner states "lungs and door are the same"; pinned source shows the Lungs_Socket is D-Bus operation transport, not gRPC-Web | glossary Door_8090, D-45 | 2026-11-09 | any design that routes the Chat_Link through the Lungs_Socket |
+| B-28 | Door_8090 and local operation transport | owner | One admission boundary does not make D-Bus a gRPC-Web endpoint | glossary Door_8090, D-45 | 2026-11-09 | any design that routes the Chat_Link through the Plugins_Bus |
 | B-31 | caller check through the mount (32.13) | design | which Operation_File, if any, the mounted views expose for checking the Chat_UI caller; the Chat_Route implements no check of its own (owner 2026-11-09: "everything should call through fusefs"). Context observed 2026-11-09: decoy `op-decoy-issuer` `--listen 10.0.0.1:51888 --iface wg-opdbus`; `wg-opdbus` peers `10.0.0.5/32`, `10.0.0.8/32` | discovery-pending (needs a mount, B-27) | 2026-11-09 | Chat_Endpoint admission (32.13) |
 | B-32 | (resolved 2026-11-09 by D-48: gate in the mount) Schema_Feed gating location | owner | Requirement 25 places the gate in the Chat_Route, which conflicts with 32.13 (no checks of its own); neither the mount nor the bridge gates schemas per caller today. Source at `52a58d3`: 3tchedFS serves every sealed plugin's `input.schema.json` at mode 0444 (`fuse_fs.rs` test `zero_ttl_private_calls_and_public_schema`), while `call` is 0600; bridge `PluginService/GetSchema` (`grpc_server.rs:1923`) returns the schema for any `plugin_id` with no identity or capability check in the handler; `StateSync/Subscribe` (`:1554`) verifies identity but reads `read_public_state_snapshot` for caller-chosen plugins with no capability filter; `CallMethod` enforces `enforce_bridge_capability` per call. Options: gate in the mount (op-dbus change), or treat schemas as public and gate only calls and state | 2026-11-09 | Schema_Feed tasks (25.1, 25.13) |
 | B-33 | server-side TypeScript assumptions after the Rust Chat_Route | owner | the Chat_Route is now Rust (Requirement 2.8, 32.1), but D-01, D-02 and Requirement 3 still place `ai` (`streamText`), the Chat SDK (`chat`, `@chat-adapter/*`) and `@ai-sdk/anthropic` in the Chat_Route, and Requirement 33.9 compiles Generated_Elements with `svelte/compiler` in the Chat_Route process. Owner, 2026-11-09: "Vercel" means the Vercel AI SDK and Chat SDK, both kept; it does not mean Vercel hosting. Both SDKs therefore run in the TypeScript Chat_UI (the AI SDK as `@ai-sdk/svelte` `Chat` with the custom gRPC-Web transport; the Chat SDK through its Svelte web adapter `@chat-adapter/web/svelte` or another client-side entry, to be confirmed against the installed source), and the Rust Chat_Route emits the AI SDK UI message stream protocol. Still open: which Chat SDK entry point runs in the browser, and where Svelte compilation for Generated_Elements runs | owner 2026-11-09; HANDOFF row "Muse Code — ACTIVE: IDENTITY-CHAT-INTERFACE (Rust crate)" | 2026-11-09 | Model_Provider tasks, Chat SDK intake, Generated_Element compile |
@@ -2984,7 +2983,7 @@ UI as such:
 Tests, linters, formatting checks and smoke fixtures run only on explicit
 owner request (Requirement 17.2). Writing test files is part of the
 implementation tasks; running them is a separate, owner-requested step. No
-test touches a live mount, the Lungs_Socket, Door_8090, the Op_Web_Connector,
+test touches a live mount, the Plugins_Bus, Door_8090, the Op_Web_Connector,
 a Model_Provider, a container or a grant. No Cargo command is part of this
 strategy.
 
@@ -3078,7 +3077,7 @@ item below. Each threat is handled by decisions already recorded above.
   rules in the D-18 encodings, including values split across stream chunks
   (15-byte hold-back). Detection or a guard failure blocks the whole item
   (fail closed). Credential-bearing requests are refused at intake (5.8).
-  The runner never passes a SID1 file or lungs flags (5.10). Credential
+  The runner never passes a SID1 file or mount identity override (5.10). Credential
   values returned by sealed methods are registered and redacted before use
   (D-33); the residual risk that the process briefly holds a fresh SID1 after
   `refresh_credential` is recorded there. The Provider_Credential lives
@@ -3189,7 +3188,7 @@ content hash, plugin `version`, manifest `catalog_hash`/`generation` (73 on anti
 | B-31 | caller check, if any, as an Operation_File through the mount | Chat_Endpoint admission (32.13) | Chat_Route hosting (32.7, 32.8) |
 | D-47 (B-29) | Generated_Element containment | Generated_Element registration |
 | B-27 | deployed mount-contract parity (`surface` field) | every live Branch task |
-| B-28 | Door_8090 versus Lungs_Socket endpoints | Chat_Link routing through the Lungs_Socket |
+| B-28 | Door_8090 versus Plugins_Bus endpoints | Chat_Link routing through the Plugins_Bus |
 | D-06 | where the TypeScript Chat_Route process runs, per Deployment_Target | Deployment_Target process tasks (13.5) |
 
 PROPOSED-DEFAULT decisions that may still change code: D-01, D-16, D-19, D-20 (every other ChatMode = 5), D-21, D-22, D-24, D-26, D-28, D-29, D-33, D-34. DECIDED: D-02 (retain both SDKs; integration sub-check remains open), D-03 (custom gRPC-Web transport), D-42 (gallery schema authorization), D-43 (feed path, except unchosen bounds), D-44 (file I/O sequence), D-45 (preserve Tonic's backend role; actual hosting contract remains open), D-46 (generated elements). D-37 remains the historical EMQX authorization and is not the chat path. D-38 to D-41 do not govern implementation where they conflict with D-43.
@@ -3270,7 +3269,7 @@ the tracker record before admission and moves it through `Checking ->
 ReadyForAdmission -> (call_owned: Running) -> ReceiptCompleted -> Completed`,
 each transition committed by `Runtime::checkpoint_record`
 (`runtime_checkpoint.rs`). Every live entry reaches it (door CallMethod,
-FUSE, lungs, nested calls, exchange point). Docs and code agree.
+FUSE, PluginV1, nested calls, exchange point). Docs and code agree.
 
 **Ingress and egress (owner, 2026-11-22, all tool calls).** The door is the
 sole ingress and the execution tracker the sole egress gate. Every call, any
@@ -3285,7 +3284,7 @@ a tracker commit. The sled is written in the same action as the tracker's
 it right after `apply_committed` (`append_from_tracker`, the sole writer,
 checking the record's terminal proof and session). Audit 2026-11-22: door
 CallMethod/Mutate/BatchMutate/SetProperty (`service_runtime.rs`
-`execute_mutation`), FUSE (`runtime_fuse.rs`), lungs (`runtime_lungs.rs`),
+`execute_mutation`), FUSE (`runtime_fuse.rs`), `PluginV1` (`runtime_plugin_bus.rs`),
 workspace/workflow/agent/cognitive/chat nested calls (`call_nested`) and the
 exchange point all enter `Runtime::call`; the only bypass found was the FUSE
 pre-dispatch fallback (`call_owned` without a `ReceiptCompleted` commit), now

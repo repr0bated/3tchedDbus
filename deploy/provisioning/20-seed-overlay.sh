@@ -14,7 +14,7 @@ ro=$(btrfs property get -ts "$SEED_DIR" ro | cut -d= -f2)
 if [ "$ro" = true ]; then
   [ "${UNSEAL:-0}" = 1 ] || fail "$SEED_NAME is sealed; set UNSEAL=1 to reopen it"
 fi
-for b in "$BIN_3TCHED_FS" "$BIN_BRIDGE" "$BIN_TUNNEL_DOOR" "$BIN_ACCEPT"; do [ -x "$b" ] || fail "binary $b missing"; done
+for b in "$BIN_3TCHED_FS" "$BIN_BRIDGE" "$BIN_TUNNEL_DOOR" "$BIN_ACCEPT" "$BIN_ZCALL"; do [ -x "$b" ] || fail "binary $b missing"; done
 [ -f "$TRUST" ] || fail "decoy trust store $TRUST missing"
 seed_uuid=$(btrfs subvolume show "$SEED_DIR" | awk '/^[[:space:]]*UUID:/{print $2}')
 for c in $(incus list -f csv -c n status=running); do
@@ -31,12 +31,14 @@ install -d -m 0755 "$R/usr/local/libexec/op-dbus/bin" "$R/usr/local/bin" "$R/etc
 install -m 0755 "$BIN_3TCHED_FS"   "$R/usr/local/libexec/op-dbus/bin/3tched-fs"
 install -m 0755 "$BIN_BRIDGE"      "$R/usr/local/libexec/op-dbus/bin/op-grpc-bridge"
 install -m 0755 "$BIN_TUNNEL_DOOR" "$R/usr/local/libexec/op-dbus/bin/op-tunnel-door"
+install -m 0755 "$BIN_ZCALL"       "$R/usr/local/bin/zcall"
 install -m 0755 "$BIN_ACCEPT"      "$R/usr/local/bin/op-identity-accept"
 chmod 0700 "$R/etc/op-dbus/secrets"
 # 2. seed overlay files from the repo (committed source of truth, read via git show)
 git -C "$REPO" show HEAD:deploy/seed/rootfs/usr/local/libexec/op-dbus/door-tls-init >"$R/usr/local/libexec/op-dbus/door-tls-init"
 chmod 0755 "$R/usr/local/libexec/op-dbus/door-tls-init"
 write_guest_bridge_settings "$R"
+install_guest_ui "$R"
 # 3. NextDNS: official release tarball, checksum pinned
 t=$(mktemp -d)
 # On any exit (including a signal during the chroot apt below): unmount
@@ -79,7 +81,7 @@ fi
 # 5. runit services + stage-1 layout; container DNS through the local nextdns
 install -d -m 0755 "$R/etc/runit/core-services" "$R/etc/runit/runsvdir/default"
 install -m 0644 "$HERE/runit/core-services/90-opdbus.sh" "$R/etc/runit/core-services/90-opdbus.sh"
-for s in opdbus-lo door-tls-init 3tchedfs threetchedfs op-grpc-bridge op-tunnel-door nextdns; do
+for s in opdbus-lo door-tls-init 3tchedfs threetchedfs op-grpc-bridge nextdns; do
   rm -rf "$R/etc/sv/$s"; cp -a "$HERE/runit/$s" "$R/etc/sv/$s"
   ln -sfn "/etc/sv/$s" "$R/etc/runit/runsvdir/default/$s"
 done

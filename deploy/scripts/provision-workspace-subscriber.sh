@@ -14,7 +14,7 @@
 #     [--image ALIAS|FINGERPRINT] [--storage POOL] [--no-start]
 # LABEL is display metadata; use the server-assigned name from the receipt.
 # Reuse the SAME operation UUID after interruption; no automatic fresh ID.
-# Preparation requires an existing trusted identity-roots pool/3tched-lungs
+# Preparation requires an existing trusted identity-roots pool/3tched-bus
 # profile, the configured chatbot key and mounted caller identity_sled.write.
 # No credential/grant mutation, native-create fallback, storage member change
 # or identity adoption occurs during --prepare-container. Root restoration
@@ -246,22 +246,22 @@ provision_system_container() (
     client=$(realpath -e -- "${_3TCHED_FS:-/usr/local/libexec/op-dbus/bin/3tched-fs}")
     [[ -f $client && -x $client ]] || die 'mounted client unavailable'
     root_path "$client"
-    lungs_mount=${OP_3TCHEDFS_MOUNT:-/run/mounts/3tchedFS}
+    control_mount=${OP_3TCHEDFS_MOUNT:-/run/mounts/3tchedFS}
     # Mutations use this caller's mounted identity. Native observations below
     # are explicit host-maintenance readback, not a fallback after denial.
     namespace_pin() {
-        [[ $(findmnt -rn -M "$lungs_mount" -o FSTYPE) == fuse.3tchedFS ]] || return 1
-        findmnt -rn -M "$lungs_mount" -o ID || return "$?"
+        [[ $(findmnt -rn -M "$control_mount" -o FSTYPE) == fuse.3tchedFS ]] || return 1
+        findmnt -rn -M "$control_mount" -o ID || return "$?"
         timeout --kill-after=5s 30s jq -ce 'select(.format=="3tchedfs/1" and .mount_identity.kind=="host_session" and .mount_identity.session==.session_id) |
             select(.session_id|type=="string" and length>0) |
             {instance_uuid,session_id,source_catalog_hash,source_catalog_generation,view_id}' \
-            "$lungs_mount/.3tchedfs.json"
+            "$control_mount/.3tchedfs.json"
     }
     # The client checks the typed mode as well; capture the declared host SID
     # rather than silently choosing a different principal for --system.
-    expected_session=${OP_3TCHEDFS_EXPECTED_SESSION:-$(jq -er '.session_id|select(type=="string" and length>0)' "$lungs_mount/.3tchedfs.json")}
+    expected_session=${OP_3TCHEDFS_EXPECTED_SESSION:-$(jq -er '.session_id|select(type=="string" and length>0)' "$control_mount/.3tchedfs.json")}
     pin=$(namespace_pin) || die 'operator namespace unavailable'
-    jq -e --arg sid "$expected_session" '.session_id==$sid' "$lungs_mount/.3tchedfs.json" >/dev/null || die 'operator session differs'
+    jq -e --arg sid "$expected_session" '.session_id==$sid' "$control_mount/.3tchedfs.json" >/dev/null || die 'operator session differs'
     assert_namespace() {
         local current
         current=$(namespace_pin) || die 'operator namespace lost; do not retry an uncertain operation'
@@ -281,7 +281,7 @@ provision_system_container() (
     incus_call() {
         local method=$1 args=$2 receipt
         assert_namespace
-        receipt=$(timeout --kill-after=5s 30s "$client" invoke --mount "$lungs_mount" --expected-session "$expected_session" \
+        receipt=$(timeout --kill-after=5s 30s "$client" invoke --mount "$control_mount" --expected-session "$expected_session" \
             --confirm-side-effects --args "$args" "plugins/incus/operations/$method/call") || return "$?"
         assert_namespace
         jq -ce --arg method "$method" 'select(.plugin_id=="incus" and .method==$method) |

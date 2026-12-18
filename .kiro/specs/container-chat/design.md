@@ -44,14 +44,14 @@ graph LR
   subgraph base [3tched, our code]
     Gate[gate, memory, cognitive]
     Fs[3tchedFS]
-    Lungs[one lungs.sock]
+    Plugins[PluginV1 on the shared bus]
   end
   User[end-user browser]
   Net[network, dumb 10.0.0.2:8090]
   Chat --> Bin
-  Chat --> Gate
   Chat --> Fs
-  Chat --> Lungs
+  Fs --> Plugins
+  Plugins --> Gate
   Chat --> User
   Net --> Gate
 ```
@@ -90,7 +90,7 @@ stays unspecified until the owner decides it.
 | threetched binary | Container install on the 3tched base | Models, providers, skills |
 | Gate, memory, cognitive | 3tched | Chat calls across |
 | 3tchedFS | 3tched | Container disk I/O, identity on the mount |
-| lungs.sock | 3tched, one socket | Container connects |
+| `unix:path=/run/opdbus/bus/plugins.sock` | `op-session-bus` runs the bus; the bridge owns `org.opdbus.v1.plugins` | The guest mount binds with `CallerV1.BindCurrentContainer` and calls `PluginV1.CallWithOperationId` on the bound connection |
 | Port 8080 | Not installed as a pass | Must not pass the gate |
 | `10.0.0.2:8090` | Network, dumb | 3tched bridge binds it later |
 

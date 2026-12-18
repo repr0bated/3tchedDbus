@@ -49,8 +49,8 @@
       "path": "crates/op-grpc-bridge/src/chatbot_episode_state.rs"
     },
     {
-      "sha256": "9fc05dc5308c309ea6371d2889bfd126a920feebc0ecae9d97cb37f4a5b16a26",
-      "path": "crates/op-grpc-bridge/src/lungs_socket.rs"
+      "sha256": "9f18be82aba4da32af0d7fa877d93ced6ea59a0efe882e5c22e807e0490c80bf",
+      "path": "crates/op-grpc-bridge/src/runtime_plugin_bus.rs"
     },
     {
       "sha256": "71152d6c0e3dc8c17828748e21cefa2986243441e1a9b7e1ea919d23c88c2d32",
@@ -82,7 +82,7 @@
     },
     {
       "sha256": "9a87b6ad09a9fa98c74dcd6660a924adbc6d450d8853f3f60770bf7ab4a19af9",
-      "path": "crates/op-plugins/src/state_plugins/threetched.rs"
+      "path": "crates/op-plugins/src/state_plugins/chat_router.rs"
     },
     {
       "sha256": "2a589f41be52a20b8bf839381bcb4c5d6bf8e663c9429da758b8e11887c3843b",

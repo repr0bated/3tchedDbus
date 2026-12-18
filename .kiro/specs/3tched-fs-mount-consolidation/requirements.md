@@ -190,8 +190,8 @@ The session found that `fuse.rs` and `_3tched_fs.rs` share approximately 126 ide
 ### Assumptions
 
 - The host has `/dev/fuse` available
-- The operator UID (`human-lungs-call-owner-uid`) remains the same
-- The identity files (`human-lungs-session`, `human-lungs-call-owner-uid`) remain in `/etc/op-dbus/`
+- Preserve the operator UID and the root-protected host session and call-owner selectors in `/etc/op-dbus/`.
+- Bind the mount daemon through `CallerV1` before dispatching via `PluginV1.CallWithOperationId`.
 - The threetched plugin remains in the sealed catalog with its existing blob
 
 ---

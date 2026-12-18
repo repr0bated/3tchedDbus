@@ -3,7 +3,7 @@
 # Capture locally even when the owned remote sync cannot advance.
 set -eu
 exec 2>&1
-session_file=/etc/op-dbus/human-lungs-session
+session_file=/etc/op-dbus/human-session
 # Separate sync consent from the chatbot's filesystem-helper opt-in.
 marker=/etc/op-dbus/notebook-sources-sync.enabled
 status_dir=/run/opdbus/notebook-sync

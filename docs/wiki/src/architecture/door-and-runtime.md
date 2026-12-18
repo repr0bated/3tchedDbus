@@ -13,7 +13,7 @@ call, whatever its origin, enters `Runtime::call` in
 `crates/op-grpc-bridge/src/runtime.rs`:
 
 - door `CallMethod`, `Mutate` and `SetProperty`
-- 3tchedFS call files and the lungs socket
+- 3tchedFS call files and `PluginV1.CallWithOperationId` on the shared plugins bus
 - agents, workflows and workstacks
 - nested calls and the exchange point
 

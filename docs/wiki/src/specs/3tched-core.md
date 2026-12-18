@@ -36,6 +36,6 @@ Open tasks (first line of each, up to 20):
 
 - 1. Fail a bridge build that has no 3tchedFS
 - 2. Keep the gate on 3tched and deny host callers
-- 3. Keep one lungs socket
+- 3. Keep one shared plugins bus
 - 4. Refuse ownership that belongs to the other two repos
 

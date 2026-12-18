@@ -61,10 +61,8 @@ Other glossary:
 - **Door** — TLS gRPC `:8090` in `op-grpc-bridge` (`operation.v1.PluginService/CallMethod`
   + interceptor); browsers reach it via op-web's same-origin gRPC-Web connector
   (`crates/op-web/src/door_proxy.rs`).
-- **Mount / lungs** — an identity-bound 3tchedFS mount. A `TypedFuse` mount is configured
-  as a daemon with a `Lungs` mode: `Socket { path, session }` (host-session) or
-  `Credential { bus_address, credential: PathBuf }` (a **credential-file path baked into
-  the mount daemon** — NOT a per-request identity argument). `MountedNamespace::open`/
+- **Mount** — an identity-bound 3tchedFS mount. The `CallerV1` binding belongs
+  to the connection, not the request. `MountedNamespace::open`/
   `open_for_mode` OPEN and VERIFY an existing mount; they do not create or rebind one.
 - **Sealed blob / catalog** — `/dev/shm/opdbus/plugin-blobs/<plugin_id>.<schema_hash16>.blob`;
   `op-blob` is sole writer. A plugin exists ⟺ its blob is in the catalog. Catalog
@@ -416,9 +414,8 @@ Acceptance:
 
 ### R11 — Caller-to-mount lifecycle (resolve before executing)
 The caller→mount lifecycle SHALL be fully specified before the executor is implemented,
-because `Lungs::Credential` is mount-daemon configuration (a credential-file path), not a
-per-request identity, and `MountedNamespace::open_for_mode` opens/verifies an existing
-mount rather than creating or rebinding one.
+because the mount daemon binds the connection before dispatch. The client’s
+`MountedNamespace::open_for_mode` verifies an existing mount; it cannot rebind it.
 
 Acceptance:
 - R11.1 Authoritative lookup: given a verified caller (OIA1/SID1 → principal/session), the
@@ -428,7 +425,7 @@ Acceptance:
   the caller's mount and the supported provisioning path; login/start/stop SHALL NOT add or
   remove Btrfs members (identity-storage invariant) and the executor SHALL NOT create or
   rebind mounts itself.
-- R11.3 Exact caller binding verification SHALL go beyond checking `MountIdentity::Credential`
+- R11.3 Exact caller binding verification SHALL go beyond checking the declared mount
   mode: the mount's declared identity (instance UUID, session/mode, and the verified
   caller) SHALL be cross-checked so a mount cannot be bound to the wrong caller.
 - R11.4 Credential refresh, revocation, concurrent requests, and mount replacement SHALL be

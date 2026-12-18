@@ -110,7 +110,7 @@ read_instance() {
        .status_code==102 and .config["user.opdbus.session_id"]==$sid and
        .config["user.opdbus.wireguard_public_key"]==$key and .config["volatile.uuid"]==$uuid and
        .config["security.privileged"]=="false" and .config["security.protection.shift"]=="true" and
-       .devices.root.pool=="identity-roots" and .profiles==["3tched-lungs"] and
+       .devices.root.pool=="identity-roots" and .profiles==["3tched-bus"] and
        (.devices|type)=="object" and (.expanded_devices|type)=="object"' <<<"$instance" >/dev/null || fail 'stopped container binding differs'
 }
 read_instance
@@ -169,10 +169,10 @@ guest_fstab() {
         }
         {
             if ($1=="3tchedFS" || $1=="threetched" ||
-                $2=="/run/mount/3tchedfs" || $2=="/run/mount/threetched" || $3=="fuse.3tchedFS") {
+                $2=="/run/mounts/3tchedFS" || $2=="/run/mounts/threetched" || $3=="fuse.3tchedFS") {
                 views[$1]++
-                if (!(($1=="3tchedFS" && $2=="/run/mount/3tchedfs") ||
-                      ($1=="threetched" && $2=="/run/mount/threetched")) ||
+                if (!(($1=="3tchedFS" && $2=="/run/mounts/3tchedFS") ||
+                      ($1=="threetched" && $2=="/run/mounts/threetched")) ||
                     $3!="fuse.3tchedFS" || $5!="0" || $6!="0" || (NF>6 && $7 !~ /^#/)) bad=1
                 n=split($4, options, ",")
                 if (n!=6) bad=1

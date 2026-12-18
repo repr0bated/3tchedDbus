@@ -33,9 +33,8 @@ endpoint on the door: MCP Streamable HTTP over TLS only, on its own port by
 default. Behind it there is only FUSE: every tool call becomes one write to
 a `plugins/<p>/operations/<m>/call` file on the caller's mount and one
 receipt read from the same handle. The door never speaks gRPC, D-Bus, or any
-bridge socket itself, and does not depend on the lungs socket. What serves a
-FUSE call behind the mount (the bridge, over D-Bus or gRPC) is not the door's
-concern.
+bridge socket itself. Binding the caller and dispatching `PluginV1` operations
+are the mount daemon’s responsibility.
 
 In scope: tool generation from the mounted operation schemas; two endpoints
 (`/mcp/full` curated, `/mcp/loader` five meta-tools); a toolsets file
@@ -117,8 +116,7 @@ caller's 3tchedFS mount, so that the door adds no second control path.
    `plugins/<encoded-plugin>/operations/<encoded-method>/call` on the mount
    mapped to the caller, write the canonical arguments once, fsync, and read
    the terminal receipt from the same handle.
-2. THE SYSTEM SHALL NOT open any gRPC channel, D-Bus connection or lungs
-   socket.
+2. THE SYSTEM SHALL NOT open a gRPC channel or D-Bus connection from the door.
 3. IF the mount's `.3tchedfs.json` does not declare format `3tchedfs/1` and
    the expected identity mode THEN THE SYSTEM SHALL refuse calls on that
    mount.

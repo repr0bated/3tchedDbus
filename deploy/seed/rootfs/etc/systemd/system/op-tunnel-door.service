@@ -1,5 +1,6 @@
 [Unit]
 Description=Hold the shared door socket and splice the host door into this container's door
+ConditionPathExists=/etc/op-dbus/env/OP_TUNNEL_CONTROL_LEGACY
 After=op-grpc-bridge.service
 StartLimitIntervalSec=0
 
