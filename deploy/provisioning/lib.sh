@@ -10,10 +10,9 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 REPO=${OP_REPO:-$(CDPATH= cd -- "$HERE/../.." && pwd)}
 # These two programs execute on the host. Never execute a guest's copy,
 # a path supplied in the environment, or a binary from a developer checkout.
-PROVISION_BUILD=/opt/op-dbus/current/opt/op-build
-PROVISION_BIN=$PROVISION_BUILD/target/x86_64-unknown-linux-gnu/release
-BIN_ACCEPT=$PROVISION_BIN/op-identity-accept
-BIN_OP_CONTAINER=$PROVISION_BIN/op-container
+PROVISION_BUILD=
+BIN_ACCEPT=op-identity-accept
+BIN_OP_CONTAINER=op-container
 # Official NextDNS client release (github.com/nextdns/nextdns).
 NEXTDNS_VERSION=${NEXTDNS_VERSION:-1.50.2}
 NEXTDNS_SHA256=${NEXTDNS_SHA256:-df65a100940decdd564a37024a8261be566a629c9747a909f70421c616a2575c}
@@ -33,15 +32,18 @@ stopped_guest_root() {
   guest_name=$1
   volume=$POOL_DIR/containers/$1
   R=$volume/rootfs
-  [ "$(realpath -e "$R")" = "$R" ] &&
+  seed_path "$R"
+  [ -d "$R" ] &&
     [ "$(btrfs subvolume show "$volume" | awk '$1=="UUID:" {print $2}')" = "$GUEST_ROOT_UUID" ] &&
     [ "$(btrfs property get -ts "$volume" ro)" = ro=false ] &&
     [ "$(findmnt -rn -T "$R" -o TARGET)" = "$POOL_DIR" ] ||
     fail 'not the approved writable native root'
   guest_uid=$(stat -c %u "$R")
   guest_gid=$(stat -c %g "$R")
+  seed_path "$R/etc/op-dbus/env"
   requires_projection=false
-  if [ -e "$R/etc/op-dbus/env/OP_UI_MOUNT_TRANSPORT" ] || [ -L "$R/etc/op-dbus/env/OP_UI_MOUNT_TRANSPORT" ]; then
+  seed_path "$R/etc/op-dbus/env/OP_UI_MOUNT_TRANSPORT"
+  if [ -e "$R/etc/op-dbus/env/OP_UI_MOUNT_TRANSPORT" ]; then
     requires_projection=true
   fi
   incus --force-local query "/1.0/instances/$1?project=default" |
@@ -54,6 +56,9 @@ stopped_guest_root() {
       and ($uuid | test("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"))
       and $c["volatile.uuid"]==$uuid and .expanded_config["security.idmap.isolated"]=="true"
       and $d.root.type=="disk" and $d.root.pool=="3tched-pool" and $d.root.path=="/"
+      and all(($d | del(.root))[]; ((.path // "") + "/") as $prefix |
+        $prefix=="/" or all("/usr/local/libexec/op-dbus/","/etc/systemd/system/","/etc/sv/","/etc/runit/";
+          . as $managed | (startswith($prefix) or ($prefix | startswith($managed))) | not))
       and ($c["user.opdbus.session_id"] | strings | length>0)
       and ([$d.sled,$d["identity-sled"]] | map(select(.!=null)) |
            length==1 and .[0].type=="disk" and .[0].pool=="3tched-pool" and .[0].path=="/agent/user"
@@ -80,7 +85,8 @@ stopped_guest_root() {
 # Offline maintenance is a transport change, not provisioning a new listener.
 # Never source guest files, execute guest code or follow guest absolute links.
 offline_guest_file() {
-  [ -f "$1" ] && [ "$(realpath -e "$1")" = "$1" ] || fail 'missing or unsafe guest file'
+  seed_path "$1"
+  [ -f "$1" ] && [ "$(stat -c %d "$1")" = "$(stat -c %d "$R")" ] || fail 'missing or unsafe guest file'
 }
 
 # Preserve the existing runit mount helper's catalog, isolation, capture,
@@ -111,11 +117,12 @@ guest_bus_helper() {
 
 offline_runit_layout() {
   enabled=$R/etc/runit/runsvdir/default
-  [ "$(realpath -e "$enabled")" = "$enabled" ] || fail 'unsafe runit service directory'
+  seed_path "$enabled"
+  [ -d "$enabled" ] || fail 'unsafe runit service directory'
   for service in op-grpc-bridge 3tchedfs threetchedfs op-tunnel-door; do
     run=$R/etc/sv/$service/run
     offline_guest_file "$run"
-    [ -x "$run" ] && [ ! -e "${run%/*}/down" ] &&
+    [ -x "$run" ] && [ ! -L "${run%/*}/down" ] && [ ! -e "${run%/*}/down" ] &&
       [ "$(readlink "$R/etc/runit/runsvdir/default/$service")" = "/etc/sv/$service" ] ||
       fail "unrecognized runit owner: $service"
     case $service in
@@ -149,14 +156,15 @@ offline_guest_layout() {
   settings=$R/etc/op-dbus/env
   for dir in "$settings" \
              "$R/usr/local/share/op-browser-ui/assets" "$R/usr/local/libexec/op-dbus/bin" "$R/usr/local/bin"; do
-    [ -d "$dir" ] && [ "$(realpath -e "$dir")" = "$dir" ] || fail 'unsupported guest layout'
+    seed_path "$dir"
+    [ -d "$dir" ] || fail 'unsupported guest layout'
   done
   case $(readlink "$R/sbin") in
     usr/sbin|/usr/sbin) init=$R/usr/sbin/init;;
     '') init=$R/sbin/init;;
     *) fail 'unsupported guest sbin layout';;
   esac
-  [ "$(realpath -e "${init%/*}")" = "${init%/*}" ] || fail 'unsafe guest init directory'
+  seed_path "${init%/*}"
   case $(readlink "$init") in
     /lib/systemd/systemd|/usr/lib/systemd/systemd|../lib/systemd/systemd) boot=systemd;;
     *runit-init|*/runit) boot=runit;;
@@ -199,40 +207,38 @@ offline_guest_layout() {
   offline_guest_file "$R/usr/lib/systemd/systemd"
   [ -x "$R/usr/lib/systemd/systemd" ] || fail 'guest systemd is not executable'
   for dir in "$units" "$units/multi-user.target.wants" "$R/etc/tmpfiles.d"; do
-    [ -d "$dir" ] && [ "$(realpath -e "$dir")" = "$dir" ] || fail 'unsafe systemd directory'
+    seed_path "$dir"
+    [ -d "$dir" ] || fail 'unsafe systemd directory'
   done
   for mount in 3tchedFS threetched threetchedFS; do
     for ext in mount automount; do
       file=$units/run-mounts-$mount.$ext
-      [ ! -e "$file" ] && [ ! -L "$file" ] || fail 'competing guest systemd mount'
+      [ ! -L "$file" ] && [ ! -e "$file" ] || fail 'competing guest systemd mount'
     done
   done
   for unit in op-grpc-bridge 3tchedfs threetchedfs; do
     file=$units/$unit.service
-    # A pinned native opdbus-views disk already owns the first view. Its
-    # guest service can be disabled or absent; do not install or enable it.
-    if [ "$unit" = 3tchedfs ] && [ "$requires_projection" = true ]; then
-      if [ -L "$units/multi-user.target.wants/$unit.service" ]; then
-        [ "$(realpath -m "$file.d")" = "$file.d" ] || fail 'unsafe projected mount overrides'
-        skip=false
-        for override in "$file" "$file.d"/*.conf; do
-          [ -e "$override" ] || continue
-          offline_guest_file "$override"
-          if grep -qxF 'ConditionPathExists=!/etc/op-dbus/env/OP_UI_MOUNT_TRANSPORT' "$override"; then skip=true; fi
-        done
-        [ "$skip" = true ] || fail 'active guest unit competes with the projected mount'
-      fi
-      continue
+    # Preserve a projected primary's enablement and condition. If present,
+    # its dormant launcher still needs the same transport as the active view.
+    seed_path "$file.d"
+    wanted=$units/multi-user.target.wants/$unit.service
+    projected=false
+    if [ "$unit" = 3tchedfs ] && [ "$requires_projection" = true ]; then projected=true; fi
+    if [ "$projected" = true ] && [ ! -L "$wanted" ] && [ ! -e "$wanted" ]; then
+      seed_path "$file"
+      [ -e "$file" ] || continue
+    else
+      case $(readlink "$wanted") in
+        "../$unit.service"|"/etc/systemd/system/$unit.service") ;;
+        *) fail "not an enabled guest $unit.service";;
+      esac
     fi
     offline_guest_file "$file"
-    case $(readlink "$units/multi-user.target.wants/$unit.service") in
-      "../$unit.service"|"/etc/systemd/system/$unit.service") ;;
-      *) fail "not an enabled guest $unit.service";;
-    esac
-    [ "$(realpath -m "$file.d")" = "$file.d" ] || fail 'unsafe guest drop-in directory'
+    skip=false
+    if grep -qxF 'ConditionPathExists=!/etc/op-dbus/env/OP_UI_MOUNT_TRANSPORT' "$file"; then skip=true; fi
     ui_override=false
     for extra in "$file.d"/*.conf; do
-      [ -e "$extra" ] || [ -L "$extra" ] || continue
+      [ -L "$extra" ] || [ -e "$extra" ] || continue
       offline_guest_file "$extra"
       if [ "$unit" = op-grpc-bridge ]; then
         [ "$ui_override" = false ] && awk '
@@ -243,12 +249,19 @@ offline_guest_layout() {
           {exit 1}
           END {if (state!=2) exit 1}' "$extra" || fail 'unrecognized guest-ui override'
         ui_override=true
+      elif [ "$projected" = true ] && grep -qxF 'ConditionPathExists=!/etc/op-dbus/env/OP_UI_MOUNT_TRANSPORT' "$extra"; then
+        awk '/^[[:space:]]*($|#)/ || /^\[Unit\]$/ || $0=="ConditionPathExists=!/etc/op-dbus/env/OP_UI_MOUNT_TRANSPORT" {next} {exit 1}' "$extra" ||
+          fail 'unsupported projected mount condition'
+        skip=true
       else
         [ "${extra##*/}" = 10-fuse-first.conf ] &&
           ! grep -Eq '^[[:space:]]*(ExecStart|Environment|EnvironmentFile)=' "$extra" ||
           fail "unsupported override for $unit.service"
       fi
     done
+    if [ "$projected" = true ] && [ -L "$wanted" ] && [ "$skip" != true ]; then
+      fail 'active guest unit competes with the projected mount'
+    fi
     start=$(awk '/^[[:space:]]*ExecStart[[:space:]]*=/ {n++; sub(/^[^=]*=/,""); print} END {exit n!=1}' "$file") ||
       fail "ambiguous $unit.service command"
     case $unit in
@@ -280,14 +293,15 @@ offline_guest_layout() {
   done
 }
 
-# One set of recognized mount owners for planning, refreshing and readback.
-# Keep the declared secondary path. No new services, fstab or listener.
+# Only these installed clients and launchers can change. Plan runs on the old
+# release, before the operator has published or selected the successor.
 offline_guest_clients() {
+  local action=$1 client extra
   if [ "$boot" = runit ]; then
     set -- "$helper"
   else
     set -- "$units/threetchedfs.service"
-    if [ "$requires_projection" = false ]; then set -- "$@" "$units/3tchedfs.service"; fi
+    if [ -f "$units/3tchedfs.service" ]; then set -- "$@" "$units/3tchedfs.service"; fi
     for client do
       extra=$client.d/10-fuse-first.conf
       if [ -f "$extra" ]; then set -- "$@" "$extra"; fi
@@ -295,23 +309,23 @@ offline_guest_clients() {
   fi
   for client do
     offline_guest_file "$client"
-    if ! grep -qF '/run/opdbus/lungs' "$client"; then
-      if grep -qF -- '--lungs-socket' "$client"; then fail 'unknown guest mount transport'; fi
-      continue
-    fi
-    case $action in
-      plan) render_guest_client "$client" >/dev/null;;
-      apply) fail 'refresh stopped guest FUSE clients before applying the device plan';;
-      refresh)
-        guest_backup "$client"
-        staged=$(mktemp "$client.XXXXXX")
-        render_guest_client "$client" >"$staged" || { rm -f -- "$staged"; fail 'unsupported guest mount transport'; }
-        chown --reference="$client" "$staged"
-        chmod --reference="$client" "$staged"
-        mv -T "$staged" "$client"
-        ;;
-      *) fail 'invalid offline guest action';;
+    case $(stat -c %u:%g:%h:%a "$client") in
+      "$guest_uid:$guest_gid:1:"[67][045][045]) ;;
+      *) fail 'unsafe guest launcher ownership or mode';;
     esac
+    if grep -Eq '^[[:space:]]*[^#[:space:]].*--(session|bus-address|workspace)' "$client"; then
+      fail 'unexpected guest identity or transport override'
+    fi
+    if grep -qF '/run/opdbus/lungs' "$client"; then
+      [ "$action" != apply ] || fail 'legacy guest mount transport'
+      if [ "$action" = refresh ]; then
+        stage_guest_client "$client" launcher
+      else
+        render_guest_client "$client" >/dev/null || fail 'unsupported guest mount transport'
+      fi
+    elif grep -qF -- '--lungs-socket' "$client"; then
+      fail 'unknown guest mount transport'
+    fi
   done
 }
 
@@ -328,14 +342,158 @@ render_guest_client() {
   fi
 }
 
-guest_backup() {
-  [ ! -e "$1.pre-$STAMP" ] && [ ! -L "$1.pre-$STAMP" ] || fail "backup already exists: $1"
-  if [ -L "$1" ] || [ -f "$1" ]; then
-    cp -aT -- "$1" "$1.pre-$STAMP"
-  elif [ -e "$1" ]; then
-    fail "unexpected guest file type: $1"
-  fi
+# Read dynamic metadata only. In particular, do not run ldd, a guest
+# interpreter, or a program supplied by the received runtime.
+guest_client_abi() (
+  elf=$(readelf -W -h -l -d -V -wN -- "$1") || fail 'cannot inspect received client'
+  printf '%s\n' "$elf" | awk '
+    /Class: +ELF64$/ {class=1}
+    /Machine: +Advanced Micro Devices X86-64$/ {arch=1}
+    /Requesting program interpreter: \/lib64\/ld-linux-x86-64.so.2]/ {loader=1}
+    /\((RUNPATH|RPATH)\)/ {exit 1}
+    END {if (!class || !arch || !loader) exit 1}' || fail 'unsupported guest client ELF or loader path'
+  guest_file "$R" lib64/ld-linux-x86-64.so.2 "$guest_uid"
+  [ -x "$GUEST_FILE" ] || fail 'guest loader is not executable'
+  libs=$(printf '%s\n' "$elf" | awk '$2=="(NEEDED)" {
+    if ($NF!~/^\[[A-Za-z0-9+_-][A-Za-z0-9+._-]*\]$/) exit 1
+    print substr($NF,2,length($NF)-2); n++
+  } END {if (!n) exit 1}') || fail 'invalid dynamic dependencies'
+  for lib in $libs; do
+    guest_file "$R" "usr/lib/x86_64-linux-gnu/$lib" "$guest_uid"
+    defs=$(readelf -W -h -V -wN -- "$GUEST_FILE" 2>/dev/null) || fail "unreadable guest library: $lib"
+    required=$(printf '%s\n' "$elf" | awk -v lib="$lib" '
+      /File:/ {for (i=1;i<NF;i++) if ($i=="File:") selected=($(i+1)==lib)}
+      selected && $2=="Name:" {print $3}')
+    printf '%s\n' "$defs" | awk -v required="$required" '
+      /Class: +ELF64$/ {class=1}
+      /Machine: +Advanced Micro Devices X86-64$/ {arch=1}
+      /^Version definition section/ {defs=1; next}
+      /^Version / {defs=0}
+      defs && /Name:/ {available[$NF]=1}
+      END {
+        if (!class || !arch) exit 1
+        n=split(required,versions)
+        for(i=1;i<=n;i++) if (!(versions[i] in available)) exit 1
+      }' || fail "guest ABI mismatch: $lib"
+  done
+)
+
+# A published archive is not an approval. Hold the selector while the
+# native owner verifies its receive provenance, immutable inventory and pins.
+require_guest_transport() {
+  local versions=$POOL_DIR/guest-payloads receipt seal
+  seed_path "$versions"
+  [ -d "$versions" ] && [ "$(stat -c %u:%g:%a "$versions")" = 0:0:700 ] || fail 'unsafe guest runtime directory'
+  exec 6<"$versions"
+  flock -sn 6 || fail 'runtime publication in progress'
+  require_guest_payload
+  receipt=$PROVISION_BUILD/execution-receipt.json
+  seal=$PROVISION_BUILD/catalog-seal-receipt.json
+  seed_path "$seal"
+  jq -e --slurpfile build "$receipt" --slurpfile seal "$seal" \
+    --arg execution "$(client_sha "$receipt")" --arg sealed "$(client_sha "$seal")" '
+      .execution_sha256==$execution and .seal_sha256==$sealed and .source_commit==$build[0].source_commit
+      and ($build[0].plugin_bus["op-session-bus/run"] | test("^[a-f0-9]{64}$"))
+      and $seal[0].exit==0 and $seal[0].source_commit==.source_commit
+      and $seal[0].source_digest==$build[0].source_digest
+      and $seal[0].catalog_manifest_sha256==.catalog_manifest_sha256
+    ' "$GUEST_PAYLOAD/manifest.json" >/dev/null || fail 'selected guest runtime does not belong to the live plugins-bus release'
+  guest_bin=$R/usr/local/libexec/op-dbus/bin
+  payload_bin=$GUEST_PAYLOAD/rootfs/usr/local/libexec/op-dbus/bin
+  local binary pin
+  for binary in 3tched-fs op-grpc-bridge; do
+    pin=$(jq -er --arg name "$binary" '.artifacts[$name] | select(test("^[a-f0-9]{64}$"))' "$receipt")
+    seed_path "$payload_bin/$binary"
+    [ "$(stat -c %u:%g:%a:%h "$payload_bin/$binary")" = 0:0:755:1 ] &&
+      [ "$(client_sha "$payload_bin/$binary")" = "$pin" ] || fail "unapproved guest binary: $binary"
+    guest_client_abi "$payload_bin/$binary"
+    case $binary in 3tched-fs) fs_pin=$pin;; *) bridge_pin=$pin;; esac
+  done
 }
+
+client_sha() {
+  local result
+  result=$(sha256sum <"$1") || fail 'unable to digest client input'
+  printf '%s\n' "${result%% *}"
+}
+
+guest_binary() {
+  offline_guest_file "$1"
+  [ "$(stat -c %u:%g:%a:%h "$1")" = "$guest_uid:$guest_gid:755:1" ] ||
+    fail "unsafe installed client: ${1##*/}"
+}
+
+guest_transport_ready() {
+  offline_guest_layout
+  offline_guest_clients apply
+  guest_binary "$guest_bin/3tched-fs"
+  guest_binary "$guest_bin/op-grpc-bridge"
+  [ "$(client_sha "$guest_bin/3tched-fs")" = "$fs_pin" ] &&
+    [ "$(client_sha "$guest_bin/op-grpc-bridge")" = "$bridge_pin" ] ||
+    fail 'guest binaries differ from the approved plugins-bus release; refresh both clients first'
+}
+
+# Each rollback file is private, non-executable and outside every guest root.
+# Prepare every replacement and sync all originals before the first rename.
+stage_guest_client() {
+  local src=$1 kind=$2 old mode new staged backup
+  client_no=$((client_no + 1))
+  backup=$rollback/$client_no
+  staged=$work/$client_no
+  old=$(client_sha "$src")
+  mode=$(stat -c %a "$src")
+  : >"$backup"
+  cp --reflink=always -T -- "$src" "$backup"
+  [ "$(stat -c %u:%g:%a:%h "$backup")" = 0:0:600:1 ] && [ "$(client_sha "$backup")" = "$old" ] ||
+    fail 'unsafe or incomplete client backup'
+  if [ "$kind" = launcher ]; then
+    render_guest_client "$src" >"$staged" || fail 'unsupported guest mount transport'
+    new=$(client_sha "$staged")
+  else
+    cp --reflink=always -T -- "$payload_bin/${src##*/}" "$staged"
+    new=$kind
+  fi
+  chown "$guest_uid:$guest_gid" "$staged"
+  chmod "$mode" "$staged"
+  [ "$(client_sha "$staged")" = "$new" ] || fail 'staged client digest mismatch'
+  printf '%s %s %s %s %s\n' "$client_no" "$mode" "$old" "$new" "${src#"$R"/}" >>"$rollback/files"
+}
+
+refresh_guest_transport() (
+  umask 077
+  local parent=$POOL_DIR/guest-staging
+  seed_path "$parent"
+  [ -d "$parent" ] && [ "$(stat -c %u:%g:%a "$parent")" = 0:0:700 ] &&
+    [ "$(findmnt -rn -T "$parent" -o TARGET)" = "$POOL_DIR" ] || fail 'unsafe operator staging directory'
+  guest_binary "$guest_bin/3tched-fs"
+  guest_binary "$guest_bin/op-grpc-bridge"
+  rollback=$(mktemp -d "$parent/guest-bus-$GUEST_ROOT_UUID.XXXXXXXX")
+  printf '  operator rollback: %s\n' "$rollback"
+  jq -n --arg name "$guest_name" --arg uuid "$GUEST_NATIVE_UUID" --arg root "$GUEST_ROOT_UUID" \
+    --arg uid "$guest_uid" --arg gid "$guest_gid" --argjson runtime "$GUEST_RUNTIME_PIN" \
+    '{name:$name,native_uuid:$uuid,root_uuid:$root,uid:$uid,gid:$gid,runtime:$runtime}' >"$rollback/intent.json"
+  work=$(mktemp -d "$R/.guest-bus.XXXXXXXX")
+  trap 'rm -rf -- "$work"' EXIT
+  client_no=0
+  stage_guest_client "$guest_bin/3tched-fs" "$fs_pin"
+  stage_guest_client "$guest_bin/op-grpc-bridge" "$bridge_pin"
+  offline_guest_clients refresh
+  sync -f "$rollback"
+  stopped_guest_root "$guest_name"
+  while read -r number mode old new path; do
+    offline_guest_file "$R/$path"
+    [ "$(client_sha "$R/$path")" = "$old" ] &&
+      [ "$(stat -c %u:%g:%a:%h "$R/$path")" = "$guest_uid:$guest_gid:$mode:1" ] || fail 'guest client changed'
+    mv -T --no-copy -- "$work/$number" "$R/$path"
+    [ "$(client_sha "$R/$path")" = "$new" ] &&
+      [ "$(stat -c %u:%g:%a:%h "$R/$path")" = "$guest_uid:$guest_gid:$mode:1" ] || fail 'installed client differs'
+  done <"$rollback/files"
+  sync -f "$R"
+  stopped_guest_root "$guest_name"
+  guest_transport_ready
+  touch "$rollback/complete"
+  sync -f "$rollback"
+)
 
 
 # Canonical paths only. Never resolve a guest's absolute link against the host.
@@ -352,14 +510,47 @@ require_guest_pool() {
     fail 'expected the approved mounted native Btrfs pool'
 }
 
+# Same committed readonly lower as boot-golden.sh. The activation overlay
+# need not expose the build tools. Never fall back to a checkout or candidate.
 require_host_tool() {
-  [ -f "$1" ] && [ -x "$1" ] && [ ! -L "$1" ] &&
-    [ -f "$PROVISION_BUILD/execution-receipt.json" ] && [ ! -L "$PROVISION_BUILD/execution-receipt.json" ] &&
-    jq -e --arg name "${1##*/}" --arg sha "$(sha256sum <"$1" | cut -d' ' -f1)" '
+  local state=/mnt/@upper/golden-state.json lock=/mnt/@upper/.golden.lock
+  local setting=/etc/op-dbus/env/GOLDEN_FSID live fsid tool name=${1##*/}
+  case $name in op-identity-accept|op-container) ;; *) fail 'unknown host tool';; esac
+  if [ -z "$PROVISION_BUILD" ]; then
+    seed_path "$lock"; seed_path "$state"; seed_path "$setting"
+    [ -f "$lock" ] && [ -f "$state" ] && [ -f "$setting" ] &&
+      [ "$(stat -c %u:%g:%a "$setting")" = 0:0:600 ] || fail 'release selection missing'
+    for tool in "$lock" "$state"; do
+      case $(stat -c %u:%g:%a:%h "$tool") in 0:0:6[04][04]:1) ;; *) fail 'unprotected release selection';; esac
+    done
+    exec 7<"$lock"
+    flock -sn 7 || fail 'release change in progress'
+    fsid=$(cat "$setting")
+    live=$(jq -er --arg fsid "$fsid" 'select(.version==2 and .fsid==$fsid and .live.readonly==true)
+      | .live.path | select(test("^/mnt/@upper/golden-release-[a-zA-Z0-9.]+/os$"))' "$state") ||
+      fail 'invalid committed release'
+    seed_path "$live"
+    [ "$(findmnt -rn -T "$live" -o FSTYPE,UUID,TARGET)" = "btrfs $fsid /mnt" ] &&
+      [ "$(btrfs property get -ts "$live" ro)" = ro=true ] &&
+      [ "$(btrfs subvolume show "$live" | awk '$1=="UUID:" {print $2}')" = "$(jq -er .live.uuid "$state")" ] &&
+      [ "$(btrfs inspect-internal rootid "$live")" = "$(jq -er .live.id "$state")" ] || fail 'wrong release snapshot'
+    PROVISION_BUILD=$live/opt/op-build
+    seed_path "$PROVISION_BUILD/execution-receipt.json"
+    [ -f "$PROVISION_BUILD/execution-receipt.json" ] &&
+      [ "$(stat -c %d "$PROVISION_BUILD/execution-receipt.json")" = "$(stat -c %d "$live")" ] ||
+      fail 'release receipt outside the committed snapshot'
+  fi
+  tool=$PROVISION_BUILD/target/x86_64-unknown-linux-gnu/release/$name
+  seed_path "$tool"
+  [ -f "$tool" ] && [ "$(stat -c %u:%g:%a "$tool")" = 0:0:755 ] &&
+    [ "$(stat -c %d "$tool")" = "$(stat -c %d "${PROVISION_BUILD%/opt/op-build}")" ] &&
+    jq -e --slurpfile state "$state" --arg name "$name" --arg sha "$(client_sha "$tool")" '
       .exit==0 and .artifact_dir=="/opt/op-build/target/x86_64-unknown-linux-gnu/release"
+      and .source_commit==$state[0].live.commit and .source_digest==$state[0].live.source_digest
       and ($sha|test("^[a-f0-9]{64}$")) and .artifacts[$name]==$sha
     ' "$PROVISION_BUILD/execution-receipt.json" >/dev/null ||
-    fail "host tool absent or differs from the active release: ${1##*/}"
+    fail "host tool absent or differs from the active release: $name"
+  case $name in op-identity-accept) BIN_ACCEPT=$tool;; op-container) BIN_OP_CONTAINER=$tool;; esac
 }
 
 # The published v1 manifest records the GNU tar digest. Only publication and
@@ -393,7 +584,9 @@ guest_file() {
       [ -z "$rest" ] || [ -d "$dir" ] || fail "missing guest directory for $2"
     fi
   done
-  [ -f "$dir" ] && [ -s "$dir" ] && [ "$(stat -c %u "$dir")" = 0 ] || fail "missing guest prerequisite: $2"
+  [ -f "$dir" ] && [ -s "$dir" ] && [ "$(stat -c %u "$dir")" = "${3:-0}" ] &&
+    [ "$(stat -c %d "$dir")" = "$(stat -c %d "$root")" ] || fail "missing guest prerequisite: $2"
+  case $(stat -c %a "$dir") in [0-7][0145][0145]) ;; *) fail "unsafe guest prerequisite: $2";; esac
   GUEST_FILE=$dir
 }
 

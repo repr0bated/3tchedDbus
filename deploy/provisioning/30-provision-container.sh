@@ -12,7 +12,7 @@
 #   complete --plugins-bus SESSION   (print plan digest; no changes)
 #   complete --plugins-bus SESSION SHA256   (apply approved digest once)
 # Pin GUEST_NATIVE_UUID and GUEST_ROOT_UUID from the approved identity binding.
-# Stop first; verify the guest clients already support the shared bus,
+# Stop first; plan, publish/select, refresh the clients with step 37,
 # migrate, then start through the identity owner. Never start on an unknown
 # outcome. Restore the matching prior release and guest backups before rollback.
 # Nothing is started unless START=1. Nothing is deleted. A failure leaves the
@@ -196,10 +196,13 @@ if [ "${1:-}" = complete ] && [ "${2:-}" = --plugins-bus ]; then
       or any(.expanded_devices[]; .source==("identity-"+$sid)))] |
       select(length==1) | .[0].name') || fail 'ambiguous or missing native attachment'
   stopped_guest_root "$NAME"
-  offline_guest_layout
-  action=plan
-  if [ "$#" = 4 ]; then action=apply; fi
-  offline_guest_clients
+  if [ "$#" = 3 ]; then
+    offline_guest_layout
+    offline_guest_clients plan
+  else
+    require_guest_transport
+    guest_transport_ready
+  fi
   endpoint=/1.0/instances/$NAME?project=default
   # As in 40-verify.sh, read only from the local Incus socket. The CLI
   # discards response headers, so capture the ETag and representation together.
@@ -240,6 +243,7 @@ if [ "${1:-}" = complete ] && [ "${2:-}" = --plugins-bus ]; then
   record=$record/guest-bus-$digest
   mkdir -m 0700 "$record" || fail 'prior intent exists; inspect before proceeding'
   printf '%s\n' "$plan" >"$record/before.json"
+  printf '%s\n' "$GUEST_RUNTIME_PIN" >"$record/runtime.json"
   sync -f "$record"
   stopped_guest_root "$NAME"
   rundir=/run/opdbus/ct/$NAME

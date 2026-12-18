@@ -289,9 +289,9 @@ not cover profiles, mixed or duplicate mounts, retained roots or LXD.
 Run the guest helpers as root from `deploy/provisioning/`. Keep all plan
 output, approvals and receipts private.
 
-This is **transport maintenance only**. The installed guest clients must
-already support the shared bus. If they do not, stop and arrange a separately
-authorized compatible upgrade before migration. A dedicated, enabled `guest-ui`
+This is **transport maintenance only**. The two installed guest clients
+must match the approved plugins-bus release before device cutover. Changing
+launcher flags alone is insufficient. A dedicated, enabled `guest-ui`
 must already serve `127.0.0.1:8443` with its own configured TLS files and
 installed browser assets. A control-plane door on `8090` is not that
 listener. Do not configure a new listener, change ports or repurpose the
@@ -299,7 +299,8 @@ chatbot door to make a plan pass. If any affected guest lacks this layout,
 obtain separate role-specific approval and a compatible procedure **before**
 publishing. The guest must have no competing fstab or mount-unit declarations.
 For a native projected first view, retain `opdbus-views` and the existing
-guest UI override; only `threetchedfs.service` needs a guest mount update.
+guest UI override. A recognized dormant primary launcher and its drop-in
+are converted too, without enabling the service or changing its condition.
 For runit, both existing mount services must use the shared `guest-fuse-view`
 helper. The separate control tunnel and UI runners are not replaced.
 
@@ -322,11 +323,20 @@ helper. The separate control tunnel and UI runners are not replaced.
 3. **Publish the host release once.** With all affected guests stopped and
    plans approved, retain the previous release and publish the approved
    build with `./dev-release.sh --apply` from the repository root. Require
-   successful publication and a ready shared plugins bus.
+   successful publication and a ready shared plugins bus. Follow [guest runtime
+   distribution](#guest-runtime-distribution) to publish and independently
+   select the received runtime from that exact committed read-only release.
+   Planning uses the prior release’s verified identity tool; refresh and
+   apply require the new selection. An older archive is not a substitute.
 4. **Refresh the managed transport only.** With the same guest pins, run
-   `37-browser-receiver.sh NAME` on the stopped guest. It preserves both
+   `37-browser-receiver.sh NAME` on the stopped guest. It checks the selected
+   payload against the live execution and seal receipts, checks the ELF
+   loader, dependencies and symbol versions without running guest code, and
+   reflinks only `3tched-fs` and `op-grpc-bridge` into the pinned writable
+   root. It converts the recognized launchers and preserves both
    mount paths (including an existing `/run/mounts/threetchedFS`), listener,
-   TLS and UI settings. Retain the file backups. After start, require exactly
+   TLS and UI settings. Retain the printed private rollback directory under
+   `3tched-pool/guest-staging/`. After start, require exactly
    one guest-owned secondary view, not both spellings of its path.
 5. **Apply once.** Run `30-provision-container.sh complete --plugins-bus SESSION SHA256`
    with that guest’s approved digest. Require Incus conditional update support,
@@ -338,7 +348,13 @@ the guest stopped**. Inspect the private `before.json`, `operation` and
 `complete` records as available under `/var/lib/opdbus-release/guest-bus-<digest>/`.
 Do not retry blindly, bypass the conditional update or start on partial
 state. Rollback requires reconciling the native device state and restoring
-the matching previous host release and guest backups before restart.
+the matching previous host release and guest backups before restart. Match
+`intent.json` to the guest UUIDs and on-disk UID/GID. For each `files` row
+(number, original mode, old and new SHA-256, root-relative path), require
+the numbered non-executable backup to match the old digest and the target
+to match either recorded digest. Restore changed files by same-pool reflink
+and atomic rename, restore the recorded ownership and mode, and verify all
+old digests before restart. Stop on any other state; never overwrite drift.
 
 ## Common systemd guest runtime
 
