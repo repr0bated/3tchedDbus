@@ -1502,6 +1502,7 @@ pub(crate) fn router(service: UiService) -> axum::Router {
     desktop_socket::install(routes, |socket, browser, limits| async move {
         desktop_socket::serve(socket, browser, limits).await;
     })
+}
 
 fn http_identity_refused(headers: &axum::http::HeaderMap) -> Result<(), Status> {
     if headers.keys().any(|name| identity_header(name.as_str())) {
