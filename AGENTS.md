@@ -81,8 +81,10 @@ binds. No `/opt/run-mounts` for these.
   (`runtime_fuse::resolve_container`); never as the host user, never as
   another identity, and never by minting a credential. `3tchedChatbot` is
   the control plane: it is always on, and it is root without execution
-  rights, so it delegates execution. Users such as Gnoppix are users, never
-  the control plane.
+  rights, so it delegates execution. It is the DevOps, the brain, the
+  memory loop, the learner, the delegator and the orchestrator. Every other
+  chatbot is a user, and users such as Gnoppix are users, never the control
+  plane.
 ## Agent operating contract
 
 ### Scope and execution
