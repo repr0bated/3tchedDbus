@@ -48,6 +48,7 @@ pub mod catalog;
 pub mod demo;
 pub mod descriptor;
 pub mod identity;
+pub mod index;
 pub mod json_schema_proto;
 pub mod schema;
 pub mod subid;

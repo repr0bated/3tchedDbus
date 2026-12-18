@@ -1006,7 +1006,43 @@ impl Runtime {
         }
         Ok(())
     }
+    /// Resolve one method's typed schema from the plugin's sealed method
+    /// index. Only the manifest and the per-blob index are read; the blob is
+    /// opened only by callers that need the plugin schema itself
+    /// (`pinned_method_document`).
     pub(crate) fn pinned_method(
+        &self,
+        plugin: &str,
+        method: &str,
+    ) -> Result<(crate::sealed_schema_reader::ManifestPinnedMethod, MethodDecl), RuntimeError> {
+        let pinned = crate::sealed_schema_reader::read_manifest_pinned_method(
+            self.catalog_dir(),
+            plugin,
+            method,
+        )?
+        .ok_or_else(|| RuntimeError::unsupported("method is absent from the sealed plugin"))?;
+        let expected = self
+            .catalog()
+            .plugin(plugin)
+            .ok_or_else(|| RuntimeError::denied("plugin is absent from the runtime catalog"))?;
+        if expected.schema_hash != pinned.schema_hash {
+            return Err(RuntimeError::denied(
+                "sealed plugin changed; reopen the runtime",
+            ));
+        }
+        let required = pinned.declaration.required_capability.clone();
+        let declaration = crate::method_contract_admission::admit_indexed_method(
+            &pinned,
+            plugin,
+            method,
+            required.as_deref(),
+        )?;
+        Ok((pinned, declaration))
+    }
+
+    /// The full-document form for callers that need plugin-level schema
+    /// (purpose, capabilities) alongside the admitted method.
+    pub(crate) fn pinned_method_document(
         &self,
         plugin: &str,
         method: &str,
@@ -1226,19 +1262,17 @@ impl Runtime {
             return Ok(false);
         }
         let grants = self.current_grants(caller).await?;
-        let pinned = crate::sealed_schema_reader::read_manifest_pinned_schema_document(
-            self.catalog_dir(),
-            plugin,
-        )?;
+        let (schema_hash, methods) =
+            crate::sealed_schema_reader::read_manifest_pinned_methods(self.catalog_dir(), plugin)?;
         if self
             .catalog()
             .plugin(plugin)
             .map(|p| p.schema_hash.as_str())
-            != Some(pinned.schema_hash.as_str())
+            != Some(schema_hash.as_str())
         {
             return Ok(false);
         }
-        Ok(pinned.schema.methods.values().any(|method| {
+        Ok(methods.iter().any(|method| {
             method.side_effect == op_state_store::SideEffect::Read
                 && method
                     .required_capability
@@ -1268,19 +1302,17 @@ impl Runtime {
         if plugin == op_plugins::state_plugins::browser_desktop::PLUGIN_NAME {
             return Ok(false);
         }
-        let pinned = crate::sealed_schema_reader::read_manifest_pinned_schema_document(
-            self.catalog_dir(),
-            plugin,
-        )?;
+        let (schema_hash, methods) =
+            crate::sealed_schema_reader::read_manifest_pinned_methods(self.catalog_dir(), plugin)?;
         if self
             .catalog()
             .plugin(plugin)
             .map(|p| p.schema_hash.as_str())
-            != Some(pinned.schema_hash.as_str())
+            != Some(schema_hash.as_str())
         {
             return Ok(false);
         }
-        let visible = pinned.schema.methods.values().any(|method| {
+        let visible = methods.iter().any(|method| {
             method.side_effect == op_state_store::SideEffect::Read
                 && method
                     .required_capability
@@ -1293,10 +1325,9 @@ impl Runtime {
             let reported = &self.inner.picker_read_denial_reported;
             if visible {
                 reported.store(false, Ordering::Relaxed);
-            } else if let Some(capability) = pinned
-                .schema
-                .methods
-                .get(op_plugins::state_plugins::threetched::PICKER_OPTIONS)
+            } else if let Some(capability) = methods
+                .iter()
+                .find(|method| method.name == op_plugins::state_plugins::threetched::PICKER_OPTIONS)
                 .filter(|method| method.side_effect == op_state_store::SideEffect::Read)
                 .and_then(|method| method.required_capability.as_deref())
                 && !reported.swap(true, Ordering::Relaxed)

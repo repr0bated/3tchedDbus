@@ -90,6 +90,71 @@ pub(crate) fn read_manifest_pinned_catalog(dir: &Path) -> anyhow::Result<Manifes
     })
 }
 
+/// One method's typed schema from the plugin's sealed index, pinned to the
+/// committed manifest. Reads the manifest and the small per-blob index only;
+/// the sealed blob is not opened. The index is hash-addressed and checked
+/// against the manifest hash, so one manifest read is a consistent pin.
+pub(crate) struct ManifestPinnedMethod {
+    pub schema_hash: String,
+    pub version: String,
+    pub declaration: op_state_store::MethodDecl,
+}
+
+fn pinned_index_bytes(dir: &Path, plugin_id: &str) -> anyhow::Result<(String, Vec<u8>)> {
+    if !valid_plugin_id(plugin_id) || op_plugins::default_registry::is_retired_plugin(plugin_id) {
+        anyhow::bail!("sealed plugin not found: {plugin_id}");
+    }
+    let schema_hash = manifest_plugins(dir)?
+        .remove(plugin_id)
+        .ok_or_else(|| anyhow::anyhow!("sealed plugin not found: {plugin_id}"))?;
+    anyhow::ensure!(
+        schema_hash.len() == 64 && schema_hash.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        "manifest hash for {plugin_id} is malformed"
+    );
+    let bytes = op_blob::index::read_index(dir, plugin_id, &schema_hash)
+        .with_context(|| format!("sealed method index for {plugin_id}"))?;
+    Ok((schema_hash, bytes))
+}
+
+pub(crate) fn read_manifest_pinned_method(
+    dir: &Path,
+    plugin_id: &str,
+    method: &str,
+) -> anyhow::Result<Option<ManifestPinnedMethod>> {
+    let (schema_hash, bytes) = pinned_index_bytes(dir, plugin_id)?;
+    let index = op_blob::index::MethodIndex::from_manifest_pinned(&bytes, &schema_hash)
+        .map_err(|error| anyhow::anyhow!("invalid sealed index for {plugin_id}: {error}"))?;
+    let Some(declaration) = index
+        .method(method)
+        .map_err(|error| anyhow::anyhow!("invalid sealed index for {plugin_id}: {error}"))?
+    else {
+        return Ok(None);
+    };
+    anyhow::ensure!(
+        declaration.name == method,
+        "sealed index method identity mismatch for {plugin_id}.{method}"
+    );
+    Ok(Some(ManifestPinnedMethod {
+        version: index.version().to_owned(),
+        schema_hash,
+        declaration,
+    }))
+}
+
+/// Every method's typed schema from the plugin's sealed index.
+pub(crate) fn read_manifest_pinned_methods(
+    dir: &Path,
+    plugin_id: &str,
+) -> anyhow::Result<(String, Vec<op_state_store::MethodDecl>)> {
+    let (schema_hash, bytes) = pinned_index_bytes(dir, plugin_id)?;
+    let index = op_blob::index::MethodIndex::from_manifest_pinned(&bytes, &schema_hash)
+        .map_err(|error| anyhow::anyhow!("invalid sealed index for {plugin_id}: {error}"))?;
+    let methods = index
+        .methods()
+        .map_err(|error| anyhow::anyhow!("invalid sealed index for {plugin_id}: {error}"))?;
+    Ok((schema_hash, methods))
+}
+
 pub(crate) fn read_manifest_pinned_plugin_schema(
     dir: &Path,
     plugin_id: &str,

@@ -137,7 +137,7 @@ impl Settings {
         let key = Key::for_workspace(&caller.principal_id, mount.native().1)?;
         let publication = capacity.publication(key).await?;
         let authority = Authority::settings(runtime, caller, mount)?;
-        let (pinned, declaration) = runtime.pinned_method(PLUGIN_NAME, "set_mode")?;
+        let (pinned, declaration) = runtime.pinned_method_document(PLUGIN_NAME, "set_mode")?;
         crate::method_contract_admission::admit_compiled_state_contract(&pinned, PLUGIN_NAME)?;
         ensure!(pinned.schema_hash == ctx.checkpoint_target.schema_hash
             && declaration.required_capability.as_deref() == Some(CONFIGURE_CAPABILITY)

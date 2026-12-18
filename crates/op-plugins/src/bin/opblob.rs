@@ -192,6 +192,10 @@ struct CatalogFile {
     name: String,
     bytes: Vec<u8>,
     mode: u32,
+    /// `<plugin_id>.<hash16>.idx` and its bytes, rebuilt from the validated
+    /// sealed blob so every copied catalog carries its method index.
+    index_name: String,
+    index: Vec<u8>,
 }
 
 #[derive(Debug)]
@@ -316,7 +320,11 @@ fn validate_catalog(src: &Path) -> Result<ValidatedCatalog, String> {
         if schema.name != *plugin_id || schema.version != embedded.schema_version {
             return Err(format!("{name} schema identity differs from its manifest"));
         }
+        let index = op_blob::index::build_index(&sealed)
+            .map_err(|error| format!("index {name}: {error}"))?;
         blobs.push(CatalogFile {
+            index_name: op_blob::index::index_file_name(plugin_id, schema_hash),
+            index,
             name,
             bytes,
             mode: metadata.permissions().mode(),
@@ -544,6 +552,13 @@ fn copy_coordinated_catalog(
             &blob.bytes,
             blob.mode,
         )?;
+        write_release_file(
+            &stage_directory,
+            &stage_view,
+            &blob.index_name,
+            &blob.index,
+            blob.mode,
+        )?;
     }
     write_release_file(
         &stage_directory,
@@ -660,6 +675,7 @@ fn copy_catalog_with_stage(src: &Path, dst: &Path, stage: Option<&Path>) -> Resu
     .map_err(|error| format!("chmod catalog stage: {error}"))?;
     for blob in &catalog.blobs {
         write_synced(&stage.path().join(&blob.name), &blob.bytes, blob.mode)?;
+        write_synced(&stage.path().join(&blob.index_name), &blob.index, blob.mode)?;
     }
     write_synced(
         &stage.path().join(MANIFEST_NAME),

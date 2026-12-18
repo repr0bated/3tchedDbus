@@ -919,6 +919,9 @@ fn catalog_snapshot(path: &Path, root: &File, allow_empty: bool) -> Result<Catal
         .as_object()
         .context("invalid catalog manifest")?;
     let mut names: BTreeSet<String> = [".manifest.json".into()].into();
+    // Each blob may carry its sealer-derived method index. Older catalogs
+    // predate it, so the index is declared but not required.
+    let mut indexes: BTreeSet<String> = BTreeSet::new();
     for (plugin, hash) in plugins {
         let hash = hash.as_str().context("invalid catalog plugin hash")?;
         ensure!(
@@ -931,10 +934,19 @@ fn catalog_snapshot(path: &Path, root: &File, allow_empty: bool) -> Result<Catal
             Path::new(&name).components().count() == 1 && names.insert(name),
             "invalid catalog plugin filename"
         );
+        indexes.insert(format!("{plugin}.{}.idx", &hash[..16]));
     }
+    let present = record
+        .entries
+        .iter()
+        .filter(|e| names.contains(&e.name))
+        .count();
     ensure!(
-        record.entries.len() == names.len()
-            && record.entries.iter().all(|e| names.contains(&e.name)),
+        present == names.len()
+            && record
+                .entries
+                .iter()
+                .all(|e| names.contains(&e.name) || indexes.contains(&e.name)),
         "catalog contains missing or undeclared files: {}",
         path.display()
     );

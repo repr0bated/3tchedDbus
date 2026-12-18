@@ -234,7 +234,7 @@ pub(in crate::runtime_identity_owner) async fn execute(
     ensure!(pin.matches(&live), "wrong live target");
     let (instance, root) = target(engine, store, &plan).await?;
     let contract = serde_json::to_string(&serde_json::json!({
-        "version": seal.schema.version, "declaration": declaration,
+        "version": seal.version, "declaration": declaration,
     }))?;
     let command = [
         crate::runtime::guest::RUNNER.to_owned(), pin.session_id.clone(), "identity_sled".into(),

@@ -230,7 +230,7 @@ impl Runtime {
         target: &CheckpointTarget,
         args: &Value,
     ) -> Result<(), RuntimeError> {
-        let (pinned, declaration) = self.pinned_method(&target.plugin_id, &target.method)?;
+        let (pinned, declaration) = self.pinned_method_document(&target.plugin_id, &target.method)?;
         op_state_store::method_receipt::validate_json_size(
             args,
             op_state_store::method_receipt::MAX_METHOD_ARGUMENT_BYTES,

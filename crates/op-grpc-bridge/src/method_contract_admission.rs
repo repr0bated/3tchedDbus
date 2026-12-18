@@ -94,7 +94,14 @@ pub(crate) fn admit_compiled_method(
     canonical_method: &str,
     exercised_capability: Option<&str>,
 ) -> Result<MethodDecl> {
-    Ok(admit_compiled_invocation(plugin_id, canonical_method, exercised_capability)?.0)
+    // Only the plugin's sealed method index is read; the blob is not opened.
+    let pinned = crate::sealed_schema_reader::read_manifest_pinned_method(
+        &blob_catalog_dir_from_env(),
+        plugin_id,
+        canonical_method,
+    )?
+    .with_context(|| format!("method {plugin_id}.{canonical_method} is absent from pinned seal"))?;
+    admit_indexed_method(&pinned, plugin_id, canonical_method, exercised_capability)
 }
 
 /// Retain the complete admitted plugin for methods which consume its catalog
@@ -168,14 +175,50 @@ fn admit_pinned_method(
         .with_context(|| {
             format!("method {plugin_id}.{canonical_method} is absent from pinned seal")
         })?;
+    admit_declaration(
+        &pinned.schema.version,
+        declaration,
+        plugin_id,
+        canonical_method,
+        exercised_capability,
+        compiled,
+    )
+}
+
+/// Admit a method resolved from the plugin's sealed method index. Same
+/// compiled-contract evidence and exact capability as the full-document path.
+pub(crate) fn admit_indexed_method(
+    pinned: &crate::sealed_schema_reader::ManifestPinnedMethod,
+    plugin_id: &str,
+    canonical_method: &str,
+    exercised_capability: Option<&str>,
+) -> Result<MethodDecl> {
+    admit_declaration(
+        &pinned.version,
+        &pinned.declaration,
+        plugin_id,
+        canonical_method,
+        exercised_capability,
+        compiled_contracts()?,
+    )
+}
+
+fn admit_declaration(
+    sealed_version: &str,
+    declaration: &MethodDecl,
+    plugin_id: &str,
+    canonical_method: &str,
+    exercised_capability: Option<&str>,
+    compiled: &CompiledContracts,
+) -> Result<MethodDecl> {
     let compiled_plugin = compiled.get(plugin_id).with_context(|| {
         format!("no compiled method compatibility evidence for sealed plugin {plugin_id}")
     })?;
     anyhow::ensure!(
-        pinned.schema.version == compiled_plugin.version,
+        sealed_version == compiled_plugin.version,
         "compiled/sealed plugin version mismatch for {plugin_id}: compiled {}, sealed {}; align the binary and sealed catalog before dispatch",
         compiled_plugin.version,
-        pinned.schema.version
+        sealed_version
     );
     let compiled_method = compiled_plugin
         .methods

@@ -159,12 +159,18 @@ impl ActiveReflectionCatalog {
             if p != path
                 && let Some(name) = p.file_name().and_then(|n| n.to_str())
                 && name.starts_with(&prefix)
-                && name.ends_with(".blob")
+                && (name.ends_with(".blob") || name.ends_with(".idx"))
+                && p != crate::index::index_path_for_blob(&path)
             {
                 let _ = std::fs::remove_file(&p);
             }
         }
         let bytes = std::fs::read(&path)?;
+        // The method index is derived from the verified sealed bytes and
+        // written before the manifest commit, like the blob itself.
+        let sealed =
+            BlobRef::new(&bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        crate::index::write_index(&self.dir, &blob.manifest.plugin_id, &sealed)?;
         let entry = index_entry(path.clone(), bytes)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         self.entries.insert(blob.manifest.plugin_id.clone(), entry);
@@ -180,6 +186,7 @@ impl ActiveReflectionCatalog {
                 if entry.path.exists() {
                     std::fs::remove_file(&entry.path)?;
                 }
+                remove_index_for(&entry.path)?;
                 self.write_manifest()?;
                 Ok(true)
             }
@@ -202,10 +209,11 @@ impl ActiveReflectionCatalog {
             .cloned()
             .collect();
         for id in &stale {
-            if let Some(entry) = self.entries.remove(id)
-                && entry.path.exists()
-            {
-                std::fs::remove_file(&entry.path)?;
+            if let Some(entry) = self.entries.remove(id) {
+                if entry.path.exists() {
+                    std::fs::remove_file(&entry.path)?;
+                }
+                remove_index_for(&entry.path)?;
             }
         }
         if !stale.is_empty() {
@@ -411,6 +419,13 @@ pub fn read_manifest_plugin_ids(dir: &Path) -> Option<Vec<String>> {
 /// [`read_manifest_plugin_ids`] against the default SHM catalog.
 pub fn read_manifest_plugin_ids_shm() -> Option<Vec<String>> {
     read_manifest_plugin_ids(Path::new(DEFAULT_SHM_DIR))
+}
+
+fn remove_index_for(blob_path: &Path) -> io::Result<()> {
+    match std::fs::remove_file(crate::index::index_path_for_blob(blob_path)) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 fn index_entry(path: PathBuf, bytes: Vec<u8>) -> Result<Entry, String> {
