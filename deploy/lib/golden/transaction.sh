@@ -144,9 +144,17 @@ tx_quiesce_owners() {
     browser_route_tx_quiesce || failed=1
     for dir in "$TXN"/service-*; do
         [[ -f $dir/service ]] || continue
-        "$ACT_SV" -w "$ACT_RESTART_WAIT" down "$ACT_ENABLED_DIR/$(cat "$dir/service")" </dev/null || failed=1
+        tx_stop_service "$ACT_ENABLED_DIR/$(cat "$dir/service")" || failed=1
     done
     return "$failed"
+}
+# tx_stop_service <path>: TERM within the restart bound; a service that
+# ignores TERM (release 480's bridge did, blocking deploy 482) is sent KILL
+# while runsv already wants it down, so it stays down for the swap.
+tx_stop_service() {
+    "$ACT_SV" -w "$ACT_RESTART_WAIT" down "$1" </dev/null && return 0
+    "$ACT_SV" kill "$1" </dev/null || return 1
+    "$ACT_SV" -w 15 down "$1" </dev/null
 }
 tx_restore_owners() {
     local dir svc path health view binary failed=0
