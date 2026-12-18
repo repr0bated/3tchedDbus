@@ -53,10 +53,32 @@ fn run(args: &[String]) -> Result<()> {
             receipt["guest_runtime"] = serde_json::to_value(guest_runtime)?;
             json(receipt)?;
         }
+        [cmd, name, seed, uuid, id, metadata, manifest, session, digest, old_uuid, rest @ ..]
+            if cmd == "upgrade-from-distro" && rest.len() <= 1 =>
+        {
+            let mut location = image(seed, uuid, id, metadata)?;
+            if let [uid] = rest {
+                location.expected_container_uid = Some(uid.parse()?);
+            }
+            let guest_runtime = op_container::current_guest_runtime(&location)?;
+            ensure!(guest_runtime.manifest_sha256 == *manifest, "runtime approval changed");
+            let done = op_container::upgrade_from_distro(
+                &location,
+                name,
+                &guest_runtime,
+                session,
+                digest,
+                old_uuid.parse()?,
+            )?;
+            let mut receipt = serde_json::to_value(done)?;
+            receipt["guest_runtime"] = serde_json::to_value(guest_runtime)?;
+            json(receipt)?;
+        }
         _ => bail!("usage: op-container current-runtime | runtime-tree PAYLOAD_ROOTFS | \
             inspect-runtime VERSION MANIFEST_SHA256 | install-runtime @STAGE UUID PARENT_UUID 0 MANIFEST_SHA256 distro|human|control-plane | \
             check-runtime @SEED UUID ID METADATA_SHA256 MANIFEST_SHA256 < candidate.json | \
-            from-distro NAME @SEED UUID ID METADATA_SHA256 MANIFEST_SHA256 SESSION"),
+            from-distro NAME @SEED UUID ID METADATA_SHA256 MANIFEST_SHA256 SESSION | \
+            upgrade-from-distro NAME @SEED UUID ID METADATA_SHA256 MANIFEST_SHA256 SESSION DIGEST OLD_UUID [CONTAINER_UID]"),
     }
     Ok(())
 }

@@ -17,7 +17,7 @@ pub use runtime::{
 };
 pub mod seed;
 mod upgrade;
-pub use upgrade::{RootUpgradeReceipt, inspect_upgrade, upgrade_from_seed};
+pub use upgrade::{RootUpgradeReceipt, inspect_upgrade, upgrade_from_distro, upgrade_from_seed};
 
 pub use seed::{
     SeedContainer, SeedLocation, create_from_distro, inspect_container, inspect_seed,

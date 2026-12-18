@@ -98,7 +98,16 @@ fn check_abi(root: &File, approval: &Approval) -> Result<()> {
 
 impl Release {
     pub(crate) fn install_new(&self, volume: &File, session: &str) -> Result<()> {
-        self.install(volume, false, false)?;
+        self.install_new_role(volume, session, false)
+    }
+
+    pub(crate) fn install_new_role(
+        &self,
+        volume: &File,
+        session: &str,
+        control: bool,
+    ) -> Result<()> {
+        self.install(volume, false, control)?;
         let etc = dir(volume, "rootfs/etc")?;
         write_text(&etc, "hostname", &format!("{session}\n"))?;
         write_text(&etc, "hosts", &format!("127.0.0.1 localhost\n::1 localhost ip6-localhost ip6-loopback\n127.0.1.1 {session}\n"))
