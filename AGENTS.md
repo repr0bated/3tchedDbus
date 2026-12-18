@@ -98,13 +98,6 @@ binds. No `/opt/run-mounts` for these.
   refactoring, new infrastructure, or speculative optimization.
 - When new evidence expands the scope, state why and update the task.
 
-### Completion
-- Finish with the outcome, changes, verification, remaining limitations,
-  and deployment status.
-- Stop when the requested outcome is verified; do not continue into
-  speculative optimization or unrelated cleanup.
-
-
 ### Memory routing and authority
 - Maintain a map of each memory source: its purpose, scope, owner, and
   how to retrieve and update it.
@@ -392,12 +385,7 @@ require an explicit workspace request. CI does not establish these results.
 
 ## Handoff between agents
 
-Claude, Codex, Grok and any other agent share one handoff: `HANDOFF.md`. Read it
-at the start of every session, after this file. Claim your task in its *Active
-work* table before changing anything, and never reset, stash or overwrite work
-another agent has claimed there. Before the session ends, or before a context or
-usage limit, update your row and add a dated *Handoff* entry. A handoff kept only
-in one agent's private memory is invisible to the others, so it does not count.
+HANDOFF.md is retired and no longer in the repo. Do not create, read or update a HANDOFF file. Agents' final reports go on the Snowball ledger as signed entries, shown on the seals UI surface. If you have a question, look at the ledger.
 
 ## Signals and task board
 
