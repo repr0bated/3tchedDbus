@@ -64,18 +64,16 @@ container lives under `/run/mounts`: both FUSE views (`/run/mounts/3tchedFS`,
 is the container's own Incus `tmpfs:` disk so systemd does not cover those
 binds. No `/opt/run-mounts` for these.
 
-- Begin with the identity's mounted 3tchedFS namespace.
-- Use its declared state and operation files for supported actions.
-- Discover operation arguments, results, and errors through that namespace;
-  do not invent parallel API clients, endpoints, or schema definitions.
-- Preserve identity and capability enforcement through every operation.
-  Local filesystem access does not remove the underlying permission boundary.
-- Verify completion through the operation receipt and resulting authoritative
-  state, not merely a successful local write.
-- If a required surface is absent or denied, diagnose the projection,
-  capability, or backing implementation. Do not route around the identity.
-- Use underlying D-Bus/RPC interfaces only when explicitly working on or
-  diagnosing that infrastructure through its supported maintenance path.
+- Use D-Bus first. That is why this is Operation D-Bus. Every action is a
+  D-Bus call, made through the identity's mounted 3tchedFS (FUSE) namespace.
+- Find methods, arguments, results and errors through that namespace; do not
+  invent parallel API clients, endpoints, or schema definitions.
+- Keep identity and capability enforcement on every call. Going through the
+  filesystem does not remove the permission boundary.
+- Confirm completion by the call's receipt and the resulting state, not by a
+  local write that succeeded.
+- If a surface is missing or denied, diagnose the projection, capability, or
+  backing code. Do not route around the identity or around the mount.
 - **System and dev calls run as the control-plane chatbot (owner,
   2026-12-06).** Every automated system call (for example the pushed
   system-graph refresh) and every dev/agent call to a sealed method is made
