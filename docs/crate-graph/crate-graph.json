@@ -839,9 +839,9 @@
         ],
         "has_lib": true,
         "rs_files": 23,
-        "loc": 6307,
-        "tests": 80,
-        "unsafe_refs": 11,
+        "loc": 6570,
+        "tests": 83,
+        "unsafe_refs": 12,
         "todo": 1,
         "unwrap_expect": 99
       }
@@ -2377,8 +2377,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-17T23:50:33Z",
-        "commit": "6d9bcf65ccad700c07723ede16682cd921a6a6b0",
+        "generated_at": "2026-12-18T00:06:00Z",
+        "commit": "29bb1a8ecf2f3fa3bde6051a4f579d3ca537b9d1",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -9170,7 +9170,7 @@
       "props": {
         "crate": "op-identity",
         "kind": "bin",
-        "loc": 735
+        "loc": 998
       }
     },
     {
