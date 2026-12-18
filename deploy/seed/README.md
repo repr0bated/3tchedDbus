@@ -25,8 +25,24 @@ a host OS deployment nor a copy of another guest is a runtime input.
    as a standalone read-only `guest-staging/@import-…/{rootfs,metadata.yaml}`
    under the private pool directory. Use a protected operator import with
    `properties.iso_sha256` matching the independently approved `ISO_SHA256`.
-   Gnoppix additionally requires `edition: "AI"` from verified release media.
    Supply the pinned image generation and UUID, not a path to a mounted OS.
+
+   **Gnoppix AI:** the operator independently approves the current upstream
+   ISO and the AI suite from signed amd64 community repository metadata.
+   Set `edition: "AI"` only on a verified import. Export the exact approved
+   `GNOPPIX_AI_VERSION` and `ISO_SHA256` for **check, publish and compose**.
+   The reviewed repository listed `gnoppix-ai` **0.0.83**; recheck the signed index for
+   each approval, rather than treating that version as a permanent default.
+   The offline dpkg database must report that version installed, along with
+   installed, versioned `gnoppix-ollama`, `gnoppix-llm` and `n8n-local-stack`.
+   A label alone is insufficient. The clean image retains its edition,
+   approved suite version and ISO digest. Package installation does not
+   establish that models have been downloaded or that the guest boots.
+   Never bake credentials, personal model caches or login state into a base.
+   Keep [member APT credentials](https://wiki.gnoppix.org/support/cert/)
+   outside the import. The builder refuses `/etc/apt/ssl/amu.key`,
+   `/etc/apt/ssl/amu.crt`, `/etc/apt/apt.conf.d/90gnoppix-repo` and links
+   along those paths before snapshotting, without reading member files.
 2. Export `GUEST_PAYLOAD` (the read-only received `payload` path) and
    `GUEST_PAYLOAD_SHA256` (the independently trusted SHA-256 of
    `manifest.json`). In a protected root shell, check the architecture,

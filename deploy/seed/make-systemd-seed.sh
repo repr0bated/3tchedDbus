@@ -47,6 +47,45 @@ distro=$(field ID); version=$(field VERSION_ID); family=$(field ID_LIKE)
 [[ $distro =~ ^[a-z][a-z0-9-]*$ && $version =~ ^[0-9]+([.][0-9]+)*$ ]] || fail 'invalid distro identity'
 case " $distro $family " in *' debian '*|*' ubuntu '*|*' gnoppix '*) ;; *) fail 'Debian or Ubuntu family required';; esac
 [[ $label == "@$distro-"* ]] || fail 'label must identify the approved distro'
+if [[ $distro == gnoppix ]]; then
+  # Personal APT credentials must never enter a snapshot. Check names only,
+  # including dangling links and linked parents; never open a member file.
+  for rel in ssl/amu.key ssl/amu.crt apt.conf.d/90gnoppix-repo; do
+    seed_path "$src/etc/apt/$rel"
+    [[ ! -e $src/etc/apt/$rel ]] || fail 'remove member APT credentials and configuration from the offline import'
+  done
+  # The ISO and the AI suite have separate upstream approvals. Inspect the
+  # offline database as data; never execute guest tools or package scripts.
+  [[ ${GNOPPIX_AI_VERSION:-} =~ ^[0-9][A-Za-z0-9.+:~-]*$ ]] || fail 'approved GNOPPIX_AI_VERSION required'
+  status=$src/var/lib/dpkg/status
+  seed_path "$status"
+  [[ -f $status && $(stat -c %u:%h "$status") == 0:1 ]] || fail 'unsafe offline package database'
+  awk -v approved="$GNOPPIX_AI_VERSION" '
+    BEGIN {
+      RS=""; FS="\n"
+      remaining["gnoppix-ai"]=remaining["gnoppix-ollama"]=remaining["gnoppix-llm"]=remaining["n8n-local-stack"]=1
+    }
+    {
+      package=state=version=""
+      for (i=1; i<=NF; i++) {
+        if ($i ~ /^Package: /) package=substr($i,10)
+        if ($i ~ /^Status: /) state=substr($i,9)
+        if ($i ~ /^Version: /) version=substr($i,10)
+      }
+      if (!(package in remaining)) next
+      if (state!="install ok installed" || version !~ /^[0-9][A-Za-z0-9.+:~-]*$/) exit 1
+      if (package=="gnoppix-ai" && ("v" version)!=("v" approved)) exit 1
+      remaining[package]--
+    }
+    END {for (name in remaining) if (remaining[name]!=0) exit 1}
+  ' "$status" || fail 'incomplete Gnoppix AI suite or unapproved version'
+  grep -qxF '  edition: "AI"' "$base/metadata.yaml" || fail 'operator-verified Gnoppix AI edition required'
+  if [[ $mode == compose ]]; then
+    [[ ${ISO_SHA256:-} =~ ^[0-9a-f]{64}$ ]] &&
+      grep -qxF "  gnoppix_ai_version: \"$GNOPPIX_AI_VERSION\"" "$base/metadata.yaml" &&
+      grep -qxF "  iso_sha256: \"$ISO_SHA256\"" "$base/metadata.yaml" || fail 'Gnoppix AI provenance mismatch'
+  fi
+fi
 if [[ $mode == compose ]]; then
   grep -qx '  distro_only: "true"' "$base/metadata.yaml" || fail 'compose requires a verified distro-only image'
 elif [[ $2 =~ ^@ubuntu-user[.]as-imported-[0-9]{8}-[0-9]{6}$ ]]; then
@@ -60,9 +99,6 @@ else
   [[ $2 == @import-* && $parent == - && ${ISO_SHA256:-} =~ ^[0-9a-f]{64}$ &&
      $(stat -c %u:%a "$stage") == 0:700 ]] || fail 'expected an approved independent upstream import'
   grep -qxF "  iso_sha256: \"$ISO_SHA256\"" "$base/metadata.yaml" || fail 'upstream media pin mismatch'
-  if [[ $distro == gnoppix ]]; then
-    grep -qxF '  edition: "AI"' "$base/metadata.yaml" || fail 'operator-verified Gnoppix AI edition required'
-  fi
 fi
 
 for rel in etc etc/{ssh,skel,ssl/private,ssl/certs,systemd/system,systemd/network,tmpfiles.d,sysusers.d,profile.d,apt,network,NetworkManager,op-dbus} \
@@ -229,6 +265,9 @@ properties:
   distro_only: "true"
 META
 if [[ $2 == @import-* ]]; then printf '  iso_sha256: "%s"\n' "$ISO_SHA256" >>"$seed/metadata.yaml"; fi
+if [[ $distro == gnoppix ]]; then
+  printf '  edition: "AI"\n  gnoppix_ai_version: "%s"\n' "$GNOPPIX_AI_VERSION" >>"$seed/metadata.yaml"
+fi
 btrfs property set -ts "$seed" ro true
 [[ $(btrfs property get -ts "$seed" ro) == ro=true ]] || fail 'candidate did not seal'
 temp=$seed-runtime-check
