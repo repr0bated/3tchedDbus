@@ -1,5 +1,12 @@
 # Agent handoff
 
+## 2026-12-18 00:15Z — Claude `gnoppix-chat-isolation` — Gnoppix has its own gateway agent
+
+- `deploy/provisioning/identity-agent.sh` (`f8531ca7`) gives a non-subsidiary identity its own agent `identity_<session hex>`: the identity MCP server for that alias only, `identity_mcp_only`, no skills, no A2A, no gateway memory. Dry run by default; `--apply` only with the gateway stopped. `config patch` cannot create a named MCP server, so the script appends the bundle and server like the existing `id_*` entries. A second run changes nothing.
+- Live at Jeremy's yes: applied for Gnoppix (session `c56fdfc5-8e90-9f48-cdf0-427472a1b3b3`), gateway restarted, health ok at 00:12:37Z. Backups: `/var/lib/zeroclaw/config.toml.pre-gnoppix-agent-20261218T000935Z`, `/etc/opdbus/capability-grants.json.pre-gnoppix-agent-20261218T000935Z`.
+- The live bridge (pid 29561) has not answered on 127.0.0.1:8090 or 8445 since 2026-12-17 21:51Z, with its tokio workers busy at about 580% CPU. The gateway waited 30 s on each of its five identity MCP servers before it answered health. Gnoppix's chat on its own agent and the owner-link removal wait until the bridge answers again.
+- Repo grants file not changed: Gnoppix has no chatbot principal of its own; naming it owner of `00ecf0e9` (a `$ROOT` chatbot) would write the isolation hole into the repo.
+
 ## 2026-12-17 23:30Z — Claude `gnoppix-chat-isolation` — an identity's own agent holds every mode
 
 `agent_alias_for_caller` in `crates/op-grpc-bridge/src/runtime_chat.rs` sent an identity with its own `identity_<hex>` agent to that agent only outside Developer and Render, so in those two modes an evaluation identity (Gnoppix) reached the host `control_plane` and `ui_render` agents, which run with `risk_profile = "shell"`. It now stays on its own agent in every mode, as a subsidiary's Admin stays in its container. With no own agent the old routing still applies.
@@ -971,7 +978,7 @@ application-mode prompt; chatbot tooling constraint (no React). Stub demo
 `/opt/cursor/artifacts/`. No cargo/tests (owner amendment). No deploy/PR/seal.
 
 ## Active work
-| Claude `gnoppix-chat-isolation` | Gnoppix chat routing: `crates/op-grpc-bridge/src/runtime_chat.rs` `agent_alias_for_caller` only. Not the browser desktop (OMP, tasks 13–38), not the slow chat page (OMP), not `gateway_picker.rs` (picker owner). | DONE on dev (`f464c909`). Waits on Jeremy: Gnoppix's own agent in the gateway config, the Gnoppix chatbot-owner link, reseal and release. | 2026-12-17 22:20Z |
+| Claude `gnoppix-chat-isolation` | Gnoppix chat routing: `crates/op-grpc-bridge/src/runtime_chat.rs` `agent_alias_for_caller` only. Not the browser desktop (OMP, tasks 13–38), not the slow chat page (OMP), not `gateway_picker.rs` (picker owner). | DONE on dev (`f464c909`, `f8531ca7`). Live 2026-12-18 00:09Z: Gnoppix's own agent `identity_c56fdfc58e909f48cdf0427472a1b3b3` added with `deploy/provisioning/identity-agent.sh --apply`, gateway restarted (backup `config.toml.pre-gnoppix-agent-20261218T000935Z`). Held: removing Gnoppix's chatbot-owner link (the bridge has not answered on 8090/8445 since 2026-12-17 21:51Z, so chat could not be checked). Needs reseal and release for every-mode routing. | 2026-12-17 22:20Z |
 | Claude `turn-tracked-canvas` | Chat turn canvas from tracked calls: `op-plugins` chat_sdk `TurnOutput`, `op-grpc-bridge` chat_stream, identity_mcp, gateway_chat, turn_view, container_ui_door; `deploy/provisioning/identity-gateway-config.sh` agent list | WAITING — source committed on dev, `cargo check` clean. Reseal/release and the live gateway config change wait for Jeremy's yes. | 2026-12-17 22:50Z |
 | Codex `browser-desktop-16` | DesktopWire: guest door, mounted settings and host stop evidence. | ACTIVE — task 16 only. Source and regression definitions; no checks, live changes, guest packaging or permissions. | 2026-12-17 19:10Z |
 | Codex `browser-desktop-15` | DesktopWire: `op-grpc-bridge`, `_3tched-fs` and `op-cozo-store` mode mutation, confirmation and admission fence. | HANDED — 16/38 in source only. No checks, configuration or live changes. Next: task 16. | 2026-12-17 19:08Z |
