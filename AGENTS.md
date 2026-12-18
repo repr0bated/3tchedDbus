@@ -98,21 +98,6 @@ binds. No `/opt/run-mounts` for these.
   refactoring, new infrastructure, or speculative optimization.
 - When new evidence expands the scope, state why and update the task.
 
-### Identity, permissions, and grants
-- Use the identity and supported control-plane entry point assigned to
-  the task. Preserve caller identity through delegated work.
-- Existing authorization persists; do not ask for the same approval twice.
-- A denied operation is evidence of a permission boundary. Record the
-  operation, caller, exact missing capability or policy, and error.
-- Do not bypass a denial through another identity, direct database edits,
-  alternate transports, or privileged host commands.
-- Do not broaden grants, weaken autonomy/security policies, expose secrets,
-  or change unrelated identities to make a task pass.
-- If a permission change is necessary, first prepare the smallest concrete
-  change: affected principal, capability, resource scope, duration, expected
-  effect, verification, and rollback. Request approval only for the part
-  not already explicitly authorized.
-
 ### Evidence and verification
 - Distinguish proposed, implemented, tested, and deployed work.
 - Verify the complete affected workflow, including failure and cancellation
