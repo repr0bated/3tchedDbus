@@ -51,20 +51,19 @@ the default; `--apply` is required for every mutation.
 ./activate-golden.sh mount-overlay        # refuses a differing existing mount
 ./activate-golden.sh activate             # enabled-service plan
 ./activate-golden.sh deploy --with-build  # build, cut, activate, replace aliases
-./activate-golden.sh dev-release -p op-grpc-bridge --apply  # everyday dev release
+./dev-release.sh --apply                  # everyday dev release, from the repository root
 ```
 
 ### Two release paths (owner decision 2026-12-17)
 
-- **Everyday development on this host: `dev-release`.** `-p PACKAGE` (repeat
-  for each changed package with a binary) compiles only those packages in the
+- **Everyday development on this host: `./dev-release.sh`.** It selects
+  packages affected by the changes and compiles only those packages in the
   warm build-OS target; every other binary stays as the last build left it.
   The UI, web entry and browser route are restaged as usual, seal runs (an
   unchanged catalog verifies in seconds; plugin removals still stop for
   review), then cut takes a readonly CoW snapshot of the build OS and the
   overlay swaps with the usual live/rollback pair. No btrfs send/receive. The
-  execution receipt records `partial_packages`. Name every package whose
-  binary links a changed library crate, or that binary keeps the old code.
+  execution receipt records `partial_packages`.
 - **Delivery to a client: `deploy --with-build`** builds the whole workspace,
   and btrfs send/receive carries the golden snapshot to the client.
 
@@ -151,6 +150,39 @@ blocks another transition until explicit recovery. Retained historical lower
 trees are not automatically certified as new-format receipt-matched releases.
 The catalog must already be acknowledged by both live and persisted catalog
 owners; deployment never publishes an unverified catalog fallback.
+
+### First plugins-bus cutover with stopped guests
+
+Use `./dev-release.sh` to plan and `./dev-release.sh --apply` to release.
+Only the initial session-bus installation and its journaled restore or
+reverse can defer Perspective TLS while legacy clients remain attached and
+**all** local guests are stopped. The host can select the new release for
+offline guest migration, but `pending_projection: "awaiting-first-guest"` in
+`/mnt/@upper/golden-transaction.json` means **TLS is not ready**. The
+projector must still run its pinned executable under supervision. Do not
+change its check, create a receipt, or start a legacy client on the new bus.
+
+After the approved guest migration and startup (or restoration of the
+matching guest and host on rollback), wait for a real bridge-attested view.
+Use the normal lifecycle recovery command, not another release:
+
+```sh
+sudo sv check /etc/runit/runsvdir/default/op-perspective-tls-projector
+sudo ./activate-golden.sh recover
+sudo ./activate-golden.sh recover --apply
+```
+
+For a completed host transition marked pending, recovery only checks the
+selected projector, its unit and the live runit check. That check requires a
+fresh receipt from the pinned process with at least one projected identity
+and no failures. Recovery also matches a running guest's current FUSE
+generation to the receipt. Success clears `pending_projection` without
+changing the host selection. Failure keeps it pending and blocks a new
+release until recovery or rollback. The activation ledger's
+`readiness_at_activation` is historical. A rollback remains available;
+restore the approved matching guest devices and binaries offline before
+starting guests. An **unfinished** transition still uses ordinary recovery
+to restore the prior host selection.
 
 `activate.sh` preserves the existing enabled-service table, prior executable
 pins and rollback. It validates the durable grant document and requires Fresh

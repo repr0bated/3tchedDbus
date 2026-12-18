@@ -2,16 +2,35 @@
 # An interrupted journal blocks another transition until explicit recovery.
 tx_phase() {
     local phase=$1 tmp
-    tmp=$(mktemp "$ROOT/.transaction.XXXXXX")
+    tmp=$(mktemp "$ROOT/.transaction.XXXXXX") || return 1
     jq -n --arg phase "$phase" --arg directory "$TXN" --arg candidate "$CANDIDATE_STATE" \
-      '{version:1,phase:$phase,transaction_dir:$directory,candidate_state:$candidate}' >"$tmp"
-    chmod 0600 "$tmp"; sync -f "$tmp"
-    mv -T "$tmp" "$ROOT/golden-transaction.json"; sync -f "$ROOT"
+      --arg pending "${2:-}" '
+      {version:1,phase:$phase,transaction_dir:$directory,candidate_state:$candidate}
+      + (if $pending=="" then {} else {pending_projection:$pending} end)' >"$tmp" &&
+        chmod 0600 "$tmp" && sync -f "$tmp" &&
+        mv -T "$tmp" "$ROOT/golden-transaction.json" && sync -f "$ROOT"
+}
+# Publish the host selection needed by the offline guest installer, not a
+# claim of TLS readiness. Recheck the offline boundary at the commit point.
+tx_finish_owners() {
+    local phase=$1 pending=
+    if [[ $TX_PROJECTION_PENDING == 1 ]]; then
+        br_offline_migration || return 1
+        pending=awaiting-first-guest
+        warn 'projection pending: after guest startup run recover --apply to verify TLS readiness'
+    fi
+    if [[ $phase == committed ]]; then
+        atomic_state <"$TXN/candidate.json"
+    fi
+    tx_phase "$phase" "$pending"
 }
 tx_no_pending() {
     [[ ! -f $ROOT/golden-transaction.json ]] ||
-      jq -e '.phase=="committed" or .phase=="rolled-back"' "$ROOT/golden-transaction.json" >/dev/null ||
-      die 'unfinished transition; use recover --apply before another deploy'
+      jq -e --arg verb "${VERB:-}" '
+        (.phase=="committed" or .phase=="rolled-back") and
+        (.pending_projection==null or $verb=="rollback")
+      ' "$ROOT/golden-transaction.json" >/dev/null ||
+        die 'unfinished transition or pending TLS projection; use recover --apply before another deploy'
 }
 # tx_snapshot_owners [all|projection]: projection journals only the projected
 # binary paths (opblob, op-chat-shell) and admin-down FUSE confs (the
@@ -229,7 +248,7 @@ tx_mount_cleanup() {
     done
 }
 tx_restore() {
-    local failed=0
+    local failed=0 TX_PROJECTION_PENDING=0
     tx_phase restoring
     if [[ -f $TXN/services-attempted || -f $TXN/catalog-attempted || -f $TXN/fuse-attempted ]]; then
         # Never restart an old executable/FUSE against a new or unknown catalog.
@@ -247,12 +266,14 @@ tx_restore() {
     fi
     tx_restore_file "$TXN/state.before" "$STATE" || failed=1
     tx_restore_file "$TXN/ledger.before" "$ACT_LEDGER" || failed=1
-    if ((failed)); then tx_phase rollback-incomplete; warn "restore incomplete; retain $TXN and run recover --apply"; return 1; fi
-    tx_phase rolled-back
+    if ((failed)) || ! tx_finish_owners rolled-back; then
+        tx_phase rollback-incomplete; warn "restore incomplete; retain $TXN and run recover --apply"; return 1
+    fi
     tx_mount_cleanup
 }
 deploy_candidate() (
     set -Eeuo pipefail
+    local TX_PROJECTION_PENDING=0
     require_lifecycle_lock
     assert_no_cargo
     tx_no_pending
@@ -276,6 +297,13 @@ deploy_candidate() (
     browser_route_tx_snapshot
     tx_snapshot_owners
     plugin_bus_snapshot
+    # plugin_bus_snapshot authenticates this prior transaction against the
+    # ledger and the rollback target before selecting its saved launchers.
+    if [[ ${1:-} == rollback && ${PLUGIN_BUS_CANDIDATE:-} == "$ROOT"/golden-transition.*/plugin-bus &&
+        -f $PLUGIN_BUS_CANDIDATE/bus-absent && ! -L $PLUGIN_BUS_CANDIDATE/bus-absent &&
+        -f ${PLUGIN_BUS_CANDIDATE%/*}/plugin-bus-attempted ]]; then
+        touch "$TXN/reverse-bus-migration"
+    fi
     sync -f "$TXN"
     tx_phase prepared
     committed=0
@@ -313,8 +341,7 @@ deploy_candidate() (
     tx_phase container-catalogs
     catalog_rebind_containers || die 'container catalog mounts not all re-attached; rolling back'
     tx_phase publishing
-    cat "$TXN/candidate.json" | atomic_state
-    tx_phase committed
+    tx_finish_owners committed
     committed=1
     tx_mount_cleanup
     # Retention runs only after commit; a failure here never undoes the release.
@@ -367,7 +394,8 @@ plan_recover() (
     if [[ ! -L $journal && ! -e $journal ]]; then log 'no pending recovery'; return; fi
     record=$(tx_plan_json "$journal" --arg root "$ROOT" '
       select(length == 1) | .[0] |
-      if .phase == "committed" or .phase == "rolled-back" then .phase
+      if .phase == "committed" or .phase == "rolled-back" then
+        if .pending_projection=="awaiting-first-guest" then "projection-pending" else .phase end
       else select(.version == 1 and .candidate_state == ($root + "/golden-candidate.json"))
         | (.transaction_dir | select(startswith($root + "/")) | ltrimstr($root + "/")
            | select(test("\\Agolden-transition\\.[a-zA-Z0-9]+\\z"))) as $dir
@@ -376,6 +404,7 @@ plan_recover() (
     IFS=$'\t' read -r phase dir <<<"$record"
     case $phase in
         committed|rolled-back) log "no pending recovery (phase=$phase)"; return ;;
+        projection-pending) would 'verify the selected host projector and real guest TLS readiness; no release switch'; return ;;
         prepared|overlay-staging|quiescing|catalog-publication|services|aliases|fuse|container-catalogs|publishing|restoring|rollback-incomplete) ;;
         *) die 'unknown recovery journal phase' ;;
     esac
@@ -402,14 +431,45 @@ plan_recover() (
     log 'release identity and UI provenance not verified by this plan'
 )
 
+# A completed host transition with deferred TLS needs only attestation.
+# Never replay its restore path or manufacture a runit readiness receipt.
+tx_resume_projection() {
+    local phase=$1 state unit enabled pid part
+    state=$TXN/candidate.json
+    [[ $phase != rolled-back ]] || state=$TXN/state.before
+    jq -e --slurpfile saved "$state" '.live==$saved[0].live' "$STATE" >/dev/null ||
+        die 'selected release differs from the pending projection'
+    require_readonly_release "$LIVE"
+    br_use_context perspective-tls
+    br_verify_release_provenance "$LIVE"
+    unit=$(br_host_unit); enabled=$(br_enabled)
+    br_validate_live_unit_shape "$unit" || die 'invalid projector unit'
+    for part in run finish check log/run; do
+        cmp -s -- "$unit/$part" "$LIVE$BR_RELEASE_UNIT/$part" || die 'projector unit differs from selected release'
+    done
+    pid=$(act_pid "$BR_SERVICE")
+    br_wait_supervisor_ready "$enabled" && br_projector_pinned "$LIVE" "$pid" &&
+        "$ACT_SV" -w "$ACT_RESTART_WAIT" check "$enabled" </dev/null &&
+        br_projected_guest "$pid" && br_projector_pinned "$LIVE" "$pid" ||
+        die 'TLS projection is still pending; require a real bridge-attested guest'
+    tx_phase "$phase"
+    log 'guest TLS projection verified; host selection unchanged'
+}
+
 do_recover() (
     if [[ $APPLY != 1 ]]; then plan_recover; return; fi
-    jq -e '.phase!="committed" and .phase!="rolled-back"' "$ROOT/golden-transaction.json" >/dev/null ||
-        die 'no unfinished transition to recover'
+    local phase
+    phase=$(jq -er '.phase' "$ROOT/golden-transaction.json")
     require_lifecycle_lock
     assert_no_cargo
     TXN=$(jq -er .transaction_dir "$ROOT/golden-transaction.json")
     [[ $TXN == "$ROOT/"golden-transition.* && $(realpath -e "$TXN") == "$TXN" ]] || die 'invalid recovery journal'
+    if [[ $phase == committed || $phase == rolled-back ]]; then
+        jq -e '.pending_projection=="awaiting-first-guest"' "$ROOT/golden-transaction.json" >/dev/null ||
+            die 'no unfinished transition to recover'
+        tx_resume_projection "$phase"
+        return
+    fi
     LIVE=$(jq -er .live.path "$TXN/candidate.json")
     ACT_STATE=$TXN/candidate.json
     require_readonly_release "$LIVE"

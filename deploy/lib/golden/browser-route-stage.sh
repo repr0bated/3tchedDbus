@@ -518,6 +518,88 @@ br_wait_ready() {
     act_healthy "$BR_SERVICE" stable:5
 }
 
+# Only a first plugins-bus transition (or its authenticated reverse) can
+# require every old client to be offline. Never infer this from a failed
+# service check, missing mount directories or an empty/failed inventory.
+br_offline_migration() {
+    [[ -f $TXN/plugin-bus-attempted && ! -L $TXN/plugin-bus-attempted &&
+        ( ( -f $TXN/plugin-bus/bus-absent && ! -L $TXN/plugin-bus/bus-absent ) ||
+          ( -f $TXN/reverse-bus-migration && ! -L $TXN/reverse-bus-migration ) ) ]] || return 1
+    awk '$5 ~ "^/run/mounts/by-container/" { exit 1 }' /proc/self/mountinfo || return 1
+    # The migration operates only on default. Other local projects must
+    # also be quiescent; never infer a project from a missing JSON field.
+    timeout 30 incus --force-local list --all-projects --format=json 2>/dev/null |
+        jq -se 'length==1 and (.[0] | type=="array" and length>0 and
+            all(.[]; .status=="Stopped" and (.type=="container" or .type=="virtual-machine")))' \
+            >/dev/null 2>&1 || return 1
+    timeout 30 incus --force-local --project default list --format=json 2>/dev/null |
+        jq -se '
+            def uuid: type == "string" and test("\\A[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\z");
+            def legacy: .expanded_devices | has("lungs") or any(.[];
+                any([.source, .path][]; (. // "") | test("^/run/(mounts/)?opdbus/lungs(/|$)")));
+            def client:
+                .type=="container" and .profiles==[] and .devices==.expanded_devices
+                and (.name|test("\\A[A-Za-z0-9][A-Za-z0-9_-]{0,62}\\z"))
+                and (.config["volatile.uuid"]|uuid) and (.config["user.opdbus.session_id"]|uuid)
+                and (.devices|has("plugins-bus")|not)
+                and (.devices.lungs as $d | ($d.readonly=="true" or $d.readonly=="false")
+                    and $d=={type:"disk",source:"/run/opdbus/lungs",path:"/run/mounts/opdbus/lungs",
+                             shift:"true",readonly:$d.readonly});
+            length==1 and (.[0] | type=="array" and
+                all(.[]; .status=="Stopped" and (.type=="container" or .type=="virtual-machine")
+                    and (.expanded_devices|type=="object")) and
+                any(.[]; legacy) and all(.[] | select(legacy); client))
+        ' >/dev/null 2>&1
+}
+
+br_projector_pinned() {
+    local release=$1 pid=$2 binary expected
+    binary=$(br_binary_path) || return 1
+    expected=$(jq -er --arg name "$BR_BINARY" '.artifacts[$name] | select(test("^[a-f0-9]{64}$"))' \
+        "$release/opt/op-build/execution-receipt.json") || return 1
+    [[ $pid =~ ^[1-9][0-9]*$ && $pid == "$(act_pid "$BR_SERVICE")" &&
+        /proc/$pid/exe -ef $binary && $(act_sha "$binary") == "$expected" ]]
+}
+
+# A receipt can outlive a just-stopped guest until the next projector pass.
+# Match a currently running guest to its actual FUSE generation, not to the
+# native instance UUID (a different identifier).
+br_projected_guest() {
+    local receipt=/run/opdbus/runit-ready/op-perspective-tls-projector view name
+    name=$(timeout 30 incus --force-local --project default list --format=json 2>/dev/null |
+        jq -er --slurpfile ready "$receipt" --argjson pid "$1" '
+            [ .[] | select(.type=="container" and .status=="Running") | .name ] as $running |
+            $ready[0] | select(.pid==$pid) | .projected_identities | map(.name |
+                select(test("\\A[A-Za-z0-9][A-Za-z0-9_-]{0,62}\\z") and IN($running[]))) | first
+        ' 2>/dev/null) || return 1
+    view=/run/mounts/by-container/$name/3tchedFS
+    mountpoint -q "$view" && timeout 5 jq -e --slurpfile ready "$receipt" --arg name "$name" --argjson pid "$1" '
+        .mount_identity.kind=="container_bound" and (.instance_uuid as $generation |
+            ($generation|type=="string") and $ready[0].pid==$pid and
+            any($ready[0].projected_identities[]; .name==$name and .instance_uuid==$generation))
+    ' "$view/.3tchedfs.json" >/dev/null 2>&1
+}
+
+br_start_owner() {
+    local enabled=$1 state=$2 release pid remaining=$ACT_RESTART_WAIT
+    if [[ $BR_SERVICE != op-perspective-tls-projector ]] || ! br_offline_migration; then
+        br_wait_ready "$enabled"
+        return
+    fi
+    release=$(jq -er .live.path "$state") || return 1
+    br_wait_supervisor_ready "$enabled" || return 1
+    # Plain up requests supervision without waiting for the guest-only check.
+    "$ACT_SV" up "$enabled" </dev/null || return 1
+    until pid=$(act_pid "$BR_SERVICE") && [[ -n $pid && /proc/$pid/exe -ef $(br_binary_path) ]]; do
+        ((remaining > 0)) || return 1
+        sleep 1
+        remaining=$((remaining - 1))
+    done
+    act_healthy "$BR_SERVICE" stable:5 && br_projector_pinned "$release" "$pid" || return 1
+    TX_PROJECTION_PENDING=1
+    warn "$BR_SERVICE supervised, awaiting first guest; TLS projection is NOT ready"
+}
+
 br_wait_supervisor_ready() {
     local enabled=$1 unit remaining=${ACT_RESTART_WAIT:-30}
     unit=$(br_host_unit)
@@ -730,12 +812,16 @@ br_act_apply() {
         act_flip "$binary" "$stage" || return 1
         br_enable_live || return 1
         rm -f -- "$unit/down" || return 1
-        br_wait_ready "$enabled" || return 1
+        br_start_owner "$enabled" "$TXN/candidate.json" || return 1
         sha=$(act_sha "$stage")
         BR_ACT_RECORD=$(jq -nc --arg s "$BR_SERVICE" --arg p "$binary" \
             --arg t "$stage" --arg prev "$previous" --arg sha "$sha" \
             '{service:$s,path:$p,target:$t,previous:$prev,sha256:$sha,unit_state:"present"}') || return 1
-        log "healthy: $BR_SERVICE"
+        if [[ $BR_SERVICE == op-perspective-tls-projector && ${TX_PROJECTION_PENDING:-0} == 1 ]]; then
+            BR_ACT_RECORD=$(jq -c '.readiness_at_activation="awaiting-first-guest"' <<<"$BR_ACT_RECORD") || return 1
+        else
+            log "healthy: $BR_SERVICE"
+        fi
     elif [[ $mode == absent ]]; then
         br_disable_live || return 1
         br_cleanup_unit_stage || return 1
@@ -848,7 +934,7 @@ br_tx_restore() {
         fi
         if ((failed == 0)) && [[ -f $snapshot/was-running ]]; then
             [[ -f $snapshot/unit/down ]] || rm -f -- "$unit/down"
-            br_wait_ready "$enabled" || failed=1
+            br_start_owner "$enabled" "$TXN/state.before" || failed=1
         elif ((failed == 0)); then
             "$ACT_SV" -w "$ACT_RESTART_WAIT" down "$enabled" </dev/null || failed=1
             [[ -f $snapshot/unit/down ]] || rm -f -- "$unit/down"
