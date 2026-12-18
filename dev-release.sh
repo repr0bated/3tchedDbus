@@ -13,14 +13,14 @@
 #
 # Usage: ./dev-release.sh [--since COMMIT] [--apply] [-- extra dev-release args]
 #
-# The base is `source_commit` of the build OS execution receipt. A previous
-# partial dev-release rebuilt only its named packages, so older binaries may
-# predate that commit; pass --since to widen the range when that matters.
+# The base is the live release's commit (golden-state.json `live.commit`). A
+# previous partial dev-release rebuilt only its named packages, so older
+# binaries may predate that commit; pass --since to widen the range.
 set -euo pipefail
 
 repo=$(git -C "$(dirname -- "$(readlink -f -- "$0")")" rev-parse --show-toplevel)
 cd "$repo"
-receipt=${DEV_RELEASE_RECEIPT:-/mnt/@opdbus-system-a/opt/op-build/execution-receipt.json}
+state=${DEV_RELEASE_STATE:-/mnt/@upper/golden-state.json}
 since='' apply=0 extra=()
 while (($#)); do
     case $1 in
@@ -33,10 +33,13 @@ while (($#)); do
 done
 
 if [[ -z $since ]]; then
-    since=$(sudo -n jq -r '.source_commit // empty' "$receipt") ||
-        { echo "cannot read $receipt; pass --since COMMIT" >&2; exit 1; }
-    partial=$(sudo -n jq -r '(.partial_packages // []) | join(" ")' "$receipt")
-    [[ -z $partial ]] || echo "note: last dev build ($since) rebuilt only: $partial" >&2
+    # Diff against what is LIVE, not the build OS receipt: a failed or stopped
+    # build rewrites that receipt without deploying anything.
+    since=$(sudo -n jq -r '.live.commit // empty' "$state") && [[ -n $since ]] ||
+        { echo "cannot read the live commit from $state; pass --since COMMIT" >&2; exit 1; }
+    live_receipt=$(sudo -n jq -r '.live.path // empty' "$state")/opt/op-build/execution-receipt.json
+    partial=$(sudo -n jq -r '(.partial_packages // []) | join(" ")' "$live_receipt" 2>/dev/null || true)
+    [[ -z $partial ]] || echo "note: live release ($since) rebuilt only: $partial" >&2
 fi
 git rev-parse --verify -q "$since^{commit}" >/dev/null || { echo "unknown commit: $since" >&2; exit 1; }
 
