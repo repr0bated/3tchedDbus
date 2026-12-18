@@ -180,6 +180,7 @@ catalog_rebind_containers() {
                # Only restart guest-owned mounts. A projected primary belongs
                # to the host bridge and its reattachment runs separately.
                projected=$1
+               method_check=$2
                set -- threetchedfs
                if [ "$projected" = false ]; then set -- 3tchedfs threetchedfs; fi
                if [ -d /run/systemd/system ]; then
@@ -211,11 +212,32 @@ catalog_rebind_containers() {
                    if [ -n "$second" ] && { [ "$projected" = true ] || mountpoint -q "$primary"; }; then break; fi
                    i=$((i + 1)); [ "$i" -le 30 ] || exit 1; sleep 1
                done
-               if [ "$projected" = false ]; then
-                   zcall --mount "$primary" --identity-mode guest_kernel methods identity_sled >/dev/null
+               # Some installed guests ship the mount client without zcall.
+               # Choose once, before discovery. Both clients attest the actual
+               # guest-kernel mount; never retry a failed read via another client.
+               if [ -e /usr/local/bin/zcall ] || [ -L /usr/local/bin/zcall ]; then
+                   client=/usr/local/bin/zcall
+               elif command -v zcall >/dev/null; then
+                   client=zcall
+               else
+                   client=/usr/local/libexec/op-dbus/bin/3tched-fs
+                   [ -f "$client" ] && [ -x "$client" ] && [ ! -L "$client" ] || exit 1
                fi
-               zcall --mount "$second" --identity-mode guest_kernel methods threetched >/dev/null
-           ' sh "$projected" </dev/null; then
+               discover() {
+                   if [ "$client" = /usr/local/libexec/op-dbus/bin/3tched-fs ]; then
+                       description=$("$client" describe --mount "$1" --guest-kernel --plugin "$2") || return 1
+                       printf "%s\n" "$description" | jq -se --arg plugin "$2" "$method_check" >/dev/null
+                   else
+                       "$client" --mount "$1" --identity-mode guest_kernel methods "$2" >/dev/null
+                   fi
+               }
+               if [ "$projected" = false ]; then discover "$primary" identity_sled; fi
+               discover "$second" threetched
+           ' sh "$projected" '
+               length == 1 and (.[0].methods | type == "array" and length > 0 and
+                 all(.[]; .plugin_id == $plugin and (.method | type == "string" and length > 0)
+                   and (.declaration | type == "object")))
+           ' </dev/null; then
             log "container $name: catalog re-attached on $CATALOG_PERSISTED; 3tchedFS restarted"; restarted=$((restarted + 1))
         else
             warn "container $name: catalog re-attach or 3tchedFS restart failed"; failed=$((failed + 1))
