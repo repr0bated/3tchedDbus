@@ -616,6 +616,51 @@ impl CognitiveBackend {
         Ok(private_result(ctx, result, BackendStateUpdate::Unchanged))
     }
 
+    /// Saves one committed call of a Personal session (chat turns included)
+    /// in that identity's personal store, under `session/<id>/personal_record`
+    /// (outside the `[a-z0-9_-]` names a caller may give a personal
+    /// namespace), keyed by operation id and tagged with plugin and method.
+    /// Called only from the tracker's commit (`runtime_sled_ledger`), in place
+    /// of the sled ledger; the store has no vector index, so none of it is
+    /// ever vectorized.
+    pub(crate) async fn record_personal_activity(
+        &self,
+        session: &str,
+        key: &str,
+        tags: Vec<String>,
+        record: Value,
+    ) -> anyhow::Result<()> {
+        let memory = self
+            .personal_memory(session)
+            .await
+            .map_err(|error| anyhow!("{error}"))?;
+        let namespace = format!("{}personal_record", namespace_prefix_for_session(session));
+        if memory.store.get_namespace_by_name(&namespace).await?.is_none() {
+            memory
+                .store
+                .upsert_namespace(
+                    &namespace,
+                    op_cognitive::memory_store::NamespaceKind::Session,
+                    Some("Personal session calls and chat turns, never vectorized"),
+                    None,
+                    None,
+                    json!({"session_id": session}),
+                )
+                .await?;
+        }
+        memory
+            .store
+            .store_entry(&namespace, key, record, tags, None)
+            .await?;
+        let shuttle = memory.shuttle.clone();
+        tokio::task::spawn_blocking(move || shuttle.sync_runtime_document_store()).await??;
+        ensure!(
+            memory.store.retrieve_entry(&namespace, key).await?.is_some(),
+            "personal record readback missing"
+        );
+        Ok(())
+    }
+
     async fn specialist(
         &self,
         ctx: &BackendContext<'_>,

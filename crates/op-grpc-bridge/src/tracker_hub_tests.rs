@@ -280,6 +280,24 @@ fn personal_store_is_outside_every_sled_reader() {
     );
 }
 
+/// Owner rule 2026-12-14: a Personal session's calls and chat turns stay off
+/// the sled ledger and are saved to that identity's own personal store, never
+/// dropped and never vectorized. Only the tracker's sled commit hands them over.
+#[test]
+fn personal_calls_are_saved_to_the_personal_store_not_dropped() {
+    let ledger = source("runtime_sled_ledger.rs");
+    let cognitive = source("runtime_cognitive.rs");
+    assert!(ledger.contains("return Ok(personal.then_some(staged));"));
+    assert!(ledger.contains("record_personal(runtime, personal).await"));
+    assert!(cognitive.contains("pub(crate) async fn record_personal_activity("));
+    assert!(cognitive.contains("personal_record"));
+    let live = live(&sources());
+    assert_eq!(
+        files_containing(&live, ".record_personal_activity("),
+        ["runtime_sled_ledger.rs"]
+    );
+}
+
 #[test]
 fn compliance_api_is_mounted_only_behind_the_door_identity() {
     let server = source("server.rs");

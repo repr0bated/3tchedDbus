@@ -1722,6 +1722,7 @@ impl Runtime {
             &method,
             &declaration,
             &args,
+            &result,
             &receipt,
         );
         let effective_hash = self

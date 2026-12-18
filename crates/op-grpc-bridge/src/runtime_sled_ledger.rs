@@ -27,6 +27,11 @@
 //! and `personal_chat_turn`: personal-mode calls and chat turns, personal
 //! namespaces and soul writes never reach the ledger or its vectors).
 //! `append_from_tracker` is the sole writer.
+//!
+//! Personal sessions (owner, 2026-12-14): a Personal session's calls and chat
+//! turns stay off this ledger and are saved instead to that identity's own
+//! personal store (`CognitiveBackend::record_personal_activity`, RocksDB, never
+//! vectorized), with secrets omitted by the sealed schemas.
 
 use std::io::Write as _;
 use std::os::unix::fs::DirBuilderExt as _;
@@ -56,6 +61,11 @@ pub(crate) struct SledEntry {
     args: Value,
     terminal_event_hash: Value,
     entry: Value,
+    /// For a Personal session's record only (`record_personal`): the call's
+    /// result and the sealed args/returns schemas that strip its secrets.
+    result: Value,
+    args_schema: Value,
+    returns_schema: Value,
 }
 
 pub(crate) fn supports(plugin: &str, method: &str) -> bool {
@@ -186,6 +196,7 @@ pub(crate) fn entry_for(
     method: &str,
     declaration: &op_state_store::MethodDecl,
     args: &Value,
+    result: &Value,
     receipt: &op_state_store::method_receipt::MethodExecutionReceipt,
 ) -> Option<SledEntry> {
     if supports(plugin, method) {
@@ -227,12 +238,20 @@ pub(crate) fn entry_for(
         "operation_id": receipt.operation_id, "event_hash": receipt.event_hash,
         "terminal_event_hash": receipt.terminal_event_hash, "text": lines.join("\n"),
     });
+    let returns_schema: Value = declaration
+        .returns
+        .clone()
+        .and_then(|returns| simd_json::serde::from_owned_value(returns).ok())
+        .unwrap_or_default();
     Some(SledEntry {
         session: caller.session_id.clone(),
         method: method.to_owned(),
         args: audited,
         terminal_event_hash: entry["terminal_event_hash"].clone(),
         entry,
+        result: result.clone(),
+        args_schema: schema,
+        returns_schema,
     })
 }
 
@@ -290,7 +309,9 @@ pub(crate) async fn append_from_tracker(
         return;
     }
     let store = runtime.identity_store().clone();
-    let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+    // `Ok(Some(entry))`: a Personal session's call, kept off the ledger and
+    // recorded in that identity's personal store instead (`record_personal`).
+    let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<SledEntry>> {
         let plugin = staged.entry["plugin_id"].as_str().unwrap_or_default();
         let personal =
             crate::chat_mode_policy::personal_chat_turn(plugin, &staged.method, &staged.args)
@@ -301,13 +322,13 @@ pub(crate) async fn append_from_tracker(
             &staged.method,
             &staged.args,
         ) {
-            return Ok(());
+            return Ok(personal.then_some(staged));
         }
         let SledEntry {
             session, mut entry, ..
         } = staged;
         let Some(location) = ledger_dir(&store, &session)? else {
-            return Ok(());
+            return Ok(None);
         };
         if let Some(chain_id) = location.chain_id {
             entry["chain_id"] = chain_id.into();
@@ -325,15 +346,59 @@ pub(crate) async fn append_from_tracker(
             .open(ledger.join(CURRENT))?;
         file.write_all(&line)?;
         file.sync_data()?;
-        Ok(())
+        Ok(None)
     })
     .await;
     let tool = &record.context.tool_name;
     match outcome {
-        Ok(Ok(())) => {}
+        Ok(Ok(None)) => {}
+        Ok(Ok(Some(personal))) => {
+            if let Err(error) = record_personal(runtime, personal).await {
+                tracing::warn!(%error, %tool, "personal record failed");
+            }
+        }
         Ok(Err(error)) => tracing::warn!(%error, %tool, "sled ledger append failed"),
         Err(error) => tracing::warn!(%error, %tool, "sled ledger append task failed"),
     }
+}
+
+/// A Personal session's committed call (chat turns included: the message in
+/// its args, the answer in its result), written to that identity's own
+/// personal store, which is never paired with a vector index. Secrets are
+/// omitted by the sealed schemas; the person's private text is kept, since
+/// the store is theirs.
+async fn record_personal(runtime: &Runtime, staged: SledEntry) -> anyhow::Result<()> {
+    let SledEntry {
+        session,
+        method,
+        args,
+        mut entry,
+        result,
+        args_schema,
+        returns_schema,
+        ..
+    } = staged;
+    let plugin = entry["plugin_id"].as_str().unwrap_or_default().to_owned();
+    let key = match &entry["operation_id"] {
+        Value::String(id) => id.clone(),
+        other => other.to_string(),
+    };
+    let fields = entry
+        .as_object_mut()
+        .context("ledger entry is not an object")?;
+    fields.remove("text");
+    fields.insert(
+        "args".into(),
+        op_state_store::schema_projection::omit_secrets(&args_schema, &args),
+    );
+    fields.insert(
+        "result".into(),
+        op_state_store::schema_projection::omit_secrets(&returns_schema, &result),
+    );
+    runtime
+        .cognitive()
+        .record_personal_activity(&session, &key, vec![plugin, method], entry)
+        .await
 }
 
 #[derive(serde::Deserialize)]
@@ -497,6 +562,9 @@ mod tracker_boundary_tests {
             args: json!({}),
             terminal_event_hash: serde_json::to_value(hash.to_owned()).unwrap(),
             entry: json!({}),
+            result: json!({}),
+            args_schema: Value::Null,
+            returns_schema: Value::Null,
         }
     }
 

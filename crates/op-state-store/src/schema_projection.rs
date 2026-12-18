@@ -255,6 +255,55 @@ fn digest_walk(root: &Value, schema: &Value, value: &Value, depth: usize) -> Val
     }
 }
 
+/// The value with every `x-secret` subtree omitted and everything else kept,
+/// private leaves included. For the owner's own store only (a Personal
+/// session's record in its identity's personal memory): private text belongs
+/// to its owner there, secrets go nowhere.
+pub fn omit_secrets(schema: &Value, value: &Value) -> Value {
+    secret_walk(schema, schema, value, 0)
+}
+
+fn secret_walk(root: &Value, schema: &Value, value: &Value, depth: usize) -> Value {
+    if depth > MAX_DEPTH {
+        return Value::Null;
+    }
+    let schema = resolve(root, schema);
+    if is_secret(schema) {
+        return Value::Null;
+    }
+    match value {
+        Value::Object(map) => {
+            let mut out = serde_json::Map::new();
+            for (key, child) in map {
+                let Some(child_schema) = property_schema(root, schema, key) else {
+                    out.insert(key.clone(), child.clone());
+                    continue;
+                };
+                if property_is_secret_only(root, schema, key) {
+                    continue;
+                }
+                out.insert(
+                    key.clone(),
+                    secret_walk(root, child_schema, child, depth + 1),
+                );
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => {
+            let Some(item_schema) = schema.get("items") else {
+                return value.clone();
+            };
+            Value::Array(
+                items
+                    .iter()
+                    .map(|item| secret_walk(root, item_schema, item, depth + 1))
+                    .collect(),
+            )
+        }
+        other => other.clone(),
+    }
+}
+
 fn property_is_secret_only(root: &Value, schema: &Value, key: &str) -> bool {
     let schema = resolve(root, schema);
     if schema
@@ -571,6 +620,36 @@ mod tests {
         assert_eq!(
             omit_pii_fields(json!({"goal_text": "keep"}), false),
             json!({"goal_text": "keep"})
+        );
+    }
+
+    #[test]
+    fn omit_secrets_keeps_private_text_and_drops_secrets() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "message": {"type": "string"},
+                "goal_text": {"type": "string", "x-opdbus-private": true},
+                "api_key": {"type": "string", "x-secret": true},
+                "route": {"type": "object", "properties": {
+                    "provider": {"type": "string"},
+                    "token": {"type": "string", "x-secret": true}
+                }}
+            }
+        });
+        let value = json!({
+            "message": "hello",
+            "goal_text": "my own words",
+            "api_key": "sk-live",
+            "route": {"provider": "anthropic", "token": "t0k"}
+        });
+        assert_eq!(
+            omit_secrets(&schema, &value),
+            json!({
+                "message": "hello",
+                "goal_text": "my own words",
+                "route": {"provider": "anthropic"}
+            })
         );
     }
 }
