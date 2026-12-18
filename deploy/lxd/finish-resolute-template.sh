@@ -10,7 +10,12 @@ UI=${3:?built browser UI directory required (kiroween ui/build)}
 R=$W/img/rootfs
 BUILD=/mnt/@opdbus-system-a/opt/op-build
 [[ -d $R && ! -L $R && ! -e $OUT && ! -L $OUT && ! -e $OUT.part ]]
-grep -qx 'VERSION_CODENAME=resolute' "$R/usr/lib/os-release"
+# Base defaults to Ubuntu 26.04; other bases (prepare-gnoppix-template.sh) set these.
+T_CODENAME=${OP_TEMPLATE_CODENAME:-resolute}
+T_OS=${OP_TEMPLATE_OS:-ubuntu}
+T_RELEASE=${OP_TEMPLATE_RELEASE:-26.04}
+T_DESC=${OP_TEMPLATE_DESCRIPTION:-Ubuntu 26.04 LTS identity-bound LXC template}
+grep -qx "VERSION_CODENAME=$T_CODENAME" "$R/usr/lib/os-release"
 [[ ! -e $R/agent/user/issued_identity.iid1 && ! -e $R/agent/user/sealed_id ]]
 # A mounted or booted root is not a template preparation target.
 if findmnt -rn -o TARGET | awk -v root="$R" '$0==root || index($0,root"/")==1 {found=1} END {exit !found}'; then
@@ -105,10 +110,10 @@ cat >"$W/img/metadata.yaml" <<Y
 architecture: x86_64
 creation_date: $(date +%s)
 properties:
-  description: Ubuntu 26.04 LTS identity-bound LXC template
-  os: ubuntu
-  release: "26.04"
-  codename: resolute
+  description: $T_DESC
+  os: $T_OS
+  release: "$T_RELEASE"
+  codename: $T_CODENAME
   opdbus.zcall.sha256: "$ZCALL_SHA"
   opdbus.guest-backend.sha256: "$GUEST_BACKEND_SHA"
   opdbus.source.commit: "$COMMIT"
