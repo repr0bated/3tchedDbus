@@ -2,12 +2,15 @@
 # Prepare only a new three-file overlay. Never write into a rootfs or seed.
 set -euo pipefail
 umask 022
-fail() { printf 'desktop-agent: %s\n' "$*" >&2; exit 1; }
-[[ $# == 4 && $1 == --gnoppix ]] || fail "usage: $0 --gnoppix WORKDIR IMAGES EXECUTION_RECEIPT_SHA256"
-[[ $EUID == 0 && ${OP_GUEST_SEED:-} =~ ^@[A-Za-z0-9._-]+$ && $4 =~ ^[0-9a-f]{64}$ ]] || fail 'require root, explicit OP_GUEST_SEED and approved receipt digest'
 repo=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
+. "$repo/deploy/provisioning/lib.sh"
+[[ $# == 4 && $1 == --gnoppix ]] || fail "usage: $0 --gnoppix WORKDIR GUEST_PAYLOAD EXECUTION_RECEIPT_SHA256"
+[[ $EUID == 0 && $4 =~ ^[0-9a-f]{64}$ ]] || fail 'require root and approved receipt digest'
+GUEST_PAYLOAD=$3
+require_guest_payload
+jq -e --arg sha "$4" '.execution_sha256 == $sha' "$GUEST_PAYLOAD/manifest.json" >/dev/null || fail 'runtime receipt mismatch'
 root=$2/img/rootfs
-pin=$3/$OP_GUEST_SEED/rootfs
+pin=$GUEST_PAYLOAD/rootfs
 out=$2/desktop-agent-overlay
 receipt=$root/usr/local/libexec/op-dbus/template-build-receipt.json
 unit=etc/systemd/system/desktop-agent.service
@@ -23,7 +26,7 @@ trusted() {
     [[ -z ${p%/*} ]] || trusted "${p%/*}"
     [[ ! -L $p && $(stat -c '%u:%a' -- "$p") == 0:[0-7][0145][0145] ]] || fail "unprotected input: $p"
 }
-[[ $2 != "$3" && $2 != "$3/"* ]] || fail 'work directory must be outside images'
+[[ $2 != "$POOL_DIR" && $2 != "$POOL_DIR/"* ]] || fail 'work directory must be outside the pool'
 for file in "$root/etc/passwd" "$root/etc/sudoers" "$root/usr/lib/os-release" "$receipt" "$2/image.receipt"; do
     trusted "$file"
     [[ -f $file ]] || fail "expected regular input: $file"
@@ -44,7 +47,7 @@ for path in "$unit" "$policy" "$sudoers"; do
     [[ -d $root/${path%/*} && ! -L $root/$path && ! -e $root/$path ]] || fail "unsafe overlay destination: $path"
 done
 
-# make-gnoppix-seed.sh replaces the template binaries from OP_GUEST_SEED.
+# make-systemd-seed.sh composes the guest from this received runtime.
 [[ $(sha256sum < "$receipt") == "$4  -" ]] || fail 'template build receipt mismatch'
 commit=$(git -C "$repo" rev-parse --verify HEAD)
 for name in op-grpc-bridge 3tched-fs; do
@@ -64,4 +67,4 @@ git -C "$repo" cat-file blob "$commit:deploy/workspace-desktop/units/desktop-age
 git -C "$repo" cat-file blob "$commit:deploy/workspace-desktop/desktop-agent.conf" > "$out/$policy"
 git -C "$repo" cat-file blob "$commit:deploy/workspace-desktop/gnoppix-sudoers" > "$out/$sudoers"
 chmod 0440 -- "$out/$sudoers"
-printf 'Prepared %s for %s at %s\n' "$out" "$OP_GUEST_SEED" "$commit"
+printf 'Prepared %s for %s at %s\n' "$out" "$GUEST_PAYLOAD" "$commit"

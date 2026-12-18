@@ -115,12 +115,10 @@ symlink/tree with the service owners. Static assets do not require an
 op-web restart; the flip still participates in the journal so a failed
 service health check rolls the GUI back with the binaries.
 
-Guest seed finalize (`17-finalize-golden-runtime.sh`) copies the same guest
-tree into a new seed's `/usr/local/share/op-browser-ui` and writes
-`CHAT_UI_DIR` after verifying the container SPA against the same Golden build
-and catalog seal. Browser chat streams via
-`chat_sdk.Turn`. New builds exclude the legacy guest runner and its host
-relay. Existing guests are not rewritten.
+The host build is not a guest OS distribution. The
+[guest runtime sender](../../provisioning/README.md#guest-runtime-distribution)
+reads explicitly pinned build artifacts, including the container SPA and
+sealed catalog, without distributing the OS or changing a guest.
 
 The execution owner records original export SHA in
 `/opt/op-build/source-origin.json` (`source_commit`, 40 hex characters).
@@ -164,40 +162,12 @@ document update followed by materializer `once` and `check`.
 selection is separate from changing a binary, and must preserve the previous
 valid identity until the new authored identity can bind.
 
-## Native identity seed preparation
+## Native identity roots
 
-OS builds remain on the OS disk; identity roots and data remain native
-subvolumes on `3tched-pool`. The one-time host import in
-`deploy/provisioning/15-import-golden.sh` transfers an approved read-only
-snapshot to a new private pool baseline, then wraps a writable derivative
-with an **ordinary directory** `rootfs/` and metadata before sealing it.
-Nested rootfs subvolumes are refused because parent snapshots omit them.
-Existing seeds and guests are never changed by this import.
-
-Use the published **live** path, UUID and FSID from
-`/mnt/@upper/golden-state.json`, never the writable build slot. It must have
-a successful execution receipt with the shared-bus launchers, matching
-catalog seal and guest UI. The source bind is empty in a snapshot. For
-incremental send, choose the retained read-only OS transfer parent whose
-**received UUID** equals the UUID of its read-only original on the native
-pool (`golden-os/`). Recheck both filesystems and UUIDs. Use a fresh
-`@golden-…` name and private receipt directory for the import.
-
-`16-stage-golden-runtime.sh` takes that import name and UUID, a different
-new `@golden-…` name, and a new private runtime receipt directory. It installs
-both guest FUSE clients, guest UI, loopback and identity-bound NextDNS on a
-writable successor only. The guest uses local DNS then the host BPF fallback;
-it does not acquire a NIC or an unconditional control tunnel.
-
-`17-finalize-golden-runtime.sh` takes the successor name and UUID, the live
-OS path plus the execution receipt's `artifact_dir`, its bridge SHA-256,
-`<live>/usr/share/op-dbus/plugin-blobs`, the seal receipt's manifest SHA-256
-and **the same runtime receipt directory as step 16**. It checks ancestry,
-binaries, the full inherited catalog including indexes, guest SPA and startup
-files before sealing. Neither phase changes a retained or dependent seed.
-Only the finalized receipt is eligible for the director's seed pin. Guest
-admission, mounted identity, browser handoff and working BPF egress still
-require separate runtime evidence.
+An organization pins its own compatible systemd distribution and the
+manifest of a [received guest runtime](../../provisioning/README.md#guest-runtime-distribution).
+Seed assembly never sends a host OS, consults host release slots or changes
+a live identity. A seed is not evidence of guest readiness.
 
 `18-stage-running-root-seed.sh` is the narrow case for one existing human
 guest whose root holds state its image lacks (Gnoppix's installed

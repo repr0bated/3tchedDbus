@@ -20,6 +20,26 @@ if [ "${1:-}" = --subsidiary ]; then
   exec "$(dirname -- "$0")/31-provision-subsidiary.sh" "$@"
 fi
 . "$(dirname -- "$0")/lib.sh"; need_root
+# A distribution base is not a guest. Check before any Incus or identity call,
+# including when the base was imported under an older deployment label.
+if [ "${1:-}" = new ]; then
+  case $SEED_NAME in */*|*-clean|*-clean-*|@import-*) fail 'compose the distribution and runtime before admission';; esac
+  seed_path "$SEED_DIR/metadata.yaml"
+  [ -f "$SEED_DIR/metadata.yaml" ] && [ "$(btrfs property get -ts "$SEED_DIR" ro)" = ro=true ] ||
+    fail 'expected a sealed deployment root'
+  if grep -Eq '^[[:space:]]*distro_only:[[:space:]]*"?true"?' "$SEED_DIR/metadata.yaml"; then
+    fail 'a distro-only base is not an assembled guest root'
+  else
+    [ "$?" = 1 ] || fail 'cannot read deployment metadata'
+  fi
+  seed_path "$SEED_DIR/rootfs"
+  case $(readlink "$SEED_DIR/rootfs/sbin/init") in */systemd) ;; *) fail 'new guests require systemd';; esac
+  for program in 3tched-fs op-grpc-bridge; do
+    binary=$SEED_DIR/rootfs/usr/local/libexec/op-dbus/bin/$program
+    seed_path "$binary"
+    [ -f "$binary" ] && [ -x "$binary" ] || fail 'guest runtime absent; compose before admission'
+  done
+fi
 . /etc/profile.d/op-dbus-env.sh 2>/dev/null || true
 CHATBOT_KEY=${OP_CHATBOT_WIREGUARD_PUBKEY:-}
 [ -r "$TRUST" ] || fail "decoy trust store $TRUST absent"
@@ -210,15 +230,12 @@ new)
     last=$(incus list -f csv -c n | sed -n 's/^ID-\([1-9][0-9]*\)$/\1/p' | sort -n | tail -n1); NAME=ID-$(( ${last:-0} + 1 ))
   fi
   incus info "$NAME" >/dev/null 2>&1 && fail "container $NAME already exists"
-  [ "$(btrfs property get -ts "$SEED_DIR" ro | cut -d= -f2)" = true ] || fail "seed $SEED_NAME is not sealed (run 20-seed-overlay.sh)"
-  INIT=; case $(readlink "$SEED_DIR/rootfs/sbin/init") in *runit*) INIT="
-lxc.init.cmd = /sbin/runit-init";; esac
   log "provisioning $NAME (session $SESSION) from $SEED_NAME on $POOL"
   incus create --empty "$NAME" -s "$POOL" --no-profiles -c boot.autostart=false \
     -c security.privileged=false -c security.nesting=false -c security.idmap.isolated=true \
     -c "user.opdbus.session_id=$SESSION" -c "user.opdbus.wireguard_public_key=$KEY" \
     -c "raw.lxc=lxc.uts.name = $SESSION
-lxc.mount.auto = cgroup2:force$INIT" </dev/null   # incus reads stdin as config when it is not a tty
+lxc.mount.auto = cgroup2:force" </dev/null   # incus reads stdin as config when it is not a tty
   if [ "$SEED_NAME" = @seed ]; then
     "$BIN_OP_CONTAINER" from-seed "$NAME"
   else

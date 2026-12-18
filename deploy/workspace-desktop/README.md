@@ -18,17 +18,17 @@ does **not** contain the overlay. Keep all inputs fixed through composition.
    `/opt/op-build/execution-receipt.json`, **not** from the guest. The
    [template finisher](../lxd/finish-resolute-template.sh) stores a copy at
    `/usr/local/libexec/op-dbus/template-build-receipt.json` in the image.
-2. Set `IMAGES` to the offline pool's actual `images` directory and explicitly
-   export `OP_GUEST_SEED` as the selected sealed guest layer's name. Use
+2. Use the deployment operator's received `GUEST_PAYLOAD` path and export
+   the independently approved `GUEST_PAYLOAD_SHA256` manifest digest. Use
    absolute, root-owned, non-symlink paths protected from other writers.
-   [`make-gnoppix-seed.sh`](../seed/make-gnoppix-seed.sh) replaces the bridge
+   [`make-systemd-seed.sh`](../seed/make-systemd-seed.sh) composes the bridge
    and 3tchedFS from **that pin**. Both must match the receipt; a fresh host
    release or template binary does not update the guest layer.
 3. As the offline image builder, stage the three files, then merge only the
    successful new overlay into the checked, still-private template tree:
 
    ```sh
-   bash deploy/workspace-desktop/stage-agent.sh --gnoppix "$W" "$IMAGES" "$RECEIPT_SHA256" &&
+   bash deploy/workspace-desktop/stage-agent.sh --gnoppix "$W" "$GUEST_PAYLOAD" "$RECEIPT_SHA256" &&
      cp -RT --no-clobber -- "$W/desktop-agent-overlay" "$W/img/rootfs"
    ```
 
@@ -36,9 +36,10 @@ does **not** contain the overlay. Keep all inputs fixed through composition.
    `/etc/systemd/system/desktop-agent.service` and
    `/usr/share/dbus-1/system.d/desktop-agent.conf` as root-owned 0644 files,
    and `/etc/sudoers.d/gnoppix` as a root-owned 0440 file,
-   matching the overlay before using that `img/rootfs` as the **source** for
-   a new Gnoppix seed with the same checkout, pool and pin. Discard failed
-   candidates. Never patch a retained seed or copy a binary into a guest.
+   matching the overlay. For a separately approved Gnoppix AI image use
+   the [offline distro import and runtime pins](../seed/README.md); the
+   work directory is not a deployable seed. Never patch a retained seed
+   or copy a binary into a guest.
 
 **Activation is separate.** A matching guest release must already provide
 the root `op-grpc-bridge.service` MainPID running

@@ -1,42 +1,62 @@
 # Seed overlay
 
-## New Gnoppix user image
+## Offline Debian-family systemd bases
 
-`make-gnoppix-seed.sh` builds a **new, unassigned** systemd seed, not a
-release to an existing identity. The distribution comes from the approved
-headless Gnoppix 26 base. The guest programs and browser UI come from one
-published Golden OS release, not an Ubuntu seed. A `@golden-*` snapshot
-name alone identifies neither the distribution nor a compatible guest.
+The organization’s deployment operator chooses the OS, **not an end user**.
+Treat base approvals and runtime receipt digests as root-controlled inputs.
+Never derive them from an identity, guest, UI argument or account setting.
+The deployment policy is Ubuntu 26.04 LTS (Resolute Raccoon) for the
+**Malkovich** control plane. The intended desktop OS for Jeremy and Gnoppix
+is the latest independently verified Gnoppix AI Edition. Do not substitute
+Core/XFCE, infer AI edition from an installed application, or rename a
+running identity. This procedure provisions no container.
 
-1. Choose the independently approved, unbooted, read-only base under
-   `3tched-pool/images` and export its `GNOPPIX_BASE_UUID` and
-   `GNOPPIX_BASE_GENERATION` from the operator record. Check both against
-   `btrfs subvolume show` before use. `@gnoppix-26-20261214` is a distro
-   input only; its installed transport and guest programs are obsolete.
-   Never select a personal successor, user volume or running root.
-2. Pin `GUEST_RELEASE` to the immutable **live** `/mnt/@upper/golden-release-…/os`
-   recorded in `/mnt/@upper/golden-state.json`. Require the plugins-bus
-   execution receipt, current guest UI and matching checkout objects. A
-   pre-cutover release, the writable build OS and `/opt/op-dbus/current`
-   are not eligible. The operator cache must already contain the pinned
-   `nextdns_1.50.2_linux_amd64.tar.gz` in `/var/cache/op-dbus/provisioning`.
-3. As root, with the approved pins exported, choose a **new** image name:
+`make-systemd-seed.sh` publishes only an immutable **distribution** at
+`3tched-pool/images/@…`. The separate [runtime sender](../provisioning/15-publish-guest-runtime.sh)
+supplies one received Btrfs tree for all compatible distributions. Neither
+a host OS deployment nor a copy of another guest is a runtime input.
+
+1. Choose a verified, offline, read-only image on the native pool. Supply
+   `BASE_UUID` and `BASE_GENERATION` from the independent approval record.
+   The original Ubuntu import snapshot is an existing approved source:
+   `@ubuntu-user.as-imported-20261122-164209`. Its freshly sanitized child
+   is not an assertion that the import was unmodified vendor media.
+   Other Debian or Ubuntu derivatives need an authenticated ISO extracted
+   as a standalone read-only `guest-staging/@import-…/{rootfs,metadata.yaml}`
+   under the private pool directory. Use a protected operator import with
+   `properties.iso_sha256` matching the independently approved `ISO_SHA256`.
+   Gnoppix additionally requires `edition: "AI"` from verified release media.
+   Supply the pinned image generation and UUID, not a path to a mounted OS.
+2. Export `GUEST_PAYLOAD` (the read-only received `payload` path) and
+   `GUEST_PAYLOAD_SHA256` (the independently trusted SHA-256 of
+   `manifest.json`). In a protected root shell, check the architecture,
+   distro declaration, systemd PID 1, native system D-Bus, libc, network and
+   FUSE prerequisites, then publish under a **new** name:
    ```sh
-   images=/var/lib/incus/storage-pools/3tched-pool/images
-   deploy/seed/make-gnoppix-seed.sh "$images/@gnoppix-26-20261214/rootfs" "$NEW_SEED"
+   base=@ubuntu-user.as-imported-20261122-164209
+   deploy/seed/make-systemd-seed.sh check "$base" @ubuntu-resolute-clean
+   deploy/seed/make-systemd-seed.sh publish "$base" @ubuntu-resolute-clean
    ```
-   `NEW_SEED` must begin with `@gnoppix-26-`. Do not set `OP_GUEST_SEED`.
-   An alternative source is a protected, exclusive `W/img/rootfs` from
-   `deploy/lxd/prepare-gnoppix-template.sh`. Supply independently approved
-   `GNOPPIX_ISO_SHA256` and `GNOPPIX_TEMPLATE_SHA256` (the template build
-   receipt digest), not pins obtained from an identity.
-4. Only use the newly sealed read-only image. A failed candidate is not
-   bootable approval; never resume over it or modify a retained image.
-   No identity, grants, device or host network is created or changed.
-   The native provisioning owner supplies the identity sled, trust store,
-   sealed catalog, `/dev/fuse`, runtime tmpfs, per-guest run directory and
-   read-only `plugins-bus` disk. DNS and outbound TCP additionally require
-   the existing host egress owner. Image preparation does not prove egress.
+   The builder cleans inherited services, credentials, hostname, machine
+   state and payload in a private snapshot. It seals that distribution,
+   reflinks the common runtime onto a second disposable child, verifies
+   files and systemd boot wiring offline, then removes only the test child.
+   It publishes the sealed, runtime-free image with `distro_only: "true"`.
+   Do not boot or provision it directly. Never reopen an old seed or resume
+   over an incomplete staging leaf.
+3. For an authorized future deployment, **change the base pins** to those of
+   the newly approved clean distribution, keep the runtime receipt pins, and
+   assemble a fresh private child:
+   ```sh
+   deploy/seed/make-systemd-seed.sh compose @ubuntu-resolute-clean @ubuntu-resolute-deployment
+   ```
+   This leaves `guest-staging/@ubuntu-resolute-deployment` for the deployment
+   owner. It does not publish another OS choice. The native identity owner,
+   not the seed, sets the UTS name, `/etc/hostname` and local host entry on
+   the assigned child before first start. It supplies trust, sealed catalog,
+   identity storage, `/dev/fuse`, runtime tmpfs, per-guest run directory and
+   the read-only `plugins-bus` disk. DNS and outbound TCP additionally need
+   the host egress owner. Offline verification is not a boot or egress test.
 
 ## Systemd guest layout
 
@@ -81,9 +101,8 @@ and supplies the `/run/opdbus` link.
   directly and the host BPF egress (`ct-egress-bpf-<instance>`) carries
   it; local door (`10.0.0.2:8090`) and loopback gRPC must never be
   proxied. Plugin operations use the mounted views, not gRPC. Env
-  files are gitignored as a class, so the seed builders
-  (`ubuntu-seeds-adjust.sh`, `deploy/lxd/finish-resolute-template.sh`)
-  write these two defaults explicitly. Applied live to `@seed`,
+  files are gitignored as a class, so the common runtime publisher
+  writes these two defaults explicitly. Applied live to `@seed`,
   `@ubuntu-user`, `@ubuntu-subsidiary` (snapshots `*.pre-grpc-*` kept),
   `Jeremy` and `3tchedChatbot` on 2026-11-23.
 - `nextdns.service` + `usr/local/libexec/op-dbus/nextdns-run`, `resolv.conf`: the

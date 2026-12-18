@@ -5,9 +5,9 @@
 #                                            (e.g. @seed-send from sdb3)
 #   10-seed-acquire.sh image <raw.img>       case B2: copy rootfs out of a raw
 #                                            seed image (e.g. /boot-disk/blob/seed-blob.img)
-#   10-seed-acquire.sh debootstrap [suite]   case B3: fresh Debian+runit rootfs
-# Never deletes or overwrites an existing seed. Result is a WRITABLE seed with
-# the Incus layout (metadata.yaml + rootfs/); step 20 seals it read-only.
+#   10-seed-acquire.sh debootstrap [suite]   case B3: fresh Debian+systemd rootfs
+# Never deletes or overwrites an existing seed. This yields a WRITABLE input
+# (metadata.yaml + rootfs/), not an approved distro or identity root.
 . "$(dirname -- "$0")/lib.sh"; need_root
 mode=${1:-check}
 write_metadata() {
@@ -48,7 +48,7 @@ debootstrap)
   [ -e "$SEED_DIR" ] && fail "$SEED_DIR exists; pick another SEED_NAME"
   suite=${2:-trixie}
   btrfs subvolume create "$SEED_DIR"
-  debootstrap --variant=minbase --include=runit,runit-init,iproute2,openssl,ca-certificates,fuse3,procps \
+  debootstrap --variant=minbase --include=systemd-sysv,dbus,iproute2,openssl,ca-certificates,fuse3,procps \
       "$suite" "$SEED_DIR/rootfs" http://deb.debian.org/debian
   write_metadata ;;
 *) fail "unknown mode $mode" ;;

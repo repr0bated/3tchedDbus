@@ -53,7 +53,7 @@ The source baseline is `dev` at `108c85d`, not a claim about a live installation
   accepts `browser_carrier.browser_tls` through 3tchedFS and terminates TLS in
   the guest. The superseded browser handoff design does not select desktops.
   Permission to open the opaque carrier does **not** permit viewing or input.
-- [Gnoppix seed preparation](../../../deploy/seed/make-gnoppix-seed.sh) retains
+- [Systemd seed preparation](../../../deploy/seed/make-systemd-seed.sh) retains
   the guest filesystem and selects text boot. **Owner-reported Gnoppix fixture,
   not defaults or live verification:** `gnoppix` (UID `1000`) runs `xfce4-session`
   on Xorg via guest Chrome Remote Desktop. `chrome-remote-desktop@gnoppix.service`

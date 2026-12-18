@@ -1,0 +1,136 @@
+#!/bin/bash
+# Build once from explicitly approved artifacts. Send only the common systemd
+# guest files, never a distribution root, source checkout or running identity.
+# Usage: 15-publish-guest-runtime.sh ARTIFACT_ROOT EXECUTION_SHA256 SEAL_SHA256
+set -euo pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C GIT_NO_REPLACE_OBJECTS=1
+umask 022
+[[ $# == 3 && $2 =~ ^[0-9a-f]{64}$ && $3 =~ ^[0-9a-f]{64}$ ]] || exit 2
+input=$1 execution=$2 seal_sha=$3
+unset OP_REPO NEXTDNS_VERSION NEXTDNS_SHA256
+. "$(dirname -- "$0")/lib.sh"
+need_root
+sha() { sha256sum <"$1" | cut -d' ' -f1; }
+git_seed() { git -c safe.directory="$REPO" -C "$REPO" "$@"; }
+seed_path "$input"
+[[ $(btrfs property get -ts "$input" ro) == ro=true && $POOL == 3tched-pool &&
+   $(findmnt -rn -M "$POOL_DIR" -o FSTYPE) == btrfs ]] || fail 'expected an immutable artifact root and native pool'
+receipt=$input/opt/op-build/execution-receipt.json
+seal=$input/opt/op-build/catalog-seal-receipt.json
+bins=$input/opt/op-build/target/x86_64-unknown-linux-gnu/release
+ui=$input/usr/local/share/op-browser-ui
+catalog=$input/usr/share/op-dbus/plugin-blobs
+archive=/var/cache/op-dbus/provisioning/nextdns_${NEXTDNS_VERSION}_linux_amd64.tar.gz
+for file in "$receipt" "$seal" "$bins" "$ui" "$catalog" "$archive"; do seed_path "$file"; done
+[[ $(sha "$receipt") == "$execution" && $(sha "$seal") == "$seal_sha" && $(sha "$archive") == "$NEXTDNS_SHA256" ]] || fail 'input checksum mismatch'
+jq -e --slurpfile seal "$seal" --arg dir "${bins#"$input"}" '
+  .exit==0 and .artifact_dir==$dir and (.source_commit|test("^[a-f0-9]{40}$")) and
+  (.source_digest|test("^[a-f0-9]{64}$")) and (.plugin_bus["op-session-bus/run"]|test("^[a-f0-9]{64}$")) and
+  .ui.format=="opdbus.3tched-ui-repo.v2" and .ui.application=="container-chat" and
+  $seal[0].exit==0 and $seal[0].source_commit==.source_commit and $seal[0].source_digest==.source_digest and
+  $seal[0].staged_catalog_dir=="/usr/share/op-dbus/plugin-blobs" and $seal[0].opblob_sha256==.artifacts.opblob
+' "$receipt" >/dev/null || fail 'unmatched ABI, catalog seal or guest SPA'
+commit=$(jq -er .source_commit "$receipt")
+git_seed cat-file -e "$commit^{commit}"
+for dir in "$ui" "$catalog"; do
+  [[ -d $dir && -z $(find "$dir" -mindepth 1 \( ! -type f ! -type d -o -name $'*\n*' \) -print -quit) ]] || fail 'invalid runtime tree'
+done
+[[ -f $ui/index.html && -d $ui/assets && ! -e $ui/compliance ]] || fail 'not a guest container UI'
+ui_sha=$(cd "$ui" && find . -type f -print | sort | while read -r path; do sha256sum -- "$path"; done | sha256sum | cut -d' ' -f1)
+catalog_sha=$(sha "$catalog/.manifest.json")
+[[ $ui_sha == "$(jq -er .ui.tree_sha256 "$receipt")" && $catalog_sha == "$(jq -er .catalog_manifest_sha256 "$seal")" ]] || fail 'guest SPA or catalog differs'
+jq -e '.plugins|type=="object" and length>0 and all(to_entries[]; (.key|test("^[a-zA-Z0-9_-]+$")) and (.value|test("^[0-9a-f]{64}$")))' "$catalog/.manifest.json" >/dev/null
+expected=$(jq -r '".manifest.json", (.plugins|to_entries[] | (.key+"."+.value[:16]) as $p | $p+".blob",$p+".idx")' "$catalog/.manifest.json" | sort)
+actual=$(find "$catalog" -mindepth 1 -printf '%P\n' | sort)
+[[ $actual == "$expected" ]] || fail 'incomplete or unexpected catalog members'
+
+# Only these destination directories are created, outside selectable images.
+version=${execution:0:16}
+send=/mnt/@upper/guest-payloads/$version
+receive=$POOL_DIR/guest-payloads/$version
+for dir in "$send" "$receive"; do
+  seed_path "$dir"
+  [[ ! -e $dir ]] || fail "runtime version already exists: $dir"
+  if [[ ! -e ${dir%/*} ]]; then mkdir -m 0700 -- "${dir%/*}"; fi
+  [[ $(stat -c %u:%g:%a "${dir%/*}") == 0:0:700 ]] || fail 'untrusted runtime parent'
+  mkdir -m 0700 -- "$dir"
+done
+stage=$send/staging
+btrfs subvolume create "$stage" >/dev/null
+R=$stage/rootfs
+install -d -m 0755 "$R" "$R/usr/bin" "$R/usr/local/share" "$R/usr/share/op-dbus"
+# Source-authorized units only. No filesystem walk of a dirty checkout, no
+# host environment, identity, resolver credentials, trust store or hostname.
+git_seed ls-tree -r "$commit" -- deploy/seed/rootfs deploy/provisioning/runit/op-tunnel-door/run |
+while read -r mode type oid path; do
+  [[ $type == blob && $mode =~ ^100(644|755)$ ]] || fail 'unexpected template type'
+  case $path in
+    deploy/provisioning/runit/op-tunnel-door/run) rel=usr/local/libexec/op-dbus/tunnel-door-run;;
+    deploy/seed/rootfs/*)
+      rel=${path#deploy/seed/rootfs/}
+      case $rel in
+        etc/op-dbus/env/no-proxy|etc/op-dbus/env/ssl-cert-file|etc/profile.d/op-dbus-env.sh|etc/resolv.conf|etc/systemd/system/*.service|etc/systemd/system/*.service.d/10-fuse-first.conf|etc/sysusers.d/opdbus.conf|etc/tmpfiles.d/opdbus-*.conf|usr/local/libexec/op-dbus/guest-env|usr/local/libexec/op-dbus/nextdns-run|usr/local/libexec/op-dbus/door-tls-init) ;;
+        *) fail 'unexpected guest template path';;
+      esac;;
+    *) fail 'unrecognized template';;
+  esac
+  seed_path "$R/$rel"
+  install -DT -m "${mode#100}" /dev/null "$R/$rel"
+  git_seed cat-file blob "$oid" >"$R/$rel"
+done
+for binary in 3tched-fs op-grpc-bridge op-identity-accept op-tunnel-door zcall op-guest-backend; do
+  case $binary in
+    zcall|op-identity-accept) dest=$R/usr/local/bin/$binary;;
+    op-guest-backend) dest=$R/usr/local/libexec/op-dbus/$binary;;
+    *) dest=$R/usr/local/libexec/op-dbus/bin/$binary;;
+  esac
+  [[ -f $bins/$binary && -x $bins/$binary && ! -L $bins/$binary ]] || fail "missing $binary"
+  install -DT -m 0755 "$bins/$binary" "$dest"
+  [[ $(sha "$dest") == "$(jq -er --arg name "$binary" '.artifacts[$name]' "$receipt")" ]] || fail "unverified $binary"
+done
+tar -xOzf "$archive" nextdns >"$R/usr/bin/nextdns"
+[[ -s $R/usr/bin/nextdns ]] || fail 'empty NextDNS payload'
+chmod 0755 "$R/usr/bin/nextdns"
+cp -R --no-preserve=ownership,mode -- "$ui" "$R/usr/local/share/"
+find "$R/usr/local/share/op-browser-ui" -type f -exec chmod 0644 -- {} +
+cp -a --no-preserve=ownership -- "$catalog" "$R/usr/share/op-dbus/"
+write_guest_bridge_settings "$R"
+units=$R/etc/systemd/system
+for service in 3tchedfs threetchedfs; do
+  grep -q '^ExecStart=.* --bus /run/mounts/' "$units/$service.service" &&
+    grep -qxF 'ExecStartPre=/usr/bin/test -S /run/opdbus/bus/plugins.sock' "$units/$service.service.d/10-fuse-first.conf" || fail 'missing plugins bus'
+done
+for helper in nextdns-run door-tls-init tunnel-door-run; do [[ -x $R/usr/local/libexec/op-dbus/$helper ]]; done
+grep -qxF 'ExecStart=/usr/local/libexec/op-dbus/bin/op-grpc-bridge guest-ui' "$units/op-grpc-bridge.service"
+grep -qxF 'ExecStart=/usr/sbin/ip addr replace 10.0.0.2/32 dev lo' "$units/opdbus-lo.service"
+grep -qxF 'ExecStart=/usr/local/libexec/op-dbus/nextdns-run' "$units/nextdns.service"
+grep -qxF 'nameserver 127.0.0.1' "$R/etc/resolv.conf"
+grep -qxF 'nameserver 127.0.0.2' "$R/etc/resolv.conf"
+if grep -rIEq -- 'opdbus/lungs|--lungs-socket|LungsV1|rust-network-mgr' "$R/etc" "$R/usr/local/libexec"; then
+  fail 'retired startup input'
+else
+  [[ $? == 1 ]] || fail 'runtime inspection failed'
+fi
+[[ -z $(find "$R" \( ! -type f ! -type d -o ! -uid 0 -o ! -gid 0 -o -perm /022 -o -name '*.key' -o -name '*.pem' -o -iname '*lungs*' -o -name 'rust-network-mgr*' \) -print -quit) ]] || fail 'unexpected runtime entry or permissions'
+
+tree=$(guest_payload_tree "$R")
+jq -n --arg execution "$execution" --arg seal "$seal_sha" --arg catalog "$catalog_sha" --arg ui "$ui_sha" \
+  --arg tree "$tree" --arg commit "$commit" --arg dns "$NEXTDNS_SHA256" '
+  {version:1,init:"systemd",source_commit:$commit,execution_sha256:$execution,seal_sha256:$seal,
+   catalog_manifest_sha256:$catalog,ui_tree_sha256:$ui,nextdns_archive_sha256:$dns,tree_sha256:$tree,
+   hostname:"native-uts-at-admission",guest_readiness_verified:false}' >"$stage/manifest.json"
+sync -f "$stage"
+btrfs subvolume snapshot -r "$stage" "$send/payload" >/dev/null
+[[ $(btrfs property get -ts "$send/payload" ro) == ro=true ]] || fail 'unsealed sender'
+GUEST_PAYLOAD=$receive/payload
+GUEST_PAYLOAD_SHA256=$(sha "$send/payload/manifest.json")
+btrfs send "$send/payload" | btrfs receive "$receive"
+source_uuid=$(btrfs subvolume show "$send/payload" | awk '$1=="UUID:" {print $2}')
+[[ $source_uuid =~ ^[0-9a-f-]{36}$ && $(btrfs subvolume show "$GUEST_PAYLOAD" | awk '$1=="Received" && $2=="UUID:" {print $3}') == "$source_uuid" ]] || fail 'received UUID mismatch'
+require_guest_payload
+btrfs subvolume delete "$stage" >/dev/null
+jq -n --arg path "$GUEST_PAYLOAD" --arg sha "$GUEST_PAYLOAD_SHA256" --arg source "$source_uuid" \
+  --arg id "$(btrfs inspect-internal rootid "$GUEST_PAYLOAD")" --arg at "$(date -u +%FT%TZ)" \
+  '{phase:"received",payload:$path,manifest_sha256:$sha,source_uuid:$source,received_id:$id,finished_at:$at}' >"$receive/receipt.json.new"
+sync -f "$receive/receipt.json.new"; mv -T "$receive/receipt.json.new" "$receive/receipt.json"; sync -f "$receive"
+printf 'GUEST_PAYLOAD=%s\nGUEST_PAYLOAD_SHA256=%s\n' "$GUEST_PAYLOAD" "$GUEST_PAYLOAD_SHA256"

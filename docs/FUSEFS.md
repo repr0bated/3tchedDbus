@@ -287,7 +287,7 @@ simulation and removal; if exclusivity or that result is uncertain, stop.
    4.14.0 schema. Require the reviewed sealed and persisted catalog generation
    in the runtime and its mounted declaration. A host-only upgrade is
    insufficient: `deploy/lxd/finish-resolute-template.sh` stages the guest
-   runner in a **new** root; `deploy/seed/make-gnoppix-seed.sh` does not
+   runner in a **new** root; `deploy/seed/make-systemd-seed.sh` does not
    refresh it in this existing guest. A matching runner release **for this
    existing guest** needs separate authorization and an installation receipt
    pinned to its actual identity and root. Never change the shared seed,
