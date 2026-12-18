@@ -4,7 +4,7 @@ One-file reference for the two live FUSE views, how a call works, and how the br
 
 Sources: `crates/_3tched-fs/src/{fuse_fs,dispatch,namespace,mounted,fused_mount}.rs`, `crates/op-grpc-bridge/src/{runtime,runtime_fuse,runtime_lungs,runtime_lungs_identity,runtime_checkpoint,admission}.rs`, `deploy/runit/libexec-3tched/mount-3tchedfs`, `deploy/runit/3tched-fs/run`, `deploy/scripts/3tchedfs-invoke.sh`.
 
-Live numbers below were read from `/proc/mounts` and `/run/mounts/3tchedFS/.3tchedfs.json` on this host. Re-read those before trusting a generation, hash, or session id.
+Live numbers below were read from `/proc/mounts` and each mount's `.3tchedfs.json` on this host on 2026-12-18. Re-read those before trusting a generation, hash, or session id.
 
 ## 0. Are they mounted on `/run/mounts/`?
 
@@ -12,20 +12,20 @@ Yes. Both views are up.
 
 | Mountpoint | Source | Type | Surface | Objects | Catalog generation |
 |---|---|---|---|---|---|
-| `/run/mounts/3tchedFS` | `3tchedFS` | `fuse.3tchedFS` | `3tched` (`3tched_fs`) | 72 | 146 |
-| `/run/mounts/threetchedFS` | `threetched` | `fuse.3tchedFS` | `threetched` (`threetched_fs`) | 1 | 146 |
+| `/run/mounts/3tchedFS` | `3tchedFS` | `fuse.3tchedFS` | `3tched` (`3tched_fs`) | 79 | 80 |
+| `/run/mounts/threetched` | `threetched` | `fuse.3tchedFS` | `threetched` (`threetched_fs`) | 1 | 80 |
 
 Shared options: `rw,nosuid,nodev,noexec,noatime,user_id=0,group_id=0,default_permissions,allow_other`.
 
-Shared catalog hash `fc9e8cff76082572f13db1c28b113d174927508b8e09a36e962f555416a5eaa3`, declared catalog `/dev/shm/opdbus/plugin-blobs`.
+Shared catalog hash `832e03f5cb8bc1ad9cdfd17d479c68781a2cfa630c9e1b376fba2f6b98beebea`, declared catalog `/dev/shm/opdbus/plugin-blobs`.
 
 The host `3tchedFS` view is **not** `guest_kernel`. Its declaration is:
 
 - `mount_identity.kind`: `host_session`
-- `session`: `414fbc56-03fb-20ab-758a-bcc7a7cbdc0e`
+- `session`: `fb86888e-d6ab-d4f7-6278-9fe116c46b1c`
 - `local_call_owner_uid`: `1001`
 - `allowed_operator_uid`: `0`
-- `instance_uuid`: `d3ce4157-9b37-4ce2-aab5-1eabdb7a07b2`
+- `instance_uuid`: `b5febe5d-0b1b-4943-b941-405a578cf72e`
 
 Reads of sealed schema and committed state work for anyone who can read the mount. A `call` still needs a session the bridge has recorded, a grant for that principal, and a checkpoint owner. See §7.
 
@@ -155,10 +155,10 @@ deploy/scripts/3tchedfs-invoke.sh incus start_instance '{"name":"3tchedChatbot"}
 Direct equivalents:
 
 ```sh
-3tched-fs describe --mount /run/mounts/3tchedFS --expected-session 414fbc56-03fb-20ab-758a-bcc7a7cbdc0e --plugin adc
+3tched-fs describe --mount /run/mounts/3tchedFS --expected-session fb86888e-d6ab-d4f7-6278-9fe116c46b1c --plugin adc
 3tched-fs invoke 'plugins/adc/operations/get_status/call' \
   --mount /run/mounts/3tchedFS \
-  --expected-session 414fbc56-03fb-20ab-758a-bcc7a7cbdc0e \
+  --expected-session fb86888e-d6ab-d4f7-6278-9fe116c46b1c \
   --args '{}'
 ```
 
@@ -407,8 +407,8 @@ approval. Do not restart or re-enable CRD as part of reconciliation.
 
 | Claim | Status |
 |---|---|
-| Both host mounts are on `/run/mounts` as `fuse.3tchedFS`, generation 146 | Read from `/proc/mounts` and `.3tchedfs.json` while writing this file |
-| Host view identity is `host_session` `414fbc56-03fb-20ab-758a-bcc7a7cbdc0e` | Same read |
+| Both host mounts are on `/run/mounts` as `fuse.3tchedFS`, generation 80 | Read from `/proc/mounts` and `.3tchedfs.json` while writing this file |
+| Host view identity is `host_session` `fb86888e-d6ab-d4f7-6278-9fe116c46b1c` | Same read |
 | `OP_FUSE_LOCAL_MOUNTS` defaults empty, so the bridge does not mount at startup | `deploy/runit/op-grpc-bridge/run` and `start_local_mounts` |
 | Prepared ioctl works only for `Lungs::Local` | `fuse_fs.rs` ioctl |
 | Lungs `AccessDenied` hides grant vs checkpoint | `runtime_lungs.rs` `runtime_error`, `call_owned`, `checkpoint_preflight` |
@@ -435,7 +435,7 @@ Schema has exactly one authority chain:
 1. Each plugin declares its `PluginSchema` (state type, methods, `required_capability`, `side_effect`, `public_state.paths`) in `crates/op-plugins/src/state_plugins/`.
 2. `opblob seal-shm` seals it into `/dev/shm/opdbus/plugin-blobs/<plugin>.<schema_hash16>.blob` (`OPBLOB01`; schema JSON is section 1, SHA-256 pinned in the header) plus `.manifest.json` (`catalog_hash`, monotonic `generation`).
 3. `3tched-fs capture` (`_3tched-fs/src/source.rs`) decodes the manifest-pinned blobs, pairs them with committed state (below), and stores immutable, BLAKE3-content-addressed objects and a pinned view in the `ObjectStore`. **Schema is frozen at capture**; state is not.
-4. The FUSE daemon projects the view (§2): `plugins/<plugin>/schema.json`, `object.blob.json`, `object.hash`, `capabilities.json`, and under `operations/<method>/`: `input.schema.json`, `output.schema.json`, `metadata.json`, `call`. Views live at `/run/mounts/3tchedFS` (our plugins) and `/run/mounts/threetchedFS` (upstream binary), and per-container under `/run/mounts/by-container/<name>/`.
+4. The FUSE daemon projects the view (§2): `plugins/<plugin>/schema.json`, `object.blob.json`, `object.hash`, `capabilities.json`, and under `operations/<method>/`: `input.schema.json`, `output.schema.json`, `metadata.json`, `call`. Views live at `/run/mounts/3tchedFS` (our plugins) and `/run/mounts/threetched` (upstream binary), and per-container under `/run/mounts/by-container/<name>/`.
 5. The bridge carries the schema from the container's own mounts to the browser. The UI is static assets (`CHAT_UI_DIR`) served by `container_ui.rs` only after its mount verifies. When the renderer asks, `fuse.get_catalog` (`runtime_catalog.rs`) opens **both** mounts with `MountedNamespace` (`_3tched-fs/src/mounted.rs`: descriptor walk with `O_NOFOLLOW`, `.3tchedfs.json` cross-checked against `view.json`, mount `instance_uuid` pinned) **inside the container**, reads each `plugins/<plugin>/schema.json`, and **hard-fails if it differs from the sealed runtime catalog** — the UI can never render a schema the backend will not enforce.
 
 `get_catalog` returns `GetCatalogOutput { views[] { view_id, source_catalog_hash, source_catalog_generation, plugins[] { plugin_id, object_hash, schema_hash, schema, operations[] { method, call_path, metadata_path, currently_granted }, state: "not_requested" } } }`.
