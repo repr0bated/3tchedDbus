@@ -204,7 +204,7 @@ same whether it is started from a terminal, an agent or a cloud desktop:
 
 | Check | Refuses when | Override |
 | --- | --- | --- |
-| Source | `GOLDEN_SOURCE_REPO` is not `/srv/git/odbus-verified` | `GOLDEN_ALLOW_SOURCE_OVERRIDE=1` |
+| Source | `GOLDEN_SOURCE_REPO` is not `/srv/git/3tchedDbus` | `GOLDEN_ALLOW_SOURCE_OVERRIDE=1` |
 | Static catalog match | a state plugin's literal `version()` in the source differs from the sealed catalog (`GOLDEN_SEALED_CATALOG`, default `/var/lib/opdbus/plugin-blobs`, the persisted catalog containers mount, read with `opblob inspect`) | `--allow-catalog-change` (deliberate bump, sealed after the build) |
 | No rebuild | the build OS already holds a verified successful execution receipt for the same commit and source digest | `--force` |
 

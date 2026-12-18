@@ -51,7 +51,7 @@ resolve_layout() {
     UPPER_UUID=$(setting GOLDEN_UPPER_UUID)
     STATE=$ROOT/golden-state.json
     CANDIDATE_STATE=$ROOT/golden-candidate.json
-    SOURCE_REPO=$(setting GOLDEN_SOURCE_REPO /srv/git/odbus-verified)
+    SOURCE_REPO=$(setting GOLDEN_SOURCE_REPO /srv/git/3tchedDbus)
     LIVE= ROLLBACK=
     if [[ -f $STATE ]]; then
         LIVE=$(jq -er '.live.path // empty' "$STATE")
@@ -100,7 +100,7 @@ every other binary stays from the last build, then seal, cut (readonly snapshot,
 no send/receive) and the usual overlay swap with live/rollback. Its receipt
 records partial_packages. deploy --with-build (whole workspace) is for delivery.
 init verifies the existing writable @opdbus-system-a; it never creates an OS.
-build bind-mounts GOLDEN_SOURCE_REPO (default /srv/git/odbus-verified) at
+build bind-mounts GOLDEN_SOURCE_REPO (default /srv/git/3tchedDbus) at
 /opt/op-build.src, compiles the workspace, then builds the pinned 3tched.com
 container app into host+guest asset paths and records both on
 execution-receipt.json. Unknown or legacy UI sources are rejected. A retained source copy at

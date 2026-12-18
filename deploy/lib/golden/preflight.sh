@@ -1,6 +1,6 @@
 # Sourced by golden.sh. Build preflight: the same rules whichever shell, agent
 # or desktop launches the build. Fails before any mount or compile.
-#   - source: GOLDEN_SOURCE_REPO must be the truth clone (/srv/git/odbus-verified)
+#   - source: GOLDEN_SOURCE_REPO must be the truth clone (/srv/git/3tchedDbus)
 #     unless GOLDEN_ALLOW_SOURCE_OVERRIDE=1.
 #   - caches: ccache (CC/CXX) and the RocksDB archive link are reported; sccache
 #     is used as RUSTC_WRAPPER when installed in the build OS.
@@ -10,7 +10,7 @@
 #     --allow-catalog-change (a deliberate bump that will be sealed after the build).
 #   - no rebuild: a commit+digest that already has a verified successful execution
 #     receipt in the build OS is refused unless --force.
-GOLDEN_DEFAULT_SOURCE=/srv/git/odbus-verified
+GOLDEN_DEFAULT_SOURCE=/srv/git/3tchedDbus
 FORCE=${FORCE:-0}
 ALLOW_CATALOG_CHANGE=${ALLOW_CATALOG_CHANGE:-0}
 preflight_source() {
