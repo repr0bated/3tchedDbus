@@ -271,7 +271,10 @@ pub(crate) struct FuseMountSpec {
     pub container: String,
     pub mount_3tched: PathBuf,
     pub mount_threetched: PathBuf,
-    pub call_owner_uid: u32,
+    /// `None`: the container's own root, read from its live uid map, so the
+    /// view can be bound into that container (`container_bound`) and its root
+    /// owns the writable nodes there. An explicit uid is kept as given.
+    pub call_owner_uid: Option<u32>,
     pub store_root: PathBuf,
 }
 
@@ -302,7 +305,7 @@ pub(crate) fn specs_from_env() -> Result<Vec<FuseMountSpec>> {
             container: fields[0].to_owned(),
             mount_3tched: PathBuf::from(fields[1]),
             mount_threetched: PathBuf::from(fields[2]),
-            call_owner_uid: fields[3].parse().context("OP_FUSE_LOCAL_MOUNTS uid")?,
+            call_owner_uid: Some(fields[3].parse().context("OP_FUSE_LOCAL_MOUNTS uid")?),
             store_root: fields
                 .get(4)
                 .map(PathBuf::from)
@@ -357,8 +360,6 @@ async fn auto_specs(runtime: &Runtime) -> Vec<FuseMountSpec> {
         }
     }
     names.sort();
-    // SAFETY: getuid always succeeds.
-    let uid = unsafe { libc::getuid() };
     let mut specs = Vec::new();
     // The bridge runs with umask 077, so create_dir_all would make /run/mounts
     // 0700 when it wins the boot race; the standalone 3tched-fs/threetched-fs
@@ -385,11 +386,23 @@ async fn auto_specs(runtime: &Runtime) -> Vec<FuseMountSpec> {
             container: name,
             mount_3tched,
             mount_threetched,
-            call_owner_uid: uid,
+            call_owner_uid: None,
             store_root: PathBuf::from("/dev/shm/3tchedfs-bridge"),
         });
     }
     specs
+}
+
+/// Host uid of the container's root, from its init's live uid map.
+fn native_root_uid(init_pid: u32) -> Result<u32> {
+    let map = std::fs::read_to_string(format!("/proc/{init_pid}/uid_map"))?;
+    let mut roots = map.lines().filter_map(|line| {
+        let mut fields = line.split_ascii_whitespace();
+        (fields.next() == Some("0")).then(|| fields.next()?.parse::<u32>().ok()).flatten()
+    });
+    let root = roots.next().context("identity container has no root mapping")?;
+    ensure!(roots.next().is_none(), "identity container root mapping is ambiguous");
+    Ok(root)
 }
 
 /// Lazily detach `path` when it is a FUSE endpoint whose daemon is gone
@@ -2178,6 +2191,10 @@ async fn start_identity_mounts(runtime: Arc<Runtime>, spec: &FuseMountSpec) -> R
     let catalog_dir = runtime.catalog_dir().to_path_buf();
     let state_dir = op_core::projection_shm::shm_state_dir();
     let (caller, binding) = resolve_container(&catalog_dir, &state_dir, &spec.container).await?;
+    let owner = match spec.call_owner_uid {
+        Some(uid) => uid,
+        None => native_root_uid(binding.init_pid)?,
+    };
     let mut served = LocalMounts::empty(runtime.fuse_calls().clone());
     for (surface, mountpoint) in [
         (Surface::Our, spec.mount_3tched.clone()),
@@ -2199,7 +2216,7 @@ async fn start_identity_mounts(runtime: Arc<Runtime>, spec: &FuseMountSpec) -> R
             mount: mount_key,
             handle: tokio::runtime::Handle::current(),
         });
-        let uid = spec.call_owner_uid;
+        let uid = owner;
         let filesystem = tokio::task::spawn_blocking(move || -> Result<TypedFuse> {
             let store =
                 ObjectStore::open(&store_root.join(format!("{}-{}", container, surface.as_str())))?;

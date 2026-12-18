@@ -1,5 +1,6 @@
 [Unit]
 Description=3tchedFS sealed plugin mount
+ConditionPathExists=!/etc/op-dbus/env/OP_UI_MOUNT_TRANSPORT
 After=local-fs.target systemd-tmpfiles-setup.service dbus.service
 Before=network-pre.target op-grpc-bridge.service
 StartLimitIntervalSec=0
