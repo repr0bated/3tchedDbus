@@ -189,6 +189,9 @@ impl ChatRuntime {
             "chat_sdk" if method == op_plugins::state_plugins::chat_sdk::TURN_METHOD => {
                 crate::gateway_chat::turn(ctx, args).await
             }
+            "chat_sdk" if method == op_plugins::state_plugins::chat_sdk::CLEAR_MEMORY_METHOD => {
+                crate::gateway_chat::clear_memory(ctx, args).await
+            }
             "ai_sdk" | "chat_sdk" => {
                 let source = ctx
                     .schema

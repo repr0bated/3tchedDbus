@@ -1040,10 +1040,12 @@ impl Drop for CancelOnDrop {
 }
 
 /// The AI SDK chat on this container's door (`DefaultChatTransport`). The
-/// browser sends `{ id, messages, mode }`; the turn is one sealed
+/// browser sends `{ id, messages, mode, options }`; the turn is one sealed
 /// `chat_sdk.Turn` call through this container's mount with the chat id, the
-/// mode and the text of the last user message. ZeroClaw's session holds the
-/// conversation, so earlier messages are not sent. The answer streams as the
+/// mode, the turn's options and the text of the last user message. ZeroClaw's
+/// session holds the conversation, so earlier messages are not sent. A turn
+/// may run for hours, so a comment line keeps the stream alive while it is
+/// silent (a closed stream stops the turn). The answer streams as the
 /// AI SDK UI message stream; a refusal or an unconfirmed outcome is an
 /// `error` chunk and is never retried here.
 async fn chat_turn(
@@ -1083,9 +1085,15 @@ async fn chat_turn(
             let _ = chunks.send(json!({ "type": "error", "errorText": status.message() })).await;
         }
     });
-    let events = ReceiverStream::new(receiver)
-        .map(|chunk| Ok::<_, std::convert::Infallible>(format!("data: {chunk}\n\n")))
-        .chain(tokio_stream::once(Ok("data: [DONE]\n\n".to_owned())));
+    let events = futures::stream::unfold(receiver, |mut receiver| async move {
+        tokio::select! {
+            chunk = receiver.recv() => chunk.map(|chunk| {
+                (Ok::<_, std::convert::Infallible>(format!("data: {chunk}\n\n")), receiver)
+            }),
+            () = tokio::time::sleep(STREAM_KEEPALIVE) => Some((Ok(": keepalive\n\n".to_owned()), receiver)),
+        }
+    })
+    .chain(tokio_stream::once(Ok("data: [DONE]\n\n".to_owned())));
     (
         [
             (header::CONTENT_TYPE, "text/event-stream"),
@@ -1101,9 +1109,13 @@ async fn chat_turn(
         .into_response()
 }
 
+/// How often a silent chat stream carries a comment line, well inside the
+/// idle limits of the proxies in front of the door.
+const STREAM_KEEPALIVE: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// `chat_sdk.Turn` arguments from an AI SDK chat request: the chat `id`, the
-/// selected `mode`, and the text of the last user message. The mount checks
-/// them against the sealed input schema.
+/// selected `mode`, the turn `options` and the text of the last user message.
+/// The mount checks them against the sealed input schema.
 fn turn_arguments(body: &Value) -> Result<Value, &'static str> {
     let chat_id = body["id"].as_str().ok_or("the request has no chat id")?;
     let mode = body
@@ -1130,7 +1142,53 @@ fn turn_arguments(body: &Value) -> Result<Value, &'static str> {
     if text.trim().is_empty() {
         return Err("the last user message has no text");
     }
-    Ok(json!({ "chat_id": chat_id, "mode": mode, "message": text }))
+    let mut arguments = json!({ "chat_id": chat_id, "mode": mode, "message": text });
+    // The turn options of `chat_sdk.TurnInput`; an absent one keeps its default.
+    match body.get("options") {
+        None | Some(Value::Null) => {}
+        Some(Value::Object(options)) => {
+            for (name, value) in options {
+                let valid = match name.as_str() {
+                    "semantic_search" | "keep_memory" => value.is_boolean(),
+                    "max_seconds" => value.is_u64(),
+                    _ => false,
+                };
+                if !valid {
+                    return Err("the request has an unknown or invalid turn option");
+                }
+                arguments[name] = value.clone();
+            }
+        }
+        Some(_) => return Err("the request's turn options are not an object"),
+    }
+    Ok(arguments)
+}
+
+#[test]
+fn turn_options_pass_through_and_nothing_else_does() {
+    let body = |options: Value| {
+        json!({
+            "id": "6f1c2c4e-0a6b-4d8e-9b1f-2a3c4d5e6f70",
+            "mode": "project",
+            "messages": [{ "role": "user", "parts": [{ "type": "text", "text": "hi" }] }],
+            "options": options,
+        })
+    };
+    let plain = turn_arguments(&body(Value::Null)).unwrap();
+    assert!(plain.get("keep_memory").is_none());
+    let set = turn_arguments(&body(json!({
+        "semantic_search": true,
+        "keep_memory": true,
+        "max_seconds": 21600,
+    })))
+    .unwrap();
+    assert_eq!(set["semantic_search"], true);
+    assert_eq!(set["keep_memory"], true);
+    assert_eq!(set["max_seconds"], 21600);
+    assert!(turn_arguments(&body(json!({ "agent": "x" }))).is_err());
+    assert!(turn_arguments(&body(json!({ "keep_memory": "yes" }))).is_err());
+    assert!(turn_arguments(&body(json!({ "max_seconds": -1 }))).is_err());
+    assert!(turn_arguments(&body(json!(["keep_memory"]))).is_err());
 }
 
 /// How a turn ended, as its receipt records it.

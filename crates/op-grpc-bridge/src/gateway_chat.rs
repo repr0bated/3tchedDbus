@@ -4,7 +4,10 @@
 //! The agent comes from the verified identity and the admitted mode; the
 //! client never names one. The ZeroClaw session comes from the identity and
 //! the chat id, so nothing is stored. Only the new user message is sent,
-//! because ZeroClaw's session store is the conversation. Each frame becomes a
+//! because ZeroClaw's session store is the conversation. A turn sent without
+//! `keep_memory` has a session of its own, derived from its operation id too,
+//! which the bridge removes when the turn ends; `chat_sdk.ClearMemory`
+//! removes the chat's kept session. Each frame becomes a
 //! typed AI SDK UI message stream part in the turn's live view
 //! (`chat_stream`), and this call's receipt is the turn's only record. The
 //! gateway is reached on loopback only, with no token.
@@ -18,7 +21,9 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use futures::{SinkExt, StreamExt};
-use op_plugins::state_plugins::chat_sdk::{self, TurnInput, TurnOutput, TurnStatus};
+use op_plugins::state_plugins::chat_sdk::{
+    self, ClearMemoryInput, ClearMemoryOutput, TurnInput, TurnOutput, TurnStatus,
+};
 use serde_json::{Value, json};
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::{
@@ -37,8 +42,9 @@ const WS_PROTOCOL: &str = "zeroclaw.v1";
 /// A turn's ZeroClaw session is `op-` + UUIDv5(this, identity ‖ chat id).
 const SESSION_NAMESPACE: Uuid = Uuid::from_u128(0xec746f66_3228_4424_b099_594d2a1ef59a);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
-/// The live view's lifetime (`chat_stream`); one MCP tool call may take 600 s.
-const TURN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// A pending generation's and a `reply`'s run time; one MCP tool call may
+/// take 600 s. A chat turn runs for its own `max_seconds`.
+const TURN_TIMEOUT: Duration = Duration::from_secs(chat_sdk::TURN_SECONDS_DEFAULT as u64);
 const MAX_FRAME_BYTES: usize = 2 * 1024 * 1024;
 const MAX_FRAMES: usize = 100_000;
 /// Bound on the answer a receipt carries.
@@ -57,6 +63,7 @@ const LOST: &str = "The connection to the chat gateway was lost.";
 const INVALID_REPLY: &str = "The chat gateway sent a reply the bridge cannot read.";
 const TIMED_OUT: &str = "The turn took too long and was stopped.";
 const TOO_LONG: &str = "The answer exceeded the size limit and was stopped.";
+const NOT_CLEARED: &str = "The chat gateway did not remove the chat's memory.";
 
 /// The native gateway returns its masked configuration directly. Never log
 /// the document or pass it through to callers.
@@ -134,6 +141,14 @@ pub(crate) async fn turn(
     })?;
     let chat = chat_uuid(&input.chat_id)
         .ok_or_else(|| RuntimeError::before_effect(anyhow!("chat_id is not a hyphenated UUID")))?;
+    if !(chat_sdk::TURN_SECONDS_MIN..=chat_sdk::TURN_SECONDS_MAX).contains(&input.max_seconds) {
+        return Err(RuntimeError::before_effect(anyhow!(
+            "max_seconds is not between {} and {}",
+            chat_sdk::TURN_SECONDS_MIN,
+            chat_sdk::TURN_SECONDS_MAX
+        )));
+    }
+    let limit = Duration::from_secs(u64::from(input.max_seconds));
     ctx.runtime
         .authorize_nested(ctx.caller, chat_sdk::PLUGIN_NAME, chat_sdk::TURN_METHOD)
         .await?;
@@ -151,11 +166,17 @@ pub(crate) async fn turn(
     // A turn in another chat ends this session's open chat; this one's idle
     // clock restarts (`chat_end`).
     crate::chat_end::activity(ctx.runtime, ctx.caller, &input.chat_id);
-    let live = crate::chat_stream::open(ctx.operation_id);
+    // The turn's options travel with its live state: how long it may run, and
+    // whether its tool calls may search vectors (`identity_mcp`).
+    let live = crate::chat_stream::open_turn(ctx.operation_id, limit, input.semantic_search);
     let mut progress = Progress::default();
+    let mut fresh_session = None;
     let end = match target(ctx, &input, chat).await {
         Err(reason) => End::Failed(reason.into()),
         Ok((gateway, agent, session)) => {
+            if !input.keep_memory {
+                fresh_session = Some((gateway, session.clone()));
+            }
             match crate::jev::admit(ctx, "user message", &input.message).await {
                 Ok(crate::jev::Verdict::Admit) => {
                     ctx.caller
@@ -170,6 +191,7 @@ pub(crate) async fn turn(
                         &input.message,
                         &live,
                         &mut progress,
+                        limit,
                     )
                     .await;
                     // A render turn that ends on a shell fence never drew anything.
@@ -179,7 +201,16 @@ pub(crate) async fn turn(
                         && shell_fence_without_spec(answer_text(&progress, &end))
                     {
                         tracing::info!("ui render stopped on a shell fence; asking for the spec");
-                        converse(gateway, &agent, &session, SPEC_RETRY, &live, &mut progress).await
+                        converse(
+                            gateway,
+                            &agent,
+                            &session,
+                            SPEC_RETRY,
+                            &live,
+                            &mut progress,
+                            limit,
+                        )
+                        .await
                     } else {
                         end
                     }
@@ -189,6 +220,15 @@ pub(crate) async fn turn(
             }
         }
     };
+    // A turn without kept memory leaves nothing behind in the gateway.
+    if let Some((gateway, session)) = fresh_session
+        && let Err(error) = delete_session(gateway, &session).await
+    {
+        tracing::warn!(
+            error = %format!("{error:#}"),
+            "the turn's own gateway session was not removed"
+        );
+    }
     let mut output = progress.finish(end, &live);
     // The turn returns what the tracker ran for it: the record of each tracked
     // call and, for a complete answer, the canvas drawn from their results.
@@ -299,6 +339,7 @@ pub(crate) async fn reply(
         message,
         &live,
         &mut progress,
+        TURN_TIMEOUT,
     )
     .await
     {
@@ -428,7 +469,80 @@ async fn target(
         tracing::warn!(mode = ?input.mode, "chat agent alias is not a config key");
         return Err(NO_AGENT);
     }
-    Ok((gateway, agent, session_id(&ctx.caller.principal_id, chat)))
+    let session = if input.keep_memory {
+        session_id(&ctx.caller.principal_id, chat)
+    } else {
+        turn_session_id(&ctx.caller.principal_id, chat, ctx.operation_id)
+    };
+    Ok((gateway, agent, session))
+}
+
+/// `chat_sdk.ClearMemory`: remove the chat's kept ZeroClaw session. A turn
+/// that is running in it is stopped by the gateway.
+pub(crate) async fn clear_memory(
+    ctx: &BackendContext<'_>,
+    args: &Value,
+) -> Result<BackendOutcome, RuntimeError> {
+    let input: ClearMemoryInput = serde_json::from_value(args.clone()).map_err(|error| {
+        RuntimeError::before_effect(
+            anyhow::Error::new(error).context("invalid clear memory arguments"),
+        )
+    })?;
+    let chat = chat_uuid(&input.chat_id)
+        .ok_or_else(|| RuntimeError::before_effect(anyhow!("chat_id is not a hyphenated UUID")))?;
+    ctx.runtime
+        .authorize_nested(ctx.caller, chat_sdk::PLUGIN_NAME, chat_sdk::CLEAR_MEMORY_METHOD)
+        .await?;
+    let gateway = op_plugins::state_plugins::threetched::gateway_addr()
+        .map_err(|_| RuntimeError::before_effect(anyhow!(NOT_LOOPBACK)))?;
+    let session = session_id(&ctx.caller.principal_id, chat);
+    let cleared = delete_session(gateway, &session).await.map_err(|error| {
+        tracing::warn!(error = %format!("{error:#}"), "chat memory was not cleared");
+        RuntimeError::unknown(anyhow!(NOT_CLEARED))
+    })?;
+    Ok(BackendOutcome {
+        result: serde_json::to_value(ClearMemoryOutput { cleared })?,
+        state: BackendStateUpdate::Unchanged,
+        scope: ctx.caller.private_scope(),
+        additional: Vec::new(),
+        guard: None,
+    })
+}
+
+/// Remove one gateway session (`DELETE /api/sessions/<id>`, loopback, no
+/// token). `true`: removed. `false`: the gateway holds no such session.
+async fn delete_session(gateway: SocketAddr, session: &str) -> Result<bool> {
+    ensure!(is_session(session), "not a bridge session id");
+    let client = HTTP
+        .as_ref()
+        .map_err(|error| anyhow!("gateway HTTP client: {error}"))?;
+    let response = client
+        .delete(format!("http://{gateway}/api/sessions/{session}"))
+        .send()
+        .await
+        .context("chat gateway is unreachable")?;
+    match response.status().as_u16() {
+        200 => {
+            let body: Value = response.json().await.context("gateway reply was not JSON")?;
+            ensure!(body["deleted"] == true, "gateway did not confirm the removal");
+            Ok(true)
+        }
+        // Not found, or the gateway keeps no sessions at all: either way it
+        // holds nothing for this chat.
+        404 => Ok(false),
+        401 | 403 => {
+            bail!("chat gateway requires pairing; chat needs [gateway] require_pairing = false")
+        }
+        status => bail!("chat gateway session removal returned HTTP {status}"),
+    }
+}
+
+/// A bridge session id: `op-` and a hyphenated UUID, nothing else in a URL.
+fn is_session(session: &str) -> bool {
+    session
+        .strip_prefix("op-")
+        .and_then(chat_uuid)
+        .is_some()
 }
 
 /// Agent aliases are config keys; nothing else is put in a gateway URL.
@@ -457,6 +571,17 @@ fn session_id(identity: &str, chat: Uuid) -> String {
             .encode_lower(&mut Uuid::encode_buffer())
             .as_bytes(),
     );
+    format!("op-{}", Uuid::new_v5(&SESSION_NAMESPACE, &name))
+}
+
+/// A turn's own session when it keeps no memory: `op-` + UUIDv5 over the
+/// identity id, the chat's UUID and the turn's operation id.
+fn turn_session_id(identity: &str, chat: Uuid, operation: Uuid) -> String {
+    let mut name = Vec::with_capacity(identity.len() + 2 * uuid::fmt::Hyphenated::LENGTH);
+    name.extend_from_slice(identity.as_bytes());
+    for id in [chat, operation] {
+        name.extend_from_slice(id.hyphenated().encode_lower(&mut Uuid::encode_buffer()).as_bytes());
+    }
     format!("op-{}", Uuid::new_v5(&SESSION_NAMESPACE, &name))
 }
 
@@ -611,8 +736,9 @@ async fn converse(
     message: &str,
     live: &TurnGuard,
     progress: &mut Progress,
+    limit: Duration,
 ) -> End {
-    let deadline = Instant::now() + TURN_TIMEOUT;
+    let deadline = Instant::now() + limit;
     let Ok(mut request) =
         format!("ws://{gateway}/ws/chat?agent={agent}&session_id={session}").into_client_request()
     else {
@@ -1039,6 +1165,21 @@ mod tests {
         assert_ne!(session, session_id("principal-b", chat));
         assert_eq!(chat_uuid(&chat.to_string().to_uppercase()), Some(chat));
         assert_eq!(chat_uuid(&chat.simple().to_string()), None);
+    }
+
+    #[test]
+    fn a_turn_without_kept_memory_has_a_session_of_its_own() {
+        let chat = Uuid::parse_str("6f1c2c4e-0a6b-4d8e-9b1f-2a3c4d5e6f70").unwrap();
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        let own = turn_session_id("principal-a", chat, first);
+        assert!(is_session(&own));
+        assert_eq!(own, turn_session_id("principal-a", chat, first));
+        assert_ne!(own, turn_session_id("principal-a", chat, second));
+        assert_ne!(own, session_id("principal-a", chat));
+        assert!(is_session(&session_id("principal-a", chat)));
+        assert!(!is_session("op-../config"));
+        assert!(!is_session("gw_op-6f1c2c4e-0a6b-4d8e-9b1f-2a3c4d5e6f70"));
     }
 
     #[test]

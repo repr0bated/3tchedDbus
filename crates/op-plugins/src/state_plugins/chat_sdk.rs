@@ -21,7 +21,21 @@ pub const TURN_METHOD: &str = "Turn";
 pub const TURN_CAPABILITY: &str = "cap.software.chat-sdk.turn@v1";
 pub const TURN_SUBID: &str = "obs.service.chat-sdk.turn@v1";
 
-/// `Turn` input. Only the new message is sent; the chat's ZeroClaw session
+/// Remove the memory a chat kept: the chat's ZeroClaw session, which holds
+/// the conversation of every turn sent with `keep_memory`.
+pub const CLEAR_MEMORY_METHOD: &str = "ClearMemory";
+pub const CLEAR_MEMORY_SUBID: &str = "obs.service.chat-sdk.clear-memory@v1";
+
+/// A turn's default and longest run time, in seconds (six hours).
+pub const TURN_SECONDS_DEFAULT: u32 = 15 * 60;
+pub const TURN_SECONDS_MIN: u32 = 60;
+pub const TURN_SECONDS_MAX: u32 = 6 * 60 * 60;
+
+fn turn_seconds_default() -> u32 {
+    TURN_SECONDS_DEFAULT
+}
+
+/// `Turn` input. Only the new message is sent; the turn's ZeroClaw session
 /// holds the conversation.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -35,6 +49,53 @@ pub struct TurnInput {
     /// The new user message.
     #[schemars(length(min = 1, max = 65536))]
     pub message: String,
+    /// Semantic search for this turn: Qdrant vector search and the Voyage
+    /// embeddings it needs. Off, the turn's calls to those methods
+    /// (`semantic_search_method`) are refused.
+    #[serde(default)]
+    pub semantic_search: bool,
+    /// Keep the chat's memory: the turn talks to the chat's own ZeroClaw
+    /// session, which holds every earlier turn sent with this on. Off, the
+    /// turn starts with no memory, in a session of its own that is removed
+    /// when the turn ends.
+    #[serde(default)]
+    pub keep_memory: bool,
+    /// The longest this turn may run, in seconds: 60 to 21600 (six hours).
+    #[serde(default = "turn_seconds_default")]
+    #[schemars(range(min = 60, max = 21600))]
+    pub max_seconds: u32,
+}
+
+/// `ClearMemory` input.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClearMemoryInput {
+    /// The chat's id, a hyphenated UUID.
+    #[schemars(length(min = 36, max = 36))]
+    pub chat_id: String,
+}
+
+/// `ClearMemory` output.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ClearMemoryOutput {
+    /// `true`: the chat's kept memory was removed. `false`: the chat kept no
+    /// memory, so there was nothing to remove.
+    pub cleared: bool,
+}
+
+/// The sealed methods that search vectors in Qdrant or embed text with
+/// Voyage. A turn reaches them only with `semantic_search` on.
+pub fn semantic_search_method(plugin: &str, method: &str) -> bool {
+    matches!(
+        (plugin, method),
+        (
+            "cognitive",
+            "memory_semantic_query" | "code_search" | "code_context" | "code_index"
+        ) | ("snowball", "search_own_events")
+            | ("qdrant", "search_points")
+            | ("embedding_model", "embed")
+    )
 }
 
 #[derive(
@@ -113,7 +174,49 @@ fn bridge_methods() -> Vec<MethodDecl> {
             TURN_CAPABILITY,
             TURN_SUBID,
         ),
+        // Whoever may chat may clear the memory of their own chat. Like the
+        // turn, its effect is outside plugin state (it removes the chat's
+        // ZeroClaw session), so it is `Read` and its receipt is its record. A
+        // second clear of the same chat finds nothing and changes nothing.
+        super::plugin_scaffold_helpers::method_decl_from_schemars_with_output::<
+            ClearMemoryInput,
+            ClearMemoryOutput,
+        >(
+            CLEAR_MEMORY_METHOD,
+            SideEffect::Read,
+            true,
+            TURN_CAPABILITY,
+            CLEAR_MEMORY_SUBID,
+        ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_turn_without_options_starts_fresh_with_semantic_search_off() {
+        let input: TurnInput = serde_json::from_value(json!({
+            "chat_id": "3f0c2b8e-4a51-4a8e-9d55-0f1e2d3c4b5a",
+            "mode": "project",
+            "message": "hi",
+        }))
+        .unwrap();
+        assert!(!input.semantic_search);
+        assert!(!input.keep_memory);
+        assert_eq!(input.max_seconds, TURN_SECONDS_DEFAULT);
+    }
+
+    #[test]
+    fn semantic_methods_are_the_vector_and_embedding_calls() {
+        assert!(semantic_search_method("cognitive", "memory_semantic_query"));
+        assert!(semantic_search_method("snowball", "search_own_events"));
+        assert!(semantic_search_method("embedding_model", "embed"));
+        assert!(!semantic_search_method("cognitive", "memory_recall"));
+        assert!(!semantic_search_method("snowball", "list_own_events"));
+    }
 }
 
 static CAPTURED: CaptureSlot = CaptureSlot::new();

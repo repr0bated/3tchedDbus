@@ -25,7 +25,8 @@ use uuid::Uuid;
 
 /// Live turns kept at once; the oldest is dropped past this.
 const LIVE_TURNS: usize = 256;
-/// A turn left open longer than this is dropped (its call has ended).
+/// A turn left untouched longer than its lifetime is dropped (its call has
+/// ended). This is the lifetime of a turn opened with `open`.
 const STALE: Duration = Duration::from_secs(15 * 60);
 /// Bound on one turn's parts as JSON, well under the 1 MiB a mount reads.
 const LIVE_BYTES: usize = 256 * 1024;
@@ -52,6 +53,12 @@ struct Turn {
     document: Option<(u64, Vec<u8>)>,
     cancel: watch::Sender<bool>,
     calls: Vec<TurnCall>,
+    /// How long the turn may stay untouched before it counts as ended: the
+    /// turn's own run time, so a long tool call does not drop it.
+    lifetime: Duration,
+    /// The turn's `semantic_search` option: its tool calls may search
+    /// vectors and embed text (`chat_sdk::semantic_search_method`).
+    semantic_search: bool,
 }
 
 static TURNS: LazyLock<Mutex<HashMap<Uuid, Turn>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -70,9 +77,15 @@ pub(crate) fn enabled() -> bool {
 /// Open the live state of one turn; it closes when the guard drops. A turn
 /// can be cancelled even when the live view is off.
 pub(crate) fn open(operation: Uuid) -> TurnGuard {
+    open_turn(operation, STALE, false)
+}
+
+/// `open` for a chat turn that may run for `lifetime` and whose tool calls
+/// may search vectors when `semantic_search` is on.
+pub(crate) fn open_turn(operation: Uuid, lifetime: Duration, semantic_search: bool) -> TurnGuard {
     let (cancel, cancelled) = watch::channel(false);
     if let Ok(mut turns) = TURNS.lock() {
-        turns.retain(|_, turn| turn.touched.elapsed() < STALE);
+        turns.retain(|_, turn| turn.touched.elapsed() < turn.lifetime);
         if turns.len() >= LIVE_TURNS
             && let Some(oldest) = turns
                 .iter()
@@ -93,6 +106,8 @@ pub(crate) fn open(operation: Uuid) -> TurnGuard {
                 document: None,
                 cancel,
                 calls: Vec::new(),
+                lifetime: lifetime.max(STALE),
+                semantic_search,
             },
         );
     }
@@ -209,6 +224,16 @@ pub(crate) fn record_call(turn: Uuid, record: TrackedCall, result: &Value) -> bo
     true
 }
 
+/// Whether a running turn's tool calls may search vectors and embed text.
+/// `false` when no turn with this operation id runs here.
+pub(crate) fn semantic_search(operation: Uuid) -> bool {
+    TURNS
+        .lock()
+        .ok()
+        .and_then(|turns| turns.get(&operation).map(|turn| turn.semantic_search))
+        .unwrap_or(false)
+}
+
 /// Cancel a running turn. `false` when no turn with this operation id runs.
 pub(crate) fn cancel(operation: Uuid) -> bool {
     let Ok(turns) = TURNS.lock() else {
@@ -301,6 +326,19 @@ mod tests {
         assert!(calls[1].result.as_str().unwrap().ends_with("not shown]"));
         drop(turn);
         assert!(!record_call(operation, record("c"), &json!({})));
+    }
+
+    #[test]
+    fn semantic_search_is_the_running_turns_own_option() {
+        let on = Uuid::new_v4();
+        let off = Uuid::new_v4();
+        let on_turn = open_turn(on, Duration::from_secs(6 * 60 * 60), true);
+        let off_turn = open(off);
+        assert!(semantic_search(on));
+        assert!(!semantic_search(off));
+        drop(on_turn);
+        drop(off_turn);
+        assert!(!semantic_search(on));
     }
 
     #[tokio::test]

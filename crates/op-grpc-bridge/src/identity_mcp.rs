@@ -409,7 +409,9 @@ async fn tools_list(runtime: &Runtime, caller: &VerifiedCaller) -> Result<Value,
 
 fn excluded(plugin: &str, method: &str) -> bool {
     plugin == op_plugins::state_plugins::browser_desktop::PLUGIN_NAME
-        || (plugin == "chat_sdk" && method == op_plugins::state_plugins::chat_sdk::TURN_METHOD)
+        || (plugin == "chat_sdk"
+            && (method == op_plugins::state_plugins::chat_sdk::TURN_METHOD
+                || method == op_plugins::state_plugins::chat_sdk::CLEAR_MEMORY_METHOD))
         || (plugin == "threetched" && (method == "config" || method.starts_with("config.")))
 }
 
@@ -468,6 +470,14 @@ async fn tools_call(
         }
     };
     let parent = Uuid::parse_str(&turn.context.operation_id).map_err(|_| Fail::Internal)?;
+    // Vector search and Voyage embeddings run only in a turn sent with
+    // semantic search on (`chat_sdk.Turn` `semantic_search`).
+    if op_plugins::state_plugins::chat_sdk::semantic_search_method(&plugin, &method)
+        && !crate::chat_stream::semantic_search(parent)
+    {
+        record_refusal(runtime, caller, &plugin, &method).await;
+        return Ok(tool_error("semantic search is off for this turn"));
+    }
     // `jev.judge` is the model's reasoning call while it composes a rendering.
     // The answers go back to the model. They never refuse the rendering, and
     // this call is not itself an admission check.
