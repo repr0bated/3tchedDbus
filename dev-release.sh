@@ -1,21 +1,24 @@
 #!/usr/bin/env bash
-# dev-release-changed.sh — build and release only what changed.
+# dev-release.sh — the everyday development release on antix1.
+#
+# This is the ONLY dev entry point. activate-golden.sh is client delivery
+# (full workspace build + btrfs send/receive); do not use it for dev.
 #
 # Finds the workspace crates changed since the live dev build's source commit
 # (committed, staged, unstaged and untracked), follows reverse dependencies to
-# every binary package that links one of them, and runs
-#   sudo ./activate-golden.sh dev-release -p <pkg> ... [--apply]
-# with exactly those packages. Without --apply it prints the plan and runs the
-# dev-release dry plan.
+# every binary package that links one of them, and builds only those packages
+# in the warm build target (all other binaries stay from the last build),
+# reseals, then swaps the overlay at /opt/op-dbus/current with rollback kept.
+# Without --apply it prints the plan only.
 #
-# Usage: scripts/dev-release-changed.sh [--since COMMIT] [--apply] [-- extra dev-release args]
+# Usage: ./dev-release.sh [--since COMMIT] [--apply] [-- extra dev-release args]
 #
 # The base is `source_commit` of the build OS execution receipt. A previous
 # partial dev-release rebuilt only its named packages, so older binaries may
 # predate that commit; pass --since to widen the range when that matters.
 set -euo pipefail
 
-repo=$(git -C "$(dirname -- "$0")/.." rev-parse --show-toplevel)
+repo=$(git -C "$(dirname -- "$(readlink -f -- "$0")")" rev-parse --show-toplevel)
 cd "$repo"
 receipt=${DEV_RELEASE_RECEIPT:-/mnt/@opdbus-system-a/opt/op-build/execution-receipt.json}
 since='' apply=0 extra=()
@@ -24,7 +27,7 @@ while (($#)); do
         --since) since=${2:?--since needs a commit}; shift 2 ;;
         --apply) apply=1; shift ;;
         --) shift; extra=("$@"); break ;;
-        -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -80,7 +83,10 @@ fi
 args=()
 while IFS= read -r pkg; do args+=(-p "$pkg"); done <<<"$packages"
 echo "packages: ${packages//$'\n'/ }"
+# The shared release engine lives under deploy/lib/golden; dev reaches it only
+# through this script.
+engine=$repo/deploy/lib/golden/golden.sh
 if ((apply)); then
-    exec sudo ./activate-golden.sh dev-release "${args[@]}" --apply "${extra[@]}"
+    exec sudo "$engine" dev-release "${args[@]}" --apply "${extra[@]}"
 fi
-exec sudo ./activate-golden.sh dev-release "${args[@]}" "${extra[@]}"
+exec sudo "$engine" dev-release "${args[@]}" "${extra[@]}"

@@ -223,14 +223,19 @@ live read-only overlay swap at `/opt/op-dbus/current` (active + previous only;
 `op-release-launch rollback` undoes it). The 2026-09-13 "no deployment script"
 rule above is superseded for this entry point; the transport is still send/receive.
 
-**Owner decision (2026-12-17): two release paths.** Everyday development on
-antix1 uses `sudo ./activate-golden.sh dev-release -p <package> [-p ...] --apply`:
-it builds only the named packages in the warm build-OS target (every other
-binary stays from the last build), seals (seconds when the catalog is
-unchanged), then takes a readonly snapshot and swaps the overlay at
-`/opt/op-dbus/current` with live/rollback kept. Name every package whose binary
-links a changed crate. The full workspace build (`deploy --with-build`) and
-btrfs send/receive are only for deliveries to a client, not everyday development.
+**Owner decision (2026-12-18): dev and golden are separate scripts.** Everyday
+development on antix1 uses only `./dev-release.sh` at the repo root:
+`./dev-release.sh` prints the plan, `./dev-release.sh --apply` releases. It
+diffs the tree against the live dev build's source commit (from the build-OS
+execution receipt), follows reverse dependencies to every binary package that
+links a changed crate, builds only those packages in the warm build target
+(every other binary stays from the last build), seals (seconds when the catalog
+is unchanged), then takes a readonly snapshot and swaps the overlay at
+`/opt/op-dbus/current` with live/rollback kept. `--since COMMIT` widens the
+diff. `./activate-golden.sh` is client delivery only: the full workspace build
+(`deploy --with-build`) and btrfs send/receive. Do not use it, or its
+`dev-release` verb, for development; the name keeps dev from drifting into
+golden. This supersedes the 2026-12-17 `activate-golden.sh dev-release` entry.
 
 `deploy/lib/golden/build-golden.sh` only populates and validates
 `/opt/op-dbus/golden` from already built artifacts and an already sealed,
