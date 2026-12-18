@@ -53,6 +53,10 @@ gateway_listening() {
 
 # Every chat agent: its tools are the identity MCP only, so each tool call
 # goes through the execution tracker and the turn's canvas is drawn from it.
+# The control-plane chatbot is the exception: it keeps its root shell (owner,
+# 2026-12-18), so its risk profile stays `shell`; the bridge answers its
+# shell commands with own_shell and op-chat-shell runs them as root.
+OWN_SHELL_AGENT=control_plane
 is_identity_agent() {
     case "$1" in
         dashboard|accountability|control_plane|ui_render) return 0 ;;
@@ -153,7 +157,7 @@ if [ -n "$profiles_nl" ]; then
 else
     echo "  (none with a model)" >&2
 fi
-echo "identity-gateway-config: identity agents (memory.backend=none, identity_mcp_only, skill_bundles=[]):" >&2
+echo "identity-gateway-config: identity agents (memory.backend=none, identity_mcp_only except $OWN_SHELL_AGENT on shell, skill_bundles=[]):" >&2
 if [ -n "$agents_nl" ]; then
     printf '%s' "$agents_nl" | while IFS= read -r alias; do
         [ -n "$alias" ] || continue
@@ -227,7 +231,8 @@ def checked_key(raw; key_name):
   ]
   + [ $agents[] |
       {op:"add", path:("/agents/" + . + "/memory/backend"), value:"none"},
-      {op:"add", path:("/agents/" + . + "/risk_profile"), value:"identity_mcp_only"},
+      {op:"add", path:("/agents/" + . + "/risk_profile"),
+       value:(if . == $own_shell then "shell" else "identity_mcp_only" end)},
       {op:"add", path:("/agents/" + . + "/skill_bundles"), value:[]}
     ]
   + [ $rows[] |
@@ -247,6 +252,7 @@ jq -n \
     --argjson tools "$TOOLS_JSON" \
     --argjson cheaper_on "$cheaper_on" \
     --arg chat_shell "$CHAT_SHELL" \
+    --arg own_shell "$OWN_SHELL_AGENT" \
     -f "$T/build.jq" >"$T/patch.json"
 
 if [ -n "$agents_nl" ]; then
