@@ -23,7 +23,7 @@ setup() {
     mkdir -p "$h/sv" "$h/enabled" "$h/root/slots/live/usr" "$h/root/slots/live/opt/op-build/target/x86_64-unknown-linux-gnu/release" \
         "$h/prefix/usr/local/bin" "$h/prefix/usr/local/libexec/op-dbus/bin" "$h/lib"
     local rel=$h/root/slots/live/opt/op-build/target/x86_64-unknown-linux-gnu/release
-    for b in op-mcp-door op-fixture-worker op-web-server 3tched-fs op-grpc-bridge cozo-ublk opblob; do
+    for b in op-mcp-door op-fixture-worker op-web-server 3tched-fs op-grpc-bridge cozo-ublk opblob op-chat-shell; do
         printf 'new %s\n' "$b" > "$rel/$b"; chmod 0755 "$rel/$b"
     done
     # Minimal pinned GUI tree on the live slot (same contract as Golden cut).
@@ -200,10 +200,12 @@ check "swapped binaries staged" test -f "$h/releases/879e7d7f556d-261/bin/op-mcp
     -f "$h/releases/879e7d7f556d-261/bin/opblob"
 check "UI tree staged beside binaries" test -f "$h/releases/879e7d7f556d-261/ui/index.html" -a \
     -f "$h/releases/879e7d7f556d-261/ui-manifest.json"
-check "no unexpected release bin members" test "$(ls "$h/releases/879e7d7f556d-261/bin" | LC_ALL=C sort | tr '\n' ' ')" = "op-fixture-worker op-mcp-door opblob "
+check "no unexpected release bin members" test "$(ls "$h/releases/879e7d7f556d-261/bin" | LC_ALL=C sort | tr '\n' ' ')" = "op-chat-shell op-fixture-worker op-mcp-door opblob "
 ob=$h/prefix/usr/local/libexec/op-dbus/bin/opblob
 check "boot opblob projected onto live release" test "$(readlink "$ob")" = "$h/releases/879e7d7f556d-261/bin/opblob"
 check "ledger records boot opblob projection" test "$(jq -r .active.projections.opblob.target "$h/golden-activation.json")" = "$h/releases/879e7d7f556d-261/bin/opblob"
+check "chat shell projected onto live release" test "$(readlink "$h/prefix/usr/local/libexec/op-dbus/bin/op-chat-shell")" = "$h/releases/879e7d7f556d-261/bin/op-chat-shell"
+check "ledger records chat shell projection" test "$(jq -r '.active.projections["op-chat-shell"].target' "$h/golden-activation.json")" = "$h/releases/879e7d7f556d-261/bin/op-chat-shell"
 ui_live=$h/prefix/usr/local/share/op-dbus/dashboard-release
 check "UI live path is a symlink" test -L "$ui_live"
 check "UI points at versioned release tree" test "$(readlink "$ui_live")" = "$h/releases/879e7d7f556d-261/ui"

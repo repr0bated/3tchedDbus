@@ -13,8 +13,9 @@ tx_no_pending() {
       jq -e '.phase=="committed" or .phase=="rolled-back"' "$ROOT/golden-transaction.json" >/dev/null ||
       die 'unfinished transition; use recover --apply before another deploy'
 }
-# tx_snapshot_owners [all|projection]: projection journals only the boot opblob
-# path and admin-down FUSE confs (the live-release projection verb).
+# tx_snapshot_owners [all|projection]: projection journals only the projected
+# binary paths (opblob, op-chat-shell) and admin-down FUSE confs (the
+# live-release projection verb).
 tx_snapshot_owners() {
     local mode=${1:-all} svc bin path health decision detail i=0 dir view old
     if [[ $mode == all ]]; then
@@ -30,12 +31,13 @@ tx_snapshot_owners() {
             i=$((i+1))
         done < <(act_rows)
     fi
-    mkdir "$TXN/opblob"
-    path=$ACT_PREFIX$ACT_OPBLOB
-    printf '%s\n' "$path" >"$TXN/opblob/path"
-    if [[ -L $path ]]; then readlink "$path" >"$TXN/opblob/link"
-    elif [[ -e $path ]]; then die "boot opblob is not a golden symlink: $path"
-    else touch "$TXN/opblob/absent"; fi
+    while read -r bin path; do
+        mkdir "$TXN/$bin"
+        printf '%s\n' "$path" >"$TXN/$bin/path"
+        if [[ -L $path ]]; then readlink "$path" >"$TXN/$bin/link"
+        elif [[ -e $path ]]; then die "$bin path is not a golden symlink: $path"
+        else touch "$TXN/$bin/absent"; fi
+    done < <(act_projections)
     # Host GUI live path (dashboard-release). Guest seeds consume the sibling
     # tree under the release OS; host activation flips only this path.
     if [[ $mode == all ]]; then
@@ -187,11 +189,12 @@ tx_restore_owners() {
         if ! "$ACT_SV" -w "$(act_restart_wait "$svc")" restart "$ACT_ENABLED_DIR/$svc" </dev/null || ! act_healthy "$svc" "$health"; then failed=1; fi
     done
     browser_route_tx_restore || failed=1
-    if [[ -f $TXN/services-attempted && -f $TXN/opblob/path ]]; then
-        path=$(cat "$TXN/opblob/path")
-        if [[ -f $TXN/opblob/link ]]; then act_flip "$path" "$(cat "$TXN/opblob/link")" || failed=1
-        elif [[ -f $TXN/opblob/absent ]]; then rm -f -- "$path" || failed=1; fi
-    fi
+    while read -r bin _; do
+        [[ -f $TXN/services-attempted && -f $TXN/$bin/path ]] || continue
+        path=$(cat "$TXN/$bin/path")
+        if [[ -f $TXN/$bin/link ]]; then act_flip "$path" "$(cat "$TXN/$bin/link")" || failed=1
+        elif [[ -f $TXN/$bin/absent ]]; then rm -f -- "$path" || failed=1; fi
+    done < <(act_projections)
     if [[ -f $TXN/services-attempted && -f $TXN/ui/path ]]; then
         path=$(cat "$TXN/ui/path")
         if [[ -f $TXN/ui/link ]]; then
@@ -374,7 +377,7 @@ plan_recover() (
         prior='  prior boot selection: unknown (state.before not saved)'
     fi
     candidate=$(tx_plan_pins candidate.json candidate) || return 1
-    if [[ -f projection-only ]]; then scope='restore saved projection (boot opblob and admin-down FUSE pins)'
+    if [[ -f projection-only ]]; then scope='restore saved projection (opblob, op-chat-shell and admin-down FUSE pins)'
     else scope='restore saved transaction state and applicable catalog, overlay, service, UI and FUSE selections'; fi
     log "recovery plan: phase=$phase"
     printf '%s\n%s\n' "$prior" "$candidate"
@@ -396,12 +399,12 @@ do_recover() (
     verify_release_inputs "$LIVE"
     tx_restore
 )
-# Apply the boot opblob projection and admin-down FUSE pins to the CURRENT live
+# Apply the binary projections (opblob, op-chat-shell) and admin-down FUSE pins to the CURRENT live
 # release as its own journaled transition; no catalog, overlay or service swap.
 do_project() (
     set -Eeuo pipefail
     if [[ $APPLY != 1 ]]; then
-        would "journal and project $ACT_PREFIX$ACT_OPBLOB onto the live release opblob"
+        would "journal and project $ACT_PREFIX$ACT_OPBLOB and $ACT_PREFIX$ACT_CHAT_SHELL onto the live release binaries"
         would 'pin administratively down FUSE views to the live 3tched-fs; never start them'
         return
     fi
@@ -437,7 +440,7 @@ do_project() (
     trap 'exit 130' HUP INT TERM
     tx_phase services
     touch "$TXN/services-attempted"; sync -f "$TXN"
-    act_project_opblob "$rid"
+    act_project_binaries "$rid"
     tx_phase fuse
     touch "$TXN/fuse-attempted"; sync -f "$TXN"
     do_activate_fuse admin-down-only

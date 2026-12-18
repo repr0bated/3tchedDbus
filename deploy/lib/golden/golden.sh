@@ -121,7 +121,7 @@ Every committed deploy/rollback then keeps only the live and rollback releases
 other; prune shows (default) or applies (--apply) the same retention.
 recover (default or --dry-run) reports the journal phase, saved prior selection and candidate.
 Only recover --apply retries the guarded restore; the plan does not verify a release or its UI.
-project journals the boot opblob projection and admin-down FUSE pins onto the current live release.
+project journals the binary projections (opblob, op-chat-shell) and admin-down FUSE pins onto the current live release.
 Settings: /etc/op-dbus/env/GOLDEN_{HOST_MOUNT,WORK,ROOT,FSID,WORK_UUID,UPPER_UUID,SOURCE_REPO,UI_REPO,UI_SOURCE,PINNED_RELEASES}.
 No Incus/ublk build-root fallback. Cut/activation never seal.
 Build never seals; seal never publishes the host's live or persisted catalog.

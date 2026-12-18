@@ -23,6 +23,10 @@ ACT_GRANTS_FRESH_WAIT=${GOLDEN_GRANTS_FRESH_WAIT:-30}
 # Boot stage-shm (helpers/opdbus-rundirs-up) executes this path; activation
 # projects it onto the live release so a reboot republishes the live catalog.
 ACT_OPBLOB=${GOLDEN_OPBLOB_PATH:-/usr/local/libexec/op-dbus/bin/opblob}
+# ZeroClaw's `[runtime] shell` (deploy/provisioning/identity-gateway-config.sh)
+# execs this path. It is no service, so activation projects it onto the live
+# release beside opblob.
+ACT_CHAT_SHELL=${GOLDEN_CHAT_SHELL_PATH:-/usr/local/libexec/op-dbus/bin/op-chat-shell}
 
 act_table() {
     if [ -n "$ACT_TABLE" ]; then
@@ -185,7 +189,9 @@ act_print_plan() {
     printf '  versioned install dir: %s/%s/bin  (only the binaries below; no target/, source or toolchain)\n' "$ACT_RELEASES" "${rid:-<no live slot>}"
     printf '  golden ledger: %s (active/previous); kit ledger %s is NOT modified (schema: active/previous are kit slots a/b only)\n' "$ACT_LEDGER" "$ACT_KIT_LEDGER"
     printf '  per service: preserve current binary, atomic symlink flip, %s -w %s restart, health; on failure roll back every service flipped in this run\n' "$ACT_SV" "$ACT_RESTART_WAIT"
-    printf '  boot projection: %s%s -> %s/%s/bin/opblob (stage-shm on boot)\n' "$ACT_PREFIX" "$ACT_OPBLOB" "$ACT_RELEASES" "${rid:-?}"
+    while read -r bin path; do
+        printf '  binary projection: %s -> %s/%s/bin/%s\n' "$path" "$ACT_RELEASES" "${rid:-?}" "$bin"
+    done < <(act_projections)
     printf '  admin-down FUSE views: stage live 3tched-fs and rewrite the conf pin only; never started, down file kept\n'
     act_print_grants_plan
     act_print_ui_plan
@@ -246,19 +252,30 @@ act_ledger_put() {
     mv -T -- "$tmp" "$ACT_LEDGER"
 }
 
-act_project_opblob() {
-    # act_project_opblob <rid>: stage the live opblob and flip the boot path to it.
-    local rid=$1 src stage path prev new sha
-    src=$(act_artifact_dir); stage=$ACT_RELEASES/$rid/bin; path=$ACT_PREFIX$ACT_OPBLOB
-    act_stage_binary "$src" "$stage" opblob
-    new=$stage/opblob
-    if [ -L "$path" ]; then prev=$(readlink -- "$path"); elif [ -e "$path" ]; then die "boot opblob is not a symlink: $path"; else prev=; fi
-    act_flip "$path" "$new"
-    sha=$(act_sha "$new")
-    [ "$(act_sha "$(readlink -f -- "$path")")" = "$sha" ] || die "boot opblob projection does not resolve to $new"
-    act_ledger_put .projections.opblob "$(jq -nc --arg p "$path" --arg t "$new" --arg prev "$prev" --arg sha "$sha" \
-        '{path:$p,target:$t,previous:$prev,sha256:$sha}')"
-    log "projected boot opblob: $path -> $new (previous ${prev:-absent}) sha256=$sha"
+act_projections() {
+    # One line per release binary that no service runs but a fixed path execs:
+    # <binary> <install path>. Boot stage-shm runs opblob; the gateway's shell
+    # tool runs op-chat-shell.
+    printf 'opblob %s\n' "$ACT_PREFIX$ACT_OPBLOB"
+    printf 'op-chat-shell %s\n' "$ACT_PREFIX$ACT_CHAT_SHELL"
+}
+
+act_project_binaries() {
+    # act_project_binaries <rid>: stage each projected binary from the live
+    # release and flip its fixed path to it.
+    local rid=$1 src stage bin path prev new sha
+    src=$(act_artifact_dir); stage=$ACT_RELEASES/$rid/bin
+    while read -r bin path; do
+        act_stage_binary "$src" "$stage" "$bin"
+        new=$stage/$bin
+        if [ -L "$path" ]; then prev=$(readlink -- "$path"); elif [ -e "$path" ]; then die "$bin path is not a symlink: $path"; else prev=; fi
+        act_flip "$path" "$new"
+        sha=$(act_sha "$new")
+        [ "$(act_sha "$(readlink -f -- "$path")")" = "$sha" ] || die "$bin projection does not resolve to $new"
+        act_ledger_put ".projections[\"$bin\"]" "$(jq -nc --arg p "$path" --arg t "$new" --arg prev "$prev" --arg sha "$sha" \
+            '{path:$p,target:$t,previous:$prev,sha256:$sha}')"
+        log "projected $bin: $path -> $new (previous ${prev:-absent}) sha256=$sha"
+    done < <(act_projections)
 }
 
 # act_restart_wait <service>: per-service `sv -w` bound.
@@ -453,7 +470,7 @@ do_activate() {
     fi
     act_write_ledger "$rid" active "$services"
     act_project_ui "$rid"
-    act_project_opblob "$rid"
+    act_project_binaries "$rid"
     # Owner, 2026-12-01: the only listener is the bridge and its door on
     # 127.0.0.1:8090 and 10.0.0.2:8090. The plain-HTTP :8080 relay
     # (op-web-entry) is no longer installed or enabled by activate; its
