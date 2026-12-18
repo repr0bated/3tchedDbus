@@ -10,7 +10,7 @@ Work from this checkout, `/srv/git/3tchedDbus` on antix1, on `dev`. Always use t
 - **Find containers by reading the identity sled**, not by inferring from Incus device config.
 - **For the Gnoppix work, act as Gnoppix** ("i am gnoppix now"). Never call as jeremy through the host mount (session `fb86888e…`): "you are impersonating me".
 - **Never print** SID1 (`/agent/user/sealed_id`) or the sled `genesis`, not even part of it.
-- **No lungs socket**; everything is FUSE/identity.
+- **No lungs socket**; everything is FUSE/identity. Container mounts run without it. The host mount `/run/mounts/3tchedFS` keeps `--lungs-socket` during development (owner, 2026-12-18: "I'm going to keep it for development, and then when we ship Knoppix, we'll pull it"); remove it when Gnoppix ships.
 - **No caches of sealed state.** SHM is the one source of truth.
 - **threetched (zeroclaw) is never modified.**
 - **Dev releases use `./dev-release.sh`** (`--apply` to release). `./activate-golden.sh` is client delivery only; never use it for development.
