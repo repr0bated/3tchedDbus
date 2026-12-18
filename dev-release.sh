@@ -77,8 +77,24 @@ packages=$(jq -r --arg root "$repo/" --arg changed "$changed" '
 echo "changed since ${since:0:12}:"
 sed 's/^/  /' <<<"$changed"
 if [[ -z $packages ]]; then
-    echo "no binary package links a changed crate; nothing for dev-release to build"
-    exit 0
+    # Config, unit, UI-pin and grant files ship in every release snapshot, so a
+    # change to any release input still releases. dev-release needs one package;
+    # op-plugins (opblob) is always part of a release and builds as a no-op
+    # when unchanged.
+    inputs=$(bash -c 'source "$1" >/dev/null 2>&1 || true
+        printf "%s\n" "${SOURCE_OPTIONAL_INPUTS[@]}"' _ "$repo/deploy/lib/golden/build-receipt.sh" 2>/dev/null |
+        sed '/^$/d')
+    hit=$(while IFS= read -r file; do
+        while IFS= read -r input; do
+            [[ $file == "$input" || $file == "$input"/* ]] && { echo "$file"; break; }
+        done <<<"$inputs"
+    done <<<"$changed")
+    if [[ -z $hit ]]; then
+        echo "no binary package or release input changed; nothing to release"
+        exit 0
+    fi
+    echo "release inputs changed (no crate): ${hit//$'\n'/ }"
+    packages=op-plugins
 fi
 args=()
 while IFS= read -r pkg; do args+=(-p "$pkg"); done <<<"$packages"
