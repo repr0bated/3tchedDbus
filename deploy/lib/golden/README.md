@@ -174,14 +174,30 @@ with an **ordinary directory** `rootfs/` and metadata before sealing it.
 Nested rootfs subvolumes are refused because parent snapshots omit them.
 Existing seeds and guests are never changed by this import.
 
-`16-stage-golden-runtime.sh` prepares a private writable successor with runit
-guest integrations and per-setting configuration. It intentionally does not
-seal or publish a final seed. After the fresh same-source build and explicit
-catalog seal, `17-finalize-golden-runtime.sh` accepts exact artifact/catalog
-digests, assembles the unused candidate including the pinned GUI guest tree,
-and seals it. Only then may the
-director configure its seed UUID/name for identity operation plan generation.
-An imported/staged seed is not evidence of guest admission or readiness.
+Use the published **live** path, UUID and FSID from
+`/mnt/@upper/golden-state.json`, never the writable build slot. It must have
+a successful execution receipt with the shared-bus launchers, matching
+catalog seal and guest UI. The source bind is empty in a snapshot. For
+incremental send, choose the retained read-only OS transfer parent whose
+**received UUID** equals the UUID of its read-only original on the native
+pool (`golden-os/`). Recheck both filesystems and UUIDs. Use a fresh
+`@golden-…` name and private receipt directory for the import.
+
+`16-stage-golden-runtime.sh` takes that import name and UUID, a different
+new `@golden-…` name, and a new private runtime receipt directory. It installs
+both guest FUSE clients, guest UI, loopback and identity-bound NextDNS on a
+writable successor only. The guest uses local DNS then the host BPF fallback;
+it does not acquire a NIC or an unconditional control tunnel.
+
+`17-finalize-golden-runtime.sh` takes the successor name and UUID, the live
+OS path plus the execution receipt's `artifact_dir`, its bridge SHA-256,
+`<live>/usr/share/op-dbus/plugin-blobs`, the seal receipt's manifest SHA-256
+and **the same runtime receipt directory as step 16**. It checks ancestry,
+binaries, the full inherited catalog including indexes, guest SPA and startup
+files before sealing. Neither phase changes a retained or dependent seed.
+Only the finalized receipt is eligible for the director's seed pin. Guest
+admission, mounted identity, browser handoff and working BPF egress still
+require separate runtime evidence.
 
 `18-stage-running-root-seed.sh` is the narrow case for one existing human
 guest whose root holds state its image lacks (Gnoppix's installed

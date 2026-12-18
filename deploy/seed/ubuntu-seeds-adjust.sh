@@ -7,15 +7,17 @@ set -eu
 REPO=$(cd "$(dirname -- "$0")/../.." && pwd)
 . "$REPO/deploy/provisioning/lib.sh"
 P=/var/lib/incus/storage-pools/3tched-pool/images
-U=$P/@ubuntu-user; S=$P/@ubuntu-subsidiary; SEED=$P/@seed/rootfs
+U=$P/@ubuntu-user; S=$P/@ubuntu-subsidiary
 ST=$(date +%Y%m%d-%H%M%S)
 log() { echo "[$(date +%H:%M:%S)] $*"; }
 fail() { echo "adjust: $*" >&2; exit 1; }
 [ "$(id -u)" = 0 ] || fail "run as root"
 [ -d "$U/rootfs" ] || fail "no $U/rootfs"
 [ "$(btrfs property get -ts "$U" ro | cut -d= -f2)" = false ] || fail "$U is sealed"
-[ -e "$S" ] && fail "$S exists"
+[ ! -e "$S" ] && [ ! -L "$S" ] || fail "$S exists"
 R=$U/rootfs
+seed_path "$R"
+require_guest_release
 
 # 0. rollback point
 btrfs subvolume snapshot -r "$U" "$P/@ubuntu-user.as-imported-$ST" >/dev/null
@@ -34,15 +36,9 @@ git -C "$REPO" ls-files -s deploy/seed/rootfs | while read -r mode _ _ path; do
 done
 install -m 0755 "$REPO/deploy/provisioning/runit/op-tunnel-door/run" "$R/usr/local/libexec/op-dbus/tunnel-door-run"
 
-# 2. Clients from the activated release; distro helpers from the current seed.
+# 2. The release owns all five clients; do not replace any from @seed.
 install_seed_clients "$R"
-for f in usr/local/libexec/op-dbus/bin/op-tunnel-door usr/local/bin/op-identity-accept \
-         usr/share/bash-completion/completions/zcall usr/bin/nextdns; do
-  [ -e "$SEED/$f" ] || fail "@seed lacks $f"
-  if [ -e "$R/$f" ] && cmp -s "$SEED/$f" "$R/$f"; then continue; fi
-  install -d -m 0755 "$(dirname "$R/$f")"; keep "$R/$f"
-  cp -a "$SEED/$f" "$R/$f"; log "bin /$f $(sha256sum "$R/$f" | cut -c1-16)"
-done
+install_seed_nextdns "$R"
 # the image's old op-grpc-bridge symlink in /usr/bin points into /usr/libexec; drop if dangling
 [ -L "$R/usr/bin/op-grpc-bridge" ] && [ ! -e "$R/usr/bin/op-grpc-bridge" ] && { keep "$R/usr/bin/op-grpc-bridge"; log "dangling /usr/bin/op-grpc-bridge kept aside"; }
 

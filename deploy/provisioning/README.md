@@ -135,8 +135,8 @@ responses are marked `mock: true` and carry no live admission.
 | 1 | `10-seed-acquire.sh receive <file>` | **Case B1**: `btrfs receive` a sent seed (e.g. `@seed-send` from sdb3). Received ro subvolume kept; a writable copy becomes the seed. |
 | 1 | `10-seed-acquire.sh image <raw.img>` | **Case B2**: copy the rootfs out of a raw image (e.g. `/boot-disk/blob/seed-blob.img`, read-only loop). |
 | 1 | `10-seed-acquire.sh debootstrap [suite]` | **Case B3**: fresh Debian minbase + runit (fresh install / DR / client wants another image). |
-| 2 | `20-seed-overlay.sh [--toolchain]` | Add the extras to a **runit** seed, then seal it read-only (details below). Takes a ro backup snapshot `images/<seed>.pre-overlay-<stamp>` first. |
-| 2b | `25-build-in-chroot.sh` | Release design: cargo build inside a chroot of the seed OS (needs `20-seed-overlay.sh --toolchain`), then re-run step 2 with `BIN_*` pointing at the chroot build. **Required for `@antix-seed`** (glibc below). |
+| 2 | `20-seed-overlay.sh [--toolchain]` | For a new, writable, unused **runit** seed from step 1 only. Installs the verified live `GUEST_RELEASE` and pinned NextDNS, then seals it. Keeps `images/<seed>.pre-overlay-<stamp>`. Never reopens a retained seed. |
+| Golden | `15-import-golden.sh` → `16-stage-golden-runtime.sh` → `17-finalize-golden-runtime.sh` | [Import, stage and seal](../lib/golden/README.md#native-identity-seed-preparation) a fresh runit successor from a published, read-only Golden release. Do not mix with step 2. |
 | 3 | `30-provision-container.sh new <pubkey> <iid1> [NAME]` | New container from the sealed seed + new identity sled volume, labels, devices. |
 | 3 | `30-provision-container.sh complete <NAME>` | Verify an existing sled, set labels and add missing devices. Not for [legacy device migration](#stopped-guest-migration-operator-only). |
 | 3b | `35-refresh-binaries.sh <NAME>` | Refresh `3tched-fs`, `op-grpc-bridge` and `zcall` from a pinned, receipted release on a stopped root. Checks guest libc and keeps `.pre-<stamp>` backups. Does not install units or change devices. |
@@ -380,8 +380,8 @@ then link it into the runsvdir. Do not install a pairing step.
   its CLI help matches the installed binary, but its exact commit vs the binary was not proven.
 * The gateway is loopback on the host. A bridge **inside** a NIC-less container cannot reach host
   `127.0.0.1:844`; container use needs the host gateway in the image (BPF egress reaches public endpoints only, never host loopback).
-* `@antix-seed` still carries the earlier `runit/op-grpc-bridge/run` (no gateway wait); refresh with
-  `UNSEAL=1 20-seed-overlay.sh` when approved.
+* Never unseal a retained seed to refresh a launcher. Prepare a new writable
+  candidate and keep the previous read-only snapshot for rollback.
 
 ### gRPC libraries
 
@@ -403,8 +403,8 @@ in the repo; adding it is a Cargo/code change for Jeremy to approve.
 
 Host-built `op-grpc-bridge` (f5ab3fd6) needs `GLIBC_2.43`. Ubuntu 26.04 `@seed` has 2.43 (OK);
 Debian trixie `@antix-seed` has 2.41 → the bridge **cannot run** there with host binaries
-(`3tched-fs`, `op-tunnel-door`, `op-identity-accept`, `nextdns` do). Fix = step 2b
-(build in the seed's chroot), or an AntiX/Debian base with glibc ≥ 2.43.
+(`3tched-fs`, `op-tunnel-door`, `op-identity-accept`, `nextdns` do). Select a
+base compatible with the receipted binaries; do not substitute a chroot build.
 
 ## Checklist from the failed `3xcontrolchatbot-seedtest` (read-only inspection, 2026-11-18)
 

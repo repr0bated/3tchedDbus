@@ -324,6 +324,75 @@ guest_backup() {
   fi
 }
 
+# Only a published, immutable plugins-bus release may supply a new guest.
+# The writable build tree and the rolling current link are not release pins.
+require_guest_release() {
+  GUEST_RECEIPT=$GUEST_RELEASE/opt/op-build/execution-receipt.json
+  GUEST_ARTIFACTS=$GUEST_RELEASE/opt/op-build/target/x86_64-unknown-linux-gnu/release
+  bash -euo pipefail -s -- "$REPO" "$GUEST_RELEASE" "$GUEST_RECEIPT" "$GUEST_ARTIFACTS" <<'GUEST_RELEASE_CHECK'
+die() { echo "guest release: $*" >&2; exit 1; }
+source "$1/deploy/lib/golden/activate.sh"
+source "$1/deploy/lib/golden/plugin-bus-stage.sh"
+release=$2 receipt=$3 artifacts=$4 state=/mnt/@upper/golden-state.json
+[[ $release =~ ^/mnt/@upper/golden-release-[a-zA-Z0-9._-]+/os$ &&
+   $(realpath -e -- "$release") == "$release" && $(btrfs property get -ts "$release" ro) == ro=true &&
+   $(realpath -e -- "$artifacts") == "$artifacts" &&
+   $(findmnt -rn -T "$artifacts" -o TARGET) == /mnt ]] || die 'pin a readonly Golden OS snapshot'
+for file in "$state" "$receipt"; do
+  [[ -f $file && $(realpath -e -- "$file") == "$file" &&
+     $(stat -c %u:%g:%a "$file") =~ ^0:0:6[04][04]$ ]] || die 'unsafe state or receipt'
+done
+jq -e --slurpfile state "$state" --arg release "$release" --arg dir "${artifacts#"$release"}" \
+  --arg fsid "$(findmnt -rn -T "$release" -o UUID)" \
+  --arg uuid "$(btrfs subvolume show "$release" | awk '$1=="UUID:" {print $2}')" \
+  --arg id "$(btrfs inspect-internal rootid "$release")" '
+  $state[0].live as $live | $state[0].fsid==$fsid and $fsid!="" and
+  $live.path==$release and $live.readonly==true and $live.uuid==$uuid and $uuid!="" and
+  ($live.id|tostring)==$id and $id!="" and .exit==0 and .artifact_dir==$dir and
+  .source_commit==$live.commit and (.source_commit|test("^[0-9a-f]{40}$")) and
+  .source_digest==$live.source_digest and (.source_digest|test("^[0-9a-f]{64}$")) and
+  (.plugin_bus["op-session-bus/run"]|test("^[0-9a-f]{64}$")) and
+  (.plugin_bus["op-grpc-bridge/run"]|test("^[0-9a-f]{64}$"))' "$receipt" >/dev/null ||
+  die 'expected live post-cutover release and matching execution receipt'
+plugin_bus_verify "$release"
+for name in 3tched-fs op-grpc-bridge zcall op-identity-accept op-tunnel-door; do
+  binary=$artifacts/$name
+  pin=$(jq -er --arg name "$name" '.artifacts[$name] | select(test("^[a-f0-9]{64}$"))' "$receipt")
+  [[ -f $binary && -x $binary && ! -L $binary && $(act_sha "$binary") == "$pin" ]] ||
+    die "$name differs from the release"
+done
+# A partial build can still contain an older binary. Require the guest bind
+# protocol on both sides without running an image or starting the bridge.
+for name in 3tched-fs op-grpc-bridge; do
+  LC_ALL=C grep -aqF 'BindCurrentContainer' "$artifacts/$name" &&
+    LC_ALL=C grep -aqF 'org.opdbus.v1.CallerV1' "$artifacts/$name" ||
+    die "$name lacks current-container binding on the plugins bus"
+done
+GUEST_RELEASE_CHECK
+}
+
+# Canonical paths only. Never resolve a guest's absolute link against the host.
+seed_path() {
+  case $1 in /*) ;; *) fail 'absolute seed path required';; esac
+  case $1/ in */../*|*/./*|*//*) fail 'noncanonical seed path';; esac
+  if [ -n "${1%/*}" ]; then seed_path "${1%/*}"; fi
+  [ ! -L "$1" ] || fail 'symlink in seed payload path'
+}
+
+install_seed_nextdns() (
+  archive=/var/cache/op-dbus/provisioning/nextdns_${NEXTDNS_VERSION}_linux_amd64.tar.gz
+  seed_path "$archive"
+  [ -f "$archive" ] && [ "$(sha256sum "$archive" | cut -d' ' -f1)" = "$NEXTDNS_SHA256" ] ||
+    fail 'cached NextDNS archive missing or not pinned'
+  seed_path "$1/usr/bin/nextdns"
+  tmp=$(mktemp "$1/usr/bin/.nextdns.XXXXXX")
+  trap 'rm -f -- "$tmp"' EXIT
+  tar -xOzf "$archive" nextdns >"$tmp"
+  [ -s "$tmp" ] || fail 'empty NextDNS payload'
+  chmod 0755 "$tmp"
+  mv -T -- "$tmp" "$1/usr/bin/nextdns"
+)
+
 # Seed builders copy the guest SPA, not the host dashboard. Use the same
 # receipt and tree checks as the Golden native-seed finalizer.
 install_guest_ui() {
@@ -342,21 +411,24 @@ ui_validate_guest_tree "$dest"
 GUEST_UI
 }
 
-install_seed_clients() {
+install_seed_clients() (
   root=$1
-  for binary in 3tched-fs op-grpc-bridge zcall; do
+  : "${GUEST_RECEIPT:?call require_guest_release before staging the seed}"
+  seed_path "$root/usr/local/share/op-browser-ui"
+  seed_path "$root/etc/op-dbus/env"
+  for binary in 3tched-fs op-grpc-bridge zcall op-identity-accept op-tunnel-door; do
     case $binary in
-      zcall) dest=$root/usr/local/bin/$binary;;
+      zcall|op-identity-accept) dest=$root/usr/local/bin/$binary;;
       *) dest=$root/usr/local/libexec/op-dbus/bin/$binary;;
     esac
-    sha=$(jq -er --arg name "$binary" 'select(.exit==0) | .artifacts[$name] | select(test("^[a-f0-9]{64}$"))' \
-      "$GUEST_RELEASE/opt/op-build/execution-receipt.json")
-    install -D -m 0755 "$GUEST_ARTIFACTS/$binary" "$dest"
+    seed_path "$dest"
+    sha=$(jq -er --arg name "$binary" '.artifacts[$name] | select(test("^[a-f0-9]{64}$"))' "$GUEST_RECEIPT")
+    install -DT -m 0755 "$GUEST_ARTIFACTS/$binary" "$dest"
     [ "$(sha256sum "$dest" | cut -d' ' -f1)" = "$sha" ] || fail "$binary differs from the release"
   done
   install_guest_ui "$root"
   write_guest_bridge_settings "$root"
-}
+)
 
 # guest-ui reads one setting per file. TLS material stays in the guest.
 write_guest_bridge_settings() {

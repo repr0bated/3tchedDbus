@@ -20,7 +20,7 @@ OUT=$(/usr/local/bin/op-identity-accept --issued "$S/issued_identity.iid1" --pub
 set -- $OUT; PROFILE=${2:-}; DEVICE=${3:-}
 echo "$PROFILE" | grep -Eq '^[0-9a-f]{6}$' && echo "$DEVICE" | grep -Eq '^[A-Za-z0-9._-]{1,128}$' \
   || { echo "sealed NextDNS context absent or malformed"; exit 1; }
-echo "starting nextdns for device $DEVICE (profile from the sealed identity)"
+echo 'starting nextdns with the verified guest profile'
 # nextdns has no device-name flag; the device name rides on the DoH path.
 forwarder="https://dns.nextdns.io/$PROFILE/$DEVICE"
 if [ -r /etc/op-dbus/env/nextdns-bootstrap ]; then

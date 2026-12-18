@@ -11,7 +11,13 @@ umask 077
 [[ $# == 9 && $(id -u) == 0 ]] || { echo 'require root and nine pinned arguments' >&2; exit 2; }
 source=$1 source_uuid=$2 source_fsid=$3 parent=$4 parent_uuid=$5 pool_parent=$6 pool_fsid=$7 seed_name=$8 receipt_dir=$9
 pool=/var/lib/incus/storage-pools/3tched-pool
-[[ $seed_name =~ ^@golden-[a-zA-Z0-9-]+$ && $receipt_dir == /var/lib/opdbus-release/* ]] || exit 2
+[[ $seed_name =~ ^@golden-[a-zA-Z0-9-]+$ && $receipt_dir =~ ^/var/lib/opdbus-release/[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || exit 2
+GUEST_RELEASE=$source
+. "$(dirname -- "$0")/lib.sh"
+require_guest_release
+[[ $pool == "$POOL_DIR" && $pool_fsid == b6a13d79-ed2d-4057-8d0c-252fb7947f94 &&
+   $parent != "$source" && $pool_parent == "$pool"/golden-os/* &&
+   $(realpath -e "$pool_parent") == "$pool_parent" && $(realpath -m "$receipt_dir") == "$receipt_dir" ]] || exit 1
 uuid_of() { btrfs subvolume show "$1" | awk '$1=="UUID:" {print $2}'; }
 received_uuid() { btrfs subvolume show "$1" | awk '$1=="Received" && $2=="UUID:" {print $3}'; }
 readonly() { [[ $(btrfs property get -ts "$1" ro) == ro=true ]]; }
@@ -21,7 +27,9 @@ readonly() { [[ $(btrfs property get -ts "$1" ro) == ro=true ]]; }
 readonly "$source"; readonly "$parent"; readonly "$pool_parent"
 [[ $(received_uuid "$parent") == "$(uuid_of "$pool_parent")" && $(findmnt -rn -T "$pool_parent" -o UUID) == "$pool_fsid" ]] || exit 1
 [[ -z $(btrfs subvolume list -o "$source") ]] || { echo 'nested source subvolumes require explicit transport' >&2; exit 1; }
-[[ -f $source/etc/os-release && ! -e $source/rootfs && ! -e $source/metadata.yaml ]] || exit 1
+[[ -f $source/usr/lib/os-release && ! -e $source/rootfs && ! -L $source/rootfs &&
+   ! -e $source/metadata.yaml && ! -L $source/metadata.yaml &&
+   ! -e $source/golden-provenance.json && ! -L $source/golden-provenance.json ]] || exit 1
 install -d -m 0700 "$receipt_dir"
 exec 9>"$receipt_dir/lock"
 flock -n 9 || { echo 'import already owned' >&2; exit 1; }
@@ -46,7 +54,7 @@ if [[ -e $receipt ]]; then
     jq -e --arg source "$source" --arg uuid "$source_uuid" --arg seed "$seed" --arg fsid "$pool_fsid" \
         '.source==$source and .source_uuid==$uuid and .seed==$seed and .pool_fsid==$fsid' "$receipt" >/dev/null
 else
-    [[ ! -e $staging && ! -e $seed ]] || { echo 'unowned import path exists' >&2; exit 1; }
+    [[ ! -e $staging && ! -L $staging && ! -e $seed && ! -L $seed ]] || { echo 'unowned import path exists' >&2; exit 1; }
     record
 fi
 install -d -m 0700 "$staging"
@@ -67,10 +75,17 @@ if ! readonly "$seed"; then
         [[ ! -e $seed/rootfs/${entry##*/} && ! -L $seed/rootfs/${entry##*/} ]] || { echo 'wrapper collision; inspect retained staging' >&2; exit 1; }
         mv -- "$entry" "$seed/rootfs/"
     done
-    [[ -f $seed/rootfs/etc/os-release && -f $seed/rootfs/opt/op-build.src/Cargo.toml ]] || exit 1
+    # The source bind is empty in a release snapshot. Its immutable execution
+    # and seal receipts, not an incidental checkout, identify the payload.
+    [[ -f $seed/rootfs/usr/lib/os-release ]] || exit 1
+    for file in execution-receipt.json catalog-seal-receipt.json; do
+        cmp -- "$source/opt/op-build/$file" "$seed/rootfs/opt/op-build/$file"
+    done
     printf 'architecture: x86_64\ncreation_date: %s\nproperties:\n  description: op-dbus approved Golden OS %s\n  opdbus.golden.source_uuid: %s\n' "$(date +%s)" "$source_uuid" "$source_uuid" >"$seed/metadata.yaml"
     jq -n --arg source "$source" --arg uuid "$source_uuid" --arg fsid "$source_fsid" --arg parent "$parent" \
-        '{version:1,source:$source,source_uuid:$uuid,source_fsid:$fsid,incremental_parent:$parent,rootfs_nested_subvolume:false}' >"$seed/golden-provenance.json"
+        --slurpfile build "$GUEST_RECEIPT" \
+        '{version:1,source:$source,source_uuid:$uuid,source_fsid:$fsid,incremental_parent:$parent,rootfs_nested_subvolume:false,
+          source_commit:$build[0].source_commit,source_digest:$build[0].source_digest}' >"$seed/golden-provenance.json"
     sync -f "$seed"
     btrfs property set -ts "$seed" ro true
 fi

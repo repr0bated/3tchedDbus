@@ -1,17 +1,53 @@
 # Seed overlay
 
-Files the shared seed (`3tched-pool` `images/@seed/rootfs`) carries on top of
-its base OS. They were first placed by hand on 2026-11-16 during recovery;
-this directory is their source.
+## New Gnoppix user image
 
-The seed init is systemd; the host stays runit. The antiX runit and sysvinit
-packages are purged from the seed. Containers have no NIC. The guest sees
+`make-gnoppix-seed.sh` builds a **new, unassigned** systemd seed, not a
+release to an existing identity. The distribution comes from the approved
+headless Gnoppix 26 base. The guest programs and browser UI come from one
+published Golden OS release, not an Ubuntu seed. A `@golden-*` snapshot
+name alone identifies neither the distribution nor a compatible guest.
+
+1. Choose the independently approved, unbooted, read-only base under
+   `3tched-pool/images` and export its `GNOPPIX_BASE_UUID` and
+   `GNOPPIX_BASE_GENERATION` from the operator record. Check both against
+   `btrfs subvolume show` before use. `@gnoppix-26-20261214` is a distro
+   input only; its installed transport and guest programs are obsolete.
+   Never select a personal successor, user volume or running root.
+2. Pin `GUEST_RELEASE` to the immutable **live** `/mnt/@upper/golden-release-…/os`
+   recorded in `/mnt/@upper/golden-state.json`. Require the plugins-bus
+   execution receipt, current guest UI and matching checkout objects. A
+   pre-cutover release, the writable build OS and `/opt/op-dbus/current`
+   are not eligible. The operator cache must already contain the pinned
+   `nextdns_1.50.2_linux_amd64.tar.gz` in `/var/cache/op-dbus/provisioning`.
+3. As root, with the approved pins exported, choose a **new** image name:
+   ```sh
+   images=/var/lib/incus/storage-pools/3tched-pool/images
+   deploy/seed/make-gnoppix-seed.sh "$images/@gnoppix-26-20261214/rootfs" "$NEW_SEED"
+   ```
+   `NEW_SEED` must begin with `@gnoppix-26-`. Do not set `OP_GUEST_SEED`.
+   An alternative source is a protected, exclusive `W/img/rootfs` from
+   `deploy/lxd/prepare-gnoppix-template.sh`. Supply independently approved
+   `GNOPPIX_ISO_SHA256` and `GNOPPIX_TEMPLATE_SHA256` (the template build
+   receipt digest), not pins obtained from an identity.
+4. Only use the newly sealed read-only image. A failed candidate is not
+   bootable approval; never resume over it or modify a retained image.
+   No identity, grants, device or host network is created or changed.
+   The native provisioning owner supplies the identity sled, trust store,
+   sealed catalog, `/dev/fuse`, runtime tmpfs, per-guest run directory and
+   read-only `plugins-bus` disk. DNS and outbound TCP additionally require
+   the existing host egress owner. Image preparation does not prove egress.
+
+## Systemd guest layout
+
+The host stays runit. Containers have no NIC. The guest sees
 the plugins bus at `/run/opdbus/bus`. The `3tched-bus` profile mounts that
 directory directly; the provisioner mounts it read-only under `/run/mounts/opdbus`
 and supplies the `/run/opdbus` link.
 
-- `op-grpc-bridge.service`, `opdbus-lo.service`: the container owns its door,
-  op-grpc-bridge on lo `10.0.0.2:8090`.
+- `op-grpc-bridge.service` starts `guest-ui` on the guest's own TLS listener
+  `127.0.0.1:8443`. `opdbus-lo.service` brings up loopback and the existing
+  `10.0.0.2/32` address. This does not start a control-plane door on 8090.
 - `3tchedfs.service`, `threetchedfs.service`: mount both views with `--bus`
   and no session argument. The guest mounts use `CallerV1.BindCurrentContainer`
   before dispatching `PluginV1.CallWithOperationId` on the bound connection.
@@ -31,8 +67,9 @@ and supplies the `/run/opdbus` link.
 - `sysusers.d/opdbus.conf`: creates the `secrets` group at boot. The bridge's identity
   projection needs its credential reader group (`OP_IDENTITY_PROJECTION_GROUP`, default
   `secrets`, `crates/op-grpc-bridge/src/runtime_identity.rs`); the host has it, the seed did not.
-- `op-tunnel-door.service`: the chatbot’s control tunnel is separate from
-  the guest UI, which accepts `browser_carrier.browser_tls` through 3tchedFS.
+- `op-tunnel-door.service` is not enabled in new Gnoppix user images.
+  The chatbot’s control tunnel is separate from the guest UI, which
+  accepts `browser_carrier.browser_tls` through 3tchedFS.
 - `opdbus-sockets.conf`: `/run/opdbus` links to `/run/mounts/opdbus`.
 - gRPC-ready client config (2026-11-23): `etc/profile.d/op-dbus-env.sh`
   (canonical copy of `deploy/config/profile.d/op-dbus-env.sh`, previously
@@ -56,19 +93,19 @@ and supplies the `/run/opdbus` link.
   the identity's SID1 (NDN1, `crates/op-identity/src/sealed_id.rs:23,79-81`), read with
   `op-identity-accept` from the read-only sled, as the runit `nextdns/run` does
   (`deploy/provisioning/README.md` "NextDNS"). Never configured from the host or the
-  network; the profile ID is not logged. Enable with
-  `systemctl --root=<rootfs> enable nextdns.service`. Upstream DoH needs container
-  egress, which the network spec does not yet provide (see `HANDOFF.md`).
-- `bridge.env`: the guest does not own the plugins listener. Door TLS uses
-  the container’s own pair in `/var/lib/op-dbus/door-tls/`.
+  network. The enabled resolver uses loopback; `127.0.0.2` is the fallback
+  DNS stub provided by the existing host egress owner. Do not copy host
+  resolver settings or enable a second network manager.
 - `door-tls-init.service` + `usr/local/libexec/op-dbus/door-tls-init`:
   generates the door key and self-signed certificate once, inside the
   container; the key never exists on the host. Only the public certificate is
   exported as `/run/opdbus/door.crt` (host `/run/opdbus/ct/<name>/door.crt`)
   for clients and op-web to pin. End-to-end TLS: client to container.
 
-Apply by making the seed writable, copying these files, and setting it
-read-only again. Never while a container depends on the seed.
+## Historical seed notes (not current deployment instructions)
+
+The notes below record older deployments. Never unseal a retained image
+to refresh a guest or use historical binary hashes as release pins.
 
 Binaries in the seed (updated 2026-11-22 14:19 EST from golden release `daa771732f8b-301`,
 the build of `daa7717`; artifacts from
@@ -190,5 +227,5 @@ subvolume `@`, Ubuntu 26.04.1 LTS, fuse3/libfuse3 3.18.2). The source image is u
 - Logs and receipts: `/home/jeremy/provisioning/runs/ubuntu-user-acquire-20261122-164053.*`,
   `ubuntu-seeds-adjust-20261122-164209.*` (receipts `exit=0`).
 
-Not yet booted: no container has been provisioned from either seed. The 3tchedFS units still
-mount over the host lungs socket, which the subsidiary spec forbids (open question).
+Those historical images predate the current shared bus. They are not current
+guest payload sources.
