@@ -42,8 +42,12 @@ stopped_guest_root() {
     fail 'not the approved writable native root'
   guest_uid=$(stat -c %u "$R")
   guest_gid=$(stat -c %g "$R")
+  requires_projection=false
+  if [ -e "$R/etc/op-dbus/env/OP_UI_MOUNT_TRANSPORT" ] || [ -L "$R/etc/op-dbus/env/OP_UI_MOUNT_TRANSPORT" ]; then
+    requires_projection=true
+  fi
   incus --force-local query "/1.0/instances/$1?project=default" |
-    jq -e --arg name "$1" --arg uuid "$GUEST_NATIVE_UUID" --argjson uid "$guest_uid" --argjson gid "$guest_gid" '
+    jq -e --argjson requires_projection "$requires_projection" --arg name "$1" --arg uuid "$GUEST_NATIVE_UUID" --argjson uid "$guest_uid" --argjson gid "$guest_gid" '
       .config as $c | .expanded_devices as $d |
       ($c["volatile.idmap.base"] | tonumber) as $base |
       ($c["volatile.idmap.current"] | fromjson) as $map |
@@ -56,6 +60,15 @@ stopped_guest_root() {
       and $d.sled.readonly=="true"
       and ($c["user.opdbus.session_id"] | strings | length>0)
       and $d.sled.source==("identity-"+$c["user.opdbus.session_id"])
+      and (($c["raw.lxc"] // "") | test("lxc[.]init[.]cmd") | not)
+      and $d.fuse.type=="unix-char" and $d.fuse.path=="/dev/fuse" and $d.fuse.source=="/dev/fuse"
+      and $d.catalog.type=="disk" and $d.catalog.readonly=="true"
+      and $d.catalog.path=="/var/lib/opdbus/plugin-blobs" and $d.catalog.source=="/var/lib/opdbus/plugin-blobs"
+      and (if ($d|has("opdbus-views")) then
+          $d["opdbus-views"]=={type:"disk",source:("/run/mounts/by-container/"+$name+"/3tchedFS"),path:"/run/mounts/3tchedFS"}
+        else ($requires_projection | not) end)
+      and all(($d | del(.["opdbus-views"]))[];
+          ((.path // "") | test("^/run/mounts($|/(3tchedFS|threetched(FS)?)(/|$))") | not))
       and $base>=65536 and $map==($c["volatile.idmap.next"] | fromjson)
       and ($map | length==2 and all(.[]; .Nsid==0 and .Hostid==$base and .Maprange==65536)
            and any(.Isuid==true and .Isgid==false) and any(.Isgid==true and .Isuid==false))
@@ -63,6 +76,94 @@ stopped_guest_root() {
            else $disk_map==$map and $uid==$base and $gid==$base end)' >/dev/null ||
     fail 'stopped identity, native UUID or root ownership differs'
 }
+
+# Offline maintenance is a transport change, not provisioning a new listener.
+# Never source guest files, execute guest code or follow guest absolute links.
+offline_guest_file() {
+  [ -f "$1" ] && [ "$(realpath -e "$1")" = "$1" ] || fail 'missing or unsafe guest file'
+}
+
+offline_guest_layout() (
+  units=$R/etc/systemd/system
+  settings=$R/etc/op-dbus/env
+  for dir in "$units" "$units/multi-user.target.wants" "$settings" "$R/etc/tmpfiles.d" \
+             "$R/usr/local/share/op-browser-ui/assets" "$R/usr/local/libexec/op-dbus/bin" "$R/usr/local/bin"; do
+    [ -d "$dir" ] && [ "$(realpath -e "$dir")" = "$dir" ] || fail 'unsupported guest layout'
+  done
+  case $(readlink "$R/sbin") in
+    usr/sbin|/usr/sbin) init=$R/usr/sbin/init;;
+    '') init=$R/sbin/init;;
+    *) fail 'unsupported guest sbin layout';;
+  esac
+  [ "$(realpath -e "${init%/*}")" = "${init%/*}" ] || fail 'unsafe guest init directory'
+  case $(readlink "$init") in
+    /lib/systemd/systemd|/usr/lib/systemd/systemd|../lib/systemd/systemd) ;;
+    *) fail 'only an existing systemd guest is eligible';;
+  esac
+  offline_guest_file "$R/usr/lib/systemd/systemd"
+  [ -x "$R/usr/lib/systemd/systemd" ] || fail 'guest systemd is not executable'
+  offline_guest_file "$R/usr/local/share/op-browser-ui/index.html"
+  for setting in OP_UI_LISTEN CHAT_UI_DIR OP_UI_TLS_CERT_FILE OP_UI_TLS_KEY_FILE; do
+    offline_guest_file "$settings/$setting"
+    value=$(cat "$settings/$setting")
+    case $setting:$value in
+      OP_UI_LISTEN:127.0.0.1:8443|CHAT_UI_DIR:/usr/local/share/op-browser-ui) ;;
+      OP_UI_TLS_CERT_FILE:/*|OP_UI_TLS_KEY_FILE:/*)
+        offline_guest_file "$R$value"
+        [ -s "$R$value" ] || fail 'guest TLS material absent';;
+      *) fail 'existing guest UI configuration is incompatible; refusing to change it';;
+    esac
+  done
+  offline_guest_file "$R/etc/fstab"
+  awk '!/^[[:space:]]*#/ && NF && ($1=="3tchedFS" || $1=="threetched" ||
+       $3=="fuse.3tchedFS" || $2 ~ /^\/run(\/(mounts|opdbus)(\/.*)?)?$/) {exit 1}' "$R/etc/fstab" ||
+    fail 'guest fstab competes with the native runtime or FUSE units'
+  for mount in 3tchedFS threetched threetchedFS; do
+    for ext in mount automount; do
+      file=$units/run-mounts-$mount.$ext
+      [ ! -e "$file" ] && [ ! -L "$file" ] || fail 'competing guest systemd mount'
+    done
+  done
+  for unit in op-grpc-bridge 3tchedfs threetchedfs; do
+    file=$units/$unit.service
+    offline_guest_file "$file"
+    case $(readlink "$units/multi-user.target.wants/$unit.service") in
+      "../$unit.service"|"/etc/systemd/system/$unit.service") ;;
+      *) fail "not an enabled guest $unit.service";;
+    esac
+    [ "$(realpath -m "$file.d")" = "$file.d" ] || fail 'unsafe guest drop-in directory'
+    for extra in "$file.d"/*.conf; do
+      [ -e "$extra" ] || [ -L "$extra" ] || continue
+      offline_guest_file "$extra"
+      [ "$unit" != op-grpc-bridge ] && [ "${extra##*/}" = 10-fuse-first.conf ] &&
+        ! grep -Eq '^[[:space:]]*(ExecStart|Environment|EnvironmentFile)=' "$extra" ||
+        fail "unsupported override for $unit.service"
+    done
+    start=$(awk '/^[[:space:]]*ExecStart[[:space:]]*=/ {n++; sub(/^[^=]*=/,""); print} END {exit n!=1}' "$file") ||
+      fail "ambiguous $unit.service command"
+    case $unit in
+      op-grpc-bridge)
+        [ "$start" = '/usr/local/libexec/op-dbus/bin/op-grpc-bridge guest-ui' ] &&
+          awk '/^[[:space:]]*(Environment|EnvironmentFile|PassEnvironment)[[:space:]]*=/ {exit 1}
+            /\/run\/mounts\/threetchedFS/ && !/^(ExecStartPre=\/usr\/bin\/mountpoint -q |ConditionPathIsMountPoint=)\/run\/mounts\/threetchedFS$/ {exit 1}' "$file" ||
+          fail 'not a dedicated guest-ui owner; a control door requires separate approval';;
+      3tchedfs) path=/run/mounts/3tchedFS;;
+      threetchedfs)
+        case $start in
+          *' /run/mounts/threetchedFS'|*" /run/mounts/threetchedFS'") path=/run/mounts/threetchedFS;;
+          *) path=/run/mounts/threetched;;
+        esac;;
+    esac
+    [ "$unit" != op-grpc-bridge ] || continue
+    case ${start%\"} in
+      *"/usr/local/libexec/op-dbus/bin/3tched-fs mount "*" --lungs-socket /run/opdbus/lungs/lungs.sock $path"|\
+      *"/usr/local/libexec/op-dbus/bin/3tched-fs mount "*" --lungs-socket /run/opdbus/lungs/lungs.sock $path'"|\
+      *"/usr/local/libexec/op-dbus/bin/3tched-fs mount "*" --bus $path"|\
+      *"/usr/local/libexec/op-dbus/bin/3tched-fs mount "*" --bus $path'") ;;
+      *) fail "unsupported $unit.service transport or target";;
+    esac
+  done
+)
 
 guest_backup() {
   [ ! -e "$1.pre-$STAMP" ] && [ ! -L "$1.pre-$STAMP" ] || fail "backup already exists: $1"

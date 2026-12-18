@@ -99,6 +99,7 @@ if [ "${1:-}" = complete ] && [ "${2:-}" = --plugins-bus ]; then
       or any(.expanded_devices[]; .source==("identity-"+$sid)))] |
       select(length==1) | .[0].name') || fail 'ambiguous or missing native attachment'
   stopped_guest_root "$NAME"
+  offline_guest_layout
   endpoint=/1.0/instances/$NAME?project=default
   # As in 40-verify.sh, read only from the local Incus socket. The CLI
   # discards response headers, so capture the ETag and representation together.
@@ -131,6 +132,12 @@ if [ "${1:-}" = complete ] && [ "${2:-}" = --plugins-bus ]; then
   digest=$(printf '%s\n' "$plan" | sha256sum | cut -d' ' -f1)
   if [ "$#" = 3 ]; then printf '%s\n%s\n' "$plan" "$digest"; exit 0; fi
   [ "$4" = "$digest" ] || fail 'approved plan changed'
+  for unit in 3tchedfs threetchedfs; do
+    for rel in "$unit.service" "$unit.service.d/10-fuse-first.conf"; do
+      cmp -s "$R/etc/systemd/system/$rel" "$REPO/deploy/seed/rootfs/etc/systemd/system/$rel" ||
+        fail 'refresh both stopped guest FUSE units before applying the device plan'
+    done
+  done
   [ -S /run/opdbus/bus/plugins.sock ] || fail 'shared plugins bus absent'
   record=/var/lib/opdbus-release
   [ "$(realpath -e "$record")" = "$record" ] || fail 'canonical release receipt directory required'

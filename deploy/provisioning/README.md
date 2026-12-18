@@ -177,6 +177,15 @@ cover profiles, mixed or duplicate mounts, retained roots, LXD or runit.
 Run the guest helpers as root from `deploy/provisioning/`. Keep all plan
 output, approvals and receipts private.
 
+This is **transport maintenance only**. A dedicated, enabled `guest-ui`
+must already serve `127.0.0.1:8443` with its own configured TLS files and
+installed browser assets. A control-plane door on `8090` is not that
+listener. Do not configure a new listener, change ports or repurpose the
+chatbot door to make a plan pass. If any affected guest lacks this layout,
+obtain separate role-specific approval and a compatible procedure **before**
+publishing. The guest must already have the two managed systemd FUSE units
+and no competing fstab or mount-unit declarations.
+
 1. **Authorize before stopping.** Verify each affected session, its owner,
    sled and sole native attachment against the committed binding. Obtain
    each owner’s approval for the stop and migration. Reserve an exclusive
@@ -195,9 +204,10 @@ output, approvals and receipts private.
    successful publication and a ready shared plugins bus. Pin `GUEST_RELEASE`
    to the immutable, receipted release directory, not the moving `current` link.
 4. **Refresh each stopped root.** With the same guest pins, run
-   `35-refresh-binaries.sh NAME`, then `37-browser-receiver.sh NAME [UI_ASSETS_DIR]`
-   for the matching systemd units and mounted browser UI. Supply approved
-   guest assets if absent. Retain the file backups.
+   `35-refresh-binaries.sh NAME`, then `37-browser-receiver.sh NAME`.
+   The latter replaces the existing FUSE units in place, moving the historical
+   `/run/mounts/threetchedFS` target to `/run/mounts/threetched` without adding
+   a mount or changing listener, TLS or UI settings. Retain the file backups.
 5. **Apply once.** Run `30-provision-container.sh complete --plugins-bus SESSION SHA256`
    with that guest’s approved digest. Require Incus conditional update support,
    successful operation completion and exact stopped-state readback. Only

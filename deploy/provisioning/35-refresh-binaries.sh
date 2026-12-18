@@ -6,6 +6,7 @@
 . "$(dirname -- "$0")/lib.sh"; need_root
 N=${1:?container}
 stopped_guest_root "$N"
+offline_guest_layout
 B=$R/usr/local/libexec/op-dbus/bin
 for dir in "$B" "$R/usr/local/bin"; do
   [ "$(realpath -e "$dir")" = "$dir" ] || fail "unsafe or missing guest binary directory"
