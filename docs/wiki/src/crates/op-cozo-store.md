@@ -7,7 +7,7 @@
 | Path | `crates/op-cozo-store` |
 | Package | `op-cozo-store` |
 | Workspace member | yes |
-| Source lines | 26397 |
+| Source lines | 26420 |
 | Entry | `crates/op-cozo-store/src/lib.rs` |
 
 ## Binaries
@@ -44,7 +44,7 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-cozo-store/src/identity_inventory.rs`: Bounded metadata-only inspection through the private identity store owner. Public: struct `IdentityInventoryQuery`, struct `IdentityInventoryCounts`, struct `IdentityInventoryEntry`, struct `IdentityInventoryPage`.
 - `crates/op-cozo-store/src/identity_transactions/clean_provision.rs`: Atomic fresh same-key adoption. History is private and never projected into the new record. Public: struct `IdentityCleanProvision`, struct `CleanProvisionReceipt`, fn `clean_provision_instance_binding_matches`.
 - `crates/op-cozo-store/src/identity_transactions/container_exec.rs`: Exactly one guest exec POST per immutable caller operation. Unknown is never retry permission. Public: struct `ContainerExecRequest`, struct `ContainerExecJournal`.
-- `crates/op-cozo-store/src/identity_transactions/container_rename.rs`: One durable native-name cutover for an existing identity. Original creation, Public: CONTROL_PLANE_NATIVE_NAME `&str`, struct `ContainerRenameRequest`, struct `ContainerRenameJournal`, fn `container_rename_native_matches`.
+- `crates/op-cozo-store/src/identity_transactions/container_rename.rs`: One durable native-name cutover for an existing identity. Original creation, Public: CONTROL_PLANE_NATIVE_NAME `&str`, HISTORICAL_CONTROL_PLANE_NATIVE_NAME `&str`, struct `ContainerRenameRequest`, struct `ContainerRenameJournal`, fn `container_rename_native_matches`.
 - `crates/op-cozo-store/src/identity_transactions/desktop_policy.rs`: Private graphics policy in the identity store. Adoption evidence stays in Public: enum `DesktopMode`, struct `DesktopBinding`, enum `DesktopGeneration`, struct `DesktopPolicy`.
 - `crates/op-cozo-store/src/identity_transactions/lxd_subsidiary.rs`: Durable creation intent for one LXD subsidiary per session. The stored Public: struct `LxdSubsidiary`.
 - `crates/op-cozo-store/src/identity_transactions/native_attachment.rs`: Native-pool adoption has a distinct intent: it never relaxes clean replacement.
