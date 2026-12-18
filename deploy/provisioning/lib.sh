@@ -33,6 +33,7 @@ stopped_guest_root() {
   : "${GUEST_NATIVE_UUID:?approved native UUID required}" "${GUEST_ROOT_UUID:?approved root subvolume UUID required}"
   [ "$POOL" = 3tched-pool ] && [ "$(findmnt -rn -M "$POOL_DIR" -o UUID)" = b6a13d79-ed2d-4057-8d0c-252fb7947f94 ] ||
     fail 'unexpected native pool'
+  guest_name=$1
   volume=$POOL_DIR/containers/$1
   R=$volume/rootfs
   [ "$(realpath -e "$R")" = "$R" ] &&
@@ -68,8 +69,9 @@ stopped_guest_root() {
       and (if ($d|has("opdbus-views")) then
           $d["opdbus-views"]=={type:"disk",source:("/run/mounts/by-container/"+$name+"/3tchedFS"),path:"/run/mounts/3tchedFS"}
         else ($requires_projection | not) end)
+      and $d["opdbus-run"]=={type:"disk",source:("/run/opdbus/ct/"+$name),path:"/run/mounts/opdbus",shift:"true"}
       and all(($d | del(.["opdbus-views"]))[];
-          ((.path // "") | test("^/run/mounts($|/(3tchedFS|threetched(FS)?)(/|$))") | not))
+          ((.path // "") | test("^/run/mounts($|/(3tchedFS|threetched(FS)?|opdbus/browser)(/|$))") | not))
       and $base>=65536 and $map==($c["volatile.idmap.next"] | fromjson)
       and ($map | length==2 and all(.[]; .Nsid==0 and .Hostid==$base and .Maprange==65536)
            and any(.Isuid==true and .Isgid==false) and any(.Isgid==true and .Isuid==false))
@@ -89,11 +91,12 @@ offline_guest_file() {
 # installing a different runner or changing either door.
 guest_bus_helper() {
   awk '
+    /^[[:space:]]*#/ && /opdbus\/lungs/ {next}
     /^[[:space:]]*socket=""[[:space:]]*$/ || /^[[:space:]]*socket=[[:space:]]*$/ {next}
     /for dir in \/run\/mounts\/opdbus\/lungs \/run\/opdbus\/lungs;[[:space:]]*do/ {
       if (++loops!=1) exit 1
       skip=1
-      print "[ -S /run/opdbus/bus/plugins.sock ] && [ ! -L /run/opdbus/bus/plugins.sock ] || exit 1"
+      print "mountpoint -q /run/opdbus/bus && [ -S /run/opdbus/bus/plugins.sock ] && [ ! -L /run/opdbus/bus/plugins.sock ] || exit 1"
       next
     }
     skip {
@@ -127,8 +130,7 @@ offline_runit_layout() {
         grep -qxF "exec /usr/local/libexec/op-dbus/guest-fuse-view $view" "$run" ||
           fail "unsupported runit mount launcher: $service";;
       op-tunnel-door)
-        grep -q '^exec /usr/local/libexec/op-dbus/bin/op-tunnel-door ' "$run" &&
-          grep -qF -- '--socket ' "$run" ||
+        grep -qE '^[[:space:]]*exec /usr/local/libexec/op-dbus/bin/op-tunnel-door --socket "\$control" --door 10[.]0[.]0[.]2:8090$' "$run" ||
           fail 'unsupported control tunnel runner';;
     esac
   done
@@ -164,17 +166,31 @@ offline_guest_layout() {
     *) fail 'unsupported guest init owner';;
   esac
   offline_guest_file "$R/usr/local/share/op-browser-ui/index.html"
+  projected_tls=0
   for setting in OP_UI_LISTEN CHAT_UI_DIR OP_UI_TLS_CERT_FILE OP_UI_TLS_KEY_FILE; do
     offline_guest_file "$settings/$setting"
     value=$(cat "$settings/$setting")
     case $setting:$value in
       OP_UI_LISTEN:127.0.0.1:8443|CHAT_UI_DIR:/usr/local/share/op-browser-ui) ;;
+      OP_UI_TLS_*:/run/mounts/opdbus/browser/perspective.pem)
+        # This is the existing host projection, not a file on the cold
+        # root. The exact opdbus-run disk is pinned in stopped_guest_root.
+        projected_tls=$((projected_tls + 1));;
       OP_UI_TLS_CERT_FILE:/*|OP_UI_TLS_KEY_FILE:/*)
         offline_guest_file "$R$value"
         [ -s "$R$value" ] || fail 'guest TLS material absent';;
       *) fail 'existing guest UI configuration is incompatible; refusing to change it';;
     esac
   done
+  if [ "$projected_tls" != 0 ]; then
+    browser=/run/opdbus/ct/$guest_name/browser
+    bundle=$browser/perspective.pem
+    seed_path "$bundle"
+    [ "$projected_tls" = 2 ] && [ "$(stat -c %u:%g:%a "${browser%/*}")" = 0:0:755 ] &&
+      [ -d "$browser" ] && [ -f "$bundle" ] && [ -s "$bundle" ] &&
+      [ "$(stat -c %u:%g:%a:%h "$bundle")" = 0:0:600:1 ] || fail 'unverified browser projection'
+    case $(stat -c %u:%g:%a "$browser") in 0:0:700|0:0:755) ;; *) fail 'unsafe browser projection directory';; esac
+  fi
   offline_guest_file "$R/etc/fstab"
   awk '!/^[[:space:]]*#/ && NF && ($1=="3tchedFS" || $1=="threetched" ||
        $3=="fuse.3tchedFS" || $2 ~ /^\/run(\/(mounts|opdbus)(\/.*)?)?$/) {exit 1}' "$R/etc/fstab" ||
