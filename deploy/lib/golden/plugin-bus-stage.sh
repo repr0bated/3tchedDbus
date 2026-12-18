@@ -1,11 +1,23 @@
 # Sourced by golden.sh. The daemon, launcher and mount adapter are a single
 # release input: never run a script from the mutable checkout during activation.
 PLUGIN_BUS_STAGE=/opt/op-build/plugin-bus
+PLUGIN_BUS_BOOT=boot-run/S96-run-mounts.stage1.sh
 PLUGIN_BUS_FILES=(op-session-bus/run op-session-bus/check op-grpc-bridge/run op-grpc-bridge/check
-    libexec-3tched/mount-3tchedfs-host-session)
+    libexec-3tched/mount-3tchedfs-host-session "$PLUGIN_BUS_BOOT")
 
 plugin_bus_script() {
     [[ -f $1 && ! -L $1 && $(realpath -e -- "$1") == "$1" && $(stat -c %u:%g:%a:%h -- "$1") == 0:0:755:1 ]]
+}
+
+# This is an existing stage-1 owner, never a first install. Validate its
+# canonical path and deployed mode before both journal capture and replacement.
+plugin_bus_boot_owner() {
+    local root=$ACT_PREFIX/etc/runit dir
+    for dir in "$root" "$root/boot-run"; do
+        [[ -d $dir && $(realpath -e -- "$dir") == "$dir" &&
+            $(stat -c %u:%g:%a -- "$dir") == 0:0:755 ]] || return 1
+    done
+    plugin_bus_script "$root/$PLUGIN_BUS_BOOT"
 }
 
 plugin_bus_copy() {
@@ -20,7 +32,9 @@ plugin_bus_build() {
     for file in "${PLUGIN_BUS_FILES[@]}"; do
         src=$SOURCE_REPO/deploy/runit/$file
         dst=$WORK$PLUGIN_BUS_STAGE/$file
-        [[ -f $src && -x $src && $(realpath -e -- "$src") == "$src" ]] || die "invalid release input: $file"
+        # Boot sources are stored as 0644; the deployed stage-1 owner is 0755.
+        [[ -f $src && ( -x $src || $file == "$PLUGIN_BUS_BOOT" ) &&
+            $(realpath -e -- "$src") == "$src" ]] || die "invalid release input: $file"
         br_prepare_contained_parent "$WORK" "$dst" || die "unsafe staging path: $dst"
         plugin_bus_copy "$src" "$dst"
         pins=$(jq -c --arg file "$file" --arg sha "$(act_sha "$dst")" '.[$file]=$sha' <<<"$pins")
@@ -96,7 +110,10 @@ plugin_bus_snapshot() {
     grep -qxF op-grpc-bridge "$TXN"/service-*/service || die 'shared bus activation requires the enabled bridge owner'
     bridge=$(realpath -e -- "$ACT_ENABLED_DIR/op-grpc-bridge")
     [[ $bridge == "$ACT_SV_DIR/op-grpc-bridge" && $(stat -c %u:%g:%a "$bridge") == 0:0:755 ]] || die 'unexpected active bridge directory'
-    mkdir -m 0700 -- "$snapshot" "$snapshot/op-grpc-bridge"
+    plugin_bus_boot_owner || die 'unsafe or missing runit stage-1 mount owner'
+    plugin_bus_script "$PLUGIN_BUS_CANDIDATE/$PLUGIN_BUS_BOOT" || die 'missing release or rollback boot owner'
+    mkdir -m 0700 -- "$snapshot" "$snapshot/op-grpc-bridge" "$snapshot/boot-run"
+    cp -p -- "$ACT_PREFIX/etc/runit/$PLUGIN_BUS_BOOT" "$snapshot/$PLUGIN_BUS_BOOT"
     for part in run check; do
         plugin_bus_script "$bridge/$part" || die "unsafe prior bridge $part"
         cp -p -- "$bridge/$part" "$snapshot/op-grpc-bridge/$part"
@@ -121,6 +138,9 @@ plugin_bus_install() {
     enabled=$(br_enabled); unit=$(br_host_unit)
     bridge=$(realpath -e -- "$ACT_ENABLED_DIR/op-grpc-bridge") || return 1
     [[ $bridge == "$ACT_SV_DIR/op-grpc-bridge" ]] || return 1
+    plugin_bus_boot_owner && plugin_bus_script "$source/$PLUGIN_BUS_BOOT" || return 1
+    plugin_bus_copy "$source/$PLUGIN_BUS_BOOT" "$ACT_PREFIX/etc/runit/$PLUGIN_BUS_BOOT" || return 1
+    sync -f "$ACT_PREFIX/etc/runit/boot-run" || return 1
     for part in run check; do
         plugin_bus_script "$source/op-grpc-bridge/$part" || return 1
         plugin_bus_copy "$source/op-grpc-bridge/$part" "$bridge/$part" || return 1

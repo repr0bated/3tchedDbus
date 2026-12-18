@@ -191,6 +191,10 @@ and no competing fstab or mount-unit declarations.
    each owner’s approval for the stop and migration. Reserve an exclusive
    maintenance window: no concurrent lifecycle, device or root changes.
    Stop the guests through the authorized lifecycle owner. Keep `START` unset.
+   If host runit supervises a guest, verify the unit actually owns that guest.
+   Only with the owner’s approval and under host rules, use
+   `sudo sv down incus-ct-<name>` on that unit so it cannot automatically
+   restart the guest during maintenance.
 2. **Plan each guest before publishing.** Export `GUEST_NATIVE_UUID` and
    `GUEST_ROOT_UUID` from that guest’s approved records (Incus instance and
    writable `3tched-pool` root subvolume, respectively). Run

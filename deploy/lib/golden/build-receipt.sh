@@ -22,6 +22,7 @@ SOURCE_OPTIONAL_INPUTS=(vendor .cargo rust-toolchain rust-toolchain.toml
     deploy/config/toolsets/cognitive.toolsets.json
     deploy/runit/libexec-3tched/emqx-prepare
     deploy/runit/libexec-3tched/mount-3tchedfs-host-session
+    deploy/runit/boot-run/S96-run-mounts.stage1.sh
     deploy/runit/op-session-bus/run
     deploy/runit/op-session-bus/check
     deploy/runit/op-grpc-bridge/run
