@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# dev-release-changed.sh — build and release only what changed.
+#
+# Finds the workspace crates changed since the live dev build's source commit
+# (committed, staged, unstaged and untracked), follows reverse dependencies to
+# every binary package that links one of them, and runs
+#   sudo ./activate-golden.sh dev-release -p <pkg> ... [--apply]
+# with exactly those packages. Without --apply it prints the plan and runs the
+# dev-release dry plan.
+#
+# Usage: scripts/dev-release-changed.sh [--since COMMIT] [--apply] [-- extra dev-release args]
+#
+# The base is `source_commit` of the build OS execution receipt. A previous
+# partial dev-release rebuilt only its named packages, so older binaries may
+# predate that commit; pass --since to widen the range when that matters.
+set -euo pipefail
+
+repo=$(git -C "$(dirname -- "$0")/.." rev-parse --show-toplevel)
+cd "$repo"
+receipt=${DEV_RELEASE_RECEIPT:-/mnt/@opdbus-system-a/opt/op-build/execution-receipt.json}
+since='' apply=0 extra=()
+while (($#)); do
+    case $1 in
+        --since) since=${2:?--since needs a commit}; shift 2 ;;
+        --apply) apply=1; shift ;;
+        --) shift; extra=("$@"); break ;;
+        -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+        *) echo "unknown argument: $1" >&2; exit 2 ;;
+    esac
+done
+
+if [[ -z $since ]]; then
+    since=$(sudo -n jq -r '.source_commit // empty' "$receipt") ||
+        { echo "cannot read $receipt; pass --since COMMIT" >&2; exit 1; }
+    partial=$(sudo -n jq -r '(.partial_packages // []) | join(" ")' "$receipt")
+    [[ -z $partial ]] || echo "note: last dev build ($since) rebuilt only: $partial" >&2
+fi
+git rev-parse --verify -q "$since^{commit}" >/dev/null || { echo "unknown commit: $since" >&2; exit 1; }
+
+changed=$( { git diff --name-only "$since"; git ls-files --others --exclude-standard; } | sort -u)
+if [[ -z $changed ]]; then
+    echo "nothing changed since ${since:0:12}"
+    exit 0
+fi
+
+# The host cargo shim routes into the build chroot under /srv/git; metadata is
+# read-only, so read it with the real host cargo.
+metadata=$(GOLDEN_CARGO_HOST=1 cargo metadata --format-version 1 --locked \
+    --filter-platform x86_64-unknown-linux-gnu 2>/dev/null)
+
+packages=$(jq -r --arg root "$repo/" --arg changed "$changed" '
+    ($changed | split("\n") | map(select(length > 0))) as $files
+    | .workspace_members as $ws
+    | [.packages[] | select(.id as $id | $ws | index($id))] as $pkgs
+    # A root manifest or lockfile change can affect every package.
+    | (if any($files[]; . == "Cargo.toml" or . == "Cargo.lock")
+       then [$pkgs[].id]
+       else [$pkgs[] | (.manifest_path | rtrimstr("Cargo.toml") | ltrimstr($root)) as $dir
+             | select($dir != "" and any($files[]; startswith($dir))) | .id]
+       end) as $seeds
+    | [.resolve.nodes[] | select(.id as $id | $ws | index($id)) | .id as $user
+       | .deps[] | select(.pkg as $d | $ws | index($d)) | {dep: .pkg, user: $user}] as $edges
+    | {set: $seeds, frontier: $seeds}
+    | until(.frontier | length == 0;
+        . as $s
+        | ([$edges[] | select(.dep as $d | $s.frontier | index($d)) | .user] | unique
+           | map(select(. as $u | $s.set | index($u) | not))) as $new
+        | {set: ($s.set + $new), frontier: $new})
+    | .set as $hit
+    | [$pkgs[] | select(.id as $id | $hit | index($id))
+       | select(any(.targets[]; .kind | index("bin"))) | .name] | unique | .[]
+' <<<"$metadata")
+
+echo "changed since ${since:0:12}:"
+sed 's/^/  /' <<<"$changed"
+if [[ -z $packages ]]; then
+    echo "no binary package links a changed crate; nothing for dev-release to build"
+    exit 0
+fi
+args=()
+while IFS= read -r pkg; do args+=(-p "$pkg"); done <<<"$packages"
+echo "packages: ${packages//$'\n'/ }"
+if ((apply)); then
+    exec sudo ./activate-golden.sh dev-release "${args[@]}" --apply "${extra[@]}"
+fi
+exec sudo ./activate-golden.sh dev-release "${args[@]}" "${extra[@]}"
