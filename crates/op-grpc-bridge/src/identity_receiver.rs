@@ -42,12 +42,11 @@ struct CompiledIdentityContract {
     fields: HashMap<String, FieldSchema>,
 }
 
-fn pinned_identity(dir: &Path) -> anyhow::Result<crate::catalog::PluginEntry> {
-    let pinned = Catalog::sealed_plugin(dir, "identity_sled")?;
-    let schema: op_state_store::PluginSchema = serde_json::from_value(
-        pinned
+fn check_identity_contract(entry: &crate::catalog::PluginEntry) -> anyhow::Result<()> {
+    let schema: op_state_store::PluginSchema = Deserialize::deserialize(
+        entry
             .schema
-            .clone()
+            .as_ref()
             .ok_or_else(|| anyhow::anyhow!("sealed identity schema absent"))?,
     )?;
     let compiled: CompiledIdentityContract = serde_json::from_str(include_str!(concat!(
@@ -58,7 +57,53 @@ fn pinned_identity(dir: &Path) -> anyhow::Result<crate::catalog::PluginEntry> {
         schema.version == compiled.version && schema.fields == compiled.fields,
         "compiled and sealed identity state contracts differ"
     );
-    Ok(pinned)
+    Ok(())
+}
+
+/// The identity_sled seal the bridge admitted: its catalog dir and schema hash.
+/// The bridge reads the sealed blob once, when it admits its catalog, and
+/// checks it against the compiled contract there. Every identity read after
+/// that only checks that the SHM manifest still names that hash; it used to
+/// re-read and re-parse the whole blob twice per FUSE call.
+static ADMITTED_IDENTITY: std::sync::RwLock<Option<(PathBuf, String)>> =
+    std::sync::RwLock::new(None);
+
+/// Admit identity_sled from the catalog the bridge just read from the seal.
+pub(crate) fn admit_identity(catalog: &Catalog, catalog_dir: &Path) -> anyhow::Result<()> {
+    let entry = catalog
+        .plugin("identity_sled")
+        .ok_or_else(|| anyhow::anyhow!("identity_sled is absent from the admitted catalog"))?;
+    check_identity_contract(entry)?;
+    *ADMITTED_IDENTITY
+        .write()
+        .map_err(|_| anyhow::anyhow!("identity admission lock poisoned"))? =
+        Some((catalog_dir.to_path_buf(), entry.schema_hash.clone()));
+    Ok(())
+}
+
+/// The identity_sled schema hash this read is pinned to.
+fn pinned_identity(dir: &Path) -> anyhow::Result<String> {
+    let admitted = ADMITTED_IDENTITY
+        .read()
+        .map_err(|_| anyhow::anyhow!("identity admission lock poisoned"))?
+        .clone()
+        .filter(|(admitted_dir, _)| admitted_dir == dir);
+    match admitted {
+        Some((_, hash)) => {
+            let manifest = crate::sealed_schema_reader::manifest_plugins(dir)?;
+            anyhow::ensure!(
+                manifest.get("identity_sled") == Some(&hash),
+                "identity plugin seal changed since bridge admission"
+            );
+            Ok(hash)
+        }
+        // A process that has not admitted this catalog verifies the seal itself.
+        None => {
+            let entry = Catalog::sealed_plugin(dir, "identity_sled")?;
+            check_identity_contract(&entry)?;
+            Ok(entry.schema_hash)
+        }
+    }
 }
 
 /// Read the same validated private identity projection used by SID1 admission.
@@ -73,8 +118,7 @@ pub(crate) fn committed_sessions_in(
             .ok_or_else(|| anyhow::anyhow!("committed identity credential projection is absent"))?;
     let after = pinned_identity(catalog_dir)?;
     anyhow::ensure!(
-        before.schema_hash == after.schema_hash
-            && before.sealed_schema_json == after.sealed_schema_json,
+        before == after,
         "identity plugin seal changed during credential state access"
     );
     let value: serde_json::Value = serde_json::from_slice(&bytes)?;

@@ -1414,10 +1414,12 @@ impl Runtime {
                     } else {
                         None
                     };
-                    runtime.checkpoint_preflight(&caller, &target, &args).await?;
+                    // The sealed document is read once per call; call_owned reuses it.
+                    let document = runtime.pinned_method_document(&plugin, &method)?;
+                    runtime.checkpoint_preflight(&caller, &target, &args, &document.0, &document.1).await?;
                     runtime.checkpoint_transition(&context, &target, Status::ReadyForAdmission, None).await?;
                     let completed = runtime.call_owned(
-                        caller.clone(), plugin.clone(), method.clone(), args, operation_id, desktop.as_mut(),
+                        caller.clone(), plugin.clone(), method.clone(), args, operation_id, desktop.as_mut(), document,
                     ).await?;
                     let proof = ExecutionProof {
                         operation_id: context.operation_id.clone(),
@@ -1496,6 +1498,10 @@ impl Runtime {
         args: Value,
         operation_id: Uuid,
         desktop: Option<&mut crate::runtime_desktop::Open>,
+        document: (
+            crate::sealed_schema_reader::ManifestPinnedSchemaDocument,
+            MethodDecl,
+        ),
     ) -> Result<RuntimeResult, RuntimeError> {
         if caller.execution.is_none() {
             self.inner.execution.require_open()?;
@@ -1525,9 +1531,17 @@ impl Runtime {
         }
         // The effect boundary is after queueing, not the transport's first check.
         self.authorize_nested(&caller, &plugin, &method).await?;
-        // Backends receive the plugin schema, so the dispatching call reads the
-        // sealed document once here; lookups before it use the method index.
-        let (pinned, declaration) = self.pinned_method_document(&plugin, &method)?;
+        // Backends receive the plugin schema. The call read the sealed document
+        // once before preflight; after queueing, the SHM manifest must still
+        // name that seal.
+        let (pinned, declaration) = document;
+        let manifest = crate::sealed_schema_reader::manifest_plugins(self.catalog_dir())
+            .map_err(RuntimeError::unknown)?;
+        if manifest.get(&plugin) != Some(&pinned.schema_hash) {
+            return Err(RuntimeError::denied(
+                "sealed plugin changed; reopen the runtime",
+            ));
+        }
         let args = crate::schema_integer_arguments::restore_declared_integers(&declaration, args);
         op_state_store::method_receipt::validate_json_size(
             &args,
@@ -1536,7 +1550,7 @@ impl Runtime {
         crate::method_contract_admission::validate_admitted_arguments(&declaration, &args)?;
         let effect_target =
             self.checkpoint_target(&caller, &plugin, &method, &args, operation_id)?;
-        self.checkpoint_preflight(&caller, &effect_target, &args)
+        self.checkpoint_preflight(&caller, &effect_target, &args, &pinned, &declaration)
             .await?;
         caller.sealed_identity = Some(format!(
             "{}{}",

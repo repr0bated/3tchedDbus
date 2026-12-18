@@ -229,13 +229,14 @@ impl Runtime {
         caller: &VerifiedCaller,
         target: &CheckpointTarget,
         args: &Value,
+        pinned: &crate::sealed_schema_reader::ManifestPinnedSchemaDocument,
+        declaration: &MethodDecl,
     ) -> Result<(), RuntimeError> {
-        let (pinned, declaration) = self.pinned_method_document(&target.plugin_id, &target.method)?;
         op_state_store::method_receipt::validate_json_size(
             args,
             op_state_store::method_receipt::MAX_METHOD_ARGUMENT_BYTES,
         )?;
-        crate::method_contract_admission::validate_admitted_arguments(&declaration, args).map_err(
+        crate::method_contract_admission::validate_admitted_arguments(declaration, args).map_err(
             |_| RuntimeError::denied("method input contract is unavailable or not satisfied"),
         )?;
         self.authorize_nested(caller, &target.plugin_id, &target.method)

@@ -133,6 +133,10 @@ pub async fn run_from_env() -> anyhow::Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(|| op_blob::catalog::DEFAULT_SHM_DIR.into());
     let catalog = Catalog::from_sealed(&catalog_dir)?;
+    if let Err(error) = crate::identity_receiver::admit_identity(&catalog, &catalog_dir) {
+        // Identity reads then verify the seal themselves and fail the same way.
+        tracing::warn!(error = %error, "identity_sled not admitted at bridge start");
+    }
     // The authoritative ledger is the Snowball ledger on the bridge's identity
     // sled; the retired Cozo `bridge-core` store is never opened.
     let database = crate::runtime_sled_ledger::bridge_ledger_dir()?;

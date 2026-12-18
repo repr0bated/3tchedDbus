@@ -6,7 +6,8 @@
 - Fix (owner yes, 07:13Z): `pin_schema` reads the SHM manifest and requires it to still name the admitted entry's schema hash, then uses the admitted entry's schema. No cache added; the manifest is read on every step.
 - Released 07:22Z as dev release 490 (4645f469), owner yes 07:14Z. After: one picker call 4.6–5.7 s (was ~7–7.75 s); 3 full threetched blob reads (dispatch `pinned_method_document`), down from 41; index read 30 times.
 - `./dev-release.sh --apply` now re-adds every running container's `/run/mounts/by-container/<name>/...` disk device once the bridge has the view back, and restarts that guest's door (4645f469). Gnoppix came back by itself on 490.
-- Still open, same pattern: `identity_receiver::pinned_identity` reads the identity_sled blob twice per FUSE call (~700 opens per 10 s).
+- 07:35Z, owner: "It should be read once." Why it was 3 on 490: `Runtime::call` ran `checkpoint_preflight` (read 1), then `call_owned` read the document for the backend (read 2) and ran `checkpoint_preflight` again after queueing (read 3). Now `call` reads it once and passes it to both preflights and `call_owned`; after queueing, `call_owned` only checks that the SHM manifest still names that hash.
+- identity_sled: the bridge reads the blob once when it admits its catalog (`identity_receiver::admit_identity` from `runtime_bootstrap`) and checks the compiled contract there. `pinned_identity` then only checks the SHM manifest still names the admitted hash. A process that never admitted a catalog still verifies from the blob.
 
 ## 2026-12-18 ~07:20Z — Claude `no-build-items` — CLAUDE.md repeat rules; FUSEFS.md live values; lungs flag needs an owner call
 
