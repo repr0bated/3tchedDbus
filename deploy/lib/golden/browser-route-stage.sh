@@ -518,13 +518,10 @@ br_wait_ready() {
     act_healthy "$BR_SERVICE" stable:5
 }
 
-# Only a first plugins-bus transition (or its authenticated reverse) can
-# require every old client to be offline. Never infer this from a failed
-# service check, missing mount directories or an empty/failed inventory.
+# Offline projection deferral is allowed only when no host by-container mounts
+# are active and every local guest across all projects is Stopped. Legacy lungs
+# guests additionally require a verified plugins-bus migration transaction.
 br_offline_migration() {
-    [[ -f $TXN/plugin-bus-attempted && ! -L $TXN/plugin-bus-attempted &&
-        ( ( -f $TXN/plugin-bus/bus-absent && ! -L $TXN/plugin-bus/bus-absent ) ||
-          ( -f $TXN/reverse-bus-migration && ! -L $TXN/reverse-bus-migration ) ) ]] || return 1
     awk '$5 ~ "^/run/mounts/by-container/" { exit 1 }' /proc/self/mountinfo || return 1
     # The migration operates only on default. Other local projects must
     # also be quiescent; never infer a project from a missing JSON field.
@@ -532,6 +529,19 @@ br_offline_migration() {
         jq -se 'length==1 and (.[0] | type=="array" and length>0 and
             all(.[]; .status=="Stopped" and (.type=="container" or .type=="virtual-machine")))' \
             >/dev/null 2>&1 || return 1
+    local has_legacy
+    has_legacy=$(timeout 30 incus --force-local --project default list --format=json 2>/dev/null |
+        jq -r '
+            def legacy: .expanded_devices | has("lungs") or any(.[];
+                any([.source, .path][]; (. // "") | test("^/run/(mounts/)?opdbus/lungs(/|$)")));
+            if type == "array" and any(.[]; legacy) then "yes" else "no" end
+        ' 2>/dev/null) || return 1
+    if [[ $has_legacy == no ]]; then
+        return 0
+    fi
+    [[ -f $TXN/plugin-bus-attempted && ! -L $TXN/plugin-bus-attempted &&
+        ( ( -f $TXN/plugin-bus/bus-absent && ! -L $TXN/plugin-bus/bus-absent ) ||
+          ( -f $TXN/reverse-bus-migration && ! -L $TXN/reverse-bus-migration ) ) ]] || return 1
     timeout 30 incus --force-local --project default list --format=json 2>/dev/null |
         jq -se '
             def uuid: type == "string" and test("\\A[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\z");
