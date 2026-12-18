@@ -145,7 +145,7 @@ async fn authorized(
     // current_grants revalidates the prepared caller's DesktopAuthority,
     // including the carrier grant, mount and exact login generation.
     let grants = runtime.current_grants(caller).await.map_err(|_| DesktopRefusal::Denied)?;
-    let (pinned, declaration) = runtime.pinned_method(PLUGIN_NAME, "open")
+    let (pinned, declaration) = runtime.pinned_method_document(PLUGIN_NAME, "open")
         .map_err(|_| DesktopRefusal::Denied)?;
     crate::method_contract_admission::admit_compiled_state_contract(&pinned, PLUGIN_NAME)
         .map_err(denied)?;
@@ -206,7 +206,7 @@ pub(crate) async fn reader(runtime: &Runtime, caller: &VerifiedCaller) -> Result
         ensure!(grants.contains(VIEW_CAPABILITY), "desktop read denied");
         ("open", VIEW_CAPABILITY)
     };
-    let (pinned, declaration) = runtime.pinned_method(PLUGIN_NAME, method)?;
+    let (pinned, declaration) = runtime.pinned_method_document(PLUGIN_NAME, method)?;
     crate::method_contract_admission::admit_compiled_state_contract(&pinned, PLUGIN_NAME)?;
     ensure!(declaration.required_capability.as_deref() == Some(cap), "desktop seal changed");
     let (owner, policy) = read_owner(runtime, caller, None).await?;

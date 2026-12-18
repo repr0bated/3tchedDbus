@@ -1525,7 +1525,9 @@ impl Runtime {
         }
         // The effect boundary is after queueing, not the transport's first check.
         self.authorize_nested(&caller, &plugin, &method).await?;
-        let (pinned, declaration) = self.pinned_method(&plugin, &method)?;
+        // Backends receive the plugin schema, so the dispatching call reads the
+        // sealed document once here; lookups before it use the method index.
+        let (pinned, declaration) = self.pinned_method_document(&plugin, &method)?;
         let args = crate::schema_integer_arguments::restore_declared_integers(&declaration, args);
         op_state_store::method_receipt::validate_json_size(
             &args,
