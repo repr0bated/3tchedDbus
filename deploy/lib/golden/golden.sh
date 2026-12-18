@@ -93,8 +93,9 @@ atomic_state() {
 usage() {
     cat <<'EOF'
 Usage: golden.sh [--apply|--dry-run] [--with-build] [--jobs N] [--mount PATH] [--force] [--allow-catalog-change] [--reviewed-removals ID[,ID...]] [--stage development|production] [-p PACKAGE ...] VERB
-Verbs: status plan init build seal cut release rotate rollback catalog-prepare mount-overlay activate activate-fuse deploy dev-release project recover prune
-dev-release -p PACKAGE [-p PACKAGE ...] is everyday development on this host:
+Verbs: status plan init build seal cut release rotate rollback catalog-prepare mount-overlay activate activate-fuse deploy project recover prune
+(dev-release is reached only through ./dev-release.sh at the repo root; it is not a golden verb.)
+./dev-release.sh runs dev-release -p PACKAGE [-p PACKAGE ...], everyday development on this host:
 build compiles only the named packages (cargo -p) in the warm build-OS target, so
 every other binary stays from the last build, then seal, cut (readonly snapshot,
 no send/receive) and the usual overlay swap with live/rollback. Its receipt
@@ -167,6 +168,8 @@ parse_args() {
     case $STAGE in ''|development|production) ;; *) die 'stage must be development or production';; esac
     case $VERB in status|plan|init|build|seal|cut|release|rotate|rollback|catalog-prepare|mount-overlay|activate|activate-fuse|deploy|dev-release|project|recover|prune) ;; *) die "unknown verb: $VERB";; esac
     if [[ $VERB == dev-release ]]; then
+        [[ ${OP_DEV_RELEASE_ENTRY:-} == dev-release.sh ]] ||
+            die 'dev-release is not a golden verb; run ./dev-release.sh (golden/activate-golden.sh is client delivery only)'
         ((${#DEV_PACKAGES[@]})) || die 'dev-release needs at least one -p PACKAGE; a full workspace build is the delivery path (deploy --with-build)'
     else
         ((${#DEV_PACKAGES[@]} == 0)) || die '-p/--package is only for dev-release'

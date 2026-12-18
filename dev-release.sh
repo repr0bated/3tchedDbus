@@ -103,9 +103,10 @@ args=()
 while IFS= read -r pkg; do args+=(-p "$pkg"); done <<<"$packages"
 echo "packages: ${packages//$'\n'/ }"
 # The shared release engine lives under deploy/lib/golden; dev reaches it only
-# through this script.
+# through this script. The engine refuses dev-release without this marker, set
+# after sudo's env_reset so it reaches the engine.
 engine=$repo/deploy/lib/golden/golden.sh
 if ((apply)); then
-    exec sudo "$engine" dev-release "${args[@]}" --apply "${extra[@]}"
+    exec sudo env OP_DEV_RELEASE_ENTRY=dev-release.sh "$engine" dev-release "${args[@]}" --apply "${extra[@]}"
 fi
-exec sudo "$engine" dev-release "${args[@]}" "${extra[@]}"
+exec sudo env OP_DEV_RELEASE_ENTRY=dev-release.sh "$engine" dev-release "${args[@]}" "${extra[@]}"
