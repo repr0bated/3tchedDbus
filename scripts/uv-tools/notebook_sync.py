@@ -694,7 +694,10 @@ def prepare_groups(state_dir: Path, home: Path = HOME, repo: Path | None = None,
         ".grok/sessions/**/chat_history.jsonl", ".cursor/projects/**/agent-transcripts/**/*.jsonl",
         ".gemini/tmp/**/chats/session-*.jsonl", ".gemini/tmp/**/chats/session-*.json",
         ".gemini/antigravity-cli/brain/**/transcript.jsonl",
+        ".omp/agent/sessions/**/*.jsonl", ".kiro/sessions/cli/*.jsonl",
     ]
+    # Transcripts whose records name no model keep their tool as the label.
+    tool_labels = {".kiro": "kiro-cli"}
     native = sorted({path.resolve() for root in history_roots for pattern in patterns for path in root.glob(pattern)
                      if path.is_file()})
     captured_names = set()
@@ -706,7 +709,8 @@ def prepare_groups(state_dir: Path, home: Path = HOME, repo: Path | None = None,
                     models.update(model_names(json.loads(line)))
                 except (json.JSONDecodeError, UnicodeDecodeError):
                     pass  # Preserve malformed/partial records in the raw snapshot.
-        models = models or hints.get(path.name, set()) or {"Unattributed"}
+        tool = next((label for part, label in tool_labels.items() if part in path.parts), None)
+        models = models or hints.get(path.name, set()) or {tool or "Unattributed"}
         for model in sorted(models):
             bucket(model).capture(path, "native_raw_transcript")
         captured_names.add(path.name)
@@ -808,6 +812,14 @@ def prepare_groups(state_dir: Path, home: Path = HOME, repo: Path | None = None,
     # groups stays attached to its exact original content-addressed plan.
     plan["groups"].update(frozen_groups)
     atomic_json(state_dir / "plan.json", plan)
+    # Growing sessions re-chunk every cycle; superseded content-addressed chunks
+    # are dropped once the new plan is durable. A state dir with remote receipts
+    # keeps every chunk, since an uploaded source may still name one.
+    if not state_path.exists():
+        live = {Path(chunk["path"]).name for group in plan["groups"].values() for chunk in group["chunks"]}
+        for stale in (state_dir / "chunks").glob("*.txt"):
+            if stale.name not in live:
+                stale.unlink()
     return plan
 
 

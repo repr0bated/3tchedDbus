@@ -321,6 +321,8 @@ do_build() {
     # release-owned service inventory; live first-install is transactional.
     do_browser_route_build
     plugin_bus_build
+    # NotebookLM local capture helpers and unit ride in the same OS snapshot.
+    notebook_sync_build
 }
 do_cut() {
     if [[ $APPLY != 1 ]]; then
@@ -461,6 +463,7 @@ record_stage() {
 . "$SCRIPT_DIR/web-entry-stage.sh"
 . "$SCRIPT_DIR/browser-route-stage.sh"
 . "$SCRIPT_DIR/plugin-bus-stage.sh"
+. "$SCRIPT_DIR/notebook-sync-stage.sh"
 . "$SCRIPT_DIR/preflight.sh"
 . "$SCRIPT_DIR/catalog-transition.sh"
 . "$SCRIPT_DIR/transaction.sh"

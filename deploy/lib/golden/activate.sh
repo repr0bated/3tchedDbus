@@ -197,6 +197,7 @@ act_print_plan() {
     act_print_ui_plan
     printf '  receipt-pinned session bus, bridge launcher and host FUSE adapter switch together with the catalog\n'
     browser_route_act_print_plan
+    notebook_sync_act_print_plan
     while IFS='|' read -r svc bin path health decision detail; do
         printf '\n  service %s: %s\n' "$svc" "$decision"
         printf '    reason: %s\n' "$detail"
@@ -484,6 +485,7 @@ do_activate() {
     act_write_ledger "$rid" active "$services"
     act_project_ui "$rid"
     act_project_binaries "$rid"
+    notebook_sync_act_apply || warn "notebook-sources-sync install failed; NotebookLM capture is not running"
     # Owner, 2026-12-01: the only listener is the bridge and its door on
     # 127.0.0.1:8090 and 10.0.0.2:8090. The plain-HTTP :8080 relay
     # (op-web-entry) is no longer installed or enabled by activate; its
