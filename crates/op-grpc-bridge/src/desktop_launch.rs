@@ -29,7 +29,7 @@ Type=exec
 User=gnoppix
 PAMName=desktop-workspace
 WorkingDirectory=/etc/X11
-NoNewPrivileges=yes
+NoNewPrivileges=no
 Restart=no
 Environment=XDG_SESSION_TYPE=x11 XDG_SESSION_CLASS=user XDG_SESSION_DESKTOP=xfce PATH=/usr/bin:/bin DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
 ExecStart=/usr/bin/startx /usr/bin/startxfce4 -- /usr/lib/xorg/Xorg -nolisten tcp -config opdbus-desktop.conf";
@@ -318,7 +318,7 @@ async fn launch_contract(guest: &Guest, path: &OwnedObjectPath) -> Result<Uuid> 
         && settings.get_property::<String>("Type").await? == "exec"
         && settings.get_property::<String>("Restart").await? == "no"
         && settings.get_property::<String>("WorkingDirectory").await? == "/etc/X11"
-        && settings.get_property::<bool>("NoNewPrivileges").await?
+        && !settings.get_property::<bool>("NoNewPrivileges").await?
         && settings.get_property::<Vec<String>>("Environment").await? == ENVIRONMENT
         && settings.get_property::<Vec<(String, bool)>>("EnvironmentFiles").await?.is_empty(),
         "unexpected guest launch service");

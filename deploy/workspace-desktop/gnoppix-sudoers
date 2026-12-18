@@ -1,0 +1,3 @@
+# The Gnoppix desktop account is root: it runs every command through sudo,
+# with no password (the image locks every password).
+gnoppix ALL=(ALL:ALL) NOPASSWD: ALL

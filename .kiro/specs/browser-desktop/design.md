@@ -491,7 +491,8 @@ of live support. Never substitute Xvfb, CRD, a display manager or auto-login.
   The entire `[Unit]` section is `Description=Managed guest desktop`.
   `[Service]` contains only these directives, in order: `Type=exec`,
   `User=gnoppix` (uniquely UID 1000), `PAMName=desktop-workspace`,
-  `WorkingDirectory=/etc/X11`, `NoNewPrivileges=yes`, `Restart=no`,
+  `WorkingDirectory=/etc/X11`, `NoNewPrivileges=no` (the session runs
+  commands as root through sudo), `Restart=no`,
   one `Environment` line and the `ExecStart` below. The exact environment is
   `XDG_SESSION_TYPE=x11 XDG_SESSION_CLASS=user XDG_SESSION_DESKTOP=xfce PATH=/usr/bin:/bin DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus`.
   The protected PAM service retains `common-account` checks and requires

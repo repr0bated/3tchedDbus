@@ -24,7 +24,7 @@ does **not** contain the overlay. Keep all inputs fixed through composition.
    [`make-gnoppix-seed.sh`](../seed/make-gnoppix-seed.sh) replaces the bridge
    and 3tchedFS from **that pin**. Both must match the receipt; a fresh host
    release or template binary does not update the guest layer.
-3. As the offline image builder, stage the two files, then merge only the
+3. As the offline image builder, stage the three files, then merge only the
    successful new overlay into the checked, still-private template tree:
 
    ```sh
@@ -34,7 +34,8 @@ does **not** contain the overlay. Keep all inputs fixed through composition.
 
    The guest account must uniquely map `gnoppix` to UID 1000. Require both
    `/etc/systemd/system/desktop-agent.service` and
-   `/usr/share/dbus-1/system.d/desktop-agent.conf` as root-owned 0644 files
+   `/usr/share/dbus-1/system.d/desktop-agent.conf` as root-owned 0644 files,
+   and `/etc/sudoers.d/gnoppix` as a root-owned 0440 file,
    matching the overlay before using that `img/rootfs` as the **source** for
    a new Gnoppix seed with the same checkout, pool and pin. Discard failed
    candidates. Never patch a retained seed or copy a binary into a guest.
