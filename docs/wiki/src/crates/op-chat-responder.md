@@ -7,7 +7,7 @@
 | Path | `crates/op-chat-responder` |
 | Package | `op-chat-responder` |
 | Workspace member | yes |
-| Source lines | 797 |
+| Source lines | 796 |
 | Entry | `crates/op-chat-responder/src/main.rs` |
 
 ## Crate documentation

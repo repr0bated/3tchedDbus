@@ -7,7 +7,7 @@
 | Path | `crates/op-dbus-cli` |
 | Package | `op-dbus-cli` |
 | Workspace member | yes |
-| Source lines | 3346 |
+| Source lines | 3341 |
 | Entry | `crates/op-dbus-cli/src/main.rs` |
 
 ## Crate documentation
