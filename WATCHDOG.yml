@@ -1,6 +1,6 @@
 advisors:
   - name: default
-    model: opencode-go/kimi-k3.1-pro:high
+    model: openai-codex/gpt-6.2-sol:high
     tools:
       - read
       - security_scan
