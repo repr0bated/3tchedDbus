@@ -9,6 +9,9 @@ use std::os::unix::fs::MetadataExt;
 
 const UI: &str = "usr/local/share/op-browser-ui";
 const BLOBS: &str = "usr/share/op-dbus/plugin-blobs";
+// Historical received trees include this member in their approved digest.
+// Keep it in the hash for inspection only. Never deploy that inventory.
+const RETIRED_LOOPBACK: &str = "etc/systemd/system/opdbus-lo.service";
 const FILES: &[&str] = &[
     "etc/op-dbus/env/CHAT_UI_DIR",
     "etc/op-dbus/env/OP_UI_LISTEN",
@@ -97,6 +100,8 @@ impl Inventory {
     }
 
     pub(super) fn apply(&self, root: &File, upgrade: bool, control: bool, install: bool) -> Result<()> {
+        ensure!(!install || !self.members.contains_key(RETIRED_LOOPBACK),
+            "select a guest runtime without the retired loopback unit before installation");
         // BTreeMap visits every parent before its children. Only the two
         // release-owned trees have dynamic membership (hashed asset names).
         for (path, member) in &self.members {
@@ -156,7 +161,8 @@ fn walk(dir: &File, prefix: &str, out: &mut BTreeMap<String, Member>) -> Result<
             walk(&directory(dir, name)?, &path, out)?;
             None
         } else {
-            ensure!(dynamic || FILES.contains(&path.as_str()), "unexpected payload file {path}");
+            ensure!(dynamic || FILES.contains(&path.as_str()) || path == RETIRED_LOOPBACK,
+                "unexpected payload file {path}");
             Some(digest(regular(&fd)?)?)
         };
         out.insert(path, Member { mode, digest });
