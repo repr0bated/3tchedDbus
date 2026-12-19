@@ -7,7 +7,7 @@
 | Path | `crates/op-grpc-bridge` |
 | Package | `op-grpc-bridge` |
 | Workspace member | yes |
-| Source lines | 173926 |
+| Source lines | 173960 |
 | Entry | `crates/op-grpc-bridge/src/lib.rs` |
 
 ## Crate documentation
