@@ -148,6 +148,57 @@ tx_catalog_publish() {
 # directory and its 3tchedFS pins the replaced catalog (ESTALE at every door
 # read). Re-attach each such device on the published directory and restart
 # the container's 3tchedFS views so they reseal against the new catalog.
+# A browser reader can remain in an uninterruptible FUSE request after the
+# guest bridge exits. Its stop job then prevents the pending mount restart.
+# Match the init's own mount to the guest daemon's kernel FD before aborting
+# the one stranded request. Never select a connection by guest output.
+catalog_unblock_reader() (
+    local init bridge daemon minor jobs
+    init=$(incus --force-local --project default list "$1" --format json |
+        jq -er --arg n "$1" '.[] | select(.name==$n and .status=="Running") | .state.pid') || return 1
+    [[ $init =~ ^[0-9]+$ && $init -gt 1 ]] || return 1
+    bridge=$(pgrep -P "$init" -x op-grpc-bridge) || return 1
+    [[ $bridge =~ ^[0-9]+$ ]] && grep -q '^State:.*Z ' "/proc/$bridge/status" &&
+        grep -qs 'fuse_simple_request' /proc/"$bridge"/task/*/wchan || return 1
+    jobs=$(timeout 5 incus --force-local --project default exec "$1" -- busctl call \
+        org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager ListJobs) || return 1
+    [[ $jobs == *'"3tchedfs.service" "restart" "waiting"'* &&
+       $jobs == *'"op-grpc-bridge.service" "restart" "running"'* ]] || return 1
+    minor=$(awk '$5=="/run/mounts/3tchedFS" && $(NF-2)=="fuse.3tchedFS" && $(NF-1)=="3tchedFS" {print $3}' "/proc/$init/mountinfo")
+    [[ $minor =~ ^0:([0-9]+)$ ]] || return 1
+    minor=${BASH_REMATCH[1]}
+    for daemon in $(pgrep -P "$init" -x 3tched-fs); do
+        grep -qs "^fuse_connection:[[:space:]]*$minor$" /proc/"$daemon"/fdinfo/* || continue
+        unshare --mount --propagation private sh -ec '
+            mount -t fusectl none /sys/fs/fuse/connections
+            cd "/sys/fs/fuse/connections/$1"
+            [ "$(cat waiting)" = 1 ]
+            grep -qs fuse_simple_request /proc/"$2"/task/*/wchan
+            echo 1 >abort
+        ' sh "$minor" "$bridge" || return 1
+        log "container $1: released blocked browser reader on guest FUSE connection $minor"
+        return 0
+    done
+    return 1
+)
+
+catalog_guest_restart() {
+    local guest=$1 projected_primary=$2 worker i
+    shift 2
+    timeout 150 "$@" &
+    worker=$!
+    if [[ $projected_primary == false ]]; then
+        for i in {1..15}; do
+            kill -0 "$worker" 2>/dev/null || break
+            sleep 1
+        done
+        if kill -0 "$worker" 2>/dev/null; then
+            catalog_unblock_reader "$guest" || :
+        fi
+    fi
+    wait "$worker"
+}
+
 catalog_rebind_containers() {
     local name device projected args restarted=0 failed=0 bindings
     local -a native=(incus --force-local --project default) options
@@ -176,7 +227,7 @@ catalog_rebind_containers() {
         read -r -a options <<<"$args"
         if "${native[@]}" config device remove "$name" "$device" >/dev/null &&
            "${native[@]}" config device add "$name" "$device" disk "${options[@]}" >/dev/null &&
-           "${native[@]}" exec "$name" -- sh -ec '
+           catalog_guest_restart "$name" "$projected" "${native[@]}" exec "$name" -- sh -ec '
                # Only restart guest-owned mounts. A projected primary belongs
                # to the host bridge and its reattachment runs separately.
                projected=$1
