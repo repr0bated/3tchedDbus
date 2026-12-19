@@ -633,9 +633,9 @@
         ],
         "has_lib": true,
         "rs_files": 9,
-        "loc": 1841,
+        "loc": 2074,
         "tests": 1,
-        "unsafe_refs": 32,
+        "unsafe_refs": 37,
         "todo": 0,
         "unwrap_expect": 1
       }
@@ -811,11 +811,11 @@
         ],
         "has_lib": true,
         "rs_files": 301,
-        "loc": 182861,
+        "loc": 183329,
         "tests": 1074,
-        "unsafe_refs": 325,
+        "unsafe_refs": 326,
         "todo": 144,
-        "unwrap_expect": 2628
+        "unwrap_expect": 2629
       }
     },
     {
@@ -1036,12 +1036,12 @@
           "opblob"
         ],
         "has_lib": true,
-        "rs_files": 185,
-        "loc": 172057,
-        "tests": 642,
+        "rs_files": 186,
+        "loc": 172296,
+        "tests": 643,
         "unsafe_refs": 23,
         "todo": 1,
-        "unwrap_expect": 1554
+        "unwrap_expect": 1555
       }
     },
     {
@@ -2393,8 +2393,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-18T19:17:24Z",
-        "commit": "36f039f6c5d404655abb640c065e4966618b4f2c",
+        "generated_at": "2026-12-19T07:33:01Z",
+        "commit": "c77b987c9d8460384524e1d6a110997ee8a55528",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -5424,7 +5424,7 @@
       "props": {
         "crate": "op-container",
         "kind": "bin",
-        "loc": 69
+        "loc": 91
       }
     },
     {
@@ -5460,7 +5460,7 @@
       "props": {
         "crate": "op-container",
         "kind": "src",
-        "loc": 182
+        "loc": 181
       }
     },
     {
@@ -5469,7 +5469,7 @@
       "props": {
         "crate": "op-container",
         "kind": "src",
-        "loc": 197
+        "loc": 206
       }
     },
     {
@@ -5496,7 +5496,7 @@
       "props": {
         "crate": "op-container",
         "kind": "src",
-        "loc": 207
+        "loc": 410
       }
     },
     {
@@ -8142,7 +8142,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2298
+        "loc": 2315
       }
     },
     {
@@ -8250,7 +8250,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2635
+        "loc": 2986
       }
     },
     {
@@ -8331,7 +8331,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1139
+        "loc": 1177
       }
     },
     {
@@ -8340,7 +8340,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2785
+        "loc": 2847
       }
     },
     {
@@ -11706,7 +11706,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 179
+        "loc": 180
       }
     },
     {
@@ -12121,6 +12121,15 @@
         "crate": "op-plugins",
         "kind": "src",
         "loc": 567
+      }
+    },
+    {
+      "id": "mod:crates/op-plugins/src/state_plugins/session_bus.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-plugins",
+        "kind": "src",
+        "loc": 238
       }
     },
     {
@@ -14448,6 +14457,16 @@
         "line": 566,
         "declared": true,
         "dbus_path": "/org/opdbus/v1/plugins/sess_decl"
+      }
+    },
+    {
+      "id": "plugin:session_bus",
+      "label": "plugin",
+      "props": {
+        "file": "crates/op-plugins/src/state_plugins/session_bus.rs",
+        "line": 237,
+        "declared": true,
+        "dbus_path": "/org/opdbus/v1/plugins/session_bus"
       }
     },
     {
@@ -28980,6 +28999,12 @@
     {
       "src": "crate:op-plugins",
       "rel": "contains",
+      "dst": "mod:crates/op-plugins/src/state_plugins/session_bus.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-plugins",
+      "rel": "contains",
       "dst": "mod:crates/op-plugins/src/state_plugins/shared_unix_socket.rs",
       "props": {}
     },
@@ -29649,6 +29674,12 @@
       "src": "crate:op-plugins",
       "rel": "registers_plugin",
       "dst": "plugin:sess_decl",
+      "props": {}
+    },
+    {
+      "src": "crate:op-plugins",
+      "rel": "registers_plugin",
+      "dst": "plugin:session_bus",
       "props": {}
     },
     {
@@ -37792,7 +37823,7 @@
       "rel": "imports",
       "dst": "crate:op-core",
       "props": {
-        "refs": 8
+        "refs": 10
       }
     },
     {
@@ -42345,6 +42376,28 @@
       "dst": "crate:op-state-store",
       "props": {
         "refs": 2
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/session_bus.rs",
+      "rel": "defines_plugin",
+      "dst": "plugin:session_bus",
+      "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/session_bus.rs",
+      "rel": "imports",
+      "dst": "crate:op-state",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/session_bus.rs",
+      "rel": "imports",
+      "dst": "crate:op-state-store",
+      "props": {
+        "refs": 1
       }
     },
     {
