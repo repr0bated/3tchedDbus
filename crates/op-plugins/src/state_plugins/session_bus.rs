@@ -14,7 +14,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use simd_json::OwnedValue;
 
-fn default_address() -> String {
+pub fn default_address() -> String {
     "unix:path=/run/opdbus/session-bus.sock".into()
 }
 

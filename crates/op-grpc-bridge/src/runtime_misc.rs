@@ -16,6 +16,8 @@ mod cozo;
 mod freedesktop;
 #[path = "runtime_misc_snowball.rs"]
 mod snowball;
+#[path = "runtime_misc_session_bus.rs"]
+mod session_bus;
 
 pub(crate) fn supports(plugin: &str, method: &str) -> bool {
     match plugin {
@@ -40,6 +42,7 @@ pub(crate) fn supports(plugin: &str, method: &str) -> bool {
             method,
             "GetState" | "GetIdentity" | "ListEndpoints" | "GetGhostrunner"
         ),
+        "session_bus" => matches!(method, "get_state" | "list_names" | "get_name_owner" | "introspect_object"),
         "snowball" => snowball::supports(method),
         _ => false,
     }
@@ -67,6 +70,7 @@ pub(crate) async fn dispatch(
             BackendStateUpdate::Unchanged,
         )),
         "ghostbridge" => ghostbridge(ctx, method).await,
+        "session_bus" => session_bus::dispatch(ctx, method, args).await,
         "snowball" => snowball::dispatch(ctx, method, args).await,
         _ => unreachable!("supported plugin checked above"),
     }
