@@ -599,7 +599,7 @@
         ],
         "has_lib": true,
         "rs_files": 32,
-        "loc": 12516,
+        "loc": 12534,
         "tests": 57,
         "unsafe_refs": 9,
         "todo": 10,
@@ -811,11 +811,11 @@
         ],
         "has_lib": true,
         "rs_files": 301,
-        "loc": 183329,
-        "tests": 1074,
+        "loc": 183483,
+        "tests": 1077,
         "unsafe_refs": 326,
         "todo": 144,
-        "unwrap_expect": 2629
+        "unwrap_expect": 2630
       }
     },
     {
@@ -1037,11 +1037,11 @@
         ],
         "has_lib": true,
         "rs_files": 186,
-        "loc": 172296,
+        "loc": 172431,
         "tests": 643,
         "unsafe_refs": 23,
         "todo": 1,
-        "unwrap_expect": 1555
+        "unwrap_expect": 1556
       }
     },
     {
@@ -2393,8 +2393,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-19T07:33:01Z",
-        "commit": "c77b987c9d8460384524e1d6a110997ee8a55528",
+        "generated_at": "2026-12-19T07:37:04Z",
+        "commit": "7396e8f4ac08a8c633b71a049bd1e71f11e762f7",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -5307,7 +5307,7 @@
       "props": {
         "crate": "op-cognitive",
         "kind": "src",
-        "loc": 769
+        "loc": 787
       }
     },
     {
@@ -8214,7 +8214,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1604
+        "loc": 1758
       }
     },
     {
@@ -11013,7 +11013,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 1666
+        "loc": 1801
       }
     },
     {
@@ -13894,7 +13894,7 @@
       "label": "plugin",
       "props": {
         "file": "crates/op-plugins/src/state_plugins/cognitive.rs",
-        "line": 1665,
+        "line": 1800,
         "declared": true,
         "dbus_path": "/org/opdbus/v1/plugins/cognitive"
       }
@@ -37687,7 +37687,7 @@
       "rel": "imports",
       "dst": "crate:op-cognitive",
       "props": {
-        "refs": 2
+        "refs": 3
       }
     },
     {
@@ -37711,7 +37711,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 6
+        "refs": 8
       }
     },
     {
@@ -40615,7 +40615,7 @@
       "rel": "imports",
       "dst": "crate:op-state-store",
       "props": {
-        "refs": 9
+        "refs": 10
       }
     },
     {
