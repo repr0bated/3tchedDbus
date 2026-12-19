@@ -671,7 +671,7 @@
         ],
         "has_lib": true,
         "rs_files": 39,
-        "loc": 26575,
+        "loc": 26638,
         "tests": 166,
         "unsafe_refs": 10,
         "todo": 2,
@@ -811,9 +811,9 @@
         ],
         "has_lib": true,
         "rs_files": 303,
-        "loc": 183812,
+        "loc": 183942,
         "tests": 1077,
-        "unsafe_refs": 326,
+        "unsafe_refs": 327,
         "todo": 144,
         "unwrap_expect": 2630
       }
@@ -2393,8 +2393,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-19T08:45:48Z",
-        "commit": "d240eb979e79d1c2a2eee67274619f2360ef5ba3",
+        "generated_at": "2026-12-19T08:49:15Z",
+        "commit": "64581afbe5094e37495d371a55aeb2cf7b84e40e",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -5856,7 +5856,7 @@
       "props": {
         "crate": "op-cozo-store",
         "kind": "src",
-        "loc": 452
+        "loc": 462
       }
     },
     {
@@ -5919,7 +5919,7 @@
       "props": {
         "crate": "op-cozo-store",
         "kind": "src",
-        "loc": 89
+        "loc": 142
       }
     },
     {
@@ -8403,7 +8403,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2338
+        "loc": 2468
       }
     },
     {
@@ -38277,7 +38277,7 @@
       "rel": "imports",
       "dst": "crate:op-container",
       "props": {
-        "refs": 11
+        "refs": 14
       }
     },
     {
@@ -38285,7 +38285,7 @@
       "rel": "imports",
       "dst": "crate:op-cozo-store",
       "props": {
-        "refs": 4
+        "refs": 6
       }
     },
     {

@@ -7,7 +7,7 @@
 | Path | `crates/op-cozo-store` |
 | Package | `op-cozo-store` |
 | Workspace member | yes |
-| Source lines | 26433 |
+| Source lines | 26496 |
 | Entry | `crates/op-cozo-store/src/lib.rs` |
 
 ## Binaries
@@ -50,7 +50,7 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-cozo-store/src/identity_transactions/lxd_subsidiary.rs`: Durable creation intent for one LXD subsidiary per session. The stored Public: struct `LxdSubsidiary`.
 - `crates/op-cozo-store/src/identity_transactions/native_attachment.rs`: Native-pool adoption has a distinct intent: it never relaxes clean replacement.
 - `crates/op-cozo-store/src/identity_transactions/native_creation.rs`: Persistent allocation of human-facing Incus names, not identity authority. Public: struct `NativeCreationRequest`, struct `NativeCreationRecord`, fn `is_numbered_native_name`.
-- `crates/op-cozo-store/src/identity_transactions/native_policy.rs`: The only permitted configuration change during an explicit root upgrade. Public: IDENTITY_STORAGE_SYSCALL_DENY `&str`, fn `native_root_policy_transition_matches`.
+- `crates/op-cozo-store/src/identity_transactions/native_policy.rs`: The only permitted configuration change during an explicit root upgrade. Public: IDENTITY_STORAGE_SYSCALL_DENY `&str`, fn `native_root_policy_transition_matches`, fn `project_human_bus_cutover`.
 - `crates/op-cozo-store/src/identity_transactions/native_upgrade.rs`: Durable own-native-root exchange fence. Old roots and credentials are retained. Public: struct `NativeRootUpgradeJournal`.
 - `crates/op-cozo-store/src/identity_transactions/physical_root.rs`: Explicit one-time storage migration. Original repair/provision journals are Public: struct `IdentityPhysicalRootMigration`, struct `PhysicalRootMigrationReceipt`, fn `physical_root_instance_binding_matches`.
 - `crates/op-cozo-store/src/lib.rs`: Public: mod `cblk`, enum `CozoError`, struct `PolicyVerdict`, struct `WgSessionRecord`, struct `IdentitySledRecord`, struct `GenesisInputsRecord`, struct `SessionEventRecord`, struct `HumanPrincipalRecord`, DEFAULT_HUMAN_PRINCIPAL_COZO_DB_PATH `&str`, fn `human_principal_cozo_db_path`, struct `CozoGraphShuttle`, fn `named_rows_to_json`.
