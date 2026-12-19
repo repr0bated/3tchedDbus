@@ -87,3 +87,56 @@ mod tests {
         ));
     }
 }
+
+/// Project the completed guest bus cutover into either an Incus document or
+/// its typed NamedDevice representation. No device options come from a caller.
+pub fn project_human_bus_cutover(instance: &mut Value, sid: &str) -> Option<()> {
+    use serde_json::json;
+    let name = instance["name"].as_str()?.to_owned();
+    if name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        || instance["profiles"] != json!([]) || instance["type"] != "container" {
+        return None;
+    }
+    for field in ["config", "expanded_config"] {
+        let config = instance[field].as_object_mut()?;
+        if config.get("user.opdbus.session_id")? != sid || config.get("security.idmap.isolated")? != "true" {
+            return None;
+        }
+        let host = format!("lxc.uts.name = {sid}");
+        let raw = config.get("raw.lxc")?.as_str()?;
+        if !raw.lines().any(|line| line.trim() == host)
+            || !raw.lines().all(|line| line.trim() == host || matches!(line.trim(),
+                "lxc.init.cmd = /sbin/runit-init" | "lxc.mount.auto = cgroup2:force")) {
+            return None;
+        }
+        config.insert("raw.lxc".into(), format!("{host}\nlxc.mount.auto = cgroup2:force").into());
+    }
+    for field in ["devices", "expanded_devices"] {
+        let typed = instance[field].is_array();
+        let mut devices = serde_json::Map::new();
+        if typed {
+            for entry in instance[field].as_array()? {
+                if entry.as_object()?.len() != 2 || devices.insert(entry["name"].as_str()?.to_owned(),
+                    entry.get("device")?.clone()).is_some() { return None; }
+            }
+        } else {
+            devices = instance[field].as_object()?.clone();
+        }
+        if devices.remove("lungs")? != json!({"type":"disk","source":"/run/opdbus/lungs",
+            "path":"/run/mounts/opdbus/lungs","readonly":"true","shift":"true"})
+            || devices.contains_key("plugins-bus") { return None; }
+        devices.insert("plugins-bus".into(), json!({"type":"disk","source":"/run/opdbus/bus",
+            "path":"/run/mounts/opdbus/bus","readonly":"true","shift":"true"}));
+        let view = json!({"type":"disk","source":format!("/run/mounts/by-container/{name}/3tchedFS"),
+            "path":"/run/mounts/3tchedFS"});
+        if devices.insert("opdbus-views".into(), view.clone()).is_some_and(|old| old != view) {
+            return None;
+        }
+        instance[field] = if typed {
+            let mut rows: Vec<_> = devices.into_iter().collect();
+            rows.sort_by(|a,b| a.0.cmp(&b.0));
+            Value::Array(rows.into_iter().map(|(name,device)| json!({"name":name,"device":device})).collect())
+        } else { Value::Object(devices) };
+    }
+    Some(())
+}

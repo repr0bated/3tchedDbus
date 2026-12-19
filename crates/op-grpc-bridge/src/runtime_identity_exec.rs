@@ -81,7 +81,7 @@ async fn root_receipt(store: &IdentitySledStore, target: &str) -> anyhow::Result
             ensure!(upgrade.committed_revision != 0 && upgrade.phase == "identity-committed",
                 "guest root upgrade is unresolved");
             return Ok(serde_json::json!({"operation_id":upgrade.operation_id,"plan_sha256":upgrade.plan_sha256,
-                "new_root_uuid":upgrade.new_root_uuid,"committed_revision":upgrade.committed_revision}).to_string());
+                "new_root_uuid":native_upgrade::execution_root(&upgrade)?,"committed_revision":upgrade.committed_revision}).to_string());
         }
         let receipt = cozo.read_clean_provision(&target)?.context("guest exec requires its committed root provenance")?;
         Ok(serde_json::json!({"plan_sha256":receipt.plan_sha256,"committed_revision":receipt.committed_revision,

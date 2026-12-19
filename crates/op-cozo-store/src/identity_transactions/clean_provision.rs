@@ -366,10 +366,20 @@ pub(super) fn validate_cas(
         }
         let pinned =
             container_rename::current_instance(tx, &previous.session_id, &receipt.instance_json)?;
-        let pinned = native_upgrade::current_instance(tx, &previous.session_id, &pinned)?;
+        let upgraded = native_upgrade::current_instance(tx, &previous.session_id, &pinned)?;
+        let mut matches = clean_provision_instance_binding_matches(&upgraded, &next.instance_json);
+        if !matches && old.principal_kind.as_deref() == Some("human")
+            && native_upgrade::read(tx, &previous.session_id)?.is_some_and(|j|
+                j.phase == "identity-committed" && j.committed_revision > 0
+                && j.committed_revision <= previous.revision && j.native_after_json == upgraded)
+        {
+            let mut projected: Value = serde_json::from_str(&upgraded)?;
+            matches = super::project_human_bus_cutover(&mut projected, &previous.session_id).is_some()
+                && clean_provision_instance_binding_matches(&projected.to_string(), &next.instance_json);
+        }
         if previous.revision < receipt.committed_revision
             || old.btrfs_device_json != next.btrfs_device_json
-            || !clean_provision_instance_binding_matches(&pinned, &next.instance_json)
+            || !matches
         {
             return Err(err(
                 "native attachment storage and instance authority are immutable",

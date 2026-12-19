@@ -47,7 +47,7 @@ pub use identity_transactions::{
     NativeCreationRecord, NativeCreationRequest, NativeRootUpgradeJournal,
     PhysicalRootMigrationReceipt, RootRepairJournal, SeedProvisionJournal,
     clean_provision_instance_binding_matches, container_rename_native_matches,
-    is_numbered_native_name, native_root_policy_transition_matches,
+    is_numbered_native_name, native_root_policy_transition_matches, project_human_bus_cutover,
     physical_root_instance_binding_matches,
 };
 mod execution_delegations;

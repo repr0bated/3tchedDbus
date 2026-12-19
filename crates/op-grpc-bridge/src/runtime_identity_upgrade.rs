@@ -116,6 +116,12 @@ fn trusted_release_receipt_bytes(path: &Path) -> anyhow::Result<Vec<u8>> {
         valid_release_receipt_path(text),
         "Golden receipt path is outside the private release receipt root"
     );
+    private_release_member(path)
+}
+
+fn private_release_member(path: &Path) -> anyhow::Result<Vec<u8>> {
+    ensure!(valid_release_receipt_path(path.with_file_name("receipt.json").to_str()
+        .context("invalid member directory")?), "unsafe release member directory");
     for directory in [Path::new(RELEASE_RECEIPT_ROOT), path.parent().context("receipt parent absent")?]
     {
         let metadata = fs::symlink_metadata(directory)?;
@@ -2201,12 +2207,102 @@ fn output(
     })?)
 }
 
+/// A stopped, externally exchanged distro root has a different parent from
+/// the last bridge exchange. Require a private, session-specific reconciliation
+/// record AND both retained roots. Never derive approval from the live root.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DistroReconciliation {
+    session_id: String,
+    native_uuid: String,
+    previous_plan_sha256: String,
+    bus_sha256: String,
+    exchange_sha256: String,
+    seed_uuid: String,
+    root: native_attachment::SubvolumePin,
+}
+
+fn distro_reconciliation(sid: &str) -> anyhow::Result<Option<DistroReconciliation>> {
+    ensure!(uuid::Uuid::parse_str(sid)?.to_string() == sid, "invalid reconciliation session");
+    let path = Path::new(RELEASE_RECEIPT_ROOT).join(format!("distro-{sid}")).join("receipt.json");
+    match fs::symlink_metadata(&path) {
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+        result => { result?; }
+    }
+    let record: DistroReconciliation = serde_json::from_slice(&trusted_release_receipt_bytes(&path)?)?;
+    ensure!(record.session_id == sid && root_repair::valid_digest(&record.bus_sha256)
+        && root_repair::valid_digest(&record.exchange_sha256), "invalid distro reconciliation pins");
+    Ok(Some(record))
+}
+
+pub(super) fn execution_root(journal: &NativeRootUpgradeJournal) -> anyhow::Result<String> {
+    if let Some(record) = distro_reconciliation(&journal.expected.session_id)? {
+        ensure!(record.previous_plan_sha256 == journal.plan_sha256, "distro execution lineage changed");
+        return Ok(record.root.uuid);
+    }
+    Ok(journal.new_root_uuid.clone())
+}
+
+fn prove_distro_exchange(
+    plan: &UpgradePlan,
+    journal: &NativeRootUpgradeJournal,
+    record: &DistroReconciliation,
+) -> anyhow::Result<String> {
+    let name = native_attachment::native_name(&plan.current.instance)?;
+    ensure!(plan.authority()? == UpgradeAuthority::HumanSelf && plan.native_uuid == record.native_uuid
+        && plan.session_id == record.session_id && plan.current.session_id == record.session_id
+        && journal.plan_sha256 == record.previous_plan_sha256
+        && journal.old_root_uuid == plan.current.root.uuid
+        && journal.rollback_name == format!(".{name}.upgrade-{}", journal.plan_sha256)
+        && root_repair::valid_digest(&journal.plan_sha256),
+        "distro exchange identity or predecessor differs");
+    let bus = Path::new(RELEASE_RECEIPT_ROOT).join(format!("guest-bus-{}", record.bus_sha256));
+    let before = private_release_member(&bus.join("before.json"))?;
+    let prior: JsonValue = serde_json::from_slice(&before)?;
+    ensure!(hex::encode(Sha256::digest(&before)) == record.bus_sha256
+        && std::str::from_utf8(&private_release_member(&bus.join("complete"))?)?.trim() == record.bus_sha256
+        && prior["name"] == name && prior["session"] == plan.session_id
+        && prior["native_uuid"] == plan.native_uuid && prior["root_uuid"] == journal.new_root_uuid
+        && prior["new"] == "plugins-bus-v1" && prior["old"] == plan.current.instance["devices"]["lungs"],
+        "guest bus cutover receipt differs");
+    let old = plan.location(false)?;
+    op_container::inspect_seed(&old).context("previous image proof")?;
+    let pool = open_absolute_directory(Path::new("/var/lib/incus/storage-pools/3tched-pool"))?;
+    let containers = open_child_directory(&pool, "containers")?;
+    let fsid = btrfs_fsid(&pool)?;
+    ensure!(uuid::Uuid::from_bytes(fsid).to_string() == plan.current.pool_fsid
+        && std::env::var("OP_IDENTITY_POOL_FSID")? == plan.current.pool_fsid, "distro pool changed");
+    for (path, id, uuid, parent) in [
+        (journal.rollback_name.clone(), plan.current.root.id, &journal.old_root_uuid, &plan.current.golden_subvolume_uuid),
+        (format!(".{name}.upgrade-{}", record.exchange_sha256), journal.new_root_id, &journal.new_root_uuid, &plan.new_seed_uuid),
+    ] {
+        let volume = open_child_directory(&containers, &path)?;
+        let (pin, ancestor) = btrfs_subvolume_pin(&volume, false)?;
+        ensure!(pin.id == id && pin.uuid == *uuid && btrfs_fsid(&volume)? == fsid
+            && uuid::Uuid::from_bytes(ancestor).to_string() == *parent, "retained root differs");
+    }
+    let mut image = old;
+    image.seed_name = std::env::var("OP_IDENTITY_DISTRO_SEED_NAME")?;
+    image.expected_seed_uuid = Some(std::env::var("OP_IDENTITY_DISTRO_SUBVOLUME_UUID")?.parse()?);
+    image.expected_seed_treeid = Some(std::env::var("OP_IDENTITY_DISTRO_SUBVOLUME_ID")?.parse()?);
+    let mut metadata = [0; 32];
+    hex::decode_to_slice(std::env::var("OP_IDENTITY_DISTRO_METADATA_SHA256")?, &mut metadata)?;
+    image.expected_metadata_sha256 = Some(metadata);
+    ensure!(op_container::inspect_distro(&image).context("distro image proof")? == record.seed_uuid,
+        "distro image changed");
+    let active = op_container::inspect_upgrade(&image, name, &record.exchange_sha256,
+        uuid::Uuid::parse_str(&journal.new_root_uuid)?).context("active exchange proof")?;
+    ensure!(active.volume_uuid == record.root.uuid && active.volume_treeid == record.root.id,
+        "distro root differs");
+    Ok(image.seed_name)
+}
+
 pub(super) async fn guard_start(
     store: &IdentitySledStore,
     revision: &IdentityRevision,
     sled: &ContainerIdentitySled,
 ) -> anyhow::Result<Option<clean_provision::CleanRootGuard>> {
-    let Some(journal) = read_journal(store, &sled.session_id).await? else {
+    let Some(journal) = read_journal(store, &sled.session_id).await.context("read committed upgrade")? else {
         return Ok(None);
     };
     ensure!(
@@ -2215,17 +2311,51 @@ pub(super) async fn guard_start(
             && revision.revision >= journal.committed_revision,
         "native root upgrade remains unresolved"
     );
-    let plan: UpgradePlan = serde_json::from_str(&journal.plan_json)?;
-    plan.validate()?;
-    let _ = reread_release_receipt(&plan)?;
-    inspected_upgrade(&plan, &journal).await?;
+    let mut plan: UpgradePlan = serde_json::from_str(&journal.plan_json).context("decode committed plan")?;
+    let record = distro_reconciliation(&sled.session_id).context("read distro selection")?;
+    let mut hardened = serde_json::from_str(&journal.hardened_native_raw_json)?;
+    if let Some(record) = record {
+        ensure!(sled.principal_kind.as_deref() == Some("human")
+            && plan.current.wireguard_pubkey == sled.wireguard_pubkey, "distro owner differs");
+        let old = plan.clone();
+        let previous = journal.clone();
+        let proof = tokio::task::spawn_blocking(move || {
+            let seed = prove_distro_exchange(&old, &previous, &record)?;
+            Ok::<_, anyhow::Error>((record, seed))
+        }).await?.inspect_err(|error| {
+            let stage = match error.to_string().as_str() {
+                "previous image proof" => "previous image",
+                "guest bus cutover receipt differs" => "guest bus cutover",
+                "retained root differs" => "retained ancestry",
+                "distro image proof" => "distro image",
+                "active exchange proof" => "active exchange",
+                "distro exchange identity or predecessor differs" => "previous exchange",
+                _ => "selection",
+            };
+            tracing::warn!(stage, "distro exchange verification refused");
+        })?;
+        op_cozo_store::project_human_bus_cutover(&mut plan.current.instance, &sled.session_id)
+            .context("original guest bus layout differs")?;
+        op_cozo_store::project_human_bus_cutover(&mut hardened, &sled.session_id)
+            .context("hardened guest bus layout differs")?;
+        plan.validate().context("projected plan invalid")?;
+        reread_release_receipt(&plan).context("previous release receipt invalid")?;
+        plan.current.root = proof.0.root;
+        plan.current.golden_subvolume_uuid = proof.0.seed_uuid;
+        plan.current.golden_seed_name = proof.1;
+    } else {
+        plan.validate().context("committed plan invalid")?;
+        reread_release_receipt(&plan).context("upgrade release receipt invalid")?;
+        inspected_upgrade(&plan, &journal).await.context("committed root inspection failed")?;
+        plan.current.root.uuid = journal.new_root_uuid;
+        plan.current.root.id = journal.new_root_id;
+        plan.current.golden_subvolume_uuid = plan.new_seed_uuid;
+        plan.current.golden_seed_name = plan.new_seed_name;
+    }
     let mut current = plan.current.clone();
-    current.instance = serde_json::from_str(&journal.hardened_native_raw_json)?;
-    current.root.uuid = journal.new_root_uuid;
-    current.root.id = journal.new_root_id;
-    current.golden_subvolume_uuid = plan.new_seed_uuid;
-    current.golden_seed_name = plan.new_seed_name;
-    let (guard, native) = native_attachment::proof(store, &current, false).await?;
+    current.instance = hardened;
+    let (guard, native) = native_attachment::proof(store, &current, false).await
+        .context("upgraded native attachment proof failed")?;
     ensure!(
         identity_instance_matches(sled, &native),
         "upgraded native binding no longer matches identity"

@@ -9,7 +9,7 @@ mod native_attachment;
 mod native_upgrade;
 pub use native_upgrade::NativeRootUpgradeJournal;
 mod native_policy;
-pub use native_policy::{IDENTITY_STORAGE_SYSCALL_DENY, native_root_policy_transition_matches};
+pub use native_policy::{IDENTITY_STORAGE_SYSCALL_DENY, project_human_bus_cutover, native_root_policy_transition_matches};
 mod lxd_subsidiary;
 pub use lxd_subsidiary::LxdSubsidiary;
 mod container_exec;
