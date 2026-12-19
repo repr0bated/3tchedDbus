@@ -2475,6 +2475,47 @@ impl Drop for LocalMounts {
     }
 }
 
+/// Resolve the runtime disk from the committed binding, never a request path.
+/// Only the configured chatbot can retain its original source across rename.
+pub(crate) async fn runtime_directory(
+    runtime: &Runtime,
+    session: &str,
+) -> Result<(String, String)> {
+    let state = op_core::projection_shm::shm_state_dir();
+    let sled = committed_sled(runtime.catalog_dir(), &state, session).await?;
+    let stored = sled.instance.as_ref().context("missing native runtime owner")?;
+    let native = IncusRootRepairBackend::local();
+    let (metadata, _) = native.instance(&stored.name).await?;
+    let current = IncusPlugin::instance_from_native_metadata(metadata)?;
+    ensure!(
+        sled.active && sled.is_anchored()
+            && current.name == stored.name
+            && current.project.as_deref() == Some("default")
+            && instance_uuid(&current)? == instance_uuid(stored)?
+            && crate::identity_binding::identity_instance_matches(&sled, &current),
+        "runtime owner changed"
+    );
+    let disk = current.devices.iter().find(|d| d.name == "opdbus-run")
+        .context("runtime device absent")?.device.to_incus_map();
+    let key = |k: &str| disk.get(k).map(String::as_str);
+    ensure!(
+        key("type") == Some("disk") && key("path") == Some("/run/mounts/opdbus")
+            && key("shift") == Some("true"),
+        "unexpected runtime device"
+    );
+    let label = key("source").and_then(|path| path.strip_prefix("/run/opdbus/ct/"))
+        .context("unexpected runtime root")?;
+    if label != current.name {
+        ensure!(
+            label == "3tchedChatbot"
+                && crate::identity_binding::configured_chatbot_instance_matches(&sled, &current)
+                && !native.default_project_state().await?.instances.iter().any(|i| i.name == label),
+            "runtime source is not owned by the configured chatbot"
+        );
+    }
+    Ok((current.name, label.to_owned()))
+}
+
 /// Build both mounts for one identity and serve them on dedicated threads.
 /// Refuses (mounts nothing for that identity) when the container identity
 /// cannot be derived, per requirements R3.4.
@@ -2482,6 +2523,15 @@ async fn start_identity_mounts(runtime: Arc<Runtime>, spec: &FuseMountSpec) -> R
     let catalog_dir = runtime.catalog_dir().to_path_buf();
     let state_dir = op_core::projection_shm::shm_state_dir();
     let (caller, binding) = resolve_mount_identity(&runtime, &state_dir, &spec.container).await?;
+    let directory = if crate::identity_binding::control_plane_chatbot_session_id().as_deref()
+        == Some(binding.session_id.as_str())
+    {
+        let (name, label) = runtime_directory(&runtime, &binding.session_id).await?;
+        ensure!(name == binding.native_name, "runtime binding changed");
+        label
+    } else {
+        binding.native_name.clone()
+    };
     let owner = match spec.call_owner_uid {
         Some(uid) => uid,
         None if binding.init_pid != 0 => native_root_uid(binding.init_pid)?,
@@ -2513,6 +2563,7 @@ async fn start_identity_mounts(runtime: Arc<Runtime>, spec: &FuseMountSpec) -> R
             handle: tokio::runtime::Handle::current(),
         });
         let uid = owner;
+        let directory = directory.clone();
         let filesystem = tokio::task::spawn_blocking(move || -> Result<TypedFuse> {
             let store =
                 ObjectStore::open(&store_root.join(format!("{}-{}", container, surface.as_str())))?;
@@ -2527,6 +2578,7 @@ async fn start_identity_mounts(runtime: Arc<Runtime>, spec: &FuseMountSpec) -> R
                 surface,
             )?
             .with_call_owner_uid(uid)?
+            .with_runtime_directory(directory)?
             .with_catalog_dir(catalog)?;
             if surface == Surface::Binary {
                 let binary = std::env::var_os("THREETCHED_BIN")

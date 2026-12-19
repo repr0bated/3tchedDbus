@@ -102,6 +102,7 @@ pub struct Namespace {
     pub mount_identity: MountIdentity,
     pub instance_uuid: Option<String>,
     pub local_call_owner_uid: Option<u32>,
+    pub runtime_directory: Option<String>,
     pub allowed_operator_uid: Option<u32>,
     pub unavailable_plugins: BTreeSet<String>,
     pub live_generation: Option<u64>,
@@ -521,6 +522,7 @@ impl Namespace {
         fresh.mount_identity = self.mount_identity.clone();
         fresh.instance_uuid = self.instance_uuid.clone();
         fresh.local_call_owner_uid = self.local_call_owner_uid;
+        fresh.runtime_directory = self.runtime_directory.clone();
         fresh.allowed_operator_uid = self.allowed_operator_uid;
         if let Some(surface) = self.threetched_surface.clone() {
             fresh.graft_shared_threetched(surface)?;
@@ -667,6 +669,9 @@ impl Namespace {
             "local_call_owner_uid":self.local_call_owner_uid,"allowed_operator_uid":self.allowed_operator_uid,
             "declared_catalog_dir":self.declared_catalog_dir,
         });
+        if let Some(directory) = &self.runtime_directory {
+            value["runtime_directory"] = Value::String(directory.clone());
+        }
         if view.objects.contains_key("_3tched_fs") {
             value["invocation"] =
                 Value::String("/plugins/_3tched_fs/data/invocation/.value.json".to_owned());
@@ -903,6 +908,7 @@ impl NamespaceBuilder {
                 mount_identity: MountIdentity::Unbound,
                 instance_uuid: None,
                 local_call_owner_uid: None,
+                runtime_directory: None,
                 allowed_operator_uid: None,
                 unavailable_plugins: BTreeSet::new(),
                 live_generation: None,

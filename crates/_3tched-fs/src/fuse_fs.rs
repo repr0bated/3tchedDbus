@@ -507,6 +507,18 @@ impl TypedFuse {
             .declare_local_owner(uid, (self.uid != uid).then_some(self.uid));
         Ok(self)
     }
+    /// Publish only a single host runtime directory component on a bound view.
+    pub fn with_runtime_directory(mut self, name: String) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            matches!(self.namespace.mount_identity, MountIdentity::ContainerBound)
+                && !name.is_empty() && name.len() <= 63
+                && name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_'),
+            "invalid bound runtime directory"
+        );
+        self.namespace.runtime_directory = Some(name);
+        Ok(self)
+    }
+
     fn caller_allowed(&self, uid: u32) -> bool {
         uid == self.uid || uid == self.call_owner_uid
     }

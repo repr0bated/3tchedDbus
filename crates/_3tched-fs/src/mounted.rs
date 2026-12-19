@@ -352,6 +352,12 @@ impl MountedNamespace {
         Ok(namespace)
     }
 
+    pub fn runtime_directory(&self) -> Result<Option<&str>> {
+        self.metadata.get("runtime_directory")
+            .map(|value| value.as_str().context("invalid bound runtime directory"))
+            .transpose()
+    }
+
     pub fn instance_uuid(&self) -> Result<uuid::Uuid> {
         let value = self.metadata["instance_uuid"]
             .as_str()

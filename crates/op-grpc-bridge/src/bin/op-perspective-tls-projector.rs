@@ -237,7 +237,11 @@ fn project_identity(
 ) -> Result<String> {
     let instance_uuid = namespace.instance_uuid()?.to_string();
 
-    let container = open_directory_at(runtime, name)
+    // A native rename can retain the original idmapped runtime disk. The
+    // bridge attests its component after checking the actual device and UUID.
+    let directory = namespace.runtime_directory()?.map(OsStr::new).unwrap_or(name);
+    ensure!(valid_instance_name(directory), "invalid runtime component");
+    let container = open_directory_at(runtime, directory)
         .with_context(|| format!("open runtime directory for {}", name.to_string_lossy()))?;
     require_protected_directory(&container, "identity runtime directory")?;
     let browser = open_or_create_directory_at(&container, c"browser", 0o700)?;
