@@ -766,8 +766,41 @@ async fn adopt_identity_volume(
     // The configured control-plane chatbot may be re-provisioned from @seed
     // under a new Incus UUID. Prove its previous native instance is gone
     // (neither its name nor its UUID exists) before the commit may rebind it.
-    let previous_present = match chatbot_previous_instance(&cozo, &key, session)? {
-        Some((name, uuid)) => Some(native.instance_name_or_uuid_present(&name, &uuid).await?),
+    let previous = match chatbot_previous_instance(&cozo, &key, session)? {
+        Some((name, uuid)) if name != instance.name
+            && instance.name == RESERVED_CHATBOT_CONTAINER
+            && retained_chatbot_name(&name)
+            && metadata["config"]["volatile.uuid"] == uuid =>
+        {
+            // An operator may have renamed the native container while the
+            // bridge was offline. Only refresh the index of the same volume.
+            let disk = &metadata["expanded_devices"]["sled"];
+            ensure!(
+                disk["type"] == "disk" && disk["readonly"] == "true"
+                    && disk["path"] == "/agent/user"
+                    && disk["source"] == format!("identity-{session}")
+                    && disk["pool"] == std::env::var("OP_CONTAINER_POOL")
+                        .unwrap_or_else(|_| "3tched-pool".into()),
+                "renamed chatbot does not carry its original read-only sled"
+            );
+            let snapshot = native.default_project_state().await?;
+            let mut candidates = snapshot.instances.iter().filter(|candidate| {
+                candidate.name == name || candidate.name == instance.name
+                    || candidate.config.as_ref().is_some_and(|config| {
+                        config.get("volatile.uuid") == Some(&uuid)
+                            || config.get("user.opdbus.session_id").map(String::as_str) == Some(session)
+                            || config.get("user.opdbus.wireguard_public_key") == Some(&key)
+                    })
+            });
+            ensure!(
+                candidates.next() == Some(&instance) && candidates.next().is_none(),
+                "renamed chatbot native ownership is ambiguous or changed"
+            );
+            Some(ChatbotObservation::Renamed { name, uuid })
+        }
+        Some((name, uuid)) => Some(ChatbotObservation::PreviousPresent(
+            native.instance_name_or_uuid_present(&name, &uuid).await?,
+        )),
         None => None,
     };
     let cozo = cozo.clone();
@@ -778,7 +811,7 @@ async fn adopt_identity_volume(
             &claims,
             &inline,
             instance,
-            previous_present,
+            previous,
             None,
         )
     })
@@ -847,13 +880,18 @@ fn chatbot_rebind_allowed(
         && previous_present == Some(false)
 }
 
+enum ChatbotObservation {
+    PreviousPresent(bool),
+    Renamed { name: String, uuid: String },
+}
+
 fn commit_volume_identity(
     cozo: &CozoGraphShuttle,
     key: &str,
     claims: &op_identity::sealed_id::SealedId,
     inline: &str,
     instance: op_plugins::state_plugins::incus::IncusInstance,
-    chatbot_previous_present: Option<bool>,
+    chatbot: Option<ChatbotObservation>,
     admitted_subsidiary: Option<op_plugins::state_plugins::identity_sled::OrgRelation>,
 ) -> anyhow::Result<bool> {
     let session = claims.session_id.clone();
@@ -870,6 +908,12 @@ fn commit_volume_identity(
         parent,
     )?;
     let expected = cozo.read_identity_revision(&session)?;
+    if matches!(&chatbot, Some(ChatbotObservation::Renamed { .. })) {
+        ensure!(
+            expected.record.as_ref().is_some_and(|record| !record.instance_json.is_empty()),
+            "chatbot binding disappeared during name refresh"
+        );
+    }
     if parent.is_some() && admitted_subsidiary.is_none() {
         // Only the admitted parent-authorized native intent may create a child.
         let Some(record) = expected.record.as_ref() else {
@@ -919,7 +963,22 @@ fn commit_volume_identity(
             let same = stored.name == instance.name
                 && uuid_of(stored).is_some()
                 && uuid_of(stored) == uuid_of(&instance);
-            if !same {
+            if let Some(ChatbotObservation::Renamed { name, uuid }) = &chatbot {
+                // Recheck the observed pair against the revision used for CAS.
+                // A sealed rename owns its own recovery and must never be skipped.
+                ensure!(
+                    admitted_subsidiary.is_none()
+                        && stored.name == *name
+                        && instance.name == RESERVED_CHATBOT_CONTAINER
+                        && uuid_of(stored).as_ref() == Some(uuid)
+                        && uuid_of(&instance).as_ref() == Some(uuid)
+                        && crate::identity_binding::configured_chatbot_instance_matches(&sled, stored)
+                        && crate::identity_binding::configured_chatbot_instance_matches(&sled, &instance)
+                        && cozo.read_container_rename(&session)?.is_none()
+                        && cozo.read_clean_provision(&session)?.is_none(),
+                    "chatbot name refresh conflicts with a pinned binding or operation"
+                );
+            } else if !same {
                 let (old, new) = (uuid_of(stored), uuid_of(&instance));
                 // A subsidiary's UUID was just pinned in its durable parent intent,
                 // which only a proven-absent replacement can have cleared.
@@ -934,7 +993,10 @@ fn commit_volume_identity(
                             control_plane_chatbot_session_id().as_deref(),
                             old.as_deref(),
                             new.as_deref(),
-                            chatbot_previous_present
+                            match chatbot {
+                                Some(ChatbotObservation::PreviousPresent(present)) => Some(present),
+                                _ => None,
+                            }
                         ),
                     "startup import cannot replace an existing native identity UUID"
                 );
