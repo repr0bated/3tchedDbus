@@ -45,7 +45,7 @@ async fn observe(ctx: &BackendContext<'_>, method: &str, args: &Value) -> Result
     };
     ensure!(stream.peer_cred()?.uid() == 0, "unexpected bus owner");
     let connection = zbus::connection::Builder::unix_stream(stream)
-        .auth_mechanism(zbus::AuthMechanism::External).build().await?;
+        .auth_mechanism(zbus::connection::AuthMechanism::External).build().await?;
     let daemon = DBusProxy::new(&connection).await?;
     match method {
         "get_state" | "list_names" => {
