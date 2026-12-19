@@ -26,7 +26,6 @@ const FILES: &[&str] = &[
     "etc/systemd/system/nextdns.service",
     "etc/systemd/system/op-grpc-bridge.service",
     "etc/systemd/system/op-tunnel-door.service",
-    "etc/systemd/system/opdbus-lo.service",
     "etc/sysusers.d/opdbus.conf",
     "etc/tmpfiles.d/opdbus-runtime.conf",
     "etc/tmpfiles.d/opdbus-sockets.conf",

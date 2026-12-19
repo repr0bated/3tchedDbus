@@ -4,4 +4,4 @@ exec 2>&1
 control=/run/opdbus/tunnel/tunnel.sock
 # Optional framed control tunnel only. Browser TLS uses the mounted carrier.
 [ -r /etc/op-dbus/env/OP_TUNNEL_CONTROL_LEGACY ] && [ -S "$control" ] || exit 78
-exec /usr/local/libexec/op-dbus/bin/op-tunnel-door --socket "$control" --door 10.0.0.2:8090
+exec /usr/local/libexec/op-dbus/bin/op-tunnel-door --socket "$control" --door 127.0.0.1:8090

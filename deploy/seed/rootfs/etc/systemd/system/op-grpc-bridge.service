@@ -1,7 +1,7 @@
 [Unit]
 Description=Guest UI over this identity's mounted browser carrier
-After=opdbus-lo.service 3tchedfs.service threetchedfs.service door-tls-init.service
-Requires=opdbus-lo.service 3tchedfs.service threetchedfs.service door-tls-init.service
+After=3tchedfs.service threetchedfs.service door-tls-init.service
+Requires=3tchedfs.service threetchedfs.service door-tls-init.service
 
 [Service]
 Type=simple

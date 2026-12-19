@@ -12,8 +12,8 @@ install -d -m 0700 "$DIR"
 if [ ! -s "$DIR/door.key" ] || [ ! -s "$DIR/door.crt" ]; then
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
         -keyout "$DIR/door.key.new" -out "$DIR/door.crt.new" -days 3650 \
-        -subj "/CN=10.0.0.2" \
-        -addext "subjectAltName=IP:10.0.0.2,IP:127.0.0.1,DNS:localhost,DNS:dashboard.ghostbridge.tech" \
+        -subj "/CN=127.0.0.1" \
+        -addext "subjectAltName=IP:127.0.0.1,DNS:localhost,DNS:dashboard.ghostbridge.tech" \
         -addext "basicConstraints=critical,CA:TRUE,pathlen:0" \
         -addext "keyUsage=critical,digitalSignature,keyCertSign" \
         -addext "extendedKeyUsage=serverAuth" 2>/dev/null

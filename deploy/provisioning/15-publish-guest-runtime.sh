@@ -145,7 +145,6 @@ for service in 3tchedfs threetchedfs; do
 done
 for helper in nextdns-run door-tls-init tunnel-door-run; do [[ -x $R/usr/local/libexec/op-dbus/$helper ]]; done
 grep -qxF 'ExecStart=/usr/local/libexec/op-dbus/bin/op-grpc-bridge guest-ui' "$units/op-grpc-bridge.service"
-grep -qxF 'ExecStart=/usr/sbin/ip addr replace 10.0.0.2/32 dev lo' "$units/opdbus-lo.service"
 grep -qxF 'ExecStart=/usr/local/libexec/op-dbus/nextdns-run' "$units/nextdns.service"
 grep -qxF 'nameserver 127.0.0.1' "$R/etc/resolv.conf"
 grep -qxF 'nameserver 127.0.0.2' "$R/etc/resolv.conf"

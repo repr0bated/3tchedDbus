@@ -1,7 +1,7 @@
 [Unit]
 Description=Guest UI over the host-projected browser carrier
-After=opdbus-lo.service door-tls-init.service
-Requires=opdbus-lo.service door-tls-init.service
+After=door-tls-init.service
+Requires=door-tls-init.service
 ConditionPathIsMountPoint=/run/mounts/3tchedFS
 ConditionPathIsMountPoint=/run/mounts/threetched
 

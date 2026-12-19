@@ -69,12 +69,12 @@ install -m 0644 "$REPO/deploy/seed/rootfs/etc/systemd/system/nextdns.service" "$
 L=$REPO/deploy/lxd/rootfs S=$REPO/deploy/seed/rootfs
 install -d -m 0755 "$R/etc/tmpfiles.d" "$R/etc/sysusers.d" "$R/usr/local/share/op-browser-ui"
 install -m 0755 "$S/usr/local/libexec/op-dbus/door-tls-init" "$R/usr/local/libexec/op-dbus/door-tls-init"
-for unit in opdbus-lo door-tls-init; do
+for unit in door-tls-init; do
     install -m 0644 "$S/etc/systemd/system/$unit.service" "$R/etc/systemd/system/$unit.service"
 done
 install -m 0644 "$L/etc/systemd/system/op-grpc-bridge.service" "$R/etc/systemd/system/op-grpc-bridge.service"
 install -m 0644 "$S/etc/sysusers.d/opdbus.conf" "$R/etc/sysusers.d/opdbus.conf"
-for unit in opdbus-lo door-tls-init op-grpc-bridge; do
+for unit in door-tls-init op-grpc-bridge; do
     ln -sfn "../$unit.service" "$R/etc/systemd/system/multi-user.target.wants/$unit.service"
 done
 ( . "$REPO/deploy/provisioning/lib.sh"; write_guest_bridge_settings "$R" )
@@ -88,7 +88,7 @@ ln -sfn "../nextdns.service" "$R/etc/systemd/system/multi-user.target.wants/next
 # they are written here explicitly, not copied from the repo tree.)
 install -m 0644 "$REPO/deploy/seed/rootfs/etc/profile.d/op-dbus-env.sh" "$R/etc/profile.d/op-dbus-env.sh"
 install -d -m 0755 "$R/etc/op-dbus/env"
-printf '%s\n' 'localhost,127.0.0.1,::1,10.0.0.2' >"$R/etc/op-dbus/env/no-proxy"
+printf '%s\n' 'localhost,127.0.0.1,::1' >"$R/etc/op-dbus/env/no-proxy"
 printf '%s\n' '/etc/ssl/certs/ca-certificates.crt' >"$R/etc/op-dbus/env/ssl-cert-file"
 rm -f "$R/etc/op-dbus/env/http-proxy" "$R/etc/op-dbus/env/https-proxy"
 ln -sfn /lib/systemd/system/multi-user.target "$R/etc/systemd/system/default.target"

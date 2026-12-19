@@ -15,7 +15,7 @@ const MASKS: &[&str] = &[
     "dnscrypt-proxy-resolvconf.service", "avahi-daemon.service", "avahi-daemon.socket",
 ];
 const SERVICES: &[&str] = &[
-    "3tchedfs.service", "threetchedfs.service", "opdbus-lo.service", "door-tls-init.service",
+    "3tchedfs.service", "threetchedfs.service", "door-tls-init.service",
     "op-grpc-bridge.service", "nextdns.service",
 ];
 

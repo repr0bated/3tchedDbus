@@ -4,7 +4,6 @@ Description=NextDNS client (profile and device from the sealed identity, NDN1)
 # the decoy trust store; nothing is configured from the network or the host.
 ConditionPathExists=/agent/user/issued_identity.iid1
 ConditionPathExists=/etc/op-dbus/decoy-trust.json
-After=opdbus-lo.service
 Before=nss-lookup.target
 Wants=nss-lookup.target
 
