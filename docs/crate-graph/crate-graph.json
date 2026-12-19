@@ -2393,8 +2393,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-19T07:44:13Z",
-        "commit": "dd3529ea29d58c93b14bac2f1dcd3a03eb4bb710",
+        "generated_at": "2026-12-19T08:14:23Z",
+        "commit": "0970a9d051ed9601ff4b1b1f351a4058e8c864f8",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -2517,7 +2517,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 3296
+        "loc": 3308
       }
     },
     {
@@ -2607,7 +2607,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 1618
+        "loc": 1624
       }
     },
     {
@@ -2634,7 +2634,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 1720
+        "loc": 1726
       }
     },
     {
@@ -6666,7 +6666,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "bin",
-        "loc": 514
+        "loc": 518
       }
     },
     {
