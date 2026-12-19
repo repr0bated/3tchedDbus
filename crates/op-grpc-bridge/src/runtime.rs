@@ -1140,7 +1140,15 @@ impl Runtime {
     ) -> Result<(), RuntimeError> {
         let (_, declaration) = self.pinned_duplex_stream(plugin, stream)?;
         self.require_capability(caller, &declaration.required_capability)
+            .await?;
+        crate::runtime_fuse::admit_stopped_chatbot_call(self.catalog_dir(), caller, plugin, stream)
             .await
+            .map_err(|_| {
+                RuntimeError::denied(
+                    "stopped chatbot may only call identity_sled.rename_container or identity_sled.touch_session",
+                )
+            })?;
+        Ok(())
     }
 
     pub(crate) async fn authorize_nested(
@@ -1156,9 +1164,18 @@ impl Runtime {
             .filter(|s| !s.is_empty())
             .ok_or_else(|| RuntimeError::denied("sealed method has no exact capability"))?;
         if plugin == "ctl_plane_chatbot" {
-            return self.authorize_chatbot(caller, method, required).await;
+            self.authorize_chatbot(caller, method, required).await?;
+        } else {
+            self.require_capability(caller, required).await?;
         }
-        self.require_capability(caller, required).await
+        crate::runtime_fuse::admit_stopped_chatbot_call(self.catalog_dir(), caller, plugin, method)
+            .await
+            .map_err(|_| {
+                RuntimeError::denied(
+                    "stopped chatbot may only call identity_sled.rename_container or identity_sled.touch_session",
+                )
+            })?;
+        Ok(())
     }
 
     async fn authorize_chatbot(

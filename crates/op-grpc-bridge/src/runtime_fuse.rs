@@ -231,6 +231,40 @@ impl FuseCalls {
                 .map(|mount| mount.binding.clone())
         })
     }
+
+    fn mounts_for_session(&self, session_id: &str) -> Vec<MountRecord> {
+        self.mounts
+            .lock()
+            .map(|mounts| {
+                mounts
+                    .iter()
+                    .filter(|mount| mount.binding.session_id == session_id)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn unregister_session(&self, session_id: &str) -> Vec<MountRecord> {
+        let Ok(mut mounts) = self.mounts.lock() else {
+            return Vec::new();
+        };
+        let mut removed = Vec::new();
+        mounts.retain(|mount| {
+            if mount.binding.session_id == session_id {
+                mount.detached.send_replace(true);
+                removed.push(mount.clone());
+                false
+            } else {
+                true
+            }
+        });
+        drop(mounts);
+        if !removed.is_empty() {
+            self.duplex_ready.notify_waiters();
+        }
+        removed
+    }
 }
 
 struct Registration {
@@ -638,6 +672,155 @@ async fn container_binding(
     })
 }
 
+fn configured_chatbot_sled(sled: &ContainerIdentitySled) -> bool {
+    sled.principal_kind.as_deref() == Some("service")
+        && crate::identity_binding::control_plane_chatbot_session_id().as_deref()
+            == Some(sled.session_id.as_str())
+        && crate::identity_binding::configured_chatbot_key().as_deref()
+            == Some(sled.wireguard_pubkey.as_str())
+}
+
+fn stopped_lifecycle_method(plugin: &str, method: &str) -> bool {
+    plugin == "identity_sled" && matches!(method, "rename_container" | "touch_session")
+}
+
+/// Bind the configured chatbot from its committed sled while the native
+/// container is Stopped. Other identities still require a live init pin.
+async fn stopped_chatbot_binding(
+    sled: &ContainerIdentitySled,
+) -> Result<(ContainerBinding, IncusInstance)> {
+    ensure!(
+        sled.active && sled.is_anchored() && configured_chatbot_sled(sled),
+        "stopped lifecycle binding is reserved for the configured chatbot"
+    );
+    ensure!(
+        sled.expires_at
+            .is_none_or(|expiry| expiry == 0 || expiry > chrono::Utc::now().timestamp()),
+        "identity has expired"
+    );
+    let stored = sled
+        .instance
+        .as_ref()
+        .context("identity container unavailable")?;
+    ensure!(
+        crate::identity_binding::identity_instance_matches(sled, stored),
+        "identity container does not match"
+    );
+    let native = IncusRootRepairBackend::local();
+    let (metadata, _) = native.instance(&stored.name).await?;
+    let current = IncusPlugin::instance_from_native_metadata(metadata)?;
+    ensure!(
+        current.name == stored.name
+            && current.instance_type == "container"
+            && current.status == "Stopped"
+            && current.project.as_deref() == Some("default")
+            && current.location.as_deref() == Some("none")
+            && instance_uuid(&current)? == instance_uuid(stored)?
+            && crate::identity_binding::identity_instance_matches(sled, &current),
+        "stopped chatbot container does not match"
+    );
+    let host_user_namespace = NamespaceIdentity::read(std::process::id(), "user")?;
+    let host_pid_namespace = NamespaceIdentity::read(std::process::id(), "pid")?;
+    Ok((
+        ContainerBinding {
+            session_id: sled.session_id.clone(),
+            session_genesis: sled
+                .genesis
+                .clone()
+                .context("identity anchor unavailable")?,
+            native_name: stored.name.clone(),
+            native_uuid: instance_uuid(stored)?,
+            init_pid: 0,
+            init_start_ticks: 0,
+            init_user_namespace: NamespaceIdentity::read(std::process::id(), "user")?,
+            init_pid_namespace: NamespaceIdentity::read(std::process::id(), "pid")?,
+            host_user_namespace,
+            host_pid_namespace,
+        },
+        current,
+    ))
+}
+
+fn native_root_uid_from_idmap(instance: &IncusInstance) -> Result<u32> {
+    let raw = instance
+        .config
+        .as_ref()
+        .and_then(|config| config.get("volatile.idmap.current"))
+        .context("stopped chatbot idmap absent")?;
+    let entries: Vec<Value> = serde_json::from_str(raw).context("stopped chatbot idmap invalid")?;
+    let mut roots = entries.iter().filter_map(|entry| {
+        (entry["Isuid"] == true && entry["Nsid"] == 0)
+            .then(|| entry["Hostid"].as_u64())
+            .flatten()
+            .and_then(|uid| u32::try_from(uid).ok())
+    });
+    let root = roots
+        .next()
+        .context("stopped chatbot has no root mapping")?;
+    ensure!(
+        roots.next().is_none(),
+        "stopped chatbot root mapping is ambiguous"
+    );
+    Ok(root)
+}
+
+async fn chatbot_is_stopped(session_id: &str, catalog_dir: &Path, state_dir: &str) -> Result<bool> {
+    let sled = committed_sled(catalog_dir, state_dir, session_id).await?;
+    if !configured_chatbot_sled(&sled) {
+        return Ok(false);
+    }
+    let stored = sled
+        .instance
+        .as_ref()
+        .context("identity container unavailable")?;
+    let native = IncusRootRepairBackend::local();
+    let (metadata, _) = native.instance(&stored.name).await?;
+    let current = IncusPlugin::instance_from_native_metadata(metadata)?;
+    ensure!(
+        current.name == stored.name
+            && current.instance_type == "container"
+            && instance_uuid(&current)? == instance_uuid(stored)?
+            && crate::identity_binding::identity_instance_matches(&sled, &current),
+        "configured chatbot container does not match"
+    );
+    match current.status.as_str() {
+        "Running" => Ok(false),
+        "Stopped" => {
+            stopped_chatbot_binding(&sled).await?;
+            Ok(true)
+        }
+        status => anyhow::bail!("configured chatbot native status is {status}"),
+    }
+}
+
+pub(crate) async fn admit_stopped_chatbot_call(
+    catalog_dir: &Path,
+    caller: &VerifiedCaller,
+    plugin: &str,
+    method: &str,
+) -> Result<()> {
+    let state_dir = op_core::projection_shm::shm_state_dir();
+    let chatbot_session = crate::identity_binding::control_plane_chatbot_session_id();
+    let caller_is_chatbot = chatbot_session.as_deref() == Some(caller.session_id.as_str());
+    if caller_is_chatbot {
+        ensure!(
+            !chatbot_is_stopped(&caller.session_id, catalog_dir, &state_dir).await?
+                || stopped_lifecycle_method(plugin, method),
+            "stopped chatbot may only call identity_sled.rename_container or identity_sled.touch_session"
+        );
+        return Ok(());
+    }
+    if stopped_lifecycle_method(plugin, method) {
+        if let Some(session) = chatbot_session.as_deref() {
+            ensure!(
+                !chatbot_is_stopped(session, catalog_dir, &state_dir).await?,
+                "stopped lifecycle calls require the configured chatbot session"
+            );
+        }
+    }
+    Ok(())
+}
+
 async fn committed_sled(
     catalog_dir: &Path,
     state_dir: &str,
@@ -691,11 +874,28 @@ impl CallerAuthority for ContainerAuthority {
     async fn revalidate(&self) -> Result<()> {
         let sled =
             committed_sled(&self.catalog_dir, &self.state_dir, &self.binding.session_id).await?;
-        let current = container_binding(&self.identity_store, &sled).await?;
-        ensure!(
-            current == self.binding,
-            "identity container binding changed"
-        );
+        match container_binding(&self.identity_store, &sled).await {
+            Ok(current) if current == self.binding => {}
+            Ok(current)
+                if configured_chatbot_sled(&sled)
+                    && self.binding.init_pid == 0
+                    && current.session_id == self.binding.session_id
+                    && current.session_genesis == self.binding.session_genesis
+                    && current.native_name == self.binding.native_name
+                    && current.native_uuid == self.binding.native_uuid => {}
+            Ok(_) => anyhow::bail!("identity container binding changed"),
+            Err(_) if configured_chatbot_sled(&sled) => {
+                let (stopped, _) = stopped_chatbot_binding(&sled).await?;
+                ensure!(
+                    stopped.session_id == self.binding.session_id
+                        && stopped.session_genesis == self.binding.session_genesis
+                        && stopped.native_name == self.binding.native_name
+                        && stopped.native_uuid == self.binding.native_uuid,
+                    "identity container binding changed"
+                );
+            }
+            Err(error) => return Err(error),
+        }
         let identity =
             authored_identity(&self.catalog_dir, &self.state_dir, &self.binding.session_id).await?;
         ensure!(
@@ -761,6 +961,55 @@ async fn resolve_sled(
     });
     authority.revalidate().await?;
     Ok((VerifiedCaller::new(&identity, authority), binding))
+}
+
+async fn resolve_stopped_chatbot(
+    runtime: &Runtime,
+    state_dir: &str,
+    container: &str,
+) -> Result<(VerifiedCaller, ContainerBinding)> {
+    let session = crate::identity_binding::control_plane_chatbot_session_id()
+        .context("Malkovich service session is not configured")?;
+    let sled = committed_sled(runtime.catalog_dir(), state_dir, &session).await?;
+    let instance = sled
+        .instance
+        .as_ref()
+        .context("Malkovich has no bound container")?;
+    ensure!(
+        configured_chatbot_sled(&sled)
+            && crate::identity_binding::configured_chatbot_instance_matches(&sled, instance)
+            && (instance.name == container
+                || instance_uuid(instance).is_ok_and(|uuid| uuid == container)),
+        "stopped lifecycle mount is not the configured chatbot"
+    );
+    let (binding, _) = stopped_chatbot_binding(&sled).await?;
+    let identity = authored_identity(runtime.catalog_dir(), state_dir, &binding.session_id).await?;
+    ensure!(
+        binding.session_genesis == identity.claims().session_genesis,
+        "identity anchor changed during binding"
+    );
+    let authority = Arc::new(ContainerAuthority {
+        identity_store: runtime.identity_store().clone(),
+        catalog_dir: runtime.catalog_dir().to_path_buf(),
+        state_dir: state_dir.to_owned(),
+        binding: binding.clone(),
+        identity: identity.clone(),
+    });
+    authority.revalidate().await?;
+    Ok((VerifiedCaller::new(&identity, authority), binding))
+}
+
+async fn resolve_mount_identity(
+    runtime: &Runtime,
+    state_dir: &str,
+    container: &str,
+) -> Result<(VerifiedCaller, ContainerBinding)> {
+    match resolve_container(runtime, state_dir, container).await {
+        Ok(resolved) => Ok(resolved),
+        Err(error) => resolve_stopped_chatbot(runtime, state_dir, container)
+            .await
+            .with_context(|| format!("{error:#}")),
+    }
 }
 
 /// Resolve the service from its committed identity, not from either its
@@ -2232,10 +2481,15 @@ impl Drop for LocalMounts {
 async fn start_identity_mounts(runtime: Arc<Runtime>, spec: &FuseMountSpec) -> Result<LocalMounts> {
     let catalog_dir = runtime.catalog_dir().to_path_buf();
     let state_dir = op_core::projection_shm::shm_state_dir();
-    let (caller, binding) = resolve_container(&runtime, &state_dir, &spec.container).await?;
+    let (caller, binding) = resolve_mount_identity(&runtime, &state_dir, &spec.container).await?;
     let owner = match spec.call_owner_uid {
         Some(uid) => uid,
-        None => native_root_uid(binding.init_pid)?,
+        None if binding.init_pid != 0 => native_root_uid(binding.init_pid)?,
+        None => {
+            let native = IncusRootRepairBackend::local();
+            let (metadata, _) = native.instance(&binding.native_name).await?;
+            native_root_uid_from_idmap(&IncusPlugin::instance_from_native_metadata(metadata)?)?
+        }
     };
     let mut served = LocalMounts::empty(runtime.fuse_calls().clone());
     for (surface, mountpoint) in [
@@ -2421,13 +2675,97 @@ async fn current_specs(runtime: &Runtime) -> Vec<FuseMountSpec> {
 /// running (or not yet provisioned) at the previous pass.
 const RECONCILE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
 
+fn detach_owned_mount(path: &Path) {
+    let Ok(c_path) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else {
+        return;
+    };
+    // SAFETY: c_path is a valid NUL-terminated path for the duration of the call.
+    unsafe {
+        libc::umount2(c_path.as_ptr(), libc::MNT_DETACH);
+    }
+}
+
+/// Current configured-chatbot binding: Running pin when the container is up,
+/// otherwise the stopped lifecycle pin. Other identities are not resolved here.
+async fn current_chatbot_binding(runtime: &Runtime) -> Result<Option<ContainerBinding>> {
+    let Some(session) = crate::identity_binding::control_plane_chatbot_session_id() else {
+        return Ok(None);
+    };
+    let state_dir = op_core::projection_shm::shm_state_dir();
+    let sled = committed_sled(runtime.catalog_dir(), &state_dir, &session).await?;
+    if !configured_chatbot_sled(&sled) {
+        return Ok(None);
+    }
+    match container_binding(runtime.identity_store(), &sled).await {
+        Ok(binding) => Ok(Some(binding)),
+        Err(_) => Ok(Some(stopped_chatbot_binding(&sled).await?.0)),
+    }
+}
+
+fn chatbot_mount_stale(served: &ContainerBinding, expected: &ContainerBinding) -> bool {
+    served.native_name != expected.native_name || (served.init_pid == 0) != (expected.init_pid == 0)
+}
+
+/// Unmount the configured chatbot pair only when its served binding no longer
+/// matches the current native status or committed name. Other identities stay.
+async fn rebind_stale_chatbot_mounts(
+    runtime: &Runtime,
+    points: &mut Vec<PathBuf>,
+    served: &mut Vec<String>,
+) -> bool {
+    let expected = match current_chatbot_binding(runtime).await {
+        Ok(Some(binding)) => binding,
+        Ok(None) => return false,
+        Err(error) => {
+            tracing::warn!(
+                %error,
+                "FUSE reconciler: configured chatbot binding unavailable; leaving mounts unchanged"
+            );
+            return false;
+        }
+    };
+    let mounted = runtime.fuse_calls().mounts_for_session(&expected.session_id);
+    if mounted.is_empty()
+        || mounted
+            .iter()
+            .all(|mount| !chatbot_mount_stale(&mount.binding, &expected))
+    {
+        return false;
+    }
+    let removed = runtime
+        .fuse_calls()
+        .unregister_session(&expected.session_id);
+    let mut old_names = Vec::new();
+    let mut old_paths = Vec::new();
+    for mount in &removed {
+        detach_owned_mount(&mount.path);
+        if !old_names.contains(&mount.binding.native_name) {
+            old_names.push(mount.binding.native_name.clone());
+        }
+        if !old_paths.contains(&mount.path) {
+            old_paths.push(mount.path.clone());
+        }
+    }
+    served.retain(|name| !old_names.contains(name));
+    points.retain(|point| !old_paths.contains(point));
+    tracing::info!(
+        from = %old_names.join(","),
+        to = %expected.native_name,
+        stopped = expected.init_pid == 0,
+        "bridge-hosted FUSE remounting configured chatbot after status or name change"
+    );
+    true
+}
+
 /// Start every bridge-hosted mount pair: explicit `OP_FUSE_LOCAL_MOUNTS`
 /// specs plus auto-enumerated specs from committed sleds (explicit specs win
 /// per container). Bootstrap calls this after `Runtime::open` has run
 /// `adopt_identity_volumes`/`recover_startup`, so the committed projection is
 /// already indexed. A reconciler then rechecks every `RECONCILE_INTERVAL`, so
 /// a container started or provisioned after the bridge gets its mounts
-/// without a bridge restart. Known gap: a container that restarts keeps its
+/// without a bridge restart. The configured chatbot is remounted when its
+/// native status or committed name no longer matches the served binding.
+/// Known gap: another container that restarts keeps its
 /// (now failing-revalidation) mounts until bridge restart.
 pub(crate) async fn start_local_mounts(runtime: Arc<Runtime>) -> Result<LocalMounts> {
     let mut guard = LocalMounts::empty(runtime.fuse_calls().clone());
@@ -2458,7 +2796,9 @@ pub(crate) async fn start_local_mounts(runtime: Arc<Runtime>) -> Result<LocalMou
         loop {
             interval.tick().await;
             let specs = current_specs(&task_runtime).await;
-            if specs.iter().all(|spec| served.contains(&spec.container)) {
+            let rebound =
+                rebind_stale_chatbot_mounts(&task_runtime, &mut points, &mut served).await;
+            if !rebound && specs.iter().all(|spec| served.contains(&spec.container)) {
                 continue;
             }
             let mut added = LocalMounts::empty(task_runtime.fuse_calls().clone());
@@ -2499,9 +2839,22 @@ pub(crate) async fn invoke_bound(
     let sled = committed_sled(runtime.catalog_dir(), &state_dir, &caller.session_id)
         .await
         .map_err(|_| invocation_failure(operation, &state))?;
-    let binding = container_binding(runtime.identity_store(), &sled)
-        .await
-        .map_err(|_| invocation_failure(operation, &state))?;
+    let plugin = target.plugin_id.clone();
+    let method = target.method.clone();
+    let binding = match container_binding(runtime.identity_store(), &sled).await {
+        Ok(binding) => binding,
+        Err(_)
+            if configured_chatbot_sled(&sled)
+                && stopped_lifecycle_method(&plugin, &method)
+                && caller.session_id == sled.session_id =>
+        {
+            stopped_chatbot_binding(&sled)
+                .await
+                .map(|(binding, _)| binding)
+                .map_err(|_| invocation_failure(operation, &state))?
+        }
+        Err(_) => return Err(invocation_failure(operation, &state)),
+    };
     let identity = authored_identity(runtime.catalog_dir(), &state_dir, &caller.session_id)
         .await
         .map_err(|_| invocation_failure(operation, &state))?;
@@ -2538,8 +2891,6 @@ pub(crate) async fn invoke_bound(
         calls: runtime.fuse_calls().clone(),
         token,
     };
-    let plugin = target.plugin_id.clone();
-    let method = target.method.clone();
     let io = tokio::task::spawn_blocking(move || -> Result<Value> {
         let namespace = _3tched_fs::mounted::MountedNamespace::open_for_identity_mode(
             &mount.path,
