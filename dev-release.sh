@@ -110,8 +110,10 @@ engine=$repo/deploy/lib/golden/golden.sh
 # Pin only the existing native projection. Never discover new targets after
 # activation or reinterpret an arbitrary by-container disk as an identity.
 view_bindings() {
-    sudo -n incus --force-local --project default list --format=json | jq -r '
-        .[] | select(.type == "container" and .status == "Running")
+    sudo -n incus --force-local --project default list --format=json | jq -r \
+        --arg status "${1:-Running}" --arg target "${2:-}" '
+        .[] | select(.type == "container" and .status == $status)
+        | select($target == "" or .name == $target)
         | select(.expanded_devices["opdbus-views"] != null)
         | {type:"disk",source:("/run/mounts/by-container/"+.name+"/3tchedFS"),
            path:"/run/mounts/3tchedFS"} as $disk
@@ -143,13 +145,22 @@ view_generation() {
 reattach_view() {
     local c=$1 uuid=$2 uid=$3 old=$4 generation current second deadline=$((SECONDS + 180))
     local -a native=(sudo -n incus --force-local --project default)
-    until generation=$(view_generation "$c" "$uid" 2>/dev/null); do
+    # A stopped guest has no live mount namespace. Only defer an exact
+    # match of the original UUID, isolated mapping and persistent disk.
+    local pinned="$c"$'\t'"$uuid"$'\t'"$uid"
+    while :; do
+        current=$(view_bindings Stopped "$c") || return 1
+        if [[ $current == "$pinned" ]]; then
+            echo "$c: stopped during release, verified opdbus-views disk for next start"
+            return 0
+        fi
+        generation=$(view_generation "$c" "$uid" 2>/dev/null) && break
         ((SECONDS < deadline)) || { echo "$c: no attested replacement view" >&2; return 1; }
         sleep 2
     done
     [[ $generation != "$old" ]] || return 0
     current=$(view_bindings) || return 1
-    grep -Fxq -- "$c"$'\t'"$uuid"$'\t'"$uid" <<<"$current" ||
+    grep -Fxq -- "$pinned" <<<"$current" ||
         { echo "$c: native binding changed; refusing reattachment" >&2; return 1; }
     "${native[@]}" config device remove "$c" opdbus-views >/dev/null || return 1
     "${native[@]}" config device add "$c" opdbus-views disk \
