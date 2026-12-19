@@ -44,6 +44,8 @@ use crate::runtime::{
 // would resolve to src/desktop.rs, not src/runtime_fuse/desktop.rs.
 #[path = "runtime_fuse/desktop.rs"]
 mod desktop;
+#[path = "runtime_fuse/self_start.rs"]
+mod self_start;
 pub(crate) use desktop::DesktopBinding;
 
 const MAX_PREPARED_CALLS: usize = 1024;
@@ -385,7 +387,7 @@ async fn auto_specs(runtime: &Runtime) -> Vec<FuseMountSpec> {
     let mut names: Vec<String> = Vec::new();
     for sled in sessions
         .iter()
-        .filter(|sled| sled.active && sled.is_anchored())
+        .filter(|sled| (sled.active && sled.is_anchored()) || self_start::eligible(sled))
     {
         if let Some(instance) = &sled.instance {
             if !names.contains(&instance.name) {
@@ -685,7 +687,7 @@ fn stopped_lifecycle_method(plugin: &str, method: &str) -> bool {
 }
 
 /// Bind the configured chatbot from its committed sled while the native
-/// container is Stopped. Other identities still require a live init pin.
+/// container is Stopped. Isolated human guests have a separate self-start authority.
 async fn stopped_chatbot_binding(
     sled: &ContainerIdentitySled,
 ) -> Result<(ContainerBinding, IncusInstance)> {
@@ -693,6 +695,12 @@ async fn stopped_chatbot_binding(
         sled.active && sled.is_anchored() && configured_chatbot_sled(sled),
         "stopped lifecycle binding is reserved for the configured chatbot"
     );
+    lifecycle_binding(sled, false).await
+}
+
+async fn lifecycle_binding(
+    sled: &ContainerIdentitySled, starting: bool,
+) -> Result<(ContainerBinding, IncusInstance)> {
     ensure!(
         sled.expires_at
             .is_none_or(|expiry| expiry == 0 || expiry > chrono::Utc::now().timestamp()),
@@ -712,12 +720,12 @@ async fn stopped_chatbot_binding(
     ensure!(
         current.name == stored.name
             && current.instance_type == "container"
-            && current.status == "Stopped"
+            && (current.status == "Stopped" || (starting && current.status == "Running"))
             && current.project.as_deref() == Some("default")
             && current.location.as_deref() == Some("none")
             && instance_uuid(&current)? == instance_uuid(stored)?
             && crate::identity_binding::identity_instance_matches(sled, &current),
-        "stopped chatbot container does not match"
+        "native lifecycle container does not match"
     );
     let host_user_namespace = NamespaceIdentity::read(std::process::id(), "user")?;
     let host_pid_namespace = NamespaceIdentity::read(std::process::id(), "pid")?;
@@ -1870,14 +1878,22 @@ impl SettingsMount {
 
 struct FuseExecutor {
     runtime: Arc<Runtime>,
+    startup: Option<Arc<self_start::Startup>>,
     caller: VerifiedCaller,
     mount: uuid::Uuid,
     handle: tokio::runtime::Handle,
 }
 
+impl FuseExecutor {
+    fn start_only(&self) -> bool {
+        self.startup.as_ref().is_some_and(|s| s.live.get().is_none())
+    }
+}
+
 impl LocalExecutor for FuseExecutor {
     fn publication<'a>(&'a self, catalog: &'a str, generation: u64) -> _3tched_fs::publication::Pending<'a, Box<dyn _3tched_fs::publication::Source>> {
         Box::pin(async move {
+            if self.start_only() { return Err(libc::EACCES); }
             let calls = self.runtime.fuse_calls();
             let workspace = calls.binding_for_mount(self.mount)
                 .and_then(|binding| calls.select(&binding).ok())
@@ -1892,11 +1908,13 @@ impl LocalExecutor for FuseExecutor {
     /// A running chat turn publishes its live buffer to this mount's caller.
     /// The operation id is the one this mount allocated for the descriptor.
     fn progress(&self, operation_id: uuid::Uuid) -> Option<Vec<u8>> {
+        if self.start_only() { return None; }
         crate::chat_stream::snapshot(operation_id)
     }
     /// The mount's caller stopped waiting for its running call (the chat
     /// turn's browser went away). Only a running chat turn can stop early.
     fn cancel(&self, operation_id: uuid::Uuid) -> Result<(), CallError> {
+        if self.start_only() { return Err(CallError::Refused("guest is stopped".into())); }
         if crate::chat_stream::cancel(operation_id) {
             Ok(())
         } else {
@@ -1915,6 +1933,7 @@ impl LocalExecutor for FuseExecutor {
         Box<dyn Future<Output = Result<Box<dyn BoundDuplexStream>, CallError>> + Send + 'a>,
     > {
         Box::pin(async move {
+            if self.start_only() { return Err(CallError::Refused("guest is stopped".into())); }
             loop {
                 self.caller
                     .authority
@@ -2030,6 +2049,7 @@ impl LocalExecutor for FuseExecutor {
         stream: &str,
         declaration: &DuplexStreamDecl,
     ) -> Result<(), CallError> {
+        if self.start_only() { return Err(CallError::Refused("guest is stopped".into())); }
         self.handle.block_on(async {
             self.caller
                 .authority
@@ -2059,6 +2079,9 @@ impl LocalExecutor for FuseExecutor {
         method: &str,
         declaration: &MethodDecl,
     ) -> Result<(), CallError> {
+        if self.start_only() && (plugin, method) != ("identity_sled", "touch_session") {
+            return Err(CallError::Refused("guest is stopped".into()));
+        }
         self.handle.block_on(async {
             self.caller
                 .authority
@@ -2087,6 +2110,7 @@ impl LocalExecutor for FuseExecutor {
         schema_hash: &str,
         declaration: &MethodDecl,
     ) -> Result<Box<dyn BoundLocalCall>, CallError> {
+        if self.start_only() { return Err(CallError::Refused("guest is stopped".into())); }
         let (_, actual) = self
             .runtime
             .pinned_method(plugin, method)
@@ -2142,6 +2166,11 @@ impl LocalExecutor for FuseExecutor {
         operation_id: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<Value, CallError>> + Send + 'a>> {
         Box::pin(async move {
+            if self.start_only() && ((plugin_id, method_name) != ("identity_sled", "touch_session")
+                || arguments["session_id"].as_str() != Some(self.caller.session_id.as_str()))
+            {
+                return Err(CallError::Refused("only the bound guest may start itself".into()));
+            }
             let operation = uuid::Uuid::parse_str(operation_id)
                 .map_err(|_| CallError::Executor("operation id is not canonical".into()))?;
             let mut caller = self.caller.clone();
@@ -2522,7 +2551,14 @@ pub(crate) async fn runtime_directory(
 async fn start_identity_mounts(runtime: Arc<Runtime>, spec: &FuseMountSpec) -> Result<LocalMounts> {
     let catalog_dir = runtime.catalog_dir().to_path_buf();
     let state_dir = op_core::projection_shm::shm_state_dir();
-    let (caller, binding) = resolve_mount_identity(&runtime, &state_dir, &spec.container).await?;
+    let (caller, binding, startup) = match resolve_mount_identity(&runtime, &state_dir, &spec.container).await {
+        Ok((caller, binding)) => (caller, binding, None),
+        Err(error) => {
+            let (caller, binding, startup) = self_start::resolve(&runtime, &state_dir, &spec.container)
+                .await.with_context(|| format!("{error:#}"))?;
+            (caller, binding, Some(startup))
+        }
+    };
     let directory = if crate::identity_binding::control_plane_chatbot_session_id().as_deref()
         == Some(binding.session_id.as_str())
     {
@@ -2541,6 +2577,7 @@ async fn start_identity_mounts(runtime: Arc<Runtime>, spec: &FuseMountSpec) -> R
             native_root_uid_from_idmap(&IncusPlugin::instance_from_native_metadata(metadata)?)?
         }
     };
+    ensure!(startup.as_ref().is_none_or(|s| s.uid() == owner), "startup caller UID changed");
     let mut served = LocalMounts::empty(runtime.fuse_calls().clone());
     for (surface, mountpoint) in [
         (Surface::Our, spec.mount_3tched.clone()),
@@ -2558,6 +2595,7 @@ async fn start_identity_mounts(runtime: Arc<Runtime>, spec: &FuseMountSpec) -> R
         let mount_key = uuid::Uuid::new_v4();
         let exec: Arc<dyn LocalExecutor> = Arc::new(FuseExecutor {
             runtime: runtime.clone(),
+            startup: startup.clone(),
             caller: caller.clone(),
             mount: mount_key,
             handle: tokio::runtime::Handle::current(),
