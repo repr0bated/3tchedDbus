@@ -46,7 +46,9 @@ notebook_sync_act_apply() {
         install -D -m 0755 -o root -g root -- "$src/sv/$file" "$sv/$file" || return 1
     done
     if [[ -L $link ]]; then
-        "$ACT_SV" restart "$link" </dev/null || return 1
+        # The unit's check waits for a complete local capture, which can
+        # take longer than sv's default seven seconds.
+        "$ACT_SV" -w "${ACT_RESTART_WAIT:-90}" restart "$link" </dev/null || return 1
     elif [[ -e $link ]]; then
         warn "$link exists and is not a runsvdir link; $NOTEBOOK_SYNC_SV not enabled"
         return 1
