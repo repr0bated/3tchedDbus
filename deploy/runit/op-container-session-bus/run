@@ -1,0 +1,51 @@
+#!/bin/sh
+# Install as op-session-bus-<instance>/run. The instance label selects a
+# root-owned setting, never a socket path supplied by a D-Bus caller.
+exec 2>&1
+set -eu
+umask 077
+service=$(basename "$(pwd -P)")
+case "$service" in op-session-bus-?*) ;; *) exit 78 ;; esac
+setting=/etc/op-dbus/env/$service-runtime
+[ "$(realpath -e "$setting")" = "$setting" ] &&
+    [ "$(stat -c '%u:%g:%a:%h' "$setting")" = 0:0:600:1 ] || exit 78
+label=$(cat "$setting")
+case "$label" in ''|*[!0-9a-zA-Z_-]*) exit 78 ;; esac
+parent=/run/opdbus/ct
+dir=$parent/$label
+# A shifted guest sees only its own child. Keep the parent private on
+# the host, including during boot. Refuse an exposed listener.
+[ "$(realpath -e "$dir")" = "$dir" ] &&
+    [ "$(stat -c '%u:%g:%a' "$parent")" = 0:0:700 ] &&
+    [ "$(stat -c '%u:%g:%a' "$dir")" = 0:0:755 ] || exit 78
+socket=$dir/session-bus.sock
+[ ! -L "$socket" ] && { [ ! -e "$socket" ] || [ -S "$socket" ]; } || exit 78
+config=/run/opdbus/$service.conf
+tmp=$(mktemp /run/opdbus/.container-session.XXXXXXXX)
+trap 'rm -f -- "$tmp"' EXIT
+# Remapped clients need libdbus/GDBus anonymous transport negotiation.
+# No host activation directories, inherited system policy or shared plugin
+# listener. Only the identity's private session traffic belongs here.
+cat >"$tmp" <<EOF
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:path=$socket</listen>
+  <auth>EXTERNAL</auth>
+  <auth>ANONYMOUS</auth>
+  <allow_anonymous/>
+  <policy context="default">
+    <allow user="*"/>
+    <allow own="*"/>
+    <deny own_prefix="org.opdbus"/>
+    <allow send_destination="*"/>
+    <allow receive_sender="*"/>
+  </policy>
+  <limit name="max_connections_per_user">512</limit>
+  <limit name="max_completed_connections">2048</limit>
+</busconfig>
+EOF
+mv -fT "$tmp" "$config"
+rm -f -- "$socket"
+exec dbus-daemon --config-file="$config" --nofork --nopidfile

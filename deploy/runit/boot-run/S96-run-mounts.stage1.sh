@@ -20,10 +20,12 @@ mount --make-rshared /run/mounts
 # early in boot (the pool is on the cozo ublk disk), so test for the link, not
 # the directory it points to; only the name is needed here.
 install -d -o root -g root -m 0755 /run/opdbus /run/opdbus/bus
+# Each guest mounts only its runtime child. Keep sibling session sockets private on the host.
+install -d -o root -g root -m 0700 /run/opdbus/ct
 for c in /var/lib/incus/containers/*; do
 	[ -e "$c" ] || [ -L "$c" ] || continue
 	n=${c##*/}
-	install -d -o root -g root -m 0755 "/run/opdbus" "/run/opdbus/ct" \
+	install -d -o root -g root -m 0755 "/run/opdbus" \
 		"/run/opdbus/ct/$n" "/run/opdbus/ct/$n/bus" "/run/opdbus/ct/$n/tunnel"
 	install -d -o root -g root -m 0755 "/run/opdbus/ct/$n/tunnel-browser" /run/opdbus/tunnel-browser
 	# Host door tunnel dir (the chatbot's `tunnel` disk source; the host
@@ -39,7 +41,7 @@ done
 # historical label. Recreate those dirs after the Incus name becomes Malkovich.
 if [ -e /var/lib/incus/containers/Malkovich ] || [ -L /var/lib/incus/containers/Malkovich ] \
 	|| [ -e /var/lib/incus/containers/3tchedChatbot ] || [ -L /var/lib/incus/containers/3tchedChatbot ]; then
-	install -d -o root -g root -m 0755 "/run/opdbus" "/run/opdbus/ct" \
+	install -d -o root -g root -m 0755 "/run/opdbus" \
 		"/run/opdbus/ct/3tchedChatbot" "/run/opdbus/ct/3tchedChatbot/bus" \
 		"/run/opdbus/ct/3tchedChatbot/tunnel" "/run/opdbus/ct/3tchedChatbot/tunnel-browser"
 	install -d -o root -g root -m 0755 /run/opdbus/tunnel /run/opdbus/tunnel-browser
