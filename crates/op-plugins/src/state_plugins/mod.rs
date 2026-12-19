@@ -103,6 +103,7 @@ pub mod schema_tag_registry_methods;
 pub mod schemars_adapter;
 pub mod sdk_cli;
 pub mod service;
+pub mod session_bus;
 pub mod sessdecl;
 pub mod shared_unix_socket;
 pub mod shared_unix_socket_methods;
