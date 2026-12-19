@@ -146,6 +146,9 @@ wire_devices() { # name, operation
   dev_add "$n" runtime-run disk source=tmpfs: path=/run
   dev_add "$n" opdbus-run disk source="$RUNDIR" path=/run/mounts/opdbus shift=true
   dev_add "$n" plugins-bus disk source=/run/opdbus/bus path=/run/mounts/opdbus/bus readonly=true shift=true
+  # Full session bus, not a bind mount: the host runs one dbus-daemon per
+  # container (runit op-session-bus-<name>) on /run/opdbus/ct/$n/session-bus.sock,
+  # which the guest already sees at /run/opdbus/session-bus.sock via opdbus-run.
   # Outside /dev/shm: the guest init mounts its own tmpfs there. This source/path
   # pair is the one the host bridge admits (runtime_identity_native.rs).
   dev_add "$n" catalog disk source="$CATALOG" path=/var/lib/opdbus/plugin-blobs readonly=true shift=true
@@ -163,6 +166,9 @@ wire_devices() { # name, operation
   if [ "$2" = complete ]; then
     incus file push --uid 0 --gid 0 --mode 0600 - "$n/etc/op-dbus/env/OP_UI_LISTEN" <"$DIR/OP_UI_LISTEN" ||
       fail "could not write the UI door address into $n"
+    printf '%s' 'unix:path=/run/opdbus/session-bus.sock' |
+      incus file push --uid 0 --gid 0 --mode 0644 - "$n/etc/op-dbus/env/dbus-session-bus-address" ||
+      fail "could not write the session bus address into $n"
   fi
   if [ "$(incus config get "$n" user.opdbus.wireguard_public_key)" = "$CHATBOT_KEY" ] && [ -n "$CHATBOT_KEY" ]; then
     if [ -n "${OP_CHATBOT_TUNNEL_LEGACY:-}" ]; then
