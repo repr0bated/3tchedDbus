@@ -419,7 +419,26 @@ fn parsed_native(raw: &JsonValue) -> Result<IncusInstance> {
 }
 
 pub(super) fn binding_matches(pinned: &str, current: &str) -> bool {
-    op_cozo_store::clean_provision_instance_binding_matches(pinned, current)
+    let matches = op_cozo_store::clean_provision_instance_binding_matches(pinned, current);
+    if !matches && let (Ok(old), Ok(new)) = (
+        serde_json::from_str::<IncusInstance>(pinned),
+        serde_json::from_str::<IncusInstance>(current),
+    ) {
+        // Never log native config values, device arguments or identity material.
+        let changed = |name: &str| {
+            old.devices.iter().find(|d| d.name == name) != new.devices.iter().find(|d| d.name == name)
+        };
+        tracing::warn!(
+            name_changed = old.name != new.name,
+            devices_changed = old.devices != new.devices,
+            primary_view_changed = changed("opdbus-views"),
+            session_bus_changed = changed("session-bus"),
+            runtime_changed = changed("opdbus-run"),
+            catalog_changed = changed("catalog"),
+            "native binding no longer matches pinned receipt"
+        );
+    }
+    matches
 }
 async fn receipt(store: &IdentitySledStore, sid: &str) -> Result<Option<CleanProvisionReceipt>> {
     let cozo = store.cozo.clone();

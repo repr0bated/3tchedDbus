@@ -1365,6 +1365,14 @@ pub(crate) async fn dispatch(
             guard: Some(Box::new(lifetime)),
         }),
         Err(error) => {
+            if method == "touch_session" && !lifetime.effect.load(Ordering::Acquire) {
+                // Only compile-time messages are safe here. A dynamic native
+                // error can contain a whole instance or an identity document.
+                let reason = error.downcast_ref::<&'static str>().copied()
+                    .unwrap_or("native precondition failed");
+                tracing::warn!(operation = %engine.operation_id, reason,
+                    "identity startup refused before power change");
+            }
             let mut error = if lifetime.effect.load(Ordering::Acquire) {
                 RuntimeError::unknown(error)
             } else {
@@ -1833,7 +1841,12 @@ async fn prepare_identity_root_start(
     sled: &mut ContainerIdentitySled,
     effector: &IdentityStorageVerifier,
 ) -> anyhow::Result<Option<IdentityRootStartGuard>> {
-    if let Some(guard) = clean_provision::guard_start(store, expected, sled).await? {
+    if let Some(guard) = clean_provision::guard_start(store, expected, sled).await
+        .inspect_err(|error| {
+            let reason = error.downcast_ref::<&'static str>().copied()
+                .unwrap_or("native root verification failed");
+            tracing::warn!(reason, "identity lifecycle storage refusal");
+        })? {
         if let Some(device) = sled.btrfs_device.as_mut() {
             device.attached = true;
         }
@@ -1855,12 +1868,12 @@ async fn prepare_identity_root_start(
     let guard = if sled.instance.is_none() {
         None
     } else {
-        match physical_root::guard_start(store, expected, sled).await? {
+        match physical_root::guard_start(store, expected, sled).await.context("physical root proof failed")? {
             Some(guard) => Some(IdentityRootStartGuard::from(guard)),
-            None => match root_repair::guard_own_root_start(store, expected, sled).await? {
+            None => match root_repair::guard_own_root_start(store, expected, sled).await.context("repaired root proof failed")? {
                 Some(guard) => Some(IdentityRootStartGuard::from(guard)),
                 None => seed_provision::guard_start(store, expected, sled)
-                    .await?
+                    .await.context("seeded root proof failed")?
                     .map(IdentityRootStartGuard::from),
             },
         }
@@ -2210,14 +2223,16 @@ async fn lifecycle(
         "identity lifecycle requires an exact target"
     );
     engine.retain(store.lifecycle_lock(session).await.lock_owned().await);
-    let expected = load_revision(store, session).await?;
+    let expected = load_revision(store, session).await.context("lifecycle revision unavailable")?;
     let mut sled = revision_sled(&expected)?.context("identity session is absent")?;
     ensure!(
         sled.is_anchored() && sled.sealed_id.is_some(),
         "identity lifecycle requires existing credentials"
     );
-    admit_lifecycle_owner(engine, store, &sled).await?;
-    preflight_native_identity_effect().await?;
+    admit_lifecycle_owner(engine, store, &sled).await.inspect_err(|_| {
+        tracing::warn!(operation = %engine.operation_id, "initial lifecycle admission failed");
+    })?;
+    preflight_native_identity_effect().await.context("identity publication preflight failed")?;
     let guard = prepare_identity_root_start(
         store,
         &expected,
@@ -2234,7 +2249,7 @@ async fn lifecycle(
         "identity revision changed before lifecycle effect"
     );
     engine.revalidate().await?;
-    admit_lifecycle_owner(engine, store, &sled).await?;
+    admit_lifecycle_owner(engine, store, &sled).await.context("lifecycle owner changed before effect")?;
     if start {
         if let Some(bound) = &sled.instance {
             ensure!(
@@ -2243,7 +2258,7 @@ async fn lifecycle(
             );
             let before = IncusRootRepairBackend::local()
                 .default_project_state()
-                .await?;
+                .await.context("native inventory unavailable before power change")?;
             let instance = before
                 .instances
                 .iter()
