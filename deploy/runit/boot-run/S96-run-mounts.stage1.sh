@@ -35,3 +35,16 @@ for c in /var/lib/incus/containers/*; do
 	install -d -o root -g root -m 1777 "/run/opdbus/shm/$n"
 	install -d -o root -g root -m 0755 "/run/opdbus/shm/$n/opdbus" "/run/opdbus/shm/$n/opdbus/plugin-blobs"
 done
+# Sealed rename keeps the chatbot's pinned opdbus-run and shm sources on the
+# historical label. Recreate those dirs after the Incus name becomes Malkovich.
+if [ -e /var/lib/incus/containers/Malkovich ] || [ -L /var/lib/incus/containers/Malkovich ] \
+	|| [ -e /var/lib/incus/containers/3tchedChatbot ] || [ -L /var/lib/incus/containers/3tchedChatbot ]; then
+	install -d -o root -g root -m 0755 "/run/opdbus" "/run/opdbus/ct" \
+		"/run/opdbus/ct/3tchedChatbot" "/run/opdbus/ct/3tchedChatbot/bus" \
+		"/run/opdbus/ct/3tchedChatbot/tunnel" "/run/opdbus/ct/3tchedChatbot/tunnel-browser"
+	install -d -o root -g root -m 0755 /run/opdbus/tunnel /run/opdbus/tunnel-browser
+	install -d -o root -g root -m 0755 "/run/opdbus/shm"
+	install -d -o root -g root -m 1777 "/run/opdbus/shm/3tchedChatbot"
+	install -d -o root -g root -m 0755 "/run/opdbus/shm/3tchedChatbot/opdbus" \
+		"/run/opdbus/shm/3tchedChatbot/opdbus/plugin-blobs"
+fi

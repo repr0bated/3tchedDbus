@@ -1880,7 +1880,7 @@ pub(super) async fn upgrade(
         engine.verify_own(&old).await?;
         let (guard, native) = upgrade_stage(
             "verify current root",
-            native_attachment::proof(&plan.current, true).await,
+            native_attachment::proof(store, &plan.current, true).await,
         )?;
         engine.retain(guard);
         ensure!(
@@ -2225,7 +2225,7 @@ pub(super) async fn guard_start(
     current.root.id = journal.new_root_id;
     current.golden_subvolume_uuid = plan.new_seed_uuid;
     current.golden_seed_name = plan.new_seed_name;
-    let (guard, native) = native_attachment::proof(&current, false).await?;
+    let (guard, native) = native_attachment::proof(store, &current, false).await?;
     ensure!(
         identity_instance_matches(sled, &native),
         "upgraded native binding no longer matches identity"

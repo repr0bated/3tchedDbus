@@ -276,7 +276,12 @@ pub(super) fn validate_instance(
                         || (device["shift"] == "true"
                             && (device["path"] == "/run/mounts/opdbus"
                                 || device["path"] == "/opt/run-mounts/opdbus")
-                            && device["source"] == format!("/run/opdbus/ct/{instance_name}"))
+                            && (device["source"] == format!("/run/opdbus/ct/{instance_name}")
+                                // Sealed rename keeps the chatbot's pinned
+                                // historical opdbus-run source. Other identities
+                                // still require the current native name.
+                                || (configured_chatbot
+                                    && device["source"] == "/run/opdbus/ct/3tchedChatbot")))
                         // The container's own bridge-hosted container_bound
                         // view, shown at its standard path. Pinned to this
                         // instance's name so another identity's view is refused.
@@ -409,23 +414,39 @@ impl NativePlan {
     }
 }
 
+async fn current_plan_instance(
+    store: &IdentitySledStore,
+    plan: &NativePlan,
+) -> anyhow::Result<JsonValue> {
+    Ok(serde_json::from_str(
+        &rename::current_instance(
+            store,
+            &plan.session_id,
+            serde_json::to_string(&plan.instance)?,
+        )
+        .await?,
+    )?)
+}
+
 pub(super) async fn proof(
+    store: &IdentitySledStore,
     plan: &NativePlan,
     exact: bool,
 ) -> anyhow::Result<(clean_provision::storage::StorageGuard, IncusInstance)> {
     plan.validate()?;
+    let current_instance = current_plan_instance(store, plan).await?;
     let native = IncusRootRepairBackend::local();
-    let (raw, etag) = native.instance(native_name(&plan.instance)?).await?;
+    let (raw, etag) = native.instance(native_name(&current_instance)?).await?;
     if exact {
         ensure!(
-            raw == plan.instance && etag == plan.instance_etag,
+            raw == current_instance && etag == plan.instance_etag,
             "native definition or ETag changed"
         );
     } else {
         ensure!(
             clean_provision::binding_matches(
                 &serde_json::to_string(&IncusPlugin::instance_from_native_metadata(
-                    plan.instance.clone()
+                    current_instance.clone()
                 )?)?,
                 &serde_json::to_string(&IncusPlugin::instance_from_native_metadata(raw.clone())?)?
             ),
@@ -725,7 +746,7 @@ pub(super) async fn provision(
             && expected.operation_id == plan.expected_revision_operation_id,
         "native attachment revision changed"
     );
-    let (guard, instance) = proof(&plan, true).await?;
+    let (guard, instance) = proof(store, &plan, true).await?;
     if input.creation_mode == Mode::CreateSubsidiary {
         // Preparation may predate a release change. Recheck the installed
         // bytes against that exact creation, not today's selector.
@@ -827,7 +848,7 @@ pub(super) async fn provision(
     };
     validate_sled(&sled)?;
     engine.retain(guard);
-    let (final_guard, _) = proof(&plan, true).await?;
+    let (final_guard, _) = proof(store, &plan, true).await?;
     engine.retain(final_guard);
     admit_target(
         engine,
@@ -904,6 +925,8 @@ pub(super) async fn guard_start(
         return Ok(None);
     }
     let plan: NativePlan = serde_json::from_value(value)?;
+    let current_receipt =
+        rename::current_instance(store, &sled.session_id, receipt.instance_json.clone()).await?;
     ensure!(
         revision.revision >= receipt.committed_revision
             && sled.session_id == plan.session_id
@@ -912,13 +935,13 @@ pub(super) async fn guard_start(
                 .instance
                 .as_ref()
                 .is_some_and(|instance| clean_provision::binding_matches(
-                    &receipt.instance_json,
+                    &current_receipt,
                     &serde_json::to_string(instance).unwrap_or_default()
                 )),
         "native attachment receipt differs from identity"
     );
     seed_provision::target_key_is_registered(&sled.wireguard_pubkey).await?;
-    let (guard, instance) = proof(&plan, false).await?;
+    let (guard, instance) = proof(store, &plan, false).await?;
     let should_start = root_repair::decide_seeded_native_start(sled.active, &instance.status)?;
     Ok(Some(clean_provision::CleanRootGuard {
         should_start,
