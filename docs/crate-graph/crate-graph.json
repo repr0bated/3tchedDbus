@@ -810,8 +810,8 @@
           "op-chat-shell"
         ],
         "has_lib": true,
-        "rs_files": 302,
-        "loc": 183631,
+        "rs_files": 303,
+        "loc": 183778,
         "tests": 1077,
         "unsafe_refs": 326,
         "todo": 144,
@@ -2393,8 +2393,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-19T08:16:16Z",
-        "commit": "261e26d92691fa897f303d98042e8f087ea35f85",
+        "generated_at": "2026-12-19T08:20:22Z",
+        "commit": "8e962ca2e63ed9679aace985b9a25518b5775eaa",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -8250,7 +8250,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 3038
+        "loc": 3076
       }
     },
     {
@@ -8260,6 +8260,15 @@
         "crate": "op-grpc-bridge",
         "kind": "src",
         "loc": 225
+      }
+    },
+    {
+      "id": "mod:crates/op-grpc-bridge/src/runtime_fuse/self_start.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-grpc-bridge",
+        "kind": "src",
+        "loc": 109
       }
     },
     {
@@ -23162,6 +23171,12 @@
     {
       "src": "crate:op-grpc-bridge",
       "rel": "contains",
+      "dst": "mod:crates/op-grpc-bridge/src/runtime_fuse/self_start.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-grpc-bridge",
+      "rel": "contains",
       "dst": "mod:crates/op-grpc-bridge/src/runtime_guest.rs",
       "props": {}
     },
@@ -37869,6 +37884,14 @@
       "src": "mod:crates/op-grpc-bridge/src/runtime_fuse/desktop.rs",
       "rel": "imports",
       "dst": "crate:op-plugins",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-grpc-bridge/src/runtime_fuse/self_start.rs",
+      "rel": "imports",
+      "dst": "crate:op-core",
       "props": {
         "refs": 1
       }
