@@ -761,7 +761,8 @@
       "cap.software.chat-router.generation.recover@v1",
       "cap.software.chat-router.generation.start@v1",
       "identity_sled.write",
-      "openflow.read"
+      "openflow.read",
+      "session_bus.read"
     ]
   },
   "f2441300-5605-8b3b-1787-289e0a6cf393": {
