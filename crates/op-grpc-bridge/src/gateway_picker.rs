@@ -44,7 +44,22 @@ pub(super) async fn read(
         PICKER_MODELS => {
             let PickerModelsInput { provider } = PickerModelsInput::deserialize(args).map_err(decode)?;
             require_provider(ctx, method, &provider)?;
-            let listing = catalog_models(&provider).await.map_err(RuntimeError::before_effect)?;
+            let mut listing = catalog_models(&provider).await.map_err(RuntimeError::before_effect)?;
+            // Offer only what PickerSelect can commit for the committed mode's
+            // agent: an eligible API-key or OAuth profile targeting exactly that model.
+            // Discovery alone advertises models this identity cannot select.
+            if let Some(alias) = committed_picker_alias(ctx).await {
+                let document = read_config_document().await.map_err(RuntimeError::before_effect)?;
+                let current = binding(&document, &alias)?;
+                let selectable = |model: &str| selection_target(&document, current, &alias, &provider, model).is_some();
+                listing.models.retain(|model| selectable(model));
+                // Custom endpoints and subscription profiles need not appear in discovery.
+                for model in eligible_models(&document, &provider) {
+                    if !listing.models.contains(&model) && selectable(&model) {
+                        listing.models.push(model);
+                    }
+                }
+            }
             serde_json::to_value(listing).map_err(decode)
         }
         PICKER_SELECTION => {
@@ -121,16 +136,55 @@ pub(super) async fn select(
     Ok(json!({ "mode": mode, "provider": provider, "model": model }))
 }
 
+async fn committed_picker_alias(ctx: &BackendContext<'_>) -> Option<String> {
+    let context = project::current_chat_context(ctx).await.ok()?;
+    own_alias(ctx, context.mode).await.ok()
+}
+
+fn eligible_models(document: &Value, provider: &str) -> Vec<String> {
+    let mut models = Vec::new();
+    let Some(aliases) = document["providers"]["models"].get(provider).and_then(Value::as_object) else {
+        return models;
+    };
+    for (name, profile) in aliases {
+        if threetched::picker_profile_ref(&format!("{provider}.{name}")).is_none() {
+            continue;
+        }
+        if let Some(model) = eligible_model(provider, profile) {
+            if !models.iter().any(|entry| entry == model) {
+                models.push(model.to_owned());
+            }
+        }
+    }
+    models
+}
+
+// A dedicated route must never fall through to a shared-mode permission.
+fn dedicated_route(session_id: &str, alias: &str) -> Result<bool, RuntimeError> {
+    if !alias.starts_with("identity_") {
+        return Ok(false);
+    }
+    if super::identity_agent_alias(session_id).as_deref() != Some(alias) {
+        return Err(RuntimeError::denied("picker agent belongs to another identity"));
+    }
+    Ok(true)
+}
+
 async fn own_alias(ctx: &BackendContext<'_>, mode: ChatMode) -> Result<String, RuntimeError> {
     let (allowed, _) = project::allowed_modes(ctx).await.map_err(RuntimeError::before_effect)?;
     if !allowed.contains(&mode) {
         return Err(RuntimeError::denied("chat mode is not admitted for this identity"));
     }
-    if mode == ChatMode::UiRender {
-        let scope = subsidiary::resolve(ctx).await?;
-        return render_alias(ctx.runtime, ctx.caller, scope).await;
-    }
+    // Use exactly the same route as Turn, including the dedicated identity
+    // agent that takes precedence over every mode (even UI rendering).
     let alias = super::chat_agent_alias(ctx, mode).await.map_err(RuntimeError::before_effect)?;
+    if dedicated_route(&ctx.caller.session_id, &alias)? {
+        return Ok(alias);
+    }
+    if mode == ChatMode::UiRender {
+        // render_chat_alias already checked the owner or native subsidiary.
+        return Ok(alias);
+    }
     let kind = project::session_kind(ctx).await.map_err(RuntimeError::before_effect)?;
     let subsidiary = super::subsidiary_agent_alias(ctx).await.map_err(RuntimeError::before_effect)?;
     // A chat route can fall back to a shared agent. That is not ownership.
@@ -327,6 +381,16 @@ fn model_id(profile: &Value) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dedicated_picker_route_cannot_cross_sessions() {
+        let session = "c56fdfc5-8e90-9f48-cdf0-427472a1b3b3";
+        let alias = "identity_c56fdfc58e909f48cdf0427472a1b3b3";
+        assert!(matches!(dedicated_route(session, alias), Ok(true)));
+        assert!(dedicated_route("08141551-cf01-4eff-94d1-95794928cb83", alias).is_err());
+        assert!(dedicated_route(session, "identity_c56fdfc5").is_err());
+        assert!(matches!(dedicated_route(session, "ui_render"), Ok(false)));
+    }
 
     #[test]
     fn render_never_substitutes_a_host_agent_for_a_subsidiary_or_service() {
