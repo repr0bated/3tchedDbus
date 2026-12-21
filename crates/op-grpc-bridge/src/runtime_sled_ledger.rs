@@ -381,9 +381,11 @@ pub(crate) async fn append_from_tracker(
     let mutation = staged.mutation;
     let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<SledEntry>> {
         let plugin = staged.entry["plugin_id"].as_str().unwrap_or_default();
-        let personal =
-            crate::chat_mode_policy::personal_chat_turn(plugin, &staged.method, &staged.args)
-                || session_is_personal(&store, &staged.session)?;
+        let turn = crate::chat_mode_policy::personal_chat_turn(plugin, &staged.method, &staged.args);
+        let personal = match turn {
+            Some(personal) => personal,
+            None => session_is_personal(&store, &staged.session)?,
+        };
         if crate::chat_mode_policy::excluded_from_sled(
             personal,
             &staged.session,
@@ -394,12 +396,7 @@ pub(crate) async fn append_from_tracker(
         }
         // The same admission and privacy checks gate live awareness. Only
         // the sealed projection goes to the existing engine, never raw args.
-        let activity = if plugin == "chat_sdk" && staged.method == "Turn" {
-            if staged.args["keep_memory"] != true {
-                return Ok(None);
-            }
-            op_cognitive::ActivityType::Query
-        } else if matches!((plugin, staged.method.as_str()),
+        let activity = if turn.is_some() || matches!((plugin, staged.method.as_str()),
             ("ctl_plane_chatbot", "Chat") | ("chat_response", "submit_turn"))
         {
             op_cognitive::ActivityType::Query
@@ -604,6 +601,12 @@ pub(crate) async fn dispatch(
         collection.as_deref(),
     )
     .await
+    .inspect_err(|error| {
+        // Log the stage, never provider bodies, ledger text or credentials.
+        let status = error.downcast_ref::<reqwest::Error>().and_then(|err| err.status());
+        tracing::warn!(session_id = %input.session_id, ?status, stage = %error,
+            "session vectorization incomplete; retaining segments");
+    })
     .map_err(RuntimeError::unknown)?;
 
     let cleared = segments.clone();

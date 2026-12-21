@@ -712,7 +712,8 @@ impl ConversationBackend {
                 );
             }
             publish_snapshot(ctx, ctx.caller, snapshot).await?;
-            (human, pending, page.turns)
+            let history = if context.mode.keeps_thread() { page.turns } else { Vec::new() };
+            (human, pending, history)
         };
         let mut messages = Vec::with_capacity(history.len() + 1 + usize::from(recalled.is_some()));
         if let Some(content) = recalled {

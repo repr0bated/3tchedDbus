@@ -25,13 +25,17 @@ pub enum ChatMode {
     Accountability,
     /// The selected NotebookLM notebook is the partition.
     NotebookLm,
-    /// Rendering surface only: no memory is read or written in this mode.
-    /// This is the UI generator / "render a view" surface.
+    /// Thread history only; rendering does not grant namespace memory access.
     UiRender,
 }
 
 impl ChatMode {
-    /// Modes that carry memory at all.
+    /// Thread continuity is independent of namespace and vector access.
+    pub fn keeps_thread(self) -> bool {
+        self != ChatMode::Personal
+    }
+
+    /// Modes with a memory namespace.
     pub fn has_memory(self) -> bool {
         !matches!(self, ChatMode::UiRender)
     }

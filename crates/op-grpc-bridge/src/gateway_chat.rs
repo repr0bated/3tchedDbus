@@ -3,11 +3,9 @@
 //!
 //! The agent comes from the verified identity and the admitted mode; the
 //! client never names one. The ZeroClaw session comes from the identity and
-//! the chat id. Only the new user message is sent. Kept control-plane
-//! exchanges also populate the caller's private history. A turn sent without
-//! `keep_memory` has a session of its own, derived from its operation id too,
-//! which the bridge removes when the turn ends; `chat_sdk.ClearMemory`
-//! removes the chat's kept session. Each frame becomes a
+//! the chat id and mode. Only the new user message is sent. Non-Personal
+//! threads retain history. Personal turns get a single-use gateway session
+//! which the bridge removes on completion. Each frame becomes a
 //! typed AI SDK UI message stream part in the turn's live view
 //! (`chat_stream`). The
 //! gateway is reached on loopback only, with no token.
@@ -178,7 +176,7 @@ pub(crate) async fn turn(
             // A shell command the agent runs in this session comes back to the
             // bridge (`chat_shell`) and runs for this turn, under its tracker.
             live.bind_gateway(&session, &agent);
-            if !input.keep_memory {
+            if !input.mode.keeps_thread() {
                 fresh_session = Some((gateway, session.clone()));
             }
             let outcome = match crate::jev::admit(ctx, "user message", &input.message).await {
@@ -243,9 +241,7 @@ pub(crate) async fn turn(
     if output.status == TurnStatus::Complete {
         let validator = canvas_validator(ctx);
         output.view = crate::turn_view::build(&output.text, &calls, validator.as_ref());
-        if input.keep_memory
-            && input.mode == op_plugins::state_plugins::project::ChatMode::ControlPlane
-        {
+        if input.mode == op_plugins::state_plugins::project::ChatMode::ControlPlane {
             ctx.runtime.chat()
                 .record_gateway_turn(ctx, &chat.to_string(), &input.message, &output.text,
                     answering_agent.as_deref().context("completed turn has no gateway agent")?)
@@ -337,7 +333,9 @@ pub(crate) async fn complete(
 pub(crate) async fn reply(
     agent: &str,
     identity: &str,
-    chat: Uuid,
+    chat_id: &str,
+    context: &op_plugins::state_plugins::project::ResolvedChatContext,
+    operation: Uuid,
     message: &str,
 ) -> Result<String, String> {
     if !is_alias(agent) {
@@ -347,17 +345,28 @@ pub(crate) async fn reply(
         .map_err(|_| NOT_LOOPBACK.to_string())?;
     let live = crate::chat_stream::open(Uuid::new_v4());
     let mut progress = Progress::default();
-    match converse(
+    let keep = context.mode.keeps_thread();
+    let chat = chat_uuid(chat_id)
+        .unwrap_or_else(|| Uuid::new_v5(&SESSION_NAMESPACE, chat_id.as_bytes()));
+    let session = if keep {
+        retained_session(identity, chat, context.mode)
+    } else {
+        turn_session_id(identity, chat, operation)
+    };
+    let outcome = converse(
         gateway,
         agent,
-        &session_id(identity, chat),
+        &session,
         message,
         &live,
         &mut progress,
         TURN_TIMEOUT,
     )
-    .await
-    {
+    .await;
+    if !keep && delete_session(gateway, &session).await.is_err() {
+        tracing::warn!("could not remove single-use Personal gateway session");
+    }
+    match outcome {
         End::Done(done) => {
             let text = if done.full_response.is_empty() {
                 progress.text
@@ -484,8 +493,8 @@ async fn target(
         tracing::warn!(mode = ?input.mode, "chat agent alias is not a config key");
         return Err(NO_AGENT);
     }
-    let session = if input.keep_memory {
-        session_id(&ctx.caller.principal_id, chat)
+    let session = if input.mode.keeps_thread() {
+        retained_session(&ctx.caller.principal_id, chat, input.mode)
     } else {
         turn_session_id(&ctx.caller.principal_id, chat, ctx.operation_id)
     };
@@ -510,11 +519,20 @@ pub(crate) async fn clear_memory(
         .await?;
     let gateway = op_plugins::state_plugins::threetched::gateway_addr()
         .map_err(|_| RuntimeError::before_effect(anyhow!(NOT_LOOPBACK)))?;
-    let session = session_id(&ctx.caller.principal_id, chat);
-    let cleared = delete_session(gateway, &session).await.map_err(|error| {
-        tracing::warn!(error = %format!("{error:#}"), "chat memory was not cleared");
-        RuntimeError::unknown(anyhow!(NOT_CLEARED))
-    })?;
+    // Clear the former unpartitioned session too, but never read it: it
+    // could contain a Personal turn retained by an older client.
+    let identity = &ctx.caller.principal_id;
+    let mut cleared = delete_session(gateway, &session_id(identity, chat))
+        .await.map_err(RuntimeError::unknown)?;
+    for mode in crate::chat_mode_policy::ALL_MODES {
+        if mode.keeps_thread() {
+            cleared |= delete_session(gateway, &retained_session(identity, chat, mode))
+                .await.map_err(|error| {
+                    tracing::warn!(%error, "chat memory was not cleared");
+                    RuntimeError::unknown(anyhow!(NOT_CLEARED))
+                })?;
+        }
+    }
     let history = ctx.runtime.chat().clear_gateway_history(ctx, &chat.to_string())
         .await.map_err(RuntimeError::unknown)?;
     Ok(BackendOutcome {
@@ -576,6 +594,16 @@ fn chat_uuid(text: &str) -> Option<Uuid> {
     (text.len() == uuid::fmt::Hyphenated::LENGTH)
         .then(|| Uuid::try_parse(text).ok())
         .flatten()
+}
+
+/// A reused chat UUID must not transfer history to another mode or agent.
+fn retained_session(
+    identity: &str,
+    chat: Uuid,
+    mode: op_plugins::state_plugins::project::ChatMode,
+) -> String {
+    let partition = serde_json::to_vec(&mode).expect("chat mode is a wire string");
+    session_id(identity, Uuid::new_v5(&chat, &partition))
 }
 
 /// `op-` + UUIDv5 over the identity id, then the chat's canonical UUID (fixed
@@ -1185,7 +1213,7 @@ mod tests {
     }
 
     #[test]
-    fn a_turn_without_kept_memory_has_a_session_of_its_own() {
+    fn personal_turns_are_isolated_from_retained_modes() {
         let chat = Uuid::parse_str("6f1c2c4e-0a6b-4d8e-9b1f-2a3c4d5e6f70").unwrap();
         let first = Uuid::new_v4();
         let second = Uuid::new_v4();
@@ -1194,6 +1222,15 @@ mod tests {
         assert_eq!(own, turn_session_id("principal-a", chat, first));
         assert_ne!(own, turn_session_id("principal-a", chat, second));
         assert_ne!(own, session_id("principal-a", chat));
+        let mut retained = HashSet::new();
+        for mode in crate::chat_mode_policy::ALL_MODES {
+            if mode.keeps_thread() {
+                let session = retained_session("principal-a", chat, mode);
+                assert_ne!(own, session);
+                assert_ne!(session, retained_session("principal-b", chat, mode));
+                assert!(retained.insert(session));
+            }
+        }
         assert!(is_session(&session_id("principal-a", chat)));
         assert!(!is_session("op-../config"));
         assert!(!is_session("gw_op-6f1c2c4e-0a6b-4d8e-9b1f-2a3c4d5e6f70"));

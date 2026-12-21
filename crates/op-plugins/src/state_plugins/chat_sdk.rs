@@ -21,8 +21,7 @@ pub const TURN_METHOD: &str = "Turn";
 pub const TURN_CAPABILITY: &str = "cap.software.chat-sdk.turn@v1";
 pub const TURN_SUBID: &str = "obs.service.chat-sdk.turn@v1";
 
-/// Remove the memory a chat kept: the chat's ZeroClaw session, which holds
-/// the conversation of every turn sent with `keep_memory`.
+/// Remove the caller's retained conversation for this chat.
 pub const CLEAR_MEMORY_METHOD: &str = "ClearMemory";
 pub const CLEAR_MEMORY_SUBID: &str = "obs.service.chat-sdk.clear-memory@v1";
 
@@ -54,10 +53,8 @@ pub struct TurnInput {
     /// (`semantic_search_method`) are refused.
     #[serde(default)]
     pub semantic_search: bool,
-    /// Keep the chat's memory: the turn talks to the chat's own ZeroClaw
-    /// session, which holds every earlier turn sent with this on. Off, the
-    /// turn starts with no memory, in a session of its own that is removed
-    /// when the turn ends.
+    /// Retention hint. The bridge applies the admitted mode's policy:
+    /// every non-Personal thread keeps history; Personal turns start fresh.
     #[serde(default)]
     pub keep_memory: bool,
     /// The longest this turn may run, in seconds: 60 to 21600 (six hours).
@@ -197,7 +194,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn a_turn_without_options_starts_fresh_with_semantic_search_off() {
+    fn thread_memory_follows_mode_independently_of_semantic_search() {
         let input: TurnInput = serde_json::from_value(json!({
             "chat_id": "3f0c2b8e-4a51-4a8e-9d55-0f1e2d3c4b5a",
             "mode": "project",
@@ -205,7 +202,8 @@ mod tests {
         }))
         .unwrap();
         assert!(!input.semantic_search);
-        assert!(!input.keep_memory);
+        assert!(input.mode.keeps_thread());
+        assert!(!ChatMode::Personal.keeps_thread());
         assert_eq!(input.max_seconds, TURN_SECONDS_DEFAULT);
     }
 

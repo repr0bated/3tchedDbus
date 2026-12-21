@@ -310,7 +310,8 @@ pub async fn upsert_session_ledger(
             texts.push(point.text.as_str());
         }
         let (batch, tail) = remaining.split_at(texts.len());
-        let vectors = voyage.embed_batch(&texts, Some("document")).await?;
+        let vectors = voyage.embed_batch(&texts, Some("document")).await
+            .with_context(|| format!("embed ledger batch at offset {}", ids.len()))?;
         let mut structs = Vec::with_capacity(batch.len());
         let first = ids.len();
         for (point, vector) in batch.iter().zip(vectors) {
@@ -331,11 +332,12 @@ pub async fn upsert_session_ledger(
             structs.push(PointStruct::new(id.clone(), vector, payload));
             ids.push(id);
         }
+        register_ledger_batch(registry, batch, &ids[first..], &collection, voyage.model())
+            .with_context(|| format!("link ledger batch at offset {first}"))?;
         client
             .upsert_points(UpsertPointsBuilder::new(&collection, structs).wait(true))
             .await
-            .with_context(|| format!("upsert session ledger into '{collection}'"))?;
-        register_ledger_batch(registry, batch, &ids[first..], &collection, voyage.model())?;
+            .with_context(|| format!("publish ledger batch at offset {first}"))?;
         remaining = tail;
     }
     Ok((voyage.model().to_owned(), collection, ids))

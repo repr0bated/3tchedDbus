@@ -378,18 +378,15 @@ pub(crate) fn excluded_from_sled(
         || is_soul_write(method, args)
 }
 
-/// A `chat_sdk.Turn` in Personal mode. A turn carries its own mode, which its
-/// dispatch admits against the session's allowed modes before any effect, so
-/// a completed turn's mode is the admitted one. A mode that does not parse
-/// counts as Personal.
-pub(crate) fn personal_chat_turn(plugin: &str, method: &str, args: &Value) -> bool {
+/// The admitted turn supplies its own mode. Only other calls use the
+/// stored selection. Never infer non-Personal from an invalid turn.
+pub(crate) fn personal_chat_turn(plugin: &str, method: &str, args: &Value) -> Option<bool> {
     use op_plugins::state_plugins::chat_sdk;
-    plugin == chat_sdk::PLUGIN_NAME
-        && method == chat_sdk::TURN_METHOD
-        && args
-            .get("mode")
+    (plugin == chat_sdk::PLUGIN_NAME && method == chat_sdk::TURN_METHOD).then(|| {
+        args.get("mode")
             .and_then(|mode| serde_json::from_value::<ChatMode>(mode.clone()).ok())
-            .is_none_or(|mode| mode == ChatMode::Personal)
+            .is_none_or(|mode| !mode.keeps_thread())
+    })
 }
 
 #[cfg(test)]
@@ -439,6 +436,18 @@ mod tests {
             ChatMode::UiRender
         );
         assert!(!effective_mode_is_personal(None, SessionKind::Subsidiary));
+    }
+
+    #[test]
+    fn admitted_turn_mode_overrides_thread_options_not_namespace_privacy() {
+        for mode in ALL_MODES {
+            for keep in [true, false] {
+                let args = json!({"mode": mode, "keep_memory": keep});
+                assert_eq!(personal_chat_turn("chat_sdk", "Turn", &args), Some(mode == ChatMode::Personal));
+            }
+        }
+        assert_eq!(personal_chat_turn("chat_sdk", "Turn", &json!({})), Some(true));
+        assert_eq!(personal_chat_turn("other", "Turn", &json!({})), None);
     }
 
     #[test]

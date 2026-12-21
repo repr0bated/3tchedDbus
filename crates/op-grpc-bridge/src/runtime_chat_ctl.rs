@@ -109,9 +109,12 @@ impl ChatbotBackend {
             let chat_id = args.get("conversation_id").and_then(Value::as_str)
                 .filter(|id| !id.is_empty()).unwrap_or("control-plane");
             let context = crate::runtime_workspace::project::current_chat_context(ctx).await?;
-            let keep = context.mode == op_plugins::state_plugins::project::ChatMode::ControlPlane;
-            let recalled = if keep {
+            let keep = context.mode.keeps_thread();
+            if keep {
                 crate::chat_end::activity(ctx.runtime, ctx.caller, chat_id);
+            }
+            let control_plane = context.mode == op_plugins::state_plugins::project::ChatMode::ControlPlane;
+            let recalled = if control_plane {
                 super::recall::recall(ctx, &message).await
             } else {
                 None
@@ -121,12 +124,14 @@ impl ChatbotBackend {
             let text = crate::gateway_chat::reply(
                 &alias,
                 &ctx.caller.principal_id,
+                chat_id,
+                &context,
                 ctx.operation_id,
                 prompt.as_deref().unwrap_or(&message),
             )
             .await
             .map_err(|reason| anyhow::anyhow!(reason))?;
-            if keep {
+            if control_plane {
                 ctx.runtime.chat().record_gateway_turn(ctx, chat_id, &message, &text, &alias).await?;
             }
             return Ok(super::unchanged(
