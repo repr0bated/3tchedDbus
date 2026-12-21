@@ -58,6 +58,7 @@ static LEDGER_LOCK: Mutex<()> = Mutex::new(());
 pub(crate) struct SledEntry {
     session: String,
     method: String,
+    mutation: bool,
     args: Value,
     terminal_event_hash: Value,
     entry: Value,
@@ -126,14 +127,78 @@ fn ledger_dir(
         "sled session_id differs from its volume name"
     );
     let ledger = sled.join("ledger");
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .recursive(true)
-        .create(&ledger)?;
     Ok(Some(LedgerLocation {
         directory: ledger,
         chain_id,
     }))
+}
+
+fn writable_ledger(
+    store: &op_cozo_store::CozoGraphShuttle,
+    session: &str,
+) -> anyhow::Result<Option<LedgerLocation>> {
+    let Some(location) = ledger_dir(store, session)? else {
+        return Ok(None);
+    };
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(&location.directory)?;
+    Ok(Some(location))
+}
+
+fn segments(ledger: &std::path::Path, include_current: bool) -> anyhow::Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    for entry in std::fs::read_dir(&ledger)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if (include_current && name == CURRENT)
+            || (name.starts_with(FINALIZING_PREFIX) && name.ends_with(".jsonl"))
+        {
+            ensure!(
+                entry.file_type()?.is_file(),
+                "unexpected session segment type"
+            );
+            paths.push(entry.path());
+        }
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+/// Discover only the registered identities' filtered queues. Never replay
+/// raw Snowball records through a later schema or walk personal storage.
+pub(crate) fn pending_sessions(
+    store: &op_cozo_store::CozoGraphShuttle,
+) -> anyhow::Result<Vec<(String, std::time::Duration)>> {
+    let mut pending = Vec::new();
+    for identity in store.read_identity_recovery_snapshot()? {
+        if identity.record.is_none() {
+            continue;
+        }
+        let session = identity.session_id;
+        let inspect = || -> anyhow::Result<Option<std::time::Duration>> {
+            let Some(location) = ledger_dir(store, &session)? else {
+                return Ok(None);
+            };
+            if !location.directory.try_exists()? {
+                return Ok(None);
+            }
+            let mut latest = None;
+            for path in segments(&location.directory, true)? {
+                let modified = path.metadata()?.modified()?;
+                latest = Some(latest.map_or(modified, |time| std::cmp::max(time, modified)));
+            }
+            Ok(latest.map(|time| time.elapsed().unwrap_or_default()))
+        };
+        match inspect() {
+            Ok(Some(age)) => pending.push((session, age)),
+            Ok(None) => {}
+            Err(error) => tracing::warn!(%error, %session, "session ledger unavailable at startup"),
+        }
+    }
+    Ok(pending)
 }
 
 /// The container whose identity sled carries the Snowball ledger: the chatbot
@@ -246,6 +311,7 @@ pub(crate) fn entry_for(
     Some(SledEntry {
         session: caller.session_id.clone(),
         method: method.to_owned(),
+        mutation: declaration.side_effect != op_state_store::SideEffect::Read,
         args: audited,
         terminal_event_hash: entry["terminal_event_hash"].clone(),
         entry,
@@ -311,6 +377,8 @@ pub(crate) async fn append_from_tracker(
     let store = runtime.identity_store().clone();
     // `Ok(Some(entry))`: a Personal session's call, kept off the ledger and
     // recorded in that identity's personal store instead (`record_personal`).
+    let scheduler = runtime.clone();
+    let mutation = staged.mutation;
     let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<SledEntry>> {
         let plugin = staged.entry["plugin_id"].as_str().unwrap_or_default();
         let personal =
@@ -327,7 +395,7 @@ pub(crate) async fn append_from_tracker(
         let SledEntry {
             session, mut entry, ..
         } = staged;
-        let Some(location) = ledger_dir(&store, &session)? else {
+        let Some(location) = writable_ledger(&store, &session)? else {
             return Ok(None);
         };
         if let Some(chain_id) = location.chain_id {
@@ -344,8 +412,14 @@ pub(crate) async fn append_from_tracker(
             .append(true)
             .mode(0o600)
             .open(ledger.join(CURRENT))?;
+        let first_entry = file.metadata()?.len() == 0;
         file.write_all(&line)?;
         file.sync_data()?;
+        if first_entry {
+            std::fs::File::open(&ledger)?.sync_all()?;
+        }
+        drop(_guard);
+        crate::chat_end::committed(&scheduler, session, mutation);
         Ok(None)
     })
     .await;
@@ -423,39 +497,36 @@ pub(crate) async fn dispatch(
     let session = input.session_id.clone();
     // Start a finalization: later appends open a fresh current ledger, and an
     // interrupted earlier finalization is retried with this one.
-    let (segments, collection) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-        let location = ledger_dir(&store, &session)?.context("this identity has no sled ledger")?;
-        let ledger = location.directory;
-        {
-            let _guard = LEDGER_LOCK
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let current = ledger.join(CURRENT);
-            if current.exists() {
-                let target = ledger.join(format!(
-                    "{FINALIZING_PREFIX}{}.jsonl",
-                    uuid::Uuid::new_v4().simple()
-                ));
-                std::fs::rename(&current, &target)?;
-                std::fs::File::open(&ledger)?.sync_all()?;
+    let (segments, collection, _lease) =
+        tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+            let location =
+                writable_ledger(&store, &session)?.context("this identity has no sled ledger")?;
+            let ledger = location.directory;
+            // Manual and automatic closes can overlap. Own this identity's
+            // rotation through unlink, without blocking appends to the new file.
+            let lease = std::fs::File::open(&ledger)?;
+            lease
+                .try_lock()
+                .context("session ledger is already finalizing")?;
+            {
+                let _guard = LEDGER_LOCK
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let current = ledger.join(CURRENT);
+                if current.try_exists()? {
+                    let target = ledger.join(format!(
+                        "{FINALIZING_PREFIX}{}.jsonl",
+                        uuid::Uuid::new_v4().simple()
+                    ));
+                    std::fs::rename(&current, &target)?;
+                    std::fs::File::open(&ledger)?.sync_all()?;
+                }
             }
-        }
-        let mut segments = std::fs::read_dir(&ledger)?
-            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-            .filter(|path| {
-                path.file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| {
-                        name.starts_with(FINALIZING_PREFIX) && name.ends_with(".jsonl")
-                    })
-            })
-            .collect::<Vec<_>>();
-        segments.sort();
-        Ok((segments, location.chain_id))
-    })
-    .await
-    .map_err(|error| RuntimeError::before_effect(error.into()))?
-    .map_err(RuntimeError::before_effect)?;
+            Ok((segments(&ledger, false)?, location.chain_id, lease))
+        })
+        .await
+        .map_err(|error| RuntimeError::before_effect(error.into()))?
+        .map_err(RuntimeError::before_effect)?;
 
     let mut entries = Vec::new();
     for segment in &segments {
@@ -559,6 +630,7 @@ mod tracker_boundary_tests {
         SledEntry {
             session: SID.into(),
             method: "m".into(),
+            mutation: true,
             args: json!({}),
             terminal_event_hash: serde_json::to_value(hash.to_owned()).unwrap(),
             entry: json!({}),

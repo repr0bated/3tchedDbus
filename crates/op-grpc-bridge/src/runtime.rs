@@ -120,9 +120,14 @@ impl VerifiedCaller {
         &self,
         operation: Uuid,
     ) -> Result<&crate::runtime_fuse::SettingsMount, RuntimeError> {
-        self.settings_mount.as_ref()
-            .filter(|mount| !self.requires_checkpoint && self.checkpoint.is_none()
-                && self.parent_operation_id.is_none() && mount.admits(self, operation))
+        self.settings_mount
+            .as_ref()
+            .filter(|mount| {
+                !self.requires_checkpoint
+                    && self.checkpoint.is_none()
+                    && self.parent_operation_id.is_none()
+                    && mount.admits(self, operation)
+            })
             .ok_or_else(|| RuntimeError::denied("direct desktop settings mount required"))
     }
     pub(crate) fn private_scope(&self) -> StateScope {
@@ -243,7 +248,12 @@ impl RootRelease {
 impl Drop for Execution {
     fn drop(&mut self) {
         // The next caller must observe a genuinely released effect gate.
-        drop(self.guard.get_mut().expect("execution gate poisoned").take());
+        drop(
+            self.guard
+                .get_mut()
+                .expect("execution gate poisoned")
+                .take(),
+        );
         self.release.released.store(true, Ordering::Release);
         self.release.changed.notify_waiters();
     }
@@ -258,10 +268,9 @@ impl Execution {
             .guard
             .lock()
             .map_err(|_| RuntimeError::unknown(anyhow::anyhow!("execution gate poisoned")))?;
-        let mut dispatched = self
-            .dispatched
-            .lock()
-            .map_err(|_| RuntimeError::unknown(anyhow::anyhow!("execution dispatch log poisoned")))?;
+        let mut dispatched = self.dispatched.lock().map_err(|_| {
+            RuntimeError::unknown(anyhow::anyhow!("execution dispatch log poisoned"))
+        })?;
         if !dispatched.contains(&child_operation_id) {
             dispatched.push(child_operation_id);
         }
@@ -427,7 +436,12 @@ impl RuntimeError {
         let own = self.related_operation_ids.is_empty()
             && self.observed.is_none()
             && self.additional.is_empty();
-        if own && matches!(self.kind, ErrorKind::Denied | ErrorKind::Unsupported | ErrorKind::BeforeEffect) {
+        if own
+            && matches!(
+                self.kind,
+                ErrorKind::Denied | ErrorKind::Unsupported | ErrorKind::BeforeEffect
+            )
+        {
             self.kind = ErrorKind::BeforeEffect;
         }
         self
@@ -560,6 +574,7 @@ struct RuntimeInner {
     documents: Arc<RuntimeDocuments>,
     identity_store: Arc<CozoGraphShuttle>,
     chat: crate::runtime_chat::ChatRuntime,
+    sessions: crate::chat_end::Sessions,
     workspace: crate::runtime_workspace::WorkspaceRuntime,
     cognitive: crate::runtime_cognitive::CognitiveBackend,
     subsidiary: subsidiary::Stores,
@@ -659,9 +674,17 @@ impl Runtime {
         let network = crate::runtime_network::NetworkRuntime::new(documents.clone());
         // Never start accepting viewers with empty accounting after a crash.
         // An unavailable optional desktop must not prevent chat from starting.
-        let desktop = if core.catalog().plugin(op_plugins::state_plugins::browser_desktop::PLUGIN_NAME).is_some() {
+        let desktop = if core
+            .catalog()
+            .plugin(op_plugins::state_plugins::browser_desktop::PLUGIN_NAME)
+            .is_some()
+        {
             let store = identity_store.clone();
-            match tokio::task::spawn_blocking(move || crate::desktop_capacity::Capacity::recover(&store)).await {
+            match tokio::task::spawn_blocking(move || {
+                crate::desktop_capacity::Capacity::recover(&store)
+            })
+            .await
+            {
                 Ok(Ok(capacity)) => {
                     let counts = capacity.counters();
                     tracing::info!(
@@ -693,6 +716,7 @@ impl Runtime {
                 documents,
                 identity_store,
                 chat,
+                sessions: Default::default(),
                 workspace,
                 cognitive,
                 subsidiary: Default::default(),
@@ -708,6 +732,9 @@ impl Runtime {
         {
             tracing::info!("recovered configured self native-root upgrade");
         }
+        crate::chat_end::recover(&runtime)
+            .await
+            .context("recover pending session ledgers")?;
         Ok(runtime)
     }
     pub(crate) fn core(&self) -> &BridgeCore {
@@ -783,10 +810,10 @@ impl Runtime {
         operation_id: Uuid,
     ) -> Result<RuntimeResult, RuntimeError> {
         if caller.execution.is_some() {
-            return Err(
-                RuntimeError::denied("container-bound call requires a released execution root")
-                    .at_operation(operation_id),
-            );
+            return Err(RuntimeError::denied(
+                "container-bound call requires a released execution root",
+            )
+            .at_operation(operation_id));
         }
         let arguments = self.declared_arguments(plugin, method, arguments);
         caller
@@ -889,6 +916,9 @@ impl Runtime {
     }
     pub(crate) fn chat(&self) -> &crate::runtime_chat::ChatRuntime {
         &self.inner.chat
+    }
+    pub(crate) fn sessions(&self) -> &crate::chat_end::Sessions {
+        &self.inner.sessions
     }
     pub(crate) fn network(&self) -> &crate::runtime_network::NetworkRuntime {
         &self.inner.network
@@ -1014,7 +1044,13 @@ impl Runtime {
         &self,
         plugin: &str,
         method: &str,
-    ) -> Result<(crate::sealed_schema_reader::ManifestPinnedMethod, MethodDecl), RuntimeError> {
+    ) -> Result<
+        (
+            crate::sealed_schema_reader::ManifestPinnedMethod,
+            MethodDecl,
+        ),
+        RuntimeError,
+    > {
         let pinned = crate::sealed_schema_reader::read_manifest_pinned_method(
             self.catalog_dir(),
             plugin,
@@ -1184,11 +1220,15 @@ impl Runtime {
         method: &str,
         required: &str,
     ) -> Result<(), RuntimeError> {
-        self.authorize_chatbot_access(caller, Some((method, required))).await
+        self.authorize_chatbot_access(caller, Some((method, required)))
+            .await
     }
 
     /// A capability alone never establishes ownership of the configured chatbot.
-    pub(crate) async fn require_chatbot_owner(&self, caller: &VerifiedCaller) -> Result<(), RuntimeError> {
+    pub(crate) async fn require_chatbot_owner(
+        &self,
+        caller: &VerifiedCaller,
+    ) -> Result<(), RuntimeError> {
         self.authorize_chatbot_access(caller, None).await
     }
 
@@ -1213,13 +1253,17 @@ impl Runtime {
             let document = crate::admission::read_grant_document()?;
             let link = crate::grant_document::chatbot_owner(&document)
                 .map_err(|_| RuntimeError::denied("invalid chatbot ownership policy"))?;
-            let granted = || required.as_ref().is_some_and(|capability| {
-                crate::grant_document::capabilities_for_principal(&document, &principal)
-                    .contains(capability)
-            });
+            let granted = || {
+                required.as_ref().is_some_and(|capability| {
+                    crate::grant_document::capabilities_for_principal(&document, &principal)
+                        .contains(capability)
+                })
+            };
             let Some((owner, chatbot)) = link else {
                 if required.is_none() {
-                    return Err(RuntimeError::denied("configured chatbot human owner is required"));
+                    return Err(RuntimeError::denied(
+                        "configured chatbot human owner is required",
+                    ));
                 }
                 return if granted() {
                     Ok(())
@@ -1314,7 +1358,11 @@ impl Runtime {
 
     // A single catalog observation can check many plugins with the same
     // renderer grants. The caller must take them again before disclosure.
-    pub(crate) fn can_render_with_grants(&self, grants: &HashSet<String>, plugin: &str) -> Result<bool, RuntimeError> {
+    pub(crate) fn can_render_with_grants(
+        &self,
+        grants: &HashSet<String>,
+        plugin: &str,
+    ) -> Result<bool, RuntimeError> {
         // Desktop is never part of generated UI or a renderer's subscription.
         if plugin == op_plugins::state_plugins::browser_desktop::PLUGIN_NAME {
             return Ok(false);
@@ -1871,8 +1919,10 @@ impl Runtime {
         desktop: Option<&mut crate::runtime_desktop::Open>,
     ) -> Result<BackendOutcome, RuntimeError> {
         if plugin == op_plugins::state_plugins::browser_desktop::PLUGIN_NAME && method == "open" {
-            return desktop.ok_or_else(|| RuntimeError::unsupported_before_effect("desktop access denied"))?
-                .prepare(ctx, args).await;
+            return desktop
+                .ok_or_else(|| RuntimeError::unsupported_before_effect("desktop access denied"))?
+                .prepare(ctx, args)
+                .await;
         }
         if crate::runtime_desktop::policy::is_settings(plugin, method) {
             return crate::runtime_desktop::policy::set_mode(ctx, args).await;
@@ -1919,7 +1969,8 @@ impl Runtime {
             });
         }
         if crate::runtime_identity_owner::supports(plugin, method) {
-            let mut outcome = crate::runtime_identity_owner::dispatch(ctx, plugin, method, args).await?;
+            let mut outcome =
+                crate::runtime_identity_owner::dispatch(ctx, plugin, method, args).await?;
             if plugin == "identity_sled"
                 && matches!(method, "get_own_identity" | "provision_container")
                 && let Some(projection) = crate::runtime_desktop::initial_projection(ctx).await
@@ -2180,7 +2231,8 @@ mod tests {
     #[test]
     fn a_preflight_refusal_proves_no_effect_unless_it_carries_nested_evidence() {
         let operation = Uuid::new_v4();
-        let refusal = RuntimeError::denied("no unique configured connection").refused_before_effect();
+        let refusal =
+            RuntimeError::denied("no unique configured connection").refused_before_effect();
         assert!(refusal.proves_before_effect(operation, false));
         assert!(!refusal.proves_before_effect(operation, true));
 

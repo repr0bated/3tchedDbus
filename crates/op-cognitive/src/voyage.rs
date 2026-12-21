@@ -22,7 +22,7 @@ impl VoyageClient {
 
 #[derive(Serialize)]
 struct EmbeddingRequest<'a> {
-    input: Vec<&'a str>,
+    input: &'a [&'a str],
     model: &'a str,
     input_type: Option<&'a str>,
     /// Pinned to the shared-space dimension so callers always land in the same
@@ -75,9 +75,20 @@ impl VoyageClient {
 
     /// Embed text using Voyage API
     pub async fn embed(&self, text: &str, input_type: Option<&str>) -> Result<Vec<f32>> {
+        self.embed_batch(&[text], input_type)
+            .await?
+            .pop()
+            .context("Voyage API returned no embeddings")
+    }
+
+    pub(crate) async fn embed_batch(
+        &self,
+        input: &[&str],
+        input_type: Option<&str>,
+    ) -> Result<Vec<Vec<f32>>> {
         validate_voyage_credential_endpoint(&self.base_url, &self.api_key)?;
         let req = EmbeddingRequest {
-            input: vec![text],
+            input,
             model: &self.model,
             input_type,
             truncation: true,
@@ -115,25 +126,25 @@ impl VoyageClient {
             );
             bytes.extend_from_slice(&chunk);
         }
-        let resp: EmbeddingResponse =
+        let mut resp: EmbeddingResponse =
             serde_json::from_slice(&bytes).context("Failed to parse Voyage API response")?;
+        resp.data.sort_unstable_by_key(|item| item.index);
         ensure!(
-            resp.data.len() == 1 && resp.data[0].index == 0,
+            resp.data.len() == input.len()
+                && resp
+                    .data
+                    .iter()
+                    .enumerate()
+                    .all(|(index, item)| item.index == index),
             "Voyage returned an invalid embedding cardinality or index"
         );
         ensure!(
-            resp.data[0].embedding.len() == VoyageModel::SHARED_EMBEDDING_DIMS as usize
-                && resp.data[0]
-                    .embedding
-                    .iter()
-                    .all(|number| number.is_finite()),
+            resp.data.iter().all(|item| {
+                item.embedding.len() == VoyageModel::SHARED_EMBEDDING_DIMS as usize
+                    && item.embedding.iter().all(|number| number.is_finite())
+            }),
             "Voyage returned incompatible embedding dimensions or numeric values"
         );
-
-        resp.data
-            .into_iter()
-            .next()
-            .map(|d| d.embedding)
-            .context("Voyage API returned no embeddings")
+        Ok(resp.data.into_iter().map(|item| item.embedding).collect())
     }
 }

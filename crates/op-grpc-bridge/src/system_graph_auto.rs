@@ -49,7 +49,8 @@ fn is_graph_method(plugin: &str, method: &str) -> bool {
 /// Push point in `Runtime::call`: a call has reached `Completed`.
 /// Reads and the graph's own methods change no topology and do not push.
 pub(crate) fn after_completed(runtime: &Runtime, plugin: &str, method: &str) {
-    if is_graph_method(plugin, method) {
+    // Finalizing the ledger must not push a graph refresh that dirties it again.
+    if is_graph_method(plugin, method) || crate::runtime_sled_ledger::supports(plugin, method) {
         return;
     }
     let mutates = runtime

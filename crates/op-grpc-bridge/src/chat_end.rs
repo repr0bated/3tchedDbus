@@ -1,42 +1,33 @@
-//! The end of a chat is the point a session's Snowball ledger is vectorized.
-//!
-//! Owner rule (2026-12-14): a whole chat is one mutation. It is not vectorized
-//! per turn and not at logout (the identity may keep working elsewhere in the
-//! system). A chat ends when the same session starts another chat, or when it
-//! has had no turn for the idle limit, which also covers a user who closed the
-//! chat and left. The end calls `identity_sled.finalize_session` for the
-//! session through the admitted runtime path, so the ledger's entries (every
-//! tracked call of the identity since the last finalization, minus Personal and
-//! soul content, which never reach the sled) are embedded once.
-//!
-//! The idle limit is `OPDBUS_CHAT_IDLE_END_SECS` in the bridge environment,
-//! 900 seconds when unset. A finalization that fails leaves the ledger in place;
-//! the next chat end of that session retries it with the new entries.
+//! Session end belongs to the sled, not to a particular chat client. Only
+//! durable, schema-filtered tracker appends arm a worker. A chat switch ends
+//! the preceding session promptly; tool-only sessions finish on idle too.
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use anyhow::Context as _;
 use serde_json::json;
+use tokio::sync::Notify;
+use tokio::time::Instant;
 
 use crate::runtime::{Runtime, VerifiedCaller};
 
-const IDLE_ENV: &str = "OPDBUS_CHAT_IDLE_END_SECS";
 const DEFAULT_IDLE: Duration = Duration::from_secs(15 * 60);
 
-struct OpenChat {
-    chat_id: String,
-    generation: u64,
-    caller: VerifiedCaller,
+#[derive(Default)]
+pub(crate) struct Sessions(Mutex<HashMap<String, Pending>>);
+
+#[derive(Default)]
+struct Pending {
+    chat: Option<String>,
+    deadline: Option<Instant>,
+    dirty_since: Option<Instant>,
+    switch: bool,
+    worker: Option<Arc<Notify>>,
 }
 
-/// The open chat of each session, keyed by session id.
-static OPEN: LazyLock<Mutex<HashMap<String, OpenChat>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-static GENERATION: AtomicU64 = AtomicU64::new(0);
-
 fn idle_limit() -> Duration {
-    std::env::var(IDLE_ENV)
+    std::env::var("OPDBUS_CHAT_IDLE_END_SECS")
         .ok()
         .and_then(|value| value.trim().parse::<u64>().ok())
         .filter(|seconds| *seconds > 0)
@@ -44,68 +35,136 @@ fn idle_limit() -> Duration {
         .unwrap_or(DEFAULT_IDLE)
 }
 
-/// Record activity in `chat_id` for the caller's session. A different chat id
-/// than the session's open chat ends that chat now; this chat's idle clock
-/// restarts.
-pub(crate) fn activity(runtime: &Runtime, caller: &VerifiedCaller, chat_id: &str) {
-    let session = caller.session_id.clone();
-    let generation = GENERATION.fetch_add(1, Ordering::Relaxed) + 1;
-    let ended = {
-        let mut open = OPEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        open.insert(
-            session.clone(),
-            OpenChat {
-                chat_id: chat_id.to_owned(),
-                generation,
-                caller: caller.for_background(),
-            },
-        )
-        .filter(|previous| previous.chat_id != chat_id)
-    };
-    if let Some(previous) = ended {
-        tokio::spawn(finalize(runtime.clone(), previous, "new chat"));
+impl Sessions {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Pending>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
-    let runtime = runtime.clone();
-    let limit = idle_limit();
-    tokio::spawn(async move {
-        tokio::time::sleep(limit).await;
-        let ended = {
-            let mut open = OPEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            match open.get(&session) {
-                Some(chat) if chat.generation == generation => open.remove(&session),
-                _ => None,
-            }
-        };
-        if let Some(chat) = ended {
-            finalize(runtime, chat, "idle").await;
-        }
-    });
 }
 
-async fn finalize(runtime: Runtime, chat: OpenChat, reason: &'static str) {
-    let session_id = chat.caller.session_id.clone();
-    match runtime
+pub(crate) fn activity(runtime: &Runtime, caller: &VerifiedCaller, chat_id: &str) {
+    let mut sessions = runtime.sessions().lock();
+    let state = sessions.entry(caller.session_id.clone()).or_default();
+    if state.chat.as_deref().is_some_and(|old| old != chat_id) && state.dirty_since.is_some() {
+        state.switch = true;
+        if let Some(worker) = &state.worker {
+            worker.notify_one();
+        }
+    }
+    state.chat = Some(chat_id.to_owned());
+    state.deadline = Some(Instant::now() + idle_limit());
+    start_worker(runtime, &caller.session_id, state);
+}
+
+/// Reads are recorded too, but background status reads must not keep a
+/// completed work session alive indefinitely. One timer per active identity.
+pub(crate) fn committed(runtime: &Runtime, session: String, mutation: bool) {
+    schedule(runtime, session, idle_limit(), mutation);
+}
+
+fn schedule(runtime: &Runtime, session: String, delay: Duration, reset: bool) {
+    let mut sessions = runtime.sessions().lock();
+    let state = sessions.entry(session.clone()).or_default();
+    let now = Instant::now();
+    let since = *state.dirty_since.get_or_insert(now);
+    if reset || state.deadline.is_none() {
+        // Continuously mutating services also need a session boundary.
+        // Never split an active conversation to enforce a service window.
+        let deadline = now + delay;
+        state.deadline = Some(if state.chat.is_none() {
+            deadline.min(since + Duration::from_secs(3600).max(delay))
+        } else {
+            deadline
+        });
+    }
+    start_worker(runtime, &session, state);
+}
+
+fn start_worker(runtime: &Runtime, session: &str, state: &mut Pending) {
+    if state.worker.is_none() {
+        let wake = Arc::new(Notify::new());
+        state.worker = Some(wake.clone());
+        tokio::spawn(run(runtime.clone(), session.to_owned(), wake));
+    }
+}
+
+pub(crate) async fn recover(runtime: &Runtime) -> anyhow::Result<()> {
+    let store = runtime.identity_store().clone();
+    let pending =
+        tokio::task::spawn_blocking(move || crate::runtime_sled_ledger::pending_sessions(&store))
+            .await??;
+    for (session, age) in pending {
+        // Give startup time to publish the service mount before dispatch.
+        schedule(
+            runtime,
+            session,
+            idle_limit()
+                .saturating_sub(age)
+                .max(Duration::from_secs(15)),
+            false,
+        );
+    }
+    Ok(())
+}
+
+async fn run(runtime: Runtime, session: String, wake: Arc<Notify>) {
+    loop {
+        let wait = {
+            let mut sessions = runtime.sessions().lock();
+            let state = sessions.get_mut(&session).expect("worker owns its session");
+            let Some(deadline) = state.deadline else {
+                sessions.remove(&session);
+                return;
+            };
+            if state.switch || deadline <= Instant::now() {
+                if state.dirty_since.take().is_none() {
+                    sessions.remove(&session);
+                    return;
+                }
+                if !state.switch {
+                    state.chat = None;
+                }
+                state.switch = false;
+                state.deadline = None;
+                None
+            } else {
+                Some(deadline)
+            }
+        };
+        if let Some(deadline) = wait {
+            tokio::select! {
+                _ = tokio::time::sleep_until(deadline) => (),
+                _ = wake.notified() => (),
+            }
+            continue;
+        }
+        // Never keep a browser token, expired mount or a previous caller's
+        // authority alive to run an automated operation after disconnect.
+        if let Err(error) = finalize(&runtime, &session).await {
+            tracing::warn!(%error, session_id = %session, "session segments retained for recovery");
+            let mut sessions = runtime.sessions().lock();
+            let state = sessions.get_mut(&session).expect("worker owns its session");
+            state.dirty_since.get_or_insert_with(Instant::now);
+            state
+                .deadline
+                .get_or_insert_with(|| Instant::now() + idle_limit().max(Duration::from_secs(60)));
+        }
+    }
+}
+
+async fn finalize(runtime: &Runtime, session: &str) -> anyhow::Result<()> {
+    let caller = crate::runtime_fuse::resolve_chatbot_caller(runtime)
+        .await
+        .context("control-plane binding unavailable")?;
+    let done = runtime
         .call_nested(
-            &chat.caller,
+            &caller,
             "identity_sled",
             "finalize_session",
-            json!({ "session_id": session_id }),
+            json!({"session_id": session}),
         )
         .await
-    {
-        Ok(done) => tracing::info!(
-            session_id,
-            chat_id = %chat.chat_id,
-            reason,
-            vectorized = %done.result.get("vectorized").cloned().unwrap_or_default(),
-            "chat ended; session ledger vectorized"
-        ),
-        Err(error) => tracing::warn!(
-            %error,
-            session_id,
-            chat_id = %chat.chat_id,
-            reason,
-            "chat ended; session ledger not vectorized, kept for the next chat end"
-        ),
-    }
+        .map_err(|error| anyhow::anyhow!("{error}"))?;
+    tracing::info!(session_id = %session, vectorized = %done.result["vectorized"],
+        "session ledger vectorized");
+    Ok(())
 }

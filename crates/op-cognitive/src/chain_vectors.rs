@@ -292,40 +292,79 @@ pub async fn upsert_session_ledger(
         }
     }
     let mut ids = Vec::with_capacity(points.len());
-    let mut structs = Vec::with_capacity(points.len());
-    for point in points {
-        let vector = voyage.embed(&point.text, Some("document")).await?;
-        anyhow::ensure!(
-            vector.len() == VOYAGE_POINT_DIM
-                && vector.iter().all(|value| value.is_finite())
-                && vector.iter().any(|value| *value != 0.0),
-            "invalid Voyage-4 ledger embedding"
-        );
-        anyhow::ensure!(
-            !point.event_hash.is_empty(),
-            "ledger point requires the authoritative event hash"
-        );
-        let mut payload = point.payload.clone();
-        payload.insert("event_hash".into(), point.event_hash.clone().into());
-        payload.insert("text".into(), point.text.clone().into());
-        payload.insert("source".into(), "sled_ledger".into());
-        payload.insert("model_family".into(), VOYAGE_POINT_FAMILY.into());
-        payload.insert("dim".into(), vector.len().into());
+    // Bound both the embedding response and the Qdrant write for long
+    // tool-only sessions. The event hash remains the idempotency key.
+    let mut remaining = points;
+    while !remaining.is_empty() {
+        let mut bytes = 0;
+        let mut texts = Vec::with_capacity(32);
+        for point in remaining.iter().take(32) {
+            anyhow::ensure!(
+                !point.event_hash.is_empty(),
+                "ledger point requires the authoritative event hash"
+            );
+            if !texts.is_empty() && bytes + point.text.len() > 64 * 1024 {
+                break;
+            }
+            bytes += point.text.len();
+            texts.push(point.text.as_str());
+        }
+        let (batch, tail) = remaining.split_at(texts.len());
+        let vectors = voyage.embed_batch(&texts, Some("document")).await?;
+        let mut structs = Vec::with_capacity(batch.len());
+        let first = ids.len();
+        for (point, vector) in batch.iter().zip(vectors) {
+            anyhow::ensure!(
+                vector.len() == VOYAGE_POINT_DIM && vector.iter().any(|value| *value != 0.0),
+                "invalid Voyage-4 ledger embedding"
+            );
+            let mut payload = point.payload.clone();
+            payload.insert("event_hash".into(), point.event_hash.clone().into());
+            payload.insert("text".into(), point.text.clone().into());
+            payload.insert("source".into(), "sled_ledger".into());
+            payload.insert("model_family".into(), VOYAGE_POINT_FAMILY.into());
+            payload.insert("dim".into(), vector.len().into());
+            let id = ledger_point_id(&point.event_hash).to_string();
+            let payload: Payload = serde_json::Value::Object(payload)
+                .try_into()
+                .context("build ledger vector payload")?;
+            structs.push(PointStruct::new(id.clone(), vector, payload));
+            ids.push(id);
+        }
+        client
+            .upsert_points(UpsertPointsBuilder::new(&collection, structs).wait(true))
+            .await
+            .with_context(|| format!("upsert session ledger into '{collection}'"))?;
+        register_ledger_batch(registry, batch, &ids[first..], &collection, voyage.model())?;
+        remaining = tail;
+    }
+    Ok((voyage.model().to_owned(), collection, ids))
+}
+
+fn register_ledger_batch(
+    registry: &CozoGraphShuttle,
+    batch: &[LedgerPoint],
+    ids: &[String],
+    collection: &str,
+    model: &str,
+) -> Result<()> {
+    for (point, id) in batch.iter().zip(ids) {
         let mut links = vec![
-            ("collection".into(), collection.clone()),
-            ("embedding_model".into(), voyage.model().to_owned()),
+            ("collection".into(), collection.to_owned()),
+            ("embedding_model".into(), model.to_owned()),
+            ("source".into(), "sled_ledger".into()),
+            ("event_hash".into(), point.event_hash.clone()),
         ];
         for key in [
-            "source",
             "session_id",
             "actor_id",
-            "event_hash",
             "plugin_id",
             "method",
             "operation_id",
             "subid",
         ] {
-            if let Some(value) = payload
+            if let Some(value) = point
+                .payload
                 .get(key)
                 .and_then(|v| v.as_str())
                 .filter(|v| !v.is_empty())
@@ -333,29 +372,19 @@ pub async fn upsert_session_ledger(
                 links.push((key.to_owned(), value.to_owned()));
             }
         }
-        let id = ledger_point_id(&point.event_hash).to_string();
         registry.register_vector_point(
             &PointIndexEntry {
                 entity: format!("sled:event:{}", point.event_hash),
                 point_id: id.clone(),
-                collection: collection.clone(),
+                collection: collection.to_owned(),
                 model_family: VOYAGE_POINT_FAMILY.into(),
-                dim: vector.len(),
+                dim: VOYAGE_POINT_DIM,
                 chunker_ver: "sled-ledger-v1".into(),
             },
             &links,
         )?;
-        let payload: Payload = serde_json::Value::Object(payload)
-            .try_into()
-            .context("build ledger vector payload")?;
-        structs.push(PointStruct::new(id.clone(), vector, payload));
-        ids.push(id);
     }
-    client
-        .upsert_points(UpsertPointsBuilder::new(&collection, structs).wait(true))
-        .await
-        .with_context(|| format!("upsert session ledger into '{collection}'"))?;
-    Ok((voyage.model().to_owned(), collection, ids))
+    Ok(())
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
