@@ -25,7 +25,9 @@ pub enum ChatMode {
     Accountability,
     /// The selected NotebookLM notebook is the partition.
     NotebookLm,
-    /// Thread history only; rendering does not grant namespace memory access.
+    // The pinned description refers to namespace memory, not thread continuity.
+    /// Rendering surface only: no memory is read or written in this mode.
+    /// This is the UI generator / "render a view" surface.
     UiRender,
 }
 

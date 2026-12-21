@@ -53,8 +53,11 @@ pub struct TurnInput {
     /// (`semantic_search_method`) are refused.
     #[serde(default)]
     pub semantic_search: bool,
-    /// Retention hint. The bridge applies the admitted mode's policy:
-    /// every non-Personal thread keeps history; Personal turns start fresh.
+    // The admitted mode sets the effective value, not a client-supplied hint.
+    /// Keep the chat's memory: the turn talks to the chat's own ZeroClaw
+    /// session, which holds every earlier turn sent with this on. Off, the
+    /// turn starts with no memory, in a session of its own that is removed
+    /// when the turn ends.
     #[serde(default)]
     pub keep_memory: bool,
     /// The longest this turn may run, in seconds: 60 to 21600 (six hours).
