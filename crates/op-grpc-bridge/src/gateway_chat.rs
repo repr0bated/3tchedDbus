@@ -189,11 +189,20 @@ pub(crate) async fn turn(
                         .await
                         .map_err(RuntimeError::before_effect)?;
                     let _exchange = forma::chat(&agent, input.mode, ctx.operation_id);
+                    // The gateway receives text, not the browser's mode. Give the
+                    // generator the receipt contract before it chooses its tools.
+                    let render_request;
+                    let message = if input.mode == op_plugins::state_plugins::project::ChatMode::UiRender {
+                        render_request = format!("{RENDER_REQUEST}\n\n{}", input.message);
+                        render_request.as_str()
+                    } else {
+                        input.message.as_str()
+                    };
                     let end = converse(
                         gateway,
                         &agent,
                         &session,
-                        &input.message,
+                        message,
                         &live,
                         &mut progress,
                         limit,
@@ -1154,6 +1163,12 @@ fn shown(value: &Value) -> Value {
         Value::String(format!("[{size} bytes, not shown]"))
     }
 }
+
+const RENDER_REQUEST: &str = "UI render mode. Use the admitted json_render__list_components tool for the canvas catalog \
+and tracked read tools for any live facts. Use only the components and props that the catalog declares. \
+Draw the requested view in a ```spec fence with one JSON Patch per line: add /root with its element id, \
+then /elements/<id> with type, props and children for each element. A drawing without a tracked call cannot be displayed. \
+If a required tool is unavailable, explain what is missing instead of inventing results. Request:";
 
 /// Sent once when a render turn stops on a shell fence. Not a user message.
 const SPEC_RETRY: &str = "That bash block did not run. There is no shell here: get the facts by calling your tools, which the tracker runs. \
