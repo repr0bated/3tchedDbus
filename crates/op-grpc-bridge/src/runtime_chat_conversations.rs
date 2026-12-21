@@ -1,6 +1,8 @@
 //! Principal-private durable conversations and the native responder continuation.
 //! A submit commits the human turn before inference, and the real configured
 //! responder's authority is checked again before committing its answer.
+//! A kept gateway exchange is already complete: record the admitted text
+//! directly, without opening another inference or responder continuation.
 
 use super::{blocking, decode, observed, private_scope, unchanged};
 use crate::{
@@ -15,7 +17,9 @@ use op_cozo_store::{
 use op_plugins::state_plugins::{
     chat_response::{ChatTurn, ConversationSummary, MessageType, ResponseContent},
     chat_response_methods::*,
+    chat_sdk,
     json_render::chat_canvas::ChatCanvasValidator,
+    project::ChatMode,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -23,6 +27,10 @@ use std::{
     collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex},
 };
+
+const SNAPSHOT_WINDOW: (usize, usize) = (32, 64);
+// Cozo requires nonempty windows, even when a later append supplies the projection.
+const HEAD_WINDOW: (usize, usize) = (1, 1);
 
 #[derive(Clone)]
 struct PendingContinuation {
@@ -38,7 +46,7 @@ pub(super) struct ConversationBackend {
     pub(super) store: Arc<CozoGraphShuttle>,
     turns: TurnRegistry,
     owners: Mutex<HashMap<String, (VerifiedCaller, chrono::DateTime<chrono::Utc>)>>,
-    operation: tokio::sync::Mutex<()>,
+    pub(super) operation: tokio::sync::Mutex<()>,
     continuations: Mutex<HashMap<String, PendingContinuation>>,
     committed: Mutex<HashMap<String, (VerifiedCaller, ChatTurn)>>,
 }
@@ -98,32 +106,16 @@ impl ConversationBackend {
                 let input: StartConversationInput = decode(args)?;
                 let _guard = self.operation.lock().await;
                 ctx.caller.authority.revalidate().await?;
-                let caller = ctx.caller.clone();
+                let owner = turn_owner(ctx.caller);
                 let store = self.store.clone();
                 let (summary, snapshot) = blocking(move || {
-                    ensure!(
-                        store.count_principal_conversations(&caller.principal_id)? < 10000,
-                        "conversation quota exceeded"
-                    );
-                    let summary = build_conversation(NewConversation {
-                        principal_id: caller.principal_id,
-                        session_id: caller.session_id,
-                        session_genesis: caller.session_genesis,
-                        conversation_id: uuid::Uuid::now_v7().to_string(),
-                        title: input.title,
-                        started_at: now(),
-                    })?;
-                    let record = ChatConversationRecord {
-                        principal_id: summary.principal_id.clone(),
-                        conversation_id: summary.conversation_id.clone(),
-                        turn_count: 0,
-                        head_turn_hash: summary.head_turn_hash.clone(),
-                        revision: 0,
-                        conversation: serde_json::to_value(&summary)?,
-                    };
-                    let (_, snapshot) =
-                        store.insert_chat_conversation_and_snapshot(&record, 32, 64)?;
-                    Ok((summary, snapshot))
+                    create_conversation(
+                        &store,
+                        owner,
+                        uuid::Uuid::now_v7().to_string(),
+                        input.title,
+                        SNAPSHOT_WINDOW,
+                    )
                 })
                 .await
                 .map_err(RuntimeError::unknown)?;
@@ -310,6 +302,7 @@ impl ConversationBackend {
                         &ctx.caller.principal_id,
                         content,
                         view_hash,
+                        SNAPSHOT_WINDOW,
                     )
                     .await
                 {
@@ -339,13 +332,7 @@ impl ConversationBackend {
                 let revision = snapshot.revision;
                 // The asking session, captured when the turn opened, is the only
                 // authority for its private projection; never use response args.
-                ctx.runtime
-                    .publish_backend_state(
-                        &owner,
-                        "chat_response",
-                        BackendStateUpdate::Fields(snapshot_state(snapshot, &owner.principal_id)?),
-                        private_scope(&owner),
-                    )
+                publish_snapshot(ctx, &owner, snapshot)
                     .await
                     .map_err(|error| RuntimeError::unknown(error.into()))?;
                 // A ControlPlane turn (chatbot, subsidiary, or ordinary identity)
@@ -420,22 +407,44 @@ impl ConversationBackend {
         owner: &VerifiedCaller,
         decision_output: String,
     ) -> Result<()> {
+        let (conversation_id, goal_text, tools) = {
+            let continuations = self
+                .continuations
+                .lock()
+                .map_err(|_| anyhow::anyhow!("pending continuation lock poisoned"))?;
+            let Some(continuation) = continuations.get(turn_id) else {
+                return Ok(());
+            };
+            let request = &continuation.request;
+            if request.context.mode != ChatMode::ControlPlane {
+                return Ok(());
+            }
+            let goal_text = request
+                .messages
+                .iter()
+                .rev()
+                .find(|message| message.role == "user")
+                .map(|message| message.content.clone());
+            let tools = crate::chat_mode_policy::recorded_control_plane_tools(
+                &continuation.evidence,
+                &owner.session_id,
+            );
+            (request.conversation_id.clone(), goal_text, tools)
+        };
+        Self::record_episode(ctx, owner, &conversation_id, goal_text, decision_output, tools).await
+    }
+
+    async fn record_episode(
+        ctx: &BackendContext<'_>,
+        owner: &VerifiedCaller,
+        conversation_id: &str,
+        goal_text: Option<String>,
+        decision_output: String,
+        tools: Vec<String>,
+    ) -> Result<()> {
         use op_plugins::state_plugins::ctl_plane_chatbot_methods::{
             CompletedChatEpisode, build_completed_chat_episode,
         };
-        let Some(continuation) = self
-            .continuations
-            .lock()
-            .map_err(|_| anyhow::anyhow!("pending continuation lock poisoned"))?
-            .get(turn_id)
-            .cloned()
-        else {
-            return Ok(());
-        };
-        let request = continuation.request;
-        if request.context.mode != op_plugins::state_plugins::project::ChatMode::ControlPlane {
-            return Ok(());
-        }
         let store = ctx.runtime.identity_store().clone();
         let session = owner.session_id.clone();
         let (kind, name) =
@@ -443,18 +452,8 @@ impl ConversationBackend {
         let conversation_id = crate::chat_mode_policy::recorded_control_plane_conversation_id(
             kind,
             name.as_deref(),
-            &request.conversation_id,
+            conversation_id,
         )?;
-        let tools = crate::chat_mode_policy::recorded_control_plane_tools(
-            &continuation.evidence,
-            &owner.session_id,
-        );
-        let goal_text = request
-            .messages
-            .iter()
-            .rev()
-            .find(|message| message.role == "user")
-            .map(|message| message.content.clone());
         let now = chrono::Utc::now();
         let episode = build_completed_chat_episode(CompletedChatEpisode {
             scope: op_cozo_store::EpisodeScope {
@@ -475,6 +474,135 @@ impl ConversationBackend {
             .chat()
             .commit_episode(ctx.runtime, owner, episode)
             .await?;
+        Ok(())
+    }
+
+    /// Only the gateway's completed, kept ControlPlane branch and the native
+    /// control-plane Chat adapter call this. `agent` is the actual route used,
+    /// never an alias supplied by a client or looked up again after inference.
+    pub(super) async fn record_gateway_turn(
+        &self,
+        ctx: &BackendContext<'_>,
+        chat_id: &str,
+        message: &str,
+        answer: &str,
+        agent: &str,
+    ) -> Result<()> {
+        if message.trim().is_empty() {
+            return Ok(());
+        }
+        // Serialize both owners with ClearMemory in conversation → episode order.
+        let _guard = self.operation.lock().await;
+        let owner = ctx.caller;
+        let target = ctx.checkpoint_target;
+        match (target.plugin_id.as_str(), target.method.as_str()) {
+            (chat_sdk::PLUGIN_NAME, chat_sdk::TURN_METHOD) => {
+                ctx.runtime
+                    .require_capability(owner, crate::chat_mode_policy::CONTROL_PLANE_GRANT)
+                    .await?;
+            }
+            ("ctl_plane_chatbot", "Chat") => {}
+            _ => anyhow::bail!("not an admitted gateway chat"),
+        }
+        ctx.runtime
+            .authorize_nested(owner, &target.plugin_id, &target.method)
+            .await?;
+        let id = gateway_conversation_id(owner, chat_id);
+        // The complete episode belongs to the asking session even when its
+        // identity cannot author or read a separate chat_response transcript.
+        Self::record_episode(
+            ctx,
+            owner,
+            &id,
+            Some(message.to_owned()),
+            answer.to_owned(),
+            Vec::new(),
+        )
+        .await?;
+        for method in ["start_conversation", "submit_turn"] {
+            if let Err(error) = ctx.runtime.authorize_nested(owner, "chat_response", method).await {
+                if !error.is_denied() {
+                    return Err(error.into());
+                }
+                owner.authority.revalidate().await?;
+                tracing::debug!(operation = %ctx.operation_id, method, "chat_response not granted; kept scoped episode");
+                return Ok(());
+            }
+        }
+
+        let prompt = ResponseContent::HumanMessage { message: message.to_owned() };
+        validate_content(&prompt)?;
+        let response = if !answer.trim().is_empty()
+            && let Some(responder) = gateway_responder(ctx, agent).await?
+        {
+            let content = ResponseContent::UserResponse {
+                message: answer.to_owned(),
+                message_type: MessageType::Info,
+                related_actions: Vec::new(),
+                view: None,
+                ui_message_chunks: Vec::new(),
+            };
+            validate_content(&content)?;
+            Some((responder, content))
+        } else {
+            None
+        };
+
+        let prompts_only = response.is_none();
+        let store = self.store.clone();
+        let asking = turn_owner(owner);
+        let summary = blocking(move || {
+            if let Some(row) = store.get_chat_conversation(&asking.principal_id, &id)? {
+                let summary = decode_conversation(&row, &asking.principal_id)?;
+                ensure!(
+                    summary.session_id == asking.session_id
+                        && summary.session_genesis == asking.session_genesis,
+                    "gateway conversation belongs to another session"
+                );
+                return Ok(summary);
+            }
+            let title = prompts_only.then(|| "Gateway prompts (replies in scoped episodes)".into());
+            Ok(create_conversation(&store, asking, id, title, HEAD_WINDOW)?.0)
+        })
+        .await?;
+        let human = PendingTurn::for_human_message(
+            turn_owner(owner),
+            &summary.conversation_id,
+            summary.turn_count,
+        );
+        owner.authority.revalidate().await?;
+        let (_, snapshot) = if let Some((responder, content)) = response {
+            // The registry issues both the turn id and the single-use claim.
+            // No pending request is offered to the responder: the gateway has
+            // already supplied its answer for this exact operation.
+            responder.authority.revalidate().await?;
+            let pending = self.turns.open(
+                turn_owner(owner),
+                &summary.conversation_id,
+                summary.turn_count.checked_add(1).context("turn index exhausted")?,
+                &responder.principal_id,
+            )?;
+            let turn_id = pending.turn_id().to_owned();
+            let result: Result<_> = async {
+                let claim = self.turns.claim(&turn_id, &responder.principal_id)?;
+                self.commit(ctx, human, &owner.principal_id, prompt, None, HEAD_WINDOW).await?;
+                owner.authority.revalidate().await?;
+                responder.authority.revalidate().await?;
+                let committed = self
+                    .commit(ctx, pending, &responder.principal_id, content, None, SNAPSHOT_WINDOW)
+                    .await?;
+                claim.answered();
+                Ok(committed)
+            }
+            .await;
+            result.inspect_err(|_| self.turns.cancel(&turn_id))?
+        } else {
+            // Identity and subsidiary agents act as the asker. The sealed
+            // contract forbids a self-authored UserResponse; keep the real
+            // question only, without reserving an answer or inventing an agent.
+            self.commit(ctx, human, &owner.principal_id, prompt, None, SNAPSHOT_WINDOW).await?
+        };
+        publish_snapshot(ctx, owner, snapshot).await?;
         Ok(())
     }
 
@@ -523,6 +651,13 @@ impl ConversationBackend {
             "model": model,
         }))?;
         ensure!(!provider.is_empty(), "selected model is unconfirmed");
+        // Recall before committing this question, so it cannot recall itself.
+        // Untrusted reference text is neither an instruction nor a human turn.
+        let recalled = if context.mode == ChatMode::ControlPlane {
+            super::recall::recall(ctx, &input.message).await
+        } else {
+            None
+        };
         let (human, pending, history) = {
             let _guard = self.operation.lock().await;
             ctx.caller.authority.revalidate().await?;
@@ -555,6 +690,7 @@ impl ConversationBackend {
                         message: input.message.clone(),
                     },
                     None,
+                    SNAPSHOT_WINDOW,
                 )
                 .await;
             let (human, snapshot) = match committed {
@@ -575,17 +711,16 @@ impl ConversationBackend {
                     (ctx.caller.for_background(), pending.expires_at),
                 );
             }
-            ctx.runtime
-                .publish_backend_state(
-                    ctx.caller,
-                    "chat_response",
-                    BackendStateUpdate::Fields(snapshot_state(snapshot, &ctx.caller.principal_id)?),
-                    private_scope(ctx.caller),
-                )
-                .await?;
+            publish_snapshot(ctx, ctx.caller, snapshot).await?;
             (human, pending, page.turns)
         };
-        let mut messages = Vec::new();
+        let mut messages = Vec::with_capacity(history.len() + 1 + usize::from(recalled.is_some()));
+        if let Some(content) = recalled {
+            messages.push(ChatMessage {
+                role: "assistant".into(),
+                content,
+            });
+        }
         for row in history {
             let turn = decode_turn(row, &ctx.caller.principal_id)?;
             let role = if turn.content.is_human_message() {
@@ -1242,12 +1377,12 @@ impl ConversationBackend {
         Ok(())
     }
 
-    async fn snapshot(&self, principal: &str) -> Result<Value> {
+    pub(super) async fn snapshot(&self, principal: &str) -> Result<Value> {
         let store = self.store.clone();
         let principal = principal.to_owned();
         blocking(move || {
             snapshot_state(
-                store.snapshot_chat_responses(&principal, 32, 64)?,
+                store.snapshot_chat_responses(&principal, SNAPSHOT_WINDOW.0, SNAPSHOT_WINDOW.1)?,
                 &principal,
             )
         })
@@ -1261,6 +1396,7 @@ impl ConversationBackend {
         author: &str,
         content: ResponseContent,
         view_schema_hash: Option<String>,
+        window: (usize, usize),
     ) -> Result<(ChatTurn, ChatResponseSnapshot)> {
         let store = self.store.clone();
         let author = author.to_owned();
@@ -1313,13 +1449,94 @@ impl ConversationBackend {
                 pending.turn_id(),
                 pending.turn_index(),
                 &draft,
-                32,
-                64,
+                window.0,
+                window.1,
             )?;
             Ok((decode_turn(turn, &pending.owner.principal_id)?, snapshot))
         })
         .await
     }
+}
+
+/// Cozo's conversation key is principal-private, not session-private. Scope
+/// each component as a UUID namespace so opaque chat ids cannot change the
+/// boundaries, and use the same id for recording and clearing both owners.
+pub(super) fn gateway_conversation_id(owner: &VerifiedCaller, chat_id: &str) -> String {
+    const GATEWAY: uuid::Uuid = uuid::Uuid::from_u128(0xbbde094f_e5c4_477f_9842_f04d19e3d960);
+    [
+        owner.principal_id.as_str(),
+        owner.session_id.as_str(),
+        owner.session_genesis.as_str(),
+        chat_id,
+    ]
+    .into_iter()
+    .fold(GATEWAY, |scope, part| uuid::Uuid::new_v5(&scope, part.as_bytes()))
+    .to_string()
+}
+
+/// Only `control_plane` acts as the configured service (`identity_mcp`).
+/// The responder grant alone cannot attribute an unrelated agent's answer.
+async fn gateway_responder(ctx: &BackendContext<'_>, agent: &str) -> Result<Option<VerifiedCaller>> {
+    if agent != "control_plane" {
+        return Ok(None);
+    }
+    let responder = match ctx.runtime.configured_responder(ctx.caller).await {
+        Ok(responder) => responder,
+        Err(error) if error.is_denied() => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let bound = responder.principal_id != ctx.caller.principal_id
+        && crate::identity_binding::control_plane_chatbot_session_id().as_deref()
+            == Some(responder.session_id.as_str())
+        && crate::identity_binding::configured_chatbot_key().as_deref()
+            == Some(responder.claims().wireguard_pubkey.as_str());
+    Ok(bound.then_some(responder))
+}
+
+fn create_conversation(
+    store: &CozoGraphShuttle,
+    owner: TurnOwner,
+    conversation_id: String,
+    title: Option<String>,
+    window: (usize, usize),
+) -> Result<(ConversationSummary, ChatResponseSnapshot)> {
+    ensure!(
+        store.count_principal_conversations(&owner.principal_id)? < 10000,
+        "conversation quota exceeded"
+    );
+    let summary = build_conversation(NewConversation {
+        principal_id: owner.principal_id,
+        session_id: owner.session_id,
+        session_genesis: owner.session_genesis,
+        conversation_id,
+        title,
+        started_at: now(),
+    })?;
+    let record = ChatConversationRecord {
+        principal_id: summary.principal_id.clone(),
+        conversation_id: summary.conversation_id.clone(),
+        turn_count: 0,
+        head_turn_hash: summary.head_turn_hash.clone(),
+        revision: 0,
+        conversation: serde_json::to_value(&summary)?,
+    };
+    let (_, snapshot) = store.insert_chat_conversation_and_snapshot(&record, window.0, window.1)?;
+    Ok((summary, snapshot))
+}
+
+async fn publish_snapshot(
+    ctx: &BackendContext<'_>,
+    owner: &VerifiedCaller,
+    snapshot: ChatResponseSnapshot,
+) -> Result<(), RuntimeError> {
+    ctx.runtime
+        .publish_backend_state(
+            owner,
+            "chat_response",
+            BackendStateUpdate::Fields(snapshot_state(snapshot, &owner.principal_id)?),
+            private_scope(owner),
+        )
+        .await
 }
 
 #[derive(Deserialize)]

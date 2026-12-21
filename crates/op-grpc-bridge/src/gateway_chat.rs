@@ -3,13 +3,13 @@
 //!
 //! The agent comes from the verified identity and the admitted mode; the
 //! client never names one. The ZeroClaw session comes from the identity and
-//! the chat id, so nothing is stored. Only the new user message is sent,
-//! because ZeroClaw's session store is the conversation. A turn sent without
+//! the chat id. Only the new user message is sent. Kept control-plane
+//! exchanges also populate the caller's private history. A turn sent without
 //! `keep_memory` has a session of its own, derived from its operation id too,
 //! which the bridge removes when the turn ends; `chat_sdk.ClearMemory`
 //! removes the chat's kept session. Each frame becomes a
 //! typed AI SDK UI message stream part in the turn's live view
-//! (`chat_stream`), and this call's receipt is the turn's only record. The
+//! (`chat_stream`). The
 //! gateway is reached on loopback only, with no token.
 //!
 //! JEV admits the user message before the gateway connection (D2.3 step 3).
@@ -171,6 +171,7 @@ pub(crate) async fn turn(
     let live = crate::chat_stream::open_turn(ctx.operation_id, limit, input.semantic_search);
     let mut progress = Progress::default();
     let mut fresh_session = None;
+    let mut answering_agent = None;
     let end = match target(ctx, &input, chat).await {
         Err(reason) => End::Failed(reason.into()),
         Ok((gateway, agent, session)) => {
@@ -180,7 +181,7 @@ pub(crate) async fn turn(
             if !input.keep_memory {
                 fresh_session = Some((gateway, session.clone()));
             }
-            match crate::jev::admit(ctx, "user message", &input.message).await {
+            let outcome = match crate::jev::admit(ctx, "user message", &input.message).await {
                 Ok(crate::jev::Verdict::Admit) => {
                     ctx.caller
                         .authority
@@ -220,7 +221,9 @@ pub(crate) async fn turn(
                 }
                 Ok(crate::jev::Verdict::Refuse(reason)) => End::Refused(reason),
                 Err(_) => End::Refused("judgment unavailable".into()),
-            }
+            };
+            answering_agent = Some(agent);
+            outcome
         }
     };
     // A turn without kept memory leaves nothing behind in the gateway.
@@ -240,6 +243,15 @@ pub(crate) async fn turn(
     if output.status == TurnStatus::Complete {
         let validator = canvas_validator(ctx);
         output.view = crate::turn_view::build(&output.text, &calls, validator.as_ref());
+        if input.keep_memory
+            && input.mode == op_plugins::state_plugins::project::ChatMode::ControlPlane
+        {
+            ctx.runtime.chat()
+                .record_gateway_turn(ctx, &chat.to_string(), &input.message, &output.text,
+                    answering_agent.as_deref().context("completed turn has no gateway agent")?)
+                .await
+                .map_err(RuntimeError::unknown)?;
+        }
     }
     Ok(BackendOutcome {
         result: serde_json::to_value(output)?,
@@ -503,8 +515,10 @@ pub(crate) async fn clear_memory(
         tracing::warn!(error = %format!("{error:#}"), "chat memory was not cleared");
         RuntimeError::unknown(anyhow!(NOT_CLEARED))
     })?;
+    let history = ctx.runtime.chat().clear_gateway_history(ctx, &chat.to_string())
+        .await.map_err(RuntimeError::unknown)?;
     Ok(BackendOutcome {
-        result: serde_json::to_value(ClearMemoryOutput { cleared })?,
+        result: serde_json::to_value(ClearMemoryOutput { cleared: cleared || history })?,
         state: BackendStateUpdate::Unchanged,
         scope: ctx.caller.private_scope(),
         additional: Vec::new(),

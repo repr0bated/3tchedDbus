@@ -31,6 +31,8 @@ mod conversations;
 mod gateway_picker;
 #[path = "runtime_chat_ctl.rs"]
 mod ctl;
+#[path = "runtime_chat_recall.rs"]
+mod recall;
 pub(crate) struct ChatRuntime {
     documents: Arc<RuntimeDocuments>,
     registry: Arc<CozoGraphShuttle>,
@@ -84,6 +86,56 @@ impl ChatRuntime {
         self.chatbot.store.ensure_distinct_from(store)?;
         self.conversations.store.ensure_distinct_from(store)?;
         Ok(())
+    }
+
+    pub(crate) async fn record_gateway_turn(
+        &self,
+        ctx: &BackendContext<'_>,
+        chat_id: &str,
+        message: &str,
+        answer: &str,
+        agent: &str,
+    ) -> Result<()> {
+        self.conversations.record_gateway_turn(ctx, chat_id, message, answer, agent).await
+    }
+
+    pub(crate) async fn clear_gateway_history(
+        &self,
+        ctx: &BackendContext<'_>,
+        chat_id: &str,
+    ) -> Result<bool> {
+        let _turns = self.conversations.operation.lock().await;
+        let _episodes = self.chatbot.operation.lock().await;
+        ctx.caller.authority.revalidate().await?;
+        let conversation = conversations::gateway_conversation_id(ctx.caller, chat_id);
+        let scope = op_cozo_store::EpisodeScope {
+            principal_id: ctx.caller.principal_id.clone(),
+            session_id: ctx.caller.session_id.clone(),
+            session_genesis: ctx.caller.session_genesis.clone(),
+        };
+        let identities = ctx.runtime.identity_store().clone();
+        let episodes = self.episode_store();
+        let chats = self.conversations.store.clone();
+        let (removed, episode_snapshot) = blocking(move || {
+            let (kind, name) = crate::chat_mode_policy::session_identity(&identities, &scope.session_id)?;
+            let id = crate::chat_mode_policy::recorded_control_plane_conversation_id(
+                kind, name.as_deref(), &conversation,
+            )?;
+            let snapshot = episodes.clear_conversation_episodes(&scope, &id)?;
+            let removed = chats.clear_chat_conversation(&scope.principal_id, &conversation)?;
+            Ok((removed, snapshot))
+        }).await?;
+        let cleared = removed || episode_snapshot.is_some();
+        if let Some(snapshot) = episode_snapshot {
+            ctx.runtime.publish_backend_state(ctx.caller, "ctl_plane_chatbot",
+                BackendStateUpdate::Fields(ctl::episode_state(snapshot)?), private_scope(ctx.caller)).await?;
+        }
+        if removed {
+            let state = self.conversations.snapshot(&ctx.caller.principal_id).await?;
+            ctx.runtime.publish_backend_state(ctx.caller, "chat_response",
+                BackendStateUpdate::Fields(state), private_scope(ctx.caller)).await?;
+        }
+        Ok(cleared)
     }
 
     pub(crate) async fn commit_episode(

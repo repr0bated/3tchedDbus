@@ -555,6 +555,52 @@ impl CozoGraphShuttle {
         Ok(snapshot)
     }
 
+    /// Forget only the episodes projected from the selected kept chat.
+    pub fn clear_conversation_episodes(
+        &self,
+        scope: &EpisodeScope,
+        conversation_id: &str,
+    ) -> std::result::Result<Option<EpisodeSnapshot>, CozoError> {
+        validate_scope(scope)?;
+        let _guard = self.episode_transaction.lock()
+            .map_err(|_| error("chatbot episode owner is poisoned"))?;
+        self.runtime_document_preflight()?;
+        let tx = self.db.multi_transaction(true);
+        let rows = tx.run_script(
+            "?[episode_id, episode_json] := *ctl_plane_chatbot_episodes{principal_id, session_id, session_genesis, episode_id, episode_json}, principal_id = $principal, session_id = $session, session_genesis = $genesis",
+            params(scope, None),
+        ).map_err(|err| CozoError::Other(format!("episode lookup failed: {err}")))?;
+        let mut removed = 0_u64;
+        for row in rows.rows {
+            let [DataValue::Str(id), DataValue::Str(document)] = row.as_slice() else {
+                return Err(error("corrupt episode row"));
+            };
+            let episode: serde_json::Value = serde_json::from_str(document)?;
+            if episode["conversation_id"].as_str() != Some(conversation_id) {
+                continue;
+            }
+            tx.run_script(
+                "?[principal_id, session_id, session_genesis, episode_id] <- [[$principal, $session, $genesis, $episode]] :rm ctl_plane_chatbot_episodes {principal_id, session_id, session_genesis, episode_id}",
+                params(scope, Some(id)),
+            ).map_err(|err| CozoError::Other(format!("episode clear failed: {err}")))?;
+            removed += 1;
+        }
+        if removed == 0 {
+            commit_checked(&tx)?;
+            return Ok(None);
+        }
+        let (revision, count) = read_scope_state(&tx, scope)?;
+        write_scope_state(
+            &tx, scope,
+            revision.checked_add(1).ok_or_else(|| error("episode revision exhausted"))?,
+            count.checked_sub(removed).ok_or_else(|| error("invalid episode count"))?,
+        )?;
+        let snapshot = snapshot_in_transaction(&tx, scope, 32)?;
+        commit_checked(&tx)?;
+        self.sync_runtime_document_store()?;
+        Ok(Some(snapshot))
+    }
+
     /// Append one knowledge push to the scope. The store assigns `push_id`
     /// from the advanced scope revision; `source_id` inside the document is
     /// the caller's idempotency key and a duplicate is rejected.

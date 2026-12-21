@@ -765,6 +765,45 @@ impl CozoGraphShuttle {
         Ok((record, snapshot))
     }
 
+    /// Clear only the derived transcript for this principal's kept chat.
+    /// Turn ids, head and scope counts must change in the same transaction.
+    pub fn clear_chat_conversation(
+        &self,
+        principal_id: &str,
+        conversation_id: &str,
+    ) -> std::result::Result<bool, CozoError> {
+        validate_principal(principal_id)?;
+        validate_id(conversation_id)?;
+        let _guard = self.episode_transaction.lock()
+            .map_err(|_| error("chat_response owner is poisoned"))?;
+        self.runtime_document_preflight()?;
+        let tx = self.db.multi_transaction(true);
+        let Some(row) = get_conversation(&tx, principal_id, conversation_id)? else {
+            commit_checked(&tx)?;
+            return Ok(false);
+        };
+        let (revision, conversations, turns) = read_scope(&tx, principal_id)?;
+        let mut params = principal_params(principal_id);
+        params.insert("chat".into(), DataValue::Str(conversation_id.into()));
+        for script in [
+            "?[principal_id, turn_id] := *chat_response_turns{principal_id, conversation_id, turn_id}, principal_id = $principal, conversation_id = $chat :rm chat_response_turn_ids {principal_id, turn_id}",
+            "?[principal_id, conversation_id, turn_index] := *chat_response_turns{principal_id, conversation_id, turn_index}, principal_id = $principal, conversation_id = $chat :rm chat_response_turns {principal_id, conversation_id, turn_index}",
+            "?[principal_id, conversation_id] <- [[$principal, $chat]] :rm chat_response_conversations {principal_id, conversation_id}",
+        ] {
+            tx.run_script(script, params.clone())
+                .map_err(|err| CozoError::Other(format!("chat history clear failed: {err}")))?;
+        }
+        write_scope(
+            &tx, principal_id,
+            revision.checked_add(1).ok_or_else(|| error("chat_response revision exhausted"))?,
+            conversations.checked_sub(1).ok_or_else(|| error("invalid conversation count"))?,
+            turns.checked_sub(row.turn_count).ok_or_else(|| error("invalid turn count"))?,
+        )?;
+        commit_checked(&tx)?;
+        self.sync_runtime_document_store()?;
+        Ok(true)
+    }
+
     pub fn get_chat_conversation(
         &self,
         principal_id: &str,

@@ -91,6 +91,7 @@ impl ChatbotBackend {
                 .get("message")
                 .and_then(|value| value.as_str())
                 .map(str::to_owned)
+                .filter(|message| !message.trim().is_empty())
                 .or_else(|| {
                     args.get("messages")
                         .and_then(|value| value.as_array())
@@ -105,14 +106,29 @@ impl ChatbotBackend {
                 op_plugins::state_plugins::project::ChatMode::ControlPlane,
             )
             .await?;
+            let chat_id = args.get("conversation_id").and_then(Value::as_str)
+                .filter(|id| !id.is_empty()).unwrap_or("control-plane");
+            let context = crate::runtime_workspace::project::current_chat_context(ctx).await?;
+            let keep = context.mode == op_plugins::state_plugins::project::ChatMode::ControlPlane;
+            let recalled = if keep {
+                crate::chat_end::activity(ctx.runtime, ctx.caller, chat_id);
+                super::recall::recall(ctx, &message).await
+            } else {
+                None
+            };
+            let prompt = recalled.map(|history| format!("{history}\n\nCurrent request:\n{message}"));
+            ctx.caller.authority.revalidate().await?;
             let text = crate::gateway_chat::reply(
                 &alias,
                 &ctx.caller.principal_id,
                 ctx.operation_id,
-                &message,
+                prompt.as_deref().unwrap_or(&message),
             )
             .await
             .map_err(|reason| anyhow::anyhow!(reason))?;
+            if keep {
+                ctx.runtime.chat().record_gateway_turn(ctx, chat_id, &message, &text, &alias).await?;
+            }
             return Ok(super::unchanged(
                 ctx,
                 serde_json::json!({
@@ -422,7 +438,7 @@ fn bounded_limit(value: u32, default: usize, max: usize) -> Result<usize> {
     Ok(value)
 }
 
-fn decode_episode(row: &ScopedEpisodeRecord, scope: &EpisodeScope) -> Result<ReasoningEpisode> {
+pub(super) fn decode_episode(row: &ScopedEpisodeRecord, scope: &EpisodeScope) -> Result<ReasoningEpisode> {
     ensure!(
         &row.scope == scope,
         "episode owner differs from verified caller"
