@@ -1,10 +1,10 @@
 //! Descriptor table for schema-derived opaque duplex byte streams.
 //!
-//! `open(2)` is the accept operation. It is completed asynchronously when the
-//! identity-bound local executor or plugins-bus connection supplies an already-
-//! admitted transport, so the serialized FUSE dispatcher never waits for a
-//! browser connection. Every I/O operation revalidates the route locally or at
-//! the bridge and preserves the exact mounted identity and capability.
+//! `open(2)` completes immediately. The first browser-carrier open registers
+//! the guest consumer; later opens claim a connection the host has already
+//! pushed. The serialized FUSE dispatcher never waits for a browser
+//! connection. Every I/O operation revalidates the route locally or at the
+//! bridge and preserves the exact mounted identity and capability.
 
 use super::*;
 

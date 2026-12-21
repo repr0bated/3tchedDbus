@@ -64,6 +64,40 @@ impl Duplex {
         Arc::downgrade(&self.file)
     }
 
+    /// Block until the host pushes one browser-carrier notice on this already
+    /// open stream. The open itself does not wait for a connection.
+    pub fn wait_push(&self) -> io::Result<()> {
+        let fd = self.file.get_ref().as_raw_fd();
+        loop {
+            let mut byte = [0u8; 1];
+            match Self::read_fd(fd, &mut byte) {
+                Ok(0) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        "browser carrier closed",
+                    ));
+                }
+                Ok(_) => return Ok(()),
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    let mut pollfd = libc::pollfd {
+                        fd,
+                        events: libc::POLLIN,
+                        revents: 0,
+                    };
+                    // SAFETY: pollfd is initialized and fd stays owned by self.file.
+                    let result = unsafe { libc::poll(&mut pollfd, 1, -1) };
+                    if result < 0 {
+                        let error = io::Error::last_os_error();
+                        if error.kind() != io::ErrorKind::Interrupted {
+                            return Err(error);
+                        }
+                    }
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
     fn ioctl(fd: i32, command: u32) -> io::Result<()> {
         // SAFETY: command has no argument and fd remains owned by `self.file`.
         let result = unsafe { libc::ioctl(fd, command as libc::c_ulong) };

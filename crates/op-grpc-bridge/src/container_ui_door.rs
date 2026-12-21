@@ -59,6 +59,16 @@ pub(crate) trait UiNamespace: Send + Sync {
     }
     fn view(&self) -> Result<Value>;
     fn schema(&self, plugin: &str) -> Result<PluginSchema>;
+    /// One method's declaration, resolved through the mount's per-operation
+    /// index. The default falls back to the full schema; the guest mount
+    /// overrides it so a call never parses the whole sealed schema.
+    fn method_decl(&self, plugin: &str, method: &str) -> Result<MethodDecl> {
+        self.schema(plugin)?
+            .methods
+            .get(method)
+            .cloned()
+            .context("operation is not declared in the mounted catalog")
+    }
     fn call_view(&self) -> Result<Value> { self.view() }
     fn publication(&self, selection: Select) -> Result<Vec<u8>>;
     fn wait_publication(&self) -> Result<bool>;
@@ -108,6 +118,9 @@ impl UiNamespace for GuestNamespace {
     }
     fn schema(&self, plugin: &str) -> Result<PluginSchema> {
         self.mount.schema(plugin)
+    }
+    fn method_decl(&self, plugin: &str, method: &str) -> Result<MethodDecl> {
+        self.mount.method_decl(plugin, method)
     }
     fn call_view(&self) -> Result<Value> { self.mount.catalog_view().cloned() }
     fn publication(&self, selection: Select) -> Result<Vec<u8>> {
@@ -677,13 +690,16 @@ impl UiService {
         live: Option<LiveCall>,
     ) -> Result<(CallMethodResponse, Option<String>), Status> {
         let view = namespace.call_view().map_err(read_failed)?;
-        let schema = mounted_schema(namespace, &view, &plugin)?;
-        let declaration = schema
-            .methods
-            .get(&method)
-            .ok_or_else(|| Status::not_found("method is absent"))?;
-        check_capability(declaration, named.iter().map(String::as_str))?;
-        _3tched_fs::dispatch::validate_arguments(declaration, &arguments).map_err(|error| {
+        if view["objects"].get(&plugin).is_none() {
+            return Err(Status::not_found("plugin is absent from the container mount"));
+        }
+        // Per-operation index only: a call never parses the plugin's whole
+        // sealed schema to find one method's declaration.
+        let declaration = namespace
+            .method_decl(&plugin, &method)
+            .map_err(|_| Status::not_found("method is absent"))?;
+        check_capability(&declaration, named.iter().map(String::as_str))?;
+        _3tched_fs::dispatch::validate_arguments(&declaration, &arguments).map_err(|error| {
             if plugin == DESKTOP_STATE {
                 Status::invalid_argument("invalid desktop settings")
             } else {
@@ -758,6 +774,12 @@ impl UiService {
 }
 
 const DESKTOP_STATE: &str = op_plugins::state_plugins::browser_desktop::PLUGIN_NAME;
+
+/// The plugin whose sealed schema carries the chat picker surface
+/// (`threetched`'s `ui_surfaces`). Its schema frame goes first in a
+/// subscription's initial pass so the picker loads at the start of the
+/// session; every other plugin follows in view order.
+const PICKER_PLUGIN: &str = "threetched";
 
 fn admit_ui_call(plugin: &str, method: &str, mounted: bool) -> Result<(), Status> {
     if plugin == DESKTOP_STATE && (!mounted || method != "set_mode") {
@@ -871,7 +893,12 @@ impl PinnedUi {
         let _end = EndPublication(self.root.clone());
         loop {
             let plugins = if initial {
-                view_plugins(&view)?
+                let mut plugins = view_plugins(&view)?;
+                // Picker first, once, at the start of the session; the rest
+                // of the catalog follows in view order. Chat turns after this
+                // do not re-request the picker surface.
+                plugins.sort_by_key(|plugin| plugin != PICKER_PLUGIN);
+                plugins
             } else {
                 let pending = tokio::select! {
                     _ = tx.closed() => return Ok(()),
@@ -1667,29 +1694,56 @@ async fn require_mount_identity(
     next.run(request).await
 }
 
-/// Keep exactly one blocking `open(2)` accept in flight on this container's
-/// own mounted carrier.  A fresh namespace is opened for each connection so a
-/// remount can never silently move a waiting accept to another generation.
+/// Open this container's browser carrier once, then claim each connection the
+/// host pushes onto it. A fresh namespace is opened for each claim so a
+/// remount can never silently move the carrier to another generation.
 fn mounted_browser_carrier(
 ) -> Result<tokio::sync::mpsc::Receiver<Result<_3tched_fs::mounted::BrowserTls>>> {
     let (sender, receiver) = tokio::sync::mpsc::channel(1);
     // `Duplex` registers its descriptor with Tokio's reactor; the blocking
-    // accept thread must run inside the guest UI's runtime to construct it.
+    // carrier thread must run inside the guest UI's runtime to construct it.
     let runtime = tokio::runtime::Handle::current();
     std::thread::Builder::new()
         .name("3tched-browser-carrier".to_owned())
         .spawn(move || {
             let _runtime = runtime.enter();
             while !sender.is_closed() {
-                let accepted = (|| {
+                let opened = (|| {
+                    let namespace = crate::container_ui::open_own_mount(std::path::Path::new(
+                        crate::container_ui::UI_MOUNT,
+                    ))?;
+                    let control = namespace.open_browser_carrier()?;
+                    Ok::<_, anyhow::Error>((namespace, control))
+                })();
+                let Ok((_namespace, control)) = opened else {
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                    continue;
+                };
+                let claim = || {
                     let namespace = crate::container_ui::open_own_mount(std::path::Path::new(
                         crate::container_ui::UI_MOUNT,
                     ))?;
                     namespace.accept_browser_tls()
-                })();
-                let terminal = accepted.is_err();
-                if sender.blocking_send(accepted).is_err() || terminal {
-                    break;
+                };
+                loop {
+                    if sender.is_closed() || control.wait_push().is_err() {
+                        break;
+                    }
+                    // wait_push already consumed the notice. Retry the claim
+                    // so a still-queued connection is not left without one.
+                    let mut accepted = claim();
+                    for _ in 0..16 {
+                        if accepted.is_ok() || sender.is_closed() {
+                            break;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(15));
+                        accepted = claim();
+                    }
+                    if let Ok(accepted) = accepted
+                        && sender.blocking_send(Ok(accepted)).is_err()
+                    {
+                        return;
+                    }
                 }
             }
         })

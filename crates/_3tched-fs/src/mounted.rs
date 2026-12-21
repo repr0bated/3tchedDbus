@@ -519,21 +519,61 @@ impl MountedNamespace {
             .context("mounted view id absent")
     }
 
+    /// One method's declaration from the mount's per-operation index
+    /// (`operations/<method>/metadata.json`, the same small declaration the
+    /// call file itself is checked against). Resolving one method never
+    /// loads or parses the plugin's whole sealed schema.
     pub fn method_decl(&self, plugin: &str, method: &str) -> Result<MethodDecl> {
-        self.schema(plugin)?
-            .methods
-            .get(method)
-            .cloned()
-            .context("operation is not declared in the mounted catalog")
+        let decl = self.method_decl_indexed(plugin, &encode_component(method))?;
+        ensure!(
+            decl.name == method,
+            "mounted operation declaration mismatch"
+        );
+        Ok(decl)
     }
 
-    /// Accept the next admitted connection on one sealed duplex stream.
+    fn method_decl_indexed(&self, plugin: &str, encoded_method: &str) -> Result<MethodDecl> {
+        self.verify()?;
+        ensure!(
+            self.view["objects"].get(plugin).is_some(),
+            "plugin absent from mounted catalog"
+        );
+        let decl: MethodDecl = serde_json::from_value(
+            read_json(open_relative(
+                &self.root,
+                &format!(
+                    "plugins/{}/operations/{}/metadata.json",
+                    encode_component(plugin),
+                    encoded_method
+                ),
+                false,
+            )?)
+            .context("operation is not declared in the mounted catalog")?,
+        )
+        .context("operation is not declared in the mounted catalog")?;
+        ensure!(
+            encode_component(&decl.name) == encoded_method,
+            "mounted operation declaration mismatch"
+        );
+        self.verify()?;
+        Ok(decl)
+    }
+
+    /// Claim one already-pushed connection on a sealed duplex stream.
     ///
-    /// `open(2)` is the accept operation and may wait in the FUSE daemon. The
-    /// stream declaration and mount binding are checked on both sides; no
-    /// identity, route, or conversation selector is supplied through this API.
+    /// `open(2)` returns immediately. The host pushes a notice on the carrier
+    /// opened by [`Self::open_browser_carrier`]; this claim then takes that
+    /// connection. No identity, route, or conversation selector is supplied
+    /// through this API.
     pub fn accept_duplex(&self, plugin: &str, stream: &str) -> Result<crate::duplex::Duplex> {
         self.accept_stream(plugin, stream).map(|(stream, _)| stream)
+    }
+
+    /// Open this container's browser carrier once. The host completes the
+    /// open immediately and later pushes admitted connections onto it.
+    pub fn open_browser_carrier(&self) -> Result<crate::duplex::Duplex> {
+        self.accept_stream("browser_carrier", "browser_tls")
+            .map(|(stream, _)| stream)
     }
 
     pub fn accept_browser_tls(&self) -> Result<BrowserTls> {
@@ -757,20 +797,18 @@ impl MountedNamespace {
             .keys()
             .find(|name| encode_component(name) == parts[1])
             .context("path plugin is absent from pinned catalog")?;
-        let schema = self.schema(plugin)?;
-        let (method, decl) = schema
-            .methods
-            .iter()
-            .find(|(name, _)| encode_component(name) == parts[3])
+        let decl = self
+            .method_decl_indexed(plugin, parts[3])
             .context("path operation is absent from pinned schema")?;
-        dispatch::validate_arguments(decl, &arguments)?;
+        let method = decl.name.as_str();
+        dispatch::validate_arguments(&decl, &arguments)?;
         crate::store::render_arguments(&arguments)
             .context("mounted operation arguments exceed 1 MiB")?;
         ensure!(
             decl.side_effect == crate::model::SideEffect::Read || confirm_side_effects,
             "operation requires --confirm-side-effects"
         );
-        let result = operation(plugin, method, decl, arguments);
+        let result = operation(plugin, method, &decl, arguments);
         self.verify()
             .context("mount changed during invocation; do not retry automatically")?;
         result
