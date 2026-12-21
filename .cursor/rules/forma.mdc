@@ -1,0 +1,8 @@
+---
+description: Consult when maintaining Forma layout guidance for ordinary AI SDK chat replies in the bridge.
+alwaysApply: false
+---
+
+Follow [the chat Forma skill](../../.agents/skills/forma/SKILL.md) for ordinary
+chatbot design advice. Keep UI Generator, application generation, shared
+resources, sealed schemas and the SDK wire format independent of Forma.

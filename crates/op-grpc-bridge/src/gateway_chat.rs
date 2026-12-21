@@ -12,6 +12,8 @@
 //!
 //! JEV admits the user message before the gateway connection (D2.3 step 3).
 
+pub(crate) mod forma;
+
 use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::LazyLock;
@@ -186,6 +188,7 @@ pub(crate) async fn turn(
                         .revalidate()
                         .await
                         .map_err(RuntimeError::before_effect)?;
+                    let _exchange = forma::chat(&agent, input.mode, ctx.operation_id);
                     let end = converse(
                         gateway,
                         &agent,
@@ -307,6 +310,7 @@ pub(crate) async fn complete(
     let gateway = op_plugins::state_plugins::threetched::gateway_addr()
         .map_err(|_| NOT_LOOPBACK.to_string())?;
     let session = format!("op-{}", Uuid::new_v4());
+    let _exchange = forma::exclude(agent);
     match complete_exchange(gateway, agent, &session, &wire).await {
         End::Done(done) => {
             let text = if done.full_response.is_empty() {
@@ -353,6 +357,7 @@ pub(crate) async fn reply(
     } else {
         turn_session_id(identity, chat, operation)
     };
+    let _exchange = forma::exclude(agent);
     let outcome = converse(
         gateway,
         agent,

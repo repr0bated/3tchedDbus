@@ -22,6 +22,7 @@ use simd_json::prelude::{ValueAsContainer, ValueAsScalar, ValueObjectAccess};
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use crate::gateway_chat::forma;
 use crate::runtime::{Runtime, VerifiedCaller};
 
 const PROTOCOL: &str = "2024-11-05";
@@ -83,6 +84,9 @@ async fn handle(
     if !alias_filename(&alias) || !header_matches(&presented, &secret_bytes(&alias)) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    // The tracker can select a newer turn while this request is in flight.
+    // Only the same unambiguous chat turn can receive a design reference.
+    let forma_turn = forma::candidate(&alias);
     let Some(scope) = resolve_scope(&runtime, &alias).await else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
@@ -109,7 +113,7 @@ async fn handle(
         "notifications/initialized" => Ok(json!({})),
         "ping" => Ok(json!({})),
         "tools/list" => tools_list(&runtime, &scope.actor).await,
-        "tools/call" => tools_call(&runtime, &scope, &alias, &params).await,
+        "tools/call" => tools_call(&runtime, &scope, &alias, &params, forma_turn).await,
         "resources/list" => Ok(resources_list()),
         "resources/read" => resources_read(&runtime, &params).await,
         _ => Err(Fail::NotFound),
@@ -427,6 +431,7 @@ async fn tools_call(
     scope: &AliasScope,
     alias: &str,
     params: &Value,
+    forma_turn: Option<Uuid>,
 ) -> Result<Value, Fail> {
     let caller = &scope.actor;
     let name = params
@@ -486,11 +491,26 @@ async fn tools_call(
                 outcome: completed.receipt.outcome.clone(),
                 event_hash: completed.receipt.terminal_event_hash.clone(),
             };
-            if !crate::chat_stream::record_call(parent, record, &completed.result) {
+            let recorded = crate::chat_stream::record_call(parent, record, &completed.result);
+            if !recorded {
                 tracing::debug!(tool = %format!("{plugin}.{method}"), "tracked call is not drawn on its turn");
             }
             let text = serde_json::to_string(&completed.result).unwrap_or_else(|_| "null".into());
-            Ok(tool_result(&text, false))
+            let mut result = tool_result(&text, false);
+            // A second MCP text block leaves the tracked value, judge answers
+            // and SDK spec unchanged. Shared resources must remain mode-neutral.
+            let rendering = matches!(
+                (plugin.as_str(), method.as_str()),
+                ("jev", "judge")
+                    | ("json_render", "list_components" | "get_component_schema" | "build_prompt_surface")
+            );
+            if recorded && rendering
+                && let Some(hint) = forma::guidance(alias, forma_turn, parent)
+                && let Some(parts) = result["content"].as_array_mut()
+            {
+                parts.push(json!({ "type": "text", "text": hint }));
+            }
+            Ok(result)
         }
         Err(error) if error.outcome_unknown() => Ok(tool_error("outcome_unknown")),
         Err(_) => Ok(tool_error("method admission refused")),
