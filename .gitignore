@@ -152,3 +152,9 @@ mcp_token
 
 # mdBook output for docs/wiki
 docs/wiki/build/
+
+# Local session artifacts; never commit
+/SESSION-CONTEXT.md
+/SESSION-TRANSCRIPT-*.jsonl
+/COGNITIVE-RECEIPT-CHECK.md
+/omp-session-*.html

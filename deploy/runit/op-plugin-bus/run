@@ -1,0 +1,75 @@
+#!/bin/sh
+# Install as op-plugin-bus-<native instance>/run.
+# One plugin bus per container: this daemon listens only in that identity's
+# private runtime directory. The bridge owns org.opdbus.v1.plugins on each
+# container's bus separately, and BindCurrentContainer still pins each
+# sender to its committed Incus container before any method is admitted.
+exec 2>&1
+set -eu
+umask 077
+service=$(basename "$(pwd -P)")
+case "$service" in op-plugin-bus-?*) ;; *) exit 78 ;; esac
+label=${service#op-plugin-bus-}
+case "$label" in ''|*[!0-9a-zA-Z_-]*) exit 78 ;; esac
+[ "${#label}" -le 63 ] || exit 78
+parent=/run/opdbus/plugin-buses
+busdir=$parent/$label
+safe_dir() {
+    if [ ! -e "$1" ] && [ ! -L "$1" ]; then
+        mkdir -m "$2" -- "$1" || [ -d "$1" ] || exit 78
+    fi
+    [ -d "$1" ] && [ "$(realpath -e "$1")" = "$1" ] &&
+        [ "$(stat -c '%u:%g:%a' "$1")" = "0:0:$2" ] || exit 78
+}
+safe_dir /run/opdbus 755
+safe_dir "$parent" 700
+safe_dir "$busdir" 755
+socket=$busdir/plugins.sock
+[ ! -L "$socket" ] && { [ ! -e "$socket" ] || [ -S "$socket" ]; } || exit 78
+config=/run/opdbus/$service.conf
+tmp=$(mktemp /run/opdbus/.container-plugin-bus.XXXXXXXX)
+trap 'rm -f -- "$tmp"' EXIT
+# Same admission policy as the shared plugins bus, one listener only:
+# remapped container root connects ANONYMOUS, only root owns the plugin
+# name, and callers may reach CallerV1 / PluginV1 on that name only.
+cat >"$tmp" <<EOF
+<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-BUS Bus Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
+<busconfig>
+  <type>session</type>
+  <listen>unix:path=$socket</listen>
+  <auth>EXTERNAL</auth>
+  <auth>ANONYMOUS</auth>
+  <allow_anonymous/>
+  <policy context="default">
+    <allow user="*"/>
+    <deny own="*"/>
+    <deny send_destination="*"/>
+    <deny receive_sender="*"/>
+    <allow send_destination="org.freedesktop.DBus" send_interface="org.freedesktop.DBus" send_member="Hello"/>
+    <allow send_destination="org.freedesktop.DBus" send_interface="org.freedesktop.DBus" send_member="GetNameOwner"/>
+    <allow send_destination="org.freedesktop.DBus" send_interface="org.freedesktop.DBus" send_member="NameHasOwner"/>
+    <allow send_destination="org.freedesktop.DBus" send_interface="org.freedesktop.DBus" send_member="AddMatch"/>
+    <allow send_destination="org.freedesktop.DBus" send_interface="org.freedesktop.DBus" send_member="RemoveMatch"/>
+    <allow send_type="method_call" send_destination="org.opdbus.v1.plugins" send_interface="org.opdbus.v1.CallerV1" send_path="/org/opdbus/v1/caller"/>
+    <allow send_type="method_call" send_destination="org.opdbus.v1.plugins" send_interface="org.opdbus.v1.PluginV1"/>
+    <allow receive_type="signal" receive_sender="org.freedesktop.DBus"/>
+    <allow receive_type="method_return" receive_requested_reply="true"/>
+    <allow receive_type="error" receive_requested_reply="true"/>
+  </policy>
+  <policy user="root">
+    <allow own="org.opdbus.v1.plugins"/>
+    <allow send_destination="org.freedesktop.DBus"/>
+    <allow send_type="method_return" send_requested_reply="true"/>
+    <allow send_type="error" send_requested_reply="true"/>
+    <allow receive_type="method_call"/>
+  </policy>
+  <limit name="max_connections_per_user">512</limit>
+  <limit name="max_completed_connections">2048</limit>
+</busconfig>
+EOF
+mv -fT "$tmp" "$config"
+rm -f -- "$socket"
+trap - EXIT
+umask 000
+exec dbus-daemon --config-file="$config" --nofork --nopidfile
