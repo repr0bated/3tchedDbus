@@ -385,7 +385,7 @@ pub(crate) fn personal_chat_turn(plugin: &str, method: &str, args: &Value) -> Op
     (plugin == chat_sdk::PLUGIN_NAME && method == chat_sdk::TURN_METHOD).then(|| {
         args.get("mode")
             .and_then(|mode| serde_json::from_value::<ChatMode>(mode.clone()).ok())
-            .is_none_or(|mode| !mode.keeps_thread())
+            .is_none_or(|mode| mode == ChatMode::Personal)
     })
 }
 

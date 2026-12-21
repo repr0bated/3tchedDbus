@@ -53,7 +53,7 @@ pub struct TurnInput {
     /// (`semantic_search_method`) are refused.
     #[serde(default)]
     pub semantic_search: bool,
-    // The admitted mode sets the effective value, not a client-supplied hint.
+    // Only explicit false in UI Render opts out. Keep the sealed wire schema stable.
     /// Keep the chat's memory: the turn talks to the chat's own ZeroClaw
     /// session, which holds every earlier turn sent with this on. Off, the
     /// turn starts with no memory, in a session of its own that is removed
@@ -205,8 +205,11 @@ mod tests {
         }))
         .unwrap();
         assert!(!input.semantic_search);
-        assert!(input.mode.keeps_thread());
-        assert!(!ChatMode::Personal.keeps_thread());
+        assert!(input.mode.keeps_thread(Some(false)));
+        assert!(ChatMode::Personal.keeps_thread(Some(false)));
+        assert!(ChatMode::UiRender.keeps_thread(None));
+        assert!(ChatMode::UiRender.keeps_thread(Some(true)));
+        assert!(!ChatMode::UiRender.keeps_thread(Some(false)));
         assert_eq!(input.max_seconds, TURN_SECONDS_DEFAULT);
     }
 

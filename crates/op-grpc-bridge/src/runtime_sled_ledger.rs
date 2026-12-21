@@ -382,6 +382,11 @@ pub(crate) async fn append_from_tracker(
     let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<SledEntry>> {
         let plugin = staged.entry["plugin_id"].as_str().unwrap_or_default();
         let turn = crate::chat_mode_policy::personal_chat_turn(plugin, &staged.method, &staged.args);
+        // A one-shot render is neither a private Personal journal entry nor
+        // a query to feed into later session recall. Keep the operation audit.
+        if turn == Some(false) && staged.args["mode"] == "ui_render" && staged.args["keep_memory"] == false {
+            return Ok(None);
+        }
         let personal = match turn {
             Some(personal) => personal,
             None => session_is_personal(&store, &staged.session)?,

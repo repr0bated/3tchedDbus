@@ -33,8 +33,8 @@ pub enum ChatMode {
 
 impl ChatMode {
     /// Thread continuity is independent of namespace and vector access.
-    pub fn keeps_thread(self) -> bool {
-        self != ChatMode::Personal
+    pub fn keeps_thread(self, requested: Option<bool>) -> bool {
+        self != ChatMode::UiRender || requested != Some(false)
     }
 
     /// Modes with a memory namespace.
