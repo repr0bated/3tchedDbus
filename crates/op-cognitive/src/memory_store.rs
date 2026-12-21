@@ -387,20 +387,25 @@ impl CognitiveMemoryStore {
                 )
             }
         };
+        // Bound the ordinary recall window in Cozo. When filtering in Rust,
+        // paginate only after matching, not before.
+        let bounded;
+        let script = if q.key_pattern.is_none() && q.tags.is_none() && offset == 0
+            && limit > 0 && limit <= i64::MAX as usize
+        {
+            bounded = format!("{script} :limit {limit}");
+            bounded.as_str()
+        } else {
+            script
+        };
         let rows = self.run(script, params).context("query entries")?;
-
-        let mut entries: Vec<MemoryEntry> = rows.rows.iter().map(|r| row_to_entry(r)).collect();
-
-        // Apply key_pattern (substring match) post-fetch.
-        if let Some(pat) = &q.key_pattern {
-            entries.retain(|e| e.key.contains(pat));
-        }
-        // Tag filter: every requested tag must be present.
-        if let Some(tags) = &q.tags {
-            entries.retain(|e| tags.iter().all(|t| e.tags.contains(t)));
-        }
-        // Offset + limit.
-        Ok(entries.into_iter().skip(offset).take(limit).collect())
+        Ok(rows.rows.iter()
+            .map(|row| row_to_entry(row))
+            .filter(|entry| q.key_pattern.as_ref().is_none_or(|pat| entry.key.contains(pat)))
+            .filter(|entry| q.tags.as_ref().is_none_or(|tags| tags.iter().all(|t| entry.tags.contains(t))))
+            .skip(offset)
+            .take(limit)
+            .collect())
     }
 
     pub async fn delete_entry(&self, namespace_name: &str, key: &str) -> Result<bool> {
@@ -460,7 +465,6 @@ impl CognitiveMemoryStore {
     where
         F: Fn(&str) -> bool,
     {
-        // Cheap counts: fetch all + count in Rust. Cozo aggregates would be tighter at scale.
         let ns_rows = self
             .run(
                 r#"
@@ -476,21 +480,18 @@ impl CognitiveMemoryStore {
             .filter(|row| visible(dv_as_str(&row[0]).unwrap_or("")))
             .count() as i64;
 
+        // Cozo deduplicates projected rows. Count keys before projecting
+        // away the entry identity, then apply the caller's namespace scope.
         let entry_rows = self
             .run(
                 r#"
-                ?[namespace]
-                    := *memory_entries[namespace, _, _, _, _, _, _, _, _, _]
+                ?[namespace, count(key)]
+                    := *memory_entries[namespace, key, _, _, _, _, _, _, _, _]
                 "#,
                 BTreeMap::new(),
             )
             .context("count entries")?;
-        let entry_rows: Vec<_> = entry_rows
-            .rows
-            .into_iter()
-            .filter(|row| visible(dv_as_str(&row[0]).unwrap_or("")))
-            .collect();
-        let total_entries = entry_rows.len() as i64;
+        let mut total_entries = 0;
 
         // Build name → kind map, then count entries per kind.
         let mut kind_by_ns: BTreeMap<String, String> = BTreeMap::new();
@@ -500,13 +501,15 @@ impl CognitiveMemoryStore {
             kind_by_ns.insert(name, kind);
         }
         let mut tally: BTreeMap<String, i64> = BTreeMap::new();
-        for row in &entry_rows {
-            let ns = dv_as_str(&row[0]).unwrap_or("").to_string();
-            let kind = kind_by_ns
-                .get(&ns)
-                .cloned()
-                .unwrap_or_else(|| "custom".to_string());
-            *tally.entry(kind).or_insert(0) += 1;
+        for row in &entry_rows.rows {
+            let ns = dv_as_str(&row[0]).context("invalid memory namespace")?;
+            if !visible(ns) {
+                continue;
+            }
+            let count = dv_as_int(&row[1]).context("invalid memory entry count")?;
+            total_entries += count;
+            let kind = kind_by_ns.get(ns).map(String::as_str).unwrap_or("custom");
+            *tally.entry(kind.to_owned()).or_insert(0) += count;
         }
         let entries_by_kind: Vec<(String, i64)> = tally.into_iter().collect();
 
@@ -676,6 +679,13 @@ mod tests {
                 )
                 .await
                 .unwrap();
+            store
+                .store_entry("user:alice", "language", serde_json::json!("rust"), vec![], None)
+                .await
+                .unwrap();
+            let scoped = store.get_stats_where(|ns| ns == "user:alice").await.unwrap();
+            assert_eq!(scoped.total_entries, 2);
+            assert_eq!(scoped.entries_by_kind, vec![("session".to_owned(), 2)]);
             store
                 .store_entry(
                     "agent_pieces",
