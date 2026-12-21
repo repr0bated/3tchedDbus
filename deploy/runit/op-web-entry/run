@@ -44,7 +44,7 @@ export LISTEN_PORT="${LISTEN_PORT:-8080}"
 export DOOR_HOST="${DOOR_HOST:-10.0.0.2}"
 export DOOR_PORT="${DOOR_PORT:-8090}"
 # A deployment pins the committed disk source, never a guessed native label.
-export DOOR_CA_FILE="${DOOR_CA_FILE:-${OP_DBUS_GRPC_CA_FILE:-/run/opdbus/ct/3tchedChatbot/door.crt}}"
+export DOOR_CA_FILE="${DOOR_CA_FILE:-${OP_DBUS_GRPC_CA_FILE:-/run/opdbus/ct/Malkovich/door.crt}}"
 
 case "$LISTEN_HOST" in
     0.0.0.0|::|\[::\]|\*)
