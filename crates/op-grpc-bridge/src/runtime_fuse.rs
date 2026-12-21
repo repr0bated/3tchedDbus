@@ -2756,7 +2756,7 @@ impl Drop for LocalMounts {
 }
 
 /// Resolve the runtime disk from the committed binding, never a request path.
-/// Only the configured chatbot can retain its original source across rename.
+/// The runtime source must use the instance's current native name.
 pub(crate) async fn runtime_directory(
     runtime: &Runtime,
     session: &str,
@@ -2785,14 +2785,10 @@ pub(crate) async fn runtime_directory(
     );
     let label = key("source").and_then(|path| path.strip_prefix("/run/opdbus/ct/"))
         .context("unexpected runtime root")?;
-    if label != current.name {
-        ensure!(
-            label == "3tchedChatbot"
-                && crate::identity_binding::configured_chatbot_instance_matches(&sled, &current)
-                && !native.default_project_state().await?.instances.iter().any(|i| i.name == label),
-            "runtime source is not owned by the configured chatbot"
-        );
-    }
+    ensure!(
+        label == current.name,
+        "runtime source is not owned by the current instance name"
+    );
     Ok((current.name, label.to_owned()))
 }
 

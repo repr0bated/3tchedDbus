@@ -276,12 +276,7 @@ pub(super) fn validate_instance(
                         || (device["shift"] == "true"
                             && (device["path"] == "/run/mounts/opdbus"
                                 || device["path"] == "/opt/run-mounts/opdbus")
-                            && (device["source"] == format!("/run/opdbus/ct/{instance_name}")
-                                // Sealed rename keeps the chatbot's pinned
-                                // historical opdbus-run source. Other identities
-                                // still require the current native name.
-                                || (configured_chatbot
-                                    && device["source"] == "/run/opdbus/ct/3tchedChatbot")))
+                            && (device["source"] == format!("/run/opdbus/ct/{instance_name}")))
                         // The container's own bridge-hosted container_bound
                         // view, shown at its standard path. Pinned to this
                         // instance's name so another identity's view is refused.
@@ -305,11 +300,8 @@ pub(super) fn validate_instance(
                             && device.get("readonly").is_none())
                         || (configured_chatbot
                             && name == "shm"
-                            && pair
-                                == (
-                                    Some("/run/opdbus/shm/3tchedChatbot"),
-                                    Some("/dev/shm"),
-                                )
+                            && device["source"] == format!("/run/opdbus/shm/{instance_name}")
+                            && device["path"] == "/dev/shm"
                             && device["shift"] == "true"
                             && device.get("readonly").is_none())
                         || (configured_chatbot
