@@ -7,11 +7,12 @@
 | Path | `crates/op-cozo-store` |
 | Package | `op-cozo-store` |
 | Workspace member | yes |
-| Source lines | 26640 |
+| Source lines | 26689 |
 | Entry | `crates/op-cozo-store/src/lib.rs` |
 
 ## Binaries
 
+- `desktop-policy`
 - `identity-sled-bind`
 - `identity_sled_bind`
 - `inventory`
@@ -30,6 +31,7 @@
 
 Each file's first `//!` line and its top-level `pub` items, read from the source.
 
+- `crates/op-cozo-store/src/bin/desktop-policy.rs`: Operator tool: read or set one human workspace's desktop mode through
 - `crates/op-cozo-store/src/bin/identity_sled_bind.rs`: Bind provisioned identity containers into Cozo: instance JSON + btrfs
 - `crates/op-cozo-store/src/bin/inventory/mod.rs`: Bounded inventory of explicitly supplied prepared bytes, not deployed state. Public: fn `run`.
 - `crates/op-cozo-store/src/bin/list-genesis.rs`: List identity genesis records to find seed FSID.
