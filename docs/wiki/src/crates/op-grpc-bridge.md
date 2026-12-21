@@ -7,7 +7,7 @@
 | Path | `crates/op-grpc-bridge` |
 | Package | `op-grpc-bridge` |
 | Workspace member | yes |
-| Source lines | 175440 |
+| Source lines | 175545 |
 | Entry | `crates/op-grpc-bridge/src/lib.rs` |
 
 ## Crate documentation
@@ -54,6 +54,7 @@ into this crate (see `autobins`/`autotests` in Cargo.toml).
 - `op-grants-materializer`
 - `op-grpc-bridge`
 - `op-perspective-tls-projector`
+- `repair-adopt`
 
 ## Top-level modules (250)
 
@@ -62,7 +63,7 @@ into this crate (see `autobins`/`autotests` in Cargo.toml).
 ## Source files
 
 Each file's first `//!` line and its top-level `pub` items, read from the source.
-The first 60 of 273 files, in path order.
+The first 60 of 274 files, in path order.
 
 - `crates/op-grpc-bridge/src/accountability_search.rs`: Caller-scoped semantic evidence retrieval through the canonical Snowball plugin.
 - `crates/op-grpc-bridge/src/admission.rs`: Exact method grant checks for already verified SID1 identities. Public: type `FinalAdmission`, fn `check_sid1_method_grant`.
@@ -80,6 +81,7 @@ The first 60 of 273 files, in path order.
 - `crates/op-grpc-bridge/src/bin/op-grants-materializer.rs`: Principal-bound capability-grant materializer.
 - `crates/op-grpc-bridge/src/bin/op-grpc-bridge.rs`: Start the authenticated production door, the plugins bus seat and required owners.
 - `crates/op-grpc-bridge/src/bin/op-perspective-tls-projector.rs`: Publish the host's Perspective wildcard identity into each identity's
+- `crates/op-grpc-bridge/src/bin/repair-adopt.rs`: Operator repair: re-adopt an identity volume whose provision record was
 - `crates/op-grpc-bridge/src/bound_state_subscription.rs`: Preserve the receiver's assigned browser binding for existing SHM streams.
 - `crates/op-grpc-bridge/src/browser_login_owner.rs`: Trusted local handoff for an already-authenticated browser login.
 - `crates/op-grpc-bridge/src/browser_route_generation.rs`: Process-local lifetime for an already-admitted browser route.
@@ -121,7 +123,6 @@ The first 60 of 273 files, in path order.
 - `crates/op-grpc-bridge/src/core_projection.rs`: Pure backend-state folding and identity-scoped projection selection.
 - `crates/op-grpc-bridge/src/core.rs`: Catalog-driven bridge state and its append-only audit ledger. Public: struct `AcknowledgedOmission`, fn `acknowledge_omitted_ledger`, fn `now_timestamp`, fn `proto_value_to_json`, fn `json_to_proto_value`, fn `json_map_to_proto_struct`, struct `StateStore`, struct `JournalEvent`, struct `LedgerPublication`, struct `JournalDraft`, struct `ChainVerification`, struct `Journal`, and 12 more.
 - `crates/op-grpc-bridge/src/core_snowball_edges.rs`: Edge / causal-link chain of the Snowball ledger, in the compliance store's Public: struct `PublicIdentity`, struct `EdgeExtra`, struct `SnowballEdge`, struct `EdgeRef`, struct `IdentityRowExtra`, struct `IdentityRow`, struct `ComplianceChunk`.
-- `crates/op-grpc-bridge/src/core_snowball_ledger.rs`: The bridge's authoritative Snowball ledger on its identity sled.
 
 ## Path dependencies
 

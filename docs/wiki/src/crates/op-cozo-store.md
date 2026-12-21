@@ -7,7 +7,7 @@
 | Path | `crates/op-cozo-store` |
 | Package | `op-cozo-store` |
 | Workspace member | yes |
-| Source lines | 26581 |
+| Source lines | 26640 |
 | Entry | `crates/op-cozo-store/src/lib.rs` |
 
 ## Binaries
@@ -16,8 +16,10 @@
 - `identity_sled_bind`
 - `inventory`
 - `list-genesis`
+- `rev-row`
 - `sled-row`
 - `system_graph_inventory`
+- `tombstone-row`
 - `ublk-block-store`
 
 ## Top-level modules (18)
@@ -31,8 +33,10 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-cozo-store/src/bin/identity_sled_bind.rs`: Bind provisioned identity containers into Cozo: instance JSON + btrfs
 - `crates/op-cozo-store/src/bin/inventory/mod.rs`: Bounded inventory of explicitly supplied prepared bytes, not deployed state. Public: fn `run`.
 - `crates/op-cozo-store/src/bin/list-genesis.rs`: List identity genesis records to find seed FSID.
+- `crates/op-cozo-store/src/bin/rev-row.rs`: Read-only: print identity revision metadata and native-upgrade journal
 - `crates/op-cozo-store/src/bin/sled-row.rs`: Read-only: print the fixed identity columns of one identity sled row as
 - `crates/op-cozo-store/src/bin/system_graph_inventory.rs`: Offline graph preparation. Never opens a live service or database.
+- `crates/op-cozo-store/src/bin/tombstone-row.rs`: Operator repair: retire one identity record (record + genesis) via CAS,
 - `crates/op-cozo-store/src/bin/ublk-block-store.rs`: Set up and check the ublk Cozo block store. Touches only the database:
 - `crates/op-cozo-store/src/block_store.rs`: Sparse, self-describing block store for the ublk device that persists the Public: DEFAULT_UBLK_COZO_DB_PATH `&str`, UBLK_COZO_DB_PATH_ENV `&str`, UBLK_LOGICAL_BLOCK_BYTES `u32`, UBLK_CHUNK_BYTES `u32`, POOL_DEFAULT_PERSIST_DEVICE `&str`, POOL_DEFAULT_PERSIST_BYTES `u64`, POOL_PERSIST_ROLE `&str`, fn `ublk_cozo_db_path`, struct `BlockDevice`, struct `BlockStoreCounts`, struct `CozoBlockStore`.
 - `crates/op-cozo-store/src/cblk.rs`: Self-describing CBLK chunk format (Variant B) for the ublk Cozo block store. Public: CBLK_MAGIC `&[u8`, CBLK_VERSION `u16`, CBLK_SCHEMA_ID `u32`, CBLK_CHUNK_SIZE `u32`, CBLK_FIXED_HEADER_LEN `usize`, CBLK_ZSTD_LEVEL `i32`, CBLK_SCHEMA_INLINE_INTERVAL `u64`, CBLK_FLAG_ZSTD `u16`, CBLK_FLAG_INLINE_SCHEMA `u16`, CBLK_FLAG_TOMBSTONE `u16`, CBLK_SCHEMA_DESCRIPTION `&[u8]`, enum `CblkError`, and 14 more.
