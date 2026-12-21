@@ -475,7 +475,14 @@ impl CognitiveBackend {
         } else {
             method
         };
-        let registry = runtime.tool_registry();
+        let registry = if matches!(method,
+            "memory_store" | "memory_delete" | "memory_semantic_query"
+                | "search_blob_vectors" | "refresh_blob_vectors"
+        ) {
+            runtime.semantic_registry().await.map_err(RuntimeError::before_effect)?
+        } else {
+            runtime.tool_registry()
+        };
         if registry.get_definition(tool).await.is_none() {
             return Err(RuntimeError::backend(anyhow!(
                 "native {tool} backend is unavailable; configure its retained provider"

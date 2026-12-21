@@ -289,6 +289,18 @@ impl SessionContextState {
             self.recent_error_count += 1;
         }
 
+        // Use only the admitted operation names for live topics. Arguments
+        // and results never become topic labels.
+        if let (Some(plugin), Some(method)) = (
+            metadata.get("plugin").and_then(serde_json::Value::as_str),
+            metadata.get("method").and_then(serde_json::Value::as_str),
+        ) {
+            let topic = format!("{plugin}.{method}");
+            self.current_topics.retain(|previous| previous != &topic);
+            self.current_topics.insert(0, topic);
+            self.current_topics.truncate(5);
+        }
+
         let activity = SessionActivity {
             timestamp: Instant::now(),
             activity_type,
@@ -987,7 +999,10 @@ impl ContextAwarenessEngine {
 
     /// Get count of active tracked sessions
     pub fn get_active_session_count(&self) -> usize {
-        self.session_states.len()
+        self.session_states
+            .iter()
+            .filter(|entry| !entry.value().try_read().is_ok_and(|state| state.is_idle()))
+            .count()
     }
 }
 

@@ -23,6 +23,7 @@ pub struct CognitiveServer {
     memory_store: Arc<CognitiveMemoryStore>,
     cozo_shuttle: Arc<CozoGraphShuttle>,
     qdrant_shuttle: Option<Arc<QdrantSemanticShuttle>>,
+    reconnected: tokio::sync::OnceCell<(Arc<QdrantSemanticShuttle>, Arc<ToolRegistry>)>,
     tool_registry: Arc<ToolRegistry>,
     session_manager: Arc<SessionManager>,
     quota_manager: Arc<QuotaManager>,
@@ -71,19 +72,12 @@ impl CognitiveServer {
             return Err("a durable CognitiveServer requires a persistent Cozo path".into());
         }
         let cozo_shuttle = Arc::new(CozoGraphShuttle::new_persistent(PathBuf::from(db_path))?);
-        Self::build(cozo_shuttle, true).await
+        Self::new_with_shuttle(cozo_shuttle).await
     }
 
     /// Create a Cognitive server with a pre-configured CozoGraphShuttle.
     pub async fn new_with_shuttle(
         cozo_shuttle: Arc<CozoGraphShuttle>,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
-        Self::build(cozo_shuttle, false).await
-    }
-
-    async fn build(
-        cozo_shuttle: Arc<CozoGraphShuttle>,
-        require_semantic: bool,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let memory_store = Arc::new(CognitiveMemoryStore::new(cozo_shuttle.clone()).await?);
 
@@ -99,15 +93,6 @@ impl CognitiveServer {
                 None
             }
         };
-        // Fail before starting any task that retains the native store. A
-        // failed durable open must not leave a monitoring task holding its
-        // RocksDB lock and make the next invocation permanently unavailable.
-        if require_semantic && qdrant_shuttle.is_none() {
-            return Err(
-                "durable CognitiveServer requires the Qdrant semantic shuttle (COGNITIVE_QDRANT_URL reachable and a Voyage key); refusing to serve memory without vectors"
-                    .into(),
-            );
-        }
 
         let session_manager = Arc::new(SessionManager::with_defaults());
         let quota_manager = Arc::new(QuotaManager::with_defaults());
@@ -167,6 +152,7 @@ impl CognitiveServer {
             memory_store,
             cozo_shuttle,
             qdrant_shuttle,
+            reconnected: tokio::sync::OnceCell::new(),
             tool_registry,
             session_manager,
             quota_manager,
@@ -187,8 +173,39 @@ impl CognitiveServer {
         self.tool_registry.clone()
     }
 
+    /// Local recall and activity must survive a vector service outage at
+    /// startup. Shared writes still require a mirror (even non-semantic
+    /// replacements must clear stale vectors) and reconnect before writing.
+    pub async fn semantic_registry(&self) -> anyhow::Result<Arc<ToolRegistry>> {
+        if self.qdrant_shuttle.is_some() {
+            return Ok(self.tool_registry());
+        }
+        let (_, tools) = self
+            .reconnected
+            .get_or_try_init(|| async {
+                let shuttle = Arc::new(QdrantSemanticShuttle::new().await?);
+                let tools = Arc::new(ToolRegistry::new());
+                tools
+                    .register(Arc::new(crate::cognitive_tools::MemoryTool::new(
+                        self.memory_store(),
+                        Some(shuttle.clone()),
+                    )))
+                    .await?;
+                crate::blob_vectors_tool::register_blob_vectors_tools(
+                    &tools,
+                    Some(shuttle.clone()),
+                )
+                .await?;
+                Ok::<_, anyhow::Error>((shuttle, tools))
+            })
+            .await?;
+        Ok(tools.clone())
+    }
+
     pub fn qdrant_shuttle(&self) -> Option<Arc<QdrantSemanticShuttle>> {
-        self.qdrant_shuttle.clone()
+        self.qdrant_shuttle
+            .clone()
+            .or_else(|| self.reconnected.get().map(|(client, _)| client.clone()))
     }
 
     pub fn session_manager(&self) -> Arc<SessionManager> {

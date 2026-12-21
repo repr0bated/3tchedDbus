@@ -392,12 +392,42 @@ pub(crate) async fn append_from_tracker(
         ) {
             return Ok(personal.then_some(staged));
         }
+        // The same admission and privacy checks gate live awareness. Only
+        // the sealed projection goes to the existing engine, never raw args.
+        let activity = if plugin == "chat_sdk" && staged.method == "Turn" {
+            if staged.args["keep_memory"] != true {
+                return Ok(None);
+            }
+            op_cognitive::ActivityType::Query
+        } else if matches!((plugin, staged.method.as_str()),
+            ("ctl_plane_chatbot", "Chat") | ("chat_response", "submit_turn"))
+        {
+            op_cognitive::ActivityType::Query
+        } else {
+            op_cognitive::ActivityType::ToolCall
+        };
+        let observe = !matches!((plugin, staged.method.as_str()),
+            ("cognitive", "doctor" | "get_health" | "memory_stats")
+                | ("identity_sled", "get_own_identity")
+                | ("project", "get_context"));
         let SledEntry {
             session, mut entry, ..
         } = staged;
-        let Some(location) = writable_ledger(&store, &session)? else {
-            return Ok(None);
-        };
+        if observe {
+            let content = entry["text"].as_str().unwrap_or_default().to_owned();
+            let metadata = json!({"plugin": entry["plugin_id"], "method": entry["method"]});
+            let context_runtime = scheduler.clone();
+            let session_id = session.clone();
+            tokio::spawn(async move {
+                match context_runtime.cognitive().cognitive().await {
+                    Ok(server) => server.context_engine()
+                        .record_activity(&session_id, activity, content, metadata)
+                        .await,
+                    Err(error) => tracing::warn!(%error, "session context unavailable"),
+                }
+            });
+        }
+        let Some(location) = writable_ledger(&store, &session)? else { return Ok(None) };
         if let Some(chain_id) = location.chain_id {
             entry["chain_id"] = chain_id.into();
         }
