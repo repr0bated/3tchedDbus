@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Install an optional, manually started desktop into an OFFLINE Ubuntu root.
+# Install an optional, manually started desktop into an offline Debian or Ubuntu root.
 # Caller owns storage preparation/resealing. Never run against the host root.
 set -euo pipefail
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -7,7 +7,33 @@ fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 [[ $(id -u) == 0 ]] || fail 'offline package installation requires root'
 root=$(realpath -e -- "$1")
 assets=$(realpath -e -- "$2")
-[[ $root != / && $root != /usr && -f $root/etc/os-release && -x $root/usr/bin/apt-get ]] || fail 'invalid offline Ubuntu root'
+[[ $root != / && $root != /usr && ! $root -ef / && -x $root/usr/bin/apt-get ]] || fail 'invalid offline apt root'
+# Never source an image's os-release as root or follow links into the host.
+release=$(realpath -e -- "$root/etc/os-release") || fail 'missing target os-release'
+[[ $release == "$root/"* && -f $release ]] || fail 'invalid target os-release'
+id=$(awk -F= '$1=="ID" {print $2}' "$release")
+id=${id//[\"\']/}
+[[ $id =~ ^[a-z0-9._-]+$ ]] || fail 'invalid distribution ID'
+vendor=
+origin=$root/etc/dpkg/origins/default
+if [[ -e $origin || -L $origin ]]; then
+    origin=$(realpath -e -- "$origin") || fail 'missing target dpkg origin'
+    [[ $origin == "$root/"* && -f $origin ]] || fail 'invalid target dpkg origin'
+    vendor=$(awk '$1=="Vendor:" {print tolower($2)}' "$origin")
+fi
+# Ubuntu also reports ID_LIKE=debian. Prefer exact IDs and dpkg's vendor.
+case "$id" in
+    ubuntu|debian) family=$id ;;
+    # Gnoppix 26 Core: https://gnoppix.org/downloads
+    gnoppix) family=debian ;;
+    *) family=$vendor ;;
+esac
+case "$family" in
+    debian|ubuntu) ;;
+    *) fail "unconfirmed distribution $id; check upstream documentation before adding support: https://www.google.com/search?q=$id+linux+based+on+debian+or+ubuntu" ;;
+esac
+[[ -z $vendor || $vendor == "$family" ]] || fail "conflicting distribution $id and dpkg vendor $vendor"
+printf 'Offline target: %s (%s package family)\n' "$id" "$family"
 [[ -f $assets/usr/share/doc/workspace-desktop/manifest.json ]] || fail 'prepared theme manifest missing'
 [[ -f $assets/usr/share/themes/Dracula/index.theme && -f $assets/usr/share/icons/Papirus-Dark/index.theme ]] || fail 'prepared assets missing'
 if [[ -e $root/usr/share/themes/Dracula || -e $root/usr/share/icons/Papirus || -e $root/usr/share/icons/Papirus-Dark ]]; then
@@ -83,7 +109,8 @@ cat > "$root/etc/lightdm/lightdm-gtk-greeter.conf" <<'CONF'
 theme-name=Dracula
 icon-theme-name=Papirus-Dark
 CONF
-jq '.status="installed-offline" | .desktop_packages_installed=true | .lightdm_installed=true | .theme_defaults_applied=true | .desktop_autostart=false | .desktop_session_verified=false' \
+jq --arg id "$id" --arg family "$family" \
+    '.distribution=$id | .package_family=$family | .status="installed-offline" | .desktop_packages_installed=true | .lightdm_installed=true | .theme_defaults_applied=true | .desktop_autostart=false | .desktop_session_verified=false' \
     "$root/usr/share/doc/workspace-desktop/manifest.json" > "$root/usr/share/doc/workspace-desktop/manifest.json.new"
 mv -T "$root/usr/share/doc/workspace-desktop/manifest.json.new" "$root/usr/share/doc/workspace-desktop/manifest.json"
 [[ $(readlink "$units/default.target") == /usr/lib/systemd/system/multi-user.target ]]

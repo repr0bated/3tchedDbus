@@ -62,7 +62,7 @@ MainPIDs; the receiver must independently check the two descriptors (its
 own mount's guard and one local socket endpoint) and monotonic deadline.
 Keep the guest's real namespaces and session bus; never forward a host bus.
 
-## Ubuntu: optional XFCE installation
+## Debian and Ubuntu: optional XFCE installation
 
 The base includes XFCE for possible future workspace use. It must boot in text
 mode, with LightDM installed but disabled, and without a graphical session or automatic login.
@@ -76,7 +76,13 @@ It never modifies a user's HOME or runs `xfconf-query`.
 
 `install-xfce.sh OFFLINE_ROOT THEME_ASSET_ROOT` installs XFCE, a terminal, D-Bus
 session support, Xorg components, LightDM and its GTK greeter into an externally prepared writable
-Ubuntu root. It runs package operations inside a private mount/PID namespace,
+Debian or Ubuntu root. It checks the target distribution and dpkg vendor before
+installation and records both the distribution ID and package family in the
+manifest. [Gnoppix 26 Core](https://gnoppix.org/downloads) is Debian-based.
+The installer keeps the image's own package sources. If neither the ID nor
+vendor identifies a supported family, search the distribution's official
+documentation for the specific edition and release before adding support.
+Conflicting metadata stops installation. It runs package operations inside a private mount/PID namespace,
 uses a temporary `policy-rc.d` returning 101, and sets `SYSTEMD_OFFLINE=1` so
 package hooks cannot start services. Package downloads currently use the
 existing host proxy at `127.0.0.1:13128`; this is image preparation, not proof of
