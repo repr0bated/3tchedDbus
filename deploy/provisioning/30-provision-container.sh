@@ -346,7 +346,7 @@ ioctl errno 1 [1,0x5000943f,SCMP_CMP_MASKED_EQ,0xffffffff]'
     -c "user.opdbus.session_id=$SESSION" -c "user.opdbus.wireguard_public_key=$KEY" \
     -c "user.opdbus.guest_runtime=$GUEST_RUNTIME_PIN" \
     -c "raw.lxc=lxc.uts.name = $SESSION" </dev/null
-  incus query "/1.0/instances/$NAME?project=default" |
+  command incus --force-local query "/1.0/instances/$NAME?project=default" |
     jq -e --arg sid "$SESSION" --arg name "$NAME" --argjson pin "$GUEST_RUNTIME_PIN" '
       .name==$name and .status=="Stopped" and .profiles==[] and .config["user.opdbus.session_id"]==$sid
       and (.config["user.opdbus.guest_runtime"]|fromjson)==$pin and .expanded_devices.root.pool=="3tched-pool"
