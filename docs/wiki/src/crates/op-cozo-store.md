@@ -7,7 +7,7 @@
 | Path | `crates/op-cozo-store` |
 | Package | `op-cozo-store` |
 | Workspace member | yes |
-| Source lines | 26689 |
+| Source lines | 26930 |
 | Entry | `crates/op-cozo-store/src/lib.rs` |
 
 ## Binaries
@@ -23,9 +23,9 @@
 - `tombstone-row`
 - `ublk-block-store`
 
-## Top-level modules (18)
+## Top-level modules (19)
 
-`block_store`, `cblk`, `chat_response_conversations`, `compliance_vector`, `ctl_plane_chatbot_episodes`, `execution_delegations`, `external_mcp_sessions`, `identity_inventory`, `identity_transactions`, `identity_transactions_tests`, `model_registry`, `point_index`, `runtime_document_transactions`, `runtime_document_transactions_tests`, `system_graph`, `system_graph_tests`, `ui_gallery`, `workflow_executions`
+`block_store`, `cblk`, `chat_response_conversations`, `compliance_vector`, `ctl_plane_chatbot_episodes`, `execution_delegations`, `external_mcp_sessions`, `identity_inventory`, `identity_transactions`, `identity_transactions_tests`, `model_registry`, `point_index`, `runtime_document_transactions`, `runtime_document_transactions_tests`, `seal_comments`, `system_graph`, `system_graph_tests`, `ui_gallery`, `workflow_executions`
 
 ## Source files
 
@@ -48,7 +48,6 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-cozo-store/src/execution_delegations.rs`: Durable, CAS-fenced bindings from one exact requestor session to one exact Public: struct `ExecutionDelegationRecord`.
 - `crates/op-cozo-store/src/external_mcp_sessions.rs`: Durable external human MCP anchors. These are never container or SID1 records. Public: struct `ExternalMcpSessionRecord`.
 - `crates/op-cozo-store/src/identity_inventory.rs`: Bounded metadata-only inspection through the private identity store owner. Public: struct `IdentityInventoryQuery`, struct `IdentityInventoryCounts`, struct `IdentityInventoryEntry`, struct `IdentityInventoryPage`.
-- `crates/op-cozo-store/src/identity_transactions.rs`: Atomic identity row/genesis/revision operations for the single store owner. Public: struct `IdentityRevision`, struct `IdentityCompareExchange`, enum `IdentityIntent`, struct `IdentityCommit`, struct `IdentityRecoverySnapshot`, struct `RootRepairJournal`, struct `SeedProvisionJournal`.
 - `crates/op-cozo-store/src/identity_transactions/clean_provision.rs`: Atomic fresh same-key adoption. History is private and never projected into the new record. Public: struct `IdentityCleanProvision`, struct `CleanProvisionReceipt`, fn `clean_provision_instance_binding_matches`.
 - `crates/op-cozo-store/src/identity_transactions/container_exec.rs`: Exactly one guest exec POST per immutable caller operation. Unknown is never retry permission. Public: struct `ContainerExecRequest`, struct `ContainerExecJournal`.
 - `crates/op-cozo-store/src/identity_transactions/container_rename.rs`: One durable native-name cutover for an existing identity. Original creation, Public: CONTROL_PLANE_NATIVE_NAME `&str`, HISTORICAL_CONTROL_PLANE_NATIVE_NAME `&str`, struct `ContainerRenameRequest`, struct `ContainerRenameJournal`, fn `container_rename_native_matches`.
@@ -59,10 +58,12 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-cozo-store/src/identity_transactions/native_policy.rs`: The only permitted configuration change during an explicit root upgrade. Public: IDENTITY_STORAGE_SYSCALL_DENY `&str`, fn `native_root_policy_transition_matches`, fn `project_human_bus_cutover`.
 - `crates/op-cozo-store/src/identity_transactions/native_upgrade.rs`: Durable own-native-root exchange fence. Old roots and credentials are retained. Public: struct `NativeRootUpgradeJournal`.
 - `crates/op-cozo-store/src/identity_transactions/physical_root.rs`: Explicit one-time storage migration. Original repair/provision journals are Public: struct `IdentityPhysicalRootMigration`, struct `PhysicalRootMigrationReceipt`, fn `physical_root_instance_binding_matches`.
+- `crates/op-cozo-store/src/identity_transactions.rs`: Atomic identity row/genesis/revision operations for the single store owner. Public: struct `IdentityRevision`, struct `IdentityCompareExchange`, enum `IdentityIntent`, struct `IdentityCommit`, struct `IdentityRecoverySnapshot`, struct `RootRepairJournal`, struct `SeedProvisionJournal`.
 - `crates/op-cozo-store/src/lib.rs`: Public: mod `cblk`, enum `CozoError`, struct `PolicyVerdict`, struct `WgSessionRecord`, struct `IdentitySledRecord`, struct `GenesisInputsRecord`, struct `SessionEventRecord`, struct `HumanPrincipalRecord`, DEFAULT_HUMAN_PRINCIPAL_COZO_DB_PATH `&str`, fn `human_principal_cozo_db_path`, struct `CozoGraphShuttle`, fn `named_rows_to_json`.
 - `crates/op-cozo-store/src/model_registry.rs`: The system-wide model registry: every configured provider's refresh Public: struct `RegistryModel`, struct `RegistryModelRecord`, struct `RegistryProviderRecord`, struct `RegistryRefreshCounts`.
 - `crates/op-cozo-store/src/point_index.rs`: Public: VOYAGE_POINT_FAMILY `&str`, VOYAGE_POINT_DIM `usize`, struct `PointIndexEntry`, fn `vector_point_id`.
 - `crates/op-cozo-store/src/runtime_document_transactions.rs`: Typed runtime-document CAS over the existing Cozo relation and owner. Public: struct `RuntimeDocumentFailure`, struct `RuntimeDocumentRecord`, enum `RuntimeDocumentUncertainPhase`, enum `RuntimeDocumentCommit`.
+- `crates/op-cozo-store/src/seal_comments.rs`: Comments on sealed Snowball ledger entries, in a dedicated Cozo domain. Public: MAX_SEAL_COMMENT_BYTES `usize`, MAX_SEAL_COMMENTS_PER_ENTRY `usize`, struct `SealCommentRecord`.
 - `crates/op-cozo-store/src/system_graph.rs`: Namespace-scoped, evidence-bearing system inventory snapshots. The typed Public: SYSTEM_GRAPH_FORMAT_VERSION `u32`, MAX_SYSTEM_GRAPH_NODES `usize`, MAX_SYSTEM_GRAPH_EDGES `usize`, MAX_SYSTEM_GRAPH_BYTES `usize`, MAX_SYSTEM_GRAPH_PAGE `u32`, MAX_SYSTEM_GRAPH_NAMESPACES `usize`, MAX_SYSTEM_GRAPH_RESULT_BYTES `usize`, enum `GraphProvenanceKind`, enum `GraphAssertion`, struct `GraphEvidence`, struct `GraphProvenance`, struct `GraphNode`, and 15 more.
 - `crates/op-cozo-store/src/ui_gallery.rs`: Durable json_render UI gallery candidates and the active chat Canvas Public: MAX_UI_GALLERY_DOCUMENT_BYTES `usize`, struct `UiCandidateRecord`, struct `UiCandidatePage`, struct `UiCatalogRecord`, struct `UiCatalogPage`.
 - `crates/op-cozo-store/src/workflow_executions.rs`: Private workflow execution receipts in the existing episode domain owner. Public: struct `WorkflowExecutionRecord`.

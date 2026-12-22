@@ -46,7 +46,7 @@ The identity sled answers **who is calling**. The sealed operation, its admitted
 
 ## Design sections
 
-- Decision
+- Overview and architecture
 - 1. Login, discovery and the user interface (R1, R2.3, R3, R5)
 - 2. One admission decision and one execution location (R5, R7, R8.3)
 - 3. Linux connections through the identity door (R2, R5, R8)
@@ -54,5 +54,7 @@ The identity sled answers **who is calling**. The sealed operation, its admitted
 - 5. Managed Linux enforcement (R8)
 - 6. Host service provider (R7)
 - 7. State, evidence and failure handling (R5–R8)
-- 8. Acceptance and release boundaries
+- 8. Data models
+- 9. Testing strategy and release boundaries
+- 10. Assumptions and open questions
 
