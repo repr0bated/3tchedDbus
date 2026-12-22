@@ -1474,53 +1474,19 @@ impl RuntimeDuplex {
         socket.set_nonblocking(true)?;
         let socket = Arc::new(socket);
         let lifetime_socket = socket.try_clone()?;
+        // Only a hosted FUSE file registers a PollHandle. CallerV1 waits
+        // directly in wait_ready on WouldBlock, including after a half-close.
+        let poll_waiter = Arc::new(Mutex::new(None::<fuser::PollHandle>));
+        let readiness = match desktop.clone() {
+            Some(carrier) => Some(Self::hosted_readiness(
+                &socket, lease.clone(), &handle, carrier, poll_waiter.clone(),
+            )?),
+            None => None,
+        };
         let lifetime_lease = lease.clone();
         let lifetime = handle.spawn(async move {
             lease_ended(lifetime_lease).await;
             let _ = lifetime_socket.shutdown(Shutdown::Both);
-        });
-        // Edge-triggered epoll on the FUSE file (Tokio AsyncFd) needs a wake
-        // on every new readiness edge, not only when nothing was ready at the
-        // last poll: data arrival, send-buffer drain, EOF/hangup (readable
-        // edge) and lease end each notify the retained kernel handle.
-        let poll_waiter = Arc::new(Mutex::new(None::<fuser::PollHandle>));
-        let edge_socket = {
-            let _runtime = handle.enter();
-            tokio::io::unix::AsyncFd::new(socket.try_clone()?)?
-        };
-        let pump_waiter = poll_waiter.clone();
-        let pump_lease = lease.clone();
-        let pump_desktop = desktop.clone();
-        let readiness = handle.spawn(async move {
-            loop {
-                tokio::select! {
-                    guard = edge_socket.readable() => match guard {
-                        Ok(mut guard) => {
-                            if let Some(carrier) = &pump_desktop
-                                && (guard.ready().is_read_closed() || guard.ready().is_error())
-                            {
-                                carrier.close();
-                                break;
-                            }
-                            notify_poll_waiter(&pump_waiter);
-                            guard.clear_ready();
-                        }
-                        Err(_) => break,
-                    },
-                    guard = edge_socket.writable() => match guard {
-                        Ok(mut guard) => {
-                            notify_poll_waiter(&pump_waiter);
-                            guard.clear_ready();
-                        }
-                        Err(_) => break,
-                    },
-                    _ = lease_ended(pump_lease.clone()) => break,
-                }
-            }
-            if let Some(carrier) = &pump_desktop {
-                carrier.close();
-            }
-            notify_poll_waiter(&pump_waiter);
         });
         Ok(Self {
             socket,
@@ -1530,8 +1496,56 @@ impl RuntimeDuplex {
             aborted: AtomicBool::new(false),
             lifetime: Mutex::new(Some(lifetime)),
             poll_waiter,
-            readiness: Mutex::new(Some(readiness)),
+            readiness: Mutex::new(readiness),
         })
+    }
+
+    fn hosted_readiness(
+        socket: &std::net::TcpStream,
+        lease: crate::browser_route_generation::Lease,
+        handle: &tokio::runtime::Handle,
+        carrier: Arc<desktop::Carrier>,
+        waiter: Arc<Mutex<Option<fuser::PollHandle>>>,
+    ) -> std::io::Result<tokio::task::JoinHandle<()>> {
+        let edge_socket = {
+            let _runtime = handle.enter();
+            tokio::io::unix::AsyncFd::new(socket.try_clone()?)?
+        };
+        Ok(handle.spawn(async move {
+            let ended = lease_ended(lease);
+            tokio::pin!(ended);
+            // Tokio never clears READ_CLOSED or WRITE_CLOSED. Retire a
+            // closed write half while continuing to deliver inbound data.
+            let mut writing = true;
+            loop {
+                tokio::select! {
+                    guard = edge_socket.readable() => match guard {
+                        Ok(mut guard) => {
+                            if guard.ready().is_read_closed() || guard.ready().is_error() {
+                                break;
+                            }
+                            notify_poll_waiter(&waiter);
+                            guard.clear_ready();
+                        }
+                        Err(_) => break,
+                    },
+                    guard = edge_socket.writable(), if writing => match guard {
+                        Ok(mut guard) => {
+                            if guard.ready().is_error() {
+                                break;
+                            }
+                            writing = !guard.ready().is_write_closed();
+                            notify_poll_waiter(&waiter);
+                            guard.clear_ready();
+                        }
+                        Err(_) => break,
+                    },
+                    _ = &mut ended => break,
+                }
+            }
+            carrier.close();
+            notify_poll_waiter(&waiter);
+        }))
     }
 
     fn bind_tls(&self, info: _3tched_fs::mounted::NegotiatedTls) -> Result<(), CallError> {
