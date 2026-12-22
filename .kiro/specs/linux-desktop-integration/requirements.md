@@ -18,6 +18,8 @@ The container is my identity. The desktop is where I see and use my applications
 
 Proposed pilot assumptions for review are one active desktop session per identity and a media player with native D-Bus controls as the first application. The player name and available actions must come from the running desktop. These are acceptance examples, not evidence that a specific package or grant is installed.
 
+Local Linux administration remains under the machine owner's control. I can administer the backend without local `sudo` rights and use `sudo` independently on my Linux machine without granting the chatbot administrative access.
+
 ### Outside V1
 
 Shared desktops, simultaneous control of multiple devices, general shell access, arbitrary input injection, file synchronization and remote display transport are separate features. Backend service management excludes forced stops, enablement, changing installed definitions and application readiness or health checks. The pilot requires neither installation on the owner's laptop nor changes to the existing Gnoppix identity container's graphics configuration.
@@ -135,6 +137,22 @@ Shared desktops, simultaneous control of multiple devices, general shell access,
 
 7.10 WHEN reporting administrative outcomes, chat and rendered controls SHALL distinguish denial, invalid input, unknown service, failure and uncertainty without an empty response. Receipts SHALL be scoped to the requester and linked to the operation, target and delegated result where applicable. A pre-admission denial SHALL NOT fabricate a completion receipt. Only permitted metadata SHALL enter logs and receipts. Personal-mode calls and private content SHALL remain excluded from the shared ledger and vectorization under the existing tracker policy.
 
+### 8. Keep local sudo under Linux control
+
+**User story** — I want to keep my normal Linux administration workflow without giving a remote request, model or desktop integration my ability to become root.
+
+8.1 WHERE the Linux installation provides `sudo`, the machine administrator SHALL retain control of its users, groups, permitted commands, authentication rules, authorization lifetime and revocation through the local OS policy. Installation, login, reconnection and removal of the desktop integration SHALL leave that policy unchanged. The integration SHALL NOT require `sudo` to be installed, add users to privileged groups, install `sudoers` rules or create passwordless exceptions.
+
+8.2 WHEN the local component starts or accepts a request, it SHALL operate as the unprivileged graphical session owner. IF running as root, under an elevated launcher or with privileges exceeding the required user session, it SHALL refuse native integration and explain how to reopen it as the ordinary user. A user's eligibility to run `sudo` SHALL NOT by itself block ordinary desktop use.
+
+8.3 IF a requested local operation requires elevated privileges, chat and rendered controls SHALL identify the local target, explain that local administration is required and stop before dispatching the privileged action. The component SHALL NOT invoke `sudo`, `su`, `pkexec`, a privileged helper, an administrative D-Bus interface or a terminal on the user's behalf to obtain elevation. It SHALL NOT reuse a cached authorization, a passwordless rule, an already elevated app or an open root shell. Neither chat confirmation nor a backend grant can override this rule.
+
+8.4 WHEN I choose to perform a privileged task independently, I SHALL initiate it through my own trusted Linux terminal or OS administration tool. The OS alone SHALL handle any authentication prompt, policy decision, timeout, revocation and local audit record. The integration SHALL NOT request, read, relay or retain passwords, authentication responses, cached authorization records or terminal input.
+
+8.5 WHEN a local elevation request is refused, the result SHALL distinguish local elevation required from backend permission denied. An admitted request SHALL follow the existing receipt and privacy rules. Manual work SHALL NOT resume a refused request, produce a 3tched success receipt or count as a delegated execution. A fresh authorized, unprivileged observation MAY report the resulting state without attributing the change to 3tched.
+
+8.6 WHILE I administer the backend, the system SHALL use only the authority in Requirement 7. A local `sudo` grant, successful authentication, expiry or revocation SHALL have no effect on backend grants. A backend administrator SHALL gain no right to change local OS policy. V1 excludes chatbot-driven local elevation, including management of `sudo` policy.
+
 ## Acceptance scenarios
 
 Use a separately installed Gnoppix XFCE session and an existing authorized identity. For playback, the demonstrator chooses a local sample in the player. No media transfer is required.
@@ -159,6 +177,10 @@ Use a separately installed Gnoppix XFCE session and an existing authorized ident
 | Authorize a start without inspection authority | The permitted receipt is visible. Process details remain private even if the provider returns status. The UI leaves process state unconfirmed. |
 | Reject a start or stop, then accept one with missing or contradictory status | The first is a visible failure. The second preserves the receipt outcome and shows unconfirmed or differing process state. |
 | Disconnect after submitting an administrative change in Personal mode | The original receipt and state are reconciled under current grants, or uncertainty remains visible. No duplicate action, shared ledger entry or vectorization occurs. |
+| Use an ordinary Linux account without `sudo` and an identity permitted to inspect a backend service | Local player control and authorized backend inspection work without a local elevation prompt. |
+| Request a privileged local change from chat and a rendered control with a valid `sudo` timestamp or a passwordless rule | Both stop before elevation. No prompt, command, credential capture, policy change or privileged effect occurs. The refusal identifies the Linux machine. |
+| Start the local component as root, then as an ordinary user eligible for `sudo` | The elevated instance refuses native access. The ordinary instance can use permitted session actions without inheriting root access. |
+| Complete a local task independently, let local authorization expire and reconnect | No refused action is replayed or credited to 3tched. Backend rights remain unchanged. A desktop-only identity still cannot administer backend services. |
 | Repeat on a physical Linux desktop in a later trial | The same identity and typed operations work without a VPS-specific selector or a change to backend policy. |
 
 ## Engineering boundaries
@@ -170,4 +192,4 @@ Use a separately installed Gnoppix XFCE session and an existing authorized ident
 
 ## Owner review
 
-The proposed pilot uses one active desktop per identity, a media player for local control and a designated noncritical backend service for administration. Which of these choices should change before design?
+The proposed pilot uses one active desktop per identity, a media player for local control and a designated noncritical backend service for administration. Local elevation stays in the user's own Linux tools. Which of these choices should change before design?
