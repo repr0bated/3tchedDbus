@@ -566,18 +566,18 @@ impl MountedNamespace {
     /// connection. No identity, route, or conversation selector is supplied
     /// through this API.
     pub fn accept_duplex(&self, plugin: &str, stream: &str) -> Result<crate::duplex::Duplex> {
-        self.accept_stream(plugin, stream).map(|(stream, _)| stream)
+        self.accept_stream(plugin, stream, libc::O_RDWR).map(|(stream, _)| stream)
     }
 
     /// Open this container's browser carrier once. The host completes the
     /// open immediately and later pushes admitted connections onto it.
     pub fn open_browser_carrier(&self) -> Result<crate::duplex::Duplex> {
-        self.accept_stream("browser_carrier", "browser_tls")
+        self.accept_stream("browser_carrier", "browser_tls", libc::O_RDONLY)
             .map(|(stream, _)| stream)
     }
 
     pub fn accept_browser_tls(&self) -> Result<BrowserTls> {
-        let (stream, declaration) = self.accept_stream("browser_carrier", "browser_tls")?;
+        let (stream, declaration) = self.accept_stream("browser_carrier", "browser_tls", libc::O_RDWR)?;
         let carrier = BrowserCarrier {
             file: stream.description(),
             instance: self.instance_uuid()?,
@@ -591,6 +591,7 @@ impl MountedNamespace {
         &self,
         plugin: &str,
         stream: &str,
+        access: i32,
     ) -> Result<(crate::duplex::Duplex, crate::model::DuplexStreamDecl)> {
         self.verify()?;
         let declaration = self
@@ -624,7 +625,7 @@ impl MountedNamespace {
         let file = open_relative_flags(
             &self.root,
             &format!("{prefix}/stream"),
-            libc::O_RDWR | libc::O_NONBLOCK,
+            access | libc::O_NONBLOCK,
         )?;
         self.verify_binding()?;
         ensure!(

@@ -173,6 +173,14 @@ pub const SHUT_WR_STREAM_IOCTL: u32 = ((b'3' as u32) << 8) | 0x44;
 /// Linux _IO('3', 0x45): abort both halves of this descriptor's stream.
 pub const ABORT_STREAM_IOCTL: u32 = ((b'3' as u32) << 8) | 0x45;
 
+/// A subscription is scoped to one open file description. Its identifier
+/// correlates subsequent opens and never establishes caller authority.
+#[derive(Clone, Copy)]
+pub enum DuplexOpen {
+    Subscribe(uuid::Uuid),
+    Claim(uuid::Uuid),
+}
+
 /// In-process method executor injected by the process hosting this mount.
 ///
 /// The container is the identity: an implementation pins exactly one
@@ -212,6 +220,7 @@ pub trait LocalExecutor: Send + Sync {
         _stream: &'a str,
         _schema_hash: &'a str,
         _declaration: &'a crate::model::DuplexStreamDecl,
+        _open: DuplexOpen,
     ) -> std::pin::Pin<
         Box<dyn Future<Output = Result<Box<dyn BoundDuplexStream>, CallError>> + Send + 'a>,
     > {

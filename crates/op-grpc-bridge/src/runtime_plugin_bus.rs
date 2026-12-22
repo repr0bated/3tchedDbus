@@ -287,10 +287,21 @@ impl CallerSession {
     /// Accept a stream declared by the exact sealed plugin schema. The sender
     /// has already been bound from its bus-reported process to one native
     /// container; none of these arguments can select another identity.
-    async fn open_duplex(&self, #[zbus(header)] header: Header<'_>, plugin: &str, stream: &str, schema_hash: &str) -> i32 {
-        if plugin.len() > 128 || stream.len() > 128 || schema_hash.len() != 64 {
+    async fn open_duplex(
+        &self,
+        #[zbus(header)] header: Header<'_>,
+        plugin: &str,
+        stream: &str,
+        schema_hash: &str,
+        control: &str,
+        subscribe: bool,
+    ) -> i32 {
+        use _3tched_fs::fuse_fs::DuplexOpen;
+        if plugin.len() > 128 || stream.len() > 128 || schema_hash.len() != 64 || control.len() != 36 {
             return libc::EINVAL;
         }
+        let Ok(id) = uuid::Uuid::parse_str(control) else { return libc::EINVAL };
+        let open = if subscribe { DuplexOpen::Subscribe(id) } else { DuplexOpen::Claim(id) };
         let Ok(state) = self.registry.state(&header) else { return libc::EACCES };
         let Ok(mut slot) = state.duplex.try_lock() else {
             return libc::EBUSY;
@@ -320,6 +331,7 @@ impl CallerSession {
                 stream,
                 schema_hash,
                 &declaration,
+                open,
             ) => accepted,
         };
         match accepted {

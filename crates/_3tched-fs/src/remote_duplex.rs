@@ -16,7 +16,7 @@ use tokio::task::JoinHandle;
 use zbus::Proxy;
 
 use crate::dispatch::CallError;
-use crate::fuse_fs::BoundDuplexStream;
+use crate::fuse_fs::{BoundDuplexStream, DuplexOpen};
 use crate::model::DuplexStreamDecl;
 
 struct State {
@@ -123,9 +123,14 @@ impl RemoteDuplex {
         stream: &str,
         schema_hash: &str,
         declaration: &DuplexStreamDecl,
+        open: DuplexOpen,
     ) -> Result<Box<dyn BoundDuplexStream>, CallError> {
+        let (control, subscribe) = match open {
+            DuplexOpen::Subscribe(id) => (id, true),
+            DuplexOpen::Claim(id) => (id, false),
+        };
         let status: i32 = proxy
-            .call("OpenDuplex", &(plugin, stream, schema_hash))
+            .call("OpenDuplex", &(plugin, stream, schema_hash, control.to_string(), subscribe))
             .await
             .map_err(|error| CallError::Transport(format!("open duplex stream: {error}")))?;
         if status != 0 {
@@ -148,7 +153,9 @@ impl RemoteDuplex {
             read_room: Notify::new(),
             write_data: Notify::new(),
             max_chunk,
-            buffer_limit,
+            // Until the guest reads the notice, the pump cannot claim
+            // further room on the subscription.
+            buffer_limit: if subscribe { 1 } else { buffer_limit },
             handle: tokio::runtime::Handle::current(),
         });
         let tasks = vec![

@@ -282,6 +282,7 @@ pub(crate) async fn duplex_over_bus(
     stream: &str,
     schema_hash: &str,
     declaration: &DuplexStreamDecl,
+    open: crate::fuse_fs::DuplexOpen,
 ) -> Result<Box<dyn crate::fuse_fs::BoundDuplexStream>, CallError> {
     let connection = bind_bus(address, session).await?;
     let proxy = Proxy::new_owned(
@@ -298,6 +299,7 @@ pub(crate) async fn duplex_over_bus(
         stream,
         schema_hash,
         declaration,
+        open,
     )
     .await
 }

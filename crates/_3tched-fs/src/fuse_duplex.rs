@@ -1,8 +1,8 @@
 //! Descriptor table for schema-derived opaque duplex byte streams.
 //!
-//! `open(2)` completes immediately. The first browser-carrier open registers
-//! the guest consumer; later opens claim a connection the host has already
-//! pushed. The serialized FUSE dispatcher never waits for a browser
+//! A read-only open subscribes to pushes. A read-write open claims a
+//! connection only after a notice reached this mount's consumer.
+//! The serialized FUSE dispatcher never waits for a browser
 //! connection. Every I/O operation revalidates the route locally or at the
 //! bridge and preserves the exact mounted identity and capability.
 
@@ -58,6 +58,7 @@ impl Pairing {
 struct Entry {
     ino: u64,
     uid: u32,
+    subscription: Option<Subscription>,
     plugin: String,
     stream: String,
     declaration: crate::model::DuplexStreamDecl,
@@ -68,6 +69,11 @@ struct Entry {
     desktop: Pairing,
     _buffers: Charge,
     _slot: Charge,
+}
+
+struct Subscription {
+    id: Uuid,
+    delivered: bool,
 }
 
 #[derive(Default)]
@@ -129,7 +135,8 @@ impl TypedFuse {
     }
 
     pub(super) fn duplex_open(&mut self, ino: u64, uid: u32, flags: i32, reply: ReplyOpen) {
-        if flags & libc::O_ACCMODE != libc::O_RDWR || !self.caller_allowed(uid) {
+        let access = flags & libc::O_ACCMODE;
+        if !matches!(access, libc::O_RDONLY | libc::O_RDWR) || !self.caller_allowed(uid) {
             reply.error(EACCES);
             return;
         }
@@ -205,10 +212,28 @@ impl TypedFuse {
         };
         let fh = self.next_handle();
         let table = Arc::downgrade(&self.duplex.table);
+        // A remote read pump may already have buffered a notice. Only a
+        // successful FUSE read makes it available for a claim. A new mount
+        // cannot inherit the previous mount's outstanding notice.
+        let open = {
+            let entries = self.duplex.table.lock();
+            let current = entries.values().filter(|entry| entry.ino == ino)
+                .find_map(|entry| entry.subscription.as_ref().map(|control| (entry.uid, control)));
+            match current {
+                Some((owner, control)) if access == libc::O_RDWR && owner == uid
+                    && control.delivered => DuplexOpen::Claim(control.id),
+                Some(_) => {
+                    reply.error(EBUSY);
+                    return;
+                }
+                // Deployed guests also use O_RDWR for the initial open.
+                None => DuplexOpen::Subscribe(Uuid::new_v4()),
+            }
+        };
         rt.spawn(async move {
             let accepted = if let Some(executor) = &executor {
                 executor
-                    .accept_duplex(&plugin_id, &stream, &schema_hash, &declaration)
+                    .accept_duplex(&plugin_id, &stream, &schema_hash, &declaration, open)
                     .await
             } else if let Some((path, session)) = socket {
                 dispatch::duplex_over_bus(
@@ -218,6 +243,7 @@ impl TypedFuse {
                     &stream,
                     &schema_hash,
                     &declaration,
+                    open,
                 )
                 .await
             } else {
@@ -240,11 +266,28 @@ impl TypedFuse {
                 reply.error(ESTALE);
                 return;
             };
-            table.lock().insert(
+            let mut entries = table.lock();
+            let subscription = match open {
+                DuplexOpen::Subscribe(id) => Some(Subscription { id, delivered: false }),
+                DuplexOpen::Claim(id) => {
+                    let Some(control) = entries.values_mut()
+                        .filter_map(|entry| entry.subscription.as_mut())
+                        .find(|control| control.id == id) else {
+                        drop(entries);
+                        endpoint.abort();
+                        reply.error(ESTALE);
+                        return;
+                    };
+                    control.delivered = false;
+                    None
+                }
+            };
+            entries.insert(
                 fh,
                 Entry {
                     ino,
                     uid,
+                    subscription,
                     plugin: plugin_id,
                     stream,
                     declaration,
@@ -257,6 +300,7 @@ impl TypedFuse {
                     _slot: slot,
                 },
             );
+            drop(entries);
             reply.opened(
                 fh,
                 fuser::consts::FOPEN_DIRECT_IO
@@ -325,6 +369,8 @@ impl TypedFuse {
                 bytes.truncate(read);
                 if read == 0 {
                     entry.read_eof = true;
+                } else if let Some(control) = entry.subscription.as_mut() {
+                    control.delivered = true;
                 }
                 reply.data(&bytes);
             }

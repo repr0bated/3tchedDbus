@@ -1722,29 +1722,14 @@ fn mounted_browser_carrier(
                     if sender.is_closed() || control.wait_push().is_err() {
                         break;
                     }
-                    // wait_push already consumed the notice. Retry the claim
-                    // so a still-queued connection is not left without one.
-                    let mut accepted = namespace.accept_browser_tls();
-                    for _ in 0..16 {
-                        if accepted.is_ok() || sender.is_closed() || namespace.verify_attachment().is_err() {
-                            break;
-                        }
+                    // A failed claim consumed the notice. Resubscribe so the
+                    // host can announce whatever is still alive and queued.
+                    let Ok(accepted) = namespace.accept_browser_tls() else {
                         std::thread::sleep(std::time::Duration::from_millis(15));
-                        accepted = namespace.accept_browser_tls();
-                    }
-                    let failed = accepted.is_err();
-                    if let Ok(accepted) = accepted
-                        && sender.blocking_send(Ok(accepted)).is_err()
-                    {
+                        break;
+                    };
+                    if sender.blocking_send(Ok(accepted)).is_err() {
                         return;
-                    }
-                    if failed {
-                        if namespace.verify_attachment().is_err() {
-                            break;
-                        }
-                        // The pushed connection is gone. Pause before the
-                        // next wait so a stale notice cannot spin claims.
-                        std::thread::sleep(std::time::Duration::from_millis(250));
                     }
                 }
             }
