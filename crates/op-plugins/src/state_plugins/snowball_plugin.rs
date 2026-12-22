@@ -228,6 +228,36 @@ pub struct SealReceipt {
     pub kind: String,
 }
 
+pub const SEAL_COMMENT_LIMIT: usize = 4 * 1024;
+
+/// Input for `comment_seal` — a note on one sealed entry, by its event hash.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("x-oscal-subid" = "sch.service.snowball.comment-seal@v1"))]
+pub struct CommentSealInput {
+    /// `event_hash` of the sealed entry, as `list_seals` shows it.
+    pub event_hash: String,
+    /// The comment, 1..=4096 bytes.
+    pub text: String,
+}
+
+/// A comment on a sealed entry. NOT authoritative: it is linked to the seal
+/// but kept outside the ledger, unsigned, and never changes the sealed record.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("x-oscal-subid" = "obs.service.snowball.seal-comment@v1"))]
+pub struct SealComment {
+    /// The commenting call's ledger operation id.
+    pub comment_id: String,
+    /// The principal that wrote it.
+    pub author: String,
+    /// RFC 3339.
+    pub created_at: String,
+    pub text: String,
+    /// Always false. A comment is commentary on the record, not the record.
+    pub authoritative: bool,
+}
+
 /// Input for `list_seals`.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, Default)]
 #[serde(deny_unknown_fields)]
@@ -281,6 +311,9 @@ pub struct SealedEntry {
     pub operation_id: String,
     pub seal: Seal,
     pub signature: SignatureStatus,
+    /// Non-authoritative comments linked to this entry, oldest first.
+    #[serde(default)]
+    pub comments: Vec<SealComment>,
 }
 
 /// One agent run: its report (once sealed) and its tool calls, oldest first.
@@ -500,6 +533,16 @@ pub(crate) fn snowball_schema() -> PluginSchema {
         ),
     );
     schema.methods.insert(
+        "comment_seal".to_string(),
+        method_decl_from_schemars_with_output::<CommentSealInput, SealComment>(
+            "comment_seal",
+            SideEffect::Mutation,
+            false,
+            SEAL_CAPABILITY,
+            "mut.service.snowball.seal.comment@v1",
+        ),
+    );
+    schema.methods.insert(
         "list_seals".to_string(),
         method_decl_from_schemars_with_output::<ListSealsInput, ListSealsOutput>(
             "list_seals",
@@ -513,7 +556,7 @@ pub(crate) fn snowball_schema() -> PluginSchema {
         SEAL_CAPABILITY.to_string(),
         op_state_store::CapabilityDecl {
             id: SEAL_CAPABILITY.to_string(),
-            description: "Grants: seal_report, seal_tool_call. Puts the caller's own agent report or tool call on the ledger as a sealed entry bound to the caller's identity.".to_string(),
+            description: "Grants: seal_report, seal_tool_call, comment_seal. Puts the caller's own agent report or tool call on the ledger as a sealed entry bound to the caller's identity, and adds non-authoritative comments to sealed entries.".to_string(),
         },
     );
     schema.capabilities.insert(

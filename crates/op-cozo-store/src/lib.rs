@@ -66,6 +66,8 @@ pub use ui_gallery::{
     MAX_UI_GALLERY_DOCUMENT_BYTES, UiCandidatePage, UiCandidateRecord, UiCatalogPage,
     UiCatalogRecord,
 };
+mod seal_comments;
+pub use seal_comments::{MAX_SEAL_COMMENTS_PER_ENTRY, MAX_SEAL_COMMENT_BYTES, SealCommentRecord};
 mod chat_response_conversations;
 pub use chat_response_conversations::{
     ChatConversationRecord, ChatResponseSnapshot, ChatTurnDraft, ChatTurnPage, ChatTurnRecord,

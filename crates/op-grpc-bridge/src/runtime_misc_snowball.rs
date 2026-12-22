@@ -13,9 +13,9 @@ use base64::Engine as _;
 use op_plugins::state_plugins::{
     project::{ChatMode, ResolvedChatContext},
     snowball_plugin::{
-        AuditEventRecord, EvidenceMatch, ListSealsInput, ListSealsOutput, QueryEventsInput,
+        AuditEventRecord, CommentSealInput, EvidenceMatch, ListSealsInput, ListSealsOutput, QueryEventsInput,
         QueryEventsOutput, SEAL_FIELD_LIMIT, SEAL_TEXT_LIMIT, SearchOwnEventsInput,
-        SearchOwnEventsOutput, Seal, SealReceipt, SealReport, SealSignature, SealToolCall,
+        SearchOwnEventsOutput, Seal, SEAL_COMMENT_LIMIT, SealComment, SealReceipt, SealReport, SealSignature, SealToolCall,
         SealedEntry, SealedRun, SignatureStatus, SnowballPlugin, VerifyChainInput,
         VerifyChainOutput,
     },
@@ -37,6 +37,7 @@ pub(super) fn supports(method: &str) -> bool {
             | "seal_report"
             | "seal_tool_call"
             | "list_seals"
+            | "comment_seal"
     )
 }
 
@@ -54,6 +55,8 @@ pub(super) async fn dispatch(
         "seal_report" => seal(ctx, Seal::Report(checked_report(decode(args)?)?)).await?,
         "seal_tool_call" => seal(ctx, Seal::ToolCall(checked_tool_call(decode(args)?)?)).await?,
         "list_seals" => (list_seals(ctx, decode(args)?).await?, BackendStateUpdate::Unchanged),
+        // A comment is not part of any seal: it changes no published state.
+        "comment_seal" => (comment_seal(ctx, decode(args)?).await?, BackendStateUpdate::Unchanged),
         _ => return Err(RuntimeError::unsupported("undeclared Snowball method")),
     };
     super::revalidate(ctx).await?;
@@ -248,6 +251,66 @@ fn rfc3339(seconds: i64, nanos: i32) -> Result<String> {
     .to_rfc3339())
 }
 
+/// The seal comment domain: its own durable Cozo database, never the ledger.
+fn comment_store() -> Result<std::sync::Arc<op_cozo_store::CozoGraphShuttle>> {
+    static STORE: std::sync::Mutex<Option<std::sync::Arc<op_cozo_store::CozoGraphShuttle>>> =
+        std::sync::Mutex::new(None);
+    let mut slot = STORE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(store) = slot.as_ref() {
+        return Ok(store.clone());
+    }
+    let path = std::env::var("SEAL_COMMENTS_DB_PATH")
+        .unwrap_or_else(|_| "/var/lib/op-dbus/seal-comments.db".to_string());
+    ensure!(
+        !path.is_empty() && path != ":memory:" && path != "memory",
+        "seal comment store requires a durable path"
+    );
+    let store = op_cozo_store::CozoGraphShuttle::new_persistent_private(path.into())?;
+    store.initialize_seal_comment_store()?;
+    let store = std::sync::Arc::new(store);
+    *slot = Some(store.clone());
+    Ok(store)
+}
+
+fn seal_comment(record: op_cozo_store::SealCommentRecord) -> SealComment {
+    SealComment {
+        comment_id: record.comment_id,
+        author: record.author,
+        created_at: record.created_at,
+        text: record.text,
+        authoritative: false,
+    }
+}
+
+async fn comment_seal(ctx: &BackendContext<'_>, input: CommentSealInput) -> Result<Value, RuntimeError> {
+    text("event_hash", &input.event_hash, 128)?;
+    text("text", &input.text, SEAL_COMMENT_LIMIT)?;
+    let runtime = ctx.runtime.clone();
+    let record = op_cozo_store::SealCommentRecord {
+        event_hash: input.event_hash,
+        comment_id: ctx.operation_id.to_string(),
+        author: ctx.caller.principal_id.clone(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+        text: input.text,
+    };
+    let stored = record.clone();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        // Only a seal on the ledger can carry a comment.
+        let sealed = runtime
+            .core()
+            .completed_publications("snowball", &SEAL_METHODS)?
+            .iter()
+            .any(|publication| publication.event.event_hash == record.event_hash);
+        ensure!(sealed, "no sealed entry has that event hash");
+        comment_store()?.add_seal_comment(&record)?;
+        Ok(())
+    })
+    .await
+    .map_err(|error| RuntimeError::before_effect(error.into()))?
+    .map_err(RuntimeError::before_effect)?;
+    Ok(serde_json::to_value(seal_comment(stored))?)
+}
+
 async fn list_seals(ctx: &BackendContext<'_>, input: ListSealsInput) -> Result<Value, RuntimeError> {
     if let Some(id) = &input.run_id {
         run_id(id)?;
@@ -293,6 +356,7 @@ async fn list_seals(ctx: &BackendContext<'_>, input: ListSealsInput) -> Result<V
             event_hash: event.event_hash,
             prev_hash: event.prev_hash,
             actor_id: event.actor_id,
+            comments: Vec::new(),
             operation_id: publication.operation_id,
             seal,
             signature,
@@ -319,10 +383,27 @@ async fn list_seals(ctx: &BackendContext<'_>, input: ListSealsInput) -> Result<V
     }
     runs.sort_by(|left, right| right.0.cmp(&left.0));
     let has_more = runs.len() > limit;
-    Ok(serde_json::to_value(ListSealsOutput {
-        runs: runs.into_iter().take(limit).map(|(_, run)| run).collect(),
-        has_more,
-    })?)
+    let runs: Vec<SealedRun> = runs.into_iter().take(limit).map(|(_, run)| run).collect();
+    // Comments are linked by event hash and read from their own store, only
+    // for the runs returned.
+    let runs = tokio::task::spawn_blocking(move || -> Result<Vec<SealedRun>> {
+        let store = comment_store()?;
+        let mut runs = runs;
+        for run in &mut runs {
+            for entry in run.report.iter_mut().chain(run.tool_calls.iter_mut()) {
+                entry.comments = store
+                    .list_seal_comments(&entry.event_hash)?
+                    .into_iter()
+                    .map(seal_comment)
+                    .collect();
+            }
+        }
+        Ok(runs)
+    })
+    .await
+    .map_err(|error| RuntimeError::backend(error.into()))?
+    .map_err(RuntimeError::backend)?;
+    Ok(serde_json::to_value(ListSealsOutput { runs, has_more })?)
 }
 
 fn decode<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T, RuntimeError> {
