@@ -7,7 +7,7 @@
 | Path | `crates/_3tched-fs` |
 | Package | `_3tched-fs` |
 | Workspace member | yes |
-| Source lines | 22498 |
+| Source lines | 22563 |
 | Entry | `crates/_3tched-fs/src/lib.rs` |
 
 ## Crate documentation
@@ -35,7 +35,7 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/_3tched-fs/src/duplex.rs`: Async client for one schema-declared duplex stream projected by 3tchedFS. Public: SHUT_WR_IOCTL `u32`, ABORT_IOCTL `u32`, struct `Unsupported`, struct `Duplex`.
 - `crates/_3tched-fs/src/fuse_desktop.rs`: Per-description desktop rendezvous. No key is placed in a process-wide Public: struct `DesktopRequest`, struct `DesktopExchange`.
 - `crates/_3tched-fs/src/fuse_duplex.rs`: Descriptor table for schema-derived opaque duplex byte streams.
-- `crates/_3tched-fs/src/fuse_fs.rs`: Public: BIND_CALL_IOCTL `u32`, CANCEL_CALL_IOCTL `u32`, SHUT_WR_STREAM_IOCTL `u32`, ABORT_STREAM_IOCTL `u32`, trait `LocalExecutor`, trait `BoundDuplexStream`, trait `BoundLocalCall`, enum `CallRoute`, struct `TypedFuse`.
+- `crates/_3tched-fs/src/fuse_fs.rs`: Public: BIND_CALL_IOCTL `u32`, CANCEL_CALL_IOCTL `u32`, SHUT_WR_STREAM_IOCTL `u32`, ABORT_STREAM_IOCTL `u32`, enum `DuplexOpen`, trait `LocalExecutor`, trait `BoundDuplexStream`, trait `BoundLocalCall`, enum `CallRoute`, struct `TypedFuse`.
 - `crates/_3tched-fs/src/fuse_process.rs`: Bounded execution of the binary-backed filesystem surface. Public: enum `Error`, struct `CommandOutput`, fn `run_command`.
 - `crates/_3tched-fs/src/fuse_publication.rs`: Descriptor table for the protected projection. Reply asynchronously on the
 - `crates/_3tched-fs/src/fused_mount.rs`: Inspect the identity namespace owned by the existing host mount service. Public: FUSED_MOUNTPOINT `&str`, fn `existing_identity_mount`.

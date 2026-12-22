@@ -451,7 +451,7 @@
         ],
         "has_lib": true,
         "rs_files": 33,
-        "loc": 198556,
+        "loc": 198621,
         "tests": 160,
         "unsafe_refs": 36,
         "todo": 6,
@@ -847,8 +847,8 @@
         ],
         "has_lib": true,
         "rs_files": 307,
-        "loc": 185433,
-        "tests": 1083,
+        "loc": 185519,
+        "tests": 1084,
         "unsafe_refs": 327,
         "todo": 144,
         "unwrap_expect": 2634
@@ -2429,8 +2429,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-22T07:37:55Z",
-        "commit": "01e85030cba1dd83b28f19ce8487f39111138858",
+        "generated_at": "2026-12-22T07:50:47Z",
+        "commit": "280842e20fb5ff504a34e416df0c288542e8ba4a",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -2508,7 +2508,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 550
+        "loc": 552
       }
     },
     {
@@ -2544,7 +2544,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 568
+        "loc": 614
       }
     },
     {
@@ -2553,7 +2553,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 3308
+        "loc": 3317
       }
     },
     {
@@ -2643,7 +2643,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 1662
+        "loc": 1663
       }
     },
     {
@@ -2688,7 +2688,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 426
+        "loc": 433
       }
     },
     {
@@ -7017,7 +7017,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1827
+        "loc": 1812
       }
     },
     {
@@ -8340,7 +8340,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 3148
+        "loc": 3189
       }
     },
     {
@@ -8349,7 +8349,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 119
+        "loc": 167
       }
     },
     {
@@ -8619,7 +8619,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 832
+        "loc": 844
       }
     },
     {
