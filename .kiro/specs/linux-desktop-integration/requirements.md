@@ -6,11 +6,13 @@
 
 I use 3tched chat on my Gnoppix desktop. When I ask “Pause my player,” the player in front of me pauses. I can resume it myself and ask the chatbot what it is doing. Its answer reflects the change I made locally. I can keep using my desktop when the connection drops.
 
+From the same Linux session I can ask “Which backend services need attention?”, inspect an authorized service, start it if permitted and see whether it recovered. I can distinguish a change on the backend from a change to an application on my desktop before I act.
+
 The container is my identity. The desktop is where I see and use my applications. The pilot runs XFCE and the applications on a separate Gnoppix VPS, with the identity container and 3tched backend on antix1. The same contract must work on a physical Linux installation. A remote console used to present the VPS is outside 3tched.
 
 ## Scope and relationship to existing work
 
-This feature adds one capability to [container chat](../container-chat/requirements.md) — operating a supported native application in my current Linux session. [Browser Desktop V1](../browser-desktop/requirements.md) covers a different workspace, rendered in the container and streamed to a browser. Its policy, grants and lifecycle remain unchanged. Neither feature requires the other.
+[Container chat](../container-chat/requirements.md) on Linux supports two independently authorized workflows. I can operate local applications and administer the 3tched backend through my identity's existing sealed operations. Backend administration remains usable with native application control disabled. [Browser Desktop V1](../browser-desktop/requirements.md) covers a different workspace, rendered in the container and streamed to a browser. Its policy, grants and lifecycle remain unchanged. Neither feature requires the other.
 
 Proposed pilot assumptions for review are one active desktop session per identity and a media player with native D-Bus controls as the first application. The player name and available actions must come from the running desktop. These are acceptance examples, not evidence that a specific package or grant is installed.
 
@@ -84,6 +86,22 @@ Proposed pilot assumptions for review are one active desktop session per identit
 
 6.4 The system SHALL limit observations to the authorized app and requested fields. Desktop integration SHALL NOT collect screen content, keystrokes, clipboard contents, document contents, private window titles or media paths. Logs and receipts SHALL contain only permitted operation metadata. Personal-mode exclusions from the ledger and vectorization SHALL continue to apply.
 
+### 7. Administer the 3tched backend from Linux
+
+**User story** — As an authorized administrator on Gnoppix, I want to inspect and manage the backend from chat and its rendered controls without opening a separate host shell.
+
+7.1 WHEN I open backend administration or ask about backend health, chat and the schema-driven UI SHALL show the backend scope, resources, current state and available actions that my identity may access. This SHALL work while native app control is off or no local desktop integration component is running. Local Linux administrator privileges SHALL confer no backend authority.
+
+7.2 WHEN I inspect an authorized resource, I SHALL be able to review its committed state, available diagnostics and permitted operation outcomes. This includes services, identity containers, plugin availability and configuration where exposed through my mounted namespace. Missing or stale observations SHALL be identified as unavailable or stale. Secret values, credentials and other identities' private state SHALL remain undisclosed.
+
+7.3 WHEN I request a management action through chat or a rendered control, both SHALL use the same typed operations, resource limits and errors discovered through my identity's 3tchedFS. The pilot SHALL support inspecting a backend service, starting it and requesting an orderly stop with separate read and mutation authority. The [service schema](../../../crates/op-plugins/src/state_plugins/service.rs) declares `service.run` and `service.shutdown`. Discovery of either method alone SHALL NOT establish host scope, a live grant or service health.
+
+7.4 BEFORE a disruptive operation, the UI SHALL identify the backend, affected resource, action and expected impact and obtain confirmation for that exact request. IF the target is ambiguous, has changed since confirmation or could refer to a local app instead, the system SHALL withhold the effect until the user resolves the target and confirms the current action. Confirmation SHALL NOT override policy.
+
+7.5 WHEN an administrative request is submitted, the door SHALL retain the initiating identity, check current grants for the operation and resource, and admit it through `Runtime::call` before dispatch. Chat actions SHALL also require an admitted turn and JEV approval. WHERE execution is delegated, the existing [delegation contract](../../../crates/op-plugins/src/state_plugins/execution_delegation.rs) SHALL constrain the executor to the approved scope and link its result to the original request. The Linux client SHALL NOT assume Malkovich's authority, acquire a host credential or call a host management interface directly.
+
+7.6 WHEN a request completes, the Linux UI SHALL show the operation reference, receipt outcome and refreshed backend state. It SHALL distinguish acceptance, a running process and confirmed service health. IF an action interrupts the connection, the UI SHALL reconcile the original operation and current state on reconnect without automatically repeating the mutation. Loss of local app control SHALL NOT redirect a backend request to a local service or vice versa.
+
 ## Acceptance scenarios
 
 Use a separately installed Gnoppix XFCE session and an existing authorized identity. For playback, the demonstrator chooses a local sample in the player. No media transfer is required.
@@ -96,6 +114,9 @@ Use a separately installed Gnoppix XFCE session and an existing authorized ident
 | Use a read-only grant, then try another identity's app reference | Permitted status works. Both unauthorized control and cross-identity discovery fail without leaking app data. |
 | Lock the session or replace the player between discovery and dispatch | The old reference cannot cause an effect. A fresh authorized request can succeed after rediscovery. |
 | Disconnect during an action and reconnect | Local input continues. An uncertain action is never replayed. A fresh read reconciles state without claiming an unconfirmed receipt. |
+| Inspect the backend on Gnoppix with local app control off | An authorized administrator sees backend service state in chat and in the rendered view. A desktop-only user cannot enumerate protected resources or trigger the same action. |
+| Start and then stop a designated noncritical backend service | Each permitted change has a distinct receipt and matching observed backend state. A similarly named local process stays untouched. Cancelling a stop or revoking the grant before execution leaves the service running. |
+| Disconnect after submitting an administrative change | The original outcome and current state are reconciled on return, or uncertainty remains visible. No duplicate action is issued. |
 | Repeat on a physical Linux desktop in a later trial | The same identity and typed operations work without a VPS-specific selector or a change to backend policy. |
 
 ## Engineering boundaries
@@ -111,4 +132,4 @@ Shared desktops, simultaneous control of multiple devices, general shell access,
 
 ## Owner review
 
-Is one active desktop per identity the right V1 limit? Is a media player the right first demo, or should the first application exercise a different workflow?
+The proposed pilot uses one active desktop per identity, a media player for local control and a designated noncritical backend service for administration. Which of these choices should change before design?
