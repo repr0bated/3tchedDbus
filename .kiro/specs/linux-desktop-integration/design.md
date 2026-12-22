@@ -13,6 +13,7 @@ flowchart LR
     subgraph Linux[Standalone Gnoppix]
         UI[Browser]
         Agent[Optional session agent] --> Player[Player on user bus]
+        Agent <-->|private local D-Bus| Connector[Confined app connector]
         Guard[Protected executor] --> Unit[Fixed systemd unit]
     end
     subgraph Identity[Identity container]
@@ -28,12 +29,12 @@ flowchart LR
         Bridge --> HostSvc
     end
     UI --> Door
-    Agent -->|outbound, app results only| Door
+    Connector -->|outbound, app channel| Door
     Guard -->|outbound, protected results only| Door
     Mount <-->|bound D-Bus calls and replies| Bridge
 ```
 
-Arrows from Linux show who opens the connection. The bridge sends work back over an admitted connection only after tracker `Running`. Neither Linux component accepts inbound network connections or exports a D-Bus proxy. Stopping either one does not break chat.
+Arrows to the door show who opens each connection. The bridge sends work back over an admitted connection only after tracker `Running`. The agent, connector and executor expose no network listener or generic D-Bus proxy. Chat works without all three.
 
 ### Requirements traceability
 
@@ -54,6 +55,7 @@ Proposed source homes in this repository, not existing installations:
 
 | Owner | Artifact and responsibility |
 |---|---|
+| Separate pinned `3tched.com` repository, `src/container-chat/` | Confirmation UI tasks: trusted shell, Svelte registry, catalog, private proposal subscription and decision handler. The sealed method and door admission stay in `3tchedDbus`. |
 | `crates/op-linux-desktop/src/bin/op-desktop-agent.rs` | XFCE session process: local consent, session ownership, MPRIS and activation |
 | `crates/op-linux-desktop/src/bin/op-desktop-connector.rs` | Confined app transport, local peer checks, session proof and durable disablement |
 | `crates/op-linux-desktop/src/bin/op-linux-executor.rs` | Independent system service: OS guard, protected channel and fixed-unit operations; no session agent dependency |
@@ -122,7 +124,7 @@ For local privileged changes require a **separate** affirmative policy decision 
 
 ## 3. Linux connections through the identity door (R2, R5, R8)
 
-The browser, optional app agent and protected executor use distinct connections within the **same admitted login generation**. A new TCP connection is not a new identity. Use the existing door's TLS upgrade machinery with distinct, versioned app and protected-executor subprotocols. These carry only provider handoffs, never public plugin calls, a generic reverse RPC or viewer frames. Reject browser-originated provider upgrades, protocol/role changes, unexpected compression and unbounded frames. A subprotocol name is not proof of authority.
+The browser, optional app connector and protected executor open distinct connections within the **same admitted login generation**. A new TCP connection is not a new identity. Use the existing door's TLS upgrade machinery with distinct, versioned app and protected-executor subprotocols. These carry only provider handoffs, never public plugin calls, a generic reverse RPC or viewer frames. Reject browser-originated provider upgrades, protocol/role changes, unexpected compression and unbounded frames. A subprotocol name is not proof of authority.
 
 The executor starts with the OS to enforce local restrictions. Before verified login it has no execution channel. Login expiry, logout or generation replacement closes both provider slots, drops pending challenges and prevents new work. Closing one tab need not end a still-valid login. After a new login require fresh attachment, reconciliation and authorization. No queued operation crosses that boundary.
 
@@ -138,7 +140,11 @@ Use RFC 6455 over the existing TLS door with exactly one negotiated subprotocol,
 
 Set frame and message limits before reading the body, also respecting smaller carrier/method bounds. One bounded read and write buffer per direction; no unbounded output queue. Close on overflow. Allow 5 seconds for upgrade and 5 seconds for proof. Cap each exchange by the earlier of the originating deadline and 30 seconds; timeout after possible dispatch follows §7. Never extend a deadline on reconnect.
 
-Use closed records `{kind, seq, body}` with `seq` a strictly consecutive `u64` per direction starting at 1. Bind role, version and connection epoch at handshake. First exchange `challenge → proof → attached` or close. Only reconciliation is permitted before consent is current. App records: `revoke`, `ack`, `request`, `result`, `cancel`. Executor records: `inspect`, `prepare`, `ready`, `release`, `result`, `cancel`. An operation body carries `operation_id` (canonical UUID), `binding_revision` (u64), `deadline_ms` (UTC Unix milliseconds), seal hash and the role-specific typed payload. A result echoes the correlation fields; a consumed sequence or retired epoch cannot be reused. Sign deterministic encodings of the bound fields, never a reserialized ambiguous JSON map. The protocol is a carrier for sealed types, not a second schema registry.
+Use closed records `{kind, seq, body}` with `seq` a strictly consecutive `u64` per direction starting at 1. Bind role, version and connection epoch at handshake. First exchange `challenge → proof → attached` or close. Only reconciliation is permitted before consent is current. App records: `revoke`, `ack`, `request`, `result`, `cancel`. Executor records: `inspect`, `prepare`, `ready`, `release`, `result`, `cancel`. An operation body carries `operation_id` (canonical UUID), `binding_revision` (u64), `deadline_ms` (UTC Unix milliseconds), seal hash and the role-specific typed payload. A result echoes the correlation fields; a consumed sequence or retired epoch cannot be reused. The protocol is a carrier for sealed types, not a second schema registry.
+
+**Signed bytes.** For both subprotocols the bridge, connector and executor sign and verify the UTF-8 bytes of the [RFC 8785 JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785#section-3) array `[subprotocol, sender, connection_epoch, kind, seq, body]`. Use the exact negotiated subprotocol, `sender` equal to `bridge`, `connector` or `executor` as determined by channel direction and role, and the epoch from the live challenge. Include the complete validated body with all applicable bindings from §§4–5, excluding only its own `body.signature`. Preserve nested signatures. Check channel bindings against independently established values; never accept them solely from the record.
+
+On this provider wire only, encode 64-bit integers (including `seq`, generations, revisions and deadlines) as canonical decimal strings to avoid rounding. Reject leading zeros except `"0"`, `+`, `-0`, fractions, exponents and out-of-range values. Encode opaque byte strings, including challenges, TLS exporters and signatures, as unpadded base64url. Reject noncanonical forms before verification. Do not sign WebSocket framing or change the sealed plugin types.
 
 [Mounted browser admission](../../../crates/op-grpc-bridge/src/runtime_fuse.rs) already pins the original connection to a route lease, container binding and seal. Extend that carrier's private handoff on **both** hosted FUSE and remote `CallerV1` mounts. Bind a short tracked attachment operation to the exact live TLS data descriptor and verified sender, not to the notices descriptor, a standalone operation ID or a caller-supplied session. Verify the mount, current identity, lease, TLS selection and binding fingerprint again on attachment. A remote handle must be connection-owned and single-use. The remote path does not currently supply the hosted desktop guard. Do not rely on `browser_desktop.open` or grant the standalone agent a container mount.
 
@@ -338,11 +344,12 @@ Use the [acceptance scenarios](requirements.md#acceptance-scenarios) as the test
 | Confirmation | Chat and direct controls present the same private proposal. A copied proposal ID, forged JSON/header, generated button, different session, replaced carrier or duplicate acceptance cannot dispatch. A valid human decision releases only the original action. |
 | Grant publication | Exercise a legacy document, valid scoped principal, group-owned entry, invalid target, missing readiness, expired interval, changed binding and grant replacement during confirmation. Verify atomic publication and no grant creation by generation. |
 | Revocation and wire | Concurrent offline disables, stale acknowledgements, torn or missing local state, restart and fresh consent. Exercise exact record limits, one byte over, duplicate sequence, mismatched role, replay, login expiry and boot before login. |
+| Signed records | Share fixed proof, guard-report and release vectors across the bridge and relevant Linux binaries. Reordered JSON keys must yield identical signed bytes. Include `u64::MAX`; reject rounded numeric substitutes, changed sender, subprotocol, epoch or body, and duplicate fields. |
 | Rust contract and admission | Closed inputs and result validation; independent grant combinations; stale schema, mismatched resource, wrong caller, cancelled confirmation, concurrent duplicate and revocation races; tracker ordering and Personal-mode exclusions |
 | Container and actual Gnoppix browser | Real chat turn without the agent; identical scope, confirmation, refusal and receipt semantics in chat and rendered controls; host start cannot enable a disabled definition; subsidiary collision tested outside the demo |
 | Same WireGuard peer, wrong process | Try a different local user before the owner connects and while the owner is attached. Repeat with an unapproved same-UID process and a proof replayed on another TLS connection. None can reserve or displace the slot, submit consent, publish a result or learn the owner's applications. The authorized owner can still attach after the rejected first attempt. |
 | Native XFCE | Real player launch and manual playback change, multiple owners, owner replacement, shared bus ambiguity, local disable while disconnected, lock and user switch, busy and lost replies. Check permitted fields only and ordinary input with the network disconnected |
-| Managed standalone image | Separate read grants; effective denial paths for every interactive account, restart and offline behavior, guard tampering, direct executor calls, replaced binding, lost acknowledgement, one authorized start and orderly stop without force |
+| Managed standalone installation | Separate read grants; effective denial paths for every interactive account, restart and offline behavior, guard tampering, direct executor calls, replaced binding, lost acknowledgement, one authorized start and orderly stop without force |
 | Resource bounds | Observe single-flight refusal and bounded memory under a stalled peer, cancellation on lease loss, no queued effects, no persistent execution slot during idle connections or human confirmation |
 
 Removing the optional package revokes native access without changing backend administration or OS enforcement. An incompatible door, client, catalog or provider disables only the affected integration; rollback never restores old authority or replays work. Use the existing dev release process for authorized antix1 changes. Standalone package installation and hardening require separate approval. Neither a host build nor a release proves the remote application or managed policy is present.
