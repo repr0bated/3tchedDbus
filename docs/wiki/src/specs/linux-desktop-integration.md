@@ -10,7 +10,7 @@ I use 3tched chat on my Gnoppix desktop. When I ask “Pause my player,” the p
 
 From the same Linux session I can ask “Is my backend service running?”, inspect an authorized service, start it if permitted and see whether its process started. I can distinguish a change on the backend from a change to an application on my desktop before I act.
 
-The container is my identity. The desktop is where I see and use my applications. The pilot runs XFCE and the applications on a separate Gnoppix VPS, with the identity container and 3tched backend on antix1. The same contract must work on a physical Linux installation. A presentation console is outside the 3tched display path. Any administrative powers it grants count when assessing the governance boundary in Requirement 8.
+The container is my identity. The desktop is where I see and use my applications. The first demonstration runs XFCE and the applications on a separate Gnoppix VPS, with the identity container and 3tched backend on antix1. The integration uses Linux session and service interfaces so the same workflow can be tried later on a physical installation. V1 governs privileged changes inside the running OS.
 
 ##### Scope and relationship to existing work
 
@@ -29,18 +29,18 @@ The proposed delivery order separates browser access from local integration. Nei
 - Use an installed MPRIS player with a locally chosen sample and a second supported instance for ambiguity cases. For isolation cases use a second, separately authorized test identity with its own session. Supply only an opaque reference from the first session to the second. Never copy credentials or act as another user.
 - Reserve `op-desktop-pilot` as a proposed noncritical host runit test service in an isolated pilot environment. It must have no production dependents and an approved installed definition. If it is absent, mark lifecycle acceptance blocked. Do not select a live service as a replacement.
 
-**Governance is the condition for calling a Linux installation managed by 3tched.** If the desktop user can repeat a denied system change as root outside 3tched, the machine is unmanaged. Chat and permitted backend administration can still be used from an unmanaged machine. The managed Gnoppix pilot must meet Requirement 8 before it can ship as managed.
+**V1 governance covers the running Linux installation.** If the desktop user can repeat a denied system change through another privilege path inside that OS, it fails Requirement 8. Chat and permitted backend administration remain usable from an unmanaged installation.
 
 ##### Outside V1
 
 Shared desktops, simultaneous control of multiple devices, general shell access, arbitrary input injection, file synchronization and remote display transport are separate features. Backend service management excludes forced stops, enablement, changing installed definitions and application readiness or health checks. The pilot requires neither installation on the owner's laptop nor changes to the existing Gnoppix identity container's graphics configuration.
 
+##### Future development
+
+Physical machine trials, Secure Boot and signing-key management, TPM-backed disk encryption, firmware and bootloader restrictions, external boot controls, measured boot, remote attestation and separate recovery-custodian policies are outside V1. The pilot assumes a trusted installation at startup. It makes no claim to detect or prevent offline disk changes, provider rescue access or replacement of the OS.
+
 ##### Terms
 
 - **Unanchored** means the committed identity sled lacks a session origin, a nonzero arrival timestamp or the ledger chain head recorded at arrival. The existing [sled predicate](../../../crates/op-plugins/src/state_plugins/identity_sled.rs) and [session checks](../../../crates/op-grpc-bridge/src/sid1_checks.rs) remain authoritative. A valid anchor alone does not establish an active route.
 - **Desktop agent** is the local desktop integration component running as the graphical session user. It enforces consent, observes supported apps and carries out admitted operations. Only native app integration needs it.
-- **Target reference** means an opaque reference to one app instance within one admitted identity and graphical session. It expires with that association or instance and conveys no authority by itself.
-- **Authorized administrator** means an identity currently granted the requested backend operation on the specific resource. A **desktop-only user** has local app permissions and no backend administration grants. Neither a Linux account name nor a role label grants access.
-- **Stale** means an observation no longer covers the current resource or session, has been superseded or predates a change or disconnect for which no fresh read has succeeded.
-- **Disruptive** means an operation that can interrupt service, change backend availability or alter or discard user work. Both backend start and stop and all privileged local changes count. Opening, activating, pausing and resuming a local player are reversible pilot actions.
 
