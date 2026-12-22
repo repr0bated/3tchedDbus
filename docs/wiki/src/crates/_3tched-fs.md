@@ -7,7 +7,7 @@
 | Path | `crates/_3tched-fs` |
 | Package | `_3tched-fs` |
 | Workspace member | yes |
-| Source lines | 22752 |
+| Source lines | 22754 |
 | Entry | `crates/_3tched-fs/src/lib.rs` |
 
 ## Crate documentation
@@ -31,7 +31,7 @@ through the mount is the shared-memory object.
 
 Each file's first `//!` line and its top-level `pub` items, read from the source.
 
-- `crates/_3tched-fs/src/dispatch.rs`: Public: DEFAULT_BUS_ADDRESS `&str`, struct `CallReceipt`, enum `CallError`, fn `method_decl`, fn `duplex_stream_decl`, fn `validate_arguments`, fn `call`, fn `call_over_bus`, fn `authorize_transport`, fn `validate_engine_receipt`, fn `receipt_for_local_result`.
+- `crates/_3tched-fs/src/dispatch.rs`: Public: DEFAULT_BUS_ADDRESS `&str`, struct `CallReceipt`, enum `CallError`, fn `method_decl`, fn `duplex_stream_decl`, fn `validate_arguments`, fn `call`, fn `call_over_bus`, fn `authorize_transport`, fn `plugin_call`, fn `validate_engine_receipt`, fn `receipt_for_local_result`.
 - `crates/_3tched-fs/src/duplex.rs`: Async client for one schema-declared duplex stream projected by 3tchedFS. Public: SHUT_WR_IOCTL `u32`, ABORT_IOCTL `u32`, struct `Unsupported`, struct `Duplex`.
 - `crates/_3tched-fs/src/fuse_desktop.rs`: Per-description desktop rendezvous. No key is placed in a process-wide Public: struct `DesktopRequest`, struct `DesktopExchange`.
 - `crates/_3tched-fs/src/fuse_duplex.rs`: Descriptor table for schema-derived opaque duplex byte streams.

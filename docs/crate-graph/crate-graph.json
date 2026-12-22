@@ -451,7 +451,7 @@
         ],
         "has_lib": true,
         "rs_files": 34,
-        "loc": 198810,
+        "loc": 198812,
         "tests": 160,
         "unsafe_refs": 37,
         "todo": 6,
@@ -847,7 +847,7 @@
         ],
         "has_lib": true,
         "rs_files": 308,
-        "loc": 185867,
+        "loc": 185963,
         "tests": 1085,
         "unsafe_refs": 327,
         "todo": 144,
@@ -2429,8 +2429,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-22T12:32:41Z",
-        "commit": "373ec0abc3c2f26bc28b8a366b07ef4ec3ef975f",
+        "generated_at": "2026-12-22T12:45:00Z",
+        "commit": "8e6358ce64edb9d539b13df0e2524c86bcdc802d",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -2508,7 +2508,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 552
+        "loc": 554
       }
     },
     {
@@ -8349,7 +8349,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 3260
+        "loc": 3265
       }
     },
     {
@@ -8628,7 +8628,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 868
+        "loc": 959
       }
     },
     {
@@ -38191,7 +38191,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 6
+        "refs": 7
       }
     },
     {
@@ -38838,6 +38838,14 @@
       "src": "mod:crates/op-grpc-bridge/src/runtime_plugin_bus.rs",
       "rel": "imports",
       "dst": "crate:op-cozo-store",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-grpc-bridge/src/runtime_plugin_bus.rs",
+      "rel": "imports",
+      "dst": "crate:op-plugins",
       "props": {
         "refs": 1
       }
