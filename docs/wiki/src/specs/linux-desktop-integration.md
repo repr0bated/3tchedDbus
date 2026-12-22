@@ -23,24 +23,23 @@ The proposed delivery order separates browser access from local integration. Nei
 
 [Browser Desktop tasks 22–38](../browser-desktop/tasks.md) remain on that project's list. Defer their delivery until after the native pilot unless the owner reprioritizes them. They are neither prerequisites nor acceptance criteria for this feature.
 
+##### Where an operation executes
+
+The identity sled answers **who is calling**. The sealed operation, its admitted scope and the current resource binding determine **where the effect occurs**. There is one login and one initiating identity. The Linux installation is a resource. Its executor never receives a user identity, a second sled entry or independent permission to call other methods.
+
+| Requested operation | Where the work happens | What fixes the destination |
+|---|---|---|
+| Login handoff and 3tched operation discovery | The identity container's door and its mounted 3tchedFS | The existing verified login and committed sled binding |
+| Policy, admission and completion | The 3tched bridge on antix1 | The original caller, sealed method, current grants and execution tracker |
+| `media_player` discovery, status and actions | The desktop agent on the Linux machine, using the active graphical user's session bus | The current native session association and verified player owner or approved launch reference |
+| `linux_desktop` privileged service operations | The protected executor on the managed Linux installation, using its local system supervisor | The approved installation and executor binding in 8.3a, independent of the desktop agent |
+| Backend `service` operations in this pilot | The host service adapter on antix1, using host runit | A host-scoped route, host resource authority and the method grant in 7.1a–b |
+| Existing subsidiary `service` operations | The subsidiary's own guest supervisor | The committed subsidiary binding. These operations cannot administer the host. |
+| `browser_desktop` capture and input | The streamed guest workspace, when available | Its own guest admission and session, never the native desktop association |
+
 ##### Pilot setup
 
 - `gnoppix-dev` is the proposed label for the separate XFCE machine. It is not a verified hostname or an identity selector. Use the existing WireGuard and Decoy login for the Gnoppix evaluation identity (`gnoppix-demo`), then open `https://my.perspective.3tched.com/`. The expected destination is that identity's one active, anchored container on antix1 as resolved from the committed sled at login. The label is for the operator only. Record a redacted route and chat receipt for acceptance. No hostname, identity binding, grant or successful route is assumed from this draft.
 - Use an installed MPRIS player with a locally chosen sample and a second supported instance for ambiguity cases. For isolation cases use a second, separately authorized test identity with its own session. Supply only an opaque reference from the first session to the second. Never copy credentials or act as another user.
 - Reserve `op-desktop-pilot` as a proposed noncritical host runit test service in an isolated pilot environment. It must have no production dependents and an approved installed definition. If it is absent, mark lifecycle acceptance blocked. Do not select a live service as a replacement.
-
-**V1 governance covers the running Linux installation.** If the desktop user can repeat a denied system change through another privilege path inside that OS, it fails Requirement 8. Chat and permitted backend administration remain usable from an unmanaged installation.
-
-##### Outside V1
-
-Shared desktops, simultaneous control of multiple devices, general shell access, arbitrary input injection, file synchronization and remote display transport are separate features. Backend service management excludes forced stops, enablement, changing installed definitions and application readiness or health checks. The pilot requires neither installation on the owner's laptop nor changes to the existing Gnoppix identity container's graphics configuration.
-
-##### Future development
-
-Physical machine trials, Secure Boot and signing-key management, TPM-backed disk encryption, firmware and bootloader restrictions, external boot controls, measured boot, remote attestation and separate recovery-custodian policies are outside V1. The pilot assumes a trusted installation at startup. It makes no claim to detect or prevent offline disk changes, provider rescue access or replacement of the OS.
-
-##### Terms
-
-- **Unanchored** means the committed identity sled lacks a session origin, a nonzero arrival timestamp or the ledger chain head recorded at arrival. The existing [sled predicate](../../../crates/op-plugins/src/state_plugins/identity_sled.rs) and [session checks](../../../crates/op-grpc-bridge/src/sid1_checks.rs) remain authoritative. A valid anchor alone does not establish an active route.
-- **Desktop agent** is the local desktop integration component running as the graphical session user. It enforces consent, observes supported apps and carries out admitted operations. Only native app integration needs it.
 
