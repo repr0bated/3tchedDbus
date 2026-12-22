@@ -150,3 +150,45 @@ pub(crate) async fn dispatch(
     }.map_err(|error| RuntimeError::before_effect(error.into()))?;
     Ok(crate::runtime_misc::private_result(ctx, output, BackendStateUpdate::Unchanged))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use tokio_rustls::{TlsAcceptor, TlsConnector};
+
+    #[tokio::test]
+    async fn the_door_reports_its_own_negotiated_values_with_no_selectors() {
+        let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let identity = crate::tls_door::PemIdentity::from_pem(
+            cert.cert.pem(), cert.key_pair.serialize_pem(),
+        );
+        let acceptor = TlsAcceptor::from(identity.server_config().unwrap());
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(cert.cert.der().clone()).unwrap();
+        let mut client = rustls::ClientConfig::builder_with_provider(Arc::new(provider()))
+            .with_safe_default_protocol_versions().unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        client.alpn_protocols = vec![b"h2".to_vec()];
+        let connector = TlsConnector::from(Arc::new(client));
+        let (a, b) = tokio::io::duplex(64 * 1024);
+        let (server, client) = tokio::join!(
+            acceptor.accept(a),
+            connector.connect("localhost".try_into().unwrap(), b)
+        );
+        let (server, client) = (server.unwrap(), client.unwrap());
+        let selection = negotiated(server.get_ref().1).unwrap();
+        let info = connection(NegotiatedTls::decode(&selection.encode()).unwrap()).unwrap();
+        let profile = profile().unwrap();
+        assert_eq!(info.next_protocol.as_deref(), Some("h2"));
+        assert_eq!(info.cipher_suite_id, u16::from(client.get_ref().1.negotiated_cipher_suite().unwrap().suite()));
+        assert!(profile.cipher_suites.names.contains(&info.cipher));
+        assert!(info.cipher.starts_with("TLS_"));
+        let output = serde_json::to_value(info).unwrap();
+        assert_eq!(output["tls.established"], true);
+        assert_eq!(output["tls.protocol.name"], "tls");
+        assert!(serde_json::from_value::<TlsRead>(serde_json::json!({"container":"other"})).is_err());
+        assert!(connection(NegotiatedTls { cipher: 0, ..selection }).is_err());
+    }
+}

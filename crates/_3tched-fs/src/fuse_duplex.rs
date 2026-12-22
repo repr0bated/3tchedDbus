@@ -241,12 +241,17 @@ impl TypedFuse {
         // successful FUSE read makes it available for a claim. A new mount
         // cannot inherit the previous mount's outstanding notice.
         let open = {
-            let entries = self.duplex.table.lock();
-            let current = entries.values().filter(|entry| entry.ino == ino)
-                .find_map(|entry| entry.subscription.as_ref().map(|control| (entry.uid, control)));
+            let mut entries = self.duplex.table.lock();
+            let current = entries.values_mut().filter(|entry| entry.ino == ino)
+                .find_map(|entry| Some((entry.uid, entry.subscription.as_mut()?)));
             match current {
                 Some((owner, control)) if access == libc::O_RDWR && owner == uid
-                    && control.delivered => DuplexOpen::Claim(control.id),
+                    && control.delivered => {
+                    // Reserve the one notice before dispatch. The pump may
+                    // publish another while the previous open is in flight.
+                    control.delivered = false;
+                    DuplexOpen::Claim(control.id)
+                }
                 Some(_) => {
                     reply.error(EBUSY);
                     return;
@@ -295,15 +300,14 @@ impl TypedFuse {
             let subscription = match open {
                 DuplexOpen::Subscribe(id) => Some(Subscription { id, delivered: false }),
                 DuplexOpen::Claim(id) => {
-                    let Some(control) = entries.values_mut()
-                        .filter_map(|entry| entry.subscription.as_mut())
-                        .find(|control| control.id == id) else {
+                    if !entries.values().any(|entry| {
+                        entry.subscription.as_ref().is_some_and(|control| control.id == id)
+                    }) {
                         drop(entries);
                         endpoint.abort();
                         reply.error(ESTALE);
                         return;
-                    };
-                    control.delivered = false;
+                    }
                     None
                 }
             };
