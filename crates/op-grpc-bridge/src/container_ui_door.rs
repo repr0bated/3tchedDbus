@@ -1694,9 +1694,8 @@ async fn require_mount_identity(
     next.run(request).await
 }
 
-/// Open this container's browser carrier once, then claim each connection the
-/// host pushes onto it. A fresh namespace is opened for each claim so a
-/// remount can never silently move the carrier to another generation.
+/// Claim each pushed connection through the same verified mount as its
+/// notice. A remount invalidates both descriptors and requires a new subscription.
 fn mounted_browser_carrier(
 ) -> Result<tokio::sync::mpsc::Receiver<Result<_3tched_fs::mounted::BrowserTls>>> {
     let (sender, receiver) = tokio::sync::mpsc::channel(1);
@@ -1715,15 +1714,9 @@ fn mounted_browser_carrier(
                     let control = namespace.open_browser_carrier()?;
                     Ok::<_, anyhow::Error>((namespace, control))
                 })();
-                let Ok((_namespace, control)) = opened else {
+                let Ok((namespace, control)) = opened else {
                     std::thread::sleep(std::time::Duration::from_millis(250));
                     continue;
-                };
-                let claim = || {
-                    let namespace = crate::container_ui::open_own_mount(std::path::Path::new(
-                        crate::container_ui::UI_MOUNT,
-                    ))?;
-                    namespace.accept_browser_tls()
                 };
                 loop {
                     if sender.is_closed() || control.wait_push().is_err() {
@@ -1731,13 +1724,13 @@ fn mounted_browser_carrier(
                     }
                     // wait_push already consumed the notice. Retry the claim
                     // so a still-queued connection is not left without one.
-                    let mut accepted = claim();
+                    let mut accepted = namespace.accept_browser_tls();
                     for _ in 0..16 {
-                        if accepted.is_ok() || sender.is_closed() {
+                        if accepted.is_ok() || sender.is_closed() || namespace.verify_attachment().is_err() {
                             break;
                         }
                         std::thread::sleep(std::time::Duration::from_millis(15));
-                        accepted = claim();
+                        accepted = namespace.accept_browser_tls();
                     }
                     let failed = accepted.is_err();
                     if let Ok(accepted) = accepted
@@ -1746,6 +1739,9 @@ fn mounted_browser_carrier(
                         return;
                     }
                     if failed {
+                        if namespace.verify_attachment().is_err() {
+                            break;
+                        }
                         // The pushed connection is gone. Pause before the
                         // next wait so a stale notice cannot spin claims.
                         std::thread::sleep(std::time::Duration::from_millis(250));

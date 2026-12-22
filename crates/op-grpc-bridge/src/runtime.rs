@@ -2118,6 +2118,9 @@ fn mutation_left_state_unreported(
 }
 
 #[cfg(test)]
+pub(crate) use tests::caller_fixture;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -2163,7 +2166,7 @@ mod tests {
         }
     }
 
-    fn caller_fixture() -> VerifiedCaller {
+    pub(crate) fn caller_fixture() -> VerifiedCaller {
         let directory = tempfile::tempdir().unwrap();
         let catalog = directory.path().join("catalog");
         let state = directory.path().join("state");

@@ -46,6 +46,9 @@ use crate::runtime::{
 mod desktop;
 #[path = "runtime_fuse/self_start.rs"]
 mod self_start;
+#[cfg(test)]
+#[path = "runtime_fuse/browser_tests.rs"]
+mod browser_tests;
 pub(crate) use desktop::DesktopBinding;
 
 const MAX_PREPARED_CALLS: usize = 1024;
@@ -130,10 +133,10 @@ struct PreparedDuplex {
     binding: ContainerBinding,
     fingerprint: crate::browser_route_generation::ExactBindingFingerprint,
     lease: crate::browser_route_generation::Lease,
-    plugin: String,
-    stream: String,
     schema_hash: String,
     socket: std::net::TcpStream,
+    // A control read announces this socket without consuming any TLS bytes.
+    announced: bool,
     watcher: PendingLeaseWatcher,
 }
 struct PendingLeaseWatcher(tokio::task::AbortHandle);
@@ -147,51 +150,55 @@ impl Drop for PendingLeaseWatcher {
         self.cancel();
     }
 }
-/// Take the newest queued duplex whose browser peer is still connected.
-/// A socket the peer already closed can never carry TLS, so pairing it
-/// would strand the guest's single carrier accept behind a dead handshake
-/// while live connections wait behind it. Peek never consumes bytes:
-/// queued data means a handshake is in flight, and `WouldBlock` means the
-/// peer simply has not spoken yet. Dead matches are dropped here because
-/// this scan is the only place the queue is reconciled.
-fn take_prepared_duplex(
-    pending: &mut VecDeque<PreparedDuplex>,
-    binding: &ContainerBinding,
-    plugin: &str,
-    stream: &str,
-) -> Option<PreparedDuplex> {
-    let live = |prepared: &PreparedDuplex| {
-        let mut byte = [0u8; 1];
-        match prepared.socket.peek(&mut byte) {
-            Ok(0) => false,
-            Ok(_) => true,
-            Err(error) => error.kind() == std::io::ErrorKind::WouldBlock,
-        }
-    };
-    let mut index = 0;
-    while index < pending.len() {
-        let dead = {
-            let prepared = &pending[index];
-            prepared.binding == *binding && prepared.plugin == plugin && prepared.stream == stream
-                && !live(prepared)
-        };
-        if dead {
-            pending.remove(index);
-        } else {
-            index += 1;
-        }
-    }
-    let position = pending.iter().rposition(|prepared| {
-        prepared.binding == *binding && prepared.plugin == plugin && prepared.stream == stream
-    });
-    position.and_then(|position| pending.remove(position))
+/// The first open subscribes to this container's pushes. A later open can
+/// only claim a socket that was announced on that same control descriptor.
+/// Both FUSE transports serialize these transitions with admission and revoke.
+#[derive(Default)]
+struct BrowserQueue {
+    pending: VecDeque<PreparedDuplex>,
+    carriers: HashMap<String, Arc<CarrierControl>>,
 }
+
+enum BrowserOpen {
+    Notices(CarrierEndpoint),
+    Connection(PreparedDuplex),
+}
+
+impl BrowserQueue {
+    fn detach(&mut self, mount: uuid::Uuid) {
+        self.carriers.retain(|_, control| {
+            if control.mount == Some(mount) {
+                control.close();
+                return false;
+            }
+            true
+        });
+    }
+
+    fn claim(&mut self, binding: &ContainerBinding) -> Result<PreparedDuplex, CallError> {
+        // Preserve admission order. Peek only for EOF, never to classify the
+        // browser. A pending ClientHello must reach the container intact.
+        while let Some(index) = self.pending.iter().position(|socket| {
+            socket.announced && &socket.binding == binding
+        }) {
+            let Some(prepared) = self.pending.remove(index) else { break };
+            if !prepared.lease.is_active() {
+                continue;
+            }
+            match prepared.socket.peek(&mut [0u8; 1]) {
+                Ok(0) => continue,
+                Err(error) if error.kind() != std::io::ErrorKind::WouldBlock => continue,
+                _ => return Ok(prepared),
+            }
+        }
+        Err(CallError::Refused("no announced browser connection is ready".into()))
+    }
+}
+
 pub(crate) struct FuseCalls {
     mounts: Mutex<Vec<MountRecord>>,
     pending: Mutex<HashMap<uuid::Uuid, PreparedCall>>,
-    duplex: Mutex<VecDeque<PreparedDuplex>>,
-    duplex_ready: tokio::sync::Notify,
-    carriers: Mutex<HashMap<uuid::Uuid, Arc<CarrierControl>>>,
+    browsers: Mutex<BrowserQueue>,
     routes: crate::browser_route_generation::Registry,
 }
 impl FuseCalls {
@@ -199,60 +206,42 @@ impl FuseCalls {
         Self {
             mounts: Mutex::new(Vec::new()),
             pending: Mutex::new(HashMap::new()),
-            duplex: Mutex::new(VecDeque::new()),
-            duplex_ready: tokio::sync::Notify::new(),
-            carriers: Mutex::new(HashMap::new()),
+            browsers: Mutex::new(BrowserQueue::default()),
             routes: crate::browser_route_generation::Registry::new(),
         }
     }
 
-    fn carrier_open(&self, mount: uuid::Uuid) -> bool {
-        self.carriers
-            .lock()
-            .is_ok_and(|carriers| carriers.get(&mount).is_some_and(|carrier| carrier.live()))
-    }
-
-    fn register_carrier(&self, mount: uuid::Uuid) -> Result<Arc<CarrierControl>, CallError> {
-        let mut carriers = self.carriers.lock().map_err(|_| {
-            CallError::Executor("mounted browser carrier registry poisoned".into())
+    fn open_browser(
+        self: &Arc<Self>,
+        binding: &ContainerBinding,
+        mount: Option<uuid::Uuid>,
+    ) -> Result<BrowserOpen, CallError> {
+        let mut queue = self.browsers.lock().map_err(|_| {
+            CallError::Executor("browser queue poisoned".into())
         })?;
-        if carriers.get(&mount).is_some_and(|carrier| carrier.live()) {
-            return Err(CallError::Refused(
-                "browser carrier is already open".into(),
-            ));
+        if let Some(key) = mount
+            && self.binding_for_mount(key).as_ref() != Some(binding)
+        {
+            return Err(CallError::Refused("mounted browser carrier disappeared".into()));
         }
-        let carrier = Arc::new(CarrierControl::new(mount));
-        carriers.insert(mount, carrier.clone());
-        Ok(carrier)
+        if let Some(control) = queue.carriers.get(&binding.session_id) {
+            if control.mount != mount || &control.binding != binding || !control.live() {
+                return Err(CallError::Refused("browser carrier binding changed".into()));
+            }
+            return queue.claim(binding).map(BrowserOpen::Connection);
+        }
+        // A consumer may attach after admission, or disappear after reading
+        // a notice. Re-announce only sockets still pending for this binding.
+        for prepared in &mut queue.pending {
+            if &prepared.binding == binding {
+                prepared.announced = false;
+            }
+        }
+        let carrier = Arc::new(CarrierControl::new(binding.clone(), mount));
+        queue.carriers.insert(binding.session_id.clone(), carrier.clone());
+        Ok(BrowserOpen::Notices(CarrierEndpoint { calls: self.clone(), carrier }))
     }
 
-    fn push_browser_notice(&self, binding: &ContainerBinding) {
-        let Ok(mount) = self.select(binding) else {
-            return;
-        };
-        let carrier = self
-            .carriers
-            .lock()
-            .ok()
-            .and_then(|carriers| carriers.get(&mount.key).cloned());
-        if let Some(carrier) = carrier {
-            carrier.push();
-        }
-    }
-
-    fn queued_browser_notices(&self, binding: &ContainerBinding) -> usize {
-        let Ok(pending) = self.duplex.lock() else {
-            return 0;
-        };
-        pending
-            .iter()
-            .filter(|prepared| {
-                prepared.binding == *binding
-                    && prepared.plugin == BROWSER_CARRIER_PLUGIN
-                    && prepared.stream == BROWSER_CARRIER_STREAM
-            })
-            .count()
-    }
     fn register(&self, record: MountRecord) -> Result<()> {
         let mut mounts = self
             .mounts
@@ -280,12 +269,9 @@ impl FuseCalls {
                 }
             });
         }
-        if let Ok(mut carriers) = self.carriers.lock()
-            && let Some(carrier) = carriers.remove(&key)
-        {
-            carrier.close();
+        if let Ok(mut queue) = self.browsers.lock() {
+            queue.detach(key);
         }
-        self.duplex_ready.notify_waiters();
     }
     fn select(&self, binding: &ContainerBinding) -> Result<MountRecord> {
         let mounts = self
@@ -356,8 +342,10 @@ impl FuseCalls {
             }
         });
         drop(mounts);
-        if !removed.is_empty() {
-            self.duplex_ready.notify_waiters();
+        if let Ok(mut queue) = self.browsers.lock() {
+            for mount in &removed {
+                queue.detach(mount.key);
+            }
         }
         removed
     }
@@ -1270,25 +1258,9 @@ impl AdmittedBrowserRoute {
             Arc::ptr_eq(&self.calls, runtime.fuse_calls()),
             "browser route belongs to another runtime"
         );
-        let state_dir = op_core::projection_shm::shm_state_dir();
-        let (caller, binding, _) = resolve_session(
-            runtime,
-            &state_dir,
-            self.lease.session_id(),
-        )
-        .await?;
-        let fingerprint = binding_fingerprint(&binding);
-        ensure!(
-            binding == self.binding
-                && fingerprint == self.fingerprint
-                && caller.claims() == self.caller.claims(),
-            "admitted browser container binding changed"
-        );
-        self.calls.routes.validate(
-            &self.lease,
-            &fingerprint,
-            chrono::Utc::now().timestamp(),
-        )?;
+        // Login already pinned this caller to its committed sled. Revalidate
+        // that exact binding without resolving a new caller for this socket.
+        self.caller.authority.revalidate().await?;
         let (pinned, declaration) = runtime
             .pinned_duplex_stream(BROWSER_CARRIER_PLUGIN, BROWSER_CARRIER_STREAM)
             .map_err(|error| anyhow::anyhow!(error))?;
@@ -1297,7 +1269,7 @@ impl AdmittedBrowserRoute {
             "sealed browser carrier changed"
         );
         runtime
-            .authorize_duplex_stream(&caller, BROWSER_CARRIER_PLUGIN, BROWSER_CARRIER_STREAM)
+            .authorize_duplex_stream(&self.caller, BROWSER_CARRIER_PLUGIN, BROWSER_CARRIER_STREAM)
             .await
             .map_err(|error| anyhow::anyhow!(error))?;
 
@@ -1309,47 +1281,51 @@ impl AdmittedBrowserRoute {
         let socket_ref = socket2::SockRef::from(&socket);
         socket_ref.set_recv_buffer_size(buffer_bytes)?;
         socket_ref.set_send_buffer_size(buffer_bytes)?;
-        let mut pending = self
-            .calls
-            .duplex
-            .lock()
+        let mut queue = self.calls.browsers.lock()
             .map_err(|_| anyhow::anyhow!("mounted browser carrier queue poisoned"))?;
-        pending.retain(|prepared| prepared.lease.is_active());
+        self.calls.routes.validate(
+            &self.lease,
+            &self.fingerprint,
+            chrono::Utc::now().timestamp(),
+        )?;
+        queue.pending.retain(|prepared| prepared.lease.is_active());
         ensure!(
-            pending.len() < MAX_PREPARED_DUPLEX,
+            queue.pending.len() < MAX_PREPARED_DUPLEX,
             "mounted browser carrier queue is full"
         );
-        pending.try_reserve(1)?;
+        queue.pending.try_reserve(1)?;
         let prepared_id = uuid::Uuid::new_v4();
         let calls = Arc::downgrade(&self.calls);
         let lease = self.lease.clone();
         let watcher = PendingLeaseWatcher(
             tokio::spawn(async move {
                 lease_ended(lease).await;
-                if let Some(calls) = calls.upgrade() {
-                    if let Ok(mut pending) = calls.duplex.lock() {
-                        pending.retain(|prepared| prepared.id != prepared_id);
-                    }
-                    calls.duplex_ready.notify_waiters();
+                if let Some(calls) = calls.upgrade()
+                    && let Ok(mut queue) = calls.browsers.lock()
+                {
+                    queue.pending.retain(|prepared| prepared.id != prepared_id);
                 }
             })
             .abort_handle(),
         );
-        pending.push_back(PreparedDuplex {
+        queue.pending.push_back(PreparedDuplex {
             id: prepared_id,
-            caller,
-            binding,
-            fingerprint,
+            caller: self.caller.clone(),
+            binding: self.binding.clone(),
+            fingerprint: self.fingerprint,
             lease: self.lease.clone(),
-            plugin: BROWSER_CARRIER_PLUGIN.to_owned(),
-            stream: BROWSER_CARRIER_STREAM.to_owned(),
             schema_hash: self.schema_hash.clone(),
             socket,
+            announced: false,
             watcher,
         });
-        drop(pending);
-        self.calls.push_browser_notice(&self.binding);
-        self.calls.duplex_ready.notify_waiters();
+        let carrier = queue.carriers.get(self.session_id())
+            .filter(|control| control.binding == self.binding)
+            .cloned();
+        drop(queue);
+        if let Some(carrier) = carrier {
+            carrier.wake();
+        }
         Ok(())
     }
 }
@@ -1360,13 +1336,12 @@ impl Drop for AdmittedBrowserRoute {
             .calls
             .routes
             .revoke(self.lease.session_id(), self.lease.generation());
-        if let Ok(mut pending) = self.calls.duplex.lock() {
-            pending.retain(|prepared| {
+        if let Ok(mut queue) = self.calls.browsers.lock() {
+            queue.pending.retain(|prepared| {
                 prepared.lease.session_id() != self.lease.session_id()
                     || prepared.lease.generation() != self.lease.generation()
             });
         }
-        self.calls.duplex_ready.notify_waiters();
     }
 }
 
@@ -1392,10 +1367,9 @@ pub(crate) async fn establish_browser_route(
         .fuse_calls()
         .routes
         .replace(session_id, fingerprint, expires_at)?;
-    if let Ok(mut pending) = runtime.fuse_calls().duplex.lock() {
-        pending.retain(|prepared| prepared.lease.is_active());
+    if let Ok(mut queue) = runtime.fuse_calls().browsers.lock() {
+        queue.pending.retain(|prepared| prepared.lease.is_active());
     }
-    runtime.fuse_calls().duplex_ready.notify_waiters();
     Ok(AdmittedBrowserRoute {
         calls: runtime.fuse_calls().clone(),
         lease,
@@ -1634,10 +1608,82 @@ impl Drop for RuntimeDuplex {
     }
 }
 
-/// One accepted carrier as seen by a bus-backed 3tchedFS
-/// mount. The socket remains in the bridge; CallerV1 exchanges only bounded
-/// chunks and revalidates the exact peer, route generation, schema and grant
-/// for every operation.
+/// Both the hosted mount and CallerV1.OpenDuplex follow the same contract.
+/// Only the second descriptor carries the original, untouched browser stream.
+enum BrowserEndpoint {
+    Notices(CarrierEndpoint),
+    Connection(RuntimeDuplex),
+}
+
+async fn authorize_browser(
+    runtime: &Runtime,
+    caller: &VerifiedCaller,
+    schema_hash: &str,
+    declaration: &DuplexStreamDecl,
+) -> Result<(), CallError> {
+    let (pinned, actual) = runtime
+        .pinned_duplex_stream(BROWSER_CARRIER_PLUGIN, BROWSER_CARRIER_STREAM)
+        .map_err(|_| CallError::Refused("sealed browser carrier unavailable".into()))?;
+    if pinned.schema_hash != schema_hash || !same_duplex_declaration(&actual, declaration) {
+        return Err(CallError::Refused("sealed browser carrier changed".into()));
+    }
+    runtime
+        .authorize_duplex_stream(caller, BROWSER_CARRIER_PLUGIN, BROWSER_CARRIER_STREAM)
+        .await
+        .map_err(|_| CallError::Refused("current browser carrier grant denied".into()))
+}
+
+async fn open_browser_endpoint(
+    runtime: &Arc<Runtime>,
+    caller: &VerifiedCaller,
+    binding: &ContainerBinding,
+    schema_hash: &str,
+    declaration: &DuplexStreamDecl,
+    local: Option<&FuseExecutor>,
+) -> Result<BrowserEndpoint, CallError> {
+    if caller.session_id != binding.session_id || caller.session_genesis != binding.session_genesis {
+        return Err(CallError::Refused("browser carrier belongs to another identity".into()));
+    }
+    caller.authority.revalidate().await
+        .map_err(|_| CallError::Refused("native caller identity changed".into()))?;
+    authorize_browser(runtime, caller, schema_hash, declaration).await?;
+    let calls = runtime.fuse_calls();
+    let prepared = match calls.open_browser(binding, local.map(|owner| owner.mount))? {
+        BrowserOpen::Notices(endpoint) => return Ok(BrowserEndpoint::Notices(endpoint)),
+        BrowserOpen::Connection(prepared) => prepared,
+    };
+    prepared.watcher.cancel();
+    if prepared.fingerprint != binding_fingerprint(binding)
+        || prepared.schema_hash != schema_hash
+        || prepared.caller.claims() != caller.claims()
+        || prepared.caller.principal_id != caller.principal_id
+        || prepared.caller.session_id != caller.session_id
+        || prepared.caller.session_genesis != caller.session_genesis
+    {
+        return Err(CallError::Refused("browser carrier differs from caller identity or schema".into()));
+    }
+    prepared.caller.authority.revalidate().await
+        .map_err(|_| CallError::Refused("admitted browser identity changed".into()))?;
+    authorize_browser(runtime, &prepared.caller, schema_hash, declaration).await?;
+    if let Some(owner) = local
+        && calls.binding_for_mount(owner.mount).as_ref() != Some(binding)
+    {
+        return Err(CallError::Refused("mounted browser carrier disappeared".into()));
+    }
+    calls.routes.validate(&prepared.lease, &prepared.fingerprint, chrono::Utc::now().timestamp())
+        .map_err(|_| CallError::Refused("browser route generation is inactive".into()))?;
+    let desktop = local.map(|owner| desktop::Carrier::new(owner, &prepared));
+    let endpoint = RuntimeDuplex::new(
+        prepared.socket,
+        prepared.lease,
+        tokio::runtime::Handle::current(),
+        desktop,
+    ).map_err(|error| CallError::Executor(error.to_string()))?;
+    Ok(BrowserEndpoint::Connection(endpoint))
+}
+
+/// The socket remains in the bridge. CallerV1 exchanges bounded chunks
+/// with the identity's mount and checks its grant on every operation.
 pub(crate) struct CallerDuplex {
     runtime: Arc<Runtime>,
     caller: VerifiedCaller,
@@ -1645,74 +1691,33 @@ pub(crate) struct CallerDuplex {
     fingerprint: crate::browser_route_generation::ExactBindingFingerprint,
     schema_hash: String,
     declaration: DuplexStreamDecl,
-    endpoint: Arc<RuntimeDuplex>,
+    endpoint: BrowserEndpoint,
     reader: tokio::sync::Mutex<()>,
     writer: tokio::sync::Mutex<()>,
 }
 
 impl CallerDuplex {
     async fn authorize(&self) -> Result<(), CallError> {
-        // For a projected mount the bus sender lives on the host. Its
-        // pidfd alone cannot detect a restart of the guest behind the route.
-        self.route_caller
-            .authority
-            .revalidate()
-            .await
+        // A projected mount's bus sender can outlive the guest.
+        self.route_caller.authority.revalidate().await
             .map_err(|_| CallError::Refused("browser container binding changed".into()))?;
-        self.caller
-            .authority
-            .revalidate()
-            .await
+        self.caller.authority.revalidate().await
             .map_err(|_| CallError::Refused("native caller identity changed".into()))?;
-        self.runtime
-            .fuse_calls()
-            .routes
-            .validate(
-                &self.endpoint.lease,
-                &self.fingerprint,
-                chrono::Utc::now().timestamp(),
-            )
-            .map_err(|_| CallError::Refused("browser route generation is inactive".into()))?;
-        let (pinned, declaration) = self
-            .runtime
-            .pinned_duplex_stream(BROWSER_CARRIER_PLUGIN, BROWSER_CARRIER_STREAM)
-            .map_err(|_| CallError::Refused("sealed browser carrier unavailable".into()))?;
-        if pinned.schema_hash != self.schema_hash
-            || !same_duplex_declaration(&declaration, &self.declaration)
-        {
-            return Err(CallError::Refused(
-                "sealed browser carrier declaration changed".into(),
-            ));
+        if let BrowserEndpoint::Connection(endpoint) = &self.endpoint {
+            self.runtime.fuse_calls().routes.validate(
+                &endpoint.lease, &self.fingerprint, chrono::Utc::now().timestamp(),
+            ).map_err(|_| CallError::Refused("browser route generation is inactive".into()))?;
         }
-        self.runtime
-            .authorize_duplex_stream(
-                &self.caller,
-                BROWSER_CARRIER_PLUGIN,
-                BROWSER_CARRIER_STREAM,
-            )
-            .await
-            .map_err(|_| CallError::Refused("current browser carrier grant denied".into()))
+        authorize_browser(&self.runtime, &self.caller, &self.schema_hash, &self.declaration).await
     }
 
-    async fn wait_ready(&self, write: bool) -> std::io::Result<()> {
-        let socket = tokio::io::unix::AsyncFd::new(self.endpoint.socket.try_clone()?)?;
-        let lease = self.endpoint.lease.clone();
-        let ready = if write {
-            tokio::select! {
-                ready = socket.writable() => ready.map(|_| ()),
-                _ = lease_ended(lease) => Err(std::io::Error::from(
-                    std::io::ErrorKind::ConnectionAborted,
-                )),
-            }
-        } else {
-            tokio::select! {
-                ready = socket.readable() => ready.map(|_| ()),
-                _ = lease_ended(lease) => Err(std::io::Error::from(
-                    std::io::ErrorKind::ConnectionAborted,
-                )),
-            }
-        };
-        ready
+    async fn wait_ready(endpoint: &RuntimeDuplex, write: bool) -> std::io::Result<()> {
+        let socket = tokio::io::unix::AsyncFd::new(endpoint.socket.try_clone()?)?;
+        let interest = if write { tokio::io::Interest::WRITABLE } else { tokio::io::Interest::READABLE };
+        tokio::select! {
+            ready = socket.ready(interest) => ready.map(|_| ()),
+            _ = lease_ended(endpoint.lease.clone()) => Err(std::io::ErrorKind::ConnectionAborted.into()),
+        }
     }
 
     pub(crate) async fn read(&self, maximum: usize) -> Result<(Vec<u8>, bool), CallError> {
@@ -1720,30 +1725,44 @@ impl CallerDuplex {
         let declared = usize::try_from(self.declaration.max_chunk_bytes)
             .map_err(|_| CallError::Contract("duplex chunk limit exceeds usize".into()))?;
         if maximum == 0 || maximum > declared {
-            return Err(CallError::Contract(
-                "duplex read exceeds sealed chunk bound".into(),
-            ));
+            return Err(CallError::Contract("duplex read exceeds sealed chunk bound".into()));
         }
-        loop {
-            self.authorize().await?;
-            let mut bytes = vec![0; maximum];
-            match self.endpoint.read(&mut bytes) {
-                Ok(read) => {
-                    bytes.truncate(read);
-                    return Ok((bytes, read == 0));
+        match &self.endpoint {
+            BrowserEndpoint::Notices(control) => loop {
+                // Register before inspecting the queue so an intervening
+                // admission or disconnect cannot lose the wakeup.
+                let changed = control.carrier.changed.notified();
+                if control.notice(false).map_err(|e| CallError::Transport(e.to_string()))? {
+                    self.authorize().await?;
+                    if control.notice(true).map_err(|e| CallError::Transport(e.to_string()))? {
+                        return Ok((vec![1], false));
+                    }
                 }
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    self.wait_ready(false)
-                        .await
-                        .map_err(|error| CallError::Transport(error.to_string()))?;
+                changed.await;
+            },
+            BrowserEndpoint::Connection(endpoint) => loop {
+                self.authorize().await?;
+                let mut bytes = vec![0; maximum];
+                match endpoint.read(&mut bytes) {
+                    Ok(read) => {
+                        bytes.truncate(read);
+                        return Ok((bytes, read == 0));
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        Self::wait_ready(endpoint, false).await
+                            .map_err(|error| CallError::Transport(error.to_string()))?;
+                    }
+                    Err(error) => return Err(CallError::Transport(error.to_string())),
                 }
-                Err(error) => return Err(CallError::Transport(error.to_string())),
-            }
+            },
         }
     }
 
     pub(crate) async fn write(&self, bytes: &[u8]) -> Result<usize, CallError> {
         let _writer = self.writer.lock().await;
+        let BrowserEndpoint::Connection(endpoint) = &self.endpoint else {
+            return Err(CallError::Refused("browser notices are read-only".into()));
+        };
         let declared = usize::try_from(self.declaration.max_chunk_bytes)
             .map_err(|_| CallError::Contract("duplex chunk limit exceeds usize".into()))?;
         if bytes.is_empty() || bytes.len() > declared {
@@ -1753,11 +1772,10 @@ impl CallerDuplex {
         }
         loop {
             self.authorize().await?;
-            match self.endpoint.write(bytes) {
+            match endpoint.write(bytes) {
                 Ok(written) => return Ok(written),
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    self.wait_ready(true)
-                        .await
+                    Self::wait_ready(endpoint, true).await
                         .map_err(|error| CallError::Transport(error.to_string()))?;
                 }
                 Err(error) => return Err(CallError::Transport(error.to_string())),
@@ -1768,23 +1786,30 @@ impl CallerDuplex {
     pub(crate) async fn shutdown_write(&self) -> Result<(), CallError> {
         let _writer = self.writer.lock().await;
         self.authorize().await?;
-        self.endpoint
-            .shutdown_write()
-            .map_err(|error| CallError::Transport(error.to_string()))
+        match &self.endpoint {
+            BrowserEndpoint::Notices(_) => Ok(()),
+            BrowserEndpoint::Connection(endpoint) => endpoint.shutdown_write()
+                .map_err(|error| CallError::Transport(error.to_string())),
+        }
     }
 
     pub(crate) fn abort(&self) {
-        self.endpoint.abort();
+        match &self.endpoint {
+            BrowserEndpoint::Notices(control) => control.abort(),
+            BrowserEndpoint::Connection(endpoint) => endpoint.abort(),
+        }
     }
 
     pub(crate) async fn wait_ended(&self) {
-        lease_ended(self.endpoint.lease.clone()).await;
+        match &self.endpoint {
+            BrowserEndpoint::Notices(control) => control.carrier.ended().await,
+            BrowserEndpoint::Connection(endpoint) => lease_ended(endpoint.lease.clone()).await,
+        }
     }
 }
 
-/// Accept the next route generation that belongs to this exact verified caller
-/// peer and declaration. No session or destination is accepted from browser
-/// bytes; the caller was fixed by the one binding on this connection.
+/// CallerV1 has already bound the sender. Only its committed sled can
+/// supply the container, for both a subscription and a connection claim.
 pub(crate) async fn accept_caller_duplex(
     runtime: &Arc<Runtime>,
     caller: VerifiedCaller,
@@ -1794,110 +1819,32 @@ pub(crate) async fn accept_caller_duplex(
     declaration: &DuplexStreamDecl,
 ) -> Result<Arc<CallerDuplex>, CallError> {
     if plugin != BROWSER_CARRIER_PLUGIN || stream != BROWSER_CARRIER_STREAM {
-        return Err(CallError::Refused(
-            "mounted duplex stream has no bridge carrier".into(),
-        ));
+        return Err(CallError::Refused("mounted duplex stream has no bridge carrier".into()));
     }
     let state_dir = op_core::projection_shm::shm_state_dir();
-    loop {
-        caller
-            .authority
-            .revalidate()
-            .await
-            .map_err(|_| CallError::Refused("native caller identity changed".into()))?;
-        let (resolved, binding, _) = resolve_session(runtime, &state_dir, &caller.session_id)
-            .await
-            .map_err(|_| CallError::Refused("committed browser identity changed".into()))?;
-        let fingerprint = binding_fingerprint(&binding);
-        if resolved.claims() != caller.claims()
-            || resolved.principal_id != caller.principal_id
-            || resolved.session_genesis != caller.session_genesis
-        {
-            return Err(CallError::Refused(
-                "caller differs from committed browser identity".into(),
-            ));
-        }
-        let notified = runtime.fuse_calls().duplex_ready.notified();
-        let prepared = {
-            let mut pending = runtime.fuse_calls().duplex.lock().map_err(|_| {
-                CallError::Executor("mounted browser carrier queue poisoned".into())
-            })?;
-            take_prepared_duplex(&mut pending, &binding, plugin, stream)
-        };
-        if let Some(prepared) = prepared {
-            prepared.watcher.cancel();
-            caller
-                .authority
-                .revalidate()
-                .await
-                .map_err(|_| CallError::Refused("native caller identity changed".into()))?;
-            let (current, current_binding, _) =
-                resolve_session(runtime, &state_dir, &caller.session_id)
-                    .await
-                    .map_err(|_| CallError::Refused("committed browser identity changed".into()))?;
-            if prepared.fingerprint != fingerprint
-                || current_binding != binding
-                || binding_fingerprint(&current_binding) != fingerprint
-                || current.claims() != caller.claims()
-                || prepared.schema_hash != schema_hash
-                || prepared.caller.claims() != caller.claims()
-                || prepared.caller.principal_id != caller.principal_id
-                || prepared.caller.session_genesis != caller.session_genesis
-            {
-                return Err(CallError::Refused(
-                    "browser carrier differs from caller identity or schema".into(),
-                ));
-            }
-            runtime
-                .fuse_calls()
-                .routes
-                .validate(
-                    &prepared.lease,
-                    &fingerprint,
-                    chrono::Utc::now().timestamp(),
-                )
-                .map_err(|_| {
-                    CallError::Refused("browser route generation is inactive".into())
-                })?;
-            let (pinned, actual) = runtime
-                .pinned_duplex_stream(plugin, stream)
-                .map_err(|_| CallError::Refused("sealed browser carrier unavailable".into()))?;
-            if pinned.schema_hash != schema_hash
-                || !same_duplex_declaration(&actual, declaration)
-            {
-                return Err(CallError::Refused(
-                    "sealed browser carrier declaration changed".into(),
-                ));
-            }
-            runtime
-                .authorize_duplex_stream(&caller, plugin, stream)
-                .await
-                .map_err(|_| {
-                    CallError::Refused("current browser carrier grant denied".into())
-                })?;
-            let endpoint = Arc::new(
-                RuntimeDuplex::new(
-                    prepared.socket,
-                    prepared.lease,
-                    tokio::runtime::Handle::current(),
-                    None,
-                )
-                .map_err(|error| CallError::Executor(error.to_string()))?,
-            );
-            return Ok(Arc::new(CallerDuplex {
-                runtime: runtime.clone(),
-                caller,
-                route_caller: current,
-                fingerprint,
-                schema_hash: schema_hash.to_owned(),
-                declaration: declaration.clone(),
-                endpoint,
-                reader: tokio::sync::Mutex::new(()),
-                writer: tokio::sync::Mutex::new(()),
-            }));
-        }
-        notified.await;
+    let (route_caller, binding, _) = resolve_session(runtime, &state_dir, &caller.session_id)
+        .await
+        .map_err(|_| CallError::Refused("committed browser identity changed".into()))?;
+    if route_caller.claims() != caller.claims()
+        || route_caller.principal_id != caller.principal_id
+        || route_caller.session_genesis != caller.session_genesis
+    {
+        return Err(CallError::Refused("caller differs from committed browser identity".into()));
     }
+    let endpoint = open_browser_endpoint(
+        runtime, &caller, &binding, schema_hash, declaration, None,
+    ).await?;
+    Ok(Arc::new(CallerDuplex {
+        runtime: runtime.clone(),
+        caller,
+        route_caller,
+        fingerprint: binding_fingerprint(&binding),
+        schema_hash: schema_hash.to_owned(),
+        declaration: declaration.clone(),
+        endpoint,
+        reader: tokio::sync::Mutex::new(()),
+        writer: tokio::sync::Mutex::new(()),
+    }))
 }
 
 /// Created only on the direct hosted FUSE descriptor. A prepared call,
@@ -1966,22 +1913,23 @@ impl SettingsMount {
     }
 }
 
-/// One registered guest consumer for a mount's browser carrier. The host
-/// pushes a notice here when a connection is admitted; the guest reads that
-/// notice from the already-open carrier and then claims the connection.
+/// One notice descriptor for this container. A notice is never read from
+/// the socket. Kernel poll and the D-Bus reader observe the same queue.
 struct CarrierControl {
-    mount: uuid::Uuid,
-    notices: Mutex<VecDeque<u8>>,
+    binding: ContainerBinding,
+    mount: Option<uuid::Uuid>,
     poll_waiter: Mutex<Option<fuser::PollHandle>>,
+    changed: tokio::sync::Notify,
     closed: AtomicBool,
 }
 
 impl CarrierControl {
-    fn new(mount: uuid::Uuid) -> Self {
+    fn new(binding: ContainerBinding, mount: Option<uuid::Uuid>) -> Self {
         Self {
+            binding,
             mount,
-            notices: Mutex::new(VecDeque::new()),
             poll_waiter: Mutex::new(None),
+            changed: tokio::sync::Notify::new(),
             closed: AtomicBool::new(false),
         }
     }
@@ -1990,24 +1938,24 @@ impl CarrierControl {
         !self.closed.load(Ordering::Acquire)
     }
 
-    fn push(&self) {
-        if !self.live() {
-            return;
-        }
-        if let Ok(mut notices) = self.notices.lock()
-            && notices.len() < MAX_PREPARED_DUPLEX
-        {
-            notices.push_back(1);
-        }
+    fn wake(&self) {
+        self.changed.notify_waiters();
         notify_poll_waiter(&self.poll_waiter);
     }
 
     fn close(&self) {
         self.closed.store(true, Ordering::Release);
-        if let Ok(mut notices) = self.notices.lock() {
-            notices.clear();
+        self.wake();
+    }
+
+    async fn ended(&self) {
+        loop {
+            let changed = self.changed.notified();
+            if !self.live() {
+                return;
+            }
+            changed.await;
         }
-        notify_poll_waiter(&self.poll_waiter);
     }
 }
 
@@ -2016,32 +1964,41 @@ struct CarrierEndpoint {
     carrier: Arc<CarrierControl>,
 }
 
+impl CarrierEndpoint {
+    fn notice(&self, consume: bool) -> std::io::Result<bool> {
+        let mut queue = self.calls.browsers.lock()
+            .map_err(|_| std::io::Error::other("browser carrier queue poisoned"))?;
+        self.authorize()?;
+        let next = queue.pending.iter_mut().find(|socket| {
+            !socket.announced && socket.binding == self.carrier.binding && socket.lease.is_active()
+        });
+        if let Some(next) = next {
+            next.announced = consume;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+}
+
 impl BoundDuplexStream for CarrierEndpoint {
     fn authorize(&self) -> std::io::Result<()> {
-        if self.carrier.live() && self.calls.contains_mount(self.carrier.mount) {
+        if self.carrier.live()
+            && self.carrier.mount.is_none_or(|key| self.calls.contains_mount(key))
+        {
             Ok(())
         } else {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::ConnectionAborted,
-                "browser carrier closed",
-            ))
+            Err(std::io::Error::from(std::io::ErrorKind::ConnectionAborted))
         }
     }
 
     fn read(&self, output: &mut [u8]) -> std::io::Result<usize> {
-        self.authorize()?;
         if output.is_empty() {
             return Ok(0);
         }
-        let mut notices = self
-            .carrier
-            .notices
-            .lock()
-            .map_err(|_| std::io::Error::other("browser carrier notices poisoned"))?;
-        let Some(notice) = notices.pop_front() else {
-            return Err(std::io::Error::from(std::io::ErrorKind::WouldBlock));
-        };
-        output[0] = notice;
+        if !self.notice(true)? {
+            return Err(std::io::ErrorKind::WouldBlock.into());
+        }
+        output[0] = 1;
         Ok(1)
     }
 
@@ -2057,14 +2014,13 @@ impl BoundDuplexStream for CarrierEndpoint {
     }
 
     fn abort(&self) {
-        if let Ok(mut carriers) = self.calls.carriers.lock()
-            && carriers
-                .get(&self.carrier.mount)
-                .is_some_and(|carrier| Arc::ptr_eq(carrier, &self.carrier))
-        {
-            carriers.remove(&self.carrier.mount);
+        if let Ok(mut queue) = self.calls.browsers.lock() {
+            let session = &self.carrier.binding.session_id;
+            if queue.carriers.get(session).is_some_and(|c| Arc::ptr_eq(c, &self.carrier)) {
+                queue.carriers.remove(session);
+            }
+            self.carrier.close();
         }
-        self.carrier.close();
     }
 
     fn poll(
@@ -2073,27 +2029,20 @@ impl BoundDuplexStream for CarrierEndpoint {
         handle: Option<fuser::PollHandle>,
     ) -> std::io::Result<u32> {
         if let Some(handle) = handle {
-            *self
-                .carrier
-                .poll_waiter
-                .lock()
+            *self.carrier.poll_waiter.lock()
                 .map_err(|_| std::io::Error::other("browser carrier poll owner poisoned"))? =
                 Some(handle);
         }
-        if !self.carrier.live() || !self.calls.contains_mount(self.carrier.mount) {
+        if self.authorize().is_err() {
             return Ok(u32::from(libc::POLLHUP as u16));
         }
-        let pending = !self
-            .carrier
-            .notices
-            .lock()
-            .map_err(|_| std::io::Error::other("browser carrier notices poisoned"))?
-            .is_empty();
-        let mut ready = 0;
-        if pending {
-            ready |= u32::from(libc::POLLIN as u16);
-        }
-        Ok(ready & events)
+        Ok(if self.notice(false)? { u32::from(libc::POLLIN as u16) & events } else { 0 })
+    }
+}
+
+impl Drop for CarrierEndpoint {
+    fn drop(&mut self) {
+        self.abort();
     }
 }
 
@@ -2155,147 +2104,19 @@ impl LocalExecutor for FuseExecutor {
     > {
         Box::pin(async move {
             if self.start_only() { return Err(CallError::Refused("guest is stopped".into())); }
-            if plugin == BROWSER_CARRIER_PLUGIN
-                && stream == BROWSER_CARRIER_STREAM
-                && !self.runtime.fuse_calls().carrier_open(self.mount)
-            {
-                self.caller
-                    .authority
-                    .revalidate()
-                    .await
-                    .map_err(|_| CallError::Refused("native mounted identity changed".into()))?;
-                let binding = self
-                    .runtime
-                    .fuse_calls()
-                    .binding_for_mount(self.mount)
-                    .ok_or_else(|| {
-                        CallError::Refused("mounted browser carrier disappeared".into())
-                    })?;
-                let carrier = self.runtime.fuse_calls().register_carrier(self.mount)?;
-                let queued = self.runtime.fuse_calls().queued_browser_notices(&binding);
-                for _ in 0..queued {
-                    carrier.push();
-                }
-                let endpoint: Box<dyn BoundDuplexStream> = Box::new(CarrierEndpoint {
-                    calls: self.runtime.fuse_calls().clone(),
-                    carrier,
-                });
-                return Ok(endpoint);
+            if plugin != BROWSER_CARRIER_PLUGIN || stream != BROWSER_CARRIER_STREAM {
+                return Err(CallError::Refused("mounted duplex stream has no bridge carrier".into()));
             }
-            loop {
-                // Wait for the queue push first; authority is revalidated
-                // only when a prepared stream is actually taken. Checking it
-                // on every wake made unrelated pushes poll the identity
-                // authority for every waiting mount.
-                let expected_binding = self
-                    .runtime
-                    .fuse_calls()
-                    .binding_for_mount(self.mount)
-                    .ok_or_else(|| {
-                        CallError::Refused("mounted browser carrier disappeared".into())
-                    })?;
-                let notified = self.runtime.fuse_calls().duplex_ready.notified();
-                let prepared = {
-                    let mut pending = self.runtime.fuse_calls().duplex.lock().map_err(|_| {
-                        CallError::Executor("mounted browser carrier queue poisoned".into())
-                    })?;
-                    take_prepared_duplex(&mut pending, &expected_binding, plugin, stream)
-                };
-                if prepared.is_none()
-                    && plugin == BROWSER_CARRIER_PLUGIN
-                    && stream == BROWSER_CARRIER_STREAM
-                {
-                    return Err(CallError::Refused(
-                        "no admitted browser connection is ready".into(),
-                    ));
-                }
-                if let Some(prepared) = prepared {
-                    self.caller
-                        .authority
-                        .revalidate()
-                        .await
-                        .map_err(|_| CallError::Refused("native mounted identity changed".into()))?;
-                    prepared.watcher.cancel();
-                    let current_binding = self
-                        .runtime
-                        .fuse_calls()
-                        .binding_for_mount(self.mount)
-                        .ok_or_else(|| {
-                            CallError::Refused("mounted browser carrier disappeared".into())
-                        })?;
-                    if prepared.binding != current_binding
-                        || binding_fingerprint(&prepared.binding) != prepared.fingerprint
-                        || prepared.schema_hash != schema_hash
-                        || prepared.caller.claims() != self.caller.claims()
-                        || prepared.caller.principal_id != self.caller.principal_id
-                        || prepared.caller.session_id != self.caller.session_id
-                        || prepared.caller.session_genesis != self.caller.session_genesis
-                    {
-                        return Err(CallError::Refused(
-                            "browser carrier differs from mounted identity or schema".into(),
-                        ));
-                    }
-                    self.runtime
-                        .fuse_calls()
-                        .routes
-                        .validate(
-                            &prepared.lease,
-                            &prepared.fingerprint,
-                            chrono::Utc::now().timestamp(),
-                        )
-                        .map_err(|_| {
-                            CallError::Refused("browser route generation is inactive".into())
-                        })?;
-                    prepared
-                        .caller
-                        .authority
-                        .revalidate()
-                        .await
-                        .map_err(|_| {
-                            CallError::Refused("admitted browser identity changed".into())
-                        })?;
-                    let (pinned, actual) = self
-                        .runtime
-                        .pinned_duplex_stream(plugin, stream)
-                        .map_err(|_| {
-                            CallError::Refused(
-                                "sealed browser carrier declaration unavailable".into(),
-                            )
-                        })?;
-                    if pinned.schema_hash != schema_hash
-                        || !same_duplex_declaration(&actual, declaration)
-                    {
-                        return Err(CallError::Refused(
-                            "sealed browser carrier declaration changed".into(),
-                        ));
-                    }
-                    self.runtime
-                        .authorize_duplex_stream(&prepared.caller, plugin, stream)
-                        .await
-                        .map_err(|_| {
-                            CallError::Refused(
-                                "current exact browser carrier grant denied".into(),
-                            )
-                        })?;
-                    let desktop = (plugin == BROWSER_CARRIER_PLUGIN && stream == BROWSER_CARRIER_STREAM)
-                        .then(|| desktop::Carrier::new(self, &prepared));
-                    let endpoint = RuntimeDuplex::new(
-                        prepared.socket,
-                        prepared.lease,
-                        self.handle.clone(),
-                        desktop,
-                    )
-                    .map_err(|error| CallError::Executor(error.to_string()))?;
-                    let endpoint: Box<dyn BoundDuplexStream> = Box::new(endpoint);
-                    return Ok(endpoint);
-                }
-                if !self.runtime.fuse_calls().contains_mount(self.mount) {
-                    return Err(CallError::Refused(
-                        "mounted browser carrier disappeared".into(),
-                    ));
-                }
-                notified.await;
-            }
+            let binding = self.runtime.fuse_calls().binding_for_mount(self.mount)
+                .ok_or_else(|| CallError::Refused("mounted browser carrier disappeared".into()))?;
+            let endpoint = open_browser_endpoint(
+                &self.runtime, &self.caller, &binding, schema_hash, declaration, Some(self),
+            ).await?;
+            let endpoint: Box<dyn BoundDuplexStream> = match endpoint {
+                BrowserEndpoint::Notices(control) => Box::new(control),
+                BrowserEndpoint::Connection(connection) => Box::new(connection),
+            };
+            Ok(endpoint)
         })
     }
     fn authorize_duplex(
