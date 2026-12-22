@@ -10,6 +10,12 @@ StartLimitIntervalSec=0
 Type=simple
 RuntimeDirectory=3tchedfs-3tchedFS
 RuntimeDirectoryMode=0700
+# Stand down when the host already serves this mount into the guest.
+# ConditionPathIsMountPoint above is not reliable for slave-propagated
+# FUSE binds in a container mount namespace; mountpoint(1) reads
+# mountinfo directly and always is. A failed ExecCondition skips the
+# unit without failing dependents.
+ExecCondition=/bin/sh -c '! /usr/bin/mountpoint -q /run/mounts/3tchedFS'
 ExecStartPre=/usr/bin/install -d -m 0755 /run/mounts/3tchedFS
 ExecStartPre=/usr/local/libexec/op-dbus/bin/3tched-fs capture --store /run/3tchedfs-3tchedFS --schema-only --catalog /var/lib/opdbus/plugin-blobs --state /dev/shm/opdbus/state
 ExecStart=/usr/local/libexec/op-dbus/bin/3tched-fs mount --store /run/3tchedfs-3tchedFS --fs-name 3tchedFS --surface 3tched --catalog /var/lib/opdbus/plugin-blobs --state /dev/shm/opdbus/state --allow-other --auto-unmount --bus /run/mounts/3tchedFS
