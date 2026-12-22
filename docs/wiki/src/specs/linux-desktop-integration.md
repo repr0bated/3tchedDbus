@@ -1,6 +1,6 @@
 # Linux desktop integration — V1 requirements
 
-Spec `linux-desktop-integration`, source `.kiro/specs/linux-desktop-integration/` (design.md, requirements.md).
+Spec `linux-desktop-integration`, source `.kiro/specs/linux-desktop-integration/` (design.md, requirements.md, tasks.md).
 
 ## Introduction
 
@@ -57,4 +57,29 @@ The identity sled answers **who is calling**. The sealed operation, its admitted
 - 8. Data models
 - 9. Testing strategy and release boundaries
 - 10. Assumptions and open questions
+
+## Tasks: 0 of 30 done
+
+Open tasks (first line of each, up to 20):
+
+- 1. Cover the agent-free login and chat path.
+- 2. Validate and publish resource grants with ordinary capabilities.
+- 3. Bind approved resources to the existing owner.
+- 4. Resolve one immutable action before confirmation.
+- 5. Enforce that decision at every execution boundary.
+- 6. Publish one private proposal for either request origin.
+- 7. Bind the human decision to its live mounted carrier.
+- 8. Complete the confirmation flow across both repositories.
+- 9. Separate receipt recovery from authorized state observation.
+- 10. Add the independent host service read.
+- 11. Migrate lifecycle status atomically across every consumer.
+- 12. Constrain pilot lifecycle effects inside the runit provider.
+- 13. Deliver agent-free backend administration in chat and controls.
+- 14. Implement one bounded provider codec and signature input.
+- 15. Bind both provider channels to the real door connection.
+- 16. Verify the graphical agent before admitting the connector.
+- 17. Make disablement durable without persisting permission.
+- 18. Expose access state and enforce one live app operation.
+- 19. Seal the six typed player operations.
+- 20. Discover eligible players and observe current state locally.
 
