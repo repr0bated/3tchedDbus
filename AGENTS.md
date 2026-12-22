@@ -81,9 +81,11 @@ binds. No `/opt/run-mounts` for these.
   service identity from its current committed container binding, not from
   its display name. Never act as the host user or another identity, and
   never mint a credential. Malkovich is
-  the control plane: it is always on, and it is root with execution rights
-  (owner, 2026-12-22: `$EXECUTION-AGENT`); it still delegates execution. It
-  is the DevOps, the brain, the
+  the control plane: it is always on, and it is root without execution
+  rights, so it delegates execution. Temporary exception (owner,
+  2026-12-22): Malkovich is in `$EXECUTION-AGENT` while the re-provisioned
+  control plane is repaired; making no-execution active again is the last
+  step. It is the DevOps, the brain, the
   memory loop, the learner, the delegator and the orchestrator. Every other
   chatbot is a user, and users such as Gnoppix are users, never the control
   plane.

@@ -256,9 +256,10 @@ mod tests {
 
     #[test]
     fn source_chatbot_executes_and_delegates() {
-        // Owner, 2026-12-22: the control-plane chatbot executes directly
-        // ($EXECUTION-AGENT) and keeps its delegation grants. $ROOT itself
-        // still carries no container exec.
+        // Temporary (owner, 2026-12-22): the control-plane chatbot executes
+        // ($EXECUTION-AGENT) while the re-provisioned control plane is
+        // repaired. Making no-execution active again is the last step; then
+        // this asserts the chatbot lacks EXEC. $ROOT never carries it.
         const EXEC: &str = "cap.service.identity-sled.container.exec@v1";
         let bytes = include_bytes!("../../../deploy/security/capability-grants.json");
         assert!(validate_grant_document(bytes).is_ok());
