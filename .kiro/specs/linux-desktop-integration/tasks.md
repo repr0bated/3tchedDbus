@@ -40,7 +40,7 @@
   - **Verify:** Legacy absent field, empty field on groups, nested groups, duplicate pairs, invalid service/UUID, wildcard, wrong kind, interval boundaries, expired unrelated row, broken source, replacement and lost readiness. No prior bytes authorize work after failure.
   - _Requirements: 5.2, 5.5–5.6, 7.1a–7.1c, 7.7, 8.3–8.3b_
 
-- [ ] 3. Bind approved resources to the existing owner.
+- [x] 3. Bind approved resources to the existing owner.
   - **After:** 2. **Files:** `C/{lib,identity_transactions}.rs`, `C/identity_transactions/desktop_resources.rs`, `B/{runtime_identity_owner,desktop_resources}.rs`, `P/identity_sled.rs`.
   - **Accept:** Add owner-scoped Cozo records separate from the sled: trusted host/service, one active installation and independent connector/executor roles with verifier references and monotonic policy/binding revisions. Route separately authorized provisioning, replacement and revocation through sealed owner operations with expected-revision checks. Only the executor binds a unit. Fence old decisions and channels on commit; replacing an installation invalidates both roles.
   - **Verify:** Race replacements, restart, revoke one role, remove the connector, replace the installation and attempt self-enrollment. No new principal, inherited approval, secret disclosure or execution grant. A label, socket or service name cannot establish a resource.

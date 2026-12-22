@@ -3109,3 +3109,162 @@ fn native_guest_exec_intent_never_reissues_unknown_command_or_changes_target() {
     );
     assert!(store.reserve_container_exec(changed_command).is_err());
 }
+
+fn desktop_owner(human: &HumanAttachment) -> DesktopResourceOwner {
+    DesktopResourceOwner {
+        session_id: human.binding.session_id.clone(),
+        principal_id: human.binding.principal_id.clone(),
+        session_genesis: human.binding.session_genesis.clone(),
+    }
+}
+
+const DESKTOP_INSTALLATION: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const DESKTOP_REPLACEMENT: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+
+fn desktop_role(installation: &str, role: DesktopRole) -> DesktopResourceChange {
+    DesktopResourceChange::BindRole {
+        installation_id: installation.into(),
+        role,
+        verifier: format!("ed25519:{role:?}"),
+    }
+}
+
+#[test]
+fn desktop_resources_race_restart_and_replacement_fence_older_bindings() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("identity");
+    let (owner, credential, executor_before);
+    {
+        let store = Arc::new(CozoGraphShuttle::new_persistent(path.clone()).unwrap());
+        let human = HumanAttachment::new(&store, HUMAN_KEY);
+        owner = desktop_owner(&human);
+        credential = human.record.sealed_id.clone();
+        assert_eq!(store.read_desktop_resources(&owner).unwrap(), DesktopResources::default());
+        let install = DesktopResourceChange::BindInstallation {
+            installation_id: DESKTOP_INSTALLATION.into(),
+            policy_revision: 1,
+        };
+        store.change_desktop_resources(&owner, &credential, 0, &install).unwrap();
+        // Two concurrent replacements at the same expected revision: exactly one commits.
+        let barrier = Arc::new(Barrier::new(2));
+        let racers: Vec<_> = [DesktopRole::Connector, DesktopRole::Executor]
+            .into_iter()
+            .map(|role| {
+                let (store, barrier, owner, credential) =
+                    (store.clone(), barrier.clone(), owner.clone(), credential.clone());
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    store
+                        .change_desktop_resources(
+                            &owner,
+                            &credential,
+                            1,
+                            &desktop_role(DESKTOP_INSTALLATION, role),
+                        )
+                        .is_ok()
+                })
+            })
+            .collect();
+        let wins = racers.into_iter().map(|racer| racer.join().unwrap()).filter(|won| *won).count();
+        assert_eq!(wins, 1);
+        let current = store.read_desktop_resources(&owner).unwrap();
+        assert_eq!(current.revision, 2);
+        for role in [DesktopRole::Connector, DesktopRole::Executor] {
+            if current.role(role).is_none() {
+                store
+                    .change_desktop_resources(&owner, &credential, 2, &desktop_role(DESKTOP_INSTALLATION, role))
+                    .unwrap();
+            }
+        }
+        executor_before = store.read_desktop_resources(&owner).unwrap();
+    }
+    // Restart: the committed record, revisions and fencing allocator survive.
+    let store = reopen(&path);
+    let resources = store.read_desktop_resources(&owner).unwrap();
+    assert_eq!(resources, executor_before);
+    assert_eq!(resources.revision, 3);
+    let (_, executor) = resources.role(DesktopRole::Executor).unwrap().clone();
+    let executor = executor.clone();
+    // Removing the connector cannot change the executor's binding.
+    let revoked = store
+        .change_desktop_resources(
+            &owner,
+            &credential,
+            3,
+            &DesktopResourceChange::RevokeRole {
+                installation_id: DESKTOP_INSTALLATION.into(),
+                role: DesktopRole::Connector,
+            },
+        )
+        .unwrap();
+    assert!(revoked.role(DesktopRole::Connector).is_none());
+    assert_eq!(revoked.role(DesktopRole::Executor).unwrap().1, &executor);
+    // A stale expected revision commits nothing.
+    assert!(
+        store
+            .change_desktop_resources(&owner, &credential, 3, &desktop_role(DESKTOP_INSTALLATION, DesktopRole::Connector))
+            .is_err()
+    );
+    assert_eq!(store.read_desktop_resources(&owner).unwrap(), revoked);
+    // Replacing the installation invalidates both roles; nothing is inherited.
+    let replaced = store
+        .change_desktop_resources(
+            &owner,
+            &credential,
+            4,
+            &DesktopResourceChange::BindInstallation {
+                installation_id: DESKTOP_REPLACEMENT.into(),
+                policy_revision: 1,
+            },
+        )
+        .unwrap();
+    assert!(replaced.role(DesktopRole::Executor).is_none());
+    assert!(replaced.role(DesktopRole::Connector).is_none());
+    assert!(replaced.installation.as_ref().unwrap().binding_revision > executor.binding_revision);
+    // The old installation's roles cannot be rebound.
+    assert!(
+        store
+            .change_desktop_resources(&owner, &credential, 5, &desktop_role(DESKTOP_INSTALLATION, DesktopRole::Executor))
+            .is_err()
+    );
+}
+
+#[test]
+fn desktop_resources_need_the_exact_human_owner_and_its_current_credential() {
+    let store = CozoGraphShuttle::new_in_memory().unwrap();
+    let human = HumanAttachment::new(&store, HUMAN_KEY);
+    let owner = desktop_owner(&human);
+    let credential = human.record.sealed_id.clone();
+    let install = DesktopResourceChange::BindInstallation {
+        installation_id: DESKTOP_INSTALLATION.into(),
+        policy_revision: 1,
+    };
+    // A foreign or stale credential cannot provision.
+    assert!(store.change_desktop_resources(&owner, "not-the-sid1", 0, &install).is_err());
+    // Another genesis, session or principal for the same key is not the owner.
+    for mutate in [
+        (|owner: &mut DesktopResourceOwner| owner.session_genesis = "older".into())
+            as fn(&mut DesktopResourceOwner),
+        |owner| owner.principal_id = "11111111-1111-4111-8111-111111111111".into(),
+        |owner| owner.session_id = "unknown-session".into(),
+    ] {
+        let mut other = owner.clone();
+        mutate(&mut other);
+        assert!(store.read_desktop_resources(&other).is_err());
+        assert!(store.change_desktop_resources(&other, &credential, 0, &install).is_err());
+    }
+    // A subsidiary or service identity owns no desktop resources.
+    let mut subsidiary = human.record.clone();
+    subsidiary.org_relation_json = "{\"parent\":\"x\"}".into();
+    put(&store, &owner.session_id, "subsidiary", subsidiary, None);
+    assert!(store.change_desktop_resources(&owner, &credential, 0, &install).is_err());
+    let mut service = human.record.clone();
+    service.principal_kind = Some("service".into());
+    put(&store, &owner.session_id, "service", service, None);
+    assert!(store.change_desktop_resources(&owner, &credential, 0, &install).is_err());
+    // Nothing was committed by any refused attempt.
+    let mut restored = human.record.clone();
+    restored.active = true;
+    put(&store, &owner.session_id, "restored", restored, None);
+    assert_eq!(store.read_desktop_resources(&owner).unwrap(), DesktopResources::default());
+}

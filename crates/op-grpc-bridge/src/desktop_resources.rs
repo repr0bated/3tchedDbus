@@ -1,0 +1,240 @@
+//! Owner-scoped Linux desktop resources: the verified human owner's trusted
+//! host services and its one approved installation with independent connector
+//! and executor roles. These are resources of the existing identity, never a
+//! principal, login or grant. A label, socket or service name cannot create or
+//! select one; only the owner's committed Cozo record resolves a resource, and
+//! only at its current binding revision.
+use crate::{
+    grant_document::{EffectiveGrants, GrantedResource},
+    runtime::VerifiedCaller,
+};
+use anyhow::{Context as _, ensure};
+use op_cozo_store::{
+    CozoGraphShuttle, DesktopResourceChange, DesktopResourceOwner, DesktopResources, DesktopRole,
+};
+use serde::Deserialize;
+use serde_json::Value as JsonValue;
+use std::sync::Arc;
+
+pub(crate) const GET_METHOD: &str = "get_own_desktop_resources";
+pub(crate) const CHANGE_METHOD: &str = "change_own_desktop_resources";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChangeInput {
+    expected_revision: u64,
+    change: DesktopResourceChange,
+}
+
+/// The owner is the verified caller's own session, principal and genesis.
+/// Nothing in a request selects another owner.
+pub(crate) fn owner(caller: &VerifiedCaller) -> DesktopResourceOwner {
+    DesktopResourceOwner {
+        session_id: caller.session_id.clone(),
+        principal_id: caller.principal_id.clone(),
+        session_genesis: caller.session_genesis.clone(),
+    }
+}
+
+/// The current binding revision of an exact granted resource in the owner's
+/// committed record. A revoked, replaced or unbound resource has none.
+pub(crate) fn binding_revision(
+    resources: &DesktopResources,
+    resource: &GrantedResource,
+) -> Option<u64> {
+    match resource {
+        GrantedResource::HostService { host_id, service } => resources
+            .host_service(host_id, service.as_str())
+            .map(|host| host.binding_revision),
+        GrantedResource::InstallationGuard { installation_id } => resources
+            .installation
+            .as_ref()
+            .filter(|installation| {
+                installation.installation_id == *installation_id
+                    && installation.state == op_cozo_store::BindingState::Enabled
+            })
+            .map(|installation| installation.binding_revision),
+        GrantedResource::InstallationUnit {
+            installation_id,
+            unit,
+        } => resources
+            .role(DesktopRole::Executor)
+            .filter(|(installation, executor)| {
+                installation.installation_id == *installation_id
+                    && executor.unit.as_deref() == Some(unit.as_str())
+            })
+            .map(|(_, executor)| executor.binding_revision),
+    }
+}
+
+/// Admit one exact resource: the effective capability, a current principal
+/// row for this resource, and the owner's committed binding at that row's
+/// revision. Any replacement or revocation stops every older row matching.
+pub(crate) fn admit(
+    grants: &EffectiveGrants,
+    resources: &DesktopResources,
+    capability: &str,
+    resource: &GrantedResource,
+    now: i64,
+) -> Option<u64> {
+    let revision = binding_revision(resources, resource)?;
+    grants
+        .admits_resource(capability, resource, revision, now)
+        .then_some(revision)
+}
+
+/// Read the verified owner's committed resources.
+pub(crate) async fn read_own(
+    store: Arc<CozoGraphShuttle>,
+    caller: &VerifiedCaller,
+) -> anyhow::Result<DesktopResources> {
+    let owner = owner(caller);
+    tokio::task::spawn_blocking(move || store.read_desktop_resources(&owner))
+        .await
+        .context("desktop resource read task failed")?
+        .map_err(anyhow::Error::from)
+}
+
+/// The sealed owner operations. The caller has already been authorized for
+/// the exact method and verified against its own committed sled.
+pub(crate) async fn owner_operation(
+    store: Arc<CozoGraphShuttle>,
+    caller: &VerifiedCaller,
+    method: &str,
+    args: &JsonValue,
+) -> anyhow::Result<JsonValue> {
+    let resources = match method {
+        GET_METHOD => {
+            ensure!(
+                args.as_object().is_some_and(|args| args.is_empty()),
+                "get_own_desktop_resources accepts no arguments"
+            );
+            read_own(store, caller).await?
+        }
+        CHANGE_METHOD => {
+            let input: ChangeInput = serde_json::from_value(args.clone())
+                .context("invalid desktop resource change")?;
+            let credential = caller
+                .sealed_identity
+                .clone()
+                .context("desktop resource change requires the caller's SID1")?;
+            let owner = owner(caller);
+            tokio::task::spawn_blocking(move || {
+                store.change_desktop_resources(
+                    &owner,
+                    &credential,
+                    input.expected_revision,
+                    &input.change,
+                )
+            })
+            .await
+            .context("desktop resource change task failed")??
+        }
+        _ => anyhow::bail!("unknown desktop resource operation"),
+    };
+    Ok(serde_json::json!({ "resources": resources }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::grant_document::{
+        HOST_SERVICE_ACCESS, INSTALLATION_GOVERNANCE_READ, effective_grants_for_principal,
+    };
+    use op_cozo_store::{
+        BindingState, DESKTOP_PILOT_UNIT, HostServiceResource, InstallationResource, RoleBinding,
+    };
+
+    const PRINCIPAL: &str = "937d6d2b-ecae-4d53-b3a2-d7bd09f544ff";
+    const HOST: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const INSTALLATION: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+    fn resources(executor_revision: u64, state: BindingState) -> DesktopResources {
+        DesktopResources {
+            revision: 4,
+            last_binding_revision: 4,
+            host_services: vec![HostServiceResource {
+                resource_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd".into(),
+                host_id: HOST.into(),
+                service: "nginx".into(),
+                binding_revision: 1,
+                state: BindingState::Enabled,
+            }],
+            installation: Some(InstallationResource {
+                installation_id: INSTALLATION.into(),
+                policy_revision: 1,
+                binding_revision: 2,
+                state: BindingState::Enabled,
+                roles: vec![RoleBinding {
+                    role: DesktopRole::Executor,
+                    verifier: "ed25519:executor".into(),
+                    binding_revision: executor_revision,
+                    state,
+                    unit: Some(DESKTOP_PILOT_UNIT.into()),
+                }],
+            }),
+        }
+    }
+
+    fn grants(rows: serde_json::Value, capabilities: &[&str]) -> EffectiveGrants {
+        effective_grants_for_principal(
+            &serde_json::json!({
+                PRINCIPAL: { "capabilities": capabilities, "resource_grants": rows }
+            }),
+            PRINCIPAL,
+        )
+    }
+
+    fn row(capability: &str, resource: serde_json::Value, revision: u64) -> serde_json::Value {
+        serde_json::json!({
+            "capability": capability,
+            "resource": resource,
+            "binding_revision": revision,
+            "not_before": 0,
+            "expires_at": 4_000_000_000_i64,
+        })
+    }
+
+    #[test]
+    fn only_the_committed_binding_at_the_granted_revision_admits_a_resource() {
+        let unit = serde_json::json!({
+            "kind": "installation_unit", "installation_id": INSTALLATION, "unit": DESKTOP_PILOT_UNIT
+        });
+        let host = serde_json::json!({ "kind": "host_service", "host_id": HOST, "service": "nginx" });
+        let guard = serde_json::json!({ "kind": "installation_guard", "installation_id": INSTALLATION });
+        let start = "cap.linux.desktop.service.start@v1";
+        let effective = grants(
+            serde_json::json!([
+                row(start, unit.clone(), 3),
+                row(HOST_SERVICE_ACCESS, host.clone(), 1),
+                row(INSTALLATION_GOVERNANCE_READ, guard.clone(), 2),
+            ]),
+            &[start, HOST_SERVICE_ACCESS, INSTALLATION_GOVERNANCE_READ],
+        );
+        let parse = |value: &serde_json::Value| -> GrantedResource {
+            serde_json::from_value(value.clone()).unwrap()
+        };
+        let current = resources(3, BindingState::Enabled);
+        assert_eq!(admit(&effective, &current, start, &parse(&unit), 1), Some(3));
+        assert_eq!(admit(&effective, &current, HOST_SERVICE_ACCESS, &parse(&host), 1), Some(1));
+        assert_eq!(
+            admit(&effective, &current, INSTALLATION_GOVERNANCE_READ, &parse(&guard), 1),
+            Some(2)
+        );
+        // A rebound executor has a new revision; the old row stops matching.
+        assert_eq!(admit(&effective, &resources(4, BindingState::Enabled), start, &parse(&unit), 1), None);
+        // A revoked executor binds no unit at any revision.
+        assert_eq!(admit(&effective, &resources(3, BindingState::Revoked), start, &parse(&unit), 1), None);
+        // A capability without its exact row, or a row for another capability, admits nothing.
+        let stop = "cap.linux.desktop.service.stop@v1";
+        assert_eq!(admit(&effective, &current, stop, &parse(&unit), 1), None);
+        // An unrecorded host or service name resolves to nothing.
+        let other = serde_json::json!({ "kind": "host_service", "host_id": HOST, "service": "sshd" });
+        assert_eq!(admit(&effective, &current, HOST_SERVICE_ACCESS, &parse(&other), 1), None);
+        // An empty owner record admits nothing even with matching rows.
+        assert_eq!(
+            admit(&effective, &DesktopResources::default(), start, &parse(&unit), 1),
+            None
+        );
+    }
+}

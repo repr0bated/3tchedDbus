@@ -53,6 +53,8 @@ pub enum ContainerCreationMode {
 
 pub const RETIRE_GNOPPIX_CRD: &str = "retire_gnoppix_crd";
 pub const RETIRE_CAPABILITY: &str = "cap.service.identity-sled.gnoppix-crd.retire@v1";
+/// Separately authorized owner-scoped desktop resource governance.
+pub const DESKTOP_RESOURCES_CAPABILITY: &str = "cap.identity.desktop.resources.manage@v1";
 
 fn approval_digest<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<String, D::Error> {
     let digest = String::deserialize(decoder)?;
@@ -380,7 +382,7 @@ pub struct IdentitySledState {
     pub events: Vec<SessionEvent>,
 }
 
-const PLUGIN_VERSION: &str = "4.15.0";
+const PLUGIN_VERSION: &str = "4.16.0";
 
 pub struct IdentitySledPlugin;
 
@@ -507,6 +509,26 @@ pub(crate) fn identity_sled_schema() -> PluginSchema {
         pub identity: ContainerIdentitySled,
         pub principal_id: String,
         pub held_capabilities: Vec<String>,
+    }
+    /// Read the verified human owner's approved desktop resources. An absent
+    /// record is revision 0 and confers nothing.
+    #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct GetOwnDesktopResourcesInput {}
+    /// One separately authorized governance change, compare-and-swapped on the
+    /// owner's current record revision. Never self-enrollment from a socket.
+    #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct ChangeOwnDesktopResourcesInput {
+        pub expected_revision: u64,
+        pub change: op_cozo_store::DesktopResourceChange,
+    }
+    /// The owner's committed desktop resources: public verifier references
+    /// and revisions only, never key material, credentials or grants.
+    #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct OwnDesktopResourcesOutput {
+        pub resources: op_cozo_store::DesktopResources,
     }
     /// Read-only, own-session inputs needed to prepare a trusted root repair
     /// plan. This never returns SID1 bytes or accepts a caller-chosen target.
@@ -1006,6 +1028,32 @@ pub(crate) fn identity_sled_schema() -> PluginSchema {
         ),
     );
     schema.methods.insert(
+        "get_own_desktop_resources".to_string(),
+        method_decl_from_schemars_with_output::<
+            GetOwnDesktopResourcesInput,
+            OwnDesktopResourcesOutput,
+        >(
+            "get_own_desktop_resources",
+            SideEffect::Read,
+            true,
+            DESKTOP_RESOURCES_CAPABILITY,
+            "obs.service.identity-sled.desktop-resources.get@v1",
+        ),
+    );
+    schema.methods.insert(
+        "change_own_desktop_resources".to_string(),
+        method_decl_from_schemars_with_output::<
+            ChangeOwnDesktopResourcesInput,
+            OwnDesktopResourcesOutput,
+        >(
+            "change_own_desktop_resources",
+            SideEffect::Mutation,
+            false,
+            DESKTOP_RESOURCES_CAPABILITY,
+            "mut.service.identity-sled.desktop-resources.change@v1",
+        ),
+    );
+    schema.methods.insert(
         "get_session_history".to_string(),
         method_decl_from_schemars_with_output::<GetSessionHistoryInput, GetSessionHistoryOutput>(
             "get_session_history",
@@ -1065,6 +1113,13 @@ pub(crate) fn identity_sled_schema() -> PluginSchema {
         op_state_store::CapabilityDecl {
             id: "identity_sled.credential.refresh".to_string(),
             description: "Refreshes the caller's anchored SID1 credential without changing its session claims.".to_string(),
+        },
+    );
+    schema.capabilities.insert(
+        DESKTOP_RESOURCES_CAPABILITY.to_string(),
+        op_state_store::CapabilityDecl {
+            id: DESKTOP_RESOURCES_CAPABILITY.to_string(),
+            description: "Separately authorized provisioning, replacement and revocation of the verified human owner's trusted host services, one managed installation and its connector and executor roles. Confers no login, principal, grant or execution.".to_string(),
         },
     );
     schema.capabilities.insert(

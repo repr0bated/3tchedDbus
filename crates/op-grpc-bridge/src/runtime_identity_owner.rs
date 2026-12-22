@@ -89,6 +89,8 @@ pub(crate) fn supports(plugin: &str, method: &str) -> bool {
                 | "touch_session"
                 | "record_session_event"
                 | "get_session_history"
+                | crate::desktop_resources::GET_METHOD
+                | crate::desktop_resources::CHANGE_METHOD
         ),
         "human_principal" => matches!(
             method,
@@ -1964,6 +1966,26 @@ async fn identity_method(
                 .context("identity session not found")?;
             engine.revalidate().await?;
             disclosed_identity(sled, &engine.caller)
+        }
+        crate::desktop_resources::GET_METHOD | crate::desktop_resources::CHANGE_METHOD => {
+            // Separately authorized governance of the verified human owner's
+            // own resources. A connecting connector, executor or agent has no
+            // owner session here and cannot enroll itself.
+            let sled = stored_session(&engine.caller.session_id)
+                .await?
+                .context("identity session not found")?;
+            engine.verify_own(&sled).await?;
+            let output = crate::desktop_resources::owner_operation(
+                store.cozo.clone(),
+                &engine.caller,
+                method,
+                args,
+            )
+            .await?;
+            if method == crate::desktop_resources::GET_METHOD {
+                engine.revalidate().await?;
+            }
+            Ok(output)
         }
         "inspect_own_root_repair_preflight" => {
             root_repair::inspect_own_root_repair_preflight(

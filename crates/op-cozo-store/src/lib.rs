@@ -38,6 +38,8 @@ pub use identity_inventory::{
     IdentityInventoryCounts, IdentityInventoryEntry, IdentityInventoryPage, IdentityInventoryQuery,
 };
 pub use identity_transactions::{
+    BindingState, DESKTOP_PILOT_UNIT, DesktopResourceChange, DesktopResourceOwner,
+    DesktopResources, DesktopRole, HostServiceResource, InstallationResource, RoleBinding,
     CONTROL_PLANE_NATIVE_NAME, CleanProvisionReceipt, ContainerExecJournal, ContainerExecRequest,
     HISTORICAL_CONTROL_PLANE_NATIVE_NAME,
     ContainerRenameJournal, ContainerRenameRequest, DesktopBinding, DesktopGeneration, DesktopMode,
@@ -580,6 +582,12 @@ impl CozoGraphShuttle {
             // No backfill: missing policy is neither admission nor a stop intent.
             r#":create identity_desktop_policies {
                 native_uuid: String, principal_id: String => session_id: String, document: String
+            }"#,
+            // Owner-scoped Linux desktop resources: trusted host services and
+            // one approved installation with its connector/executor roles.
+            // No backfill: an absent row binds nothing.
+            r#":create identity_desktop_resources {
+                principal_id: String => session_id: String, document: String
             }"#,
             r#":create identity_container_execs {
                 operation_id: String => document: String
