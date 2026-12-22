@@ -705,12 +705,12 @@
           "ublk-block-store"
         ],
         "has_lib": true,
-        "rs_files": 42,
-        "loc": 26831,
-        "tests": 166,
+        "rs_files": 43,
+        "loc": 27072,
+        "tests": 167,
         "unsafe_refs": 10,
         "todo": 2,
-        "unwrap_expect": 466
+        "unwrap_expect": 472
       }
     },
     {
@@ -847,11 +847,11 @@
         ],
         "has_lib": true,
         "rs_files": 308,
-        "loc": 186129,
+        "loc": 186230,
         "tests": 1085,
         "unsafe_refs": 327,
         "todo": 144,
-        "unwrap_expect": 2645
+        "unwrap_expect": 2646
       }
     },
     {
@@ -1073,7 +1073,7 @@
         ],
         "has_lib": true,
         "rs_files": 187,
-        "loc": 172652,
+        "loc": 172695,
         "tests": 643,
         "unsafe_refs": 23,
         "todo": 1,
@@ -2429,8 +2429,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-22T19:37:34Z",
-        "commit": "a65b698fe880c313c059076078db17eccc6c7839",
+        "generated_at": "2026-12-22T19:46:49Z",
+        "commit": "67cb105278967ae19f11bfec4176ad0330f3f400",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -6027,7 +6027,7 @@
       "props": {
         "crate": "op-cozo-store",
         "kind": "src",
-        "loc": 2953
+        "loc": 2955
       }
     },
     {
@@ -6064,6 +6064,15 @@
         "crate": "op-cozo-store",
         "kind": "src",
         "loc": 444
+      }
+    },
+    {
+      "id": "mod:crates/op-cozo-store/src/seal_comments.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-cozo-store",
+        "kind": "src",
+        "loc": 239
       }
     },
     {
@@ -7323,7 +7332,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 433
+        "loc": 443
       }
     },
     {
@@ -8556,7 +8565,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 564
+        "loc": 645
       }
     },
     {
@@ -8637,7 +8646,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 436
+        "loc": 446
       }
     },
     {
@@ -12300,7 +12309,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 540
+        "loc": 583
       }
     },
     {
@@ -14637,7 +14646,7 @@
       "label": "plugin",
       "props": {
         "file": "crates/op-plugins/src/state_plugins/snowball_plugin.rs",
-        "line": 539,
+        "line": 582,
         "declared": true,
         "dbus_path": "/org/opdbus/v1/plugins/snowball"
       }
@@ -20273,6 +20282,12 @@
       "src": "crate:op-cozo-store",
       "rel": "contains",
       "dst": "mod:crates/op-cozo-store/src/runtime_document_transactions_tests.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-cozo-store",
+      "rel": "contains",
+      "dst": "mod:crates/op-cozo-store/src/seal_comments.rs",
       "props": {}
     },
     {
@@ -38719,6 +38734,14 @@
       "dst": "crate:op-cognitive",
       "props": {
         "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-grpc-bridge/src/runtime_misc_snowball.rs",
+      "rel": "imports",
+      "dst": "crate:op-cozo-store",
+      "props": {
+        "refs": 5
       }
     },
     {
