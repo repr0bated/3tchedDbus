@@ -1,6 +1,6 @@
 # Design — Linux desktop integration — V1
 
-**Status:** Draft for owner review. Based on the [approved requirements](requirements.md) at `79ed1d1430`. The contracts below are proposed changes, not claims about installed software, grants or successful pilot calls.
+**Status:** Owner approved the design on 2026-12-22 at `3b131c9d15`, including the connector and in-place installation clarifications to the [requirements](requirements.md) originally approved at `79ed1d1430`. See the [implementation plan](tasks.md). Approval does not establish installed software, grants or successful pilot calls.
 
 ## Overview and architecture
 
