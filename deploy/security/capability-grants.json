@@ -745,7 +745,7 @@
       "workflows.write"
     ]
   },
-  "00ecf0e9-ff47-d20c-eb5b-aab948d7e817": {
+  "29858abd-4489-5b69-67b9-c5ee951ed6f2": {
     "display_alias": "Malkovich",
     "groups": [
       "$ROOT",
@@ -988,7 +988,7 @@
   },
   "43eb4baa-fb39-9d70-3fdc-f401103e7376": {
     "display_alias": "gnoppix-evaluation-wg",
-    "owned_chatbot_principal_id": "00ecf0e9-ff47-d20c-eb5b-aab948d7e817",
+    "owned_chatbot_principal_id": "29858abd-4489-5b69-67b9-c5ee951ed6f2",
     "groups": [
       "$SUPERADMIN"
     ],
