@@ -1,6 +1,6 @@
 # Linux desktop integration — V1 requirements
 
-**Status** — Draft for owner review. Spec ID `linux-desktop-integration`.
+**Status** — Requirements approved by the owner on 2026-12-22 at `79ed1d1430`. Spec ID `linux-desktop-integration`.
 
 ## Introduction
 
@@ -331,8 +331,8 @@ Physical Linux portability is a later trial outside V1 acceptance. Live two-work
 - Share the [Browser Desktop tasks 10, 12 and 13](../browser-desktop/tasks.md) rules for immediate invalidation on authority loss, actual session ownership and a bounded handoff with a pinned peer. Reuse common checks where their assumptions hold. The guest agent relies on a guest door and a `ContainerBound` mount. The Linux client cannot assume either. Design review must establish how the outbound agent connection binds to the same admitted session.
 - Keep Rust authorization, scoping and retry tests alongside their owning modules. Exercise real application behavior in the pilot. Existing tracker coverage can be run on request with `cargo test --locked --target x86_64-unknown-linux-gnu -p op-grpc-bridge --lib tracker_hub_tests`. That check alone cannot establish desktop behavior.
 - Reuse the exact-operation and single-use semantics of [task elevation](../../../crates/op-grpc-bridge/src/task_elevation.rs). Its current PAM check verifies the bridge host's root password. It does not prove authority on another Linux machine. Design must establish local OS enforcement, approval delivery and revocation. Never transfer either machine's root password or rely on the optional user agent as the enforcement boundary.
-- Development releases use `./dev-release.sh --apply` on antix1. Pilot scope includes packaging, opt-in installation and removal of the user-session agent on Gnoppix. This draft authorizes no actual installation, release, grant changes, new identity or tests.
+- Development releases use `./dev-release.sh --apply` on antix1. Pilot scope includes packaging, opt-in installation and removal of the user-session agent on Gnoppix. Requirements approval authorizes no actual installation, release, grant changes, new identity or tests.
 
-## Owner review
+## Pilot acceptance
 
-Review the proposed native-first delivery order, running OS governance boundary and separate local and backend service fixtures. The Gnoppix browser route, in-session enforcement and safe service availability remain to be demonstrated for pilot acceptance.
+The Gnoppix browser route, in-session enforcement and safe service availability remain to be demonstrated for pilot acceptance.
