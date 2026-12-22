@@ -847,7 +847,7 @@
         ],
         "has_lib": true,
         "rs_files": 309,
-        "loc": 187436,
+        "loc": 187497,
         "tests": 1102,
         "unsafe_refs": 327,
         "todo": 144,
@@ -2429,8 +2429,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-22T23:03:35Z",
-        "commit": "60be22c6c8f3aa46832135bb254644560b8e526a",
+        "generated_at": "2026-12-22T23:04:45Z",
+        "commit": "91d7d95bbb43d152dcd58820c7666883ad2757bf",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -7350,7 +7350,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 412
+        "loc": 473
       }
     },
     {
@@ -7935,7 +7935,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 7949
+        "loc": 7951
       }
     },
     {
@@ -8259,7 +8259,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2399
+        "loc": 2410
       }
     },
     {
@@ -8304,7 +8304,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1653
+        "loc": 1654
       }
     },
     {
@@ -8637,7 +8637,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1260
+        "loc": 1287
       }
     },
     {
@@ -8979,7 +8979,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 305
+        "loc": 337
       }
     },
     {
@@ -37339,7 +37339,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 143
+        "refs": 142
       }
     },
     {
