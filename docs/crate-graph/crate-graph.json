@@ -847,7 +847,7 @@
         ],
         "has_lib": true,
         "rs_files": 308,
-        "loc": 186011,
+        "loc": 186129,
         "tests": 1085,
         "unsafe_refs": 327,
         "todo": 144,
@@ -884,7 +884,7 @@
         ],
         "has_lib": true,
         "rs_files": 24,
-        "loc": 7025,
+        "loc": 7057,
         "tests": 86,
         "unsafe_refs": 12,
         "todo": 1,
@@ -1073,7 +1073,7 @@
         ],
         "has_lib": true,
         "rs_files": 187,
-        "loc": 172620,
+        "loc": 172652,
         "tests": 643,
         "unsafe_refs": 23,
         "todo": 1,
@@ -2429,8 +2429,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-22T19:25:28Z",
-        "commit": "d209b9ba126120d0f13176352b066612d56f1899",
+        "generated_at": "2026-12-22T19:37:34Z",
+        "commit": "a65b698fe880c313c059076078db17eccc6c7839",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -8313,7 +8313,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1765
+        "loc": 1771
       }
     },
     {
@@ -8556,7 +8556,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 452
+        "loc": 564
       }
     },
     {
@@ -9456,7 +9456,7 @@
       "props": {
         "crate": "op-identity",
         "kind": "src",
-        "loc": 371
+        "loc": 385
       }
     },
     {
@@ -12300,7 +12300,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 508
+        "loc": 540
       }
     },
     {
@@ -14637,7 +14637,7 @@
       "label": "plugin",
       "props": {
         "file": "crates/op-plugins/src/state_plugins/snowball_plugin.rs",
-        "line": 507,
+        "line": 539,
         "declared": true,
         "dbus_path": "/org/opdbus/v1/plugins/snowball"
       }
@@ -38719,6 +38719,14 @@
       "dst": "crate:op-cognitive",
       "props": {
         "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-grpc-bridge/src/runtime_misc_snowball.rs",
+      "rel": "imports",
+      "dst": "crate:op-identity",
+      "props": {
+        "refs": 6
       }
     },
     {
