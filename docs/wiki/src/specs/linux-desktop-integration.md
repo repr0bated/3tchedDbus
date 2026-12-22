@@ -58,14 +58,10 @@ The identity sled answers **who is calling**. The sealed operation, its admitted
 - 9. Testing strategy and release boundaries
 - 10. Assumptions and open questions
 
-## Tasks: 0 of 30 done
+## Tasks: 4 of 30 done
 
 Open tasks (first line of each, up to 20):
 
-- 1. Cover the agent-free login and chat path.
-- 2. Validate and publish resource grants with ordinary capabilities.
-- 3. Bind approved resources to the existing owner.
-- 4. Resolve one immutable action before confirmation.
 - 5. Enforce that decision at every execution boundary.
 - 6. Publish one private proposal for either request origin.
 - 7. Bind the human decision to its live mounted carrier.
@@ -82,4 +78,8 @@ Open tasks (first line of each, up to 20):
 - 18. Expose access state and enforce one live app operation.
 - 19. Seal the six typed player operations.
 - 20. Discover eligible players and observe current state locally.
+- 21. Operate the selected player without toggles or duplicate launches.
+- 22. Connect native chat and controls to the same admitted operations.
+- 23. Package the optional desktop integration for Gnoppix.
+- 24. Seal the four fixed-target local system operations.
 
