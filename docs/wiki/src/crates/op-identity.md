@@ -7,7 +7,7 @@
 | Path | `crates/op-identity` |
 | Package | `op-identity` |
 | Workspace member | yes |
-| Source lines | 6570 |
+| Source lines | 7025 |
 | Entry | `crates/op-identity/src/lib.rs` |
 
 ## Crate documentation
@@ -24,9 +24,9 @@ org.freedesktop.secrets. Zero passwords; the WireGuard handshake is the login.
 - `op-identity-accept`
 - `op-identity-headers`
 
-## Top-level modules (18)
+## Top-level modules (19)
 
-`browser_route_carrier`, `browser_route_lease`, `decoy_browser_route`, `depreciated-wg`, `gcloud_auth`, `identity_projection_reads_tests`, `identity_vault`, `issued_identity`, `oracle_assertion`, `recovery`, `registration`, `schema_bridge`, `sealed_id`, `session`, `session_genesis`, `session_projection`, `wg`, `wireguard`
+`browser_route_carrier`, `browser_route_lease`, `decoy_browser_route`, `depreciated-wg`, `gcloud_auth`, `identity_projection_reads_tests`, `identity_vault`, `issued_identity`, `oracle_assertion`, `perspective`, `recovery`, `registration`, `schema_bridge`, `sealed_id`, `session`, `session_genesis`, `session_projection`, `wg`, `wireguard`
 
 ## Source files
 
@@ -43,15 +43,16 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-identity/src/gcloud_auth.rs`: Google Cloud authentication for cloudaicompanion.googleapis.com Public: OAUTH_SCOPES `&[&str]`, struct `GCloudAuth`.
 - `crates/op-identity/src/identity_vault.rs`: Local, non-custodial identity vault. Public: DEFAULT_VAULT_PATH `&str`, struct `UserRecord`, struct `IdentityVault`.
 - `crates/op-identity/src/issued_identity.rs`: Decoy-issued identity (IID1). Public: PRINCIPAL_KIND `&str`, TRANSPORT_SCOPE `&str`, SCHEMA_VERSION `u32`, enum `IssuedIdentityError`, struct `IssueRequest`, struct `IssuedIdentity`, fn `parse_trust_store`.
-- `crates/op-identity/src/lib.rs`: Identity crate – WireGuard pubkey as identity + OAuth token cache via Public: mod `browser_route_carrier`, mod `browser_route_lease`, mod `decoy_browser_route`, mod `gcloud_auth`, mod `identity_vault`, mod `issued_identity`, mod `oracle_assertion`, mod `recovery`, mod `registration`, mod `schema_bridge`, mod `sealed_id`, mod `session`, and 4 more.
+- `crates/op-identity/src/lib.rs`: Identity crate – WireGuard pubkey as identity + OAuth token cache via Public: mod `browser_route_carrier`, mod `browser_route_lease`, mod `decoy_browser_route`, mod `gcloud_auth`, mod `identity_vault`, mod `issued_identity`, mod `oracle_assertion`, mod `perspective`, mod `recovery`, mod `registration`, mod `schema_bridge`, mod `sealed_id`, and 5 more.
 - `crates/op-identity/src/oracle_assertion.rs`: Oracle identity assertions (OIA1). Public: MAX_LIFETIME_SECS `u64`, enum `AssertionError`, struct `OracleIdentityAssertion`, struct `SignedAssertion`, struct `DecoyIssuer`, fn `verify_signature`.
+- `crates/op-identity/src/perspective.rs`: Perspective key: the container's signing key (owner, 2026-12-18). Public: KDF_CONTEXT `&str`, KEY_FILE `&str`, BINDING_FILE `&str`, fn `derive`, fn `wireguard_public`, struct `PerspectiveBinding`, struct `Perspective`, fn `verify_seal`, fn `load`.
 - `crates/op-identity/src/recovery.rs`: Seed-derived WireGuard identity + local, non-custodial recovery. Public: fn `generate_seed`, fn `seed_to_mnemonic`, fn `mnemonic_to_seed`, fn `derive_keypair`, fn `recover_keypair`, fn `store_mnemonic_local`, fn `load_mnemonic_local`, fn `provision_local_identity`.
 - `crates/op-identity/src/registration.rs`: Registration helpers for signup flows. Public: struct `WireGuardKeyPair`, fn `generate_wireguard_keypair`, fn `generate_magic_link_token`.
 - `crates/op-identity/src/schema_bridge.rs`: Session-genesis verification and sealed schema-catalog identity. Public: enum `SubidCategory`, struct `SubidTaxonomy`, enum `SessionGenesisVerifyError`, fn `resolve_verified_session`, fn `verify_session_genesis`, fn `schema_catalog_hash_previous`, fn `schema_catalog_hash`.
 - `crates/op-identity/src/sealed_id.rs`: SID1 — the sealed, server-authored session identity carried by local clients. Public: INLINE_PREFIX `&str`, HTTP_HEADER_NAME `&str`, struct `NextDnsContext`, struct `SealedId`, enum `SealedIdError`.
+- `crates/op-identity/src/session.rs`: Session management using WireGuard pubkey as identity. Public: fn `session_proof`, fn `verify_session_proof`, fn `derive_session_id`, fn `derive_principal_id`, struct `Session`, struct `SessionManager`.
 - `crates/op-identity/src/session_genesis.rs`: Session genesis — the single author of the session identity anchor. Public: fn `mint_genesis`.
 - `crates/op-identity/src/session_projection.rs`: Read-only access to the authoritative per-session identity projection. Public: SESSION_SELECTOR_ENV `&str`, PRINCIPAL_KIND_HUMAN `&str`, PRINCIPAL_KIND_SERVICE `&str`, struct `SessionIdentity`, enum `SessionProjectionError`, fn `read_identity_sessions`, fn `read_identity_credential_sessions`, fn `resolve_identity_session`, fn `resolve_identity_credential_session`, fn `configured_identity_session`.
-- `crates/op-identity/src/session.rs`: Session management using WireGuard pubkey as identity. Public: fn `session_proof`, fn `verify_session_proof`, fn `derive_session_id`, fn `derive_principal_id`, struct `Session`, struct `SessionManager`.
 - `crates/op-identity/src/wireguard.rs`: Compatibility identity API for callers that inject a verified pubkey. Public: struct `WireGuardIdentity`, struct `PeerInfo`.
 
 ## Path dependencies

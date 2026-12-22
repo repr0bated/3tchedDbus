@@ -55,7 +55,7 @@
 ,[___"bin:tombstone-row"___, ___"bin"___, ___"{"crate":"op-cozo-store","src":"crates/op-cozo-store/src/bin/tombstone-row.rs"}"___]
 ,[___"bin:ublk-block-store"___, ___"bin"___, ___"{"crate":"op-cozo-store","src":"crates/op-cozo-store/src/bin/ublk-block-store.rs"}"___]
 ,[___"bin:zcall"___, ___"bin"___, ___"{"crate":"op-dbus-cli","src":"crates/op-dbus-cli/src/bin/zcall/main.rs"}"___]
-,[___"crate:_3tched-fs"___, ___"crate"___, ___"{"path":"crates/_3tched-fs","description":"Schema-driven FUSE projection over authoritative typed OP-DBUS blobs","bins":["3tched-fs"],"has_lib":true,"rs_files":34,"loc":198812,"tests":160,"unsafe_refs":37,"todo":6,"unwrap_expect":738}"___]
+,[___"crate:_3tched-fs"___, ___"crate"___, ___"{"path":"crates/_3tched-fs","description":"Schema-driven FUSE projection over authoritative typed OP-DBUS blobs","bins":["3tched-fs"],"has_lib":true,"rs_files":34,"loc":198916,"tests":160,"unsafe_refs":37,"todo":6,"unwrap_expect":738}"___]
 ,[___"crate:ai-sdk"___, ___"crate"___, ___"{"path":"crates/ai-sdk","description":"Rust port of the Vercel AI SDK (`ai` v7) UI message stream: UIMessageChunk wire types, a stream writer, and the reader that folds chunks into a UIMessage.","bins":[],"has_lib":true,"rs_files":7,"loc":1711,"tests":12,"unsafe_refs":0,"todo":0,"unwrap_expect":0}"___]
 ,[___"crate:cozo-ublk"___, ___"crate"___, ___"{"path":"crates/cozo-ublk","description":"","bins":["cblk-recover","cozo-ublk"],"has_lib":false,"rs_files":3,"loc":947,"tests":0,"unsafe_refs":1,"todo":0,"unwrap_expect":0}"___]
 ,[___"crate:op-agents"___, ___"crate"___, ___"{"path":"crates/op-agents","description":"Secure agent registry and D-Bus agent implementations for op-dbus-v2","bins":["dbus-agent","gen-agent-defs","op-agent-manager"],"has_lib":true,"rs_files":152,"loc":30369,"tests":50,"unsafe_refs":0,"todo":2,"unwrap_expect":46}"___]
@@ -67,7 +67,7 @@
 ,[___"crate:op-chat-responder"___, ___"crate"___, ___"{"path":"crates/op-chat-responder","description":"Out-of-band chat responder service for OP-DBUS chatbot","bins":["op-chat-responder"],"has_lib":false,"rs_files":3,"loc":796,"tests":9,"unsafe_refs":0,"todo":0,"unwrap_expect":11}"___]
 ,[___"crate:op-cognitive"___, ___"crate"___, ___"{"path":"crates/op-cognitive","description":"","bins":["op-chain-vector-ingest","op-chain-vectors","op-cog-admin"],"has_lib":true,"rs_files":32,"loc":12618,"tests":57,"unsafe_refs":9,"todo":10,"unwrap_expect":77}"___]
 ,[___"crate:op-compliance"___, ___"crate"___, ___"{"path":"crates/op-compliance","description":"","bins":[],"has_lib":true,"rs_files":1,"loc":324,"tests":6,"unsafe_refs":0,"todo":0,"unwrap_expect":2}"___]
-,[___"crate:op-container"___, ___"crate"___, ___"{"path":"crates/op-container","description":"Container storage: new Incus containers as writable CoW snapshots of the shared read-only seed","bins":["op-container"],"has_lib":true,"rs_files":9,"loc":2080,"tests":1,"unsafe_refs":37,"todo":0,"unwrap_expect":1}"___]
+,[___"crate:op-container"___, ___"crate"___, ___"{"path":"crates/op-container","description":"Container storage: new Incus containers as writable CoW snapshots of the shared read-only seed","bins":["op-container"],"has_lib":true,"rs_files":9,"loc":2093,"tests":1,"unsafe_refs":37,"todo":0,"unwrap_expect":1}"___]
 ,[___"crate:op-core"___, ___"crate"___, ___"{"path":"crates/op-core","description":"Core types and utilities for op-dbus-v2","bins":[],"has_lib":true,"rs_files":20,"loc":5306,"tests":52,"unsafe_refs":5,"todo":1,"unwrap_expect":20}"___]
 ,[___"crate:op-cozo-store"___, ___"crate"___, ___"{"path":"crates/op-cozo-store","description":"","bins":["desktop-policy","identity-sled-bind","list-genesis","rev-row","sled-row","system_graph_inventory","tombstone-row","ublk-block-store"],"has_lib":true,"rs_files":42,"loc":26831,"tests":166,"unsafe_refs":10,"todo":2,"unwrap_expect":466}"___]
 ,[___"crate:op-dbus"___, ___"crate"___, ___"{"path":".","description":"OP-DBUS: Native, Deterministic Control Plane for Linux Systems","bins":[],"has_lib":false,"rs_files":0,"loc":0,"tests":0,"unsafe_refs":0,"todo":0,"unwrap_expect":0}"___]
@@ -77,9 +77,9 @@
 ,[___"crate:op-dynamic-loader"___, ___"crate"___, ___"{"path":"crates/op-dynamic-loader","description":"Dynamic Tool Loading Enhancement - Complements existing MCP tool loading with intelligent caching and execution tracking","bins":[],"has_lib":true,"rs_files":5,"loc":409,"tests":1,"unsafe_refs":0,"todo":0,"unwrap_expect":0}"___]
 ,[___"crate:op-execution-tracker"___, ___"crate"___, ___"{"path":"crates/op-execution-tracker","description":"Scoped receipt-linked execution control records and core-proof materialization","bins":[],"has_lib":true,"rs_files":6,"loc":928,"tests":4,"unsafe_refs":0,"todo":0,"unwrap_expect":17}"___]
 ,[___"crate:op-gateway"___, ___"crate"___, ___"{"path":"crates/op-gateway","description":"MCP Gateway with WireGuard authentication and smart routing","bins":[],"has_lib":true,"rs_files":5,"loc":1877,"tests":4,"unsafe_refs":0,"todo":0,"unwrap_expect":9}"___]
-,[___"crate:op-grpc-bridge"___, ___"crate"___, ___"{"path":"crates/op-grpc-bridge","description":"Bidirectional D-Bus <-> gRPC bridge with event chain integration","bins":["op-grpc-bridge","op-grants-materializer","op-decoy-network","op-browser-route-adapter","op-perspective-tls-projector","op-chat-shell","repair-adopt"],"has_lib":true,"rs_files":308,"loc":185963,"tests":1085,"unsafe_refs":327,"todo":144,"unwrap_expect":2645}"___]
+,[___"crate:op-grpc-bridge"___, ___"crate"___, ___"{"path":"crates/op-grpc-bridge","description":"Bidirectional D-Bus <-> gRPC bridge with event chain integration","bins":["op-grpc-bridge","op-grants-materializer","op-decoy-network","op-browser-route-adapter","op-perspective-tls-projector","op-chat-shell","repair-adopt"],"has_lib":true,"rs_files":308,"loc":186011,"tests":1085,"unsafe_refs":327,"todo":144,"unwrap_expect":2645}"___]
 ,[___"crate:op-http"___, ___"crate"___, ___"{"path":"crates/op-http","description":"Central HTTP/TLS server for all op-dbus modules","bins":[],"has_lib":true,"rs_files":5,"loc":1040,"tests":1,"unsafe_refs":0,"todo":0,"unwrap_expect":9}"___]
-,[___"crate:op-identity"___, ___"crate"___, ___"{"path":"crates/op-identity","description":"","bins":["op-decoy-browser-carrier","op-decoy-issuer","op-identity-accept","op-identity-headers"],"has_lib":true,"rs_files":23,"loc":6570,"tests":83,"unsafe_refs":12,"todo":1,"unwrap_expect":99}"___]
+,[___"crate:op-identity"___, ___"crate"___, ___"{"path":"crates/op-identity","description":"","bins":["op-decoy-browser-carrier","op-decoy-issuer","op-identity-accept","op-identity-headers"],"has_lib":true,"rs_files":24,"loc":7025,"tests":86,"unsafe_refs":12,"todo":1,"unwrap_expect":112}"___]
 ,[___"crate:op-inspector"___, ___"crate"___, ___"{"path":"crates/op-inspector","description":"Inspector Gadget - Universal object inspector with AI gap-filling and Proxmox introspection","bins":[],"has_lib":true,"rs_files":4,"loc":2342,"tests":16,"unsafe_refs":2,"todo":0,"unwrap_expect":28}"___]
 ,[___"crate:op-introspection"___, ___"crate"___, ___"{"path":"crates/op-introspection","description":"DBus introspection capabilities for op-dbus-v2","bins":[],"has_lib":true,"rs_files":7,"loc":1476,"tests":9,"unsafe_refs":0,"todo":0,"unwrap_expect":28}"___]
 ,[___"crate:op-jsonrpc"___, ___"crate"___, ___"{"path":"crates/op-jsonrpc","description":"JSON-RPC server with OVSDB and NonNet database support for op-dbus-v2","bins":[],"has_lib":true,"rs_files":4,"loc":1225,"tests":10,"unsafe_refs":4,"todo":0,"unwrap_expect":12}"___]
@@ -268,7 +268,7 @@
 ,[___"ext:zeroize"___, ___"ext_crate"___, ___"{"req":"^1"}"___]
 ,[___"ext:zeroize"___, ___"ext_crate"___, ___"{"req":"^1.6"}"___]
 ,[___"ext:zstd"___, ___"ext_crate"___, ___"{"req":"^0.13"}"___]
-,[___"meta:crate-graph"___, ___"meta"___, ___"{"generated_at":"2026-12-22T12:45:00Z","commit":"8e6358ce64edb9d539b13df0e2524c86bcdc802d","worktree_dirty":true,"generator":"scripts/crate-graph.sh","relations":["graph_node","graph_edge"]}"___]
+,[___"meta:crate-graph"___, ___"meta"___, ___"{"generated_at":"2026-12-22T19:25:28Z","commit":"d209b9ba126120d0f13176352b066612d56f1899","worktree_dirty":true,"generator":"scripts/crate-graph.sh","relations":["graph_node","graph_edge"]}"___]
 ,[___"mod:crates/_3tched-fs/examples/typed_check.rs"___, ___"module"___, ___"{"crate":"_3tched-fs","kind":"example","loc":467}"___]
 ,[___"mod:crates/_3tched-fs/examples/typed_export.rs"___, ___"module"___, ___"{"crate":"_3tched-fs","kind":"example","loc":264}"___]
 ,[___"mod:crates/_3tched-fs/examples/typed_generate.rs"___, ___"module"___, ___"{"crate":"_3tched-fs","kind":"example","loc":323}"___]
@@ -276,12 +276,12 @@
 ,[___"mod:crates/_3tched-fs/examples/typed_use_generated.rs"___, ___"module"___, ___"{"crate":"_3tched-fs","kind":"example","loc":50}"___]
 ,[___"mod:crates/_3tched-fs/examples/typed_validate.rs"___, ___"module"___, ___"{"crate":"_3tched-fs","kind":"example","loc":179}"___]
 ,[___"mod:crates/_3tched-fs/generated/plugin_types.rs"___, ___"module"___, ___"{"crate":"_3tched-fs","kind":"src","loc":173456}"___]
-,[___"mod:crates/_3tched-fs/src/dispatch.rs"___, ___"module"___, ___"{"crate":"_3tched-fs","kind":"src","loc":554}"___]
+,[___"mod:crates/_3tched-fs/src/dispatch.rs"___, ___"module"___, ___"{"crate":"_3tched-fs","kind":"src","loc":631}"___]
 ,[___"mod:crates/_3tched-fs/src/duplex.rs"___, ___"module"___, ___"{"crate":"_3tched-fs","kind":"src","loc":262}"___]
 ,[___"mod:crates/_3tched-fs/src/fuse_buffers.rs"___, ___"module"___, ___"{"crate":"_3tched-fs","kind":"src","loc":172}"___]
 ,[___"mod:crates/_3tched-fs/src/fuse_desktop.rs"___, ___"module"___, ___"{"crate":"_3tched-fs","kind":"src","loc":784}"___]
 ,[___"mod:crates/_3tched-fs/src/fuse_duplex.rs"___, ___"module"___, ___"{"crate":"_3tched-fs","kind":"src","loc":683}"___]
-,[___"mod:crates/_3tched-fs/src/fuse_fs.rs"___, ___"module"___, ___"{"crate":"_3tched-fs","kind":"src","loc":3345}"___]
+,[___"mod:crates/_3tched-fs/src/fuse_fs.rs"___, ___"module"___, ___"{"crate":"_3tched-fs","kind":"src","loc":3372}"___]
 ,[___"mod:crates/_3tched-fs/src/fuse_process.rs"___, ___"module"___, ___"{"crate":"_3tched-fs","kind":"src","loc":658}"___]
 ,[___"mod:crates/_3tched-fs/src/fuse_publication.rs"___, ___"module"___, ___"{"crate":"_3tched-fs","kind":"src","loc":211}"___]
 ,[___"mod:crates/_3tched-fs/src/fused_mount.rs"___, ___"module"___, ___"{"crate":"_3tched-fs","kind":"src","loc":192}"___]
@@ -614,7 +614,7 @@
 ,[___"mod:crates/op-container/src/btrfs.rs"___, ___"module"___, ___"{"crate":"op-container","kind":"src","loc":258}"___]
 ,[___"mod:crates/op-container/src/lib.rs"___, ___"module"___, ___"{"crate":"op-container","kind":"src","loc":24}"___]
 ,[___"mod:crates/op-container/src/runtime/files.rs"___, ___"module"___, ___"{"crate":"op-container","kind":"src","loc":131}"___]
-,[___"mod:crates/op-container/src/runtime/inventory.rs"___, ___"module"___, ___"{"crate":"op-container","kind":"src","loc":187}"___]
+,[___"mod:crates/op-container/src/runtime/inventory.rs"___, ___"module"___, ___"{"crate":"op-container","kind":"src","loc":200}"___]
 ,[___"mod:crates/op-container/src/runtime/layout.rs"___, ___"module"___, ___"{"crate":"op-container","kind":"src","loc":206}"___]
 ,[___"mod:crates/op-container/src/runtime/mod.rs"___, ___"module"___, ___"{"crate":"op-container","kind":"src","loc":313}"___]
 ,[___"mod:crates/op-container/src/seed.rs"___, ___"module"___, ___"{"crate":"op-container","kind":"src","loc":460}"___]
@@ -966,7 +966,7 @@
 ,[___"mod:crates/op-grpc-bridge/src/runtime_network.rs"___, ___"module"___, ___"{"crate":"op-grpc-bridge","kind":"src","loc":1390}"___]
 ,[___"mod:crates/op-grpc-bridge/src/runtime_platform.rs"___, ___"module"___, ___"{"crate":"op-grpc-bridge","kind":"src","loc":1260}"___]
 ,[___"mod:crates/op-grpc-bridge/src/runtime_platform/lxd.rs"___, ___"module"___, ___"{"crate":"op-grpc-bridge","kind":"src","loc":678}"___]
-,[___"mod:crates/op-grpc-bridge/src/runtime_plugin_bus.rs"___, ___"module"___, ___"{"crate":"op-grpc-bridge","kind":"src","loc":959}"___]
+,[___"mod:crates/op-grpc-bridge/src/runtime_plugin_bus.rs"___, ___"module"___, ___"{"crate":"op-grpc-bridge","kind":"src","loc":1007}"___]
 ,[___"mod:crates/op-grpc-bridge/src/runtime_publication.rs"___, ___"module"___, ___"{"crate":"op-grpc-bridge","kind":"src","loc":436}"___]
 ,[___"mod:crates/op-grpc-bridge/src/runtime_sled_ledger.rs"___, ___"module"___, ___"{"crate":"op-grpc-bridge","kind":"src","loc":737}"___]
 ,[___"mod:crates/op-grpc-bridge/src/runtime_snowball_identity.rs"___, ___"module"___, ___"{"crate":"op-grpc-bridge","kind":"src","loc":157}"___]
@@ -1045,8 +1045,8 @@
 ,[___"mod:crates/op-http/src/server.rs"___, ___"module"___, ___"{"crate":"op-http","kind":"src","loc":294}"___]
 ,[___"mod:crates/op-http/src/tls.rs"___, ___"module"___, ___"{"crate":"op-http","kind":"src","loc":319}"___]
 ,[___"mod:crates/op-identity/src/bin/op-decoy-browser-carrier.rs"___, ___"module"___, ___"{"crate":"op-identity","kind":"bin","loc":265}"___]
-,[___"mod:crates/op-identity/src/bin/op-decoy-issuer.rs"___, ___"module"___, ___"{"crate":"op-identity","kind":"bin","loc":998}"___]
-,[___"mod:crates/op-identity/src/bin/op-identity-accept.rs"___, ___"module"___, ___"{"crate":"op-identity","kind":"bin","loc":84}"___]
+,[___"mod:crates/op-identity/src/bin/op-decoy-issuer.rs"___, ___"module"___, ___"{"crate":"op-identity","kind":"bin","loc":1081}"___]
+,[___"mod:crates/op-identity/src/bin/op-identity-accept.rs"___, ___"module"___, ___"{"crate":"op-identity","kind":"bin","loc":102}"___]
 ,[___"mod:crates/op-identity/src/bin/op-identity-headers.rs"___, ___"module"___, ___"{"crate":"op-identity","kind":"bin","loc":109}"___]
 ,[___"mod:crates/op-identity/src/browser_route_carrier.rs"___, ___"module"___, ___"{"crate":"op-identity","kind":"src","loc":299}"___]
 ,[___"mod:crates/op-identity/src/browser_route_lease.rs"___, ___"module"___, ___"{"crate":"op-identity","kind":"src","loc":538}"___]
@@ -1056,8 +1056,9 @@
 ,[___"mod:crates/op-identity/src/identity_projection_reads_tests.rs"___, ___"module"___, ___"{"crate":"op-identity","kind":"src","loc":112}"___]
 ,[___"mod:crates/op-identity/src/identity_vault.rs"___, ___"module"___, ___"{"crate":"op-identity","kind":"src","loc":157}"___]
 ,[___"mod:crates/op-identity/src/issued_identity.rs"___, ___"module"___, ___"{"crate":"op-identity","kind":"src","loc":396}"___]
-,[___"mod:crates/op-identity/src/lib.rs"___, ___"module"___, ___"{"crate":"op-identity","kind":"src","loc":45}"___]
+,[___"mod:crates/op-identity/src/lib.rs"___, ___"module"___, ___"{"crate":"op-identity","kind":"src","loc":46}"___]
 ,[___"mod:crates/op-identity/src/oracle_assertion.rs"___, ___"module"___, ___"{"crate":"op-identity","kind":"src","loc":865}"___]
+,[___"mod:crates/op-identity/src/perspective.rs"___, ___"module"___, ___"{"crate":"op-identity","kind":"src","loc":371}"___]
 ,[___"mod:crates/op-identity/src/recovery.rs"___, ___"module"___, ___"{"crate":"op-identity","kind":"src","loc":154}"___]
 ,[___"mod:crates/op-identity/src/registration.rs"___, ___"module"___, ___"{"crate":"op-identity","kind":"src","loc":55}"___]
 ,[___"mod:crates/op-identity/src/schema_bridge.rs"___, ___"module"___, ___"{"crate":"op-identity","kind":"src","loc":219}"___]
@@ -1209,13 +1210,13 @@
 ,[___"mod:crates/op-plugin-lint/tests/audit_tests.rs"___, ___"module"___, ___"{"crate":"op-plugin-lint","kind":"test","loc":104}"___]
 ,[___"mod:crates/op-plugin-lint/tests/fixtures/bad_plugin.rs"___, ___"module"___, ___"{"crate":"op-plugin-lint","kind":"test","loc":30}"___]
 ,[___"mod:crates/op-plugin-lint/tests/fixtures/good_plugin.rs"___, ___"module"___, ___"{"crate":"op-plugin-lint","kind":"test","loc":82}"___]
-,[___"mod:crates/op-plugins/build.rs"___, ___"module"___, ___"{"crate":"op-plugins","kind":"build","loc":67}"___]
 ]
 :put graph_node { id => label, props }
 }
 {
 ?[id, label, props] <- [
-[___"mod:crates/op-plugins/examples/method_coverage.rs"___, ___"module"___, ___"{"crate":"op-plugins","kind":"example","loc":272}"___]
+[___"mod:crates/op-plugins/build.rs"___, ___"module"___, ___"{"crate":"op-plugins","kind":"build","loc":67}"___]
+,[___"mod:crates/op-plugins/examples/method_coverage.rs"___, ___"module"___, ___"{"crate":"op-plugins","kind":"example","loc":272}"___]
 ,[___"mod:crates/op-plugins/examples/method_inventory.rs"___, ___"module"___, ___"{"crate":"op-plugins","kind":"example","loc":38}"___]
 ,[___"mod:crates/op-plugins/examples/rebind_identity_instance.rs"___, ___"module"___, ___"{"crate":"op-plugins","kind":"example","loc":96}"___]
 ,[___"mod:crates/op-plugins/src/auto_create.rs"___, ___"module"___, ___"{"crate":"op-plugins","kind":"src","loc":305}"___]
@@ -1614,13 +1615,13 @@
 ,[___"plugin:ovsdb_bridge"___, ___"plugin"___, ___"{"file":"crates/op-plugins/src/state_plugins/ovsdb_bridge.rs","line":689,"declared":true,"dbus_path":"/org/opdbus/v1/plugins/ovsdb_bridge"}"___]
 ,[___"plugin:packagekit"___, ___"plugin"___, ___"{"file":"crates/op-plugins/src/state_plugins/packagekit.rs","line":321,"declared":true,"dbus_path":"/org/opdbus/v1/plugins/packagekit"}"___]
 ,[___"plugin:pcidecl"___, ___"plugin"___, ___"{"file":"crates/op-plugins/src/state_plugins/pcidecl.rs","line":382,"declared":true,"dbus_path":"/org/opdbus/v1/plugins/pcidecl"}"___]
-,[___"plugin:persona"___, ___"plugin"___, ___"{"file":"crates/op-plugins/src/state_plugins/persona.rs","line":586,"declared":true,"dbus_path":"/org/opdbus/v1/plugins/persona"}"___]
 ]
 :put graph_node { id => label, props }
 }
 {
 ?[id, label, props] <- [
-[___"plugin:privacy_routes"___, ___"plugin"___, ___"{"file":"crates/op-plugins/src/state_plugins/privacy_routes.rs","line":699,"declared":true,"dbus_path":"/org/opdbus/v1/plugins/privacy_routes"}"___]
+[___"plugin:persona"___, ___"plugin"___, ___"{"file":"crates/op-plugins/src/state_plugins/persona.rs","line":586,"declared":true,"dbus_path":"/org/opdbus/v1/plugins/persona"}"___]
+,[___"plugin:privacy_routes"___, ___"plugin"___, ___"{"file":"crates/op-plugins/src/state_plugins/privacy_routes.rs","line":699,"declared":true,"dbus_path":"/org/opdbus/v1/plugins/privacy_routes"}"___]
 ,[___"plugin:procfs"___, ___"plugin"___, ___"{"file":"crates/op-plugins/src/state_plugins/procfs.rs","line":918,"declared":true,"dbus_path":"/org/opdbus/v1/plugins/procfs"}"___]
 ,[___"plugin:project"___, ___"plugin"___, ___"{"file":"crates/op-plugins/src/state_plugins/project.rs","line":590,"declared":true,"dbus_path":"/org/opdbus/v1/plugins/project"}"___]
 ,[___"plugin:prometheus"___, ___"plugin"___, ___"{"file":"crates/op-plugins/src/state_plugins/prometheus.rs","line":273,"declared":true,"dbus_path":"/org/opdbus/v1/plugins/prometheus"}"___]
@@ -3084,6 +3085,7 @@
 ,[___"crate:op-identity"___, ___"contains"___, ___"mod:crates/op-identity/src/issued_identity.rs"___, ___"{}"___]
 ,[___"crate:op-identity"___, ___"contains"___, ___"mod:crates/op-identity/src/lib.rs"___, ___"{}"___]
 ,[___"crate:op-identity"___, ___"contains"___, ___"mod:crates/op-identity/src/oracle_assertion.rs"___, ___"{}"___]
+,[___"crate:op-identity"___, ___"contains"___, ___"mod:crates/op-identity/src/perspective.rs"___, ___"{}"___]
 ,[___"crate:op-identity"___, ___"contains"___, ___"mod:crates/op-identity/src/recovery.rs"___, ___"{}"___]
 ,[___"crate:op-identity"___, ___"contains"___, ___"mod:crates/op-identity/src/registration.rs"___, ___"{}"___]
 ,[___"crate:op-identity"___, ___"contains"___, ___"mod:crates/op-identity/src/schema_bridge.rs"___, ___"{}"___]
@@ -3292,13 +3294,13 @@
 ,[___"crate:op-mcp-aggregator"___, ___"uses_ext"___, ___"ext:serde"___, ___"{"kind":"normal","req":"^1","optional":false}"___]
 ,[___"crate:op-mcp-aggregator"___, ___"uses_ext"___, ___"ext:serde_yaml"___, ___"{"kind":"normal","req":"^0.9","optional":false}"___]
 ,[___"crate:op-mcp-aggregator"___, ___"uses_ext"___, ___"ext:simd-json"___, ___"{"kind":"normal","req":"^0.13","optional":false}"___]
-,[___"crate:op-mcp-aggregator"___, ___"uses_ext"___, ___"ext:thiserror"___, ___"{"kind":"normal","req":"^1","optional":false}"___]
 ]
 :put graph_edge { src, rel, dst => props }
 }
 {
 ?[src, rel, dst, props] <- [
-[___"crate:op-mcp-aggregator"___, ___"uses_ext"___, ___"ext:tokio"___, ___"{"kind":"normal","req":"^1","optional":false}"___]
+[___"crate:op-mcp-aggregator"___, ___"uses_ext"___, ___"ext:thiserror"___, ___"{"kind":"normal","req":"^1","optional":false}"___]
+,[___"crate:op-mcp-aggregator"___, ___"uses_ext"___, ___"ext:tokio"___, ___"{"kind":"normal","req":"^1","optional":false}"___]
 ,[___"crate:op-mcp-aggregator"___, ___"uses_ext"___, ___"ext:tokio-test"___, ___"{"kind":"dev","req":"^0.4","optional":false}"___]
 ,[___"crate:op-mcp-aggregator"___, ___"uses_ext"___, ___"ext:tracing"___, ___"{"kind":"normal","req":"^0.1","optional":false}"___]
 ,[___"crate:op-mcp-aggregator"___, ___"uses_ext"___, ___"ext:uuid"___, ___"{"kind":"normal","req":"^1.6","optional":false}"___]
@@ -3697,13 +3699,13 @@
 ,[___"crate:op-plugins"___, ___"registers_plugin"___, ___"plugin:freedesktop"___, ___"{}"___]
 ,[___"crate:op-plugins"___, ___"registers_plugin"___, ___"plugin:full_system"___, ___"{}"___]
 ,[___"crate:op-plugins"___, ___"registers_plugin"___, ___"plugin:fuse"___, ___"{}"___]
-,[___"crate:op-plugins"___, ___"registers_plugin"___, ___"plugin:gcloud_adc"___, ___"{}"___]
 ]
 :put graph_edge { src, rel, dst => props }
 }
 {
 ?[src, rel, dst, props] <- [
-[___"crate:op-plugins"___, ___"registers_plugin"___, ___"plugin:gemma_brain"___, ___"{}"___]
+[___"crate:op-plugins"___, ___"registers_plugin"___, ___"plugin:gcloud_adc"___, ___"{}"___]
+,[___"crate:op-plugins"___, ___"registers_plugin"___, ___"plugin:gemma_brain"___, ___"{}"___]
 ,[___"crate:op-plugins"___, ___"registers_plugin"___, ___"plugin:ghostbridge"___, ___"{}"___]
 ,[___"crate:op-plugins"___, ___"registers_plugin"___, ___"plugin:grafana"___, ___"{}"___]
 ,[___"crate:op-plugins"___, ___"registers_plugin"___, ___"plugin:hardware"___, ___"{}"___]
@@ -4102,13 +4104,13 @@
 ,[___"crate:op-web"___, ___"uses_ext"___, ___"ext:axum"___, ___"{"kind":"normal","req":"^0.7","optional":false}"___]
 ,[___"crate:op-web"___, ___"uses_ext"___, ___"ext:axum-embed"___, ___"{"kind":"normal","req":"^0.1","optional":false}"___]
 ,[___"crate:op-web"___, ___"uses_ext"___, ___"ext:base64"___, ___"{"kind":"normal","req":"^0.22","optional":false}"___]
-,[___"crate:op-web"___, ___"uses_ext"___, ___"ext:blake3"___, ___"{"kind":"normal","req":"^1.5","optional":false}"___]
 ]
 :put graph_edge { src, rel, dst => props }
 }
 {
 ?[src, rel, dst, props] <- [
-[___"crate:op-web"___, ___"uses_ext"___, ___"ext:chrono"___, ___"{"kind":"normal","req":"^0.4","optional":false}"___]
+[___"crate:op-web"___, ___"uses_ext"___, ___"ext:blake3"___, ___"{"kind":"normal","req":"^1.5","optional":false}"___]
+,[___"crate:op-web"___, ___"uses_ext"___, ___"ext:chrono"___, ___"{"kind":"normal","req":"^0.4","optional":false}"___]
 ,[___"crate:op-web"___, ___"uses_ext"___, ___"ext:futures"___, ___"{"kind":"normal","req":"^0.3","optional":false}"___]
 ,[___"crate:op-web"___, ___"uses_ext"___, ___"ext:gethostname"___, ___"{"kind":"normal","req":"^0.5","optional":false}"___]
 ,[___"crate:op-web"___, ___"uses_ext"___, ___"ext:hex"___, ___"{"kind":"normal","req":"^0.4","optional":false}"___]
@@ -4507,13 +4509,13 @@
 ,[___"mod:crates/op-grpc-bridge/src/grpc_client.rs"___, ___"imports"___, ___"crate:op-identity"___, ___"{"refs":9}"___]
 ,[___"mod:crates/op-grpc-bridge/src/grpc_server.rs"___, ___"imports"___, ___"crate:op-blob"___, ___"{"refs":6}"___]
 ,[___"mod:crates/op-grpc-bridge/src/grpc_server.rs"___, ___"imports"___, ___"crate:op-chat"___, ___"{"refs":3}"___]
-,[___"mod:crates/op-grpc-bridge/src/grpc_server.rs"___, ___"imports"___, ___"crate:op-cognitive"___, ___"{"refs":1}"___]
 ]
 :put graph_edge { src, rel, dst => props }
 }
 {
 ?[src, rel, dst, props] <- [
-[___"mod:crates/op-grpc-bridge/src/grpc_server.rs"___, ___"imports"___, ___"crate:op-core"___, ___"{"refs":4}"___]
+[___"mod:crates/op-grpc-bridge/src/grpc_server.rs"___, ___"imports"___, ___"crate:op-cognitive"___, ___"{"refs":1}"___]
+,[___"mod:crates/op-grpc-bridge/src/grpc_server.rs"___, ___"imports"___, ___"crate:op-core"___, ___"{"refs":4}"___]
 ,[___"mod:crates/op-grpc-bridge/src/grpc_server.rs"___, ___"imports"___, ___"crate:op-network"___, ___"{"refs":4}"___]
 ,[___"mod:crates/op-grpc-bridge/src/grpc_server.rs"___, ___"imports"___, ___"crate:op-plugins"___, ___"{"refs":23}"___]
 ,[___"mod:crates/op-grpc-bridge/src/grpc_server.rs"___, ___"imports"___, ___"crate:op-state-store"___, ___"{"refs":5}"___]
@@ -4912,13 +4914,13 @@
 ,[___"mod:crates/op-grpc-bridge/src/specialist.rs"___, ___"imports"___, ___"crate:op-agents"___, ___"{"refs":4}"___]
 ,[___"mod:crates/op-grpc-bridge/src/specialist.rs"___, ___"imports"___, ___"crate:op-cognitive"___, ___"{"refs":3}"___]
 ,[___"mod:crates/op-grpc-bridge/src/specialist.rs"___, ___"imports"___, ___"crate:op-plugins"___, ___"{"refs":4}"___]
-,[___"mod:crates/op-grpc-bridge/src/specialist.rs"___, ___"imports"___, ___"crate:op-state-store"___, ___"{"refs":1}"___]
 ]
 :put graph_edge { src, rel, dst => props }
 }
 {
 ?[src, rel, dst, props] <- [
-[___"mod:crates/op-grpc-bridge/src/state_reader.rs"___, ___"imports"___, ___"crate:op-blob"___, ___"{"refs":4}"___]
+[___"mod:crates/op-grpc-bridge/src/specialist.rs"___, ___"imports"___, ___"crate:op-state-store"___, ___"{"refs":1}"___]
+,[___"mod:crates/op-grpc-bridge/src/state_reader.rs"___, ___"imports"___, ___"crate:op-blob"___, ___"{"refs":4}"___]
 ,[___"mod:crates/op-grpc-bridge/src/state_reader.rs"___, ___"imports"___, ___"crate:op-core"___, ___"{"refs":3}"___]
 ,[___"mod:crates/op-grpc-bridge/src/state_reader.rs"___, ___"imports"___, ___"crate:op-state-store"___, ___"{"refs":4}"___]
 ,[___"mod:crates/op-grpc-bridge/src/state_stream.rs"___, ___"imports"___, ___"crate:op-blob"___, ___"{"refs":2}"___]
@@ -5317,13 +5319,13 @@
 ,[___"mod:crates/op-plugins/src/state_plugins/privacy_routes.rs"___, ___"imports"___, ___"crate:op-state"___, ___"{"refs":1}"___]
 ,[___"mod:crates/op-plugins/src/state_plugins/privacy_routes.rs"___, ___"imports"___, ___"crate:op-state-store"___, ___"{"refs":5}"___]
 ,[___"mod:crates/op-plugins/src/state_plugins/procfs.rs"___, ___"defines_plugin"___, ___"plugin:procfs"___, ___"{}"___]
-,[___"mod:crates/op-plugins/src/state_plugins/procfs.rs"___, ___"imports"___, ___"crate:op-state"___, ___"{"refs":1}"___]
 ]
 :put graph_edge { src, rel, dst => props }
 }
 {
 ?[src, rel, dst, props] <- [
-[___"mod:crates/op-plugins/src/state_plugins/procfs.rs"___, ___"imports"___, ___"crate:op-state-store"___, ___"{"refs":11}"___]
+[___"mod:crates/op-plugins/src/state_plugins/procfs.rs"___, ___"imports"___, ___"crate:op-state"___, ___"{"refs":1}"___]
+,[___"mod:crates/op-plugins/src/state_plugins/procfs.rs"___, ___"imports"___, ___"crate:op-state-store"___, ___"{"refs":11}"___]
 ,[___"mod:crates/op-plugins/src/state_plugins/project.rs"___, ___"defines_plugin"___, ___"plugin:project"___, ___"{}"___]
 ,[___"mod:crates/op-plugins/src/state_plugins/project.rs"___, ___"imports"___, ___"crate:op-agents"___, ___"{"refs":1}"___]
 ,[___"mod:crates/op-plugins/src/state_plugins/project.rs"___, ___"imports"___, ___"crate:op-state"___, ___"{"refs":1}"___]

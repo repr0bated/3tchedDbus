@@ -451,7 +451,7 @@
         ],
         "has_lib": true,
         "rs_files": 34,
-        "loc": 198812,
+        "loc": 198916,
         "tests": 160,
         "unsafe_refs": 37,
         "todo": 6,
@@ -665,7 +665,7 @@
         ],
         "has_lib": true,
         "rs_files": 9,
-        "loc": 2080,
+        "loc": 2093,
         "tests": 1,
         "unsafe_refs": 37,
         "todo": 0,
@@ -847,7 +847,7 @@
         ],
         "has_lib": true,
         "rs_files": 308,
-        "loc": 185963,
+        "loc": 186011,
         "tests": 1085,
         "unsafe_refs": 327,
         "todo": 144,
@@ -883,12 +883,12 @@
           "op-identity-headers"
         ],
         "has_lib": true,
-        "rs_files": 23,
-        "loc": 6570,
-        "tests": 83,
+        "rs_files": 24,
+        "loc": 7025,
+        "tests": 86,
         "unsafe_refs": 12,
         "todo": 1,
-        "unwrap_expect": 99
+        "unwrap_expect": 112
       }
     },
     {
@@ -2429,8 +2429,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-22T12:45:00Z",
-        "commit": "8e6358ce64edb9d539b13df0e2524c86bcdc802d",
+        "generated_at": "2026-12-22T19:25:28Z",
+        "commit": "d209b9ba126120d0f13176352b066612d56f1899",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -2508,7 +2508,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 554
+        "loc": 631
       }
     },
     {
@@ -2553,7 +2553,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 3345
+        "loc": 3372
       }
     },
     {
@@ -5505,7 +5505,7 @@
       "props": {
         "crate": "op-container",
         "kind": "src",
-        "loc": 187
+        "loc": 200
       }
     },
     {
@@ -8628,7 +8628,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 959
+        "loc": 1007
       }
     },
     {
@@ -9339,7 +9339,7 @@
       "props": {
         "crate": "op-identity",
         "kind": "bin",
-        "loc": 998
+        "loc": 1081
       }
     },
     {
@@ -9348,7 +9348,7 @@
       "props": {
         "crate": "op-identity",
         "kind": "bin",
-        "loc": 84
+        "loc": 102
       }
     },
     {
@@ -9438,7 +9438,7 @@
       "props": {
         "crate": "op-identity",
         "kind": "src",
-        "loc": 45
+        "loc": 46
       }
     },
     {
@@ -9448,6 +9448,15 @@
         "crate": "op-identity",
         "kind": "src",
         "loc": 865
+      }
+    },
+    {
+      "id": "mod:crates/op-identity/src/perspective.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-identity",
+        "kind": "src",
+        "loc": 371
       }
     },
     {
@@ -25196,6 +25205,12 @@
       "src": "crate:op-identity",
       "rel": "contains",
       "dst": "mod:crates/op-identity/src/oracle_assertion.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-identity",
+      "rel": "contains",
+      "dst": "mod:crates/op-identity/src/perspective.rs",
       "props": {}
     },
     {
