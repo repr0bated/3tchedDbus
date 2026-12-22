@@ -14,9 +14,20 @@ The container is my identity. The desktop is where I see and use my applications
 
 ### Scope and relationship to existing work
 
-[Container chat](../container-chat/requirements.md) on Linux supports two independently authorized workflows. I can operate local applications and administer the 3tched backend through my identity's existing sealed operations. Backend administration remains usable with native application control disabled. [Browser Desktop V1](../browser-desktop/requirements.md) covers a different workspace, rendered in the container and streamed to a browser. Its policy, grants and lifecycle remain unchanged. Neither feature requires the other.
+Native Linux is the proposed primary desktop path, with Gnoppix XFCE first. [Browser Desktop V1](../browser-desktop/requirements.md) remains a secondary option for an identity that needs a streamed guest workspace. The native path requires no per-identity guest display, capture or encoder. It makes no capacity claim about the backend or the user's Linux machine.
 
-Proposed pilot assumptions for review are one active desktop session per identity and a media player with native D-Bus controls as the first application. The player name and available actions must come from the running desktop. These are acceptance examples, not evidence that a specific package or grant is installed.
+The proposed delivery order separates two independently authorized workflows.
+
+1. Open [container chat](../container-chat/requirements.md) and administer the backend from a Linux browser without a native agent. The first pilot check is a real chat turn from the Gnoppix browser through the identity door. This has not been demonstrated on the separate VPS.
+2. Enable native app control with the desktop user's consent and the sealed player methods. Keep one active **native** session per identity. An independently authorized streamed workspace may coexist.
+
+[Browser Desktop tasks 22–38](../browser-desktop/tasks.md) remain on that project's list. Defer their delivery until after the native pilot unless the owner reprioritizes them. They are neither prerequisites nor acceptance criteria for this feature.
+
+### Pilot setup
+
+- `gnoppix-dev` is the proposed label for the separate XFCE machine. It is not a verified hostname or an identity selector. Use the existing WireGuard and Decoy login for the Gnoppix evaluation identity (`gnoppix-demo`), then open `https://my.perspective.3tched.com/`. The expected destination is that identity's one active, anchored container on antix1 as resolved from the committed sled at login. The label is for the operator only. Record a redacted route and chat receipt for acceptance. No hostname, identity binding, grant or successful route is assumed from this draft.
+- Use an installed MPRIS player with a locally chosen sample and a second supported instance for ambiguity cases. For isolation cases use a second, separately authorized test identity with its own session. Supply only an opaque reference from the first session to the second. Never copy credentials or act as another user.
+- Reserve `op-desktop-pilot` as a proposed noncritical host runit test service in an isolated pilot environment. It must have no production dependents and an approved installed definition. If it is absent, mark lifecycle acceptance blocked. Do not select a live service as a replacement.
 
 Local Linux administration remains under the machine owner's control. I can administer the backend without local `sudo` rights and use `sudo` independently on my Linux machine without granting the chatbot administrative access.
 
@@ -27,7 +38,7 @@ Shared desktops, simultaneous control of multiple devices, general shell access,
 ### Terms
 
 - **Unanchored** means the committed identity sled lacks a session origin, a nonzero arrival timestamp or the ledger chain head recorded at arrival. The existing [sled predicate](../../../crates/op-plugins/src/state_plugins/identity_sled.rs) and [session checks](../../../crates/op-grpc-bridge/src/sid1_checks.rs) remain authoritative. A valid anchor alone does not establish an active route.
-- **Local desktop integration component** means the part of the Linux session that enforces local permission, observes supported apps and performs admitted actions on that user's session bus. This describes a responsibility and does not prescribe a separate daemon.
+- **Desktop agent** is the local desktop integration component running as the graphical session user. It enforces consent, observes supported apps and carries out admitted operations. Only native app integration needs it.
 - **Target reference** means an opaque reference to one app instance within one admitted identity and graphical session. It expires with that association or instance and conveys no authority by itself.
 - **Authorized administrator** means an identity currently granted the requested backend operation on the specific resource. A **desktop-only user** has local app permissions and no backend administration grants. Neither a Linux account name nor a role label grants access.
 - **Stale** means an observation no longer covers the current resource or session, has been superseded or predates a change or disconnect for which no fresh read has succeeded.
@@ -53,15 +64,39 @@ Shared desktops, simultaneous control of multiple devices, general shell access,
 
 2.2 WHEN I first use native integration, access SHALL default to off. The local component SHALL allow only the owner acting locally in the active, unlocked Linux graphical session to enable inspection or control. It SHALL establish session ownership from the operating system's session and bus credentials and require explicit consent for that identity and session. A matching username, reachable bus, remote chat instruction or open browser alone SHALL confer no permission.
 
-2.3 WHEN I inspect desktop access, chat SHALL show whether access is off, unavailable, inspection only or controllable, according to the intersection of local consent and current sealed grants. A streamed workspace grant SHALL NOT confer native app access.
+2.3 WHEN I inspect desktop access, chat SHALL show whether native access is off, unavailable, inspection only or controllable, according to the intersection of local consent and current sealed grants.
 
-2.4 WHEN I disable native access locally or through my identity's controls, the initiating side SHALL block new app reads and effects immediately, invalidate target references and revoke the association on both sides. IF disconnected, each side SHALL deny operations without a live authorized association, and the revocation SHALL take precedence on reconnect. The UI SHALL distinguish pending remote acknowledgement from confirmed revocation.
+2.3a WHEN displaying or confirming a target, chat and rendered controls SHALL distinguish **Local Linux desktop**, **Streamed guest desktop** and **Backend**. IF a request could mean either desktop, chat SHALL clarify before acting. A native action SHALL never target the guest workspace. Streamed input SHALL never reach the native desktop, including after disconnect or loss of permission.
+
+2.3b The new native capabilities SHALL be `cap.desktop.native.read@v1` for inspection and `cap.desktop.native.control@v1` for app effects. Control requires both grants in the pilot so the result can be observed. Neither native grant SHALL confer [streamed view, start, control or configure](../../../crates/op-plugins/src/state_plugins/browser_desktop.rs). No combination of streamed grants SHALL confer native inspection or control.
+
+2.4 WHEN I disable native access locally or through my identity's controls, the initiating side SHALL immediately block new native reads and effects and invalidate native target references.
+
+2.4a WHEN either side initiates disablement, it SHALL revoke the native association and propagate the decision to its peer.
+
+2.4b IF either side loses the live association, it SHALL deny native operations until both sides reconcile access, giving revocation precedence on reconnect.
+
+2.4c WHILE revocation awaits the other side's acknowledgement, the UI SHALL show pending revocation rather than confirmed disablement on both sides.
 
 2.5 WHILE access is disabled, both sides SHALL keep it disabled across reconnects, session changes and restarts until the owner explicitly re-enables it locally under 2.2 and the backend accepts a fresh association under current grants. Backend administration and chat SHALL remain available under their own permissions.
 
 2.6 IF two sessions could be the target, the system SHALL refuse the action without displacing either session or letting the model choose a machine. An existing valid association SHALL NOT silently move when another desktop connects.
 
 2.7 WHEN I log out, lock the desktop, switch local users, disconnect or lose authorization, the system SHALL stop dispatching actions to that session and invalidate outstanding target references. Unlock or reconnection SHALL require a current permitted association before fresh requests. A different graphical session SHALL require fresh local consent. My applications and unsaved work SHALL remain under local control.
+
+2.8 WHEN establishing or maintaining a session, the agent SHALL use the Linux machine's own `org.freedesktop.login1` session owner, active state, lock and removal evidence. IF that evidence is missing, ambiguous or lost, the agent SHALL block native control. Where the user bus spans multiple sessions, matching the UID alone is insufficient to identify the player session.
+
+2.9 WHILE native access is enabled, the unprivileged agent SHALL connect outbound only through the existing authenticated identity path, without minting credentials, exposing a network listener or forwarding a generic bus. It SHALL handle at most one admitted operation at a time for the association and return busy for an overlapping request. Switching it off SHALL end the association without closing the user's apps or disabling backend administration.
+
+2.10 The integration SHALL keep the three session buses separate.
+
+| Bus | Permitted use |
+|---|---|
+| Identity container's [governed session bus](../../../crates/op-plugins/src/state_plugins/session_bus.rs) on antix1 | Existing identity-scoped observations through `session_bus` |
+| Streamed guest's graphical user bus | Browser Desktop workspace and portal operations only |
+| Linux desktop user's session bus on the client machine | Native player discovery and control only within the verified local session |
+
+Local `login1` observations use the Linux machine's system bus solely for session evidence. It is never a substitute player bus.
 
 ### 3. Discover what I can do
 
@@ -73,13 +108,27 @@ Shared desktops, simultaneous control of multiple devices, general shell access,
 
 3.3 IF an application exits, restarts or loses a supported action after discovery, an old reference SHALL NOT control its replacement. IF several instances match a request, chat SHALL request clarification using only permitted information before acting.
 
+3.4 The pilot SHALL declare a `media_player` plugin in `state_plugins/` with the following fixed typed operations. Runtime discovery may only narrow this set according to grants, consent, trusted installed applications and current peer capabilities. The proposed names below belong to the sealed contract. The desktop agent does not define another schema.
+
+| Operation | Typed target and result | Authority |
+|---|---|---|
+| `list` | No target. Return permitted application choices and current instance references with available actions. | Native read |
+| `status` | One current instance. Return its playback state and permitted capability flags. | Native read |
+| `pause` / `play` | One current instance. Request the corresponding playback state and report the observed result. | Native read and control |
+| `raise` | One current instance that supports raising. Report the request outcome and whether activation was observed. | Native read and control |
+| `launch` | One approved installed application reference. Return a fresh instance reference only after observing the expected owner. | Native read and control |
+
+3.5 WHEN dispatching to a running player, the agent SHALL pin the verified D-Bus owner for that instance and recheck support before acting. The caller SHALL NOT supply a bus address, arbitrary member, executable, arguments, media URI or file path.
+
 ### 4. Operate the application in front of me
 
 **User story** — I want to open an application, act on it and see the result on my actual Linux desktop while retaining keyboard and mouse control.
 
 4.1 WHEN I ask to open a supported application, the authorized action SHALL launch it in my active Linux session or activate the identified existing instance. The action SHALL NOT launch a copy on the backend host, in the identity container or in a hidden desktop. IF activation cannot be confirmed, chat SHALL distinguish that from a confirmed launch.
 
-4.2 WHEN I ask for a supported action on a running application, the operation SHALL use the application's typed local D-Bus interface in that session. For the pilot, I SHALL be able to read playback state, pause playing media and resume paused media. Asking to pause an already paused player SHALL leave it paused.
+4.2 WHEN I request playback control, the agent SHALL use explicit [MPRIS `Pause` or `Play`](https://specifications.freedesktop.org/mpris/latest/Player_Interface.html) and never `PlayPause`. A repeated request for the current state SHALL leave it unchanged. An uncertain reply SHALL follow 6.1 even for these explicit operations.
+
+4.2a WHEN I ask to show a running player, the agent SHALL use [MPRIS `Raise`](https://specifications.freedesktop.org/mpris/latest/Media_Player.html) only if `CanRaise` is true. IF raising is unavailable or unconfirmed, it SHALL NOT launch a duplicate. Launching an absent player requires an explicit open request and approved local D-Bus activation independent of MPRIS.
 
 4.3 WHEN I change application state myself and then ask about it, chat SHALL report the current observed state. IF the application cannot supply the requested state, chat SHALL say what is unknown. A previous command or model prediction SHALL NOT serve as an observation.
 
@@ -93,9 +142,15 @@ Shared desktops, simultaneous control of multiple devices, general shell access,
 
 **User story** — I want desktop actions to have the same permission checks and accountability as my other 3tched operations.
 
-5.1 WHEN the chatbot requests an action, it SHALL use the identity's mounted `operations/<plugin>/<method>/call` contract. The call SHALL enter the door's `Runtime::call` as that identity under the admitted chat turn, pass existing JEV and capability checks and reach tracker `Running` before any desktop effect. The identity container owns the call. Only the authorized local application effect occurs on the Linux desktop.
+5.1 WHEN the chatbot requests an action, it SHALL use the identity's mounted `operations/<plugin>/<method>/call` contract.
 
-5.2 IF a native app action lacks a grant, local permission, a current session or a valid typed argument, it SHALL fail before the effect. The system SHALL NOT substitute Malkovich, a host identity, SSH, a shell command, simulated keystrokes or an unrestricted D-Bus call. The desktop SHALL NOT expose its session bus over the network or add a second public control endpoint.
+5.1a WHEN the door admits a chat operation, the call SHALL enter `Runtime::call` as the initiating identity under the admitted turn and pass existing JEV and capability checks.
+
+5.1b IF the tracker has not committed `Running` for the operation, the system SHALL withhold all associated desktop effects.
+
+5.2 IF a native app action lacks a grant, local permission, a current session or a valid typed argument, it SHALL fail before the effect.
+
+5.2a The system SHALL NOT substitute Malkovich, a host identity, SSH, a shell command, simulated keystrokes or an unrestricted D-Bus call.
 
 5.3 WHEN an application responds, the bridge SHALL correlate the outcome with the original operation and session. Chat SHALL report success only after the bridge receipt and evidence of the requested result agree. A completed FUSE write, accepted dispatch or connection alone SHALL NOT count as success.
 
@@ -113,11 +168,15 @@ Shared desktops, simultaneous control of multiple devices, general shell access,
 
 6.4 The system SHALL limit observations to the authorized app and requested fields. Desktop integration SHALL NOT collect screen content, keystrokes, clipboard contents, document contents, private window titles or media paths. Logs and receipts SHALL contain only permitted operation metadata. Personal-mode exclusions from the ledger and vectorization SHALL continue to apply.
 
+6.5 The agent SHALL limit MPRIS property reads to `PlaybackStatus`, `CanControl`, `CanPlay`, `CanPause` and `CanRaise`. Use a trusted application label and opaque instance reference for disambiguation. Exclude bulk property reads and `Metadata`, including track titles, artists, URLs and artwork. Discard unrelated signal fields locally before forwarding, persistence or logging.
+
 ### 7. Administer the 3tched backend from Linux
 
 **User story** — As an authorized administrator on Linux, I want to inspect and manage the backend from chat and its rendered controls without opening a separate host shell.
 
 7.1 WHEN I open backend administration or ask about service state, chat and the schema-driven UI SHALL show only the backend scope, resources, current observations and available actions permitted to my identity. This SHALL work while native access is off or the local desktop integration component is absent. Local Linux administrator privileges SHALL confer no backend authority.
+
+7.1a WHERE the pilot refers to a backend service, the target SHALL be the [host runit supervisor](../../../crates/op-grpc-bridge/src/runtime_platform.rs) on antix1 under explicit host-resource authority. A guest supervisor grant, desktop session or service name alone SHALL NOT select the host. IF admitted routing cannot establish host scope, the operation SHALL be unavailable without fallback to a guest supervisor.
 
 7.2 WHEN I inspect an authorized resource, I SHALL be able to review its committed state, available diagnostics and permitted operation outcomes. This includes services, identity containers, plugin availability and configuration where exposed through my mounted namespace. Missing or stale observations SHALL be identified as unavailable or stale. Secret values, credentials and other identities' private state SHALL remain undisclosed.
 
@@ -125,7 +184,13 @@ Shared desktops, simultaneous control of multiple devices, general shell access,
 
 7.4 WHEN a user requests a disruptive action through chat or a rendered control, the system SHALL present the exact scope, target, operation, effective arguments and expected impact and obtain an explicit one-use confirmation before dispatch. Both `service.run` and `service.shutdown` SHALL require confirmation. Inspection SHALL require no confirmation. IF the user declines, confirmation expires, the target or arguments change or the request becomes ambiguous, the system SHALL withhold execution. A changed request SHALL require fresh confirmation. Confirmation SHALL NOT override policy.
 
-7.5 WHEN the pilot starts a backend service, it SHALL use `service.run` with no argument overrides and `cap.service.lifecycle.run@v1`. WHEN it stops a service, it SHALL use `service.shutdown` with `force=false` and `cap.service.lifecycle.shutdown@v1`. Backend admission SHALL reject `force=true` on this path before provider dispatch, including tampered requests carrying confirmation for an orderly stop. Failure or delay SHALL NOT escalate to a forced stop.
+7.5 WHEN the pilot starts a backend service, it SHALL use `service.run` with no argument overrides and `cap.service.lifecycle.run@v1`.
+
+7.5a WHEN the pilot stops a service, it SHALL use `service.shutdown` with `force=false` and `cap.service.lifecycle.shutdown@v1`.
+
+7.5b IF a request includes `force=true`, backend admission SHALL reject it before provider dispatch, including a tampered request carrying confirmation for an orderly stop.
+
+7.5c IF an orderly stop fails or is delayed, the system SHALL NOT escalate to a forced stop.
 
 7.6 WHEN chat or a rendered control submits an administrative operation, the system SHALL use the same mounted contract and enter `Runtime::call` as the initiating identity. The bridge SHALL check the current grant, resource scope and typed inputs at execution time and commit tracker `Running` before provider dispatch. Chat actions SHALL also require an admitted turn and JEV approval. WHERE execution is delegated, the [delegation contract](../../../crates/op-plugins/src/state_plugins/execution_delegation.rs) SHALL constrain the executor to the approved scope and link the result to the original request.
 
@@ -159,7 +224,10 @@ Use a separately installed Gnoppix XFCE session and an existing authorized ident
 
 | Scenario | Evidence required for acceptance |
 |---|---|
-| Open chat with desktop access disabled | Chat renders on Gnoppix. A request to control an app produces no desktop effect. |
+| First open chat from the Gnoppix browser without an agent | The expected identity door serves chat and a real turn returns text or canvas. A native request produces no desktop effect. This check is independent of the proposed service read. |
+| Exercise native-only and streamed-only grants separately, then both with the same app visible in each workspace | Neither grant crosses scopes. When both are available, ambiguous requests require clarification. Explicit actions affect only the named desktop. Use the streamed workspace for this coexistence case when available. |
+| Lose local session evidence or the pinned player owner during an operation | Native dispatch stops. No fallback to a different bus or instance occurs. An unresolved effect is reported as uncertain. |
+| Request overlapping actions and observe a player that publishes media metadata | The second request reports busy. No track metadata reaches chat, state, logs or receipts. |
 | Open the supported player and pause the sample | The visible player in the same XFCE session pauses. The receipt and observed playback state agree. A second pause leaves it paused. |
 | Resume locally, ask for status, then pause and resume through chat | Chat observes the manual change. Both subsequent actions affect that same player and have distinct receipts. |
 | Use a read-only grant, then try another identity's app reference | Permitted status works. Both unauthorized control and cross-identity discovery fail without leaking app data. |
@@ -181,15 +249,17 @@ Use a separately installed Gnoppix XFCE session and an existing authorized ident
 | Request a privileged local change from chat and a rendered control with a valid `sudo` timestamp or a passwordless rule | Both stop before elevation. No prompt, command, credential capture, policy change or privileged effect occurs. The refusal identifies the Linux machine. |
 | Start the local component as root, then as an ordinary user eligible for `sudo` | The elevated instance refuses native access. The ordinary instance can use permitted session actions without inheriting root access. |
 | Complete a local task independently, let local authorization expire and reconnect | No refused action is replayed or credited to 3tched. Backend rights remain unchanged. A desktop-only identity still cannot administer backend services. |
-| Repeat on a physical Linux desktop in a later trial | The same identity and typed operations work without a VPS-specific selector or a change to backend policy. |
+
+Physical Linux portability is a later trial outside V1 acceptance. Live two-workspace interaction waits for the streamed viewer. V1 still requires grant isolation and rejection of foreign targets without a working viewer.
 
 ## Engineering boundaries
 
 - Follow [the repository contract](../../../AGENTS.md) and [identity chat requirement 34](../identity-chat-interface/requirements.md). Keep plugin declarations in `crates/op-plugins/src/state_plugins/`, admission in `crates/op-grpc-bridge/` and the existing mounted projection in `crates/_3tched-fs/`. Use the existing SvelteKit, Vite and json-render catalog for any new UI. Preserve `threetched` unchanged.
-- Follow the typed Rust input pattern in [the desktop plugin](../../../crates/op-plugins/src/state_plugins/browser_desktop.rs), including `#[serde(deny_unknown_fields)]`. Derive the target from trusted context. Reuse an existing sealed method only where its scope and semantics match. Plugin ownership and the private transport to the local session belong in design review.
+- Follow the typed Rust input pattern in [the desktop plugin](../../../crates/op-plugins/src/state_plugins/browser_desktop.rs), including `#[serde(deny_unknown_fields)]`. Derive the target from trusted context. Reuse an existing sealed method only where its scope and semantics match.
+- Share the [Browser Desktop tasks 10, 12 and 13](../browser-desktop/tasks.md) rules for immediate invalidation on authority loss, actual session ownership and a bounded handoff with a pinned peer. Reuse common checks where their assumptions hold. The guest agent relies on a guest door and a `ContainerBound` mount. The Linux client cannot assume either. Design review must establish how the outbound agent connection binds to the same admitted session.
 - Keep Rust authorization, scoping and retry tests alongside their owning modules. Exercise real application behavior in the pilot. Existing tracker coverage can be run on request with `cargo test --locked --target x86_64-unknown-linux-gnu -p op-grpc-bridge --lib tracker_hub_tests`. That check alone cannot establish desktop behavior.
-- Development releases use `./dev-release.sh --apply` on antix1. This draft authorizes no release, grant changes, guest installation, new identity or tests.
+- Development releases use `./dev-release.sh --apply` on antix1. Pilot scope includes packaging, opt-in installation and removal of the user-session agent on Gnoppix. This draft authorizes no actual installation, release, grant changes, new identity or tests.
 
 ## Owner review
 
-The proposed pilot uses one active desktop per identity, a media player for local control and a designated noncritical backend service for administration. Local elevation stays in the user's own Linux tools. Which of these choices should change before design?
+Review the proposed native-first delivery order, host runit scope and pilot fixtures. Local elevation stays in the user's own Linux tools. Actual machine identity, route evidence and safe service availability remain to be established before pilot acceptance.
