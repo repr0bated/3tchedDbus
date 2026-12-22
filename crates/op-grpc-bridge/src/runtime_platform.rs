@@ -353,8 +353,43 @@ pub(crate) async fn dispatch(
         .await
         .map_err(|error| RuntimeError::denied(error.to_string()))?;
     if crate::runtime::guest::supports(plugin) {
-        if let Some(subsidiary) = crate::runtime::subsidiary::resolve(ctx).await? {
-            return crate::runtime::guest::dispatch(ctx, &subsidiary, plugin, method, args).await;
+        // Consume the admitted location; never fall through to another
+        // provider. The guest must still be the same verified subsidiary.
+        use crate::desktop_resources::ActionScope;
+        let current = crate::runtime::subsidiary::resolve(ctx).await?;
+        match (&ctx.resolved.scope, current) {
+            (ActionScope::Guest { native_uuid }, Some(subsidiary))
+                if subsidiary.native_uuid() == native_uuid =>
+            {
+                return crate::runtime::guest::dispatch(ctx, &subsidiary, plugin, method, args)
+                    .await;
+            }
+            (ActionScope::Host { .. }, None) => {}
+            _ => {
+                return Err(RuntimeError::denied(
+                    "execution location changed after admission",
+                ));
+            }
+        }
+        if plugin == "service" {
+            // Host start, stop and enablement are disruptive. They run only
+            // under a bound, one-use human confirmation of this exact action,
+            // which this adapter never receives yet; refuse before any effect.
+            if ctx.declaration.side_effect == op_state_store::SideEffect::Mutation {
+                return Err(RuntimeError::denied(
+                    "disruptive host action requires a bound confirmation",
+                ));
+            }
+            // Live authority and the same host resource immediately before
+            // the host supervisor is reached.
+            crate::desktop_resources::confirm_unchanged(
+                ctx.runtime,
+                ctx.caller,
+                ctx.resolved,
+                ctx.checkpoint_target,
+                args,
+            )
+            .await?;
         }
     }
     let scope = private_scope(ctx);

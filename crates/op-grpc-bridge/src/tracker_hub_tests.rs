@@ -303,3 +303,35 @@ fn compliance_api_is_mounted_only_behind_the_door_identity() {
     assert!(server.contains("crate::compliance_http::authenticated_compliance_api_proxy("));
     assert!(!server.contains("compliance_http::compliance_api_proxy"));
 }
+
+#[test]
+fn the_resolved_action_is_rechecked_before_running_and_before_host_egress() {
+    let read = |name: &str| {
+        std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src").join(name))
+            .unwrap()
+    };
+    let runtime = read("runtime.rs");
+    let owned = &runtime[runtime.find("async fn call_owned(").expect("call_owned")..];
+    let recheck = owned
+        .find("desktop_resources::confirm_unchanged(")
+        .expect("queued admission is compared with the saved action");
+    let running = owned.find("ExecutionStatus::Running").expect("Running commit");
+    let dispatch = owned.find("self.dispatch(&ctx").expect("backend dispatch");
+    assert!(recheck < running && running < dispatch);
+    let platform = read("runtime_platform.rs");
+    let dispatch = &platform[platform.find("pub(crate) async fn dispatch(").unwrap()..];
+    let consumed = dispatch.find("ctx.resolved.scope").expect("location consumed");
+    let egress = dispatch
+        .find("native::service::dispatch_service_method")
+        .expect("host service egress");
+    let confirmed = dispatch
+        .find("desktop_resources::confirm_unchanged(")
+        .expect("host resource rechecked");
+    assert!(consumed < confirmed && confirmed < egress);
+    // Only the runtime platform adapter reaches the host service supervisor.
+    let live = live(&sources());
+    assert_eq!(
+        files_containing(&live, "service::dispatch_service_method("),
+        ["runtime_platform.rs"]
+    );
+}

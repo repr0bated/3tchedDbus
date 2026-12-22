@@ -4646,8 +4646,10 @@ impl MutationEngine {
                 output
             }
             "service" => {
-                let args = serde_json::to_value(&parsed_value)?;
-                op_plugins::state_plugins::service::dispatch_service_method(method, &args).await?
+                // Service lifecycle has one location and resource decision,
+                // made and enforced only by Runtime admission. This legacy
+                // dispatcher must never reach the host supervisor directly.
+                anyhow::bail!("service lifecycle requires runtime admission")
             }
             "users" => {
                 let args = serde_json::to_value(&parsed_value)?;

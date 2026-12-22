@@ -52,7 +52,7 @@
   - **Verify:** Each grant alone, guest/host name collision, inconsistent subsidiary binding, absent route, forged location, changed seal and multiple permitted scopes. No hidden target disclosure or guest-to-host fallback. Keep existing guest-only operations guest-scoped.
   - _Requirements: 2.3a, 4.5, 5.2–5.2a, 5.5–5.7, 7.1–7.1c, 7.7_
 
-- [ ] 5. Enforce that decision at every execution boundary.
+- [x] 5. Enforce that decision at every execution boundary.
   - **After:** 4. **Files:** `B/{runtime,runtime_platform,runtime_guest,mutation_engine,runtime_execution_delegation,identity_mcp,tracker_hub_tests}.rs`.
   - **Accept:** Carry the original action through `Runtime::call` and `call_owned`, including nested, delegated, UI and admitted chat calls. Revalidate after queueing and immediately before egress. Construct backends only after tracker `Running`. Require the initiating grants and intersect any delegate scope; link the delegated proof. Ensure the `mutation_engine.rs` service dispatch cannot bypass this decision. Refuse disruptive effects without the bound approval from 8.
   - **Verify:** Revoke while queued, replace a binding, lose a watcher, remove turn/JEV admission, switch origin and present a broader delegate. Assert zero provider effects on each refusal and no donated Malkovich authority.

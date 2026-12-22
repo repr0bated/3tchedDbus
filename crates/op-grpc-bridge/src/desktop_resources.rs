@@ -167,9 +167,10 @@ pub(crate) struct ResolvedAction {
     pub(crate) session_id: String,
     pub(crate) session_genesis: String,
     pub(crate) operation_id: uuid::Uuid,
-    /// Nested call path and delegated attribution that produced this request.
+    /// Nested call path that produced this request.
     pub(crate) origin: Vec<(String, String)>,
-    pub(crate) attributed: bool,
+    /// The requesting principal when an executor acts under delegation.
+    pub(crate) delegated_by: Option<String>,
     pub(crate) plugin: String,
     pub(crate) method: String,
     pub(crate) schema_hash: String,
@@ -204,6 +205,7 @@ fn requested_host_service(host_id: &str, args: &JsonValue) -> Option<GrantedReso
 pub(crate) async fn resolve_action(
     runtime: &crate::runtime::Runtime,
     caller: &VerifiedCaller,
+    origin: &[(String, String)],
     target: &crate::runtime::CheckpointTarget,
     args: &JsonValue,
 ) -> Result<ResolvedAction, crate::runtime::RuntimeError> {
@@ -213,8 +215,11 @@ pub(crate) async fn resolve_action(
         session_id: caller.session_id.clone(),
         session_genesis: caller.session_genesis.clone(),
         operation_id: target.operation_id,
-        origin: caller.call_path().to_vec(),
-        attributed: target.attribution.is_some(),
+        origin: origin.to_vec(),
+        delegated_by: target
+            .attribution
+            .as_ref()
+            .map(|attribution| attribution.requestor_principal_id.clone()),
         plugin: target.plugin_id.clone(),
         method: target.method.clone(),
         schema_hash: target.schema_hash.clone(),
@@ -243,23 +248,60 @@ pub(crate) async fn resolve_action(
     let host_id = configured_host_id(|name| std::env::var(name).ok()).ok_or_else(refused)?;
     let resource = requested_host_service(&host_id, args).ok_or_else(refused)?;
     let (grants, _) = runtime.current_effective_grants(caller).await?;
-    if !grants
-        .capabilities
-        .contains(crate::grant_document::HOST_SERVICE_ACCESS)
-    {
-        return Err(refused());
-    }
-    let resources = read_own(runtime.identity_store().clone(), caller)
-        .await
-        .map_err(|_| refused())?;
+    let now = chrono::Utc::now().timestamp();
+    // A delegated executor never widens authority: the resource is the
+    // requester's own binding, and both the requester's and the executor's
+    // current grants must admit it at the same revision.
+    let (resources, requester_grants) = match &target.attribution {
+        None => (
+            read_own(runtime.identity_store().clone(), caller)
+                .await
+                .map_err(|_| refused())?,
+            None,
+        ),
+        Some(attribution) => {
+            let owner = DesktopResourceOwner {
+                session_id: attribution.requestor_session_id.clone(),
+                principal_id: attribution.requestor_principal_id.clone(),
+                session_genesis: attribution.requestor_session_genesis.clone(),
+            };
+            let store = runtime.identity_store().clone();
+            let principal = owner.principal_id.clone();
+            tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+                let resources = store.read_desktop_resources(&owner)?;
+                let snapshot = crate::admission::read_grant_snapshot()?;
+                Ok((
+                    resources,
+                    Some(crate::grant_document::effective_grants_for_principal(
+                        &snapshot.document,
+                        &principal,
+                    )),
+                ))
+            })
+            .await
+            .map_err(|_| refused())?
+            .map_err(|_| refused())?
+        }
+    };
     let revision = admit(
         &grants,
         &resources,
         crate::grant_document::HOST_SERVICE_ACCESS,
         &resource,
-        chrono::Utc::now().timestamp(),
+        now,
     )
     .ok_or_else(refused)?;
+    if let Some(requester) = &requester_grants
+        && admit(
+            requester,
+            &resources,
+            crate::grant_document::HOST_SERVICE_ACCESS,
+            &resource,
+            now,
+        ) != Some(revision)
+    {
+        return Err(refused());
+    }
     action.scope = ActionScope::Host {
         host_id: Some(host_id),
     };
@@ -267,6 +309,25 @@ pub(crate) async fn resolve_action(
     action.binding_revision = Some(revision);
     action.resources_revision = Some(resources.revision);
     Ok(action)
+}
+
+/// Repeat resolution at an execution boundary and require the identical
+/// decision. A changed grant, binding, subsidiary status or seal denies; a
+/// replacement is never resolved in its place.
+pub(crate) async fn confirm_unchanged(
+    runtime: &crate::runtime::Runtime,
+    caller: &VerifiedCaller,
+    saved: &ResolvedAction,
+    target: &crate::runtime::CheckpointTarget,
+    args: &JsonValue,
+) -> Result<(), crate::runtime::RuntimeError> {
+    let current = resolve_action(runtime, caller, &saved.origin, target, args).await?;
+    if &current != saved {
+        return Err(crate::runtime::RuntimeError::denied(
+            "admitted action changed before execution",
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

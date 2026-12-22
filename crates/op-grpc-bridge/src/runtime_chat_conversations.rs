@@ -1167,6 +1167,7 @@ impl ConversationBackend {
             request_event_hash: ctx.request_event_hash.clone(),
             checkpoint: None,
             checkpoint_target: ctx.checkpoint_target,
+            resolved: ctx.resolved,
         };
         let current = crate::runtime_workspace::project::current_chat_context(&owner_ctx).await?;
         let current_operations = super::offered_pending_operations(

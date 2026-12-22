@@ -197,6 +197,8 @@ pub(crate) struct BackendContext<'a> {
     pub request_event_hash: String,
     pub checkpoint: Option<&'a CallCheckpoint>,
     pub checkpoint_target: &'a CheckpointTarget,
+    /// The admission decision every provider must consume as is.
+    pub resolved: &'a crate::desktop_resources::ResolvedAction,
 }
 
 pub(crate) struct BackendOutcome {
@@ -1504,10 +1506,13 @@ impl Runtime {
                     runtime.checkpoint_preflight(&caller, &target, &args, &document.0, &document.1).await?;
                     // One location and resource from committed state, before
                     // any confirmation, admission or provider I/O.
-                    crate::desktop_resources::resolve_action(&runtime, &caller, &target, &args).await?;
+                    let resolved = crate::desktop_resources::resolve_action(
+                        &runtime, &caller, caller.call_path(), &target, &args,
+                    ).await?;
                     runtime.checkpoint_transition(&context, &target, Status::ReadyForAdmission, None).await?;
                     let completed = runtime.call_owned(
                         caller.clone(), plugin.clone(), method.clone(), args, operation_id, desktop.as_mut(), document,
+                        resolved,
                     ).await?;
                     let proof = ExecutionProof {
                         operation_id: context.operation_id.clone(),
@@ -1590,6 +1595,7 @@ impl Runtime {
             crate::sealed_schema_reader::ManifestPinnedSchemaDocument,
             MethodDecl,
         ),
+        resolved: crate::desktop_resources::ResolvedAction,
     ) -> Result<RuntimeResult, RuntimeError> {
         if caller.execution.is_none() {
             self.inner.execution.require_open()?;
@@ -1639,6 +1645,10 @@ impl Runtime {
         let effect_target =
             self.checkpoint_target(&caller, &plugin, &method, &args, operation_id)?;
         self.checkpoint_preflight(&caller, &effect_target, &args, &pinned, &declaration)
+            .await?;
+        // Repeat admission after waiting for execution: the same requester,
+        // seal, arguments, scope, resource and revisions, or nothing runs.
+        crate::desktop_resources::confirm_unchanged(self, &caller, &resolved, &effect_target, &args)
             .await?;
         caller.sealed_identity = Some(format!(
             "{}{}",
@@ -1700,6 +1710,7 @@ impl Runtime {
             declaration: &declaration,
             checkpoint: caller.checkpoint.as_deref(),
             checkpoint_target: &control_target,
+            resolved: &resolved,
             operation_id,
             request_event_id: operation.attempt().event_id,
             request_event_hash: operation.attempt().event_hash.clone(),
