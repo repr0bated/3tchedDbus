@@ -23,6 +23,20 @@ The proposed delivery order separates browser access from local integration. Nei
 
 [Browser Desktop tasks 22–38](../browser-desktop/tasks.md) remain on that project's list. Defer their delivery until after the native pilot unless the owner reprioritizes them. They are neither prerequisites nor acceptance criteria for this feature.
 
+### Where an operation executes
+
+The identity sled answers **who is calling**. The sealed operation, its admitted scope and the current resource binding determine **where the effect occurs**. There is one login and one initiating identity. The Linux installation is a resource. Its executor never receives a user identity, a second sled entry or independent permission to call other methods.
+
+| Requested operation | Where the work happens | What fixes the destination |
+|---|---|---|
+| Login handoff and 3tched operation discovery | The identity container's door and its mounted 3tchedFS | The existing verified login and committed sled binding |
+| Policy, admission and completion | The 3tched bridge on antix1 | The original caller, sealed method, current grants and execution tracker |
+| `media_player` discovery, status and actions | The desktop agent on the Linux machine, using the active graphical user's session bus | The current native session association and verified player owner or approved launch reference |
+| `linux_desktop` privileged service operations | The protected executor on the managed Linux installation, using its local system supervisor | The approved installation and executor binding in 8.3a, independent of the desktop agent |
+| Backend `service` operations in this pilot | The host service adapter on antix1, using host runit | A host-scoped route, host resource authority and the method grant in 7.1a–b |
+| Existing subsidiary `service` operations | The subsidiary's own guest supervisor | The committed subsidiary binding. These operations cannot administer the host. |
+| `browser_desktop` capture and input | The streamed guest workspace, when available | Its own guest admission and session, never the native desktop association |
+
 ### Pilot setup
 
 - `gnoppix-dev` is the proposed label for the separate XFCE machine. It is not a verified hostname or an identity selector. Use the existing WireGuard and Decoy login for the Gnoppix evaluation identity (`gnoppix-demo`), then open `https://my.perspective.3tched.com/`. The expected destination is that identity's one active, anchored container on antix1 as resolved from the committed sled at login. The label is for the operator only. Record a redacted route and chat receipt for acceptance. No hostname, identity binding, grant or successful route is assumed from this draft.
@@ -71,7 +85,7 @@ Physical machine trials, Secure Boot and signing-key management, TPM-backed disk
 
 2.3 WHEN I inspect desktop access, chat SHALL show whether native access is off, unavailable, inspection only or controllable, according to the intersection of local consent and current sealed grants.
 
-2.3a WHEN displaying or confirming a target, chat and rendered controls SHALL distinguish **Local Linux desktop**, **Streamed guest desktop** and **Backend**. IF a request could mean either desktop, chat SHALL clarify before acting. A native action SHALL never target the guest workspace. Streamed input SHALL never reach the native desktop, including after disconnect or loss of permission.
+2.3a WHEN displaying or confirming a target, chat and rendered controls SHALL distinguish **Local Linux desktop**, **Local Linux system**, **Streamed guest desktop**, **Guest service** and **Backend host**. IF more than one permitted scope matches, chat SHALL clarify before acting. A native action SHALL never target the guest workspace. Streamed input SHALL never reach the native desktop, including after disconnect or loss of permission.
 
 2.3b The new native capabilities SHALL be `cap.desktop.native.read@v1` for inspection and `cap.desktop.native.control@v1` for app effects. Control requires both grants in the pilot so the result can be observed. Neither native grant SHALL confer [streamed view, start, control or configure](../../../crates/op-plugins/src/state_plugins/browser_desktop.rs). No combination of streamed grants SHALL confer native inspection or control.
 
@@ -161,6 +175,12 @@ Local `login1` observations use the Linux machine's system bus solely for sessio
 
 5.4 WHEN a result changes projected state, MutationEngine SHALL commit the authoritative result to identity-scoped SHM before notifying subscribers. A local change observed on a later read SHALL supersede an earlier value. A disconnected desktop SHALL NOT be presented as live.
 
+5.5 WHEN admitting a call, the bridge SHALL resolve exactly one permitted execution location before confirmation or dispatch. A user may choose a permitted action and resource. A caller-supplied host, bus address, container name, executor address or model-generated routing instruction SHALL NOT determine the destination.
+
+5.6 WHEN dispatching an approved operation, the bridge SHALL revalidate the original location, resource, binding revision and authority. IF the destination is missing, ambiguous, stale or changed, the system SHALL deny dispatch without trying another location. Reconnecting, moving a session or matching the same service name elsewhere SHALL NOT redirect an outstanding request.
+
+5.7 WHEN returning a result, the bridge SHALL correlate it with the original operation, execution scope and bound resource. The confirmation, permitted receipt and observed state SHALL identify the same location. Results for identically named resources in different locations SHALL remain separate. A late reply from a replaced executor SHALL NOT confirm the new resource's state.
+
 ### 6. Recover safely and protect my work
 
 **User story** — I want a clear answer when communication fails, without duplicate actions or exposure of private activity.
@@ -181,7 +201,9 @@ Local `login1` observations use the Linux machine's system bus solely for sessio
 
 7.1 WHEN I open backend administration or ask about service state, chat and the schema-driven UI SHALL show only the backend scope, resources, current observations and available actions permitted to my identity. This SHALL work while native access is off or the local desktop integration component is absent. Local Linux administrator privileges SHALL confer no backend authority.
 
-7.1a WHERE the pilot refers to a backend service, the target SHALL be the [host runit supervisor](../../../crates/op-grpc-bridge/src/runtime_platform.rs) on antix1 under explicit host-resource authority. A guest supervisor grant, desktop session or service name alone SHALL NOT select the host. IF admitted routing cannot establish host scope, the operation SHALL be unavailable without fallback to a guest supervisor.
+7.1a WHERE the pilot refers to a backend service, the [platform dispatcher](../../../crates/op-grpc-bridge/src/runtime_platform.rs) SHALL use the [host runit adapter](../../../crates/op-plugins/src/state_plugins/service/methods.rs) on antix1 only for a caller with an admitted host route. The existing [subsidiary dispatch](../../../crates/op-grpc-bridge/src/runtime_guest.rs) stays guest-scoped. IF the caller resolves to a subsidiary or host scope cannot be established, the backend host action SHALL be unavailable. A missing guest binding is never permission to fall through to the host.
+
+7.1b The pilot SHALL add an explicit host resource check for `cap.service.host.access@v1` scoped to the approved host and service, in addition to the applicable inspection, run or shutdown grant. This is a new admission requirement, not an existing routing switch. It SHALL NOT override subsidiary isolation. Browser access alone does not demonstrate a usable host administration route.
 
 7.2 WHEN I inspect an authorized resource, I SHALL be able to review its committed state, available diagnostics and permitted operation outcomes. This includes services, identity containers, plugin availability and configuration where exposed through my mounted namespace. Missing or stale observations SHALL be identified as unavailable or stale. Secret values, credentials and other identities' private state SHALL remain undisclosed.
 
@@ -217,6 +239,10 @@ Local `login1` observations use the Linux machine's system bus solely for sessio
 
 8.3 WHEN a user requests a privileged change, the identity container SHALL admit only a sealed, typed operation through its mounted 3tchedFS and `Runtime::call`. The operation requires a current, action-specific grant for the exact Linux machine and resource. Native app control, backend administration and local Linux group membership confer no such grant. Unsupported actions SHALL be denied without a shell fallback or advice to repeat them with `sudo`.
 
+8.3a WHEN an installation is approved for management, 3tched SHALL bind that resource to exactly one protected local executor under the existing identity's authority. The binding SHALL identify the approved installation, trusted executor, permitted resources and revision. It SHALL survive closure or removal of the optional desktop agent. Binding or replacing an executor requires a separately approved governance change. An agent connection, hostname or self-reported machine label SHALL NOT establish this binding.
+
+8.3b WHEN the binding is revoked or replaced, 3tched SHALL invalidate outstanding approvals and pending dispatches for the old revision. The executor SHALL reject a decision for a different installation, executor or revision. An already dispatched effect with an uncertain result follows 6.1 and SHALL NOT be replayed on the replacement.
+
 8.4 WHEN a privileged action is proposed, the system SHALL require the confirmation in 7.4 and a single-use 3tched policy approval bound to the initiating identity, session, managed machine, operation, resource, exact arguments and expiry. The requester cannot waive an independent approval required by policy. Changing any bound value, losing authority or reusing the approval SHALL prevent execution. Approval authorizes one task and does not sign the user in again or assign them root.
 
 8.5 WHEN the tracker commits `Running` and current authority is established, only a protected local executor SHALL perform the approved operation with the minimum required privilege. The executor must verify the decision independently of the calling app and reject direct, stale or substituted requests. The chatbot and desktop agent SHALL remain unprivileged. No root shell, arbitrary command, reusable sudo authorization or password may be issued to them.
@@ -229,7 +255,18 @@ Local `login1` observations use the Linux machine's system bus solely for sessio
 
 8.9 WHEN showing a governed outcome, 3tched SHALL attribute only operations admitted and receipted through the identity container. Observing a change made outside the running OS does not establish approval.
 
-8.10 For the pilot, an authorized administrator SHALL be able to start and orderly-stop a designated, noncritical **local** system service through scoped, sealed methods and observe its process state. Use an isolated `gnoppix-local-pilot` service definition approved for this purpose, distinct from the host fixture `op-desktop-pilot`. This proposed fixture is not known to be installed. No forced stop, enablement, arbitrary service selection or host grant reuse is permitted.
+8.10 The pilot SHALL declare the following new typed methods and capabilities in the `linux_desktop` plugin under `crates/op-plugins/src/state_plugins/`. The only privileged mutations in V1 are start and orderly stop of the approved `gnoppix-local-pilot.service` on the managed Gnoppix machine. This proposed noncritical fixture must be provisioned separately. No forced stop, enablement, arbitrary service selection or host grant reuse is permitted.
+
+| Sealed method | Required capability | Local result or effect |
+|---|---|---|
+| `linux_desktop.get_enforcement_state` | `cap.linux.desktop.governance.read@v1` | Read current protection status from the bound local guard |
+| `linux_desktop.inspect_service` | `cap.linux.desktop.service.inspect@v1` | Observe the approved local unit's process state |
+| `linux_desktop.start_service` | `cap.linux.desktop.service.start@v1` | Request start of that unit |
+| `linux_desktop.stop_service` | `cap.linux.desktop.service.stop@v1` | Request orderly stop of that unit |
+
+8.10a WHEN the approved executor acts on the Gnoppix pilot unit, it SHALL use `org.freedesktop.systemd1` on that installation's system bus. Only the protected executor may perform the privileged effect. The [existing guest adapter](../../../crates/op-plugins/src/bin/op-guest-backend/service.rs) is a reference for systemd behavior and cannot reach this machine. IF the designated supervisor or unit is absent, the operation SHALL fail without contacting antix1's runit provider or a guest supervisor.
+
+8.10b WHEN reporting a local service change, apply the same independent read authority and process-state evidence rules as 7.8, using only the local installation's binding and grants.
 
 ## Acceptance scenarios
 
@@ -262,6 +299,8 @@ Use a separately installed Gnoppix XFCE session and an existing authorized ident
 | Deny the local change, then attempt the same change through terminal sudo, graphical elevation and direct privileged service access | The OS prevents the change. The service state is unchanged. An existing independent root session, usable sudo timestamp or passwordless exception disqualifies the machine from managed status. |
 | Authorize one local service start and then an orderly stop with separate approvals | Only the intended local process changes. Each operation has a distinct decision, receipt and matching observation. No root session is left behind. The backend fixture is unchanged. |
 | Replay approval, change the machine or arguments, revoke the grant or call the executor directly | No privileged effect occurs. A one-use authorization cannot be transferred or expanded. |
+| Present the same service name in local, guest and host scopes | Chat clarifies an ambiguous request. An explicit action, its receipt and its state observation refer to only the authorized location. A guest-scoped caller cannot redirect a request to the host. |
+| Remove the desktop agent, then replace the protected executor after confirmation | Native player access ends. The OS guard remains active. Neither executor can use the earlier approval, and a delayed response cannot update the replacement's state. |
 | Disconnect the network, disable or remove the app agent, then reboot | Direct elevation remains blocked. Ordinary apps remain usable. No pending change runs on reconnect. |
 | Attempt to remove enforcement as the desktop user | The running OS denies removal. Closing the desktop agent does not restore direct sudo access. |
 
