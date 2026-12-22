@@ -98,6 +98,7 @@
     - [golden-ui-release](specs/golden-ui-release.md)
     - [identity-bound-fuse-application-migration](specs/identity-bound-fuse-application-migration.md)
     - [identity-chat-interface](specs/identity-chat-interface.md)
+    - [linux-desktop-integration](specs/linux-desktop-integration.md)
     - [mcp-door-adapter](specs/mcp-door-adapter.md)
     - [openflow-browser-route](specs/openflow-browser-route.md)
     - [provisioning-system-subsidiary](specs/provisioning-system-subsidiary.md)
