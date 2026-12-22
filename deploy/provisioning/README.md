@@ -233,12 +233,12 @@ and derived session of the configured service and accepts no name argument.
 Neither command can change an identity's role, replace a binding or upgrade
 an existing guest.
 
-Both commands hold the enabled runit owners of the new instance
-(`incus-ct-<name>`, and `chatbot-identity` for the control plane) before the
-placeholder exists, so nothing starts it before its root is composed. They
-resume when `START=1` starts the instance. Without `START=1`, or after a
-failure, they stay down: start them with `sudo sv up <service>` once the
-instance is complete.
+Both commands create the instance with `security.protection.start=true`, so
+no runit owner can start it before its root is composed. The lock survives a
+reboot. `START=1` lifts it once the devices are wired. Without `START=1` the
+finished instance stays locked: start it with
+`START=1 30-provision-container.sh complete <NAME>`. After a failure it also
+stays locked, for inspection. Never lift the lock on an interrupted placeholder.
 
 For Malkovich, pin a dedicated clean Ubuntu 26.04 Resolute image using
 these root-owned `0600` files under `/etc/op-dbus/env/`:

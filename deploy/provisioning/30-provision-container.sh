@@ -122,30 +122,6 @@ dev_has() { incus config device get "$1" "$2" type >/dev/null 2>&1; }
 dev_add() { n=$1; d=$2; shift 2
   if dev_has "$n" "$d"; then echo "  device $d present"; else incus config device add "$n" "$d" "$@" >/dev/null; echo "  + device $d $*"; fi; }
 labelled() { incus list -f csv -c n "user.opdbus.session_id=$1"; }
-# Enabled runit owners that start this instance on their own. chatbot-identity
-# selects the control-plane instance by its session and key labels.
-RUNSV=/etc/runit/runsvdir/default
-supervisors() { # name
-  set -- "incus-ct-$1"
-  if [ -n "$CHATBOT_KEY" ] && [ "$KEY" = "$CHATBOT_KEY" ]; then set -- chatbot-identity "$@"; fi
-  for svc in "$@"; do
-    [ ! -e "$RUNSV/$svc" ] || printf '%s\n' "$svc"
-  done; }
-# An owner retries every second. Starting the empty placeholder shifts its
-# wrapper to the isolated UID, and op-container then refuses to compose it.
-hold_supervisors() { # name
-  for svc in $(supervisors "$1"); do
-    if [ "$svc" = chatbot-identity ] && [ -e /run/opdbus/runit-ready/chatbot-identity ]; then
-      fail 'chatbot-identity still holds a running container; stop it through its owner first'
-    fi
-    sv -w 40 stop "$RUNSV/$svc" >/dev/null || fail "could not hold $svc"
-    log "held $svc; it stays down until $1 is started"
-  done; }
-resume_supervisors() { # name
-  for svc in $(supervisors "$1"); do
-    sv up "$RUNSV/$svc" >/dev/null || fail "could not resume $svc"
-    log "resumed $svc"
-  done; }
 verify_sled() { # dir session key
   [ "$(tr -d '\n' <"$1/session_id")" = "$2" ] || fail "sled session_id differs from $2"
   t=$(mktemp); rm -f "$t"
@@ -357,23 +333,26 @@ new|new-control-plane)
   [ ! -e "$POOL_DIR/containers/$NAME" ] || fail 'native root already exists'
   seed_path "/run/opdbus/ct/$NAME"
   [ ! -e "/run/opdbus/ct/$NAME" ] || fail 'per-instance runtime path already exists'
-  hold_supervisors "$NAME"
   log "provisioning $NAME from $SEED_NAME on $POOL"
   # Incus exclusively creates the stopped placeholder. Only the native
   # storage owner may replace it, after verifying the private composition.
+  # The start lock stays on until START=1: the runit owners retry every
+  # second, and starting the empty placeholder shifts its wrapper to the
+  # isolated UID, which op-container then refuses to compose.
   # Keep the new root under the identity owner's storage syscall policy.
   deny='ioctl errno 1 [1,0x4008941a,SCMP_CMP_MASKED_EQ,0xffffffff]
 ioctl errno 1 [1,0x5000940f,SCMP_CMP_MASKED_EQ,0xffffffff]
 ioctl errno 1 [1,0x5000943f,SCMP_CMP_MASKED_EQ,0xffffffff]'
   incus create --empty "$NAME" -s "$POOL" --no-profiles -c boot.autostart=false \
     -c security.privileged=false -c security.nesting=false -c security.idmap.isolated=true \
-    -c security.protection.shift=true -c security.syscalls.deny_default=true -c "security.syscalls.deny=$deny" \
+    -c security.protection.shift=true -c security.protection.start=true -c security.syscalls.deny_default=true -c "security.syscalls.deny=$deny" \
     -c "user.opdbus.session_id=$SESSION" -c "user.opdbus.wireguard_public_key=$KEY" \
     -c "user.opdbus.guest_runtime=$GUEST_RUNTIME_PIN" \
     -c "raw.lxc=lxc.uts.name = $SESSION" </dev/null
   command incus --force-local query "/1.0/instances/$NAME?project=default" |
     jq -e --arg sid "$SESSION" --arg name "$NAME" --argjson pin "$GUEST_RUNTIME_PIN" '
       .name==$name and .status=="Stopped" and .profiles==[] and .config["user.opdbus.session_id"]==$sid
+      and .config["security.protection.start"]=="true"
       and (.config["user.opdbus.guest_runtime"]|fromjson)==$pin and .expanded_devices.root.pool=="3tched-pool"
     ' >/dev/null || fail 'new native placeholder differs from intent'
   "$BIN_OP_CONTAINER" from-distro "$NAME" "$SEED_NAME" "$SEED_UUID" "$SEED_ID" "$SEED_SHA" "$GUEST_PAYLOAD_SHA256" "$SESSION" |
@@ -400,8 +379,15 @@ ioctl errno 1 [1,0x5000943f,SCMP_CMP_MASKED_EQ,0xffffffff]'
 esac
 
 if [ "${START:-0}" = 1 ]; then
-  incus start "$NAME"; log "started $NAME"
-  resume_supervisors "$NAME"
+  [ -z "$(incus config get "$NAME" security.protection.start)" ] || incus config unset "$NAME" security.protection.start
+  # Its runit owner may start it first once the lock is off.
+  incus start "$NAME" || log "$NAME: start refused; checking for its runit owner"
+  i=0
+  until [ "$(incus list -f csv -c s "^$NAME\$")" = RUNNING ]; do
+    i=$((i + 1)); [ "$i" -lt 30 ] || fail "$NAME did not start"
+    sleep 1
+  done
+  log "started $NAME"
   # NIC-less BPF egress for every container, not only ID-* (owner 2026-11-23).
   "$REPO/deploy/runit/ct-egress-bpf/install.sh" "$NAME"
   if [ "$1" = new-control-plane ]; then
@@ -418,6 +404,6 @@ if [ "${START:-0}" = 1 ]; then
       openssl x509 -noout -fingerprint -sha256
   fi
 else
-  log "$NAME provisioned, NOT started (START=1 to start)"
+  log "$NAME provisioned, NOT started (START=1 to start; a new container is start-locked)"
 fi
 echo "$NAME $SESSION"
