@@ -10,13 +10,13 @@ I use 3tched chat on my Gnoppix desktop. When I ask “Pause my player,” the p
 
 From the same Linux session I can ask “Is my backend service running?”, inspect an authorized service, start it if permitted and see whether its process started. I can distinguish a change on the backend from a change to an application on my desktop before I act.
 
-The container is my identity. The desktop is where I see and use my applications. The pilot runs XFCE and the applications on a separate Gnoppix VPS, with the identity container and 3tched backend on antix1. The same contract must work on a physical Linux installation. A remote console used to present the VPS is outside 3tched.
+The container is my identity. The desktop is where I see and use my applications. The pilot runs XFCE and the applications on a separate Gnoppix VPS, with the identity container and 3tched backend on antix1. The same contract must work on a physical Linux installation. A presentation console is outside the 3tched display path. Any administrative powers it grants count when assessing the governance boundary in Requirement 8.
 
 ### Scope and relationship to existing work
 
 Native Linux is the proposed primary desktop path, with Gnoppix XFCE first. [Browser Desktop V1](../browser-desktop/requirements.md) remains a secondary option for an identity that needs a streamed guest workspace. The native path requires no per-identity guest display, capture or encoder. It makes no capacity claim about the backend or the user's Linux machine.
 
-The proposed delivery order separates two independently authorized workflows.
+The proposed delivery order separates browser access from local integration. Neither stage by itself establishes management of the Linux machine.
 
 1. Open [container chat](../container-chat/requirements.md) and administer the backend from a Linux browser without a native agent. The first pilot check is a real chat turn from the Gnoppix browser through the identity door. This has not been demonstrated on the separate VPS.
 2. Enable native app control with the desktop user's consent and the sealed player methods. Keep one active **native** session per identity. An independently authorized streamed workspace may coexist.
@@ -29,7 +29,7 @@ The proposed delivery order separates two independently authorized workflows.
 - Use an installed MPRIS player with a locally chosen sample and a second supported instance for ambiguity cases. For isolation cases use a second, separately authorized test identity with its own session. Supply only an opaque reference from the first session to the second. Never copy credentials or act as another user.
 - Reserve `op-desktop-pilot` as a proposed noncritical host runit test service in an isolated pilot environment. It must have no production dependents and an approved installed definition. If it is absent, mark lifecycle acceptance blocked. Do not select a live service as a replacement.
 
-Local Linux administration remains under the machine owner's control. I can administer the backend without local `sudo` rights and use `sudo` independently on my Linux machine without granting the chatbot administrative access.
+**Governance is the condition for calling a Linux installation managed by 3tched.** If the desktop user can repeat a denied system change as root outside 3tched, the machine is unmanaged. Chat and permitted backend administration can still be used from an unmanaged machine. The managed Gnoppix pilot must meet Requirement 8 before it can ship as managed.
 
 ### Outside V1
 
@@ -42,7 +42,8 @@ Shared desktops, simultaneous control of multiple devices, general shell access,
 - **Target reference** means an opaque reference to one app instance within one admitted identity and graphical session. It expires with that association or instance and conveys no authority by itself.
 - **Authorized administrator** means an identity currently granted the requested backend operation on the specific resource. A **desktop-only user** has local app permissions and no backend administration grants. Neither a Linux account name nor a role label grants access.
 - **Stale** means an observation no longer covers the current resource or session, has been superseded or predates a change or disconnect for which no fresh read has succeeded.
-- **Disruptive** means an operation that can interrupt service, change backend availability or alter or discard user work. Both backend start and stop count. Opening, activating, pausing and resuming a local player are reversible pilot actions.
+- **Disruptive** means an operation that can interrupt service, change backend availability or alter or discard user work. Both backend start and stop and all privileged local changes count. Opening, activating, pausing and resuming a local player are reversible pilot actions.
+- **Managed Linux** means the installed OS enforces 3tched decisions for user-initiated changes requiring system privileges. **Unmanaged** means enforcement is absent, unverified or lost. Ordinary user-level settings and application data remain under the user's control.
 
 ## Requirements
 
@@ -86,7 +87,7 @@ Shared desktops, simultaneous control of multiple devices, general shell access,
 
 2.8 WHEN establishing or maintaining a session, the agent SHALL use the Linux machine's own `org.freedesktop.login1` session owner, active state, lock and removal evidence. IF that evidence is missing, ambiguous or lost, the agent SHALL block native control. Where the user bus spans multiple sessions, matching the UID alone is insufficient to identify the player session.
 
-2.9 WHILE native access is enabled, the unprivileged agent SHALL connect outbound only through the existing authenticated identity path, without minting credentials, exposing a network listener or forwarding a generic bus. It SHALL handle at most one admitted operation at a time for the association and return busy for an overlapping request. Switching it off SHALL end the association without closing the user's apps or disabling backend administration.
+2.9 WHILE native access is enabled, the unprivileged agent SHALL connect outbound only through the existing authenticated identity path, without minting credentials, exposing a network listener or forwarding a generic bus. It SHALL handle at most one admitted operation at a time for the association and return busy for an overlapping request. Switching it off SHALL end the association without closing the user's apps, disabling backend administration or relaxing local privilege enforcement.
 
 2.10 The integration SHALL keep the three session buses separate.
 
@@ -134,7 +135,7 @@ Local `login1` observations use the Linux machine's system bus solely for sessio
 
 4.4 WHILE the desktop is connected, the Linux desktop and native apps SHALL render and process input locally. The integration SHALL require no screen frames, input replay, desktop video stream or extra VM per identity. Ordinary local interactions SHALL NOT depend on a network round trip.
 
-4.5 WHEN chat or a rendered control proposes an action, it SHALL identify the local or backend scope and target before dispatch. An explicit, unambiguous user request for a permitted reversible local action SHALL suffice without a second prompt. IF scope, instance or intent is unclear, the system SHALL ask for clarification and take no action. Any supported disruptive action SHALL follow 7.4. Confirmation SHALL NOT enable an unsupported action.
+4.5 WHEN chat or a rendered control proposes an action, it SHALL identify the local or backend scope and target before dispatch. An explicit, unambiguous user request for a permitted reversible, unprivileged local action SHALL suffice without a second prompt. IF scope, instance or intent is unclear, the system SHALL ask for clarification and take no action. Any supported disruptive action SHALL follow 7.4. Privileged local changes also require 8.3–8.5. Confirmation SHALL NOT enable an unsupported action.
 
 4.6 IF the local session bus is missing or inaccessible, native operations SHALL report desktop unavailable without trying the system bus or another user's bus. IF no supported player is installed, chat SHALL report unsupported. IF none is running, a playback request SHALL report no active player without launching one. IF multiple players match, 3.3 SHALL apply.
 
@@ -202,21 +203,29 @@ Local `login1` observations use the Linux machine's system bus solely for sessio
 
 7.10 WHEN reporting administrative outcomes, chat and rendered controls SHALL distinguish denial, invalid input, unknown service, failure and uncertainty without an empty response. Receipts SHALL be scoped to the requester and linked to the operation, target and delegated result where applicable. A pre-admission denial SHALL NOT fabricate a completion receipt. Only permitted metadata SHALL enter logs and receipts. Personal-mode calls and private content SHALL remain excluded from the shared ledger and vectorization under the existing tracker policy.
 
-### 8. Keep local sudo under Linux control
+### 8. Govern privileged changes on the Linux machine
 
-**User story** — I want to keep my normal Linux administration workflow without giving a remote request, model or desktop integration my ability to become root.
+**User story** — If 3tched denies me permission to change the system, opening a terminal or a graphical administration tool must not let me make that same change as root. If I have permission, I can request the specific change and see the decision and result.
 
-8.1 WHERE the Linux installation provides `sudo`, the machine administrator SHALL retain control of its users, groups, permitted commands, authentication rules, authorization lifetime and revocation through the local OS policy. Installation, login, reconnection and removal of the desktop integration SHALL leave that policy unchanged. The integration SHALL NOT require `sudo` to be installed, add users to privileged groups, install `sudoers` rules or create passwordless exceptions.
+8.1 WHEN a Linux machine is enrolled for management, 3tched SHALL require evidence that the OS enforces the privilege boundary independently of the desktop agent. The management view SHALL identify the machine, coverage and current enforcement state. A connected agent, a successful login or a policy declaration alone is insufficient.
 
-8.2 WHEN the local component starts or accepts a request, it SHALL operate as the unprivileged graphical session owner. IF running as root, under an elevated launcher or with privileges exceeding the required user session, it SHALL refuse native integration and explain how to reopen it as the ordinary user. A user's eligibility to run `sudo` SHALL NOT by itself block ordinary desktop use.
+8.2 WHILE managed, Linux SHALL deny every interactive user and application an independent path to root or equivalent system modification. This includes unrestricted or cached `sudo`, passwordless exceptions, `su`, direct root login over SSH or console, privileged groups, writable privileged service definitions and independent graphical or polkit elevation. A terminal or GUI request must enter the same governed path or be denied. Disabling the agent, logging out or rebooting SHALL NOT restore an exception.
 
-8.3 IF a requested local operation requires elevated privileges, chat and rendered controls SHALL identify the local target, explain that local administration is required and stop before dispatching the privileged action. The component SHALL NOT invoke `sudo`, `su`, `pkexec`, a privileged helper, an administrative D-Bus interface or a terminal on the user's behalf to obtain elevation. It SHALL NOT reuse a cached authorization, a passwordless rule, an already elevated app or an open root shell. Neither chat confirmation nor a backend grant can override this rule.
+8.3 WHEN a user requests a privileged change, the identity container SHALL admit only a sealed, typed operation through its mounted 3tchedFS and `Runtime::call`. The operation requires a current, action-specific grant for the exact Linux machine and resource. Native app control, backend administration and local Linux group membership confer no such grant. Unsupported actions SHALL be denied without a shell fallback or advice to repeat them with `sudo`.
 
-8.4 WHEN I choose to perform a privileged task independently, I SHALL initiate it through my own trusted Linux terminal or OS administration tool. The OS alone SHALL handle any authentication prompt, policy decision, timeout, revocation and local audit record. The integration SHALL NOT request, read, relay or retain passwords, authentication responses, cached authorization records or terminal input.
+8.4 WHEN a privileged action is proposed, the system SHALL require the confirmation in 7.4 and a single-use 3tched policy approval bound to the initiating identity, session, managed machine, operation, resource, exact arguments and expiry. The requester cannot waive an independent approval required by policy. Changing any bound value, losing authority or reusing the approval SHALL prevent execution. Approval authorizes one task and does not sign the user in again or assign them root.
 
-8.5 WHEN a local elevation request is refused, the result SHALL distinguish local elevation required from backend permission denied. An admitted request SHALL follow the existing receipt and privacy rules. Manual work SHALL NOT resume a refused request, produce a 3tched success receipt or count as a delegated execution. A fresh authorized, unprivileged observation MAY report the resulting state without attributing the change to 3tched.
+8.5 WHEN the tracker commits `Running` and current authority is established, only a protected local executor SHALL perform the approved operation with the minimum required privilege. The executor must verify the decision independently of the calling app and reject direct, stale or substituted requests. The chatbot and desktop agent SHALL remain unprivileged. No root shell, arbitrary command, reusable sudo authorization or password may be issued to them.
 
-8.6 WHILE I administer the backend, the system SHALL use only the authority in Requirement 7. A local `sudo` grant, successful authentication, expiry or revocation SHALL have no effect on backend grants. A backend administrator SHALL gain no right to change local OS policy. V1 excludes chatbot-driven local elevation, including management of `sudo` policy.
+8.6 WHEN reporting a decision, the system SHALL distinguish local denial, backend denial, rejected approval, accepted execution and confirmed outcome. Correlate the decision, requester, target, executor, operation and receipt under the existing disclosure rules. Success requires a matching receipt and observed local state. Apply 6.1 and 7.10 to uncertain outcomes and privacy. No passwords, authentication responses or reusable approvals belong in chat, logs or receipts.
+
+8.7 IF the door is unreachable, enforcement evidence expires or current policy cannot be established, the local guard SHALL deny new privileged changes without offline elevation, queued mutations or replay. Existing unprivileged applications remain usable. IF enforcement is lost or a bypass is discovered, 3tched SHALL withdraw managed status and privileged dispatch until enforcement is re-established.
+
+8.8 WHEN changing enforcement policy, disabling management or removing its protection, the system SHALL require a separately authorized governance change. Uninstalling the optional desktop app integration must leave protection intact. A denied user SHALL NOT be able to grant themselves authority, replace the guard or erase the decision record.
+
+8.9 WHERE a provider console, rescue boot, disk replacement or physical access can override the installed OS, the deployment SHALL document who controls that power. A desktop user who can exercise it independently is outside the managed guarantee. Recovery authority must be separated from routine users. After out-of-band recovery, the machine SHALL require renewed evidence before regaining managed status. Provider actions outside 3tched must never appear as approved 3tched operations.
+
+8.10 For the pilot, an authorized administrator SHALL be able to start and orderly-stop a designated, noncritical **local** system service through scoped, sealed methods and observe its process state. Use an isolated `gnoppix-local-pilot` service definition approved for this purpose, distinct from the host fixture `op-desktop-pilot`. This proposed fixture is not known to be installed. No forced stop, enablement, arbitrary service selection or host grant reuse is permitted.
 
 ## Acceptance scenarios
 
@@ -245,10 +254,12 @@ Use a separately installed Gnoppix XFCE session and an existing authorized ident
 | Authorize a start without inspection authority | The permitted receipt is visible. Process details remain private even if the provider returns status. The UI leaves process state unconfirmed. |
 | Reject a start or stop, then accept one with missing or contradictory status | The first is a visible failure. The second preserves the receipt outcome and shows unconfirmed or differing process state. |
 | Disconnect after submitting an administrative change in Personal mode | The original receipt and state are reconciled under current grants, or uncertainty remains visible. No duplicate action, shared ledger entry or vectorization occurs. |
-| Use an ordinary Linux account without `sudo` and an identity permitted to inspect a backend service | Local player control and authorized backend inspection work without a local elevation prompt. |
-| Request a privileged local change from chat and a rendered control with a valid `sudo` timestamp or a passwordless rule | Both stop before elevation. No prompt, command, credential capture, policy change or privileged effect occurs. The refusal identifies the Linux machine. |
-| Start the local component as root, then as an ordinary user eligible for `sudo` | The elevated instance refuses native access. The ordinary instance can use permitted session actions without inheriting root access. |
-| Complete a local task independently, let local authorization expire and reconnect | No refused action is replayed or credited to 3tched. Backend rights remain unchanged. A desktop-only identity still cannot administer backend services. |
+| Use a desktop-only identity, then a backend administrator without a managed Linux grant | Neither can change the protected local service. Permitted media and backend operations remain available independently. |
+| Deny the local change, then attempt the same change through terminal sudo, graphical elevation and direct privileged service access | The OS prevents the change. The service state is unchanged. An existing independent root session, usable sudo timestamp or passwordless exception disqualifies the machine from managed status. |
+| Authorize one local service start and then an orderly stop with separate approvals | Only the intended local process changes. Each operation has a distinct decision, receipt and matching observation. No root session is left behind. The backend fixture is unchanged. |
+| Replay approval, change the machine or arguments, revoke the grant or call the executor directly | No privileged effect occurs. A one-use authorization cannot be transferred or expanded. |
+| Disconnect the network, disable or remove the app agent, then reboot | Direct elevation remains blocked. Ordinary apps remain usable. No pending change runs on reconnect. |
+| Attempt to remove enforcement as the desktop user or regain management after an out-of-band recovery | Unauthorized removal fails. A recovered or independently root-accessible machine cannot claim managed status on the strength of login alone. |
 
 Physical Linux portability is a later trial outside V1 acceptance. Live two-workspace interaction waits for the streamed viewer. V1 still requires grant isolation and rejection of foreign targets without a working viewer.
 
@@ -258,8 +269,9 @@ Physical Linux portability is a later trial outside V1 acceptance. Live two-work
 - Follow the typed Rust input pattern in [the desktop plugin](../../../crates/op-plugins/src/state_plugins/browser_desktop.rs), including `#[serde(deny_unknown_fields)]`. Derive the target from trusted context. Reuse an existing sealed method only where its scope and semantics match.
 - Share the [Browser Desktop tasks 10, 12 and 13](../browser-desktop/tasks.md) rules for immediate invalidation on authority loss, actual session ownership and a bounded handoff with a pinned peer. Reuse common checks where their assumptions hold. The guest agent relies on a guest door and a `ContainerBound` mount. The Linux client cannot assume either. Design review must establish how the outbound agent connection binds to the same admitted session.
 - Keep Rust authorization, scoping and retry tests alongside their owning modules. Exercise real application behavior in the pilot. Existing tracker coverage can be run on request with `cargo test --locked --target x86_64-unknown-linux-gnu -p op-grpc-bridge --lib tracker_hub_tests`. That check alone cannot establish desktop behavior.
+- Reuse the exact-operation and single-use semantics of [task elevation](../../../crates/op-grpc-bridge/src/task_elevation.rs). Its current PAM check verifies the bridge host's root password. It does not prove authority on another Linux machine. Design must establish trusted local enforcement, approval delivery, revocation and recovery before enrollment. Never transfer either machine's root password or rely on the optional user agent as the enforcement boundary.
 - Development releases use `./dev-release.sh --apply` on antix1. Pilot scope includes packaging, opt-in installation and removal of the user-session agent on Gnoppix. This draft authorizes no actual installation, release, grant changes, new identity or tests.
 
 ## Owner review
 
-Review the proposed native-first delivery order, host runit scope and pilot fixtures. Local elevation stays in the user's own Linux tools. Actual machine identity, route evidence and safe service availability remain to be established before pilot acceptance.
+Review the proposed native-first delivery order, managed Linux boundary and separate local and backend service fixtures. Confirm who holds recovery authority for the pilot. Actual machine identity, route, enforcement and safe service availability remain to be established before pilot acceptance.
