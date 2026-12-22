@@ -1,6 +1,6 @@
 # Linux desktop integration — V1 requirements
 
-Spec `linux-desktop-integration`, source `.kiro/specs/linux-desktop-integration/` (requirements.md).
+Spec `linux-desktop-integration`, source `.kiro/specs/linux-desktop-integration/` (design.md, requirements.md).
 
 ## Introduction
 
@@ -43,4 +43,16 @@ The identity sled answers **who is calling**. The sealed operation, its admitted
 - `gnoppix-dev` is the proposed label for the separate XFCE machine. Use the existing WireGuard and Decoy login, then open `https://my.perspective.3tched.com/`. The committed sled must resolve to the one active, anchored demo container on antix1. Neither label selects a route. Record redacted evidence of the committed binding, non-subsidiary admission and a successful chat turn. If the records indicate subsidiary scope or are inconsistent, report a pilot setup mismatch. Do not change the identity or bypass admission.
 - For positive host acceptance, `gnoppix-demo` must hold the host resource grant for `antix1` and `op-desktop-pilot` plus the applicable method grants under 7.1b. This defines the required setup. The current binding, grants and route have not been verified on the live system.
 - Use an installed MPRIS player with a locally chosen sample and a second supported instance for ambiguity cases. For isolation cases use a second, separately authorized test identity with its own session. Supply only an opaque reference from the first session to the second. Never copy credentials or act as another user.
+
+## Design sections
+
+- Decision
+- 1. Login, discovery and the user interface (R1, R2.3, R3, R5)
+- 2. One admission decision and one execution location (R5, R7, R8.3)
+- 3. Linux connections through the identity door (R2, R5, R8)
+- 4. Native app integration (R2–R4, R6)
+- 5. Managed Linux enforcement (R8)
+- 6. Host service provider (R7)
+- 7. State, evidence and failure handling (R5–R8)
+- 8. Acceptance and release boundaries
 

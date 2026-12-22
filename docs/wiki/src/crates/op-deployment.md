@@ -39,8 +39,8 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-deployment/src/bin/release/inventory.rs`: Public: struct `Entry`, struct `Service`, struct `Inventory`, fn `normalized`, fn `service_name`, fn `protected`, fn `validate_targets`, fn `load`, fn `changed`.
 - `crates/op-deployment/src/bin/release/lifetime.rs`: Adapter for the pinned downstream Btrfs quiescent-destroy ABI. Public: fn `destroy`.
 - `crates/op-deployment/src/bin/release/loggers.rs`: Public: fn `plan`, fn `commit_original_receipts`, fn `apply`, fn `cleanup_created`.
-- `crates/op-deployment/src/bin/release/mod.rs`: Public: fn `run`.
 - `crates/op-deployment/src/bin/release/model.rs`: Public: STATE `&str`, LOCK `&str`, READY `&str`, APPROVAL `&str`, RELEASE_BASE `&str`, GOLDEN `&str`, SEND `&str`, SEND_ORPHANED `&str`, RESET_PLAN `&str`, GRAPH `&str`, SHIPPED `&str`, PERSISTED `&str`, and 26 more.
+- `crates/op-deployment/src/bin/release/mod.rs`: Public: fn `run`.
 - `crates/op-deployment/src/bin/release/mounts.rs`: Public: struct `Mount`, fn `table`, fn `parent`, fn `verify_parent`, fn `visible`, struct `Candidate`, fn `build`, fn `switch`, fn `revert`.
 - `crates/op-deployment/src/bin/release/preserve.rs`: Public: struct `Approval`, fn `approval`, fn `fingerprint`, fn `plan_hooks`, fn `apply_hooks`, fn `plan`, fn `apply`, fn `links`, enum `RestorePhase`, fn `restore`.
 - `crates/op-deployment/src/bin/release/recovery.rs`: Public: fn `report_failure`, fn `revert_activation`, fn `recover`.
