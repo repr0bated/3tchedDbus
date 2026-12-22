@@ -233,6 +233,13 @@ and derived session of the configured service and accepts no name argument.
 Neither command can change an identity's role, replace a binding or upgrade
 an existing guest.
 
+Both commands hold the enabled runit owners of the new instance
+(`incus-ct-<name>`, and `chatbot-identity` for the control plane) before the
+placeholder exists, so nothing starts it before its root is composed. They
+resume when `START=1` starts the instance. Without `START=1`, or after a
+failure, they stay down: start them with `sudo sv up <service>` once the
+instance is complete.
+
 For Malkovich, pin a dedicated clean Ubuntu 26.04 Resolute image using
 these root-owned `0600` files under `/etc/op-dbus/env/`:
 
