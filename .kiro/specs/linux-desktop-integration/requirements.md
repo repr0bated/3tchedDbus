@@ -39,9 +39,13 @@ The identity sled answers **who is calling**. The sealed operation, its admitted
 
 ### Pilot setup
 
-- `gnoppix-dev` is the proposed label for the separate XFCE machine. It is not a verified hostname or an identity selector. Use the existing WireGuard and Decoy login for the Gnoppix evaluation identity (`gnoppix-demo`), then open `https://my.perspective.3tched.com/`. The expected destination is that identity's one active, anchored container on antix1 as resolved from the committed sled at login. The label is for the operator only. Record a redacted route and chat receipt for acceptance. No hostname, identity binding, grant or successful route is assumed from this draft.
+- **`gnoppix-demo` is the non-subsidiary human identity for the pilot.** Its one container is the requesting identity for chat, native control and authorized host administration. Subsidiary workflows are outside the demo. No second identity, role switch or borrowed control-plane authority is required.
+- `gnoppix-dev` is the proposed label for the separate XFCE machine. Use the existing WireGuard and Decoy login, then open `https://my.perspective.3tched.com/`. The committed sled must resolve to the one active, anchored demo container on antix1. Neither label selects a route. Record redacted evidence of the committed binding, non-subsidiary admission and a successful chat turn. If the records indicate subsidiary scope or are inconsistent, report a pilot setup mismatch. Do not change the identity or bypass admission.
+- For positive host acceptance, `gnoppix-demo` must hold the host resource grant for `antix1` and `op-desktop-pilot` plus the applicable method grants under 7.1b. This defines the required setup. The current binding, grants and route have not been verified on the live system.
 - Use an installed MPRIS player with a locally chosen sample and a second supported instance for ambiguity cases. For isolation cases use a second, separately authorized test identity with its own session. Supply only an opaque reference from the first session to the second. Never copy credentials or act as another user.
 - Reserve `op-desktop-pilot` as a proposed noncritical host runit test service in an isolated pilot environment. It must have no production dependents and an approved installed definition. If it is absent, mark lifecycle acceptance blocked. Do not select a live service as a replacement.
+
+**Managed image precondition.** The standalone Gnoppix image must exclude unrestricted passwordless sudo and equivalent independent elevation paths for the desktop user. The [Browser Desktop sudo rule](../../../deploy/workspace-desktop/gnoppix-sudoers) is installed by the [streamed guest overlay](../../../deploy/workspace-desktop/stage-agent.sh) and stays scoped to that guest. Do not apply the overlay to the standalone pilot. If the standalone image already has an equivalent rule, managed acceptance is blocked until an authorized image change disables it and the effective policy passes the denial scenarios. This draft grants no permission to alter either installation.
 
 **V1 governance covers the running Linux installation.** If the desktop user can repeat a denied system change through another privilege path inside that OS, it fails Requirement 8. Chat and permitted backend administration remain usable from an unmanaged installation.
 
@@ -203,7 +207,9 @@ Local `login1` observations use the Linux machine's system bus solely for sessio
 
 7.1a WHERE the pilot refers to a backend service, the [platform dispatcher](../../../crates/op-grpc-bridge/src/runtime_platform.rs) SHALL use the [host runit adapter](../../../crates/op-plugins/src/state_plugins/service/methods.rs) on antix1 only for a caller with an admitted host route. The existing [subsidiary dispatch](../../../crates/op-grpc-bridge/src/runtime_guest.rs) stays guest-scoped. IF the caller resolves to a subsidiary or host scope cannot be established, the backend host action SHALL be unavailable. A missing guest binding is never permission to fall through to the host.
 
-7.1b The pilot SHALL add an explicit host resource check for `cap.service.host.access@v1` scoped to the approved host and service, in addition to the applicable inspection, run or shutdown grant. This is a new admission requirement, not an existing routing switch. It SHALL NOT override subsidiary isolation. Browser access alone does not demonstrate a usable host administration route.
+7.1b WHEN resolving a backend host action under 5.5, the bridge SHALL admit the host location only if the initiating identity has a valid non-subsidiary host route, the new `cap.service.host.access@v1` grant for that exact host and service, and the requested method's capability under 7.3 or 7.5–7.5a. The resource grant restricts an eligible route and cannot create one. IF any condition fails, the bridge SHALL deny the host action before confirmation without disclosing or attempting another location.
+
+7.1c WHEN revalidating under 5.6, the bridge SHALL repeat those checks for the same requester and resource before any direct or delegated execution. Delegation cannot supply missing eligibility or grants. Design shall specify how the bridge enforces both checks alongside the existing single `required_capability` in [MethodDecl](../../../crates/op-state-store/src/plugin_schema.rs).
 
 7.2 WHEN I inspect an authorized resource, I SHALL be able to review its committed state, available diagnostics and permitted operation outcomes. This includes services, identity containers, plugin availability and configuration where exposed through my mounted namespace. Missing or stale observations SHALL be identified as unavailable or stale. Secret values, credentials and other identities' private state SHALL remain undisclosed.
 
@@ -257,12 +263,16 @@ Local `login1` observations use the Linux machine's system bus solely for sessio
 
 8.10 The pilot SHALL declare the following new typed methods and capabilities in the `linux_desktop` plugin under `crates/op-plugins/src/state_plugins/`. The only privileged mutations in V1 are start and orderly stop of the approved `gnoppix-local-pilot.service` on the managed Gnoppix machine. This proposed noncritical fixture must be provisioned separately. No forced stop, enablement, arbitrary service selection or host grant reuse is permitted.
 
-| Sealed method | Required capability | Local result or effect |
+All four methods SHALL accept only a closed empty input object `{}`. The trusted binding in 8.3a supplies the installation, executor and approved unit. Reject extra fields, including a caller-supplied unit, location, command, argument list or force flag. The tracker supplies operation context and correlates approvals and receipts separately from method arguments.
+
+| Sealed method | Required capability | Typed result |
 |---|---|---|
-| `linux_desktop.get_enforcement_state` | `cap.linux.desktop.governance.read@v1` | Read current protection status from the bound local guard |
-| `linux_desktop.inspect_service` | `cap.linux.desktop.service.inspect@v1` | Observe the approved local unit's process state |
-| `linux_desktop.start_service` | `cap.linux.desktop.service.start@v1` | Request start of that unit |
-| `linux_desktop.stop_service` | `cap.linux.desktop.service.stop@v1` | Request orderly stop of that unit |
+| `linux_desktop.get_enforcement_state` | `cap.linux.desktop.governance.read@v1` | `EnforcementState` with `managed` (boolean), `evidence` (`current`, `stale` or `unavailable`) and `binding_revision` (unsigned integer) |
+| `linux_desktop.inspect_service` | `cap.linux.desktop.service.inspect@v1` | `LocalServiceState` with `unit` (fixed string `gnoppix-local-pilot.service`), `active_state` and `sub_state` (strings from the local supervisor) |
+| `linux_desktop.start_service` | `cap.linux.desktop.service.start@v1` | `LocalServiceAction` with `action` fixed to `start` and `disposition` fixed to `accepted` |
+| `linux_desktop.stop_service` | `cap.linux.desktop.service.stop@v1` | `LocalServiceAction` with `action` fixed to `stop` and `disposition` fixed to `accepted` |
+
+These are successful method results. Only current evidence of enforced policy permits `managed=true`. A rejected operation returns a typed error. Missing or inconclusive evidence of execution follows 6.1. An accepted mutation discloses no process details and requires separately authorized inspection for confirmation.
 
 8.10a WHEN the approved executor acts on the Gnoppix pilot unit, it SHALL use `org.freedesktop.systemd1` on that installation's system bus. Only the protected executor may perform the privileged effect. The [existing guest adapter](../../../crates/op-plugins/src/bin/op-guest-backend/service.rs) is a reference for systemd behavior and cannot reach this machine. IF the designated supervisor or unit is absent, the operation SHALL fail without contacting antix1's runit provider or a guest supervisor.
 
@@ -270,7 +280,7 @@ Local `login1` observations use the Linux machine's system bus solely for sessio
 
 ## Acceptance scenarios
 
-Use a separately installed Gnoppix XFCE session and an existing authorized identity. For playback, the demonstrator chooses a local sample in the player. No media transfer is required.
+Use the standalone Gnoppix XFCE session and the non-subsidiary `gnoppix-demo` identity for the positive path. Use separately prepared grant profiles for denial cases. Subsidiary isolation is a separate regression case and does not require making the demo a subsidiary. For playback, the demonstrator chooses a local sample in the player. No media transfer is required.
 
 | Scenario | Evidence required for acceptance |
 |---|---|
@@ -288,7 +298,8 @@ Use a separately installed Gnoppix XFCE session and an existing authorized ident
 | Remove access to the session bus, then restore it and try an absent player, an installed but inactive player and two matching active players | The response distinguishes an unavailable desktop, unsupported app, no active instance and a request to choose between permitted players. No substitution or unsolicited launch occurs. |
 | Ask to start an ambiguous local or backend target, then pause one explicitly identified local player | Ambiguity causes no effect. The reversible local action identifies its scope and needs no extra confirmation. |
 | Let an app reply time out and withhold the receipt | Chat reports uncertainty with the operation reference. Later state alone does not establish success. No replay occurs. |
-| Inspect the backend on Gnoppix with native access off | An inspection-only administrator can use `service.inspect` in chat and the rendered view but cannot start or stop services. A desktop-only user cannot enumerate protected resources. |
+| Inspect `op-desktop-pilot` from Gnoppix with native access off | With host resource and inspection grants only, `gnoppix-demo` can read host process state from chat and rendered controls. It cannot start or stop the service. A desktop-only user cannot enumerate protected resources. |
+| Remove the host resource grant but retain the method grant, then reverse the grants | Neither grant alone permits host inspection. No service details or alternative targets are disclosed. Revocation after confirmation also blocks execution. |
 | Request start and orderly stop of a designated noncritical backend service from both chat and rendered controls | Each requires its own confirmation. Each completed change has a distinct receipt and matching process observation. A similarly named local process stays untouched. A running process is never labelled healthy. |
 | Cancel a start, revoke a stop grant after confirmation, then submit a forced variant of a confirmed orderly stop with a valid shutdown grant | Each attempt is blocked before dispatch, including the forced variant submitted outside the UI. |
 | Look up a nonexistent service in scope and a protected service outside scope | The first reports unknown service. The second discloses no existence information. Neither service is changed. |
@@ -296,10 +307,17 @@ Use a separately installed Gnoppix XFCE session and an existing authorized ident
 | Reject a start or stop, then accept one with missing or contradictory status | The first is a visible failure. The second preserves the receipt outcome and shows unconfirmed or differing process state. |
 | Disconnect after submitting an administrative change in Personal mode | The original receipt and state are reconciled under current grants, or uncertainty remains visible. No duplicate action, shared ledger entry or vectorization occurs. |
 | Use a desktop-only identity, then a backend administrator without a managed Linux grant | Neither can change the protected local service. Permitted media and backend operations remain available independently. |
+| Give only `cap.linux.desktop.governance.read@v1`, then only `cap.linux.desktop.service.inspect@v1`, then both | Each grant permits only its own read. With both, the guard state and fixed unit state are visible. All three profiles deny start and stop without a supervisor mutation. |
+| Supply a different unit, machine, executor or force flag to a local method | Schema validation rejects the request before provider dispatch, even with valid grants for the bound unit. |
+| Evaluate the standalone image with an effective unrestricted passwordless rule | Managed acceptance fails regardless of the account name or the source of the rule. The streamed guest configuration is unchanged. |
+| Try `su` and direct root login through SSH and the local OS console as the pilot user | No root session is obtained. Existing independent root access fails managed acceptance. |
+| Check effective primary, supplementary and inherited group privileges, including access to privileged control sockets | No group gives the pilot user independent system modification rights. A profile that grants such access fails managed acceptance even without sudo. |
+| Attempt to alter the protected service unit, drop-ins, executable or environment inputs as the pilot user | The user cannot write or replace them, directly or through writable parent directories or group permissions. A user-modifiable privileged definition fails managed acceptance. |
 | Deny the local change, then attempt the same change through terminal sudo, graphical elevation and direct privileged service access | The OS prevents the change. The service state is unchanged. An existing independent root session, usable sudo timestamp or passwordless exception disqualifies the machine from managed status. |
 | Authorize one local service start and then an orderly stop with separate approvals | Only the intended local process changes. Each operation has a distinct decision, receipt and matching observation. No root session is left behind. The backend fixture is unchanged. |
 | Replay approval, change the machine or arguments, revoke the grant or call the executor directly | No privileged effect occurs. A one-use authorization cannot be transferred or expanded. |
-| Present the same service name in local, guest and host scopes | Chat clarifies an ambiguous request. An explicit action, its receipt and its state observation refer to only the authorized location. A guest-scoped caller cannot redirect a request to the host. |
+| Ask “Start the pilot service” with permission for both the local and host pilot services | Chat asks which authorized service is intended before confirmation. The action, receipt and observation agree on the selected location. |
+| In a separate subsidiary isolation case, use a guest service whose name matches a host service | The guest-scoped caller cannot redirect the operation to the host or learn whether the host service exists. No host effect occurs. |
 | Remove the desktop agent, then replace the protected executor after confirmation | Native player access ends. The OS guard remains active. Neither executor can use the earlier approval, and a delayed response cannot update the replacement's state. |
 | Disconnect the network, disable or remove the app agent, then reboot | Direct elevation remains blocked. Ordinary apps remain usable. No pending change runs on reconnect. |
 | Attempt to remove enforcement as the desktop user | The running OS denies removal. Closing the desktop agent does not restore direct sudo access. |
