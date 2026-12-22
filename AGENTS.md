@@ -399,6 +399,7 @@ Seal through the `snowball` plugin as Malkovich, using the configured control-pl
   `deploy/scripts/3tchedfs-invoke.sh snowball seal_report '{"run_id":"…","agent":"…","task":"…","status":"done|blocked|partial","summary":"…","commits":["<sha>"],"next":"…"}' --confirm-side-effects`
 - Text fields are capped at 16 KiB, names at 512 bytes, commits at 64. Never put a secret, SID1 or the sled genesis in any field.
 - **Read** with `deploy/scripts/3tchedfs-invoke.sh snowball list_seals '{"limit":50}'` (optional `run_id`), or on the Seals view of the chatbot canvas. Each run shows its report with its tool calls under it.
+- **Signatures:** once an identity has its perspective key (`deploy/provisioning/README.md`, Perspective key), the host bridge signs each of its seals with it, and `list_seals` shows each entry as verified, unsigned or invalid. Seals made before the key was installed stay unsigned.
 
 ## Owner rules carried from the retired HANDOFF
 

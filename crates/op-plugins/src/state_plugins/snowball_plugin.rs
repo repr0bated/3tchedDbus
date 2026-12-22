@@ -241,6 +241,32 @@ pub struct ListSealsInput {
     pub limit: Option<u32>,
 }
 
+/// A seal's signature by the sealing identity's perspective key: the
+/// Decoy-signed binding (PKB1, standard base64) that ties the perspective key to
+/// the identity's WireGuard key, the ledger operation it was signed for, and
+/// the Ed25519 signature (standard base64) over the seal and that operation.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("x-oscal-subid" = "sch.service.snowball.seal-signature@v1"))]
+pub struct SealSignature {
+    pub binding: String,
+    pub operation_id: String,
+    pub signature: String,
+}
+
+/// Whether a listed seal is signed, and whether its signature verifies.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "status", rename_all = "snake_case")]
+#[schemars(extend("x-oscal-subid" = "obs.service.snowball.seal-signature-status@v1"))]
+pub enum SignatureStatus {
+    /// Sealed before the identity had a perspective key.
+    Unsigned,
+    /// Signed by the perspective key the Decoy bound to the sealing identity.
+    Verified { perspective_pubkey: String },
+    /// Signed, but the signature, its binding or its identity does not check.
+    Invalid { reason: String },
+}
+
 /// One seal with the ledger event it is bound to.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[schemars(extend("x-oscal-subid" = "sch.service.snowball.sealed-entry@v1"))]
@@ -254,6 +280,7 @@ pub struct SealedEntry {
     pub actor_id: String,
     pub operation_id: String,
     pub seal: Seal,
+    pub signature: SignatureStatus,
 }
 
 /// One agent run: its report (once sealed) and its tool calls, oldest first.
@@ -291,6 +318,10 @@ pub struct SnowballState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-oscal-subid" = "obs.software.snowball.seal@v1"))]
     pub seal: Option<Seal>,
+    /// The perspective-key signature of `seal`, when the identity has a key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-oscal-subid" = "obs.software.snowball.seal-signature@v1"))]
+    pub seal_signature: Option<SealSignature>,
 }
 
 pub struct SnowballPlugin {
@@ -322,6 +353,7 @@ impl SnowballPlugin {
             status: status.to_string(),
             base_path: self.base_path.display().to_string(),
             seal: None,
+            seal_signature: None,
         })
     }
 }

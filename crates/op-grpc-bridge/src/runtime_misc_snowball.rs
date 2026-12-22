@@ -9,13 +9,15 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
+use base64::Engine as _;
 use op_plugins::state_plugins::{
     project::{ChatMode, ResolvedChatContext},
     snowball_plugin::{
         AuditEventRecord, EvidenceMatch, ListSealsInput, ListSealsOutput, QueryEventsInput,
         QueryEventsOutput, SEAL_FIELD_LIMIT, SEAL_TEXT_LIMIT, SearchOwnEventsInput,
-        SearchOwnEventsOutput, Seal, SealReceipt, SealReport, SealToolCall, SealedEntry,
-        SealedRun, SnowballPlugin, VerifyChainInput, VerifyChainOutput,
+        SearchOwnEventsOutput, Seal, SealReceipt, SealReport, SealSignature, SealToolCall,
+        SealedEntry, SealedRun, SignatureStatus, SnowballPlugin, VerifyChainInput,
+        VerifyChainOutput,
     },
 };
 use serde_json::{Value, json};
@@ -49,8 +51,8 @@ pub(super) async fn dispatch(
         "query_events" => (query(ctx, decode(args)?).await?, BackendStateUpdate::Unchanged),
         "verify_chain" => (verify(ctx, decode(args)?).await?, BackendStateUpdate::Unchanged),
         "search_own_events" => (search(ctx, decode(args)?).await?, BackendStateUpdate::Unchanged),
-        "seal_report" => seal(Seal::Report(checked_report(decode(args)?)?)).await?,
-        "seal_tool_call" => seal(Seal::ToolCall(checked_tool_call(decode(args)?)?)).await?,
+        "seal_report" => seal(ctx, Seal::Report(checked_report(decode(args)?)?)).await?,
+        "seal_tool_call" => seal(ctx, Seal::ToolCall(checked_tool_call(decode(args)?)?)).await?,
         "list_seals" => (list_seals(ctx, decode(args)?).await?, BackendStateUpdate::Unchanged),
         _ => return Err(RuntimeError::unsupported("undeclared Snowball method")),
     };
@@ -116,11 +118,111 @@ fn checked_tool_call(call: SealToolCall) -> Result<SealToolCall, RuntimeError> {
     Ok(call)
 }
 
-async fn seal(seal: Seal) -> Result<(Value, BackendStateUpdate), RuntimeError> {
+type DecoyTrust = HashMap<String, ed25519_dalek::VerifyingKey>;
+
+fn decoy_trust() -> Result<DecoyTrust> {
+    let path = std::env::var("OP_DECOY_TRUST_STORE")
+        .unwrap_or_else(|_| crate::oracle_assertion::DEFAULT_DECOY_TRUST_STORE.into());
+    op_identity::issued_identity::parse_trust_store(
+        &std::fs::read(&path).with_context(|| format!("reading {path}"))?,
+    )
+}
+
+/// Sign with the caller's perspective key, read from its identity volume.
+/// `None` until the identity's key has been handed over; a key that is present
+/// but does not verify refuses the seal instead of sealing it unsigned.
+fn sign_seal(session: &str, operation_id: &str, payload: &[u8]) -> Result<Option<SealSignature>> {
+    use op_identity::perspective;
+    let volume = match crate::runtime_cognitive::identity_volume(session) {
+        Ok(volume) => volume,
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    if !volume.join(perspective::KEY_FILE).try_exists()?
+        && !volume.join(perspective::BINDING_FILE).try_exists()?
+    {
+        return Ok(None);
+    }
+    let wireguard = std::fs::read_to_string(volume.join("wireguard_pubkey"))
+        .context("identity volume has no wireguard_pubkey")?;
+    let wireguard = wireguard.trim();
+    ensure!(
+        op_identity::session::derive_session_id(wireguard) == session,
+        "identity volume WireGuard key does not derive its session"
+    );
+    let perspective = perspective::load(&volume, &decoy_trust()?, wireguard)?
+        .context("perspective key disappeared while signing")?;
+    let signature = perspective.sign(operation_id, payload)?;
+    Ok(Some(SealSignature {
+        binding: perspective.binding.to_base64()?,
+        operation_id: operation_id.to_owned(),
+        signature: base64::engine::general_purpose::STANDARD.encode(signature),
+    }))
+}
+
+/// Check a listed seal's signature against the Decoy trust store, the ledger
+/// operation it was published under and the identity that sealed it.
+fn signature_status(
+    state: &Value,
+    seal: &Seal,
+    operation_id: &str,
+    actor_id: &str,
+    trust: &Result<DecoyTrust, String>,
+) -> SignatureStatus {
+    let Some(value) = state.get("seal_signature").filter(|value| !value.is_null()) else {
+        return SignatureStatus::Unsigned;
+    };
+    let invalid = |reason: String| SignatureStatus::Invalid { reason };
+    let check = || -> Result<String> {
+        let signed: SealSignature =
+            serde_json::from_value(value.clone()).context("seal signature is malformed")?;
+        let trust = trust.as_ref().map_err(|error| anyhow::anyhow!("{error}"))?;
+        let binding =
+            op_identity::perspective::PerspectiveBinding::verify_signed_base64(&signed.binding, trust)?;
+        ensure!(
+            op_identity::session::derive_principal_id(&binding.wireguard_pubkey) == actor_id,
+            "the perspective key belongs to another identity than the one that sealed it"
+        );
+        ensure!(
+            signed.operation_id == operation_id,
+            "signed for another ledger operation"
+        );
+        let signature = base64::engine::general_purpose::STANDARD
+            .decode(signed.signature.as_bytes())
+            .context("seal signature is not standard base64")?;
+        op_identity::perspective::verify_seal(
+            &binding,
+            &signed.operation_id,
+            &serde_json::to_vec(seal)?,
+            &signature,
+        )?;
+        Ok(binding.perspective_pubkey_base64())
+    };
+    match check() {
+        Ok(perspective_pubkey) => SignatureStatus::Verified { perspective_pubkey },
+        Err(error) => invalid(format!("{error:#}")),
+    }
+}
+
+async fn seal(ctx: &BackendContext<'_>, seal: Seal) -> Result<(Value, BackendStateUpdate), RuntimeError> {
     let mut state = SnowballPlugin::new()
         .read_live()
         .await
         .map_err(RuntimeError::before_effect)?;
+    let session = ctx.caller.session_id.clone();
+    let operation_id = ctx.operation_id.to_string();
+    let payload = serde_json::to_vec(&seal)?;
+    let signature =
+        tokio::task::spawn_blocking(move || sign_seal(&session, &operation_id, &payload))
+            .await
+            .map_err(|error| RuntimeError::before_effect(error.into()))?
+            .map_err(RuntimeError::before_effect)?;
     let receipt = SealReceipt {
         run_id: seal.run_id().to_owned(),
         kind: match &seal {
@@ -130,6 +232,7 @@ async fn seal(seal: Seal) -> Result<(Value, BackendStateUpdate), RuntimeError> {
         .into(),
     };
     state.seal = Some(seal);
+    state.seal_signature = signature;
     Ok((
         serde_json::to_value(receipt)?,
         BackendStateUpdate::Replace(serde_json::to_value(state)?),
@@ -159,6 +262,7 @@ async fn list_seals(ctx: &BackendContext<'_>, input: ListSealsInput) -> Result<V
     .await
     .map_err(|error| RuntimeError::backend(error.into()))?
     .map_err(RuntimeError::backend)?;
+    let trust = decoy_trust().map_err(|error| format!("decoy trust store unreadable: {error:#}"));
     // Runs in order of their latest sealed event; entries oldest first.
     let mut runs: Vec<(u64, SealedRun)> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
@@ -175,6 +279,13 @@ async fn list_seals(ctx: &BackendContext<'_>, input: ListSealsInput) -> Result<V
             continue;
         }
         let event = publication.event;
+        let signature = signature_status(
+            &publication.state,
+            &seal,
+            &publication.operation_id,
+            &event.actor_id,
+            &trust,
+        );
         let entry = SealedEntry {
             event_id: event.event_id,
             timestamp: rfc3339(event.timestamp.seconds, event.timestamp.nanos)
@@ -184,6 +295,7 @@ async fn list_seals(ctx: &BackendContext<'_>, input: ListSealsInput) -> Result<V
             actor_id: event.actor_id,
             operation_id: publication.operation_id,
             seal,
+            signature,
         };
         let slot = *index.entry(entry.seal.run_id().to_owned()).or_insert_with(|| {
             runs.push((

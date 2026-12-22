@@ -263,6 +263,7 @@ does not replace the sealed control-plane identity owner.
 | 3 | `30-provision-container.sh new <pubkey> <iid1> [NAME]` | Ordinary creation with approved distro, common runtime, writable root, identity sled, labels and devices. |
 | 3 | `30-provision-container.sh new-control-plane <pubkey> <iid1>` | Configured service only: Malkovich, dedicated Ubuntu pins and common runtime. |
 | 3 | `30-provision-container.sh complete <NAME>` | Verify an existing sled, set labels and add missing devices. Not for [legacy device migration](#stopped-guest-migration-operator-only). |
+| 3a | `32-install-perspective.sh <NAME> <DIR>` | Install the identity's [perspective key](#perspective-key) once, for a new or existing container. |
 | 3b | [Same-instance runtime upgrade](#same-instance-runtime-upgrade) | Stage a private successor; only the bound identity may request cutover. |
 | 3c | `sv/threetched-gateway` | **Host, before any bridge**: zero claw (`threetched`) in gateway mode on root-exclusive `127.0.0.1:844`. Pairing is off; do not issue a gateway token. |
 | 4 | `START=1 …` / `incus start <NAME>` | Start only through the authorized owner. Guest mounts bind with `CallerV1.BindCurrentContainer` before serving the browser carrier. |
@@ -432,9 +433,31 @@ unprivileged, no nesting, `boot.autostart=false`, `raw.lxc`: `lxc.uts.name = <se
 `session_id`, `issued_identity.iid1` (decoy-minted, delivered over WARP), `sealed_id`
 (SID1 installed by `op-identity-accept`), `ledger/` (written by the host bridge),
 `memory/cozo` (personal memory + soul; opened only by the host bridge, never by the container),
-`wireguard_pubkey` (public key; written by step 3 `new`). Nothing is minted on antix1:
+`wireguard_pubkey` (public key; written by step 3 `new`), `perspective.key` and
+`perspective.binding` (step 3a; read only by the host bridge). Nothing is minted on antix1:
 a new container needs its IID1 from the decoy (`op-decoy-issuer`, which seals the NextDNS
 profile and device in; device defaults to the session id).
+
+### Perspective key
+
+The perspective key is the identity's Ed25519 signing key, derived once from the
+same secret as its WireGuard key (`crates/op-identity/src/perspective.rs`). The
+host bridge signs that identity's Snowball seals with it; the Decoy is not in the
+runtime path. Existing containers keep their key, session and sled.
+
+For the control-plane chatbot, whose identity is the Decoy's WireGuard server key:
+
+1. On the Decoy, as root, once: `op-decoy-issuer issue-perspective --out DIR`.
+   It writes `perspective.key` and `perspective.binding` (0600) and prints the
+   WireGuard and perspective public keys.
+2. Move DIR to antix1 over the same private path as an IID1, root-owned 0600.
+3. On antix1, as root: `32-install-perspective.sh Malkovich DIR`. It verifies the
+   pair against the decoy trust store and the container's key, installs it into
+   the identity volume and never replaces a different pair. Remove DIR after.
+
+A user identity's WireGuard secret is on the user's device, so its perspective
+key is derived there from the same seed; the Decoy cannot derive it. Until a
+container has a key its seals are listed as unsigned.
 
 ### NextDNS
 

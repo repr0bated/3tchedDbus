@@ -164,23 +164,29 @@ struct PersonalMemory {
     tool: MemoryTool,
 }
 
-/// `<pool>/custom/default_identity-<session>/memory/cozo`: the existing
-/// identity volume (attached to the container read-only at /agent/user and
-/// written only by the host bridge), same contract as the sled ledger.
-fn personal_store_path(session: &str) -> anyhow::Result<PathBuf> {
+/// `<pool>/custom/default_identity-<session>`: the identity volume, attached
+/// to the container read-only at /agent/user and written only by the host
+/// bridge. Its `session_id` file must name the session.
+pub(crate) fn identity_volume(session: &str) -> anyhow::Result<PathBuf> {
     let parsed = uuid::Uuid::parse_str(session).context("session id is not a UUID")?;
     ensure!(parsed.to_string() == session, "session id is not canonical");
     let pool = std::env::var("OP_CONTAINER_POOL").unwrap_or_else(|_| "3tched-pool".into());
     let volume = PathBuf::from(format!(
         "/var/lib/incus/storage-pools/{pool}/custom/default_identity-{session}"
     ));
-    let stored = std::fs::read_to_string(volume.join("session_id")).with_context(|| {
-        format!("identity volume identity-{session} is absent; personal memory has no store")
-    })?;
+    let stored = std::fs::read_to_string(volume.join("session_id"))
+        .with_context(|| format!("identity volume identity-{session} is absent"))?;
     ensure!(
         stored.trim() == session,
         "identity volume session_id differs from its name"
     );
+    Ok(volume)
+}
+
+/// `<identity volume>/memory/cozo`, same contract as the sled ledger.
+fn personal_store_path(session: &str) -> anyhow::Result<PathBuf> {
+    let volume = identity_volume(session)
+        .with_context(|| format!("personal memory has no store for identity-{session}"))?;
     let memory = volume.join("memory");
     std::fs::DirBuilder::new()
         .mode(0o700)

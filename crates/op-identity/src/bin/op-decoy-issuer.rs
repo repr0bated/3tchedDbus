@@ -669,10 +669,93 @@ fn issue_identity() -> Result<()> {
     Ok(())
 }
 
+/// `op-decoy-issuer issue-perspective --out DIR [--iface I] [--key F] [--key-id ID]`
+///
+/// One-shot, run once per identity: derive the perspective key from the
+/// interface's own WireGuard private key (the control-plane chatbot's
+/// identity), sign its PKB1 binding with the Decoy key, and write
+/// `DIR/perspective.key` and `DIR/perspective.binding` (0600, never replaced)
+/// for the host to install into that identity's volume. Prints only the
+/// WireGuard and perspective public keys. Peers' private keys are not here:
+/// a user identity's perspective key is derived on the user's device.
+fn issue_perspective() -> Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+    use op_identity::perspective::{self, PerspectiveBinding};
+    let out = PathBuf::from(arg("--out").context("--out is required")?);
+    let iface = arg("--iface").unwrap_or_else(|| DEFAULT_IFACE.to_string());
+    let output = Command::new("wg")
+        .args(["show", &iface, "private-key"])
+        .output()
+        .context("running `wg show private-key`")?;
+    if !output.status.success() {
+        bail!("`wg show {iface} private-key` failed");
+    }
+    let mut text = String::from_utf8(output.stdout).context("WireGuard private key is not text")?;
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(text.trim())
+        .context("WireGuard private key is not base64");
+    text.clear();
+    let mut secret: [u8; 32] = raw?
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("WireGuard private key is not 32 bytes"))?;
+    let wireguard_pubkey = perspective::wireguard_public(&secret);
+    anyhow::ensure!(
+        wireguard_keys(&iface)?.first() == Some(&wireguard_pubkey),
+        "the private key of {iface} does not match its public key"
+    );
+    let key = perspective::derive(&secret);
+    secret.fill(0);
+    let decoy_key =
+        load_signing_key(&PathBuf::from(arg("--key").unwrap_or_else(|| DEFAULT_KEY_PATH.to_string())))?;
+    let key_id = match arg("--key-id") {
+        Some(id) => id,
+        None => std::fs::read_to_string(DEFAULT_KEY_ID_PATH)
+            .context("reading key id")?
+            .trim()
+            .to_string(),
+    };
+    let binding = PerspectiveBinding::issue(
+        &decoy_key,
+        &key_id,
+        &wireguard_pubkey,
+        key.verifying_key(),
+        chrono::Utc::now().timestamp(),
+    )?;
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(&out)
+        .with_context(|| format!("creating {}", out.display()))?;
+    for (name, contents) in [
+        (
+            perspective::KEY_FILE,
+            base64::engine::general_purpose::STANDARD.encode(key.to_bytes()),
+        ),
+        (perspective::BINDING_FILE, binding.to_base64()?),
+    ] {
+        let path = out.join(name);
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .with_context(|| format!("creating {} (an existing one is never replaced)", path.display()))?;
+        file.write_all(contents.as_bytes())?;
+        file.write_all(b"\n")?;
+        file.sync_all()?;
+    }
+    println!("{wireguard_pubkey} {}", binding.perspective_pubkey_base64());
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     if std::env::args().nth(1).as_deref() == Some("issue-identity") {
         return issue_identity();
+    }
+    if std::env::args().nth(1).as_deref() == Some("issue-perspective") {
+        return issue_perspective();
     }
     if std::env::args().nth(1).as_deref() == Some("verifying-key") {
         // Public half only, for the receivers' decoy trust store.
