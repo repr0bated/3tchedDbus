@@ -390,7 +390,9 @@ pub async fn authorize_transport(
     Ok(())
 }
 
-pub(crate) async fn plugin_call(
+/// Send a mounted operation over an already established plugins connection.
+/// The bus owner independently enforces the sender binding and operation grant.
+pub async fn plugin_call(
     connection: &zbus::Connection,
     plugin_id: &str,
     method_name: &str,

@@ -9,7 +9,8 @@
 //!   host root's `Bind(session)`), then uses the same connection for
 //!   publication, duplex streams and native-generation admission.
 //! - `org.opdbus.v1.PluginV1` at `/org/opdbus/v1/plugins/{id}`: the sealed
-//!   methods, admitted only for a sender bound above.
+//!   methods. A hosted login uses the bridge's own unique sender and the
+//!   one-shot binding already consumed by its mounted descriptor.
 //!
 //! The bus lets container root in without a uid: it authenticates ANONYMOUS,
 //! because a container's root is a remapped uid on the host. Authority never
@@ -34,7 +35,8 @@ use tokio::sync::{Semaphore, oneshot};
 use tokio::task::JoinHandle;
 use zbus::message::Header;
 
-use crate::runtime::{Runtime, RuntimeError};
+use crate::runtime::{Runtime, RuntimeError, RuntimeResult, VerifiedCaller};
+use op_plugins::state_plugins::tls::{LOGIN, PLUGIN_NAME as TLS};
 
 #[path = "runtime_caller_identity.rs"]
 mod identity;
@@ -256,8 +258,14 @@ impl CallerSession {
         let Ok(mut slot) = state.publication.try_lock() else { return (libc::EBUSY, vec![]) };
         let Some(reader) = slot.as_mut() else { return (libc::EBADF, vec![]) };
         let schema_pin = (!schema_pin.is_empty()).then(|| schema_pin.to_owned());
+        let subscribe = matches!(req, _3tched_fs::publication::Request::Subscribe);
         match reader.query(req, schema_pin).await {
-            Ok(bytes) => (0, bytes),
+            Ok(bytes) => {
+                if subscribe {
+                    tracing::info!("CallerV1.ReadPublication subscribed");
+                }
+                (0, bytes)
+            }
             Err(error) => { *slot = None; (error, vec![]) }
         }
     }
@@ -352,7 +360,10 @@ impl CallerSession {
         let Ok(state) = self.registry.state(&header) else { return libc::EACCES };
         let Some(endpoint) = state.duplex.lock().await.clone() else { return libc::EBADF };
         match endpoint.bind_tls(info).await {
-            Ok(()) => 0,
+            Ok(()) => {
+                tracing::info!("CallerV1.BindDuplexTls accepted negotiated TLS");
+                0
+            }
             Err(error) => error.errno(),
         }
     }
@@ -530,6 +541,60 @@ fn native_generation_denial(error: anyhow::Error) -> zbus::fdo::Error {
     zbus::fdo::Error::AccessDenied("native generation admission refused".into())
 }
 
+/// A hosted mount has no guest bus connection. Keep its verified caller
+/// private and transfer it once to the bus handler for this exact operation.
+/// The caller is never derived from an operation ID supplied by a guest.
+#[derive(Default)]
+pub(crate) struct MountedLogin {
+    bus: std::sync::OnceLock<std::sync::Weak<zbus::Connection>>,
+    pending: Mutex<HashMap<uuid::Uuid, (VerifiedCaller, oneshot::Sender<RuntimeResult>)>>,
+}
+
+struct LoginRegistration<'a>(&'a MountedLogin, uuid::Uuid);
+
+impl Drop for LoginRegistration<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut pending) = self.0.pending.lock() {
+            pending.remove(&self.1);
+        }
+    }
+}
+
+impl MountedLogin {
+    pub(crate) async fn invoke(
+        &self,
+        caller: VerifiedCaller,
+        arguments: serde_json::Value,
+        operation: uuid::Uuid,
+    ) -> Result<RuntimeResult, RuntimeError> {
+        let unavailable = || RuntimeError::denied("mounted TLS login unavailable").at_operation(operation);
+        let bus = self.bus.get().and_then(std::sync::Weak::upgrade).ok_or_else(unavailable)?;
+        let (send, mut receive) = oneshot::channel();
+        {
+            let mut pending = self.pending.lock().map_err(|_| unavailable())?;
+            if pending.len() >= MAX_IN_FLIGHT_CALLS || pending.contains_key(&operation) {
+                return Err(unavailable());
+            }
+            pending.insert(operation, (caller, send));
+        }
+        let _registration = LoginRegistration(self, operation);
+        let unknown = || RuntimeError::unknown(anyhow::anyhow!("TLS login receipt unavailable"))
+            .at_operation(operation);
+        let wire = _3tched_fs::dispatch::plugin_call(
+            &bus, TLS, LOGIN, &arguments, &operation.to_string(),
+        ).await.map_err(|_| unknown())?;
+        // The handler sends the private result before replying. Neither
+        // channel alone authorizes publication of a route.
+        let completed = receive.try_recv().map_err(|_| unknown())?;
+        let receipt: MethodExecutionReceipt = serde_json::from_value(wire).map_err(|_| unknown())?;
+        if receipt != completed.receipt || receipt.operation_id != operation.to_string() {
+            return Err(unknown());
+        }
+        tracing::info!(event_id = receipt.terminal_event_id, "PluginV1.CallWithOperationId tls.login confirmed");
+        Ok(completed)
+    }
+}
+
 struct BusPlugin {
     plugin_id: String,
     runtime: Arc<Runtime>,
@@ -558,6 +623,7 @@ impl BusPlugin {
 
     async fn call_with_operation_id(
         &self,
+        #[zbus(connection)] connection: &zbus::Connection,
         #[zbus(header)] header: Header<'_>,
         method: &str,
         arguments: &str,
@@ -571,15 +637,30 @@ impl BusPlugin {
         }
         let arguments: serde_json::Value = serde_json::from_str(arguments)
             .map_err(|_| zbus::fdo::Error::InvalidArgs("method arguments are not JSON".into()))?;
-        let state = self.registry.state(&header)?;
-        let mut caller = state.identity.caller().await.map_err(binding_denial)?;
-        let tls = if self.plugin_id == "tls" && method == "get_connection" {
+        let own_sender = connection.unique_name().is_some_and(|own| header.sender() == Some(own));
+        let (mut caller, login, tls) = if own_sender {
+            let denied = || zbus::fdo::Error::AccessDenied("mounted TLS login required".into());
+            if self.plugin_id != TLS || method != LOGIN || arguments != serde_json::json!({}) {
+                return Err(denied());
+            }
+            let (caller, send) = self.runtime.fuse_calls().tls_login.pending.lock()
+                .map_err(|_| denied())?.remove(&operation).ok_or_else(denied)?;
+            (caller, Some(send), None)
+        } else {
+            let state = self.registry.state(&header)?;
+            let caller = state.identity.caller().await.map_err(binding_denial)?;
+            let stream = if self.plugin_id == TLS && method == "get_connection" {
+                Some(state.duplex.lock().await.clone().ok_or_else(||
+                    zbus::fdo::Error::AccessDenied("current mounted TLS stream required".into())
+                )?)
+            } else { None };
+            (caller, None, stream)
+        };
+        if let Some(stream) = &tls {
             let denied = || zbus::fdo::Error::AccessDenied("current mounted TLS stream required".into());
-            let stream = state.duplex.lock().await.clone().ok_or_else(denied)?;
             let info = stream.tls_selection().await.ok_or_else(denied)?;
             caller.tls_connection = Some((operation, info));
-            Some(stream)
-        } else { None };
+        }
         let permit = self.calls.clone().try_acquire_owned().map_err(|_| {
             zbus::fdo::Error::LimitsExceeded("plugins bus runtime is busy or stopping".into())
         })?;
@@ -618,12 +699,19 @@ impl BusPlugin {
         if let Some(stream) = tls && stream.tls_selection().await.is_none() {
             return Err(zbus::fdo::Error::AccessDenied("TLS stream ended".into()));
         }
-        receipt_wire(&completed.receipt).map_err(|_| {
+        let wire = receipt_wire(&completed.receipt).map_err(|_| {
             unknown_outcome(
                 operation,
                 "runtime receipt cannot be encoded within its byte bound",
             )
-        })
+        })?;
+        if let Some(send) = login {
+            send.send(completed).map_err(|_| unknown_outcome(operation, "mounted login ended"))?;
+        } else if self.plugin_id == "json_render" && method == "list_components" {
+            tracing::info!(event_id = completed.receipt.terminal_event_id,
+                "PluginV1.CallWithOperationId json_render.list_components completed");
+        }
+        Ok(wire)
     }
 }
 
@@ -797,6 +885,7 @@ pub(crate) async fn start(runtime: Arc<Runtime>) -> Result<PluginBusServer> {
         .await
         .context("plugins bus connection timed out")?
         .with_context(|| format!("connect to the plugins bus at {address}"))?;
+    let connection = Arc::new(connection);
     let dbus = zbus::fdo::DBusProxy::new(&connection).await?;
     // Subscribe before taking the name so no departure goes unseen.
     let mut departures = dbus.receive_name_owner_changed().await?;
@@ -809,6 +898,8 @@ pub(crate) async fn start(runtime: Arc<Runtime>) -> Result<PluginBusServer> {
         matches!(reply, zbus::fdo::RequestNameReply::PrimaryOwner),
         "{PLUGIN_BUS_NAME} already has an owner"
     );
+    runtime.fuse_calls().tls_login.bus.set(Arc::downgrade(&connection))
+        .map_err(|_| anyhow::anyhow!("plugins bus already registered for TLS login"))?;
     let active_calls = calls.clone();
     let (stop, mut stopped) = oneshot::channel();
     let task = tokio::spawn(async move {

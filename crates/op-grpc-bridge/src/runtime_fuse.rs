@@ -1,5 +1,5 @@
 //! Bridge-hosted FUSE mounts: the `_3tched-fs` library instantiated inside
-//! the bridge, dispatching in-process through `Runtime::call`.
+//! the bridge. The login descriptor calls PluginV1 on the plugins bus.
 //!
 //! The container is the identity. A mount's caller is derived from the
 //! committed identity sled whose native Incus container is running under the
@@ -203,6 +203,7 @@ impl BrowserQueue {
 }
 
 pub(crate) struct FuseCalls {
+    pub(crate) tls_login: crate::runtime_plugin_bus::MountedLogin,
     mounts: Mutex<Vec<MountRecord>>,
     pending: Mutex<HashMap<uuid::Uuid, PreparedCall>>,
     browsers: Mutex<BrowserQueue>,
@@ -211,6 +212,7 @@ pub(crate) struct FuseCalls {
 impl FuseCalls {
     pub(crate) fn new() -> Self {
         Self {
+            tls_login: Default::default(),
             mounts: Mutex::new(Vec::new()),
             pending: Mutex::new(HashMap::new()),
             browsers: Mutex::new(BrowserQueue::default()),
@@ -2572,10 +2574,13 @@ impl BoundLocalCall for PreparedExecutor {
                 let _ = call.completed.send(Err(error));
                 return Err(diagnostic);
             }
-            // Legitimate private post-FUSE callback, never an invocation fallback.
-            let completed = runtime
-                .call(call.caller, &plugin, &method, arguments, operation)
-                .await;
+            use op_plugins::state_plugins::tls::{LOGIN, PLUGIN_NAME};
+            let completed = if (plugin.as_str(), method.as_str()) == (PLUGIN_NAME, LOGIN) {
+                runtime.fuse_calls().tls_login
+                    .invoke(call.caller, arguments, operation).await
+            } else {
+                runtime.call(call.caller, &plugin, &method, arguments, operation).await
+            };
             match completed {
                 Ok(completed) => {
                     if let Err(error) = runtime
