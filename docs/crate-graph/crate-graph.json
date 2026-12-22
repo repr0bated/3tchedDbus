@@ -450,10 +450,10 @@
           "3tched-fs"
         ],
         "has_lib": true,
-        "rs_files": 33,
-        "loc": 198621,
+        "rs_files": 34,
+        "loc": 198806,
         "tests": 160,
-        "unsafe_refs": 36,
+        "unsafe_refs": 37,
         "todo": 6,
         "unwrap_expect": 738
       }
@@ -846,8 +846,8 @@
           "repair-adopt"
         ],
         "has_lib": true,
-        "rs_files": 307,
-        "loc": 185519,
+        "rs_files": 308,
+        "loc": 185811,
         "tests": 1084,
         "unsafe_refs": 327,
         "todo": 144,
@@ -1072,8 +1072,8 @@
           "opblob"
         ],
         "has_lib": true,
-        "rs_files": 186,
-        "loc": 172441,
+        "rs_files": 187,
+        "loc": 172620,
         "tests": 643,
         "unsafe_refs": 23,
         "todo": 1,
@@ -2429,8 +2429,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-22T07:50:47Z",
-        "commit": "280842e20fb5ff504a34e416df0c288542e8ba4a",
+        "generated_at": "2026-12-22T08:02:24Z",
+        "commit": "7e1e4b8de954166784bf8d02d4c1a87ce70e4fc3",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -2544,7 +2544,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 614
+        "loc": 679
       }
     },
     {
@@ -2553,7 +2553,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 3317
+        "loc": 3345
       }
     },
     {
@@ -2643,7 +2643,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 1663
+        "loc": 1665
       }
     },
     {
@@ -2662,6 +2662,15 @@
         "crate": "_3tched-fs",
         "kind": "src",
         "loc": 134
+      }
+    },
+    {
+      "id": "mod:crates/_3tched-fs/src/mounted/tls.rs",
+      "label": "module",
+      "props": {
+        "crate": "_3tched-fs",
+        "kind": "src",
+        "loc": 66
       }
     },
     {
@@ -2688,7 +2697,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 433
+        "loc": 457
       }
     },
     {
@@ -7017,7 +7026,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1812
+        "loc": 1829
       }
     },
     {
@@ -7764,7 +7773,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 188
+        "loc": 189
       }
     },
     {
@@ -8223,7 +8232,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2373
+        "loc": 2379
       }
     },
     {
@@ -8340,7 +8349,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 3189
+        "loc": 3246
       }
     },
     {
@@ -8358,7 +8367,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 225
+        "loc": 248
       }
     },
     {
@@ -8619,7 +8628,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 844
+        "loc": 868
       }
     },
     {
@@ -8656,6 +8665,15 @@
         "crate": "op-grpc-bridge",
         "kind": "src",
         "loc": 372
+      }
+    },
+    {
+      "id": "mod:crates/op-grpc-bridge/src/runtime_tls.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-grpc-bridge",
+        "kind": "src",
+        "loc": 152
       }
     },
     {
@@ -8916,7 +8934,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 681
+        "loc": 693
       }
     },
     {
@@ -11076,7 +11094,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 105
+        "loc": 108
       }
     },
     {
@@ -11823,7 +11841,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 180
+        "loc": 181
       }
     },
     {
@@ -12310,6 +12328,15 @@
         "crate": "op-plugins",
         "kind": "src",
         "loc": 60
+      }
+    },
+    {
+      "id": "mod:crates/op-plugins/src/state_plugins/tls.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-plugins",
+        "kind": "src",
+        "loc": 175
       }
     },
     {
@@ -13961,7 +13988,7 @@
       "label": "plugin",
       "props": {
         "file": "crates/op-plugins/src/state_plugins/browser_carrier.rs",
-        "line": 104,
+        "line": 107,
         "declared": true,
         "dbus_path": "/org/opdbus/v1/plugins/browser_carrier"
       }
@@ -14624,6 +14651,16 @@
         "line": 1226,
         "declared": true,
         "dbus_path": "/org/opdbus/v1/plugins/threetched"
+      }
+    },
+    {
+      "id": "plugin:tls",
+      "label": "plugin",
+      "props": {
+        "file": "crates/op-plugins/src/state_plugins/tls.rs",
+        "line": 174,
+        "declared": true,
+        "dbus_path": "/org/opdbus/v1/plugins/tls"
       }
     },
     {
@@ -15409,6 +15446,12 @@
       "src": "crate:_3tched-fs",
       "rel": "contains",
       "dst": "mod:crates/_3tched-fs/src/mounted/stop.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:_3tched-fs",
+      "rel": "contains",
+      "dst": "mod:crates/_3tched-fs/src/mounted/tls.rs",
       "props": {}
     },
     {
@@ -23552,6 +23595,12 @@
     {
       "src": "crate:op-grpc-bridge",
       "rel": "contains",
+      "dst": "mod:crates/op-grpc-bridge/src/runtime_tls.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-grpc-bridge",
+      "rel": "contains",
       "dst": "mod:crates/op-grpc-bridge/src/runtime_tunnel.rs",
       "props": {}
     },
@@ -29266,6 +29315,12 @@
     {
       "src": "crate:op-plugins",
       "rel": "contains",
+      "dst": "mod:crates/op-plugins/src/state_plugins/tls.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-plugins",
+      "rel": "contains",
       "dst": "mod:crates/op-plugins/src/state_plugins/tunnel.rs",
       "props": {}
     },
@@ -29923,6 +29978,12 @@
       "src": "crate:op-plugins",
       "rel": "registers_plugin",
       "dst": "plugin:threetched",
+      "props": {}
+    },
+    {
+      "src": "crate:op-plugins",
+      "rel": "registers_plugin",
+      "dst": "plugin:tls",
       "props": {}
     },
     {
@@ -37786,7 +37847,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 11
+        "refs": 12
       }
     },
     {
@@ -38130,7 +38191,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 5
+        "refs": 6
       }
     },
     {
@@ -38883,6 +38944,14 @@
       "dst": "crate:op-plugins",
       "props": {
         "refs": 2
+      }
+    },
+    {
+      "src": "mod:crates/op-grpc-bridge/src/runtime_tls.rs",
+      "rel": "imports",
+      "dst": "crate:op-plugins",
+      "props": {
+        "refs": 1
       }
     },
     {
@@ -42809,6 +42878,28 @@
       "dst": "crate:op-state-store",
       "props": {
         "refs": 2
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/tls.rs",
+      "rel": "defines_plugin",
+      "dst": "plugin:tls",
+      "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/tls.rs",
+      "rel": "imports",
+      "dst": "crate:op-state",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/tls.rs",
+      "rel": "imports",
+      "dst": "crate:op-state-store",
+      "props": {
+        "refs": 1
       }
     },
     {
