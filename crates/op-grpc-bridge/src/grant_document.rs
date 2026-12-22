@@ -255,7 +255,10 @@ mod tests {
     }
 
     #[test]
-    fn source_chatbot_delegates_execution_without_inheriting_exec() {
+    fn source_chatbot_executes_and_delegates() {
+        // Owner, 2026-12-22: the control-plane chatbot executes directly
+        // ($EXECUTION-AGENT) and keeps its delegation grants. $ROOT itself
+        // still carries no container exec.
         const EXEC: &str = "cap.service.identity-sled.container.exec@v1";
         let bytes = include_bytes!("../../../deploy/security/capability-grants.json");
         assert!(validate_grant_document(bytes).is_ok());
@@ -269,7 +272,7 @@ mod tests {
         );
         let (_, principal) = chatbot_owner(&document).unwrap().unwrap();
         let grants = capabilities_for_principal(&document, principal);
-        assert!(!grants.contains(EXEC));
+        assert!(grants.contains(EXEC));
         for capability in [
             "cap.service.execution-delegation.manage@v1",
             "cap.service.execution-delegation.read@v1",

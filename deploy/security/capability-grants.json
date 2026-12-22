@@ -749,7 +749,8 @@
     "display_alias": "Malkovich",
     "groups": [
       "$ROOT",
-      "$SUPERADMIN"
+      "$SUPERADMIN",
+      "$EXECUTION-AGENT"
     ],
     "capabilities": [
       "cap.service.execution-delegation.manage@v1",
