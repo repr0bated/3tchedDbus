@@ -21,6 +21,10 @@ pub struct BrowserCarrierState {
 
 pub struct BrowserCarrierPlugin;
 
+pub(super) const OPEN_CAPABILITY: &str = "cap.network.browser-carrier.open@v1";
+pub(super) const OPEN_DESCRIPTION: &str =
+    "Open the admitted browser TLS carrier for this exact identity container.";
+
 #[async_trait]
 impl StatePlugin for BrowserCarrierPlugin {
     fn name(&self) -> &str {
@@ -75,13 +79,12 @@ pub(crate) fn browser_carrier_schema() -> PluginSchema {
         &root,
     );
     schema.tags.push("immutable".to_owned());
-    let capability = "cap.network.browser-carrier.open@v1";
+    let capability = OPEN_CAPABILITY;
     schema.capabilities.insert(
         capability.to_owned(),
         CapabilityDecl {
             id: capability.to_owned(),
-            description: "Open the admitted browser TLS carrier for this exact identity container."
-                .to_owned(),
+            description: OPEN_DESCRIPTION.to_owned(),
         },
     );
     schema.duplex_streams.insert(

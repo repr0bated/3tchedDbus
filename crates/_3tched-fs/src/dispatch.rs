@@ -390,7 +390,7 @@ pub async fn authorize_transport(
     Ok(())
 }
 
-async fn plugin_call(
+pub(crate) async fn plugin_call(
     connection: &zbus::Connection,
     plugin_id: &str,
     method_name: &str,

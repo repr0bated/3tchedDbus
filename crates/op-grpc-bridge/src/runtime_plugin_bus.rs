@@ -343,6 +343,20 @@ impl CallerSession {
         }
     }
 
+    /// Transport metadata on this sender's open descriptor only. A second
+    /// request cannot replace the original handshake or bind a different fd.
+    async fn bind_duplex_tls(&self, #[zbus(header)] header: Header<'_>, selection: Vec<u8>) -> i32 {
+        let Some(info) = _3tched_fs::mounted::NegotiatedTls::decode(&selection) else {
+            return libc::EINVAL;
+        };
+        let Ok(state) = self.registry.state(&header) else { return libc::EACCES };
+        let Some(endpoint) = state.duplex.lock().await.clone() else { return libc::EBADF };
+        match endpoint.bind_tls(info).await {
+            Ok(()) => 0,
+            Err(error) => error.errno(),
+        }
+    }
+
     async fn read_duplex(&self, #[zbus(header)] header: Header<'_>, maximum: u64) -> (i32, Vec<u8>, bool) {
         let maximum = match usize::try_from(maximum) {
             Ok(maximum) => maximum,
@@ -558,7 +572,14 @@ impl BusPlugin {
         let arguments: serde_json::Value = serde_json::from_str(arguments)
             .map_err(|_| zbus::fdo::Error::InvalidArgs("method arguments are not JSON".into()))?;
         let state = self.registry.state(&header)?;
-        let caller = state.identity.caller().await.map_err(binding_denial)?;
+        let mut caller = state.identity.caller().await.map_err(binding_denial)?;
+        let tls = if self.plugin_id == "tls" && method == "get_connection" {
+            let denied = || zbus::fdo::Error::AccessDenied("current mounted TLS stream required".into());
+            let stream = state.duplex.lock().await.clone().ok_or_else(denied)?;
+            let info = stream.tls_selection().await.ok_or_else(denied)?;
+            caller.tls_connection = Some((operation, info));
+            Some(stream)
+        } else { None };
         let permit = self.calls.clone().try_acquire_owned().map_err(|_| {
             zbus::fdo::Error::LimitsExceeded("plugins bus runtime is busy or stopping".into())
         })?;
@@ -594,6 +615,9 @@ impl BusPlugin {
             .revalidate_result(&completed, &self.plugin_id, method)
             .await
             .map_err(|error| runtime_error(error, operation))?;
+        if let Some(stream) = tls && stream.tls_selection().await.is_none() {
+            return Err(zbus::fdo::Error::AccessDenied("TLS stream ended".into()));
+        }
         receipt_wire(&completed.receipt).map_err(|_| {
             unknown_outcome(
                 operation,

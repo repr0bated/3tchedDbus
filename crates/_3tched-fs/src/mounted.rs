@@ -18,6 +18,8 @@ use crate::namespace::{MountIdentity, Surface, encode_component};
 
 pub(crate) mod desktop;
 pub mod stop;
+pub(crate) mod tls;
+pub use tls::NegotiatedTls;
 pub use stop::{StopResult, StopTarget};
 pub use desktop::{
     DesktopCommand, DesktopDecision, DesktopGuard, DesktopPhase, DesktopRefusal, DesktopReport,
@@ -35,10 +37,10 @@ pub const CANCEL_CALL_IOCTL: u32 = ((b'3' as u32) << 8) | 0x42;
 
 // Linux _IOR and _IOWR with a single 16-byte challenge. These never enter
 // method arguments, progress, diagnostic text or the receipt.
-const DESKTOP_IOCTL: u32 = (16 << 16) | ((b'3' as u32) << 8);
-pub(super) const BEGIN_DESKTOP: u32 = (2 << 30) | DESKTOP_IOCTL | 0x50;
-pub(super) const PAIR_DESKTOP: u32 = (3 << 30) | DESKTOP_IOCTL | 0x51;
-pub(super) const BIND_DESKTOP: u32 = (3 << 30) | DESKTOP_IOCTL | 0x52;
+const ID_IOCTL: u32 = (16 << 16) | ((b'3' as u32) << 8);
+pub(super) const BEGIN_DESKTOP: u32 = (2 << 30) | ID_IOCTL | 0x50;
+pub(super) const PAIR_DESKTOP: u32 = (3 << 30) | ID_IOCTL | 0x51;
+pub(super) const BIND_DESKTOP: u32 = (3 << 30) | ID_IOCTL | 0x52;
 
 fn exchange_id(file: &File, command: u32, input: uuid::Uuid) -> std::io::Result<uuid::Uuid> {
     let mut bytes = input.into_bytes();

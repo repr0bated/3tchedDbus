@@ -139,6 +139,7 @@ pub(crate) mod runtime_platform;
 #[path = "runtime_sled_ledger.rs"]
 pub(crate) mod runtime_sled_ledger;
 pub(crate) mod runtime_snowball_identity;
+pub(crate) mod runtime_tls;
 #[path = "runtime_tunnel.rs"]
 pub(crate) mod runtime_tunnel;
 #[path = "runtime_workspace.rs"]

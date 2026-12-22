@@ -290,6 +290,30 @@ async fn end_watcher(inner: Arc<Inner>) {
 }
 
 impl BoundDuplexStream for RemoteDuplex {
+    fn read_tls(
+        &self,
+        info: crate::mounted::NegotiatedTls,
+        operation: uuid::Uuid,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<serde_json::Value, CallError>> + Send + '_>> {
+        Box::pin(async move {
+            self.authorize().map_err(|e| CallError::Refused(e.to_string()))?;
+            // Use this stream's existing sender for the private attachment
+            // and the standard PluginV1 method, preserving one operation id.
+            let status: i32 = self.inner.proxy
+                .call("BindDuplexTls", &(info.encode().to_vec(),)).await
+                .map_err(|e| CallError::Transport(e.to_string()))?;
+            if status != 0 {
+                return Err(CallError::Refused("TLS carrier attachment refused".into()));
+            }
+            let result = crate::dispatch::plugin_call(
+                self.inner.proxy.connection(), "tls", "get_connection",
+                &serde_json::json!({}), &operation.to_string(),
+            ).await?;
+            self.authorize().map_err(|e| CallError::Refused(e.to_string()))?;
+            Ok(result)
+        })
+    }
+
     fn authorize(&self) -> io::Result<()> {
         match self.inner.errno() {
             Some(errno) => Err(io::Error::from_raw_os_error(errno)),

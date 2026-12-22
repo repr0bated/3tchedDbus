@@ -111,6 +111,7 @@ pub mod snowball_plugin;
 pub mod software;
 pub mod threetched;
 pub mod threetched_paths;
+pub mod tls;
 pub mod tunnel;
 pub mod unix_socket;
 pub mod users;

@@ -25,6 +25,29 @@ pub(super) struct Carrier {
 }
 
 impl Carrier {
+    /// The same accepted descriptor owns both desktop pairing and the
+    /// per-request TLS observation. A TLS read never opens a desktop.
+    pub(super) async fn read_tls(
+        &self, info: _3tched_fs::mounted::NegotiatedTls, operation: Uuid,
+    ) -> Result<Value, CallError> {
+        let validate = || {
+            if self.ended.load(Ordering::Acquire) || !self.lease.is_active()
+                || self.runtime.fuse_calls().binding_for_mount(self.mount).as_ref() != Some(&self.binding)
+            {
+                return Err(CallError::Refused("TLS carrier ended".into()));
+            }
+            Ok(())
+        };
+        validate()?;
+        let mut caller = self.caller.clone();
+        caller.tls_connection = Some((operation, info));
+        let receipt = mounted_receipt(
+            &self.runtime, caller, self.mount, "tls", "get_connection", serde_json::json!({}), operation,
+        ).await?;
+        validate()?;
+        Ok(receipt)
+    }
+
     pub(super) fn new(mount: &FuseExecutor, stream: &PreparedDuplex) -> Arc<Self> {
         Arc::new(Self {
             runtime: mount.runtime.clone(),

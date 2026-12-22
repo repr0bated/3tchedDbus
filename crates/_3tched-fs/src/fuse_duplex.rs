@@ -58,6 +58,7 @@ impl Pairing {
 struct Entry {
     ino: u64,
     uid: u32,
+    descriptor: Uuid,
     subscription: Option<Subscription>,
     plugin: String,
     stream: String,
@@ -74,6 +75,30 @@ struct Entry {
 struct Subscription {
     id: Uuid,
     delivered: bool,
+}
+
+struct TlsRead {
+    operation: Uuid,
+    endpoint: std::sync::Weak<dyn BoundDuplexStream>,
+    info: crate::mounted::NegotiatedTls,
+}
+
+impl BoundLocalCall for TlsRead {
+    fn operation_id(&self) -> Uuid { self.operation }
+
+    fn call(
+        self: Box<Self>, plugin: String, method: String,
+        _declaration: crate::model::MethodDecl, arguments: Value,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<Value, CallError>> + Send>> {
+        Box::pin(async move {
+            if plugin != "tls" || method != "get_connection" || arguments != serde_json::json!({}) {
+                return Err(CallError::Refused("invalid TLS descriptor operation".into()));
+            }
+            let endpoint = self.endpoint.upgrade()
+                .ok_or_else(|| CallError::Refused("TLS stream closed".into()))?;
+            endpoint.read_tls(self.info, self.operation).await
+        })
+    }
 }
 
 #[derive(Default)]
@@ -287,6 +312,7 @@ impl TypedFuse {
                 Entry {
                     ino,
                     uid,
+                    descriptor: Uuid::new_v4(),
                     subscription,
                     plugin: plugin_id,
                     stream,
@@ -491,6 +517,35 @@ impl TypedFuse {
         Ok(operation)
     }
 
+    pub(super) fn bind_tls(
+        &self, ino: u64, fh: u64, uid: u32, flags: u32, input: &[u8], out_size: u32,
+    ) -> Result<(), i32> {
+        if flags != 0 || out_size != 0 || input.len() != 24 { return Err(EINVAL); }
+        let id = Uuid::from_slice(&input[..16]).map_err(|_| EINVAL)?;
+        let info = crate::mounted::NegotiatedTls::decode(&input[16..]).ok_or(EINVAL)?;
+        let table = self.duplex.table.lock();
+        let entry = table.values().find(|entry| entry.descriptor == id).ok_or(ESTALE)?;
+        if entry.uid != uid || entry.subscription.is_some() || entry.read_eof || entry.write_shutdown
+            || entry.plugin != "browser_carrier" || entry.stream != "browser_tls"
+        {
+            return Err(EACCES);
+        }
+        Self::duplex_authorized(entry)?;
+        let mut file = self.open_files.get(&fh).ok_or(EBADF)?.lock();
+        file.check(ino, uid, true)?;
+        if !matches!(&file.node.kind, NodeKind::CallFile { plugin_id, method }
+            if plugin_id == "tls" && method == "get_connection")
+            || file.access != libc::O_RDWR || file.bound_call.is_some()
+            || file.dirty || !file.bytes.bytes.is_empty()
+        {
+            return Err(EACCES);
+        }
+        file.bound_call = Some(Box::new(TlsRead {
+            endpoint: Arc::downgrade(&entry.endpoint), info, operation: Uuid::new_v4(),
+        }));
+        Ok(())
+    }
+
     pub(super) fn duplex_ioctl(
         &self,
         ino: u64,
@@ -502,7 +557,7 @@ impl TypedFuse {
         out_size: u32,
         reply: ReplyIoctl,
     ) {
-        if flags != 0 || (!matches!(cmd, BEGIN_DESKTOP | BIND_DESKTOP)
+        if flags != 0 || (!matches!(cmd, BEGIN_DESKTOP | BIND_DESKTOP | crate::mounted::tls::CARRIER)
             && (!input.is_empty() || out_size != 0))
         {
             reply.error(EINVAL);
@@ -519,6 +574,16 @@ impl TypedFuse {
             return;
         }
         match cmd {
+            crate::mounted::tls::CARRIER => {
+                if input.is_empty() && out_size == 16 && entry.subscription.is_none()
+                    && !entry.read_eof && !entry.write_shutdown
+                    && entry.plugin == "browser_carrier" && entry.stream == "browser_tls"
+                {
+                    reply.ioctl(0, entry.descriptor.as_bytes());
+                } else {
+                    reply.error(EACCES);
+                }
+            }
             BEGIN_DESKTOP | BIND_DESKTOP => match self.desktop_ioctl(entry, cmd, input, out_size) {
                 Ok(value) => reply.ioctl(0, value.as_bytes()),
                 Err(error) => reply.error(error),

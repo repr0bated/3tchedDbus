@@ -75,6 +75,8 @@ pub(crate) struct VerifiedCaller {
     pub authority: Arc<dyn CallerAuthority>,
     pub retirement_mount: Option<crate::runtime_fuse::RetirementMount>,
     pub settings_mount: Option<crate::runtime_fuse::SettingsMount>,
+    /// Only the mounted TLS carrier may attach its public handshake facts.
+    pub tls_connection: Option<(Uuid, _3tched_fs::mounted::NegotiatedTls)>,
     identity: VerifiedSid1,
     execution: Option<Arc<Execution>>,
     call_path: Vec<(String, String)>,
@@ -97,6 +99,7 @@ impl VerifiedCaller {
             authority,
             retirement_mount: None,
             settings_mount: None,
+            tls_connection: None,
             identity: identity.clone(),
             execution: None,
             call_path: Vec::new(),
@@ -1954,6 +1957,9 @@ impl Runtime {
         }
         if crate::runtime_tunnel::supports(plugin, method) {
             return crate::runtime_tunnel::dispatch(ctx, method, args).await;
+        }
+        if plugin == op_plugins::state_plugins::tls::PLUGIN_NAME {
+            return crate::runtime_tls::dispatch(ctx, method, args).await;
         }
         if crate::runtime_sled_ledger::supports(plugin, method) {
             return crate::runtime_sled_ledger::dispatch(ctx, args).await;

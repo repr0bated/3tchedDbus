@@ -67,12 +67,12 @@ impl PemIdentity {
         let key = rustls_pemfile::private_key(&mut BufReader::new(self.key.as_slice()))?
             .ok_or_else(|| anyhow::anyhow!("TCP TLS private key is missing"))?;
         let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::aws_lc_rs::default_provider(),
+            crate::runtime_tls::provider(),
         ))
         .with_safe_default_protocol_versions()?
         .with_no_client_auth()
         .with_single_cert(certs, key)?;
-        config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        config.alpn_protocols = crate::runtime_tls::alpn_protocols();
         Ok(Arc::new(config))
     }
 }
@@ -85,7 +85,7 @@ pub(crate) fn reloading_server_config(
     cert: impl AsRef<Path>,
     key: impl AsRef<Path>,
 ) -> anyhow::Result<Arc<rustls::ServerConfig>> {
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let provider = Arc::new(crate::runtime_tls::provider());
     let resolver = Arc::new(ReloadingServerCert::new(
         cert.as_ref().to_path_buf(),
         key.as_ref().to_path_buf(),
@@ -95,7 +95,7 @@ pub(crate) fn reloading_server_config(
         .with_safe_default_protocol_versions()?
         .with_no_client_auth()
         .with_cert_resolver(resolver);
-    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+    config.alpn_protocols = crate::runtime_tls::alpn_protocols();
     Ok(Arc::new(config))
 }
 
@@ -270,10 +270,20 @@ pub(crate) struct TcpMetadata {
 #[derive(Clone)]
 pub(crate) struct MountedBrowser {
     carrier: _3tched_fs::mounted::BrowserCarrier,
+    negotiated: Option<_3tched_fs::mounted::NegotiatedTls>,
     shutdown: ConnectionShutdown,
 }
 
 impl MountedBrowser {
+    pub(crate) fn read_tls(
+        &self, mount: &_3tched_fs::mounted::MountedNamespace,
+    ) -> anyhow::Result<serde_json::Value> {
+        anyhow::ensure!(!*self.shutdown.0.borrow() && self.shutdown.0.has_changed().is_ok(),
+            "mounted connection shutting down");
+        let info = self.negotiated.ok_or_else(|| anyhow::anyhow!("TLS selection unavailable"))?;
+        mount.read_tls_connection(&self.carrier, info)
+    }
+
     pub(crate) async fn cancelled(&mut self) {
         self.shutdown.cancelled().await;
     }
@@ -353,6 +363,7 @@ async fn serve_upgradeable_stream<I>(
             _ => return,
         },
     };
+    let negotiated = crate::runtime_tls::negotiated(tls.get_ref().1);
     let tls = PermittedIo { inner: tls, _permit: permit.clone() };
     let request_shutdown = shutdown.clone();
     let service = hyper::service::service_fn(move |request: hyper::Request<Incoming>| {
@@ -370,6 +381,7 @@ async fn serve_upgradeable_stream<I>(
             Accepted::Mounted(carrier) => {
                 request.extensions_mut().insert(MountedBrowser {
                     carrier: carrier.clone(),
+                    negotiated,
                     shutdown: request_shutdown.clone(),
                 });
             }

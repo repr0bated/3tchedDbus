@@ -296,6 +296,16 @@ pub trait LocalExecutor: Send + Sync {
 /// One accepted raw byte transport.  Implementations are nonblocking: a lack
 /// of readiness is `WouldBlock`, and `poll` arranges a one-shot kernel wake.
 pub trait BoundDuplexStream: Send + Sync {
+    /// Read public TLS selections through the existing mounted operation
+    /// using this connection's authority and the call file's operation id.
+    fn read_tls(
+        &self,
+        _info: crate::mounted::NegotiatedTls,
+        _operation: uuid::Uuid,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<Value, CallError>> + Send + '_>> {
+        Box::pin(async { Err(CallError::Refused("live TLS stream required".into())) })
+    }
+
     /// Bind an empty desktop operation to this stream. Only a hosted
     /// browser endpoint can supply the corresponding prepared executor.
     fn prepare_desktop(
@@ -1245,6 +1255,17 @@ fn run_call(
         .build()
         .map_err(|error| CallError::Transport(format!("runtime: {error}")))?;
     runtime.block_on(async {
+        if plugin_id == "tls" && method_name == "get_connection" {
+            dispatch::validate_arguments(&method, &arguments)?;
+            let bound = bound_call.ok_or_else(|| {
+                CallError::Refused("get_connection requires the mounted TLS stream".into())
+            })?;
+            let operation_id = bound.operation_id().to_string();
+            let result = bound.call(plugin_id.into(), method_name.into(), method.clone(), arguments).await?;
+            return dispatch::receipt_for_local_result(
+                plugin_id, method_name, &method, result, &operation_id,
+            );
+        }
         match route {
             CallRoute::Local(executor) => {
                 dispatch::validate_arguments(&method, &arguments)?;
@@ -1410,6 +1431,13 @@ impl Filesystem for TypedFuse {
             match self.desktop_call_ioctl(ino, fh, request.uid(), cmd, in_data, out_size) {
                 Ok(Some(challenge)) => reply.ioctl(0, challenge.as_bytes()),
                 Ok(None) => reply.ioctl(0, &[]),
+                Err(error) => reply.error(error),
+            }
+            return;
+        }
+        if cmd == crate::mounted::tls::BIND {
+            match self.bind_tls(ino, fh, request.uid(), flags, in_data, out_size) {
+                Ok(()) => reply.ioctl(0, &[]),
                 Err(error) => reply.error(error),
             }
             return;

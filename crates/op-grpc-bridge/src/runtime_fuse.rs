@@ -53,8 +53,8 @@ pub(crate) use desktop::DesktopBinding;
 
 const MAX_PREPARED_CALLS: usize = 1024;
 const MAX_PREPARED_DUPLEX: usize = 128;
-const BROWSER_CARRIER_PLUGIN: &str = "browser_carrier";
-const BROWSER_CARRIER_STREAM: &str = "browser_tls";
+pub(crate) const BROWSER_CARRIER_PLUGIN: &str = "browser_carrier";
+pub(crate) const BROWSER_CARRIER_STREAM: &str = "browser_tls";
 const REGISTERED: u8 = 0;
 const BOUND: u8 = 1;
 const EXECUTING: u8 = 2;
@@ -1380,13 +1380,20 @@ pub(crate) async fn establish_browser_route(
 ) -> Result<AdmittedBrowserRoute> {
     let state_dir = op_core::projection_shm::shm_state_dir();
     let (caller, binding, expires_at) = resolve_session(runtime, &state_dir, session_id).await?;
+    // Exactly one mounted read for the verified login, before acknowledging
+    // the owner. Later sockets borrow this route. Login never receives a
+    // browser-provided container name, address or credential.
+    use op_plugins::state_plugins::tls::{LOGIN, PLUGIN_NAME, TlsHandoff};
+    let result = runtime.invoke_container_bound(
+        &caller, PLUGIN_NAME, LOGIN, serde_json::json!({}), uuid::Uuid::new_v4(),
+    ).await?;
+    let handoff: TlsHandoff = serde_json::from_value(result.result)
+        .context("invalid TLS login receipt")?;
     let (pinned, _) = runtime
         .pinned_duplex_stream(BROWSER_CARRIER_PLUGIN, BROWSER_CARRIER_STREAM)
         .map_err(|error| anyhow::anyhow!(error))?;
-    runtime
-        .authorize_duplex_stream(&caller, BROWSER_CARRIER_PLUGIN, BROWSER_CARRIER_STREAM)
-        .await
-        .map_err(|error| anyhow::anyhow!(error))?;
+    ensure!(handoff.plugin == BROWSER_CARRIER_PLUGIN && handoff.stream == BROWSER_CARRIER_STREAM
+        && handoff.schema_hash == pinned.schema_hash, "TLS handoff changed during login");
     let fingerprint = binding_fingerprint(&binding);
     let lease = runtime
         .fuse_calls()
@@ -1438,6 +1445,7 @@ async fn lease_ended(lease: crate::browser_route_generation::Lease) {
 
 struct RuntimeDuplex {
     socket: Arc<std::net::TcpStream>,
+    tls: std::sync::OnceLock<_3tched_fs::mounted::NegotiatedTls>,
     desktop: Option<Arc<desktop::Carrier>>,
     lease: crate::browser_route_generation::Lease,
     aborted: AtomicBool,
@@ -1516,6 +1524,7 @@ impl RuntimeDuplex {
         });
         Ok(Self {
             socket,
+            tls: std::sync::OnceLock::new(),
             desktop,
             lease,
             aborted: AtomicBool::new(false),
@@ -1523,6 +1532,14 @@ impl RuntimeDuplex {
             poll_waiter,
             readiness: Mutex::new(Some(readiness)),
         })
+    }
+
+    fn bind_tls(&self, info: _3tched_fs::mounted::NegotiatedTls) -> Result<(), CallError> {
+        self.require_active().map_err(|_| CallError::Refused("TLS stream closed".into()))?;
+        if self.tls.get_or_init(|| info) != &info {
+            return Err(CallError::Refused("TLS selection changed on the same connection".into()));
+        }
+        Ok(())
     }
 
     fn require_active(&self) -> std::io::Result<()> {
@@ -1568,6 +1585,21 @@ impl RuntimeDuplex {
 }
 
 impl BoundDuplexStream for RuntimeDuplex {
+    fn read_tls(
+        &self,
+        info: _3tched_fs::mounted::NegotiatedTls,
+        operation: uuid::Uuid,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, CallError>> + Send + '_>> {
+        Box::pin(async move {
+            self.bind_tls(info)?;
+            let owner = self.desktop.as_ref()
+                .ok_or_else(|| CallError::Refused("hosted TLS carrier required".into()))?;
+            let receipt = owner.read_tls(info, operation).await?;
+            self.require_active().map_err(|_| CallError::Refused("TLS stream closed".into()))?;
+            Ok(receipt)
+        })
+    }
+
     fn prepare_desktop(
         &self,
         instance: uuid::Uuid,
@@ -1726,6 +1758,21 @@ pub(crate) struct CallerDuplex {
 }
 
 impl CallerDuplex {
+    pub(crate) async fn bind_tls(&self, info: _3tched_fs::mounted::NegotiatedTls) -> Result<(), CallError> {
+        let BrowserEndpoint::Connection(endpoint) = &self.endpoint else {
+            return Err(CallError::Refused("TLS data stream required".into()));
+        };
+        self.authorize().await?;
+        endpoint.bind_tls(info)
+    }
+
+    pub(crate) async fn tls_selection(&self) -> Option<_3tched_fs::mounted::NegotiatedTls> {
+        let BrowserEndpoint::Connection(endpoint) = &self.endpoint else { return None };
+        self.authorize().await.ok()?;
+        endpoint.require_active().ok()?;
+        endpoint.tls.get().copied()
+    }
+
     async fn authorize(&self) -> Result<(), CallError> {
         // A projected mount's bus sender can outlive the guest.
         self.route_caller.authority.revalidate().await
@@ -2105,6 +2152,44 @@ impl FuseExecutor {
     }
 }
 
+async fn mounted_receipt(
+    runtime: &Runtime, caller: VerifiedCaller, mount: uuid::Uuid,
+    plugin_id: &str, method_name: &str, arguments: Value, operation: uuid::Uuid,
+) -> Result<Value, CallError> {
+    let operation_id = operation.to_string();
+    let completed = runtime
+        .call(caller, plugin_id, method_name, arguments, operation)
+        .await
+        .map_err(|error| runtime_error(&error, operation))?;
+    completed
+        .receipt
+        .validate_attribution(plugin_id, method_name)
+        .map_err(|_| {
+            CallError::OutcomeUnknown(format!(
+                "operation_id={operation_id}; runtime receipt is invalid"
+            ))
+        })?;
+    if completed.receipt.operation_id != operation_id {
+        return Err(CallError::OutcomeUnknown(format!(
+            "operation_id={operation_id}; runtime receipt operation mismatch"
+        )));
+    }
+    runtime
+        .revalidate_result(&completed, plugin_id, method_name)
+        .await
+        .map_err(|error| runtime_error(&error, operation))?;
+    if crate::runtime_desktop::policy::is_settings(plugin_id, method_name)
+        && !runtime.fuse_calls().contains_mount(mount)
+    {
+        return Err(CallError::OutcomeUnknown("desktop settings mount changed".into()));
+    }
+    serde_json::to_value(&completed.receipt).map_err(|error| {
+        CallError::OutcomeUnknown(format!(
+            "operation_id={operation_id}; runtime receipt cannot be encoded: {error}"
+        ))
+    })
+}
+
 impl LocalExecutor for FuseExecutor {
     fn publication<'a>(&'a self, catalog: &'a str, generation: u64) -> _3tched_fs::publication::Pending<'a, Box<dyn _3tched_fs::publication::Source>> {
         Box::pin(async move {
@@ -2300,38 +2385,10 @@ impl LocalExecutor for FuseExecutor {
                 caller.settings_mount = Some(SettingsMount::new(&self.runtime, self.mount, operation)
                     .map_err(|_| CallError::Refused("direct settings mount required".into()))?);
             }
-            let completed = self
-                .runtime
-                .call(caller, plugin_id, method_name, arguments, operation)
-                .await
-                .map_err(|error| runtime_error(&error, operation))?;
-            completed
-                .receipt
-                .validate_attribution(plugin_id, method_name)
-                .map_err(|_| {
-                    CallError::OutcomeUnknown(format!(
-                        "operation_id={operation_id}; runtime receipt is invalid"
-                    ))
-                })?;
-            if completed.receipt.operation_id != operation_id {
-                return Err(CallError::OutcomeUnknown(format!(
-                    "operation_id={operation_id}; runtime receipt operation mismatch"
-                )));
+            if operation.to_string() != operation_id {
+                return Err(CallError::Executor("operation id is not canonical".into()));
             }
-            self.runtime
-                .revalidate_result(&completed, plugin_id, method_name)
-                .await
-                .map_err(|error| runtime_error(&error, operation))?;
-            if crate::runtime_desktop::policy::is_settings(plugin_id, method_name)
-                && !self.runtime.fuse_calls().contains_mount(self.mount)
-            {
-                return Err(CallError::OutcomeUnknown("desktop settings mount changed".into()));
-            }
-            serde_json::to_value(&completed.receipt).map_err(|error| {
-                CallError::OutcomeUnknown(format!(
-                    "operation_id={operation_id}; runtime receipt cannot be encoded: {error}"
-                ))
-            })
+            mounted_receipt(&self.runtime, caller, self.mount, plugin_id, method_name, arguments, operation).await
         })
     }
 

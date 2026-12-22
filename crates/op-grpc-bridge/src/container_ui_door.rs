@@ -74,6 +74,9 @@ pub(crate) trait UiNamespace: Send + Sync {
     fn wait_publication(&self) -> Result<bool>;
     fn close_publication(&self);
     fn invoke(&self, path: &str, arguments: Value) -> Result<Value>;
+    fn read_tls(&self, _browser: &crate::tls_door::MountedBrowser) -> Result<Value> {
+        anyhow::bail!("current browser carrier unavailable")
+    }
     fn invoke_settings(&self, path: &str, arguments: Value) -> Result<Value> {
         self.invoke(path, arguments)
     }
@@ -143,6 +146,9 @@ impl UiNamespace for GuestNamespace {
     fn invoke(&self, path: &str, arguments: Value) -> Result<Value> {
         // Approval is its own call in the chat flow, before this one.
         self.mount.invoke(path, arguments, true)
+    }
+    fn read_tls(&self, browser: &crate::tls_door::MountedBrowser) -> Result<Value> {
+        browser.read_tls(&self.mount)
     }
     fn invoke_settings(&self, path: &str, arguments: Value) -> Result<Value> {
         self.mount.invoke_settings(path, arguments, crate::desktop_workspace::agent::stop_for_target)
@@ -544,11 +550,16 @@ impl PluginService for UiService {
         &self,
         request: Request<CallMethodRequest>,
     ) -> Result<Response<CallMethodResponse>, Status> {
+        let browser = request.extensions().get::<crate::tls_door::MountedBrowser>();
         admit_ui_call(
             &request.get_ref().plugin_id,
             &request.get_ref().method_name,
-            request.extensions().get::<crate::tls_door::MountedBrowser>().is_some(),
+            browser.is_some(),
         )?;
+        let context = if request.get_ref().plugin_id == "tls" && request.get_ref().method_name == "get_connection" {
+            Some(MountedCall::Tls(browser.cloned()
+                .ok_or_else(|| Status::permission_denied("current mounted TLS stream required"))?))
+        } else { None };
         // The call file allocates its own operation id; do not accept one and
         // silently ignore it.
         if request.metadata().contains_key("x-opdbus-operation-id") {
@@ -587,7 +598,7 @@ impl PluginService for UiService {
         };
         let (plugin, method) = (req.plugin_id, req.method_name);
         let (response, operation) = self
-            .on_mount(move |root| Self::call_mounted(root, plugin, method, arguments, named, None))
+            .on_mount(move |root| Self::call_mounted(root, plugin, method, arguments, named, context))
             .await?;
         let mut response = Response::new(response);
         if let Some(operation) = operation {
@@ -687,7 +698,7 @@ impl UiService {
         method: String,
         arguments: Value,
         named: Vec<String>,
-        live: Option<LiveCall>,
+        live: Option<MountedCall>,
     ) -> Result<(CallMethodResponse, Option<String>), Status> {
         let view = namespace.call_view().map_err(read_failed)?;
         if view["objects"].get(&plugin).is_none() {
@@ -720,7 +731,8 @@ impl UiService {
             }
             namespace.invoke_settings(&path, arguments)
         } else { match live {
-            Some(LiveCall { progress, cancel }) => {
+            Some(MountedCall::Tls(browser)) => namespace.read_tls(&browser),
+            Some(MountedCall::Streaming(LiveCall { progress, cancel })) => {
                 if cancel.load(Ordering::Acquire) {
                     return Err(Status::cancelled("turn ended before dispatch"));
                 }
@@ -1051,6 +1063,11 @@ async fn exchange_selection(
 }
 
 /// A running call's live view and cancel flag (`call_mounted`).
+enum MountedCall {
+    Streaming(LiveCall),
+    Tls(crate::tls_door::MountedBrowser),
+}
+
 struct LiveCall {
     progress: mpsc::Sender<Vec<u8>>,
     cancel: Arc<AtomicBool>,
@@ -1303,7 +1320,7 @@ async fn render_turn(
                     chat_sdk::TURN_METHOD.into(),
                     arguments,
                     Vec::new(),
-                    Some(live),
+                    Some(MountedCall::Streaming(live)),
                 )
             }).await
         })
