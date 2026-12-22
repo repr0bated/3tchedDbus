@@ -93,12 +93,17 @@ struct Private {
 impl Private {
     async fn require(&self, runtime: &Runtime, caller: &VerifiedCaller, generation: u64) -> Result<BrowserDesktopState, i32> {
         let current = crate::runtime_desktop::reader(runtime, caller).await.map_err(|_| libc::EACCES)?;
-        if !owns_workspace(&self.workspace, &current.owner.native_uuid) || current.owner != self.owner
-            || current.hash != self.hash || caller.private_scope() != self.scope
-        {
+        let checks = [
+            ("workspace", owns_workspace(&self.workspace, &current.owner.native_uuid)),
+            ("owner", current.owner == self.owner),
+            ("schema", current.hash == self.hash),
+            ("scope", caller.private_scope() == self.scope),
+        ];
+        if let Some((failed, _)) = checks.iter().find(|(_, ok)| !ok) {
+            tracing::warn!(check = *failed, "desktop subscription no longer matches its pinned workspace");
             return Err(libc::ESTALE);
         }
-        pin(runtime, generation)?;
+        pin(runtime, generation).inspect_err(|_| tracing::warn!("desktop subscription catalog pin changed"))?;
         Ok(current.state)
     }
 }
@@ -393,21 +398,26 @@ impl Publication {
                         .map_err(|_| libc::EIO)?;
                     if let Some(snapshot) = snapshot {
                         let current = private.require(&self.runtime, &self.caller, self.generation).await?;
-                        if snapshot.event_id == 0 || snapshot.schema_hash != private.hash
-                            || !matches_projection(&snapshot.state, &current)
-                        {
-                            return Err(libc::ESTALE);
+                        let published = (snapshot.event_id != 0 && snapshot.schema_hash == private.hash
+                            && matches_projection(&snapshot.state, &current)).then_some(&snapshot);
+                        if published.is_none() {
+                            tracing::info!("desktop frame served from readback; published snapshot is out of date");
                         }
+                        let state = match published {
+                            Some(snapshot) => snapshot.state.clone(),
+                            None => serde_json::to_value(&current).map_err(|_| libc::EIO)?,
+                        };
+                        let (event_id, generation) = (snapshot.event_id, snapshot.generation);
                         self.retained = Some(current);
                         self.disclosed.push(p.clone());
                         encode(&StateChange {
-                            plugin_id: p, object_path: path, event_id: snapshot.event_id,
+                            plugin_id: p, object_path: path, event_id,
                             change_type: ChangeType::PropertySet as i32,
-                            new_value: Some(crate::core::json_to_proto_value(&snapshot.state)),
-                            schema_hash: snapshot.schema_hash,
+                            new_value: Some(crate::core::json_to_proto_value(&state)),
+                            schema_hash: private.hash.clone(),
                             catalog_hash: self.runtime.catalog().hash().to_owned(),
                             frame_kind: if initial { StateFrameKind::InitialState } else { StateFrameKind::Update } as i32,
-                            state_generation: snapshot.generation,
+                            state_generation: generation,
                             ..Default::default()
                         })?
                     } else { vec![] }

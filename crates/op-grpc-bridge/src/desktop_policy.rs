@@ -86,6 +86,13 @@ enum Decision<'a> {
 }
 
 fn decision<'a>(input: &SetModeInput, current: Option<&'a DesktopPolicy>) -> Result<Decision<'a>> {
+    // Asking again for the mode already saved writes nothing and returns the
+    // saved state with its real revision, so a page that has not seen the
+    // state yet can learn it. Every change and every confirmation still needs
+    // the current revision.
+    if input.confirmation.is_none() && current.is_some_and(|p| p.mode == input.mode) {
+        return Ok(Decision::Unchanged);
+    }
     ensure!(input.expected_revision == current.map_or(0, |p| p.revision), "stale desktop revision");
     let generation = current.and_then(|policy| policy.generation.as_ref());
     if input.confirmation.is_some() {
@@ -416,6 +423,9 @@ mod tests {
         assert!(matches!(decision(&request, Some(&policy)).unwrap(), Decision::Write { pending: true }));
         request.expected_revision = 0;
         assert!(decision(&request, Some(&policy)).is_err());
+        request.mode = DesktopMode::OnDemand;
+        assert!(matches!(decision(&request, Some(&policy)).unwrap(), Decision::Unchanged));
+        request.mode = DesktopMode::Off;
         assert!(matches!(decision(&request, None).unwrap(), Decision::Write { pending: true }));
         request.mode = DesktopMode::OnDemand;
         assert!(matches!(decision(&request, None).unwrap(), Decision::Write { pending: false }));
