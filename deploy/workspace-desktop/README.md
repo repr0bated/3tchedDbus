@@ -39,6 +39,11 @@ does **not** contain the overlay. Keep all inputs fixed through composition.
    work directory is not a deployable seed. Never patch a retained seed
    or copy a binary into a guest.
 
+The shared guest runtime (`deploy/provisioning/15-publish-guest-runtime.sh`)
+carries the unit and the D-Bus policy from `deploy/seed/rootfs`, so every
+guest root that receives it, including a rebuilt one, keeps the agent.
+The sudoers file stays a Gnoppix image input.
+
 **Activation is separate.** A matching guest release must already provide
 the root `op-grpc-bridge.service` MainPID running
 `/usr/local/libexec/op-dbus/bin/op-grpc-bridge guest-ui`. The bare bridge

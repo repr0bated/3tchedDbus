@@ -12,6 +12,12 @@ const BLOBS: &str = "usr/share/op-dbus/plugin-blobs";
 // Historical received trees include this member in their approved digest.
 // Keep it in the hash for inspection only. Never deploy that inventory.
 const RETIRED_LOOPBACK: &str = "etc/systemd/system/opdbus-lo.service";
+// Runtimes received before the guest desktop agent joined the shared payload
+// lack these members; newer ones must carry both, as plain 0644 files.
+const DESKTOP_AGENT: &[&str] = &[
+    "etc/systemd/system/desktop-agent.service",
+    "usr/share/dbus-1/system.d/desktop-agent.conf",
+];
 const FILES: &[&str] = &[
     "etc/op-dbus/env/CHAT_UI_DIR",
     "etc/op-dbus/env/OP_UI_LISTEN",
@@ -77,6 +83,12 @@ impl Inventory {
             ensure!(item.digest.is_some() && (!path.starts_with("usr/")
                 || beneath(path, UI) || beneath(path, BLOBS) || item.mode == 0o755),
                 "invalid guest executable or member {path}");
+        }
+        let agent = DESKTOP_AGENT.iter().filter(|path| members.contains_key(**path)).count();
+        ensure!(agent == 0 || agent == DESKTOP_AGENT.len(), "partial guest desktop agent");
+        for path in DESKTOP_AGENT.iter().filter(|path| members.contains_key(**path)) {
+            let item = &members[*path];
+            ensure!(item.digest.is_some() && item.mode == 0o644, "invalid guest desktop agent member {path}");
         }
         ensure!(members.keys().any(|path| beneath(path, "usr/local/share/op-browser-ui/assets"))
             && members.keys().any(|path| beneath(path, BLOBS) && path.ends_with(".blob")),
@@ -156,12 +168,13 @@ fn walk(dir: &File, prefix: &str, out: &mut BTreeMap<String, Member>) -> Result<
         ensure!(meta.gid() == 0 && mode & 0o7000 == 0, "unsafe mode or group: {path}");
         let dynamic = beneath(&path, UI) || beneath(&path, BLOBS);
         let digest = if meta.is_dir() {
-            ensure!(dynamic || FILES.iter().any(|member| beneath(member, &path)),
+            ensure!(dynamic || FILES.iter().chain(DESKTOP_AGENT).any(|member| beneath(member, &path)),
                 "unexpected payload directory {path}");
             walk(&directory(dir, name)?, &path, out)?;
             None
         } else {
-            ensure!(dynamic || FILES.contains(&path.as_str()) || path == RETIRED_LOOPBACK,
+            ensure!(dynamic || FILES.contains(&path.as_str()) || DESKTOP_AGENT.contains(&path.as_str())
+                || path == RETIRED_LOOPBACK,
                 "unexpected payload file {path}");
             Some(digest(regular(&fd)?)?)
         };
