@@ -88,6 +88,10 @@ pub(crate) struct VerifiedCaller {
 }
 
 impl VerifiedCaller {
+    /// The nested plugin/method path that produced this request.
+    pub(crate) fn call_path(&self) -> &[(String, String)] {
+        &self.call_path
+    }
     pub(crate) fn new(identity: &VerifiedSid1, authority: Arc<dyn CallerAuthority>) -> Self {
         let claims = identity.claims();
         Self {
@@ -1498,6 +1502,9 @@ impl Runtime {
                     // The sealed document is read once per call; call_owned reuses it.
                     let document = runtime.pinned_method_document(&plugin, &method)?;
                     runtime.checkpoint_preflight(&caller, &target, &args, &document.0, &document.1).await?;
+                    // One location and resource from committed state, before
+                    // any confirmation, admission or provider I/O.
+                    crate::desktop_resources::resolve_action(&runtime, &caller, &target, &args).await?;
                     runtime.checkpoint_transition(&context, &target, Status::ReadyForAdmission, None).await?;
                     let completed = runtime.call_owned(
                         caller.clone(), plugin.clone(), method.clone(), args, operation_id, desktop.as_mut(), document,

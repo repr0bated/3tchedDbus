@@ -46,7 +46,7 @@
   - **Verify:** Race replacements, restart, revoke one role, remove the connector, replace the installation and attempt self-enrollment. No new principal, inherited approval, secret disclosure or execution grant. A label, socket or service name cannot establish a resource.
   - _Requirements: 1.1–1.2, 2.6, 5.5–5.7, 7.1b–7.1c, 8.3a–8.3b, 8.8_
 
-- [ ] 4. Resolve one immutable action before confirmation.
+- [x] 4. Resolve one immutable action before confirmation.
   - **After:** 2–3. **Files:** `B/{runtime,method_contract_admission,runtime_subsidiary,runtime_guest,runtime_platform,desktop_resources}.rs`.
   - **Accept:** Produce the private `ResolvedAction` in design §2 from the verified caller, origin, operation ID, seal, normalized arguments, one scope, resource and revisions. Check subsidiary status before accepting an explicit host route. Require the exact method capability plus `cap.service.host.access@v1` and its matching host/service row. Filter eligible choices before matching; preflight performs no provider I/O.
   - **Verify:** Each grant alone, guest/host name collision, inconsistent subsidiary binding, absent route, forged location, changed seal and multiple permitted scopes. No hidden target disclosure or guest-to-host fallback. Keep existing guest-only operations guest-scoped.

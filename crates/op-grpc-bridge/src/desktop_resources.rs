@@ -135,6 +135,140 @@ pub(crate) async fn owner_operation(
     Ok(serde_json::json!({ "resources": resources }))
 }
 
+/// Non-secret setting naming this host's opaque resource ID (envdir file
+/// `/etc/op-dbus/env/OP_HOST_RESOURCE_ID`). Absent or malformed means this
+/// bridge offers no host-scoped resource route at all.
+pub(crate) const HOST_RESOURCE_ID_ENV: &str = "OP_HOST_RESOURCE_ID";
+
+fn configured_host_id(read: impl Fn(&str) -> Option<String>) -> Option<String> {
+    read(HOST_RESOURCE_ID_ENV)
+        .map(|value| value.trim().to_owned())
+        .filter(|id| uuid::Uuid::parse_str(id).is_ok_and(|parsed| !parsed.is_nil() && parsed.to_string() == *id))
+}
+
+/// The one execution location of an action. A subsidiary caller is always
+/// its own guest; nothing reinterprets a guest action as a host action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ActionScope {
+    /// Bridge-owned state of the verified caller; no native location.
+    Owner,
+    /// The verified subsidiary's own guest supervisor.
+    Guest { native_uuid: String },
+    /// This host. `host_id` is set exactly when a host resource was resolved.
+    Host { host_id: Option<String> },
+}
+
+/// The private, immutable admission decision for one operation. It is built
+/// once from committed state in preflight and compared, never re-resolved,
+/// at every later boundary.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResolvedAction {
+    pub(crate) principal_id: String,
+    pub(crate) session_id: String,
+    pub(crate) session_genesis: String,
+    pub(crate) operation_id: uuid::Uuid,
+    /// Nested call path and delegated attribution that produced this request.
+    pub(crate) origin: Vec<(String, String)>,
+    pub(crate) attributed: bool,
+    pub(crate) plugin: String,
+    pub(crate) method: String,
+    pub(crate) schema_hash: String,
+    pub(crate) arguments_digest: String,
+    pub(crate) scope: ActionScope,
+    pub(crate) resource: Option<GrantedResource>,
+    pub(crate) binding_revision: Option<u64>,
+    pub(crate) resources_revision: Option<u64>,
+}
+
+/// Plugins whose effects have a host provider and a guest provider. Their
+/// location is resolved here and nowhere else.
+fn routed(plugin: &str) -> bool {
+    crate::runtime::guest::supports(plugin)
+}
+
+/// The host service resource named by a `service` request. Only the
+/// declared `name` argument is read; no location selector exists.
+fn requested_host_service(host_id: &str, args: &JsonValue) -> Option<GrantedResource> {
+    let name = args.get("name")?.as_str()?;
+    let service = op_plugins::service_def::ServiceName::new(name).ok()?;
+    Some(GrantedResource::HostService {
+        host_id: host_id.to_owned(),
+        service,
+    })
+}
+
+/// Preflight resolution. Reads committed identity, subsidiary and resource
+/// state and the materialized grant document only; performs no provider I/O.
+/// Every refusal has the same public message so a hidden host, service or
+/// binding is never disclosed.
+pub(crate) async fn resolve_action(
+    runtime: &crate::runtime::Runtime,
+    caller: &VerifiedCaller,
+    target: &crate::runtime::CheckpointTarget,
+    args: &JsonValue,
+) -> Result<ResolvedAction, crate::runtime::RuntimeError> {
+    use crate::runtime::RuntimeError;
+    let mut action = ResolvedAction {
+        principal_id: caller.principal_id.clone(),
+        session_id: caller.session_id.clone(),
+        session_genesis: caller.session_genesis.clone(),
+        operation_id: target.operation_id,
+        origin: caller.call_path().to_vec(),
+        attributed: target.attribution.is_some(),
+        plugin: target.plugin_id.clone(),
+        method: target.method.clone(),
+        schema_hash: target.schema_hash.clone(),
+        arguments_digest: target.arguments_digest.clone(),
+        scope: ActionScope::Owner,
+        resource: None,
+        binding_revision: None,
+        resources_revision: None,
+    };
+    if !routed(&action.plugin) {
+        return Ok(action);
+    }
+    // Subsidiary status first: an inconsistent marked binding is an error,
+    // never an implicit host route.
+    if let Some(guest) = crate::runtime::subsidiary::caller_scope(runtime, caller).await? {
+        action.scope = ActionScope::Guest {
+            native_uuid: guest.native_uuid().to_owned(),
+        };
+        return Ok(action);
+    }
+    if action.plugin != "service" {
+        action.scope = ActionScope::Host { host_id: None };
+        return Ok(action);
+    }
+    let refused = || RuntimeError::denied("host service is not available to this caller");
+    let host_id = configured_host_id(|name| std::env::var(name).ok()).ok_or_else(refused)?;
+    let resource = requested_host_service(&host_id, args).ok_or_else(refused)?;
+    let (grants, _) = runtime.current_effective_grants(caller).await?;
+    if !grants
+        .capabilities
+        .contains(crate::grant_document::HOST_SERVICE_ACCESS)
+    {
+        return Err(refused());
+    }
+    let resources = read_own(runtime.identity_store().clone(), caller)
+        .await
+        .map_err(|_| refused())?;
+    let revision = admit(
+        &grants,
+        &resources,
+        crate::grant_document::HOST_SERVICE_ACCESS,
+        &resource,
+        chrono::Utc::now().timestamp(),
+    )
+    .ok_or_else(refused)?;
+    action.scope = ActionScope::Host {
+        host_id: Some(host_id),
+    };
+    action.resource = Some(resource);
+    action.binding_revision = Some(revision);
+    action.resources_revision = Some(resources.revision);
+    Ok(action)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,6 +369,44 @@ mod tests {
         assert_eq!(
             admit(&effective, &DesktopResources::default(), start, &parse(&unit), 1),
             None
+        );
+    }
+
+    #[test]
+    fn host_resolution_reads_only_a_canonical_configured_host_and_a_valid_name() {
+        let env = |value: &'static str| move |_: &str| Some(value.to_owned());
+        assert_eq!(configured_host_id(env(HOST)), Some(HOST.to_owned()));
+        assert_eq!(configured_host_id(env(" aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\n")), Some(HOST.to_owned()));
+        for invalid in ["", "antix1", "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA", "00000000-0000-0000-0000-000000000000"] {
+            assert_eq!(configured_host_id(env(invalid)), None, "{invalid}");
+        }
+        assert_eq!(configured_host_id(|_| None), None);
+        let resolved = requested_host_service(HOST, &serde_json::json!({"name": "op-desktop-pilot"})).unwrap();
+        assert_eq!(
+            serde_json::to_value(&resolved).unwrap(),
+            serde_json::json!({"kind": "host_service", "host_id": HOST, "service": "op-desktop-pilot"})
+        );
+        // A guest-looking or path-like name never becomes a host resource,
+        // and no argument other than the declared name selects a location.
+        for args in [
+            serde_json::json!({}),
+            serde_json::json!({"name": ""}),
+            serde_json::json!({"name": "../op-desktop-pilot"}),
+            serde_json::json!({"name": 7}),
+        ] {
+            assert!(requested_host_service(HOST, &args).is_none(), "{args}");
+        }
+        let located = requested_host_service(
+            HOST,
+            &serde_json::json!({"name": "nginx", "host_id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc"}),
+        )
+        .unwrap();
+        assert_eq!(
+            located,
+            GrantedResource::HostService {
+                host_id: HOST.into(),
+                service: op_plugins::service_def::ServiceName::new("nginx").unwrap(),
+            }
         );
     }
 }
