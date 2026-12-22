@@ -15,6 +15,181 @@ pub const GRANT_GROUPS: &[&str] = &[
     "$EXECUTION-AGENT",
 ];
 
+/// Host resource authority for one exact host and service. It restricts an
+/// eligible host route; it never creates one or stands in for a method grant.
+pub const HOST_SERVICE_ACCESS: &str = "cap.service.host.access@v1";
+/// The protected installation guard's enforcement read.
+pub const INSTALLATION_GOVERNANCE_READ: &str = "cap.linux.desktop.governance.read@v1";
+/// The only fixed unit a managed installation exposes in V1.
+pub const INSTALLATION_PILOT_UNIT: &str = "gnoppix-local-pilot.service";
+/// Exact per-action grants on that fixed unit.
+pub const INSTALLATION_UNIT_CAPABILITIES: &[&str] = &[
+    "cap.linux.desktop.service.inspect@v1",
+    "cap.linux.desktop.service.start@v1",
+    "cap.linux.desktop.service.stop@v1",
+];
+
+/// One closed resource that a principal's exact grant entry may name. Each
+/// kind is an opaque provisioned reference, never a hostname, alias or URI.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum GrantedResource {
+    HostService {
+        host_id: String,
+        service: op_plugins::service_def::ServiceName,
+    },
+    InstallationGuard {
+        installation_id: String,
+    },
+    InstallationUnit {
+        installation_id: String,
+        unit: String,
+    },
+}
+
+impl GrantedResource {
+    fn validate(&self, capability: &str) -> Result<(), String> {
+        let canonical =
+            |id: &str| uuid::Uuid::parse_str(id).is_ok_and(|parsed| parsed.to_string() == id);
+        let (id, allowed) = match self {
+            Self::HostService { host_id, .. } => (host_id, capability == HOST_SERVICE_ACCESS),
+            Self::InstallationGuard { installation_id } => (
+                installation_id,
+                capability == INSTALLATION_GOVERNANCE_READ,
+            ),
+            Self::InstallationUnit {
+                installation_id,
+                unit,
+            } => {
+                if unit != INSTALLATION_PILOT_UNIT {
+                    return Err(format!("installation unit {unit} is not grantable"));
+                }
+                (
+                    installation_id,
+                    INSTALLATION_UNIT_CAPABILITIES.contains(&capability),
+                )
+            }
+        };
+        if !canonical(id) {
+            return Err("resource reference is not a canonical UUID".into());
+        }
+        if !allowed {
+            return Err(format!(
+                "capability {capability} cannot be granted on this resource kind"
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// One exact resource row on a canonical principal entry. A row adds no
+/// capability string: admission also needs the effective capability itself.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResourceGrant {
+    pub capability: String,
+    pub resource: GrantedResource,
+    pub binding_revision: u64,
+    pub not_before: i64,
+    pub expires_at: i64,
+}
+
+impl ResourceGrant {
+    fn validate(&self) -> Result<(), String> {
+        self.resource.validate(&self.capability)?;
+        if self.binding_revision == 0 {
+            return Err("resource grant binding revision must be positive".into());
+        }
+        if self.not_before < 0 || self.expires_at < 0 || self.not_before >= self.expires_at {
+            return Err("resource grant interval is invalid".into());
+        }
+        Ok(())
+    }
+
+    /// Start inclusive, end exclusive, at one caller-supplied Unix time.
+    pub fn current_at(&self, now: i64) -> bool {
+        self.not_before <= now && now < self.expires_at
+    }
+}
+
+fn validate_resource_grants(key: &str, value: &serde_json::Value) -> Result<(), String> {
+    let canonical_principal =
+        uuid::Uuid::parse_str(key).is_ok_and(|parsed| parsed.to_string() == key);
+    if !canonical_principal {
+        return Err(format!(
+            "resource grants for {key} require a canonical principal UUID entry"
+        ));
+    }
+    let rows: Vec<ResourceGrant> = serde_json::from_value(value.clone())
+        .map_err(|error| format!("resource grants for {key} are invalid: {error}"))?;
+    let mut unique = std::collections::HashSet::with_capacity(rows.len());
+    for row in &rows {
+        row.validate()
+            .map_err(|error| format!("resource grant for {key}: {error}"))?;
+        if !unique.insert((row.capability.as_str(), &row.resource)) {
+            return Err(format!(
+                "resource grants for {key} repeat capability {} on one resource",
+                row.capability
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The capability strings and exact resource rows one principal holds in
+/// one validated grant document. Resolve both from the same document per
+/// decision; neither half authorizes a resource on its own.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct EffectiveGrants {
+    pub capabilities: std::collections::HashSet<String>,
+    pub resources: Vec<ResourceGrant>,
+}
+
+impl EffectiveGrants {
+    /// The effective capability plus a matching row for that same capability,
+    /// exact resource and current binding revision, inside its interval.
+    pub fn admits_resource(
+        &self,
+        capability: &str,
+        resource: &GrantedResource,
+        binding_revision: u64,
+        now: i64,
+    ) -> bool {
+        self.capabilities.contains(capability)
+            && self.resources.iter().any(|row| {
+                row.capability == capability
+                    && &row.resource == resource
+                    && row.binding_revision == binding_revision
+                    && row.current_at(now)
+            })
+    }
+}
+
+/// Capability strings plus exact-principal resource rows. Groups never carry
+/// resource rows, and an invalid document yields nothing at all.
+pub fn effective_grants_for_principal(
+    document: &serde_json::Value,
+    principal_id: &str,
+) -> EffectiveGrants {
+    let capabilities = capabilities_for_principal(document, principal_id);
+    if capabilities.is_empty() {
+        // Rows without any effective capability can never admit a resource.
+        return EffectiveGrants::default();
+    }
+    let rows = document
+        .get(principal_id)
+        .and_then(|entry| entry.get("resource_grants"))
+        .map(|rows| serde_json::from_value::<Vec<ResourceGrant>>(rows.clone()))
+        .transpose();
+    match rows {
+        Ok(rows) => EffectiveGrants {
+            capabilities,
+            resources: rows.unwrap_or_default(),
+        },
+        Err(_) => EffectiveGrants::default(),
+    }
+}
+
 fn legacy_footprint_key(key: &str) -> bool {
     key.len() == 64 && key.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
@@ -104,10 +279,18 @@ pub fn validated_grant_entries(
             if entry.contains_key("groups") {
                 return Err(format!("group {key} cannot belong to another group"));
             }
+            // Resource rows belong to one exact principal, never to a group,
+            // and not even an empty list may appear there.
+            if entry.contains_key("resource_grants") {
+                return Err(format!("group {key} cannot own resource grants"));
+            }
             continue;
         }
         if key.is_empty() {
             return Err("grant document contains an empty principal_id".to_string());
+        }
+        if let Some(rows) = entry.get("resource_grants") {
+            validate_resource_grants(key, rows)?;
         }
         if let Some(groups) = entry.get("groups") {
             let groups = groups
@@ -196,6 +379,189 @@ pub fn capabilities_for_principal(
         );
     }
     granted
+}
+
+#[cfg(test)]
+mod resource_grant_tests {
+    use super::*;
+    use serde_json::json;
+
+    const DEMO: &str = "11111111-1111-4111-8111-111111111111";
+    const OTHER: &str = "33333333-3333-4333-8333-333333333333";
+    const HOST: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const INSTALLATION: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+    fn host_row(service: &str) -> serde_json::Value {
+        json!({
+            "capability": HOST_SERVICE_ACCESS,
+            "resource": {"kind": "host_service", "host_id": HOST, "service": service},
+            "binding_revision": 4, "not_before": 100, "expires_at": 200
+        })
+    }
+
+    fn document(rows: serde_json::Value) -> serde_json::Value {
+        json!({
+            "$ROOT": {"capabilities": []},
+            (DEMO): {"capabilities": [HOST_SERVICE_ACCESS, "cap.service.lifecycle.inspect@v1"],
+                     "resource_grants": rows},
+            (OTHER): {"capabilities": [HOST_SERVICE_ACCESS]}
+        })
+    }
+
+    fn valid(document: &serde_json::Value) -> bool {
+        validated_grant_entries(document).is_ok()
+    }
+
+    fn host(service: &str) -> GrantedResource {
+        GrantedResource::HostService {
+            host_id: HOST.into(),
+            service: op_plugins::service_def::ServiceName::new(service).unwrap(),
+        }
+    }
+
+    #[test]
+    fn legacy_documents_and_empty_principal_rows_stay_valid() {
+        assert!(valid(&json!({(DEMO): {"capabilities": ["cap.a@v1"]}})));
+        assert!(valid(&document(json!([]))));
+        let grants = effective_grants_for_principal(&document(json!([])), DEMO);
+        assert!(grants.resources.is_empty());
+        assert!(!grants.admits_resource(HOST_SERVICE_ACCESS, &host("op-desktop-pilot"), 4, 150));
+    }
+
+    #[test]
+    fn only_a_canonical_principal_entry_owns_resource_rows() {
+        for group in ["$ROOT", "$SUBSIDIARY", "$GUEST"] {
+            for rows in [json!([]), json!([host_row("op-desktop-pilot")])] {
+                let mut document = document(json!([]));
+                document[group] = json!({"capabilities": [], "resource_grants": rows});
+                assert!(!valid(&document), "{group}");
+            }
+        }
+        for key in ["person", "11111111-1111-4111-8111-11111111111A", "{11111111-1111-4111-8111-111111111111}"] {
+            let document = json!({(key): {"capabilities": [], "resource_grants": []}});
+            assert!(!valid(&document), "{key}");
+        }
+        // Groups still cannot nest.
+        let document = json!({
+            "$GUEST": {"capabilities": [HOST_SERVICE_ACCESS], "groups": []},
+            (DEMO): {"capabilities": []}
+        });
+        assert!(!valid(&document));
+    }
+
+    #[test]
+    fn rows_are_closed_typed_and_unique() {
+        let mut duplicate = vec![host_row("op-desktop-pilot"), host_row("op-desktop-pilot")];
+        assert!(!valid(&document(json!(duplicate.clone()))));
+        // Another service on the same host is a distinct pair.
+        duplicate.pop();
+        duplicate.push(host_row("op-web"));
+        assert!(valid(&document(json!(duplicate))));
+
+        let mut invalid = Vec::new();
+        for service in ["*", "", "-pilot", "op desktop", "a/b"] {
+            invalid.push(host_row(service));
+        }
+        let mut row = host_row("op-desktop-pilot");
+        row["resource"]["host_id"] = json!("AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA");
+        invalid.push(row);
+        let mut row = host_row("op-desktop-pilot");
+        row["resource"]["kind"] = json!("hostname");
+        invalid.push(row);
+        let mut row = host_row("op-desktop-pilot");
+        row["resource"]["address"] = json!("10.0.0.2");
+        invalid.push(row);
+        let mut row = host_row("op-desktop-pilot");
+        row["scope"] = json!("host");
+        invalid.push(row);
+        let mut row = host_row("op-desktop-pilot");
+        row["capability"] = json!("cap.service.lifecycle.run@v1");
+        invalid.push(row);
+        for revision in [json!(0), json!(-1), json!("4"), json!(1.5)] {
+            let mut row = host_row("op-desktop-pilot");
+            row["binding_revision"] = revision;
+            invalid.push(row);
+        }
+        for (start, end) in [(200, 200), (201, 200), (-1, 200), (100, -1)] {
+            let mut row = host_row("op-desktop-pilot");
+            row["not_before"] = json!(start);
+            row["expires_at"] = json!(end);
+            invalid.push(row);
+        }
+        invalid.push(json!({
+            "capability": INSTALLATION_GOVERNANCE_READ,
+            "resource": {"kind": "installation_unit", "installation_id": INSTALLATION,
+                         "unit": INSTALLATION_PILOT_UNIT},
+            "binding_revision": 1, "not_before": 0, "expires_at": 1
+        }));
+        invalid.push(json!({
+            "capability": "cap.linux.desktop.service.start@v1",
+            "resource": {"kind": "installation_unit", "installation_id": INSTALLATION,
+                         "unit": "sshd.service"},
+            "binding_revision": 1, "not_before": 0, "expires_at": 1
+        }));
+        invalid.push(json!({
+            "capability": "cap.linux.desktop.service.start@v1",
+            "resource": {"kind": "installation_guard", "installation_id": INSTALLATION},
+            "binding_revision": 1, "not_before": 0, "expires_at": 1
+        }));
+        for row in invalid {
+            assert!(!valid(&document(json!([row.clone()]))), "{row}");
+        }
+        let mut installation = Vec::new();
+        installation.push(json!({
+            "capability": INSTALLATION_GOVERNANCE_READ,
+            "resource": {"kind": "installation_guard", "installation_id": INSTALLATION},
+            "binding_revision": 1, "not_before": 0, "expires_at": 1
+        }));
+        for capability in INSTALLATION_UNIT_CAPABILITIES {
+            installation.push(json!({
+                "capability": capability,
+                "resource": {"kind": "installation_unit", "installation_id": INSTALLATION,
+                             "unit": INSTALLATION_PILOT_UNIT},
+                "binding_revision": 1, "not_before": 0, "expires_at": 1
+            }));
+        }
+        assert!(valid(&document(json!(installation))));
+    }
+
+    #[test]
+    fn a_resource_admits_only_with_its_capability_revision_and_interval() {
+        let document = document(json!([host_row("op-desktop-pilot")]));
+        let grants = effective_grants_for_principal(&document, DEMO);
+        let pilot = host("op-desktop-pilot");
+        assert!(grants.admits_resource(HOST_SERVICE_ACCESS, &pilot, 4, 100));
+        assert!(grants.admits_resource(HOST_SERVICE_ACCESS, &pilot, 4, 199));
+        // Interval bounds: start inclusive, end exclusive.
+        assert!(!grants.admits_resource(HOST_SERVICE_ACCESS, &pilot, 4, 99));
+        assert!(!grants.admits_resource(HOST_SERVICE_ACCESS, &pilot, 4, 200));
+        assert!(!grants.admits_resource(HOST_SERVICE_ACCESS, &pilot, 5, 150));
+        assert!(!grants.admits_resource(HOST_SERVICE_ACCESS, &host("op-web"), 4, 150));
+        // A method grant is no resource row, and a row adds no capability.
+        assert!(!grants.admits_resource("cap.service.lifecycle.inspect@v1", &pilot, 4, 150));
+        let mut without_capability = document.clone();
+        without_capability[DEMO]["capabilities"] = json!(["cap.service.lifecycle.inspect@v1"]);
+        let grants = effective_grants_for_principal(&without_capability, DEMO);
+        assert!(!grants.admits_resource(HOST_SERVICE_ACCESS, &pilot, 4, 150));
+        assert!(!grants.capabilities.contains(HOST_SERVICE_ACCESS));
+        // Another principal holding the capability string has no row.
+        let other = effective_grants_for_principal(&document, OTHER);
+        assert!(!other.admits_resource(HOST_SERVICE_ACCESS, &pilot, 4, 150));
+    }
+
+    #[test]
+    fn an_expired_row_does_not_invalidate_unrelated_principals_but_a_broken_one_does() {
+        let mut expired = host_row("op-desktop-pilot");
+        expired["not_before"] = json!(0);
+        expired["expires_at"] = json!(1);
+        let document = document(json!([expired]));
+        assert!(valid(&document));
+        assert!(effective_grants_for_principal(&document, OTHER).capabilities.contains(HOST_SERVICE_ACCESS));
+        let mut broken = document.clone();
+        broken[DEMO]["resource_grants"][0]["resource"]["kind"] = json!("anything");
+        assert!(effective_grants_for_principal(&broken, OTHER).capabilities.is_empty());
+        assert!(capabilities_for_principal(&broken, OTHER).is_empty());
+    }
 }
 
 #[cfg(test)]

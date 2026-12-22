@@ -663,17 +663,10 @@ impl PluginService for BridgeService {
             let catalog = std::env::var_os("OP_BLOB_CATALOG_DIR")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| std::path::PathBuf::from(op_blob::catalog::DEFAULT_SHM_DIR));
-            let grants = std::env::var_os("OP_GRANTS_PATH")
-                .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| {
-                    std::path::PathBuf::from("/dev/shm/opdbus/capability-grants.json")
-                });
-            let document: serde_json::Value = serde_json::from_slice(
-                &tokio::fs::read(grants)
-                    .await
-                    .map_err(|_| Status::permission_denied("grant projection unavailable"))?,
-            )
-            .map_err(|_| Status::permission_denied("invalid grant projection"))?;
+            let document = tokio::task::spawn_blocking(crate::admission::read_grant_document)
+                .await
+                .map_err(|_| Status::permission_denied("grant projection unavailable"))?
+                .map_err(|_| Status::permission_denied("grant projection unavailable"))?;
             let (_, hash) = crate::admission::require_method_grant(
                 identity.identity(),
                 &catalog,

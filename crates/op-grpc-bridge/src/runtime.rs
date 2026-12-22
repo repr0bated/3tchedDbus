@@ -1012,6 +1012,15 @@ impl Runtime {
         &self,
         caller: &VerifiedCaller,
     ) -> Result<HashSet<String>, RuntimeError> {
+        Ok(self.current_effective_grants(caller).await?.0.capabilities)
+    }
+    /// The caller's capability strings and exact resource rows, both resolved
+    /// from one ready grant generation, with that generation's digest so a
+    /// later boundary can tell whether the document it admitted changed.
+    pub(crate) async fn current_effective_grants(
+        &self,
+        caller: &VerifiedCaller,
+    ) -> Result<(crate::grant_document::EffectiveGrants, [u8; 32]), RuntimeError> {
         caller
             .authority
             .revalidate()
@@ -1019,9 +1028,13 @@ impl Runtime {
             .map_err(|_| RuntimeError::denied("identity authority is no longer valid"))?;
         let principal = caller.principal_id.clone();
         tokio::task::spawn_blocking(move || {
-            let document = crate::admission::read_grant_document()?;
-            Ok(crate::grant_document::capabilities_for_principal(
-                &document, &principal,
+            let snapshot = crate::admission::read_grant_snapshot()?;
+            Ok((
+                crate::grant_document::effective_grants_for_principal(
+                    &snapshot.document,
+                    &principal,
+                ),
+                snapshot.generation,
             ))
         })
         .await

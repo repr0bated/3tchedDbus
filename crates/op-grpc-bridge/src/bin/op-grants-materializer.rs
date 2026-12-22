@@ -139,6 +139,10 @@ fn reconcile(source: &Path, target: &Path, ready: &Path) -> Result<ReconcileStat
     let state = if target_fresh && target_mode == Some(0o600) {
         ReconcileState::Fresh
     } else {
+        // Readers pair readiness with the bytes they read. Withdraw it before
+        // the projection changes, so a failed publication leaves no ready
+        // generation behind and the previous bytes authorize nothing.
+        remove_ready(ready);
         atomic_write(target, &source_bytes, 0o600)?;
         ReconcileState::Materialized
     };
@@ -664,6 +668,91 @@ mod tests {
             .collect();
         // Failure happens before backup when the catalog is empty.
         assert!(backups.is_empty());
+    }
+
+    const PRINCIPAL: &str = "937d6d2b-ecae-4d53-b3a2-d7bd09f544ff";
+
+    fn scoped_document() -> Vec<u8> {
+        serde_json::to_vec_pretty(&serde_json::json!({
+            "$ROOT": {"capabilities": ["held"]},
+            (PRINCIPAL): {
+                "capabilities": ["cap.service.host.access@v1"],
+                "resource_grants": [{
+                    "capability": "cap.service.host.access@v1",
+                    "resource": {"kind": "host_service",
+                                 "host_id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                                 "service": "op-desktop-pilot"},
+                    "binding_revision": 1, "not_before": 0, "expires_at": 4102444800i64
+                }]
+            }
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn generate_expands_root_capabilities_and_never_resource_rows() {
+        let document = scoped_document();
+        let catalog = ["held", "cap.service.lifecycle.inspect@v1", "cap.service.host.access@v1"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let (bytes, report) = generate_root_grants(&document, &catalog).unwrap();
+        assert_eq!(report.added, 2);
+        let before: serde_json::Value = serde_json::from_slice(&document).unwrap();
+        let after: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        // Only $ROOT capability strings change; the principal's rows are the
+        // same rows, and $ROOT never acquires any.
+        assert_eq!(after[PRINCIPAL], before[PRINCIPAL]);
+        assert!(after[ROOT_GROUP].get("resource_grants").is_none());
+        let root = after[ROOT_GROUP]["capabilities"].as_array().unwrap();
+        assert!(root.iter().any(|cap| cap == "cap.service.host.access@v1"));
+    }
+
+    #[test]
+    fn scoped_rows_on_a_group_reject_the_whole_document_and_withdraw_readiness() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("durable.json");
+        let target = root.path().join("shm/grants.json");
+        let ready = root.path().join("run/ready");
+        fs::write(&source, scoped_document()).unwrap();
+        assert_eq!(
+            reconcile(&source, &target, &ready).unwrap(),
+            ReconcileState::Materialized
+        );
+        assert!(ready.exists());
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&scoped_document()).unwrap();
+        document[ROOT_GROUP]["resource_grants"] = serde_json::json!([]);
+        fs::write(&source, serde_json::to_vec(&document).unwrap()).unwrap();
+        assert!(reconcile(&source, &target, &ready).is_err());
+        assert_eq!(fs::read(&target).unwrap(), INVALID_DOCUMENT);
+        assert!(!ready.exists());
+    }
+
+    #[test]
+    fn a_failed_replacement_leaves_no_ready_generation_for_old_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("durable.json");
+        let target = root.path().join("shm/grants.json");
+        let ready = root.path().join("run/ready");
+        fs::write(&source, sample_document(&["first"])).unwrap();
+        reconcile(&source, &target, &ready).unwrap();
+        assert!(ready.exists());
+        // Replace the projection path with a directory so the next
+        // publication cannot rename over it. The revised source must not be
+        // reported ready while the earlier bytes cannot be replaced.
+        fs::remove_file(&target).unwrap();
+        fs::create_dir(&target).unwrap();
+        fs::write(&source, sample_document(&["second"])).unwrap();
+        assert!(reconcile(&source, &target, &ready).is_err());
+        assert!(!ready.exists());
+        fs::remove_dir(&target).unwrap();
+        assert_eq!(
+            reconcile(&source, &target, &ready).unwrap(),
+            ReconcileState::Materialized
+        );
+        assert!(ready.exists());
+        assert_eq!(fs::read(&target).unwrap(), sample_document(&["second"]));
     }
 
     #[test]

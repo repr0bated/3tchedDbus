@@ -34,7 +34,7 @@
   - **Verify:** Cover an active binding, missing/expired/unanchored/ambiguous bindings, route replacement and a native request without a provider. No second login, alternate route or desktop effect. Keep these regressions distinct from the real browser evidence above.
   - _Requirements: 1.1–1.3, 2.5, 5.1–5.2a, 6.3_
 
-- [ ] 2. Validate and publish resource grants with ordinary capabilities.
+- [x] 2. Validate and publish resource grants with ordinary capabilities.
   - **After:** 1. **Files:** `B/grant_document.rs`, `B/bin/op-grants-materializer.rs`, `B/{interceptor,runtime}.rs`.
   - **Accept:** Implement the three closed `ResourceGrant` variants in [design §8](design.md#8-data-models) on canonical principal UUID entries only. Validate the entire document. Resolve effective strings and exact resource rows from one ready generation per decision. Preserve atomic `0600` publication, empty projection and readiness withdrawal on failure. Generation may expand `$ROOT.capabilities`, never resource rows.
   - **Verify:** Legacy absent field, empty field on groups, nested groups, duplicate pairs, invalid service/UUID, wildcard, wrong kind, interval boundaries, expired unrelated row, broken source, replacement and lost readiness. No prior bytes authorize work after failure.

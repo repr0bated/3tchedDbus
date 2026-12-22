@@ -1732,15 +1732,10 @@ pub(crate) use crate::grant_document::capabilities_for_principal;
 ///
 /// The JSON document is keyed by exact `principal_id` plus `$` group entries.
 /// A principal inherits every capability of the groups named in its `groups`
-/// array, then its own `capabilities`. Missing, malformed, or unreadable grant
-/// state fails closed.
+/// array, then its own `capabilities`. Missing, malformed, unready or
+/// unreadable grant state fails closed; earlier bytes never stand in.
 pub fn load_capability_grants(principal_id: &str) -> std::collections::HashSet<String> {
-    let path = std::env::var("OP_GRANTS_PATH")
-        .unwrap_or_else(|_| "/dev/shm/opdbus/capability-grants.json".to_string());
-    let Ok(bytes) = std::fs::read(path) else {
-        return std::collections::HashSet::new();
-    };
-    let Ok(document) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+    let Ok(document) = crate::admission::read_grant_document() else {
         return std::collections::HashSet::new();
     };
     capabilities_for_principal(&document, principal_id)

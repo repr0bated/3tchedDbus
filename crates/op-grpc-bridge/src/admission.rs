@@ -15,26 +15,59 @@ pub type FinalAdmission = std::sync::Arc<
         + Sync,
 >;
 
-/// Read the materializer's protected authority document, never a caller path.
-/// The held descriptor prevents a pathname swap after the ownership check.
-pub(crate) fn read_grant_document() -> anyhow::Result<serde_json::Value> {
-    use std::io::Read as _;
+/// The materializer's published grant projection and its readiness marker.
+pub(crate) fn grant_projection_paths() -> (PathBuf, PathBuf) {
+    let projection: PathBuf = std::env::var_os("OP_GRANTS_PATH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| "/dev/shm/opdbus/capability-grants.json".into());
+    let ready = std::env::var_os("OP_GRANTS_READY")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            // Unit fixtures publish one protected projection and no runit
+            // marker; readiness cases set OP_GRANTS_READY or call
+            // `read_grant_projection_at` with an explicit marker.
+            if cfg!(test) {
+                projection.clone()
+            } else {
+                "/run/opdbus/runit-ready/opdbus-grants".into()
+            }
+        });
+    (projection, ready)
+}
+
+fn open_protected(path: &Path, what: &str) -> anyhow::Result<(std::fs::File, std::fs::Metadata)> {
     use std::os::unix::{
         fs::PermissionsExt as _,
         fs::{MetadataExt as _, OpenOptionsExt as _},
     };
-    let path = std::env::var_os("OP_GRANTS_PATH")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| "/dev/shm/opdbus/capability-grants.json".into());
     let file = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK)
-        .open(path)?;
+        .open(path)
+        .map_err(|error| anyhow::anyhow!("{what} unavailable: {error}"))?;
     let metadata = file.metadata()?;
     anyhow::ensure!(
         metadata.is_file() && metadata.uid() == 0 && metadata.permissions().mode() & 0o022 == 0,
-        "grant projection is not a protected root-owned file"
+        "{what} is not a protected root-owned file"
     );
+    Ok((file, metadata))
+}
+
+/// One ready generation of the published grant document: the exact bytes and
+/// their digest, read while the materializer's readiness held on both sides.
+/// Missing readiness denies; previously published bytes never stand in.
+pub(crate) struct GrantSnapshot {
+    pub(crate) document: serde_json::Value,
+    pub(crate) generation: [u8; 32],
+}
+
+pub(crate) fn read_grant_projection_at(
+    path: &Path,
+    ready: &Path,
+) -> anyhow::Result<GrantSnapshot> {
+    use std::io::Read as _;
+    open_protected(ready, "grant projection readiness")?;
+    let (file, metadata) = open_protected(path, "grant projection")?;
     const MAX_BYTES: u64 = 8 * 1024 * 1024;
     anyhow::ensure!(
         metadata.len() <= MAX_BYTES,
@@ -46,8 +79,25 @@ pub(crate) fn read_grant_document() -> anyhow::Result<serde_json::Value> {
         bytes.len() as u64 <= MAX_BYTES,
         "grant projection grew beyond its byte bound"
     );
+    // The materializer withdraws readiness before it replaces or empties the
+    // projection, so a withdrawal during this read discards these bytes.
+    open_protected(ready, "grant projection readiness")?;
     crate::grant_document::validate_grant_document(&bytes).map_err(anyhow::Error::msg)?;
-    Ok(serde_json::from_slice(&bytes)?)
+    Ok(GrantSnapshot {
+        document: serde_json::from_slice(&bytes)?,
+        generation: *blake3::hash(&bytes).as_bytes(),
+    })
+}
+
+pub(crate) fn read_grant_snapshot() -> anyhow::Result<GrantSnapshot> {
+    let (path, ready) = grant_projection_paths();
+    read_grant_projection_at(&path, &ready)
+}
+
+/// Read the materializer's protected authority document, never a caller path.
+/// The held descriptor prevents a pathname swap after the ownership check.
+pub(crate) fn read_grant_document() -> anyhow::Result<serde_json::Value> {
+    read_grant_snapshot().map(|snapshot| snapshot.document)
 }
 
 /// Require the sealed method's exact capability and the principal's exact grant.
@@ -153,4 +203,53 @@ pub async fn check_sid1_method_grant(
         Ok((identity, method, hash))
     })
     .await?
+}
+
+#[cfg(test)]
+mod grant_projection_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    fn publish(path: &Path, bytes: &[u8]) {
+        std::fs::write(path, bytes).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    #[test]
+    fn missing_or_withdrawn_readiness_denies_previously_published_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let projection = root.path().join("grants.json");
+        let ready = root.path().join("ready");
+        publish(&projection, br#"{"person":{"capabilities":["cap.a@v1"]}}"#);
+        // No readiness marker: valid, protected bytes still authorize nothing.
+        assert!(read_grant_projection_at(&projection, &ready).is_err());
+        publish(&ready, b"ready\n");
+        let first = read_grant_projection_at(&projection, &ready).unwrap();
+        assert_eq!(first.document["person"]["capabilities"][0], "cap.a@v1");
+        // The materializer withdraws readiness on any failed publication.
+        std::fs::remove_file(&ready).unwrap();
+        assert!(read_grant_projection_at(&projection, &ready).is_err());
+        // A new generation is a different decision input.
+        publish(&ready, b"ready\n");
+        publish(&projection, br#"{"person":{"capabilities":["cap.b@v1"]}}"#);
+        let second = read_grant_projection_at(&projection, &ready).unwrap();
+        assert_ne!(first.generation, second.generation);
+    }
+
+    #[test]
+    fn an_unprotected_marker_or_invalid_projection_denies() {
+        let root = tempfile::tempdir().unwrap();
+        let projection = root.path().join("grants.json");
+        let ready = root.path().join("ready");
+        publish(&projection, br#"{"person":{"capabilities":["cap.a@v1"]}}"#);
+        publish(&ready, b"ready\n");
+        std::fs::set_permissions(&ready, std::fs::Permissions::from_mode(0o666)).unwrap();
+        assert!(read_grant_projection_at(&projection, &ready).is_err());
+        std::fs::set_permissions(&ready, std::fs::Permissions::from_mode(0o644)).unwrap();
+        publish(
+            &projection,
+            br#"{"$ROOT":{"capabilities":[],"resource_grants":[]},"person":{"capabilities":[]}}"#,
+        );
+        assert!(read_grant_projection_at(&projection, &ready).is_err());
+    }
 }
