@@ -10,7 +10,7 @@ I use 3tched chat on my Gnoppix desktop. When I ask “Pause my player,” the p
 
 From the same Linux session I can ask “Is my backend service running?”, inspect an authorized service, start it if permitted and see whether its process started. I can distinguish a change on the backend from a change to an application on my desktop before I act.
 
-The container is my identity. The desktop is where I see and use my applications. The pilot runs XFCE and the applications on a separate Gnoppix VPS, with the identity container and 3tched backend on antix1. The same contract must work on a physical Linux installation. A presentation console is outside the 3tched display path. Any administrative powers it grants count when assessing the governance boundary in Requirement 8.
+The container is my identity. The desktop is where I see and use my applications. The first demonstration runs XFCE and the applications on a separate Gnoppix VPS, with the identity container and 3tched backend on antix1. The integration uses Linux session and service interfaces so the same workflow can be tried later on a physical installation. V1 governs privileged changes inside the running OS.
 
 ### Scope and relationship to existing work
 
@@ -29,11 +29,15 @@ The proposed delivery order separates browser access from local integration. Nei
 - Use an installed MPRIS player with a locally chosen sample and a second supported instance for ambiguity cases. For isolation cases use a second, separately authorized test identity with its own session. Supply only an opaque reference from the first session to the second. Never copy credentials or act as another user.
 - Reserve `op-desktop-pilot` as a proposed noncritical host runit test service in an isolated pilot environment. It must have no production dependents and an approved installed definition. If it is absent, mark lifecycle acceptance blocked. Do not select a live service as a replacement.
 
-**Governance is the condition for calling a Linux installation managed by 3tched.** If the desktop user can repeat a denied system change as root outside 3tched, the machine is unmanaged. Chat and permitted backend administration can still be used from an unmanaged machine. The managed Gnoppix pilot must meet Requirement 8 before it can ship as managed.
+**V1 governance covers the running Linux installation.** If the desktop user can repeat a denied system change through another privilege path inside that OS, it fails Requirement 8. Chat and permitted backend administration remain usable from an unmanaged installation.
 
 ### Outside V1
 
 Shared desktops, simultaneous control of multiple devices, general shell access, arbitrary input injection, file synchronization and remote display transport are separate features. Backend service management excludes forced stops, enablement, changing installed definitions and application readiness or health checks. The pilot requires neither installation on the owner's laptop nor changes to the existing Gnoppix identity container's graphics configuration.
+
+### Future development
+
+Physical machine trials, Secure Boot and signing-key management, TPM-backed disk encryption, firmware and bootloader restrictions, external boot controls, measured boot, remote attestation and separate recovery-custodian policies are outside V1. The pilot assumes a trusted installation at startup. It makes no claim to detect or prevent offline disk changes, provider rescue access or replacement of the OS.
 
 ### Terms
 
@@ -207,7 +211,7 @@ Local `login1` observations use the Linux machine's system bus solely for sessio
 
 **User story** — If 3tched denies me permission to change the system, opening a terminal or a graphical administration tool must not let me make that same change as root. If I have permission, I can request the specific change and see the decision and result.
 
-8.1 WHEN a Linux machine is enrolled for management, 3tched SHALL require evidence that the OS enforces the privilege boundary independently of the desktop agent. The management view SHALL identify the machine, coverage and current enforcement state. A connected agent, a successful login or a policy declaration alone is insufficient.
+8.1 WHEN reporting management status, 3tched SHALL show the scope and current enforcement state of the running OS. V1 acceptance requires the in-session denial and authorized execution scenarios below. A successful login or connected agent alone is insufficient. No hardware evidence is required.
 
 8.2 WHILE managed, Linux SHALL deny every interactive user and application an independent path to root or equivalent system modification. This includes unrestricted or cached `sudo`, passwordless exceptions, `su`, direct root login over SSH or console, privileged groups, writable privileged service definitions and independent graphical or polkit elevation. A terminal or GUI request must enter the same governed path or be denied. Disabling the agent, logging out or rebooting SHALL NOT restore an exception.
 
@@ -223,7 +227,7 @@ Local `login1` observations use the Linux machine's system bus solely for sessio
 
 8.8 WHEN changing enforcement policy, disabling management or removing its protection, the system SHALL require a separately authorized governance change. Uninstalling the optional desktop app integration must leave protection intact. A denied user SHALL NOT be able to grant themselves authority, replace the guard or erase the decision record.
 
-8.9 WHERE a provider console, rescue boot, disk replacement or physical access can override the installed OS, the deployment SHALL document who controls that power. A desktop user who can exercise it independently is outside the managed guarantee. Recovery authority must be separated from routine users. After out-of-band recovery, the machine SHALL require renewed evidence before regaining managed status. Provider actions outside 3tched must never appear as approved 3tched operations.
+8.9 WHEN showing a governed outcome, 3tched SHALL attribute only operations admitted and receipted through the identity container. Observing a change made outside the running OS does not establish approval.
 
 8.10 For the pilot, an authorized administrator SHALL be able to start and orderly-stop a designated, noncritical **local** system service through scoped, sealed methods and observe its process state. Use an isolated `gnoppix-local-pilot` service definition approved for this purpose, distinct from the host fixture `op-desktop-pilot`. This proposed fixture is not known to be installed. No forced stop, enablement, arbitrary service selection or host grant reuse is permitted.
 
@@ -259,7 +263,7 @@ Use a separately installed Gnoppix XFCE session and an existing authorized ident
 | Authorize one local service start and then an orderly stop with separate approvals | Only the intended local process changes. Each operation has a distinct decision, receipt and matching observation. No root session is left behind. The backend fixture is unchanged. |
 | Replay approval, change the machine or arguments, revoke the grant or call the executor directly | No privileged effect occurs. A one-use authorization cannot be transferred or expanded. |
 | Disconnect the network, disable or remove the app agent, then reboot | Direct elevation remains blocked. Ordinary apps remain usable. No pending change runs on reconnect. |
-| Attempt to remove enforcement as the desktop user or regain management after an out-of-band recovery | Unauthorized removal fails. A recovered or independently root-accessible machine cannot claim managed status on the strength of login alone. |
+| Attempt to remove enforcement as the desktop user | The running OS denies removal. Closing the desktop agent does not restore direct sudo access. |
 
 Physical Linux portability is a later trial outside V1 acceptance. Live two-workspace interaction waits for the streamed viewer. V1 still requires grant isolation and rejection of foreign targets without a working viewer.
 
@@ -269,9 +273,9 @@ Physical Linux portability is a later trial outside V1 acceptance. Live two-work
 - Follow the typed Rust input pattern in [the desktop plugin](../../../crates/op-plugins/src/state_plugins/browser_desktop.rs), including `#[serde(deny_unknown_fields)]`. Derive the target from trusted context. Reuse an existing sealed method only where its scope and semantics match.
 - Share the [Browser Desktop tasks 10, 12 and 13](../browser-desktop/tasks.md) rules for immediate invalidation on authority loss, actual session ownership and a bounded handoff with a pinned peer. Reuse common checks where their assumptions hold. The guest agent relies on a guest door and a `ContainerBound` mount. The Linux client cannot assume either. Design review must establish how the outbound agent connection binds to the same admitted session.
 - Keep Rust authorization, scoping and retry tests alongside their owning modules. Exercise real application behavior in the pilot. Existing tracker coverage can be run on request with `cargo test --locked --target x86_64-unknown-linux-gnu -p op-grpc-bridge --lib tracker_hub_tests`. That check alone cannot establish desktop behavior.
-- Reuse the exact-operation and single-use semantics of [task elevation](../../../crates/op-grpc-bridge/src/task_elevation.rs). Its current PAM check verifies the bridge host's root password. It does not prove authority on another Linux machine. Design must establish trusted local enforcement, approval delivery, revocation and recovery before enrollment. Never transfer either machine's root password or rely on the optional user agent as the enforcement boundary.
+- Reuse the exact-operation and single-use semantics of [task elevation](../../../crates/op-grpc-bridge/src/task_elevation.rs). Its current PAM check verifies the bridge host's root password. It does not prove authority on another Linux machine. Design must establish local OS enforcement, approval delivery and revocation. Never transfer either machine's root password or rely on the optional user agent as the enforcement boundary.
 - Development releases use `./dev-release.sh --apply` on antix1. Pilot scope includes packaging, opt-in installation and removal of the user-session agent on Gnoppix. This draft authorizes no actual installation, release, grant changes, new identity or tests.
 
 ## Owner review
 
-Review the proposed native-first delivery order, managed Linux boundary and separate local and backend service fixtures. Confirm who holds recovery authority for the pilot. Actual machine identity, route, enforcement and safe service availability remain to be established before pilot acceptance.
+Review the proposed native-first delivery order, running OS governance boundary and separate local and backend service fixtures. The Gnoppix browser route, in-session enforcement and safe service availability remain to be demonstrated for pilot acceptance.
