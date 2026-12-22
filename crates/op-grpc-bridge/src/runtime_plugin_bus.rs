@@ -58,8 +58,22 @@ struct SenderState {
     publication: tokio::sync::Mutex<Option<crate::runtime_publication::Publication>>,
     waiting: tokio::sync::Mutex<()>,
     duplex: tokio::sync::Mutex<Option<Arc<crate::runtime_fuse::CallerDuplex>>>,
+    /// The calls this sender has running, by plugin and operation id. Only
+    /// these answer its `ReadProgress`.
+    running: Mutex<HashSet<(String, uuid::Uuid)>>,
     /// Marked when the daemon reports the sender's unique name gone.
     lifetime: tokio::sync::watch::Sender<bool>,
+}
+
+/// Removes one running call from its sender when the call ends.
+struct RunningCall<'a>(&'a SenderState, (String, uuid::Uuid));
+
+impl Drop for RunningCall<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut running) = self.0.running.lock() {
+            running.remove(&self.1);
+        }
+    }
 }
 
 impl SenderState {
@@ -154,6 +168,7 @@ impl Registry {
                     publication: Default::default(),
                     waiting: Default::default(),
                     duplex: Default::default(),
+                    running: Default::default(),
                     lifetime,
                 }),
             );
@@ -621,6 +636,23 @@ impl BusPlugin {
             .is_ok())
     }
 
+    /// What a call this sender has running here has published so far (a chat
+    /// turn's live UI message stream parts, `chat_stream::snapshot`): the same
+    /// document a bridge-hosted mount serves on the turn's `call` file. Empty
+    /// while nothing is published. Only the sender whose `CallWithOperationId`
+    /// is running for this plugin and operation id is answered.
+    async fn read_progress(&self, #[zbus(header)] header: Header<'_>, operation_id: &str) -> zbus::fdo::Result<Vec<u8>> {
+        let operation = canonical_operation_id(operation_id)?;
+        let state = self.registry.state(&header)?;
+        let running = state.running.lock()
+            .map_err(|_| zbus::fdo::Error::Failed("sender state poisoned".into()))?
+            .contains(&(self.plugin_id.clone(), operation));
+        if !running {
+            return Err(zbus::fdo::Error::AccessDenied("no such running call on this connection".into()));
+        }
+        Ok(crate::chat_stream::snapshot(operation).unwrap_or_default())
+    }
+
     async fn call_with_operation_id(
         &self,
         #[zbus(connection)] connection: &zbus::Connection,
@@ -638,6 +670,7 @@ impl BusPlugin {
         let arguments: serde_json::Value = serde_json::from_str(arguments)
             .map_err(|_| zbus::fdo::Error::InvalidArgs("method arguments are not JSON".into()))?;
         let own_sender = connection.unique_name().is_some_and(|own| header.sender() == Some(own));
+        let mut sender_state = None;
         let (mut caller, login, tls) = if own_sender {
             let denied = || zbus::fdo::Error::AccessDenied("mounted TLS login required".into());
             if self.plugin_id != TLS || method != LOGIN || arguments != serde_json::json!({}) {
@@ -654,6 +687,7 @@ impl BusPlugin {
                     zbus::fdo::Error::AccessDenied("current mounted TLS stream required".into())
                 )?)
             } else { None };
+            sender_state = Some(state);
             (caller, None, stream)
         };
         if let Some(stream) = &tls {
@@ -664,6 +698,20 @@ impl BusPlugin {
         let permit = self.calls.clone().try_acquire_owned().map_err(|_| {
             zbus::fdo::Error::LimitsExceeded("plugins bus runtime is busy or stopping".into())
         })?;
+        // While it runs, this sender may read what the call publishes.
+        let key = (self.plugin_id.clone(), operation);
+        let _running = match &sender_state {
+            Some(state) => {
+                let fresh = state.running.lock()
+                    .map_err(|_| zbus::fdo::Error::Failed("sender state poisoned".into()))?
+                    .insert(key.clone());
+                if !fresh {
+                    return Err(zbus::fdo::Error::InvalidArgs("operation ID is already running".into()));
+                }
+                Some(RunningCall(state, key))
+            }
+            None => None,
+        };
         let runtime = self.runtime.clone();
         let plugin_id = self.plugin_id.clone();
         let method_owned = method.to_owned();

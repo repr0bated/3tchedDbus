@@ -92,6 +92,8 @@ struct OpenFile {
     operation: Option<uuid::Uuid>,
     /// When a read while running last passed the current-grant check.
     progress_authorized: Option<std::time::Instant>,
+    /// A bus-routed call's live progress, read from the bridge by its worker.
+    live: Option<Arc<dispatch::LiveProgress>>,
     _slot: Charge,
 }
 impl OpenFile {
@@ -712,6 +714,7 @@ impl TypedFuse {
                 desktop: None,
                 operation: None,
                 progress_authorized: None,
+                live: None,
                 running: false,
                 completed: None,
                 fallback,
@@ -814,6 +817,11 @@ impl TypedFuse {
             .map(|bound| bound.operation_id())
             .unwrap_or_else(uuid::Uuid::new_v4);
         handle.operation = Some(operation);
+        // A bus-routed call keeps its own live view; the descriptor's reader
+        // takes it from here while the call runs (`read`).
+        let live = matches!(&self.route, Some(CallRoute::Bus { .. }))
+            .then(|| Arc::new(dispatch::LiveProgress::default()));
+        handle.live = live.clone();
         drop(handle);
         if let NodeKind::CallFile { plugin_id, method } = &node.kind
             && plugin_id == dispatch::DESKTOP_PLUGIN
@@ -846,6 +854,7 @@ impl TypedFuse {
                         &cancelled,
                         bound_call,
                         Some(operation),
+                        live.as_deref(),
                     )
                 }))
                 .unwrap_or_else(|_| {
@@ -917,6 +926,7 @@ fn execute(
     _cancelled: &AtomicBool,
     bound_call: Option<Box<dyn BoundLocalCall>>,
     operation: Option<uuid::Uuid>,
+    live: Option<&dispatch::LiveProgress>,
 ) -> Execution {
     if let Err(error) = authorize_node(store, target, route, node) {
         return Execution::Call(Err((
@@ -955,6 +965,7 @@ fn execute(
             &bytes.bytes,
             bound_call,
             operation,
+            live,
         );
         drop(bytes);
         return Execution::Call(match outcome {
@@ -1234,6 +1245,7 @@ fn run_call(
     bytes: &[u8],
     bound_call: Option<Box<dyn BoundLocalCall>>,
     operation: Option<uuid::Uuid>,
+    live: Option<&dispatch::LiveProgress>,
 ) -> Result<CallReceipt, CallError> {
     let route = route.ok_or_else(|| CallError::Transport("not a callable mount".into()))?;
     if dispatch::desktop_open(plugin_id, method_name)
@@ -1301,13 +1313,15 @@ fn run_call(
                 )
             }
             CallRoute::Bus { address, session } => {
-                dispatch::call_over_bus(
+                dispatch::call_over_bus_live(
                     address,
                     session,
                     plugin_id,
                     method_name,
                     &method,
                     arguments,
+                    operation,
+                    live,
                 )
                 .await
             }
@@ -1770,6 +1784,18 @@ impl Filesystem for TypedFuse {
         if handle.running {
             // A read while the call runs returns what the operation has
             // published so far; the receipt is read after fsync, as before.
+            // A bus-routed call's worker reads it on the call's own bound
+            // connection, which the bridge answers only for that running call.
+            if let (Some(CallRoute::Bus { .. }), Some(live)) = (&self.route, &handle.live) {
+                let Some(bytes) = live.read() else {
+                    reply.error(EAGAIN);
+                    return;
+                };
+                let start = start.min(bytes.len());
+                let end = start.saturating_add(size as usize).min(bytes.len());
+                reply.data(&bytes[start..end]);
+                return;
+            }
             let (Some(CallRoute::Local(executor)), Some(operation)) = (&self.route, handle.operation)
             else {
                 reply.error(EAGAIN);
@@ -2290,6 +2316,7 @@ mod tests {
                 bytes,
                 &fs.budget,
                 &fs.cancelled,
+                None,
                 None,
                 None,
             ),

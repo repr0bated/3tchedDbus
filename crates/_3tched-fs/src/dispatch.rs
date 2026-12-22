@@ -215,17 +215,94 @@ pub async fn call_over_bus(
     method: &MethodDecl,
     arguments: Value,
 ) -> Result<CallReceipt, CallError> {
+    call_over_bus_live(address, session, plugin_id, method_name, method, arguments, None, None).await
+}
+
+/// What a running bus call has published so far, for the reader of its own
+/// descriptor. The mount loop only copies `document`; the call's worker reads
+/// it from the bridge on the call's own bus connection, and only once a
+/// reader has asked, so a call nobody reads while it runs costs nothing.
+#[derive(Default)]
+pub struct LiveProgress {
+    wanted: std::sync::atomic::AtomicBool,
+    document: parking_lot::Mutex<Option<Vec<u8>>>,
+}
+
+impl LiveProgress {
+    /// The latest published document, if any. Marks the call as read live.
+    pub fn read(&self) -> Option<Vec<u8>> {
+        self.wanted.store(true, std::sync::atomic::Ordering::Release);
+        self.document.lock().clone()
+    }
+}
+
+/// Interval between the worker's reads of a running call's progress.
+const PROGRESS_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+
+/// `call_over_bus` under the descriptor's own operation id. With `live`, while
+/// the method runs the worker asks the bridge, on this same bound connection,
+/// what the operation has published (`PluginV1.ReadProgress`). The bridge
+/// answers only the sender whose call is running, so the progress of a chat
+/// turn reaches exactly the container that started it.
+#[allow(clippy::too_many_arguments)]
+pub async fn call_over_bus_live(
+    address: &str,
+    session: &str,
+    plugin_id: &str,
+    method_name: &str,
+    method: &MethodDecl,
+    arguments: Value,
+    operation: Option<uuid::Uuid>,
+    live: Option<&LiveProgress>,
+) -> Result<CallReceipt, CallError> {
     validate_arguments(method, &arguments)?;
-    let operation_id = uuid::Uuid::new_v4().to_string();
+    let operation_id = operation.unwrap_or_else(uuid::Uuid::new_v4).to_string();
     let connection = bind_bus(address, session).await?;
-    let result = plugin_call(
+    let call = plugin_call(
         &connection,
         plugin_id,
         method_name,
         &arguments,
         &operation_id,
-    )
-    .await?;
+    );
+    let result = match live {
+        None => call.await?,
+        Some(live) => {
+            let progress = Proxy::new(
+                &connection,
+                PLUGIN_BUS_NAME,
+                format!("/org/opdbus/v1/plugins/{plugin_id}"),
+                PLUGIN_INTERFACE,
+            )
+            .await
+            .ok();
+            tokio::pin!(call);
+            let mut tick = tokio::time::interval(PROGRESS_POLL);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                let poll = async {
+                    tick.tick().await;
+                    let proxy = progress.as_ref()?;
+                    if !live.wanted.load(std::sync::atomic::Ordering::Acquire) {
+                        return None;
+                    }
+                    proxy
+                        .call::<_, _, Vec<u8>>("ReadProgress", &(operation_id.as_str(),))
+                        .await
+                        .ok()
+                };
+                tokio::select! {
+                    biased;
+                    result = &mut call => break result?,
+                    document = poll => {
+                        if let Some(document) = document.filter(|document| !document.is_empty()) {
+                            *live.document.lock() = Some(document);
+                        }
+                    }
+                }
+            }
+        }
+    };
     receipt(plugin_id, method_name, method, result, &operation_id)
 }
 
