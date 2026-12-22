@@ -371,6 +371,20 @@ impl BridgeService {
                 });
             }
         }
+        // Admission is decided once for the life of the stream: caller,
+        // renderer, grants, and the sealed catalog are all fixed at
+        // subscribe time. Re-admitting on every frame and notice (grants
+        // re-read, authority revalidation, sealed-index re-parse) turned
+        // this push channel into a polling waiter.
+        let mut renderable = std::collections::HashSet::new();
+        for plugin in runtime.catalog().plugins() {
+            if matches!(
+                runtime.can_render_plugin(&renderer, &plugin.id).await,
+                Ok(true)
+            ) {
+                renderable.insert(plugin.id.clone());
+            }
+        }
         let (tx, rx) = mpsc::channel(128);
         let core = self.core.clone();
         tokio::spawn(async move {
@@ -382,15 +396,8 @@ impl BridgeService {
                 let Ok(permit) = tx.reserve().await else {
                     return;
                 };
-                match runtime.can_render_plugin(&renderer, &frame.plugin_id).await {
-                    Ok(true) => {
-                        permit.send(Ok(frame));
-                    }
-                    Ok(false) => {}
-                    Err(error) => {
-                        permit.send(Err(runtime_status(error)));
-                        return;
-                    }
+                if renderable.contains(&frame.plugin_id) {
+                    permit.send(Ok(frame));
                 }
             }
             loop {
@@ -418,24 +425,18 @@ impl BridgeService {
                 let Ok(permit) = tx.reserve().await else {
                     return;
                 };
-                // The human remains the egress authority: a revoked session
-                // ends the stream even though reads run as the renderer.
-                if caller.authority.revalidate().await.is_err() {
+                // Caller authority is re-checked only when identity state
+                // itself is pushed; renderability was fixed at subscribe time.
+                if notice.plugin_id == "identity_sled"
+                    && caller.authority.revalidate().await.is_err()
+                {
                     permit.send(Err(Status::unauthenticated(
                         "requesting identity is no longer valid",
                     )));
                     return;
                 }
-                match runtime
-                    .can_render_plugin(&renderer, &notice.plugin_id)
-                    .await
-                {
-                    Ok(true) => {}
-                    Ok(false) => continue,
-                    Err(error) => {
-                        permit.send(Err(runtime_status(error)));
-                        return;
-                    }
+                if !renderable.contains(&notice.plugin_id) {
+                    continue;
                 }
                 if notice.scope == StateScope::Public && notice.plugin_id != "identity_sled" {
                     let root = format!("/org/opdbus/v1/plugins/{}", notice.plugin_id);

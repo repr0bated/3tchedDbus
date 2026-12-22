@@ -2183,11 +2183,10 @@ impl LocalExecutor for FuseExecutor {
                 return Ok(endpoint);
             }
             loop {
-                self.caller
-                    .authority
-                    .revalidate()
-                    .await
-                    .map_err(|_| CallError::Refused("native mounted identity changed".into()))?;
+                // Wait for the queue push first; authority is revalidated
+                // only when a prepared stream is actually taken. Checking it
+                // on every wake made unrelated pushes poll the identity
+                // authority for every waiting mount.
                 let expected_binding = self
                     .runtime
                     .fuse_calls()
@@ -2211,6 +2210,11 @@ impl LocalExecutor for FuseExecutor {
                     ));
                 }
                 if let Some(prepared) = prepared {
+                    self.caller
+                        .authority
+                        .revalidate()
+                        .await
+                        .map_err(|_| CallError::Refused("native mounted identity changed".into()))?;
                     prepared.watcher.cancel();
                     let current_binding = self
                         .runtime

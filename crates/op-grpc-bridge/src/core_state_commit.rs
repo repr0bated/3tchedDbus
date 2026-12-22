@@ -164,6 +164,12 @@ impl PersistentCore {
         let mut pins = Vec::with_capacity(trees.len());
         for ((state_scope, plugin_id), tree) in trees {
             let bytes = tree.state.as_ref().map(serde_json::to_vec).transpose()?;
+            // Push only on change: an observation that folds to the already
+            // committed bytes publishes nothing, wakes nobody, and appends
+            // no journal event.
+            if bytes == tree.previous {
+                continue;
+            }
             let (previous, current) = namespaces.entry(state_scope.clone()).or_default();
             previous.insert(plugin_id.clone(), tree.previous);
             current.insert(plugin_id.clone(), bytes);
@@ -176,6 +182,23 @@ impl PersistentCore {
                 operation_id: token.clone(),
                 state: tree.state,
             });
+        }
+        if terminal.is_none()
+            && orchestration.is_none()
+            && identity_publication.is_none()
+            && external_publications.is_empty()
+            && publications.is_empty()
+        {
+            // Fully unchanged observation: no authoritative update exists.
+            // Report the current tip instead of appending a no-op event.
+            if let Some(event) = self.tip.clone() {
+                return Ok(StateCommit {
+                    event,
+                    published: external_publications,
+                    scope,
+                    object_path: mutation.object_path,
+                });
+            }
         }
         ensure!(
             terminal.is_none() || orchestration.is_none(),

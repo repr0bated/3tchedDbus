@@ -1739,10 +1739,16 @@ fn mounted_browser_carrier(
                         std::thread::sleep(std::time::Duration::from_millis(15));
                         accepted = claim();
                     }
+                    let failed = accepted.is_err();
                     if let Ok(accepted) = accepted
                         && sender.blocking_send(Ok(accepted)).is_err()
                     {
                         return;
+                    }
+                    if failed {
+                        // The pushed connection is gone. Pause before the
+                        // next wait so a stale notice cannot spin claims.
+                        std::thread::sleep(std::time::Duration::from_millis(250));
                     }
                 }
             }
@@ -1771,14 +1777,33 @@ pub async fn run_guest_ui() -> Result<()> {
         axum::middleware::from_fn_with_state(service.clone(), require_asset_mount),
     );
     {
-        let probe = service.pin().await?;
-        let view = Arc::new(probe.subscribe_public().await?);
-        let plugins = view_plugins(&view)?;
-        ensure!(!plugins.is_empty(), "guest renderer has no matched sealed view");
-        for plugin in plugins {
-            probe.frame(view.clone(), plugin.clone(), Select::Initial(plugin)).await?;
+        // A remount can invalidate the mounted namespace under a starting
+        // door. Retry the read-only probe on the settled mount instead of
+        // exiting into a systemd restart loop.
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            let probe_result = async {
+                let probe = service.pin().await?;
+                let view = Arc::new(probe.subscribe_public().await?);
+                let plugins = view_plugins(&view)?;
+                ensure!(!plugins.is_empty(), "guest renderer has no matched sealed view");
+                for plugin in plugins {
+                    probe.frame(view.clone(), plugin.clone(), Select::Initial(plugin)).await?;
+                }
+                probe.verify().await?;
+                Ok(())
+            }
+            .await;
+            match probe_result {
+                Ok(()) => break,
+                Err(error) if attempt < 60 => {
+                    tracing::warn!(%error, attempt, "guest UI mount probe failed; retrying");
+                    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                }
+                Err(error) => return Err(error),
+            }
         }
-        probe.verify().await?;
     }
     let mut app = router(service).merge(assets);
     if let Some(origin) = origin {

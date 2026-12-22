@@ -64,20 +64,35 @@ pub(crate) fn admit_compiled_state_contract(
     plugin_id: &str,
 ) -> Result<()> {
     anyhow::ensure!(
-        pinned.schema.name == plugin_id && pinned.blob.manifest.plugin_id == plugin_id,
+        pinned.blob.manifest.plugin_id == plugin_id,
+        "pinned state contract is not for expected plugin {plugin_id}"
+    );
+    admit_compiled_state_schema(&pinned.schema, plugin_id)
+}
+
+/// Admit a typed state schema against the build-time compiled contract.
+/// The caller supplies the schema from the sealed catalog it already holds
+/// (loaded once from the shm source); hot paths must not re-read and
+/// re-parse the pinned blob on every call.
+pub(crate) fn admit_compiled_state_schema(
+    schema: &op_state_store::PluginSchema,
+    plugin_id: &str,
+) -> Result<()> {
+    anyhow::ensure!(
+        schema.name == plugin_id,
         "pinned state contract is not for expected plugin {plugin_id}"
     );
     let compiled = compiled_contracts()?
         .get(plugin_id)
         .with_context(|| format!("no compiled state compatibility evidence for {plugin_id}"))?;
     anyhow::ensure!(
-        pinned.schema.version == compiled.version,
+        schema.version == compiled.version,
         "compiled/sealed state version mismatch for {plugin_id}: compiled {}, sealed {}; align the binary and sealed catalog before accessing typed state",
         compiled.version,
-        pinned.schema.version
+        schema.version
     );
     anyhow::ensure!(
-        pinned.schema.fields == compiled.fields,
+        schema.fields == compiled.fields,
         "compiled/sealed state field contract mismatch for {plugin_id}; align the binary and sealed catalog before accessing typed state"
     );
     Ok(())

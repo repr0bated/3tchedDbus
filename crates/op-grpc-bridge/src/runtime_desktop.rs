@@ -371,6 +371,7 @@ impl Open {
             authority,
             claim,
             ready: None,
+            attached_state: None,
         };
         session.refresh().await?;
         session.decide(|binding| binding.prepare().is_ok())?;
@@ -458,6 +459,7 @@ struct Session {
     authority: Authority,
     claim: Claim,
     ready: Option<Uuid>,
+    attached_state: Option<serde_json::Value>,
 }
 
 impl Session {
@@ -537,9 +539,15 @@ impl Session {
         if !self.claim.mark_attached(true) { return Err(DesktopRefusal::Denied); }
         let state = serde_json::to_value(state_of(Some(&self.policy), true))
             .map_err(|_| DesktopRefusal::Unavailable)?;
-        self.runtime.publish_backend_state(
-            &self.caller, PLUGIN_NAME, BackendStateUpdate::Replace(state), self.caller.private_scope(),
-        ).await.map_err(|_| DesktopRefusal::Unavailable)?;
+        // Push only on change: republishing the identical attachment woke
+        // every subscriber of this scope, including this session's own
+        // authority, which then refreshed and published again.
+        if self.attached_state.as_ref() != Some(&state) {
+            self.runtime.publish_backend_state(
+                &self.caller, PLUGIN_NAME, BackendStateUpdate::Replace(state.clone()), self.caller.private_scope(),
+            ).await.map_err(|_| DesktopRefusal::Unavailable)?;
+            self.attached_state = Some(state);
+        }
         self.clean().await
     }
 

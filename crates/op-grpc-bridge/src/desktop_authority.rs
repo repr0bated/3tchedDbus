@@ -209,10 +209,16 @@ impl Authority {
             match self.notices.try_recv() {
                 Ok(notice) => dirty |= invalidates(&notice, &self.scope),
                 Err(broadcast::error::TryRecvError::Empty) => return Ok(dirty),
-                Err(_) => anyhow::bail!("desktop publication watch lost"),
+                Err(broadcast::error::TryRecvError::Closed) => {
+                    anyhow::bail!("desktop publication watch lost")
+                }
+                // Lagged or backlogged: commits definitely happened. The
+                // caller re-reads authoritative state to decide, so report
+                // a change instead of killing the session for falling behind.
+                Err(_) => return Ok(true),
             }
         }
-        anyhow::bail!("desktop publication backlog exceeded")
+        Ok(true)
     }
 
     pub(crate) async fn changed(&mut self) -> Result<()> {
@@ -233,7 +239,15 @@ impl Authority {
                 _ = &mut wait => anyhow::bail!("desktop lease expired"),
                 result = self.files.changed() => return result,
                 notice = self.notices.recv() => {
-                    if invalidates(&notice?, &self.scope) { return Ok(()); }
+                    match notice {
+                        Ok(notice) => {
+                            if invalidates(&notice, &self.scope) { return Ok(()); }
+                        }
+                        // Behind the commit stream: something changed; the
+                        // caller re-reads authoritative state to decide.
+                        Err(broadcast::error::RecvError::Lagged(_)) => return Ok(()),
+                        Err(error) => return Err(error.into()),
+                    }
                 }
             }
         }

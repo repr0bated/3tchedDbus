@@ -2035,19 +2035,22 @@ impl Runtime {
                 return Err(RuntimeError::denied("observation private owner mismatch"));
             }
         }
-        let pinned = crate::sealed_schema_reader::read_manifest_pinned_schema_document(
-            self.catalog_dir(),
-            plugin,
-        )?;
-        crate::method_contract_admission::admit_compiled_state_contract(&pinned, plugin)?;
-        if self
+        // The runtime catalog is the sealed catalog loaded once from the
+        // shm source. Admit against it instead of re-reading and re-parsing
+        // the pinned blob from disk on every observation.
+        let entry = self
             .catalog()
             .plugin(plugin)
-            .map(|entry| entry.schema_hash.as_str())
-            != Some(pinned.schema_hash.as_str())
-        {
-            return Err(RuntimeError::denied("observation seal changed"));
-        }
+            .ok_or_else(|| RuntimeError::denied("observation plugin absent from sealed catalog"))?;
+        let schema: op_state_store::PluginSchema = entry
+            .schema
+            .as_ref()
+            .map(|raw| serde_json::from_value(raw.clone()))
+            .transpose()
+            .map_err(|_| RuntimeError::denied("observation plugin schema is not typed"))?
+            .ok_or_else(|| RuntimeError::denied("observation plugin has no sealed schema"))?;
+        crate::method_contract_admission::admit_compiled_state_schema(&schema, plugin)?;
+        let schema_hash = entry.schema_hash.clone();
         let mutation = CoreMutation {
             plugin_id: plugin.into(),
             object_path: format!("/org/opdbus/v1/plugins/{plugin}"),
@@ -2062,7 +2065,7 @@ impl Runtime {
             .commit_backend_state(BackendCommit {
                 mutation,
                 scope,
-                schema_hash: pinned.schema_hash,
+                schema_hash,
                 state,
                 result: None,
             })
