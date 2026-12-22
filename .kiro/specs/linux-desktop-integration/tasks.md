@@ -58,7 +58,7 @@
   - **Verify:** Revoke while queued, replace a binding, lose a watcher, remove turn/JEV admission, switch origin and present a broader delegate. Assert zero provider effects on each refusal and no donated Malkovich authority.
   - _Requirements: 5.1–5.2a, 5.5–5.7, 7.1c, 7.4, 7.6–7.7, 8.3–8.5_
 
-- [ ] 6. Publish one private proposal for either request origin.
+- [x] 6. Publish one private proposal for either request origin.
   - **After:** 4–5. **Files:** `P/ui_workspace_contract.rs`, `B/{ui_workspace_dispatch,runtime_publication,runtime_chat_conversations,mutation_engine}.rs`, `F/publication.rs`.
   - **Accept:** Preflight a disruptive request, reserve its effect ID separately from the proposal operation, and commit the exact action, impact, expiry and origin linkage to requester/session-private workspace state. Expose only the dedicated `SubscribeConfirmations` selection under `cap.ui.proposal.decide@v1`. End the tool interaction as pending and release execution and app reservations while waiting.
   - **Verify:** A chat tool and rendered action produce the same scoped proposal. No proposal in public, mixed, editable or model streams. Recheck ownership and authority on initial read, wake and after backpressure. No confirmation for inspection.

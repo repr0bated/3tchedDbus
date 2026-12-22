@@ -315,7 +315,7 @@ async fn provider_independent_record_and_revision_survive_private_store_reopen()
 #[test]
 fn canonical_workspace_schema_owns_private_children_and_all_method_dtos() {
     let schema = super::super::gemma_brain_schema();
-    assert_eq!(schema.version, "4.0.0");
+    assert_eq!(schema.version, "4.1.0");
     for field in ["document_revision", "catalog_hash", "jobs", "specs"] {
         assert!(schema.fields.contains_key(field));
     }

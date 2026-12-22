@@ -92,6 +92,10 @@ impl VerifiedCaller {
     pub(crate) fn call_path(&self) -> &[(String, String)] {
         &self.call_path
     }
+    /// The running chat turn this call was made under, if any.
+    pub(crate) fn parent_operation_id(&self) -> Option<&str> {
+        self.parent_operation_id.as_deref()
+    }
     pub(crate) fn new(identity: &VerifiedSid1, authority: Arc<dyn CallerAuthority>) -> Self {
         let claims = identity.claims();
         Self {
@@ -369,6 +373,8 @@ enum ErrorKind {
     FailedBeforeEffect,
     Backend,
     Unknown,
+    /// Not executed: a disruptive action now waits for a human decision.
+    PendingConfirmation,
 }
 
 pub(crate) struct RuntimeError {
@@ -404,6 +410,17 @@ impl RuntimeError {
     }
     pub(crate) fn review(message: impl Into<String>) -> Self {
         Self::new(ErrorKind::NeedsReview, message)
+    }
+    /// The interaction ends as pending with a reference to the private
+    /// proposal, never a decision token or a completed effect.
+    pub(crate) fn confirmation_pending(proposal_id: &str) -> Self {
+        Self::new(
+            ErrorKind::PendingConfirmation,
+            format!("confirmation_pending proposal_id={proposal_id}"),
+        )
+    }
+    pub(crate) fn is_pending_confirmation(&self) -> bool {
+        self.kind == ErrorKind::PendingConfirmation
     }
 
     pub(crate) fn unsupported(message: impl Into<String>) -> Self {
@@ -1509,6 +1526,17 @@ impl Runtime {
                     let resolved = crate::desktop_resources::resolve_action(
                         &runtime, &caller, caller.call_path(), &target, &args,
                     ).await?;
+                    // A disruptive action is never executed on request: commit
+                    // one private proposal and end this interaction as pending,
+                    // holding no execution slot while the human decides.
+                    if crate::desktop_resources::requires_confirmation(&resolved, &document.1) {
+                        let proposal = crate::desktop_resources::proposal(
+                            &resolved, &args, caller.parent_operation_id(), chrono::Utc::now().timestamp(),
+                        ).map_err(RuntimeError::before_effect)?;
+                        let proposal_id = proposal.proposal_id.clone();
+                        runtime.publish_proposal(&caller, proposal).await?;
+                        return Err(RuntimeError::confirmation_pending(&proposal_id));
+                    }
                     runtime.checkpoint_transition(&context, &target, Status::ReadyForAdmission, None).await?;
                     let completed = runtime.call_owned(
                         caller.clone(), plugin.clone(), method.clone(), args, operation_id, desktop.as_mut(), document,
@@ -1559,6 +1587,7 @@ impl Runtime {
                         _ if proof.is_none() && error.is_review() => Status::NeedsReview,
                         _ if proof.is_none() && error.is_cancelled() => Status::Cancelled,
                         _ if proof.is_none() && error.is_denied() => Status::Denied,
+                        _ if proof.is_none() && error.is_pending_confirmation() => Status::Denied,
                         _ => Status::OutcomeUnknown,
                     };
                     if runtime.checkpoint_transition(&context, &target, status, proof.clone()).await.is_err() {
@@ -2039,6 +2068,51 @@ impl Runtime {
             .await
             .map_err(|_| RuntimeError::denied("observation owner is no longer valid"))?;
         self.commit_observation(caller, plugin, state, scope)
+    }
+
+    /// Commit one proposal into the requester's private gemma_brain root,
+    /// apart from the editable workspace fields. Lapsed proposals are dropped
+    /// and the number of open ones is bounded. The commit is ledgered like
+    /// any other committed state.
+    pub(crate) async fn publish_proposal(
+        &self,
+        caller: &VerifiedCaller,
+        proposal: op_plugins::state_plugins::gemma_brain::workspace::UiProposal,
+    ) -> Result<(), RuntimeError> {
+        use op_plugins::state_plugins::gemma_brain::workspace::{
+            MAX_PENDING_UI_PROPOSALS, UI_PROPOSALS_FIELD, UiProposal,
+        };
+        static PROPOSALS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        caller
+            .authority
+            .revalidate()
+            .await
+            .map_err(|_| RuntimeError::denied("proposal owner is no longer valid"))?;
+        let _serialized = PROPOSALS.lock().await;
+        let scope = caller.private_scope();
+        let path = op_plugins::canonical::plugin_path("gemma_brain");
+        let current = self
+            .core()
+            .committed_snapshot(&scope, "gemma_brain", &path)
+            .map_err(|error| RuntimeError::before_effect(error.into()))?;
+        let mut proposals: std::collections::BTreeMap<String, UiProposal> = match current
+            .as_ref()
+            .and_then(|snapshot| snapshot.state.get(UI_PROPOSALS_FIELD))
+        {
+            None | Some(Value::Null) => Default::default(),
+            Some(value) => serde_json::from_value(value.clone())?,
+        };
+        proposals.retain(|_, open| open.is_open(proposal.created_at));
+        if proposals.len() >= MAX_PENDING_UI_PROPOSALS {
+            return Err(RuntimeError::denied("too many pending confirmations"));
+        }
+        proposals.insert(proposal.proposal_id.clone(), proposal);
+        self.commit_observation(
+            caller,
+            "gemma_brain",
+            BackendStateUpdate::Fields(serde_json::json!({ UI_PROPOSALS_FIELD: proposals })),
+            scope,
+        )
     }
 
     // Cleanup of a revoked resource may only remove its own attachment.

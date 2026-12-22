@@ -8,6 +8,11 @@ use tokio::sync::broadcast;
 use op_plugins::state_plugins::browser_desktop::{BrowserDesktopState, PLUGIN_NAME as DESKTOP};
 use op_cozo_store::DesktopBinding as Owner;
 use serde::Deserialize;
+use op_plugins::state_plugins::gemma_brain::workspace::{
+    UI_PROPOSAL_DECIDE_CAPABILITY, UI_PROPOSALS_FIELD, UiProposal,
+};
+
+const GEMMA: &str = "gemma_brain";
 
 #[cfg(test)]
 mod tests {
@@ -35,6 +40,41 @@ mod tests {
         event.plugin_id = DESKTOP.into();
         event.state_committed = false;
         assert!(!desktop_notice(&own, &event));
+    }
+
+    #[test]
+    fn the_confirmation_selection_shows_only_the_callers_own_open_proposals() {
+        let own = StateScope::Private { principal_id: "a".into(), session_id: "b".into() };
+        let mut event = StateNotice {
+            scope: own.clone(), plugin_id: GEMMA.into(), event_id: 1, state_committed: true,
+        };
+        assert!(confirmation_notice(&own, &event));
+        assert!(!confirmation_notice(&StateScope::Public, &event));
+        event.scope = StateScope::Private { principal_id: "a".into(), session_id: "other".into() };
+        assert!(!confirmation_notice(&own, &event));
+        event.scope = own.clone();
+        event.plugin_id = DESKTOP.into();
+        assert!(!confirmation_notice(&own, &event));
+        let proposal = |id: &str, expires_at: i64| serde_json::json!({
+            "proposal_id": id, "revision": 1, "effect_operation_id": "e", "request_operation_id": "r",
+            "origin": {"kind": "direct"},
+            "action": {"plugin": "service", "method": "run", "arguments": {"name": "x"},
+                "arguments_digest": "d", "schema_hash": "h", "scope": "host", "target": null,
+                "resource": null, "binding_revision": null, "resources_revision": null},
+            "impact": "Starts x on this host.", "created_at": 0, "expires_at": expires_at, "status": "pending"
+        });
+        let state = serde_json::json!({
+            "specs": {"s": {"secret": true}}, "jobs": {}, "document_revision": 3,
+            UI_PROPOSALS_FIELD: {"open": proposal("open", 100), "lapsed": proposal("lapsed", 10)},
+        });
+        let view = confirmations_view(&state, 50).unwrap();
+        assert_eq!(view.as_object().unwrap().len(), 1);
+        let open = view[UI_PROPOSALS_FIELD].as_object().unwrap();
+        assert_eq!(open.keys().collect::<Vec<_>>(), ["open"]);
+        assert_eq!(confirmations_view(&serde_json::Value::Null, 50).unwrap()[UI_PROPOSALS_FIELD], serde_json::json!({}));
+        let mut forged = state.clone();
+        forged[UI_PROPOSALS_FIELD]["open"]["extra"] = true.into();
+        assert!(confirmations_view(&forged, 50).is_err());
     }
 
     #[test]
@@ -69,6 +109,38 @@ mod tests {
 fn desktop_notice(scope: &StateScope, event: &StateNotice) -> bool {
     event.state_committed && event.plugin_id == DESKTOP && matches!(scope, StateScope::Private { .. })
         && &event.scope == scope
+}
+
+fn confirmation_notice(scope: &StateScope, event: &StateNotice) -> bool {
+    event.state_committed && event.plugin_id == GEMMA && matches!(scope, StateScope::Private { .. })
+        && &event.scope == scope
+}
+
+/// Only the caller's own open proposals: no workspace spec, job, tag or any
+/// other gemma_brain field crosses this selection.
+fn confirmations_view(state: &serde_json::Value, now: i64) -> Result<serde_json::Value, i32> {
+    let proposals: BTreeMap<String, UiProposal> = match state.get(UI_PROPOSALS_FIELD) {
+        None | Some(serde_json::Value::Null) => BTreeMap::new(),
+        Some(value) => serde_json::from_value(value.clone()).map_err(|_| libc::EIO)?,
+    };
+    let open: BTreeMap<_, _> = proposals.into_iter().filter(|(_, proposal)| proposal.is_open(now)).collect();
+    Ok(serde_json::json!({ UI_PROPOSALS_FIELD: open }))
+}
+
+/// The confirmation reader is the requesting human itself, never the
+/// configured renderer, and needs a current exact decision grant.
+struct Confirmations {
+    scope: StateScope,
+}
+
+impl Confirmations {
+    async fn require(&self, runtime: &Runtime, caller: &VerifiedCaller, generation: u64) -> Result<(), i32> {
+        caller.authority.revalidate().await.map_err(|_| libc::EACCES)?;
+        if caller.private_scope() != self.scope { return Err(libc::ESTALE); }
+        let grants = runtime.current_grants(caller).await.map_err(|_| libc::EACCES)?;
+        if !grants.contains(UI_PROPOSAL_DECIDE_CAPABILITY) { return Err(libc::EACCES); }
+        pin(runtime, generation)
+    }
 }
 
 fn matches_projection(value: &serde_json::Value, current: &BrowserDesktopState) -> bool {
@@ -142,6 +214,7 @@ struct Ready {
     caller: VerifiedCaller,
     renderer: Option<VerifiedCaller>,
     private: Option<Arc<Private>>,
+    confirmations: Option<Arc<Confirmations>>,
     generation: u64,
 }
 
@@ -155,6 +228,26 @@ impl Readiness for Ready {
                 let wake = self.runtime.core().publication_ready().notified();
                 tokio::pin!(wake);
                 wake.as_mut().enable();
+                if let Some(confirmations) = &self.confirmations {
+                    let matched = {
+                        let mut cursor = self.cursor.lock().map_err(|_| libc::EIO)?;
+                        let mut matched = false;
+                        for _ in 0..=cursor.rx.len() {
+                            if !cursor.pending()? { break; }
+                            if confirmation_notice(&confirmations.scope, cursor.first.as_ref().ok_or(libc::EIO)?) {
+                                matched = true;
+                                break;
+                            }
+                            cursor.first.take();
+                        }
+                        matched
+                    };
+                    if !matched && tokio::time::timeout_at(deadline, wake).await.is_ok() {
+                        continue;
+                    }
+                    confirmations.require(&self.runtime, &self.caller, self.generation).await?;
+                    return Ok(matched);
+                }
                 if let Some(private) = &self.private {
                     let matched = {
                         let mut cursor = self.cursor.lock().map_err(|_| libc::EIO)?;
@@ -238,6 +331,7 @@ pub(crate) struct Publication {
     // renderer and a private cursor can never share one descriptor.
     workspace: Option<Workspace>,
     private: Option<Arc<Private>>,
+    confirmations: Option<Arc<Confirmations>>,
     retained: Option<BrowserDesktopState>,
     generation: u64, cursor: Option<Arc<Ready>>,
     disclosed: Vec<String>,
@@ -258,7 +352,7 @@ impl Publication {
             None
         };
         let this = Self {
-            runtime, caller, generation, renderer, workspace, private: None, retained: None,
+            runtime, caller, generation, renderer, workspace, private: None, confirmations: None, retained: None,
             cursor: None, disclosed: Vec::new(), public_values: false,
         };
         this.guard().await?;
@@ -267,6 +361,10 @@ impl Publication {
     async fn guard(&self) -> Result<HashSet<String>, i32> {
         if let Some(cursor) = &self.cursor {
             cursor.cursor.lock().map_err(|_| libc::EIO)?.pending()?;
+        }
+        if let Some(confirmations) = &self.confirmations {
+            confirmations.require(&self.runtime, &self.caller, self.generation).await?;
+            return Ok(HashSet::new());
         }
         if let Some(private) = &self.private {
             let state = private.require(&self.runtime, &self.caller, self.generation).await?;
@@ -292,6 +390,7 @@ impl Publication {
     }
     fn visible(&self, p: &str, grants: &HashSet<String>) -> Result<bool, i32> {
         if self.private.is_some() { return Ok(p == DESKTOP); }
+        if self.confirmations.is_some() { return Ok(p == GEMMA); }
         visible(&self.runtime, grants, p)
     }
     fn public_selected(&self, p: &str) -> Result<bool, i32> {
@@ -327,6 +426,19 @@ impl Publication {
                     hash: reader.hash,
                     scope: self.caller.private_scope(),
                 }));
+            } else if matches!(req, Request::SubscribeConfirmations) {
+                if self.cursor.is_some() || self.private.is_some() || self.confirmations.is_some() {
+                    return Err(libc::EACCES);
+                }
+                let confirmations = Confirmations { scope: self.caller.private_scope() };
+                confirmations.require(&self.runtime, &self.caller, self.generation).await?;
+                // The renderer's grants never widen or replace the requester's own.
+                self.renderer = None;
+                self.confirmations = Some(Arc::new(confirmations));
+            } else if self.confirmations.is_some() {
+                if !matches!(req, Request::Next) && req.plugin() != Some(GEMMA) {
+                    return Err(libc::EACCES);
+                }
             } else if self.private.is_some() {
                 if !matches!(req, Request::Next) && req.plugin() != Some(DESKTOP) {
                     return Err(libc::EACCES);
@@ -343,17 +455,25 @@ impl Publication {
         let bytes = match req {
             Request::Binding => _3tched_fs::publication::binding_tag(&self.caller.session_id).to_vec(),
             Request::Check => unreachable!(),
-            Request::Subscribe | Request::SubscribeDesktop => {
+            Request::Subscribe | Request::SubscribeDesktop | Request::SubscribeConfirmations => {
                 if self.cursor.is_some() { return Err(libc::EALREADY); }
-                let scope = self.private.as_ref().map_or(&StateScope::Public, |reader| &reader.scope);
+                let scope = match (&self.private, &self.confirmations) {
+                    (Some(reader), _) => &reader.scope,
+                    (None, Some(reader)) => &reader.scope,
+                    (None, None) => &StateScope::Public,
+                };
                 let (_, rx) = self.runtime.core().committed_subscription(scope, false).map_err(|_| libc::EIO)?;
                 self.cursor = Some(Arc::new(Ready {
                     cursor: std::sync::Mutex::new(Cursor { rx, first: None }),
                     runtime: self.runtime.clone(), caller: self.caller.clone(),
-                    renderer: self.renderer.clone(), private: self.private.clone(), generation: self.generation,
+                    renderer: self.renderer.clone(), private: self.private.clone(),
+                    confirmations: self.confirmations.clone(), generation: self.generation,
                 }));
                 if self.private.is_some() {
                     self.disclosed.push(DESKTOP.into());
+                    self.disclosed_pins()?
+                } else if self.confirmations.is_some() {
+                    self.disclosed.push(GEMMA.into());
                     self.disclosed_pins()?
                 } else {
                     vec![]
@@ -375,9 +495,10 @@ impl Publication {
                     if !cursor.pending()? { break; }
                     let notice = cursor.first.take().ok_or(libc::EIO)?;
                     if self.disclosed.contains(&notice.plugin_id) { continue; }
-                    let selected = match &self.private {
-                        Some(private) => desktop_notice(&private.scope, &notice),
-                        None => notice.state_committed && notice.scope == StateScope::Public
+                    let selected = match (&self.private, &self.confirmations) {
+                        (Some(private), _) => desktop_notice(&private.scope, &notice),
+                        (None, Some(confirmations)) => confirmation_notice(&confirmations.scope, &notice),
+                        (None, None) => notice.state_committed && notice.scope == StateScope::Public
                             && self.visible(&notice.plugin_id, &grants)? && self.public_selected(&notice.plugin_id)?,
                     };
                     if selected { self.disclosed.push(notice.plugin_id); }
@@ -392,7 +513,28 @@ impl Publication {
             }
             Request::Initial(p) | Request::Current(p) => {
                 if !self.visible(&p, &grants)? { return Err(libc::EACCES); }
-                if let Some(private) = &self.private {
+                if let Some(confirmations) = &self.confirmations {
+                    let path = op_plugins::canonical::plugin_path(GEMMA);
+                    let entry = self.runtime.catalog().plugin(GEMMA).ok_or(libc::ESTALE)?;
+                    let snapshot = self.runtime.core().committed_snapshot(&confirmations.scope, GEMMA, &path)
+                        .map_err(|_| libc::EIO)?;
+                    let now = chrono::Utc::now().timestamp();
+                    let (view, event_id, generation) = match &snapshot {
+                        Some(snapshot) => (confirmations_view(&snapshot.state, now)?, snapshot.event_id, snapshot.generation),
+                        None => (confirmations_view(&serde_json::Value::Null, now)?, 0, 0),
+                    };
+                    self.disclosed.push(p.clone());
+                    encode(&StateChange {
+                        plugin_id: p, object_path: path, event_id,
+                        change_type: ChangeType::PropertySet as i32,
+                        new_value: Some(crate::core::json_to_proto_value(&view)),
+                        schema_hash: entry.schema_hash.clone(),
+                        catalog_hash: self.runtime.catalog().hash().to_owned(),
+                        frame_kind: if initial { StateFrameKind::InitialState } else { StateFrameKind::Update } as i32,
+                        state_generation: generation,
+                        ..Default::default()
+                    })?
+                } else if let Some(private) = &self.private {
                     let path = op_plugins::canonical::plugin_path(DESKTOP);
                     let snapshot = self.runtime.core().committed_snapshot(&private.scope, DESKTOP, &path)
                         .map_err(|_| libc::EIO)?;

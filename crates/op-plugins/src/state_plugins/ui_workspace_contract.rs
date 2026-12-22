@@ -131,6 +131,81 @@ pub struct UiHandleEventOutput {
     pub action: String,
 }
 
+/// Human decision on a private proposal. Never grants the proposed action.
+pub const UI_PROPOSAL_DECIDE_CAPABILITY: &str = "cap.ui.proposal.decide@v1";
+/// Private gemma_brain root field holding the requester's proposals. It is
+/// never part of the editable UI workspace projection or any general stream.
+pub const UI_PROPOSALS_FIELD: &str = "ui_proposals";
+/// Pending proposals one requester session may hold at once.
+pub const MAX_PENDING_UI_PROPOSALS: usize = 16;
+/// A proposal that is not decided within this window lapses.
+pub const UI_PROPOSAL_TTL_SECONDS: i64 = 300;
+
+/// Where a proposal came from. Chat proposals keep their turn linkage so a
+/// decision can only resume that turn under fresh admission.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum UiProposalOrigin {
+    Chat { turn_operation_id: String },
+    /// A rendered control or another direct mounted request.
+    Direct,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum UiProposalStatus {
+    Pending,
+}
+
+/// The exact admitted action the human is asked to confirm, as resolved from
+/// committed state. Nothing here is supplied by the model or the browser.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("x-opdbus-exact-json-schema" = true))]
+pub struct UiProposalAction {
+    pub plugin: String,
+    pub method: String,
+    /// Canonical validated arguments, as admitted.
+    pub arguments: Value,
+    pub arguments_digest: String,
+    /// Sealed schema pin of the plugin the action targets.
+    pub schema_hash: String,
+    /// `host`, `guest` or `owner`.
+    pub scope: String,
+    /// The host or guest the action runs on, when it has one.
+    pub target: Option<String>,
+    /// The exact granted resource, when the action needs one.
+    pub resource: Option<Value>,
+    pub binding_revision: Option<u64>,
+    pub resources_revision: Option<u64>,
+}
+
+/// One requester/session-private proposal for a disruptive action. The
+/// effect operation ID is reserved separately from the proposing operation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+#[schemars(extend("x-opdbus-exact-json-schema" = true))]
+pub struct UiProposal {
+    pub proposal_id: String,
+    pub revision: u64,
+    pub effect_operation_id: String,
+    pub request_operation_id: String,
+    pub origin: UiProposalOrigin,
+    pub action: UiProposalAction,
+    /// Plain statement of the expected impact, built by the bridge.
+    pub impact: String,
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub status: UiProposalStatus,
+}
+
+impl UiProposal {
+    /// Still awaiting a decision at `now`.
+    pub fn is_open(&self, now: i64) -> bool {
+        self.status == UiProposalStatus::Pending && now < self.expires_at
+    }
+}
+
 /// Input contracts have no owner ID, session ID, provider or storage path.
 pub(crate) fn declare_methods(schema: &mut PluginSchema) {
     macro_rules! method {

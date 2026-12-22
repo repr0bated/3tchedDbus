@@ -311,6 +311,83 @@ pub(crate) async fn resolve_action(
     Ok(action)
 }
 
+/// Disruptive: a mutation of a resolved host resource. Inspection and
+/// guest-scoped lifecycle are not proposals.
+pub(crate) fn requires_confirmation(
+    action: &ResolvedAction,
+    declaration: &op_state_store::MethodDecl,
+) -> bool {
+    matches!(action.scope, ActionScope::Host { host_id: Some(_) })
+        && action.resource.is_some()
+        && declaration.side_effect == op_state_store::SideEffect::Mutation
+}
+
+fn impact(action: &ResolvedAction) -> String {
+    let service = match &action.resource {
+        Some(GrantedResource::HostService { service, .. }) => Some(service.as_str()),
+        _ => None,
+    };
+    match (action.plugin.as_str(), action.method.as_str(), service) {
+        ("service", "run", Some(service)) => {
+            format!("Starts {service} on this host. Anything that depends on it may change behaviour.")
+        }
+        ("service", "shutdown", Some(service)) => format!(
+            "Stops {service} on this host. Anything that uses it is interrupted until it is started again."
+        ),
+        ("service", "init", Some(service)) => {
+            format!("Enables the installed {service} definition on this host's supervisor.")
+        }
+        (plugin, method, _) => format!("Runs {plugin}.{method} on this host."),
+    }
+}
+
+/// The private proposal for one resolved disruptive action. Its effect ID is
+/// reserved now and is distinct from the proposing operation.
+pub(crate) fn proposal(
+    action: &ResolvedAction,
+    args: &JsonValue,
+    turn_operation_id: Option<&str>,
+    now: i64,
+) -> anyhow::Result<op_plugins::state_plugins::gemma_brain::workspace::UiProposal> {
+    use op_plugins::state_plugins::gemma_brain::workspace::{
+        UI_PROPOSAL_TTL_SECONDS, UiProposal, UiProposalAction, UiProposalOrigin,
+        UiProposalStatus,
+    };
+    let (scope, target) = match &action.scope {
+        ActionScope::Owner => ("owner", None),
+        ActionScope::Guest { native_uuid } => ("guest", Some(native_uuid.clone())),
+        ActionScope::Host { host_id } => ("host", host_id.clone()),
+    };
+    Ok(UiProposal {
+        proposal_id: uuid::Uuid::new_v4().to_string(),
+        revision: 1,
+        effect_operation_id: uuid::Uuid::new_v4().to_string(),
+        request_operation_id: action.operation_id.to_string(),
+        origin: match turn_operation_id {
+            Some(turn) => UiProposalOrigin::Chat {
+                turn_operation_id: turn.to_owned(),
+            },
+            None => UiProposalOrigin::Direct,
+        },
+        action: UiProposalAction {
+            plugin: action.plugin.clone(),
+            method: action.method.clone(),
+            arguments: args.clone(),
+            arguments_digest: action.arguments_digest.clone(),
+            schema_hash: action.schema_hash.clone(),
+            scope: scope.into(),
+            target,
+            resource: action.resource.as_ref().map(serde_json::to_value).transpose()?,
+            binding_revision: action.binding_revision,
+            resources_revision: action.resources_revision,
+        },
+        impact: impact(action),
+        created_at: now,
+        expires_at: now + UI_PROPOSAL_TTL_SECONDS,
+        status: UiProposalStatus::Pending,
+    })
+}
+
 /// Repeat resolution at an execution boundary and require the identical
 /// decision. A changed grant, binding, subsidiary status or seal denies; a
 /// replacement is never resolved in its place.
@@ -469,5 +546,78 @@ mod tests {
                 service: op_plugins::service_def::ServiceName::new("nginx").unwrap(),
             }
         );
+    }
+
+    fn action(scope: ActionScope, resource: Option<GrantedResource>) -> ResolvedAction {
+        ResolvedAction {
+            principal_id: PRINCIPAL.into(),
+            session_id: "session".into(),
+            session_genesis: "genesis".into(),
+            operation_id: uuid::Uuid::new_v4(),
+            origin: Vec::new(),
+            delegated_by: None,
+            plugin: "service".into(),
+            method: "shutdown".into(),
+            schema_hash: "a".repeat(64),
+            arguments_digest: "b".repeat(64),
+            scope,
+            resource,
+            binding_revision: Some(3),
+            resources_revision: Some(5),
+        }
+    }
+
+    fn declaration(side_effect: op_state_store::SideEffect) -> op_state_store::MethodDecl {
+        op_state_store::MethodDecl {
+            name: "shutdown".into(),
+            args: simd_json::json!({"type": "object"}),
+            returns: None,
+            side_effect,
+            idempotent: false,
+            required_capability: Some("cap.service.lifecycle.shutdown@v1".into()),
+            subid: "mut.service.lifecycle.shutdown@v1".into(),
+        }
+    }
+
+    #[test]
+    fn only_a_host_resource_mutation_becomes_a_private_proposal() {
+        use op_state_store::SideEffect;
+        let host = GrantedResource::HostService {
+            host_id: HOST.into(),
+            service: op_plugins::service_def::ServiceName::new("op-desktop-pilot").unwrap(),
+        };
+        let on_host = action(ActionScope::Host { host_id: Some(HOST.into()) }, Some(host.clone()));
+        assert!(requires_confirmation(&on_host, &declaration(SideEffect::Mutation)));
+        // Inspection, guest lifecycle and unresolved host routes are not proposals.
+        assert!(!requires_confirmation(&on_host, &declaration(SideEffect::Read)));
+        let guest = action(ActionScope::Guest { native_uuid: INSTALLATION.into() }, None);
+        assert!(!requires_confirmation(&guest, &declaration(SideEffect::Mutation)));
+        let bare = action(ActionScope::Host { host_id: None }, None);
+        assert!(!requires_confirmation(&bare, &declaration(SideEffect::Mutation)));
+
+        let args = serde_json::json!({"name": "op-desktop-pilot", "force": false});
+        let chat = proposal(&on_host, &args, Some("turn-7"), 1_000).unwrap();
+        assert_ne!(chat.effect_operation_id, chat.request_operation_id);
+        assert_eq!(chat.request_operation_id, on_host.operation_id.to_string());
+        assert_eq!(
+            chat.origin,
+            op_plugins::state_plugins::gemma_brain::workspace::UiProposalOrigin::Chat {
+                turn_operation_id: "turn-7".into()
+            }
+        );
+        assert_eq!(chat.action.arguments, args);
+        assert_eq!(chat.action.scope, "host");
+        assert_eq!(chat.action.target.as_deref(), Some(HOST));
+        assert_eq!(chat.action.binding_revision, Some(3));
+        assert_eq!(chat.action.resource, Some(serde_json::to_value(&host).unwrap()));
+        assert!(chat.impact.starts_with("Stops op-desktop-pilot on this host."));
+        assert!(chat.is_open(1_000) && !chat.is_open(chat.expires_at));
+        let direct = proposal(&on_host, &args, None, 1_000).unwrap();
+        assert_eq!(
+            direct.origin,
+            op_plugins::state_plugins::gemma_brain::workspace::UiProposalOrigin::Direct
+        );
+        assert_ne!(direct.proposal_id, chat.proposal_id);
+        assert_ne!(direct.effect_operation_id, chat.effect_operation_id);
     }
 }

@@ -807,6 +807,8 @@ fn runtime_error(error: RuntimeError, operation: uuid::Uuid) -> zbus::fdo::Error
         zbus::fdo::Error::Failed(format!(
             "outcome_unknown; operation_id={operation}; related_operation_ids={related}; canonical execution did not establish disclosure; do not retry automatically"
         ))
+    } else if error.is_pending_confirmation() {
+        zbus::fdo::Error::AccessDenied(format!("{error}; not executed; operation_id={operation}"))
     } else if error.is_denied() {
         zbus::fdo::Error::AccessDenied(format!(
             "method admission refused; operation_id={operation}"

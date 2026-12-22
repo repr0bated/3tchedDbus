@@ -2494,6 +2494,8 @@ fn runtime_error(error: &RuntimeError, operation: uuid::Uuid) -> CallError {
         CallError::OutcomeUnknown(format!(
             "operation_id={operation}; canonical execution did not establish disclosure; do not retry automatically"
         ))
+    } else if error.is_pending_confirmation() {
+        CallError::Refused(format!("{error}; not executed; operation_id={operation}"))
     } else if error.is_denied() {
         CallError::Refused(format!(
             "method admission refused; operation_id={operation}"

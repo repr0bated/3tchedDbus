@@ -98,6 +98,12 @@ pub struct GemmaBrainState {
     /// Monotonic revision of the private tag taxonomy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub taxonomy_revision: Option<u64>,
+    /// Requester/session-private proposals awaiting a human decision. Kept
+    /// apart from the editable workspace projection and every general stream;
+    /// read only through the dedicated confirmation selection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-oscal-subid" = "obs.service.gemma.ui-proposals@v1"))]
+    pub ui_proposals: Option<std::collections::BTreeMap<String, workspace::UiProposal>>,
     /// Routing / subid-classification configuration.
     #[serde(default)]
     #[schemars(extend("x-oscal-subid" = "mut.service.gemma-brain.routing@v1"))]
@@ -129,7 +135,7 @@ impl StatePlugin for GemmaBrainPlugin {
     }
 
     fn version(&self) -> &str {
-        "4.0.0"
+        "4.1.0"
     }
 
     fn schema(&self) -> Option<PluginSchema> {
@@ -174,7 +180,7 @@ pub(crate) fn gemma_brain_schema() -> PluginSchema {
         .expect("schemars schema serializes to JSON");
     let mut schema = super::schemars_adapter::plugin_schema_from_json(
         "gemma_brain",
-        "4.0.0",
+        "4.1.0",
         "Gemma cognitive brain: local tag taxonomy, subid classification, reasoning perspectives, and private JSON-render UI workspace",
         &root,
     );
@@ -251,6 +257,13 @@ pub(crate) fn gemma_brain_schema() -> PluginSchema {
         op_state_store::CapabilityDecl {
             id: "gemma.invoke".to_string(),
             description: "Grants: classify, register_tag, analyze_intent and canonical private UI workspace mutations/recovery.".to_string(),
+        },
+    );
+    schema.capabilities.insert(
+        workspace::UI_PROPOSAL_DECIDE_CAPABILITY.to_string(),
+        op_state_store::CapabilityDecl {
+            id: workspace::UI_PROPOSAL_DECIDE_CAPABILITY.to_string(),
+            description: "Reads only the caller's own pending proposals through the dedicated confirmation selection and decides them. Never grants the proposed action.".to_string(),
         },
     );
     schema.capabilities.insert(

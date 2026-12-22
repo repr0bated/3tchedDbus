@@ -77,7 +77,9 @@ impl CallerAuthority for OracleAuthority {
 }
 
 fn runtime_status(error: RuntimeError) -> Status {
-    if error.is_denied() {
+    if error.is_pending_confirmation() {
+        Status::failed_precondition(error.to_string())
+    } else if error.is_denied() {
         Status::permission_denied(error.to_string())
     } else if error.is_unsupported() || error.failed_before_effect() {
         Status::failed_precondition(error.to_string())

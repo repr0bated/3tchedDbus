@@ -513,6 +513,10 @@ async fn tools_call(
             Ok(result)
         }
         Err(error) if error.outcome_unknown() => Ok(tool_error("outcome_unknown")),
+        // A pending reference, not a completed mutation or a decision token.
+        Err(error) if error.is_pending_confirmation() => Ok(tool_error(&format!(
+            "{error}; not executed; the user decides in the confirmation shell"
+        ))),
         Err(_) => Ok(tool_error("method admission refused")),
     }
 }

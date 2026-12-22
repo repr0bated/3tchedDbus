@@ -23,12 +23,16 @@ pub enum Request {
     Binding, Check, Catalog, Schema(String), Initial(String), Current(String), Subscribe, Next,
     /// An isolated subscription, never part of Catalog or Subscribe.
     SubscribeDesktop,
+    /// The caller's own pending proposals only; exclusive like the desktop
+    /// selection and never part of Catalog, Subscribe or model streams.
+    SubscribeConfirmations,
 }
 impl Request {
     pub fn plugin(&self) -> Option<&str> {
         match self {
             Self::Schema(p) | Self::Initial(p) | Self::Current(p) => Some(p),
             Self::SubscribeDesktop => Some("browser_desktop"),
+            Self::SubscribeConfirmations => Some("gemma_brain"),
             _ => None,
         }
     }
