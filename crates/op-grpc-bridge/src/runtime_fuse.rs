@@ -1038,6 +1038,17 @@ async fn resolve_container(
         })
         .await??
     };
+    let sled = select_container_sled(&sessions, container)?;
+    resolve_sled(runtime, state_dir, sled).await
+}
+
+/// The one active, anchored committed sled that owns a configured native
+/// container name or UUID. Inactive and unanchored records never own a
+/// container, and two owners deny rather than pick one.
+fn select_container_sled<'a>(
+    sessions: &'a [ContainerIdentitySled],
+    container: &str,
+) -> Result<&'a ContainerIdentitySled> {
     let mut candidate = None;
     for sled in sessions
         .iter()
@@ -1052,9 +1063,7 @@ async fn resolve_container(
             candidate = Some(sled);
         }
     }
-    let sled =
-        candidate.with_context(|| format!("no committed identity owns container {container}"))?;
-    resolve_sled(runtime, state_dir, sled).await
+    candidate.with_context(|| format!("no committed identity owns container {container}"))
 }
 
 async fn resolve_sled(

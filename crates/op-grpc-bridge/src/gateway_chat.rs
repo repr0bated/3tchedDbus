@@ -1295,6 +1295,41 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_native_tool_leaves_the_admitted_turn_answering() {
+        // Native control is absent: the tracker refuses the tool before any
+        // effect. The turn keeps streaming and completes with the answer.
+        let mut progress = Progress::default();
+        let Step::Part(Some(_)) = progress.frame(&json!({
+            "type": "tool_call", "id": "t1", "name": "id_a__media_player__pause",
+            "args": {"instance": {"kind": "instance", "id": "00000000-0000-4000-8000-000000000001"}}
+        })) else {
+            panic!("the tool call is shown")
+        };
+        let Step::Part(Some(result)) = progress.frame(&json!({
+            "type": "tool_result", "id": "t1",
+            "output": {"error": "plugin is absent from the container mount"}
+        })) else {
+            panic!("the refusal is shown")
+        };
+        assert_eq!(result["type"], "tool-output-available");
+        let Step::Part(Some(_)) = progress.frame(&json!({
+            "type": "chunk", "content": "Desktop control is not available on this machine."
+        })) else {
+            panic!()
+        };
+        let Step::End(end) = progress.frame(&json!({
+            "type": "done", "full_response": "", "model": "m", "provider": "p"
+        })) else {
+            panic!("the turn ends normally")
+        };
+        let live = crate::chat_stream::open(Uuid::new_v4());
+        let output = progress.finish(end, &live);
+        assert!(matches!(output.status, TurnStatus::Complete));
+        assert_eq!(output.text, "Desktop control is not available on this machine.");
+        assert_eq!(output.tool_calls, 1);
+    }
+
+    #[test]
     fn a_shell_fence_without_a_spec_asks_again() {
         assert!(shell_fence_without_spec(
             "Let me look.\n```bash\nls /srv/git/3tched.com\n```"

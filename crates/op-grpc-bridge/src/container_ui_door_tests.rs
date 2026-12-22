@@ -344,3 +344,26 @@ fn sealed_schema_without_defaults_matches_the_mounted_one() {
     assert!(!enforces(Some(&sealed), &mounted));
     assert!(!enforces(None, &mounted));
 }
+
+#[tokio::test]
+async fn native_request_without_a_provider_has_no_effect_and_chat_stays_usable() {
+    let (service, calls) = service(completed);
+    for (plugin, method) in [("media_player", "pause"), ("linux_desktop", "start_service")] {
+        let request = Request::new(CallMethodRequest {
+            plugin_id: plugin.into(),
+            method_name: method.into(),
+            ..Default::default()
+        });
+        let status = service.call_method(request).await.unwrap_err();
+        assert_eq!(status.code(), tonic::Code::NotFound, "{plugin}.{method}");
+    }
+    // No call file was opened for the absent native provider.
+    assert!(calls.lock().unwrap().is_empty());
+    // The same door keeps serving the admitted operations it already has.
+    let body = service.call_method(call()).await.unwrap().into_inner();
+    assert!(body.success && body.error.is_none());
+    assert_eq!(
+        *calls.lock().unwrap(),
+        [("plugins/demo/operations/read/call".to_owned(), json!({}))]
+    );
+}

@@ -28,7 +28,7 @@
 
 **First pilot evidence, independent of service work:** on a separately authorized pilot, the standalone Gnoppix browser must receive a real text or canvas turn through `https://my.perspective.3tched.com/` without either package. Record redacted route and turn receipts and the committed non-subsidiary binding for `gnoppix-demo`. HTML, a test alias or successful TLS alone proves none of these. Report a setup mismatch rather than changing identity. This is not a request to operate the pilot.
 
-- [ ] 1. Cover the agent-free login and chat path.
+- [x] 1. Cover the agent-free login and chat path.
   - **After:** none. **Files:** `B/runtime_fuse/browser_tests.rs`, `B/container_ui_door_tests.rs`, `B/chat_response_tests.rs`, `B/gateway_chat.rs`.
   - **Accept:** Exercise the original mounted `tls.login` handoff, current route and admitted chat turn through the existing door with no native slot, viewer or guest graphical session. Keep the existing turn usable when native control is unavailable.
   - **Verify:** Cover an active binding, missing/expired/unanchored/ambiguous bindings, route replacement and a native request without a provider. No second login, alternate route or desktop effect. Keep these regressions distinct from the real browser evidence above.
