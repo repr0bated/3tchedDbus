@@ -80,6 +80,32 @@ impl Carrier {
         Ok(receipt)
     }
 
+    /// A provider attachment step rides the same accepted descriptor, as
+    /// this connection's own caller and for this call file's operation only.
+    pub(super) async fn attach_provider(
+        &self, method: &str, arguments: Value, operation: Uuid, carrier: Arc<crate::ui_decision::DecisionCarrier>,
+    ) -> Result<Value, CallError> {
+        if !crate::desktop_provider::is_attachment(crate::desktop_provider::PLUGIN, method) {
+            return Err(CallError::Refused("not a provider attachment step".into()));
+        }
+        let validate = || {
+            if self.ended.load(Ordering::Acquire) || !self.lease.is_active() || !carrier.live()
+                || self.runtime.fuse_calls().binding_for_mount(self.mount).as_ref() != Some(&self.binding)
+            {
+                return Err(CallError::Refused("browser carrier ended".into()));
+            }
+            Ok(())
+        };
+        validate()?;
+        let mut caller = self.caller.clone();
+        caller.provider_attachment = Some(crate::desktop_provider::ProviderProof { operation, carrier: carrier.clone() });
+        let receipt = mounted_receipt(
+            &self.runtime, caller, self.mount, crate::desktop_provider::PLUGIN, method, arguments, operation,
+        ).await?;
+        validate()?;
+        Ok(receipt)
+    }
+
     pub(super) fn new(mount: &FuseExecutor, stream: &PreparedDuplex) -> Arc<Self> {
         Arc::new(Self {
             runtime: mount.runtime.clone(),

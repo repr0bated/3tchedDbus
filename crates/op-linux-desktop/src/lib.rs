@@ -3,3 +3,4 @@
 //! it holds no identity credential and decides no authority.
 
 pub mod wire;
+pub mod transport;

@@ -326,6 +326,17 @@ pub trait BoundDuplexStream: Send + Sync {
         Box::pin(async { Err(CallError::Refused("live browser carrier required".into())) })
     }
 
+    /// One Linux provider attachment step under this connection's authority
+    /// and the call file's operation ID.
+    fn attach_provider(
+        &self,
+        _method: String,
+        _arguments: Value,
+        _operation: uuid::Uuid,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<Value, CallError>> + Send + '_>> {
+        Box::pin(async { Err(CallError::Refused("live provider carrier required".into())) })
+    }
+
     /// Bind an empty desktop operation to this stream. Only a hosted
     /// browser endpoint can supply the corresponding prepared executor.
     fn prepare_desktop(
@@ -1476,6 +1487,13 @@ impl Filesystem for TypedFuse {
         }
         if cmd == crate::mounted::proposal::BIND {
             match self.bind_decision(ino, fh, request.uid(), flags, in_data, out_size) {
+                Ok(()) => reply.ioctl(0, &[]),
+                Err(error) => reply.error(error),
+            }
+            return;
+        }
+        if cmd == crate::mounted::provider::BIND {
+            match self.bind_provider(ino, fh, request.uid(), flags, in_data, out_size) {
                 Ok(()) => reply.ioctl(0, &[]),
                 Err(error) => reply.error(error),
             }

@@ -114,7 +114,7 @@
   - **Verify:** Fixed cross-binary proof/report/release vectors, reordered keys, `u64::MAX`, overflow, duplicate fields, noncanonical numbers/bytes, invalid UTF-8, role and epoch swaps, replay, exact limits and one byte over. Reject before allocating an unbounded body.
   - _Requirements: 2.1, 2.9, 3.2, 5.3, 5.6–5.7, 6.1, 8.3a–8.5_
 
-- [ ] 15. Bind both provider channels to the real door connection.
+- [x] 15. Bind both provider channels to the real door connection.
   - **After:** 14. **Files:** `L/transport.rs`, `B/{tls_door,container_ui_door,browser_route_generation,runtime_fuse,desktop_provider}.rs`, `F/{mounted,remote_duplex}.rs`.
   - **Mounted lifecycle:** Extend the sealed carrier contract in `P/browser_carrier.rs` for the private handoff and the owner settings contract in `P/identity_sled.rs` for attachment and revocation. Route these lifecycle operations through the same mounted admission and tracker, not a WebSocket dispatch API. Do not grant the standalone processes a mount. Only a previously admitted operation can send work down the channel.
   - **Accept:** Use rustls WebPKI with the root-owned distribution CA bundle and exact `my.perspective.3tched.com` SNI/SAN. Bind a tracked attachment to the live mounted TLS data descriptor, sender, lease, seal, binding and independently derived exporter. Provide single-use hosted and remote `CallerV1` handoffs. Enforce `challenge → proof → attached`; no slot before role verification. No browser upgrade into provider authority.

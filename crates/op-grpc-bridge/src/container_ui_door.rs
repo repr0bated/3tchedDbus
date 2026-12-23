@@ -38,6 +38,8 @@ use crate::proto::{
 
 #[path = "desktop_socket.rs"]
 mod desktop_socket;
+#[path = "provider_socket.rs"]
+mod provider_socket;
 
 const MAX_BLOCKING_MOUNT_WORK: usize = 32;
 
@@ -1717,6 +1719,7 @@ pub(crate) fn router(service: UiService) -> axum::Router {
         )
         .fallback_service(app);
     // Admission only. Capture and frame encoding are later tasks.
+    let routes = provider_socket::install(routes);
     desktop_socket::install(routes, |socket, browser, limits| async move {
         desktop_socket::serve(socket, browser, limits).await;
     })

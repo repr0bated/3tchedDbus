@@ -6551,10 +6551,18 @@ dependencies = [
 name = "op-linux-desktop"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "base64 0.21.7",
+ "futures",
+ "rcgen 0.13.2",
+ "rustls 0.23.42",
+ "rustls-pemfile 2.2.0",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
+ "tokio",
+ "tokio-rustls 0.26.4",
+ "tokio-tungstenite",
 ]
 
 [[package]]

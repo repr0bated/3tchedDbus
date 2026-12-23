@@ -40,6 +40,8 @@ pub(crate) struct DecisionCarrier {
     /// Per active confirmations subscription: proposal ID to the revision
     /// last delivered on it. Superseded revisions are discarded.
     deliveries: std::sync::Mutex<HashMap<Uuid, BTreeMap<String, u64>>>,
+    /// This connection's one Linux provider handshake, if it carries one.
+    provider: std::sync::Mutex<Option<crate::desktop_provider::Attachment>>,
 }
 
 impl DecisionCarrier {
@@ -51,6 +53,7 @@ impl DecisionCarrier {
             session_genesis: caller.session_genesis.clone(),
             ended: AtomicBool::new(false),
             deliveries: std::sync::Mutex::new(HashMap::new()),
+            provider: std::sync::Mutex::new(None),
         })
     }
 
@@ -58,10 +61,21 @@ impl DecisionCarrier {
         !self.ended.load(Ordering::Acquire) && self.lease.is_active()
     }
 
+    pub(crate) fn lease(&self) -> &crate::browser_route_generation::Lease {
+        &self.lease
+    }
+
+    pub(crate) fn provider(&self) -> &std::sync::Mutex<Option<crate::desktop_provider::Attachment>> {
+        &self.provider
+    }
+
     pub(crate) fn end(&self) {
         self.ended.store(true, Ordering::Release);
         if let Ok(mut deliveries) = self.deliveries.lock() {
             deliveries.clear();
+        }
+        if let Ok(mut provider) = self.provider.lock() {
+            *provider = Some(crate::desktop_provider::Attachment::Spent);
         }
     }
 

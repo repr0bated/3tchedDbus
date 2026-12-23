@@ -79,6 +79,8 @@ pub(crate) struct VerifiedCaller {
     pub tls_connection: Option<(Uuid, _3tched_fs::mounted::NegotiatedTls)>,
     /// Only the mounted browser carrier may attach a proposal decision.
     pub ui_decision: Option<crate::ui_decision::UiDecisionProof>,
+    /// Only the mounted carrier may attach a provider attachment step.
+    pub provider_attachment: Option<crate::desktop_provider::ProviderProof>,
     /// Set only by the re-admission of one accepted proposal: its ID.
     pub ui_release: Option<String>,
     identity: VerifiedSid1,
@@ -113,6 +115,7 @@ impl VerifiedCaller {
             settings_mount: None,
             tls_connection: None,
             ui_decision: None,
+            provider_attachment: None,
             ui_release: None,
             identity: identity.clone(),
             execution: None,
@@ -1479,6 +1482,9 @@ impl Runtime {
             if crate::ui_decision::is_decision(plugin, method) {
                 crate::ui_decision::require_carrier(&caller, operation_id)?;
             }
+            if crate::desktop_provider::is_attachment(plugin, method) {
+                crate::desktop_provider::require_carrier(&caller, operation_id)?;
+            }
             let args = self.declared_arguments(plugin, method, args);
             let args =
                 crate::runtime_chat::with_picker_model(self, &caller, plugin, method, args).await;
@@ -2006,6 +2012,9 @@ impl Runtime {
         }
         if crate::ui_decision::is_decision(plugin, method) {
             return crate::ui_decision::decide(ctx, args).await;
+        }
+        if crate::desktop_provider::is_attachment(plugin, method) {
+            return crate::desktop_provider::dispatch(ctx, method, args).await;
         }
         if plugin == "incus" && matches!(method, "create_instance" | "reconcile_creation") {
             return crate::runtime_creation::dispatch(ctx, method, args).await;

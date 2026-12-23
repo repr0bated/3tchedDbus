@@ -271,6 +271,8 @@ pub(crate) struct TcpMetadata {
 pub(crate) struct MountedBrowser {
     carrier: _3tched_fs::mounted::BrowserCarrier,
     negotiated: Option<_3tched_fs::mounted::NegotiatedTls>,
+    /// The door's own RFC 5705 exporter for this exact TLS session.
+    exporter: Option<[u8; op_linux_desktop::transport::EXPORTER_BYTES]>,
     shutdown: ConnectionShutdown,
 }
 
@@ -308,6 +310,20 @@ impl MountedBrowser {
         anyhow::ensure!(!*self.shutdown.0.borrow() && self.shutdown.0.has_changed().is_ok(),
             "mounted connection shutting down");
         mount.decide_ui_proposal(&self.carrier, arguments)
+    }
+
+    /// The door's independently derived exporter for this connection.
+    pub(crate) fn exporter(&self) -> Option<[u8; op_linux_desktop::transport::EXPORTER_BYTES]> {
+        self.exporter
+    }
+
+    /// One provider attachment step, through this connection's own descriptor.
+    pub(crate) fn attach_provider(
+        &self, mount: &_3tched_fs::mounted::MountedNamespace, method: &str, arguments: serde_json::Value,
+    ) -> anyhow::Result<serde_json::Value> {
+        anyhow::ensure!(!*self.shutdown.0.borrow() && self.shutdown.0.has_changed().is_ok(),
+            "mounted connection shutting down");
+        mount.attach_provider(&self.carrier, method, arguments)
     }
 
     /// Discovery and the descriptor rendezvous are blocking mount work.
@@ -382,6 +398,13 @@ async fn serve_upgradeable_stream<I>(
         },
     };
     let negotiated = crate::runtime_tls::negotiated(tls.get_ref().1);
+    let exporter = tls.get_ref().1
+        .export_keying_material(
+            [0u8; op_linux_desktop::transport::EXPORTER_BYTES],
+            op_linux_desktop::transport::EXPORTER_LABEL,
+            None,
+        )
+        .ok();
     let tls = PermittedIo { inner: tls, _permit: permit.clone() };
     let request_shutdown = shutdown.clone();
     let service = hyper::service::service_fn(move |request: hyper::Request<Incoming>| {
@@ -400,6 +423,7 @@ async fn serve_upgradeable_stream<I>(
                 request.extensions_mut().insert(MountedBrowser {
                     carrier: carrier.clone(),
                     negotiated,
+                    exporter,
                     shutdown: request_shutdown.clone(),
                 });
             }

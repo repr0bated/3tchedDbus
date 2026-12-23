@@ -1655,6 +1655,22 @@ impl BoundDuplexStream for RuntimeDuplex {
         })
     }
 
+    fn attach_provider(
+        &self,
+        method: String,
+        arguments: Value,
+        operation: uuid::Uuid,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, CallError>> + Send + '_>> {
+        Box::pin(async move {
+            self.require_active().map_err(|_| CallError::Refused("browser carrier ended".into()))?;
+            let owner = self.desktop.as_ref()
+                .ok_or_else(|| CallError::Refused("hosted browser carrier required".into()))?;
+            let receipt = owner.attach_provider(&method, arguments, operation, self.ui.clone()).await?;
+            self.require_active().map_err(|_| CallError::Refused("browser carrier ended".into()))?;
+            Ok(receipt)
+        })
+    }
+
     fn prepare_desktop(
         &self,
         instance: uuid::Uuid,

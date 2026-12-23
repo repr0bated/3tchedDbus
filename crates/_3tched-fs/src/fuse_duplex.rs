@@ -127,6 +127,30 @@ impl BoundLocalCall for ProposalDecision {
     }
 }
 
+/// One Linux provider attachment step, bound like a proposal decision.
+struct ProviderAttachment {
+    operation: Uuid,
+    endpoint: std::sync::Weak<dyn BoundDuplexStream>,
+}
+
+impl BoundLocalCall for ProviderAttachment {
+    fn operation_id(&self) -> Uuid { self.operation }
+
+    fn call(
+        self: Box<Self>, plugin: String, method: String,
+        _declaration: crate::model::MethodDecl, arguments: Value,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<Value, CallError>> + Send>> {
+        Box::pin(async move {
+            if !crate::mounted::provider::is_attachment(&plugin, &method) {
+                return Err(CallError::Refused("invalid provider attachment descriptor".into()));
+            }
+            let endpoint = self.endpoint.upgrade()
+                .ok_or_else(|| CallError::Refused("browser carrier closed".into()))?;
+            endpoint.attach_provider(method, arguments, self.operation).await
+        })
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Files {
     table: Arc<Mutex<HashMap<u64, Entry>>>,
@@ -588,6 +612,28 @@ impl TypedFuse {
             return Err(EACCES);
         }
         file.bound_call = Some(Box::new(ProposalDecision {
+            endpoint: Arc::downgrade(&entry.endpoint), operation: Uuid::new_v4(),
+        }));
+        Ok(())
+    }
+
+    pub(super) fn bind_provider(
+        &self, ino: u64, fh: u64, uid: u32, flags: u32, input: &[u8], out_size: u32,
+    ) -> Result<(), i32> {
+        if flags != 0 || out_size != 0 || input.len() != 16 { return Err(EINVAL); }
+        let id = Uuid::from_slice(input).map_err(|_| EINVAL)?;
+        let table = self.duplex.table.lock();
+        let entry = Self::live_carrier(&table, id, uid)?;
+        let mut file = self.open_files.get(&fh).ok_or(EBADF)?.lock();
+        file.check(ino, uid, true)?;
+        if !matches!(&file.node.kind, NodeKind::CallFile { plugin_id, method }
+            if crate::mounted::provider::is_attachment(plugin_id, method))
+            || file.access != libc::O_RDWR || file.bound_call.is_some()
+            || file.dirty || !file.bytes.bytes.is_empty()
+        {
+            return Err(EACCES);
+        }
+        file.bound_call = Some(Box::new(ProviderAttachment {
             endpoint: Arc::downgrade(&entry.endpoint), operation: Uuid::new_v4(),
         }));
         Ok(())

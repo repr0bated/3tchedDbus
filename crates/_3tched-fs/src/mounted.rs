@@ -18,6 +18,7 @@ use crate::namespace::{MountIdentity, Surface, encode_component};
 
 pub(crate) mod desktop;
 pub(crate) mod proposal;
+pub(crate) mod provider;
 pub mod stop;
 pub(crate) mod tls;
 pub use tls::NegotiatedTls;

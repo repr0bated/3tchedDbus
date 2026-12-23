@@ -1,7 +1,8 @@
 //! Sealed declaration for the identity container's opaque browser TLS carrier.
 //!
-//! The stream is projected by 3tchedFS.  This plugin does not listen, route,
-//! authenticate a browser, or provide a parallel method API.
+//! The stream is projected by 3tchedFS.  This plugin does not listen, route
+//! or authenticate a browser. Its only methods attach the one Linux provider a
+//! carrier holds, and they run only on that carrier's own mounted descriptor.
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -19,6 +20,53 @@ pub struct BrowserCarrierState {
     pub protocol: String,
 }
 
+pub const BEGIN_PROVIDER_ATTACHMENT: &str = "begin_provider_attachment";
+pub const COMPLETE_PROVIDER_ATTACHMENT: &str = "complete_provider_attachment";
+
+/// The two versioned Linux provider subprotocols.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub enum ProviderSubprotocol {
+    #[serde(rename = "3tched.app.v1")]
+    App,
+    #[serde(rename = "3tched.executor.v1")]
+    Executor,
+}
+
+/// Start `challenge → proof → attached` for the provider on this carrier.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BeginProviderAttachmentInput {
+    pub subprotocol: ProviderSubprotocol,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BeginProviderAttachmentOutput {
+    /// Canonical UUID naming this carrier's one pending challenge.
+    pub attachment_id: String,
+    /// The bridge's challenge record, unpadded base64url.
+    pub challenge: String,
+}
+
+/// Answer the pending challenge with the provider's proof and the door's
+/// own exporter for this carrier.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CompleteProviderAttachmentInput {
+    pub attachment_id: String,
+    /// The provider's proof record, unpadded base64url.
+    pub proof: String,
+    /// The door's TLS exporter for this carrier, unpadded base64url.
+    pub exporter: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CompleteProviderAttachmentOutput {
+    /// The bridge's attached record, unpadded base64url.
+    pub attached: String,
+}
+
 pub struct BrowserCarrierPlugin;
 
 pub(super) const OPEN_CAPABILITY: &str = "cap.network.browser-carrier.open@v1";
@@ -32,7 +80,7 @@ impl StatePlugin for BrowserCarrierPlugin {
     }
 
     fn version(&self) -> &str {
-        "1.0.0"
+        "1.1.0"
     }
 
     fn schema(&self) -> Option<PluginSchema> {
@@ -74,7 +122,7 @@ pub(crate) fn browser_carrier_schema() -> PluginSchema {
         .expect("browser carrier schema serializes");
     let mut schema = super::schemars_adapter::plugin_schema_from_json(
         "browser_carrier",
-        "1.0.0",
+        "1.1.0",
         "Identity-bound opaque browser TLS byte carrier projected only through 3tchedFS",
         &root,
     );
@@ -86,6 +134,32 @@ pub(crate) fn browser_carrier_schema() -> PluginSchema {
             id: capability.to_owned(),
             description: OPEN_DESCRIPTION.to_owned(),
         },
+    );
+    schema.methods.insert(
+        BEGIN_PROVIDER_ATTACHMENT.to_owned(),
+        super::plugin_scaffold_helpers::method_decl_from_schemars_with_output::<
+            BeginProviderAttachmentInput,
+            BeginProviderAttachmentOutput,
+        >(
+            BEGIN_PROVIDER_ATTACHMENT,
+            op_state_store::SideEffect::Mutation,
+            false,
+            capability,
+            "mut.network.browser-carrier.provider-begin@v1",
+        ),
+    );
+    schema.methods.insert(
+        COMPLETE_PROVIDER_ATTACHMENT.to_owned(),
+        super::plugin_scaffold_helpers::method_decl_from_schemars_with_output::<
+            CompleteProviderAttachmentInput,
+            CompleteProviderAttachmentOutput,
+        >(
+            COMPLETE_PROVIDER_ATTACHMENT,
+            op_state_store::SideEffect::Mutation,
+            false,
+            capability,
+            "mut.network.browser-carrier.provider-complete@v1",
+        ),
     );
     schema.duplex_streams.insert(
         "browser_tls".to_owned(),

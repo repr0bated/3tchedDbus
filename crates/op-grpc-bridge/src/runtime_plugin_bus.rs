@@ -750,6 +750,13 @@ impl BusPlugin {
                 let carrier = endpoint.decision_carrier().await.ok_or_else(denied)?;
                 caller.ui_decision = Some(crate::ui_decision::UiDecisionProof { operation, carrier });
             }
+            if crate::desktop_provider::is_attachment(&self.plugin_id, method) {
+                // Only this sender's own live connection can carry its provider.
+                let denied = || zbus::fdo::Error::AccessDenied("live provider connection required".into());
+                let endpoint = state.duplex.lock().await.clone().ok_or_else(denied)?;
+                let carrier = endpoint.decision_carrier().await.ok_or_else(denied)?;
+                caller.provider_attachment = Some(crate::desktop_provider::ProviderProof { operation, carrier });
+            }
             sender_state = Some(state);
             (caller, None, stream)
         };

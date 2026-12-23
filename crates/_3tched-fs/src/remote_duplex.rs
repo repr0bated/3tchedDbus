@@ -349,6 +349,28 @@ impl BoundDuplexStream for RemoteDuplex {
         })
     }
 
+    fn attach_provider(
+        &self,
+        method: String,
+        arguments: serde_json::Value,
+        operation: uuid::Uuid,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<serde_json::Value, CallError>> + Send + '_>> {
+        Box::pin(async move {
+            if !crate::mounted::provider::is_attachment(crate::mounted::provider::PLUGIN, &method) {
+                return Err(CallError::Refused("not a provider attachment step".into()));
+            }
+            self.authorize().map_err(|e| CallError::Refused(e.to_string()))?;
+            // This stream's own sender: the bridge pairs the step with the
+            // connection it already holds for that sender.
+            let result = crate::dispatch::plugin_call(
+                self.inner.proxy.connection(), crate::mounted::provider::PLUGIN,
+                &method, &arguments, &operation.to_string(),
+            ).await?;
+            self.authorize().map_err(|e| CallError::Refused(e.to_string()))?;
+            Ok(result)
+        })
+    }
+
     fn authorize(&self) -> io::Result<()> {
         match self.inner.errno() {
             Some(errno) => Err(io::Error::from_raw_os_error(errno)),
