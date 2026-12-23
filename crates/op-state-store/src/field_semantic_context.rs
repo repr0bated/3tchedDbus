@@ -37,6 +37,9 @@ pub struct FieldSemanticClassification {
     pub evidence_sufficient: Judgment,
     pub evidence: Vec<SourceEvidenceRef>,
     pub review_required: bool,
+    /// Exact canonical sealed occurrence paths for a source-owned group.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub targets: Vec<String>,
 }
 
 fn sha(s: &str) -> bool { s.len()==64 && s.bytes().all(|b|b.is_ascii_hexdigit()) }
@@ -56,6 +59,9 @@ impl FieldSemanticClassification {
         }
         if self.evidence_sufficient!=Judgment::Yes && !self.review_required {
             return Err("insufficient evidence requires review".into());
+        }
+        if self.targets.len()>262_144 || self.targets.iter().any(|t| t.len()>8192 || !t.contains("#/")) {
+            return Err("invalid field classification targets".into());
         }
         Ok(())
     }

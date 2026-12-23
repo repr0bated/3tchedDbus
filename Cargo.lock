@@ -5932,6 +5932,7 @@ version = "1.0.0"
 dependencies = [
  "blake3",
  "hex",
+ "inventory",
  "jsonschema",
  "op-oscal-subid",
  "op-state-store",

@@ -226,7 +226,7 @@ mod tests {
                 name.into(),
                 MethodDecl {
                     name: name.into(),
-                    args: serde_json::json!({"type": "object"}),
+                    args: simd_json::json!({"type": "object"}),
                     returns: None,
                     side_effect: op_state_store::SideEffect::Read,
                     idempotent: true,

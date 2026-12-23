@@ -59,6 +59,12 @@ fn main() -> ExitCode {
         }
         [cmd, dir] if cmd == "seal-plugins" => seal_plugins(Path::new(dir)),
         [cmd, file] if cmd == "inspect" => inspect(Path::new(file)),
+        [cmd, file] if cmd == "contract-hash" => (|| {
+            let bytes = std::fs::read(file).map_err(|e|e.to_string())?;
+            let b = BlobRef::new(&bytes)?;
+            println!("{}",blob::state_contract_hash(b.schema_json())?);
+            Ok(())
+        })(),
         [cmd, dir] if cmd == "catalog" => catalog(Path::new(dir)),
         [cmd, image, dir] if cmd == "btrfs-seal" => btrfs_seal(Path::new(image), Path::new(dir)),
         [cmd, keyfile] if cmd == "keygen" => keygen(Path::new(keyfile)),

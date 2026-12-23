@@ -43,6 +43,7 @@
 
 pub mod adapter;
 pub mod blob;
+pub mod field_context;
 pub mod btrfs;
 pub mod catalog;
 pub mod demo;
@@ -143,6 +144,7 @@ pub fn try_blobify_plugin_schema_with_identity(
         })?;
     }
     schema.name = blob::canonical_plugin_id(plugin_id);
+    field_context::apply_registered_contexts(&mut schema)?;
     let canonical_value = blob::canonicalize_json_object_keys(
         serde_json::to_value(&schema)
             .map_err(|error| format!("plugin {plugin_id:?} schema serialization: {error}"))?,

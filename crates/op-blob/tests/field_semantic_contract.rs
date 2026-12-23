@@ -2,7 +2,7 @@ use op_state_store::{MethodDecl,PluginSchema,SideEffect};
 use op_state_store::field_semantic_context::{FieldSemanticClassification,Judgment,FIELD_CONTEXT_EXTENSION};
 
 fn label()->FieldSemanticClassification {
- FieldSemanticClassification{rubric:"fixture-v2".into(),model:"jev-1.16.0".into(),source_fingerprint:"a".repeat(64),semantic_role:"identifier".into(),domain:"identity".into(),direct_pii:Judgment::Unresolved,linkable_pii:Judgment::Unresolved,proprietary_ip:Judgment::No,secret:Judgment::No,restricted:Judgment::Unresolved,unstructured:Judgment::No,evidence_sufficient:Judgment::Unresolved,evidence:vec![],review_required:true}
+ FieldSemanticClassification{rubric:"fixture-v2".into(),model:"jev-1.16.0".into(),source_fingerprint:"a".repeat(64),semantic_role:"identifier".into(),domain:"identity".into(),direct_pii:Judgment::Unresolved,linkable_pii:Judgment::Unresolved,proprietary_ip:Judgment::No,secret:Judgment::No,restricted:Judgment::Unresolved,unstructured:Judgment::No,evidence_sufficient:Judgment::Unresolved,evidence:vec![],review_required:true,targets:vec![]}
 }
 fn schema(annotated:bool)->PluginSchema{
  let mut field=serde_json::json!({"type":"string"});
