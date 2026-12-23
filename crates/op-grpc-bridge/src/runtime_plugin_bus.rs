@@ -271,7 +271,21 @@ impl CallerSession {
         let Ok(mut slot) = state.publication.try_lock() else { return libc::EBUSY };
         if slot.is_some() { return libc::EALREADY; }
         let Ok(caller) = state.identity.caller().await else { return libc::EACCES };
-        match crate::runtime_publication::Publication::open(self.runtime.clone(), caller, catalog, generation).await {
+        // Guest-local FUSE no longer enters through FuseExecutor's host
+        // mount. Preserve the same workspace fence using the already pinned
+        // native bus process, and terminate it when that unique sender leaves.
+        // Named host bindings intentionally receive no guest workspace proof.
+        let workspace = state.identity.native_workspace_uuid()
+            .map(|uuid| (uuid.to_owned(), state.lifetime.subscribe()));
+        let opened = match workspace {
+            Some(workspace) => crate::runtime_publication::Publication::open_mounted(
+                self.runtime.clone(), caller, catalog, generation, Some(workspace),
+            ).await,
+            None => crate::runtime_publication::Publication::open(
+                self.runtime.clone(), caller, catalog, generation,
+            ).await,
+        };
+        match opened {
             Ok(reader) => { *slot = Some(reader); 0 }
             Err(error) => error,
         }
@@ -285,15 +299,26 @@ impl CallerSession {
         let Ok(mut slot) = state.publication.try_lock() else { return (libc::EBUSY, vec![]) };
         let Some(reader) = slot.as_mut() else { return (libc::EBADF, vec![]) };
         let schema_pin = (!schema_pin.is_empty()).then(|| schema_pin.to_owned());
-        let subscribe = matches!(req, _3tched_fs::publication::Request::Subscribe);
+        let subscription = match &req {
+            _3tched_fs::publication::Request::Subscribe => Some("public"),
+            _3tched_fs::publication::Request::SubscribeDesktop => Some("desktop"),
+            _3tched_fs::publication::Request::SubscribeConfirmations(_) => Some("confirmations"),
+            _ => None,
+        };
         match reader.query(req, schema_pin).await {
             Ok(bytes) => {
-                if subscribe {
-                    tracing::info!("CallerV1.ReadPublication subscribed");
+                if let Some(kind) = subscription {
+                    tracing::info!(kind, "CallerV1.ReadPublication subscribed");
                 }
                 (0, bytes)
             }
-            Err(error) => { *slot = None; (error, vec![]) }
+            Err(error) => {
+                if let Some(kind) = subscription {
+                    tracing::warn!(kind, errno = error, "CallerV1.ReadPublication subscription refused");
+                }
+                *slot = None;
+                (error, vec![])
+            }
         }
     }
 

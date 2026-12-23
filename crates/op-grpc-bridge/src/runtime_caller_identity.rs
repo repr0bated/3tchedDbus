@@ -430,6 +430,16 @@ impl CallerIdentity {
         Ok(VerifiedCaller::new(&identity, authority))
     }
 
+    /// The native workspace captured by BindCurrentContainer, never an
+    /// argument provided by a bus sender. Obtain a verified caller first;
+    /// every publication read revalidates that same pinned process and SID1.
+    pub(super) fn native_workspace_uuid(&self) -> Option<&str> {
+        match &self.binding.get()?.target {
+            Binding::Container(binding) => Some(binding.native_uuid.as_str()),
+            Binding::Host => None,
+        }
+    }
+
     async fn revalidate_native_binding(&self) -> Result<()> {
         let pinned = self.binding.get().context("caller identity is not bound")?;
         self.revalidate_peer()?;
