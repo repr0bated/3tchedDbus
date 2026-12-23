@@ -62,6 +62,7 @@
     - [op-inspector](crates/op-inspector.md)
     - [op-introspection](crates/op-introspection.md)
     - [op-jsonrpc](crates/op-jsonrpc.md)
+    - [op-linux-desktop](crates/op-linux-desktop.md)
     - [op-llm](crates/op-llm.md)
     - [op-mcp-aggregator](crates/op-mcp-aggregator.md)
     - [op-mcp-door](crates/op-mcp-door.md)
