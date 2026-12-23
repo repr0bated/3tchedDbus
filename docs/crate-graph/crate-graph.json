@@ -193,6 +193,22 @@
       }
     },
     {
+      "id": "bin:op-desktop-agent",
+      "label": "bin",
+      "props": {
+        "crate": "op-linux-desktop",
+        "src": "crates/op-linux-desktop/src/bin/op-desktop-agent.rs"
+      }
+    },
+    {
+      "id": "bin:op-desktop-connector",
+      "label": "bin",
+      "props": {
+        "crate": "op-linux-desktop",
+        "src": "crates/op-linux-desktop/src/bin/op-desktop-connector.rs"
+      }
+    },
+    {
       "id": "bin:op-grants-materializer",
       "label": "bin",
       "props": {
@@ -945,14 +961,17 @@
       "props": {
         "path": "crates/op-linux-desktop",
         "description": "Transport-only provider wire shared by the bridge, the desktop connector and the protected executor",
-        "bins": [],
+        "bins": [
+          "op-desktop-agent",
+          "op-desktop-connector"
+        ],
         "has_lib": true,
-        "rs_files": 3,
-        "loc": 859,
-        "tests": 7,
-        "unsafe_refs": 0,
+        "rs_files": 7,
+        "loc": 1806,
+        "tests": 12,
+        "unsafe_refs": 12,
         "todo": 0,
-        "unwrap_expect": 28
+        "unwrap_expect": 46
       }
     },
     {
@@ -2445,8 +2464,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-23T02:21:06Z",
-        "commit": "c0653039e9cafc77dfd019e1d3fca5d9edf18653",
+        "generated_at": "2026-12-23T02:35:49Z",
+        "commit": "6e7a335c582c52b4271c78c1faaa920cd219eaf0",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -9764,12 +9783,48 @@
       }
     },
     {
+      "id": "mod:crates/op-linux-desktop/src/bin/op-desktop-agent.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-linux-desktop",
+        "kind": "bin",
+        "loc": 106
+      }
+    },
+    {
+      "id": "mod:crates/op-linux-desktop/src/bin/op-desktop-connector.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-linux-desktop",
+        "kind": "bin",
+        "loc": 36
+      }
+    },
+    {
+      "id": "mod:crates/op-linux-desktop/src/connector.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-linux-desktop",
+        "kind": "src",
+        "loc": 569
+      }
+    },
+    {
       "id": "mod:crates/op-linux-desktop/src/lib.rs",
       "label": "module",
       "props": {
         "crate": "op-linux-desktop",
         "kind": "src",
-        "loc": 6
+        "loc": 8
+      }
+    },
+    {
+      "id": "mod:crates/op-linux-desktop/src/session.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-linux-desktop",
+        "kind": "src",
+        "loc": 234
       }
     },
     {
@@ -15234,6 +15289,18 @@
       "src": "bin:op-decoy-network",
       "rel": "bin_entry",
       "dst": "mod:crates/op-grpc-bridge/src/bin/op-decoy-network.rs",
+      "props": {}
+    },
+    {
+      "src": "bin:op-desktop-agent",
+      "rel": "bin_entry",
+      "dst": "mod:crates/op-linux-desktop/src/bin/op-desktop-agent.rs",
+      "props": {}
+    },
+    {
+      "src": "bin:op-desktop-connector",
+      "rel": "bin_entry",
+      "dst": "mod:crates/op-linux-desktop/src/bin/op-desktop-connector.rs",
       "props": {}
     },
     {
@@ -26225,7 +26292,31 @@
     {
       "src": "crate:op-linux-desktop",
       "rel": "contains",
+      "dst": "mod:crates/op-linux-desktop/src/bin/op-desktop-agent.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-linux-desktop",
+      "rel": "contains",
+      "dst": "mod:crates/op-linux-desktop/src/bin/op-desktop-connector.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-linux-desktop",
+      "rel": "contains",
+      "dst": "mod:crates/op-linux-desktop/src/connector.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-linux-desktop",
+      "rel": "contains",
       "dst": "mod:crates/op-linux-desktop/src/lib.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-linux-desktop",
+      "rel": "contains",
+      "dst": "mod:crates/op-linux-desktop/src/session.rs",
       "props": {}
     },
     {
@@ -26238,6 +26329,18 @@
       "src": "crate:op-linux-desktop",
       "rel": "contains",
       "dst": "mod:crates/op-linux-desktop/src/wire.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-linux-desktop",
+      "rel": "provides_bin",
+      "dst": "bin:op-desktop-agent",
+      "props": {}
+    },
+    {
+      "src": "crate:op-linux-desktop",
+      "rel": "provides_bin",
+      "dst": "bin:op-desktop-connector",
       "props": {}
     },
     {
@@ -26263,10 +26366,30 @@
     {
       "src": "crate:op-linux-desktop",
       "rel": "uses_ext",
+      "dst": "ext:ed25519-dalek",
+      "props": {
+        "kind": "normal",
+        "req": "^2.2",
+        "optional": false
+      }
+    },
+    {
+      "src": "crate:op-linux-desktop",
+      "rel": "uses_ext",
       "dst": "ext:futures",
       "props": {
         "kind": "normal",
         "req": "^0.3",
+        "optional": false
+      }
+    },
+    {
+      "src": "crate:op-linux-desktop",
+      "rel": "uses_ext",
+      "dst": "ext:libc",
+      "props": {
+        "kind": "normal",
+        "req": "^0.2",
         "optional": false
       }
     },
@@ -26357,6 +26480,36 @@
       "props": {
         "kind": "normal",
         "req": "=0.24.0",
+        "optional": false
+      }
+    },
+    {
+      "src": "crate:op-linux-desktop",
+      "rel": "uses_ext",
+      "dst": "ext:tracing",
+      "props": {
+        "kind": "normal",
+        "req": "^0.1",
+        "optional": false
+      }
+    },
+    {
+      "src": "crate:op-linux-desktop",
+      "rel": "uses_ext",
+      "dst": "ext:tracing-subscriber",
+      "props": {
+        "kind": "normal",
+        "req": "^0.3",
+        "optional": false
+      }
+    },
+    {
+      "src": "crate:op-linux-desktop",
+      "rel": "uses_ext",
+      "dst": "ext:zbus",
+      "props": {
+        "kind": "normal",
+        "req": "^5",
         "optional": false
       }
     },

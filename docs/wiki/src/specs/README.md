@@ -23,7 +23,7 @@ Specs are design records. A checked task does not show that it was built or depl
 | [golden-ui-release](golden-ui-release.md) | 8 of 10 |  |
 | [identity-bound-fuse-application-migration](identity-bound-fuse-application-migration.md) | no task list | SPECIFICATION ONLY |
 | [identity-chat-interface](identity-chat-interface.md) | 0 of 23 |  |
-| [linux-desktop-integration](linux-desktop-integration.md) | 15 of 30 |  |
+| [linux-desktop-integration](linux-desktop-integration.md) | 16 of 30 |  |
 | [mcp-door-adapter](mcp-door-adapter.md) | 14 of 15 | APPROVED FOR IMPLEMENTATION |
 | [openflow-browser-route](openflow-browser-route.md) | 0 of 9 |  |
 | [provisioning-system-subsidiary](provisioning-system-subsidiary.md) | 0 of 9 | SPEC ONLY, NOT APPROVED FOR IMPLEMENTATION |
