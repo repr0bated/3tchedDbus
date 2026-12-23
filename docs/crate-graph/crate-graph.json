@@ -564,8 +564,8 @@
         "bins": [],
         "has_lib": true,
         "rs_files": 20,
-        "loc": 5333,
-        "tests": 47,
+        "loc": 5350,
+        "tests": 48,
         "unsafe_refs": 0,
         "todo": 0,
         "unwrap_expect": 65
@@ -1205,7 +1205,7 @@
         ],
         "has_lib": true,
         "rs_files": 21,
-        "loc": 10725,
+        "loc": 10763,
         "tests": 104,
         "unsafe_refs": 2,
         "todo": 0,
@@ -2480,8 +2480,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-23T15:11:45Z",
-        "commit": "a2a634d3dc2ae24c9a1fadf41d345d76ace1d904",
+        "generated_at": "2026-12-23T15:38:05Z",
+        "commit": "fcd0f8e5098e2efe6166933686ccdb6f014a6637",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -4620,7 +4620,7 @@
       "props": {
         "crate": "op-blob",
         "kind": "test",
-        "loc": 34
+        "loc": 51
       }
     },
     {
@@ -13071,7 +13071,7 @@
       "props": {
         "crate": "op-state-store",
         "kind": "src",
-        "loc": 100
+        "loc": 138
       }
     },
     {
@@ -34927,7 +34927,7 @@
       "rel": "imports",
       "dst": "crate:op-state-store",
       "props": {
-        "refs": 2
+        "refs": 3
       }
     },
     {

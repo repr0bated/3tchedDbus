@@ -45,7 +45,7 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 | [op-runit-systemctl](op-runit-systemctl.md) | yes | 1186 | D-Bus service for systemctl-to-runit command mapping on Artix Linux |
 | [op-services](op-services.md) | yes | 1429 | System-wide runit service manager |
 | [op-snowball](op-snowball.md) | yes | 5241 | Streaming snowball ledger; timing, vectors, and state are ordinary directories |
-| [op-state-store](op-state-store.md) | yes | 10725 | MCP Execution State Store - Persistent job ledger and state tracking |
+| [op-state-store](op-state-store.md) | yes | 10763 | MCP Execution State Store - Persistent job ledger and state tracking |
 | [op-state](op-state.md) | yes | 2034 | State management system with plugin infrastructure, crypto, and schema validation |
 | [op-tools](op-tools.md) | yes | 11870 | Tool registry and execution for op-dbus-v2 |
 | [op-tunnel-mux](op-tunnel-mux.md) | yes | 656 | Door tunnel: host door spliced into the door-owning container over a shared socket |
