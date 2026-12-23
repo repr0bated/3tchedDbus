@@ -88,7 +88,7 @@ impl StatePlugin for ServicePlugin {
         "service"
     }
     fn version(&self) -> &str {
-        "2.1.0"
+        "2.2.0"
     }
 
     fn schema(&self) -> Option<op_state_store::PluginSchema> {
@@ -198,7 +198,7 @@ impl HostServiceObservation {
 pub(crate) fn service_schema() -> PluginSchema {
     let mut schema = super::schemars_adapter::plugin_schema_from_json(
         "service",
-        "2.1.0",
+        "2.2.0",
         "Service definition declarations",
         &serde_json::to_value(schemars::schema_for!(ServiceSchemaState)).unwrap(),
     );

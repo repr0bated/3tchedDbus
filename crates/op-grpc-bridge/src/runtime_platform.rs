@@ -746,9 +746,16 @@ pub(crate) async fn dispatch(
             result
         }
         "service" => {
-            let result = native::service::dispatch_service_method(method, args)
+            let mut result = native::service::dispatch_service_method(method, args)
                 .await
                 .map_err(|error| operation_error(ctx, error))?;
+            if method != "inspect" && !may_inspect(ctx).await {
+                // Start-only authority: process details are dropped before
+                // they are persisted, recovered or delivered.
+                if let Some(output) = result.as_object_mut() {
+                    output.remove("status");
+                }
+            }
             let (observed, held) = service_state(ctx, &scope, method, &result).await
                 .map_err(RuntimeError::unknown)?;
             state = observed;
@@ -1033,6 +1040,23 @@ pub(crate) fn rtnetlink_observation(
     Ok(BackendStateUpdate::Replace(root.into()))
 }
 
+/// Whether the caller currently holds the separate inspection authority for
+/// a host service. Any failure to read it withholds the details.
+async fn may_inspect(ctx: &BackendContext<'_>) -> bool {
+    if !matches!(
+        ctx.resolved.scope,
+        crate::desktop_resources::ActionScope::Host { .. }
+    ) {
+        return true;
+    }
+    ctx.runtime
+        .current_effective_grants(ctx.caller)
+        .await
+        .is_ok_and(|(grants, _)| grants.capabilities.contains(SERVICE_INSPECT))
+}
+
+const SERVICE_INSPECT: &str = "cap.service.lifecycle.inspect@v1";
+
 /// Fold one service result into the requester's private observations and
 /// hold the observation lock until the caller commits it, so a concurrent
 /// result for a sibling service is never lost.
@@ -1068,7 +1092,12 @@ fn fold_service_result(
     } else {
         let receipt: native::service::ServiceOperationOutput =
             serde_json::from_value(result.clone())?;
-        (receipt.name, serde_json::to_value(receipt.status)?)
+        let Some(status) = receipt.status else {
+            // Accepted with no disclosed readback: nothing was observed.
+            return Ok(BackendStateUpdate::Unchanged);
+        };
+        ensure!(status.name == receipt.name, "service status names another service");
+        (receipt.name, serde_json::to_value(status)?)
     };
     if let ActionScope::Guest { .. } = &ctx.resolved.scope {
         // The guest supervisor's own name space: merge only that child.

@@ -124,22 +124,28 @@ async fn dispatch_inner(method: &str, args: &Value) -> Result<Value> {
     let _: OwnedObjectPath = manager
         .call(native_method, &(unit_name.as_str(), "replace"))
         .await?;
-    let active_state: String = unit.get_property("ActiveState").await?;
-    let sub_state: String = unit.get_property("SubState").await?;
-    let pid: u32 = service.get_property("MainPID").await?;
+    // The job is accepted; the readback is separate and optional.
+    let readback = async {
+        let active_state: String = unit.get_property("ActiveState").await?;
+        let sub_state: String = unit.get_property("SubState").await?;
+        let pid: u32 = service.get_property("MainPID").await?;
+        anyhow::Ok((active_state, sub_state, pid))
+    }
+    .await
+    .ok();
     // The supervisor accepted the job; this is a current observation, not a
     // claim that the application is ready or that an asynchronous job finished.
     let output = ServiceOperationOutput {
         name: name.clone(),
         operation: operation.to_owned(),
         disposition: "accepted".into(),
-        status: ServiceStatus {
+        status: readback.map(|(active_state, sub_state, pid)| ServiceStatus {
             name,
             active_state,
             sub_state,
             main_pid: if pid == 0 { None } else { Some(pid) },
             up_time: None,
-        },
+        }),
     };
     Ok(serde_json::to_value(output)?)
 }

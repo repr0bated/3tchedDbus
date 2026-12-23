@@ -29,10 +29,14 @@ pub struct ServiceStatus {
 pub struct ServiceOperationOutput {
     pub name: String,
     pub operation: String,
-    /// The native supervisor accepted the operation; status is its observed
-    /// process state, not an application readiness/health assertion.
+    /// The native supervisor accepted the operation. This alone is the
+    /// lifecycle result; it asserts no readiness or health.
     pub disposition: String,
-    pub status: ServiceStatus,
+    /// The observed process state, present only when a separate readback
+    /// succeeded, named this service, and the caller may inspect it. A
+    /// missing status never turns an accepted operation into a failure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<ServiceStatus>,
 }
 
 /// A lifecycle request that provably had no effect: it was invalid, the
@@ -224,13 +228,14 @@ async fn perform(
             enabled: true,
         })?);
     }
-    let raw: String = proxy.call("Status", &(name.as_str(),)).await?;
-    let status: ServiceStatus = serde_json::from_str(&raw)
-        .context("lifecycle operation accepted but provider status is unavailable")?;
-    ensure!(
-        status.name == name,
-        "provider status refers to another service"
-    );
+    // The operation is accepted; the readback is separate and optional. An
+    // unreadable or contradictory status is omitted, never synthesized.
+    let status = match proxy.call::<_, _, String>("Status", &(name.as_str(),)).await {
+        Ok(raw) => serde_json::from_str::<ServiceStatus>(&raw)
+            .ok()
+            .filter(|status| status.name == name),
+        Err(_) => None,
+    };
     Ok(serde_json::to_value(ServiceOperationOutput {
         name,
         operation: operation.to_owned(),
@@ -269,8 +274,12 @@ mod tests {
         fn force_stop(&self, name: &str) -> (bool, String) {
             self.reply("ForceStop", name)
         }
-        fn status(&self, name: &str) -> String {
-            json!({"name":name,"active_state":"active","sub_state":"running","main_pid":123,"up_time":"2s"}).to_string()
+        fn status(&self, name: &str) -> zbus::fdo::Result<String> {
+            match name {
+                "unreadable" => Err(zbus::fdo::Error::Failed("no supervisor".into())),
+                "contradictory" => Ok(json!({"name":"other","active_state":"active","sub_state":"running"}).to_string()),
+                _ => Ok(json!({"name":name,"active_state":"active","sub_state":"running","main_pid":123,"up_time":"2s"}).to_string()),
+            }
         }
         fn inspect(&self, name: &str) -> String {
             self.calls.lock().unwrap().push(format!("Inspect:{name}"));
@@ -376,6 +385,21 @@ mod tests {
                 "ForceStop:fixture"
             ]
         );
+        // A failed or contradictory readback keeps the acceptance and omits
+        // the status; it never invents one.
+        for name in ["unreadable", "contradictory"] {
+            let result = dispatch_on(&client, "run", &json!({ "name": name })).await.unwrap();
+            assert_eq!(result["disposition"], "accepted");
+            assert!(result.get("status").is_none(), "{name}");
+        }
+        // An older receipt with a status still parses; one without it too.
+        for receipt in [
+            json!({"name":"x","operation":"Start","disposition":"accepted",
+                   "status":{"name":"x","active_state":"active","sub_state":"running"}}),
+            json!({"name":"x","operation":"Start","disposition":"accepted"}),
+        ] {
+            serde_json::from_value::<ServiceOperationOutput>(receipt).unwrap();
+        }
     }
     #[tokio::test]
     async fn invalid_requests_never_reach_lifecycle_and_rejections_propagate() {

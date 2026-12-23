@@ -88,7 +88,7 @@
   - **Verify:** Inspection alone cannot mutate. Test malformed names, absent and protected services, malformed/unknown provider data and an attempted guest redirect. No enablement, creation, readiness or health inference.
   - _Requirements: 7.1–7.3, 7.7–7.10_
 
-- [ ] 11. Migrate lifecycle status atomically across every consumer.
+- [x] 11. Migrate lifecycle status atomically across every consumer.
   - **After:** 9–10. **Files:** `P/{service,service/methods}.rs`, `crates/op-plugins/src/bin/op-guest-backend/service.rs`, `B/{runtime_platform,runtime_guest,mutation_engine,runtime_publication,method_receipt_audit}.rs`, generated consumers and **`3tched.com`** `UI/`.
   - **Accept:** In one compatibility change make `ServiceOperationOutput.status` optional in the Rust declaration, sealed result, host and guest serializers, folds, generated bindings and all chat/UI readers. Omit unauthorized process details before persistence, recovery or delivery. Preserve acceptance if a separate read fails. Coordinate compatible artifacts; refuse mismatched seals rather than synthesizing status or shipping half a migration.
   - **Verify:** Present, absent and contradictory status; start-only permission; inspection revoked before delivery; old consumer/seal; guest lifecycle round trip. An accepted mutation cannot disclose or manufacture an observation.
