@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+test -b /dev/ublkb6
+test -s /etc/sv/cozo-ublk-recovery-subsidiary/fs.uuid
+read -r expected < /etc/sv/cozo-ublk-recovery-subsidiary/fs.uuid
+test "$(blkid -p -s UUID -o value /dev/ublkb6)" = "$expected"
+test "$(findmnt -rn -M /mnt/cozo-btrfs-recovery-subsidiary -o SOURCE,FSTYPE)" = "/dev/ublkb6 btrfs"

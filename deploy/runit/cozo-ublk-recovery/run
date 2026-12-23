@@ -1,0 +1,62 @@
+#!/bin/sh
+# Dedicated recovery device, independent from the active Incus/LXD pools.
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+exec 2>&1
+echo -1000 > /proc/self/oom_score_adj
+die() { printf 'cozo-ublk-recovery: %s\n' "$*" >&2; exit 1; }
+bootstrap=/usr/local/libexec/opdbus-ublk
+dev=/dev/ublkb5
+mountpoint=/mnt/cozo-btrfs-recovery
+uuid_file=/etc/sv/cozo-ublk-recovery/fs.uuid
+export OP_UBLK_COZO_DB_PATH=/var/lib/op-dbus/ublk-recovery UBLK_DEVICE=pool-default-persist UBLK_DEV_ID=5
+export OP_UBLK_DEBUG=0 OP_UBLK_NO_COMPRESSION=0 OP_UBLK_QUEUES=4 OP_UBLK_CACHE_MB=256
+[ -f "$OP_UBLK_COZO_DB_PATH/data/CURRENT" ] || die 'recovery database not initialized'
+[ "$(findmnt -rn -T "$OP_UBLK_COZO_DB_PATH" -o FSTYPE)" = ext4 ] || die 'backing database must be on ext4'
+sha256sum --strict --check --quiet "$bootstrap/manifest.sha256"
+[ ! -L "$mountpoint" ] && ! mountpoint -q "$mountpoint" || die 'mountpoint is occupied'
+if [ -c /dev/ublkc5 ] && fuser -s /dev/ublkc5; then die 'device 5 has a live owner'; fi
+if [ -b "$dev" ] && [ ! -s "$uuid_file" ]; then die 'device exists before provisioning'; fi
+modprobe ublk_drv
+unshare --mount "$bootstrap/cozo-ublk" &
+daemon=$!
+mounted=no
+stop() {
+    trap '' TERM INT
+    if [ "$mounted" = yes ]; then
+        # Never stop a shared container daemon. Wait for other mounts of this
+        # dedicated recovery device to be released before stopping the target.
+        while findmnt -rn -o SOURCE,TARGET | awk -v m="$mountpoint" '$1 ~ /^\/dev\/ublkb5(\[|$)/ && $2 != m {found=1} END{exit !found}'; do
+            printf 'cozo-ublk-recovery: waiting for dependent mounts to release\n' >&2
+            sleep 5
+        done
+        while mountpoint -q "$mountpoint"; do
+            [ "$(findmnt -rn -M "$mountpoint" -o SOURCE)" = "$dev" ] || die 'unexpected recovery mount source'
+            umount "$mountpoint" || sleep 5
+        done
+    fi
+    kill -TERM "$daemon" 2>/dev/null || :
+    wait "$daemon" 2>/dev/null || :
+    exit 0
+}
+trap stop TERM INT
+i=0
+until [ -b "$dev" ] && [ "$(cat /sys/block/ublkb5/size 2>/dev/null || echo 0)" -gt 0 ]; do
+    kill -0 "$daemon" 2>/dev/null || die 'device daemon exited'
+    [ "$i" -lt 120 ] || die 'new block device did not appear'
+    sleep .25
+    i=$((i+1))
+done
+printf 'cozo-ublk-recovery: device %s ready; waiting for verified filesystem UUID\n' "$dev"
+while [ ! -s "$uuid_file" ]; do
+    kill -0 "$daemon" 2>/dev/null || die 'device daemon exited'
+    sleep 1
+done
+read -r expected < "$uuid_file"
+actual=$(timeout 15 blkid -p -s UUID -o value "$dev") || { kill -TERM "$daemon" 2>/dev/null || :; wait "$daemon" 2>/dev/null || :; die 'filesystem UUID unreadable'; }
+[ "$actual" = "$expected" ] || { kill -TERM "$daemon" 2>/dev/null || :; wait "$daemon" 2>/dev/null || :; die 'unexpected recovery filesystem UUID'; }
+mount -t btrfs -o noatime,nodiscard "$dev" "$mountpoint" || { kill -TERM "$daemon" 2>/dev/null || :; wait "$daemon" 2>/dev/null || :; die 'mount failed'; }
+mounted=yes
+printf 'cozo-ublk-recovery: mounted %s at %s\n' "$dev" "$mountpoint"
+wait "$daemon"
