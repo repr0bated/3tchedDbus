@@ -2480,8 +2480,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-23T14:37:46Z",
-        "commit": "f07e33f3ec1f1710a2b222176c280a0e081d40a2",
+        "generated_at": "2026-12-23T14:43:36Z",
+        "commit": "2a9a0ab12debc57e6153c8b1af3f0002f3bf874f",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
