@@ -354,7 +354,9 @@ fn resolve(
         .methods
         .get(method)
         .context("routing target method is not sealed")?;
-    let value = decision::ResolvedOperationRef {
+    let mut value = decision::ResolvedOperationRef {
+        schema_field_tags: vec![],
+        field_tag_facts: None,
         plugin_id: plugin.into(),
         method_key: method.into(),
         transport_name: declaration.name.clone(),
@@ -364,6 +366,7 @@ fn resolve(
         subid: declaration.subid.clone(),
         required_capability: declaration.required_capability.clone(),
     };
+    value.bind_schema_field_tags(&schema)?;
     value.validate()?;
     Ok(value)
 }
@@ -674,6 +677,13 @@ fn policy_evidence(
             ..
         } => {
             resolve(catalog, plugin_id, method_key)?;
+        }
+        registry::PolicyRule::FieldTagConstraint { selector, .. } => {
+            if let registry::FieldTagSelector::ExactField { plugin_id, field_path } = selector {
+                let schema = super::schema(catalog, plugin_id)?;
+                ensure!(decision::schema_contains_field_tag(&schema, field_path),
+                    "field tag is absent from the sealed schema");
+            }
         }
         registry::PolicyRule::TagConstraint { tag_id, .. } => ensure!(
             tags.iter().any(|tag| tag.tag_id == *tag_id),

@@ -23,7 +23,9 @@ pub(crate) fn resolve_in(
     crate::method_contract_admission::admit_pinned_compiled_method(
         pinned, plugin_id, method_key, declaration.required_capability.as_deref(),
     )?;
-    let operation = ResolvedOperationRef {
+    let mut operation = ResolvedOperationRef {
+        schema_field_tags: vec![],
+        field_tag_facts: None,
         plugin_id: plugin_id.to_owned(),
         method_key: method_key.to_owned(),
         transport_name: declaration.name.clone(),
@@ -33,6 +35,7 @@ pub(crate) fn resolve_in(
         subid: declaration.subid.clone(),
         required_capability: declaration.required_capability.clone(),
     };
+    operation.bind_schema_field_tags(&pinned.schema)?;
     operation.validate()?;
     Ok(operation)
 }
@@ -78,4 +81,25 @@ pub(crate) async fn recheck(operation: ResolvedOperationRef) -> Result<()> {
         ensure!(current == operation, "routing operation or catalog changed while queued");
         Ok(())
     }).await.context("routing catalog recheck failed")?
+}
+
+
+/// Author-time validation of an exact field constraint. Category selectors
+/// are evaluated against the actual operation fields at the gate.
+pub(crate) async fn validate_field_selector(
+    selector: op_plugins::state_plugins::schema_tag_registry_methods::FieldTagSelector,
+) -> Result<()> {
+    use op_plugins::state_plugins::{routing_decision_methods::schema_contains_field_tag,
+        schema_tag_registry_methods::FieldTagSelector};
+    selector.validate()?;
+    let FieldTagSelector::ExactField { plugin_id, field_path } = selector else {
+        return Ok(());
+    };
+    tokio::task::spawn_blocking(move || {
+        let catalog = read_manifest_pinned_catalog(&blob_catalog_dir_from_env())?;
+        let pinned = catalog.plugins.get(&plugin_id).context("field tag plugin is not sealed")?;
+        crate::method_contract_admission::admit_compiled_state_contract(pinned, &plugin_id)?;
+        ensure!(schema_contains_field_tag(&pinned.schema, &field_path), "field tag is absent from the sealed schema");
+        Ok(())
+    }).await.context("field tag catalog reader failed")?
 }

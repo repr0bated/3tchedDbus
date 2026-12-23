@@ -367,6 +367,12 @@ pub fn apply_protected_method_marker(
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", tag = "kind", deny_unknown_fields)]
 pub enum PolicyRule {
+    /// Policy against a field tag taken directly from the sealed schema.
+    /// This does not create a registry association or grant a capability.
+    FieldTagConstraint {
+        selector: FieldTagSelector,
+        disposition: TagDisposition,
+    },
     DenyMethod {
         plugin_id: String,
         method_key: String,
@@ -390,6 +396,47 @@ pub enum TagDisposition {
     RequiresResidualValidation,
 }
 
+/// A tag is the exact schema field path; a selector may also match fields
+/// carrying a particular reviewed sensitivity judgment.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case", tag = "kind", deny_unknown_fields)]
+pub enum FieldTagSelector {
+    ExactField {
+        plugin_id: String,
+        field_path: String,
+    },
+    Classification {
+        classification: FieldClassificationTag,
+    },
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FieldClassificationTag {
+    DirectPii,
+    LinkablePii,
+    ProprietaryIp,
+    Secret,
+    Restricted,
+    Unresolved,
+}
+
+impl FieldTagSelector {
+    pub fn validate(&self) -> Result<()> {
+        if let Self::ExactField { plugin_id, field_path } = self {
+            validate_text(plugin_id, "field tag plugin", MAX_ID_BYTES)?;
+            validate_text(field_path, "field tag path", 8192)?;
+            let (root, pointer) = field_path.split_once('#')
+                .ok_or_else(|| anyhow::anyhow!("schema field tag needs root and JSON pointer"))?;
+            ensure!(pointer.starts_with('/') &&
+                (root == "state" || root.starts_with("method_input:") ||
+                 root.starts_with("method_result:") || root.starts_with("signal:")),
+                "invalid canonical field tag");
+        }
+        Ok(())
+    }
+}
+
 impl PolicyRule {
     pub fn validate(&self) -> Result<()> {
         match self {
@@ -402,6 +449,7 @@ impl PolicyRule {
                 validate_text(method_key, "policy method_key", MAX_ID_BYTES)?;
                 validate_text(reason, "policy reason", MAX_TEXT_BYTES)
             }
+            Self::FieldTagConstraint { selector, .. } => selector.validate(),
             Self::TagConstraint { tag_id, .. } => {
                 ensure!(*tag_id > 0, "policy tag_id must be positive");
                 Ok(())

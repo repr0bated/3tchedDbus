@@ -200,6 +200,9 @@ pub fn build_shadow_record(
                                         plugin_id == &operation.plugin_id
                                             && method_key == &operation.method_key
                                     }
+                                    PolicyRule::FieldTagConstraint { selector, .. } => {
+                                        operation.matches_field_selector(selector)
+                                    }
                                     PolicyRule::TagConstraint { tag_id, .. } => {
                                         gate_input.resolved_tag.as_ref().map(|tag| tag.tag_id)
                                             == Some(*tag_id)
@@ -298,6 +301,8 @@ mod tests {
             },
             policy_owner_id: "registry-owner".into(),
             operation: ResolvedOperationRef {
+                schema_field_tags: vec![],
+                field_tag_facts: None,
                 plugin_id: "openflow".into(),
                 method_key: "add_flow".into(),
                 transport_name: "AddFlow".into(),
@@ -603,6 +608,14 @@ mod tests {
                     resolved: true,
                 }],
             });
+        // The old method-level route alone is insufficient without direct
+        // classified field evidence from the sealed catalog.
+        assert_eq!(evaluate_gate(&input).outcome, GateOutcome::Hold);
+        let path = "method_input:add_flow#/methods/add_flow/args/properties/table".to_string();
+        input.operation.schema_field_tags = vec![path.clone()];
+        input.operation.field_tag_facts = Some(std::collections::BTreeMap::from([(
+            path, super::super::routing_decision_methods::FieldTagFacts::reviewed_public_fixture()
+        )]));
         assert_eq!(evaluate_gate(&input).outcome, GateOutcome::AuthorizedEgress);
         input.provider_route = Some("provider-b".into());
         assert_eq!(evaluate_gate(&input).outcome, GateOutcome::Denied);

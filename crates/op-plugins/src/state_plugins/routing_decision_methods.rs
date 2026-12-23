@@ -3,10 +3,11 @@
 use anyhow::{Result, ensure};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use op_state_store::{PluginSchema, field_semantic_context::{FieldSemanticClassification, Judgment}};
 
 use super::schema_tag_registry_methods::{
-    CanonicalMappingRef, MAX_ID_BYTES, MAX_PAGE_SIZE, MAX_TEXT_BYTES, OpenFlowBindingRef,
+    CanonicalMappingRef, FieldClassificationTag, FieldTagSelector, MAX_ID_BYTES, MAX_PAGE_SIZE, MAX_TEXT_BYTES, OpenFlowBindingRef,
     PolicyRecord, PolicyRule, PolicySnapshot, ResolvedTagRef, SchemaTagAssociation, TagDisposition,
     validate_text,
 };
@@ -106,6 +107,15 @@ impl VerifiedCaller {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ResolvedOperationRef {
+    /// Exact classified schema fields associated with this operation, not a
+    /// caller proposal or a second tag registry. Pinned by catalog_hash.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub schema_field_tags: Vec<String>,
+    /// Facts reconstructed only from the trusted sealed schema. Never accepted
+    /// from wire/persisted decisions; a stored record is not an authorization.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub field_tag_facts: Option<BTreeMap<String, FieldTagFacts>>,
     /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":360,"context":"structural_metadata","ip":[30,970],"pii":[20,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"675b89d6e4da2ca0f96e4880b4d6e8effa6107e7e98dc6f8f8424389dad787d0","st":[57,900,3],"unstructured":"yes","semantic_type_hint":"resource_identifier"} */ pub plugin_id: String,
     /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":200,"context":"structural_metadata","ip":[20,980],"pii":[30,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"action","source_fingerprint":"7a30ab59bd746c35478b9b6d58b9c27fdc3dc75a3f15304e8938d52ffa578afd","st":[57,660,3],"unstructured":"yes","semantic_type_hint":"resource_identifier"} */ pub method_key: String,
     /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":290,"context":"structural_metadata","ip":[30,980],"pii":[30,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"3abe0cae272f8c2089b515345b722ca4853c033492b4bcb18dbcebe29d9ee750","st":[57,430,3],"unstructured":"yes","semantic_type_hint":"unknown"} */ pub transport_name: String,
@@ -116,8 +126,121 @@ pub struct ResolvedOperationRef {
     /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":620,"context":"identity_access","ip":[20,980],"pii":[60,950]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"c69165b925b9666cb2ea80a9c7f6af7fef3aa778a4505390bfc428703ab2b947","st":[47,950,3],"unstructured":"yes","semantic_type_hint":"permission_role"} */ pub required_capability: Option<String>,
 }
 
+/// Compact per-evaluation facts, never an independently persisted classification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldTagFacts {
+    direct_pii: bool,
+    linkable_pii: bool,
+    proprietary_ip: bool,
+    secret: bool,
+    restricted: bool,
+    unresolved: bool,
+}
+
+impl FieldTagFacts {
+    fn from_label(label: &FieldSemanticClassification) -> Self {
+        Self {
+            direct_pii: label.direct_pii == Judgment::Yes,
+            linkable_pii: label.linkable_pii == Judgment::Yes,
+            proprietary_ip: label.proprietary_ip == Judgment::Yes,
+            secret: label.secret == Judgment::Yes,
+            restricted: label.restricted == Judgment::Yes,
+            unresolved: label.review_required || label.evidence_sufficient != Judgment::Yes
+                || [label.direct_pii, label.linkable_pii, label.proprietary_ip,
+                    label.secret, label.restricted].contains(&Judgment::Unresolved),
+        }
+    }
+
+    fn sensitive(&self) -> bool {
+        self.direct_pii || self.linkable_pii || self.proprietary_ip || self.secret || self.restricted
+    }
+
+    #[cfg(test)]
+    pub(super) fn reviewed_public_fixture() -> Self {
+        Self { direct_pii: false, linkable_pii: false, proprietary_ip: false,
+            secret: false, restricted: false, unresolved: false }
+    }
+
+    fn matches(&self, classification: FieldClassificationTag) -> bool {
+        match classification {
+            FieldClassificationTag::DirectPii => self.direct_pii,
+            FieldClassificationTag::LinkablePii => self.linkable_pii,
+            FieldClassificationTag::ProprietaryIp => self.proprietary_ip,
+            FieldClassificationTag::Secret => self.secret,
+            FieldClassificationTag::Restricted => self.restricted,
+            FieldClassificationTag::Unresolved => self.unresolved,
+        }
+    }
+}
+
+/// Check exact field identity, independent of a manually registered method tag.
+pub fn schema_contains_field_tag(schema: &PluginSchema, path: &str) -> bool {
+    schema.field_classifications.iter().any(|(key, label)| {
+        if label.targets.is_empty() { key == path }
+        else { label.targets.iter().any(|target| target == path) }
+    })
+}
+
 impl ResolvedOperationRef {
+    /// Resolve only the actual input/result schema roots and explicit state
+    /// field-write bindings for the operation. The group key is not a tag;
+    /// each canonical occurrence path is a separate tag.
+    pub fn bind_schema_field_tags(&mut self, schema: &PluginSchema) -> Result<()> {
+        ensure!(schema.name == self.plugin_id, "field tag schema/plugin mismatch");
+        ensure!(schema.methods.contains_key(&self.method_key), "field tag method is not sealed");
+        self.schema_field_tags.clear();
+        self.field_tag_facts = None;
+        if schema.field_classifications.is_empty() {
+            return Ok(());
+        }
+        let input = format!("method_input:{}#", self.method_key);
+        let output = format!("method_result:{}#", self.method_key);
+        let state_prefixes: Vec<String> = schema.field_writes.iter()
+            .filter(|(_, declaration)| declaration.method == self.method_key)
+            .map(|(field, _)| format!("state#/fields/{}", field.replace('~', "~0").replace('/', "~1")))
+            .collect();
+        let mut facts = BTreeMap::new();
+        for (key, label) in &schema.field_classifications {
+            let paths: &[String] = if label.targets.is_empty() {
+                std::slice::from_ref(key)
+            } else {
+                &label.targets
+            };
+            for path in paths {
+                if !(path.starts_with(&input) || path.starts_with(&output)
+                    || state_prefixes.iter().any(|state| path == state || path.strip_prefix(state).is_some_and(|rest| rest.starts_with('/')))) {
+                    continue;
+                }
+                label.validate().map_err(anyhow::Error::msg)?;
+                ensure!(facts.insert(path.clone(), FieldTagFacts::from_label(label)).is_none(),
+                    "duplicate sealed field tag");
+                ensure!(facts.len() <= 16384, "sealed operation field tag capacity exceeded");
+            }
+        }
+        self.schema_field_tags = facts.keys().cloned().collect();
+        // A classified plugin alone does not establish coverage of an
+        // unclassified method. Missing method tags remain unavailable.
+        self.field_tag_facts = (!facts.is_empty()).then_some(facts);
+        Ok(())
+    }
+
+    pub fn matches_field_selector(&self, selector: &FieldTagSelector) -> bool {
+        let Some(facts) = self.field_tag_facts.as_ref() else { return false; };
+        match selector {
+            FieldTagSelector::ExactField { plugin_id, field_path } =>
+                plugin_id == &self.plugin_id && facts.contains_key(field_path),
+            FieldTagSelector::Classification { classification } =>
+                facts.values().any(|tag| tag.matches(*classification)),
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
+        ensure!(self.schema_field_tags.len() <= 16384, "sealed field tag capacity exceeded");
+        ensure!(self.schema_field_tags.windows(2).all(|pair| pair[0] < pair[1]),
+            "field tags must be unique and in canonical order");
+        if let Some(facts) = &self.field_tag_facts {
+            ensure!(facts.keys().eq(self.schema_field_tags.iter()), "field tag evidence mismatch");
+        }
         for (name, value) in [
             ("plugin_id", &self.plugin_id),
             ("method_key", &self.method_key),
@@ -601,6 +724,17 @@ pub fn evaluate_gate(input: &GateInput) -> GateResult {
     for record in snapshot.records.iter().filter(|record| record.active) {
         let applies = match &record.rule {
             PolicyRule::DenyMethod { .. } => false,
+            PolicyRule::FieldTagConstraint { selector, .. } => {
+                let potential = match selector {
+                    FieldTagSelector::ExactField { plugin_id, .. } => plugin_id == &input.operation.plugin_id,
+                    FieldTagSelector::Classification { .. } => true,
+                };
+                if potential && input.operation.field_tag_facts.is_none() {
+                    return hold("schema_field_tags_unavailable",
+                        "direct field tags require the current classified sealed schema");
+                }
+                input.operation.matches_field_selector(selector)
+            }
             PolicyRule::TagConstraint { tag_id, .. } => {
                 if !input
                     .tag_associations
@@ -682,7 +816,8 @@ pub fn evaluate_gate(input: &GateInput) -> GateResult {
             PolicyRule::DenyMethod { .. } => {
                 unreachable!("matching deny rules return before mapping checks")
             }
-            PolicyRule::TagConstraint { disposition, .. } => {
+            PolicyRule::TagConstraint { disposition, .. } |
+            PolicyRule::FieldTagConstraint { disposition, .. } => {
                 let violates = match disposition {
                     TagDisposition::LocalOnly => input.requested_effect == RequestedEffect::Egress,
                     TagDisposition::RequiresResidualValidation => {
@@ -725,6 +860,32 @@ pub fn evaluate_gate(input: &GateInput) -> GateResult {
                     };
                 }
                 egress_permitted = true;
+            }
+        }
+    }
+    if input.requested_effect == RequestedEffect::Egress {
+        // A conservative schema-wide review cannot certify an actual outbound
+        // payload; a future content-bound projection may narrow to actual
+        // transmitted fields. Never authorize egress from absent or unresolved
+        // classification evidence.
+        let Some(facts) = input.operation.field_tag_facts.as_ref() else {
+            return hold("schema_field_tags_unavailable", "direct field tags require the current classified sealed schema");
+        };
+        if facts.is_empty() || facts.values().any(|tag| tag.unresolved) {
+            return hold("schema_field_tags_unresolved", "outbound fields need complete reviewed classification evidence");
+        }
+        for (path, tag) in facts.iter().filter(|(_, tag)| tag.sensitive()) {
+            let covered = snapshot.records.iter().filter(|record| record.active)
+                .any(|record| match &record.rule {
+                    PolicyRule::FieldTagConstraint { selector, .. } => match selector {
+                        FieldTagSelector::ExactField { plugin_id, field_path } =>
+                            plugin_id == &input.operation.plugin_id && field_path == path,
+                        FieldTagSelector::Classification { classification } => tag.matches(*classification),
+                    },
+                    _ => false,
+                });
+            if !covered {
+                return hold("schema_field_policy_missing", "sensitive outbound field lacks an applicable field policy");
             }
         }
     }
@@ -785,4 +946,51 @@ pub fn recheck_before_dispatch(previous: &GateInput, current: &GateInput) -> Gat
         };
     }
     evaluate_gate(current)
+}
+
+#[cfg(test)]
+mod direct_schema_field_tests {
+    use super::*;
+    use super::super::cms::cms_schema;
+
+    #[test]
+    fn grouped_schema_occurrences_are_individual_tags_and_other_methods_are_excluded() {
+        let mut schema = cms_schema();
+        let input = "method_input:put_entry#/methods/put_entry/args/properties/id".to_string();
+        let other = "method_input:get_site#/methods/get_site/args/properties/site_id".to_string();
+        let label = FieldSemanticClassification {
+            rubric: "synthetic-test".into(), model: "synthetic-test".into(),
+            source_fingerprint: "a".repeat(64), semantic_role: "identifier".into(),
+            domain: "application".into(), direct_pii: Judgment::Yes,
+            linkable_pii: Judgment::Unresolved, proprietary_ip: Judgment::No,
+            secret: Judgment::No, restricted: Judgment::Unresolved,
+            unstructured: Judgment::No, evidence_sufficient: Judgment::Unresolved,
+            evidence: vec![], review_required: true, targets: vec![input.clone(), other],
+            routing: None, subtype: None,
+        };
+        schema.field_classifications.insert("group#synthetic-test".into(), label);
+        let mut operation = ResolvedOperationRef {
+            schema_field_tags: Vec::new(), field_tag_facts: None,
+            plugin_id: "cms".into(), method_key: "put_entry".into(),
+            transport_name: "put_entry".into(), schema_hash: "schema".into(),
+            schema_version: "1.0.0".into(), catalog_hash: "catalog".into(),
+            subid: "mut.service.cms.put-entry@v1".into(),
+            required_capability: Some("cms.write".into()),
+        };
+        operation.bind_schema_field_tags(&schema).unwrap();
+        assert_eq!(operation.schema_field_tags, vec![input.clone()]);
+        assert!(operation.matches_field_selector(&FieldTagSelector::ExactField {
+            plugin_id: "cms".into(), field_path: input,
+        }));
+        assert!(operation.matches_field_selector(&FieldTagSelector::Classification {
+            classification: FieldClassificationTag::DirectPii,
+        }));
+        let replayed: ResolvedOperationRef =
+            serde_json::from_value(serde_json::to_value(&operation).unwrap()).unwrap();
+        assert_eq!(replayed.schema_field_tags, operation.schema_field_tags);
+        assert!(replayed.field_tag_facts.is_none());
+        assert!(!replayed.matches_field_selector(&FieldTagSelector::Classification {
+            classification: FieldClassificationTag::DirectPii,
+        }));
+    }
 }

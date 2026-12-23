@@ -822,6 +822,10 @@ fn reject_unavailable_policy_evidence(
 async fn resolve_policy_rule(
     rule: &registry::PolicyRule,
 ) -> Result<Vec<decision::ResolvedOperationRef>> {
+    if let registry::PolicyRule::FieldTagConstraint { selector, .. } = rule {
+        crate::routing_catalog::validate_field_selector(selector.clone()).await?;
+        return Ok(Vec::new());
+    }
     let registry::PolicyRule::DenyMethod {
         plugin_id,
         method_key,
