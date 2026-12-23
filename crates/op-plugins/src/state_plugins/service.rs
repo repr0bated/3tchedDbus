@@ -7,7 +7,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 pub use methods::{
     ServiceAbsent, ServiceInitOutput, ServiceOperationOutput, ServiceRefused, ServiceStatus,
-    dispatch_service_method,
+    dispatch_pilot_method, dispatch_service_method,
 };
 use op_state::{ApplyResult, Checkpoint, DiffMetadata, PluginCapabilities, StateDiff, StatePlugin};
 use op_state_store::{CapabilityDecl, PluginSchema, SideEffect};

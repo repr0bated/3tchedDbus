@@ -746,9 +746,14 @@ pub(crate) async fn dispatch(
             result
         }
         "service" => {
-            let mut result = native::service::dispatch_service_method(method, args)
-                .await
-                .map_err(|error| operation_error(ctx, error))?;
+            // A host service is the bound pilot: mutations go only through
+            // the provider's bounded pilot operations.
+            let mut result = if method == "inspect" {
+                native::service::dispatch_service_method(method, args).await
+            } else {
+                native::service::dispatch_pilot_method(method, args).await
+            }
+            .map_err(|error| operation_error(ctx, error))?;
             if method != "inspect" && !may_inspect(ctx).await {
                 // Start-only authority: process details are dropped before
                 // they are persisted, recovered or delivered.

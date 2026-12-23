@@ -94,7 +94,7 @@
   - **Verify:** Present, absent and contradictory status; start-only permission; inspection revoked before delivery; old consumer/seal; guest lifecycle round trip. An accepted mutation cannot disclose or manufacture an observation.
   - _Requirements: 5.4, 5.7, 7.1a, 7.3, 7.8–7.10, 8.10b_
 
-- [ ] 12. Constrain pilot lifecycle effects inside the runit provider.
+- [x] 12. Constrain pilot lifecycle effects inside the runit provider.
   - **After:** 8, 10–11. **Files:** `crates/op-runit-systemctl/src/dbus.rs`, `P/{service,service/methods}.rs`, `B/{runtime,runtime_platform}.rs`.
   - **Accept:** Limit host pilot mutations to the approved `op-desktop-pilot` definition. Require the separate run or shutdown grant and one confirmation each. Reject argument overrides and `force=true` before dispatch. Start only an already enabled, supervised binding without creating a runlevel link. Stop orderly with `force=false`; never escalate. Preserve unrelated provider callers and guest behavior.
   - **Verify:** Disabled or replaced definition at execution, missing service, forced variant outside the UI, delayed stop, supervisor refusal and permission loss after confirmation. No enablement, forced kill or substitute. Follow acceptance with separately permitted inspection.

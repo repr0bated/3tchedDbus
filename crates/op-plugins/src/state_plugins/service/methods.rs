@@ -126,6 +126,65 @@ async fn inspect_on(connection: &Connection, args: &Value) -> Result<Value> {
     Ok(serde_json::to_value(status)?)
 }
 
+/// Host pilot lifecycle: only `run` and an orderly `shutdown` of the approved
+/// pilot, checked before anything is sent, through the provider's pilot
+/// methods that neither create runlevel links nor escalate a stop.
+pub async fn dispatch_pilot_method(method: &str, args: &Value) -> Result<Value> {
+    let (name, operation) = pilot_request(method, args)
+        .map_err(|error| ServiceRefused::BeforeSend(format!("{error:#}")))?;
+    tokio::time::timeout(Duration::from_secs(30), async {
+        let connection = Connection::system().await.map_err(|error| {
+            ServiceRefused::BeforeSend(format!("system bus unavailable: {error}"))
+        })?;
+        pilot_on(&connection, name, operation).await
+    })
+    .await
+    .context("pilot lifecycle request timed out; inspect the service before retrying")?
+}
+
+fn pilot_request(method: &str, args: &Value) -> Result<(String, &'static str)> {
+    let (name, operation) = match method {
+        "run" => {
+            let input: RunInput = serde_json::from_value(args.clone())?;
+            ensure!(input.args.is_empty(), "argument overrides are not accepted");
+            (input.name, "PilotStart")
+        }
+        "shutdown" => {
+            let input: ShutdownInput = serde_json::from_value(args.clone())?;
+            ensure!(!input.force, "a forced stop is not offered for the host pilot");
+            (input.name, "PilotStop")
+        }
+        _ => anyhow::bail!("{method} is not a host pilot operation"),
+    };
+    ServiceName::new(&name)?;
+    ensure!(
+        name == op_core::runit::DESKTOP_PILOT,
+        "only the approved desktop pilot may be controlled on this host"
+    );
+    Ok((name, operation))
+}
+
+async fn pilot_on(connection: &Connection, name: String, operation: &'static str) -> Result<Value> {
+    let proxy = Proxy::new(connection, DESTINATION, PATH, DESTINATION)
+        .await
+        .map_err(|error| ServiceRefused::BeforeSend(format!("runit provider unavailable: {error}")))?;
+    let (accepted, diagnostic): (bool, String) = proxy.call(operation, &(name.as_str(),)).await?;
+    if !accepted {
+        Err(ServiceRefused::Rejected {
+            operation: operation.to_owned(),
+            name: name.clone(),
+            diagnostic,
+        })?;
+    }
+    // Acceptance only; the caller reads the state through `inspect`.
+    Ok(serde_json::to_value(ServiceOperationOutput {
+        name,
+        operation: operation.trim_start_matches("Pilot").to_owned(),
+        disposition: "accepted".to_owned(),
+        status: None,
+    })?)
+}
+
 pub async fn dispatch_service_method(method: &str, args: &Value) -> Result<Value> {
     if method == "inspect" {
         return tokio::time::timeout(Duration::from_secs(30), async {
@@ -274,6 +333,12 @@ mod tests {
         fn force_stop(&self, name: &str) -> (bool, String) {
             self.reply("ForceStop", name)
         }
+        fn pilot_start(&self, name: &str) -> (bool, String) {
+            self.reply("PilotStart", name)
+        }
+        fn pilot_stop(&self, name: &str) -> (bool, String) {
+            self.reply("PilotStop", name)
+        }
         fn status(&self, name: &str) -> zbus::fdo::Result<String> {
             match name {
                 "unreadable" => Err(zbus::fdo::Error::Failed("no supervisor".into())),
@@ -329,6 +394,41 @@ mod tests {
         .unwrap();
         (server, client, calls)
     }
+    #[tokio::test]
+    async fn pilot_lifecycle_is_bounded_before_dispatch() {
+        let pilot = op_core::runit::DESKTOP_PILOT;
+        for (method, args) in [
+            ("init", json!({"name": pilot})),
+            ("run", json!({"name": pilot, "args": ["--debug"]})),
+            ("shutdown", json!({"name": pilot, "force": true})),
+            ("run", json!({"name": "sshd"})),
+            ("inspect", json!({"name": pilot})),
+        ] {
+            assert!(pilot_request(method, &args).is_err(), "{method} {args}");
+        }
+        let (_server, client, calls) = pair(false).await;
+        for (method, args, sent) in [
+            ("run", json!({"name": pilot}), "PilotStart"),
+            ("shutdown", json!({"name": pilot}), "PilotStop"),
+        ] {
+            let (name, operation) = pilot_request(method, &args).unwrap();
+            assert_eq!(operation, sent);
+            let result = pilot_on(&client, name, operation).await.unwrap();
+            assert_eq!(result["disposition"], "accepted");
+            assert!(result.get("status").is_none());
+        }
+        assert_eq!(
+            *calls.lock().unwrap(),
+            [format!("PilotStart:{pilot}"), format!("PilotStop:{pilot}")]
+        );
+        let (_server, client, _) = pair(true).await;
+        let refused = pilot_on(&client, pilot.into(), "PilotStart").await.unwrap_err();
+        assert!(matches!(
+            refused.downcast_ref::<ServiceRefused>(),
+            Some(ServiceRefused::Rejected { .. })
+        ));
+    }
+
     #[tokio::test]
     async fn inspection_reads_only_and_distinguishes_absence() {
         let (_server, client, calls) = pair(false).await;

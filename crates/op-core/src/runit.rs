@@ -29,6 +29,10 @@ pub const RUNSVDIR_DEFAULT: &str = "/etc/runit/runsvdir/default";
 /// The live supervised tree (`runsvdir -P /run/runit/service`).
 pub const SERVICE_DIR: &str = "/run/runit/service";
 
+/// The only host service the desktop pilot may start or stop. Its
+/// definition and enablement are provisioned separately, never by a call.
+pub const DESKTOP_PILOT: &str = "op-desktop-pilot";
+
 /// The control binary. Requires root to read `supervise/ok`.
 pub const SV_BIN: &str = "sv";
 

@@ -178,6 +178,32 @@ impl RunitSystemctlService {
         }
     }
 
+    /// The live entry of the approved pilot, checked at execution: the name is
+    /// the pilot, its definition is a real directory, and both the enablement
+    /// link and the supervised entry resolve to that same definition.
+    fn pilot_binding(&self, service: &str) -> Result<String, String> {
+        if service != op_core::runit::DESKTOP_PILOT {
+            return Err("only the approved desktop pilot is controlled here".into());
+        }
+        let def = self.def_path(service);
+        match std::fs::symlink_metadata(&def) {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => return Err(format!("{service} definition was replaced")),
+            Err(_) => return Err(format!("{service} is not installed")),
+        }
+        let definition = std::fs::canonicalize(&def)
+            .map_err(|error| format!("{service} definition is unreadable: {error}"))?;
+        let resolves = |path: String| std::fs::canonicalize(path).is_ok_and(|target| target == definition);
+        if !resolves(self.enable_link_path(service)) {
+            return Err(format!("{service} is not enabled"));
+        }
+        let live = self.live_path(service);
+        if !resolves(live.clone()) {
+            return Err(format!("{service} is not supervised"));
+        }
+        Ok(live)
+    }
+
     /// The observation `Inspect` returns. Kept separate from the interface so
     /// it can be exercised against a fixture tree.
     fn inspection(&self, service: &str) -> serde_json::Value {
@@ -236,6 +262,38 @@ impl RunitSystemctlService {
 #[cfg(test)]
 mod path_security_tests {
     use super::RunitSystemctlService;
+
+    #[test]
+    fn pilot_binding_requires_the_enabled_supervised_definition() {
+        use std::os::unix::fs::symlink;
+        let pilot = op_core::runit::DESKTOP_PILOT;
+        let root = std::env::temp_dir().join(format!("runit-pilot-test-{}", std::process::id()));
+        let (sv, live, default) = (root.join("sv"), root.join("service"), root.join("default"));
+        for dir in [&sv, &live, &default] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let service = RunitSystemctlService {
+            sv_dir: sv.to_string_lossy().into(),
+            runtime_dir: live.to_string_lossy().into(),
+            enable_dir: default.to_string_lossy().into(),
+        };
+        assert!(service.pilot_binding("sshd").is_err());
+        assert!(service.pilot_binding(pilot).unwrap_err().contains("not installed"));
+        std::fs::create_dir(sv.join(pilot)).unwrap();
+        assert!(service.pilot_binding(pilot).unwrap_err().contains("not enabled"));
+        symlink(sv.join(pilot), default.join(pilot)).unwrap();
+        assert!(service.pilot_binding(pilot).unwrap_err().contains("not supervised"));
+        // Nothing above created a link for it.
+        assert!(std::fs::symlink_metadata(live.join(pilot)).is_err());
+        symlink(sv.join(pilot), live.join(pilot)).unwrap();
+        assert_eq!(service.pilot_binding(pilot).unwrap(), live.join(pilot).to_string_lossy());
+        // A definition swapped for a link elsewhere is refused at execution.
+        std::fs::create_dir(root.join("other")).unwrap();
+        std::fs::remove_dir(sv.join(pilot)).unwrap();
+        symlink(root.join("other"), sv.join(pilot)).unwrap();
+        assert!(service.pilot_binding(pilot).unwrap_err().contains("replaced"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn inspection_proves_absence_and_never_guesses_state() {
@@ -626,6 +684,45 @@ impl RunitSystemctlService {
                 .to_string();
         }
         self.inspection(service).to_string()
+    }
+
+    /// Start the approved desktop pilot only if its unreplaced definition is
+    /// already enabled and supervised. Never creates a runlevel link.
+    async fn pilot_start(
+        &self,
+        service: &str,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) -> (bool, String) {
+        if let Err(error) = Self::authorize_lifecycle(service, connection, &header).await {
+            return (false, error);
+        }
+        match self.pilot_binding(service) {
+            Ok(live) => self.run_sv(&["up", &live]),
+            Err(error) => {
+                warn!(service, %error, "rejected pilot start");
+                (false, error)
+            }
+        }
+    }
+
+    /// Orderly stop of the approved desktop pilot. Never forces or escalates.
+    async fn pilot_stop(
+        &self,
+        service: &str,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) -> (bool, String) {
+        if let Err(error) = Self::authorize_lifecycle(service, connection, &header).await {
+            return (false, error);
+        }
+        match self.pilot_binding(service) {
+            Ok(live) => self.run_sv(&["down", &live]),
+            Err(error) => {
+                warn!(service, %error, "rejected pilot stop");
+                (false, error)
+            }
+        }
     }
 
     /// Get detailed status of a service (JSON format)
