@@ -854,8 +854,15 @@ impl PersistentCore {
     }
 
     /// Fold every durable record after the restored checkpoint tip into derived
-    /// state. The chain is verified before anything is folded; returns how many
-    /// records were folded.
+    /// state. The event chain (ids, links, hashes, scope and state digests) is
+    /// verified before anything is folded; returns how many records were folded.
+    ///
+    /// Each line's edge is taken as stored, not rebuilt: a record appended
+    /// after an earlier restart that left this same tail unfolded computed its
+    /// edge cause and episode link from that restart's stale derived state, so
+    /// rebuilding it from the folded state cannot match. The edge stays bound
+    /// to its event (checked in the walk); the edge tip, episode heads and
+    /// identity rows follow the stored lines exactly as they were appended.
     fn fold_tail(&mut self, after: u64, head: String) -> Result<u64> {
         let mut lines = Vec::new();
         Self::walk_records(&self.ledger, after, head, |line| {
@@ -863,7 +870,17 @@ impl PersistentCore {
             Ok(())
         })?;
         for line in &lines {
-            self.accept_line(line)?;
+            ensure!(
+                line.edge.extra.identity.scope_class == Self::scope_class(&line.record.owner),
+                "snowball edge scope class differs from its record"
+            );
+            self.accept_metadata(&line.record)?;
+            self.episode_heads.insert(
+                line.record.owner.clone(),
+                line.record.event.event_hash.clone(),
+            );
+            self.edge_tip = line.edge.extra.edge_hash.clone();
+            edges::fold_identity_row(&mut self.identity_rows, &line.edge)?;
         }
         Ok(lines.len() as u64)
     }
