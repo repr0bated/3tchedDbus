@@ -467,7 +467,7 @@
         ],
         "has_lib": true,
         "rs_files": 36,
-        "loc": 199247,
+        "loc": 199248,
         "tests": 160,
         "unsafe_refs": 39,
         "todo": 6,
@@ -722,11 +722,11 @@
         ],
         "has_lib": true,
         "rs_files": 44,
-        "loc": 27821,
-        "tests": 174,
+        "loc": 27986,
+        "tests": 175,
         "unsafe_refs": 10,
         "todo": 2,
-        "unwrap_expect": 494
+        "unwrap_expect": 501
       }
     },
     {
@@ -863,7 +863,7 @@
         ],
         "has_lib": true,
         "rs_files": 312,
-        "loc": 190265,
+        "loc": 190380,
         "tests": 1120,
         "unsafe_refs": 327,
         "todo": 144,
@@ -966,12 +966,12 @@
           "op-desktop-connector"
         ],
         "has_lib": true,
-        "rs_files": 7,
-        "loc": 1806,
-        "tests": 12,
-        "unsafe_refs": 12,
+        "rs_files": 8,
+        "loc": 2144,
+        "tests": 15,
+        "unsafe_refs": 13,
         "todo": 0,
-        "unwrap_expect": 46
+        "unwrap_expect": 74
       }
     },
     {
@@ -1108,7 +1108,7 @@
         ],
         "has_lib": true,
         "rs_files": 187,
-        "loc": 173421,
+        "loc": 173454,
         "tests": 647,
         "unsafe_refs": 23,
         "todo": 1,
@@ -2464,8 +2464,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-23T02:35:49Z",
-        "commit": "6e7a335c582c52b4271c78c1faaa920cd219eaf0",
+        "generated_at": "2026-12-23T03:00:20Z",
+        "commit": "0490904f15913f11d785e7746dd285ec1b6c8d23",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -2705,7 +2705,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 37
+        "loc": 38
       }
     },
     {
@@ -6017,7 +6017,7 @@
       "props": {
         "crate": "op-cozo-store",
         "kind": "src",
-        "loc": 577
+        "loc": 742
       }
     },
     {
@@ -7403,7 +7403,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 546
+        "loc": 644
       }
     },
     {
@@ -7412,7 +7412,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 665
+        "loc": 666
       }
     },
     {
@@ -8231,7 +8231,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 240
+        "loc": 256
       }
     },
     {
@@ -9788,7 +9788,7 @@
       "props": {
         "crate": "op-linux-desktop",
         "kind": "bin",
-        "loc": 106
+        "loc": 115
       }
     },
     {
@@ -9797,7 +9797,7 @@
       "props": {
         "crate": "op-linux-desktop",
         "kind": "bin",
-        "loc": 36
+        "loc": 39
       }
     },
     {
@@ -9806,7 +9806,7 @@
       "props": {
         "crate": "op-linux-desktop",
         "kind": "src",
-        "loc": 569
+        "loc": 666
       }
     },
     {
@@ -9815,7 +9815,16 @@
       "props": {
         "crate": "op-linux-desktop",
         "kind": "src",
-        "loc": 8
+        "loc": 9
+      }
+    },
+    {
+      "id": "mod:crates/op-linux-desktop/src/revocation.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-linux-desktop",
+        "kind": "src",
+        "loc": 228
       }
     },
     {
@@ -11273,7 +11282,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 182
+        "loc": 215
       }
     },
     {
@@ -14167,7 +14176,7 @@
       "label": "plugin",
       "props": {
         "file": "crates/op-plugins/src/state_plugins/browser_carrier.rs",
-        "line": 181,
+        "line": 214,
         "declared": true,
         "dbus_path": "/org/opdbus/v1/plugins/browser_carrier"
       }
@@ -26316,6 +26325,12 @@
     {
       "src": "crate:op-linux-desktop",
       "rel": "contains",
+      "dst": "mod:crates/op-linux-desktop/src/revocation.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-linux-desktop",
+      "rel": "contains",
       "dst": "mod:crates/op-linux-desktop/src/session.rs",
       "props": {}
     },
@@ -36420,7 +36435,7 @@
       "rel": "imports",
       "dst": "crate:op-cozo-store",
       "props": {
-        "refs": 1
+        "refs": 2
       }
     },
     {
@@ -41478,7 +41493,7 @@
       "rel": "imports",
       "dst": "crate:op-state-store",
       "props": {
-        "refs": 3
+        "refs": 4
       }
     },
     {

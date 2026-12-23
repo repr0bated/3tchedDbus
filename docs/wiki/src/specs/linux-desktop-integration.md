@@ -58,11 +58,10 @@ The identity sled answers **who is calling**. The sealed operation, its admitted
 - 9. Testing strategy and release boundaries
 - 10. Assumptions and open questions
 
-## Tasks: 16 of 30 done
+## Tasks: 17 of 30 done
 
 Open tasks (first line of each, up to 20):
 
-- 17. Make disablement durable without persisting permission.
 - 18. Expose access state and enforce one live app operation.
 - 19. Seal the six typed player operations.
 - 20. Discover eligible players and observe current state locally.

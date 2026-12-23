@@ -7,7 +7,7 @@
 | Path | `crates/op-cozo-store` |
 | Package | `op-cozo-store` |
 | Workspace member | yes |
-| Source lines | 27679 |
+| Source lines | 27844 |
 | Entry | `crates/op-cozo-store/src/lib.rs` |
 
 ## Binaries
@@ -53,7 +53,7 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-cozo-store/src/identity_transactions/container_exec.rs`: Exactly one guest exec POST per immutable caller operation. Unknown is never retry permission. Public: struct `ContainerExecRequest`, struct `ContainerExecJournal`.
 - `crates/op-cozo-store/src/identity_transactions/container_rename.rs`: One durable native-name cutover for an existing identity. Original creation, Public: CONTROL_PLANE_NATIVE_NAME `&str`, HISTORICAL_CONTROL_PLANE_NATIVE_NAME `&str`, struct `ContainerRenameRequest`, struct `ContainerRenameJournal`, fn `container_rename_native_matches`.
 - `crates/op-cozo-store/src/identity_transactions/desktop_policy.rs`: Private graphics policy in the identity store. Adoption evidence stays in Public: enum `DesktopMode`, struct `DesktopBinding`, enum `DesktopGeneration`, struct `DesktopPolicy`.
-- `crates/op-cozo-store/src/identity_transactions/desktop_resources.rs`: Owner-scoped Linux desktop resources in the identity store, separate from Public: DESKTOP_PILOT_UNIT `&str`, struct `DesktopResourceOwner`, enum `DesktopRole`, enum `BindingState`, struct `HostServiceResource`, struct `RoleBinding`, struct `InstallationResource`, struct `DesktopResources`, enum `DesktopResourceChange`.
+- `crates/op-cozo-store/src/identity_transactions/desktop_resources.rs`: Owner-scoped Linux desktop resources in the identity store, separate from Public: DESKTOP_PILOT_UNIT `&str`, struct `DesktopResourceOwner`, enum `DesktopRole`, enum `BindingState`, struct `HostServiceResource`, struct `RoleBinding`, struct `RevocationFloors`, struct `InstallationResource`, struct `DesktopResources`, enum `DesktopResourceChange`.
 - `crates/op-cozo-store/src/identity_transactions/lxd_subsidiary.rs`: Durable creation intent for one LXD subsidiary per session. The stored Public: struct `LxdSubsidiary`.
 - `crates/op-cozo-store/src/identity_transactions/native_attachment.rs`: Native-pool adoption has a distinct intent: it never relaxes clean replacement.
 - `crates/op-cozo-store/src/identity_transactions/native_creation.rs`: Persistent allocation of human-facing Incus names, not identity authority. Public: struct `NativeCreationRequest`, struct `NativeCreationRecord`, fn `is_numbered_native_name`.
