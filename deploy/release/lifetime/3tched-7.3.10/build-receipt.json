@@ -1,0 +1,38 @@
+{
+  "release": "7.3.10-x64v3-3tched-lifetime2-xanmod2",
+  "source_commit": "5e1366baef5e1147be761bf8779ff2d08d027691",
+  "completed_utc": "2026-12-23T22:10:13Z",
+  "build_exit": 0,
+  "module_count": 4805,
+  "manifest_records": 4828,
+  "full_manifest_path": "/srv/git/xanmod-3tched-7.3.10-20261223/staging/build-provenance.json",
+  "full_manifest_sha256": "913fde590fc5109cc40511646bc95322c8925f6398c44410a7e63c22659c3fd8",
+  "tools": {
+    "clang-19": "Debian clang version 19.1.7 (3+b1)",
+    "ld.lld-19": "Debian LLD 19.1.7 (compatible with GNU linkers)",
+    "pahole": "v1.30"
+  },
+  "core_artifacts": [
+    {
+      "file": "bzImage",
+      "sha256": "f3deee8cde3627b2ed3bbf894828b6bf20ea34eb460974c8dae7fced826363a4"
+    },
+    {
+      "file": "kernel.config",
+      "sha256": "2060778bcbb6f5beb4a5a133ed40b5c8bd60df38d7b93d48160bc2cd5d03f63e"
+    },
+    {
+      "file": "System.map",
+      "sha256": "f3f65ebfdc12802d88bd01529350de020cbdfb7f69cb6e7fc96cb1dd2f890fcb"
+    },
+    {
+      "file": "kernel.release",
+      "sha256": "486d0f9d72ef4cf4014121ebcec2ec81767900e4dcb1117e7dde6e955eadbaec"
+    },
+    {
+      "file": "lifetime-7.3.10.patch",
+      "sha256": "28a264698031ec8af2ff740972fd74d1abe63d0285eff86a06e96288461e0268"
+    }
+  ],
+  "status": "staged only, not installed or booted; runtime and postdeployment checks deferred"
+}
