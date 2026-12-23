@@ -70,6 +70,13 @@ impl Carrier {
             arguments, operation,
         ).await?;
         validate()?;
+        // The decision returns its disposition only. An acceptance releases
+        // the original action separately, as this connection's requester.
+        if receipt["operation_id"] == operation.to_string()
+            && let Some(proposal) = crate::ui_decision::accepted(&receipt["result"])
+        {
+            self.handle.spawn(crate::ui_decision::readmit(self.runtime.clone(), self.caller.clone(), proposal));
+        }
         Ok(receipt)
     }
 

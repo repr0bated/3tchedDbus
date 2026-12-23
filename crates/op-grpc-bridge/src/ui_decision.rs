@@ -195,6 +195,85 @@ pub(crate) async fn decide(ctx: &BackendContext<'_>, args: &Value) -> Result<Bac
     })
 }
 
+/// The proposal an accepted decision released, read back from its result.
+pub(crate) fn accepted(result: &Value) -> Option<String> {
+    let output: UiDecideProposalOutput = serde_json::from_value(result.clone()).ok()?;
+    (output.disposition == UiProposalDisposition::Accepted).then_some(output.proposal_id)
+}
+
+/// Re-admit the original action of one accepted proposal, as its requester,
+/// under the effect operation ID reserved when it was proposed. Runtime
+/// consumes the acceptance once and only if fresh resolution reproduces the
+/// accepted action. A chat proposal resumes only with its original turn
+/// linkage and a fresh JEV admission; otherwise nothing runs and a fresh
+/// request is required. The effect is never reissued to resume chat.
+pub(crate) async fn readmit(
+    runtime: Arc<crate::runtime::Runtime>,
+    requester: VerifiedCaller,
+    proposal_id: String,
+) {
+    let mut caller = requester.for_background();
+    caller.ui_decision = None;
+    let proposal = {
+        let _serialized = PROPOSALS.lock().await;
+        let scope = caller.private_scope();
+        let path = op_plugins::canonical::plugin_path(PLUGIN);
+        let snapshot = match runtime.core().committed_snapshot(&scope, PLUGIN, &path) {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                tracing::warn!(%error, "accepted proposal unreadable; nothing re-admitted");
+                return;
+            }
+        };
+        snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.state.get(UI_PROPOSALS_FIELD))
+            .and_then(|proposals| proposals.get(&proposal_id))
+            .and_then(|proposal| serde_json::from_value::<UiProposal>(proposal.clone()).ok())
+    };
+    let Some(proposal) = proposal.filter(|proposal| {
+        proposal.status == UiProposalStatus::Accepted && proposal.decision.is_some()
+    }) else {
+        tracing::warn!(proposal_id, "accepted proposal is gone; nothing re-admitted");
+        return;
+    };
+    let Ok(effect) = Uuid::parse_str(&proposal.effect_operation_id) else {
+        tracing::warn!(proposal_id, "accepted proposal has no valid effect operation");
+        return;
+    };
+    if let op_plugins::state_plugins::gemma_brain::workspace::UiProposalOrigin::Chat { turn_operation_id } =
+        &proposal.origin
+    {
+        let Ok(turn) = Uuid::parse_str(turn_operation_id) else {
+            tracing::warn!(proposal_id, "chat linkage invalid; a fresh request is required");
+            return;
+        };
+        caller.set_parent_operation_id(turn);
+        let judged = format!(
+            "{}.{} {}",
+            proposal.action.plugin,
+            proposal.action.method,
+            serde_json::to_string(&proposal.action.arguments).unwrap_or_default()
+        );
+        match crate::jev::admit_sealed(&runtime, "confirmed tool call", &judged).await {
+            Ok(crate::jev::Verdict::Admit) => {}
+            Ok(crate::jev::Verdict::Refuse(_)) | Err(_) => {
+                tracing::warn!(proposal_id, "chat continuation not admitted; a fresh request is required");
+                return;
+            }
+        }
+    }
+    caller.ui_release = Some(proposal.proposal_id.clone());
+    let action = proposal.action;
+    match runtime.call(caller, &action.plugin, &action.method, action.arguments, effect).await {
+        Ok(completed) => tracing::info!(
+            proposal_id, operation_id = %effect, outcome = %completed.receipt.outcome,
+            "accepted proposal executed once"
+        ),
+        Err(error) => tracing::warn!(proposal_id, operation_id = %effect, %error, "accepted proposal not executed"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -245,6 +324,18 @@ mod tests {
         assert!(!carrier.live());
         assert!(!carrier.delivered(&id, 2));
         assert_eq!(carrier.deliver(subscription, &open(&id, 2)), Err(libc::EPIPE));
+    }
+
+    #[test]
+    fn only_an_accepted_disposition_releases_a_proposal() {
+        let id = Uuid::new_v4().to_string();
+        let accepted_output = serde_json::json!({"proposal_id": id, "revision": 1, "disposition": "accepted"});
+        assert_eq!(accepted(&accepted_output).as_deref(), Some(id.as_str()));
+        let declined = serde_json::json!({"proposal_id": id, "revision": 1, "disposition": "declined"});
+        assert_eq!(accepted(&declined), None);
+        // A generated or forged result shape releases nothing.
+        assert_eq!(accepted(&serde_json::json!({"proposal_id": id, "disposition": "accepted"})), None);
+        assert_eq!(accepted(&serde_json::json!({"result": accepted_output})), None);
     }
 
     #[test]

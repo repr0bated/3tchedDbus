@@ -79,6 +79,8 @@ pub(crate) struct VerifiedCaller {
     pub tls_connection: Option<(Uuid, _3tched_fs::mounted::NegotiatedTls)>,
     /// Only the mounted browser carrier may attach a proposal decision.
     pub ui_decision: Option<crate::ui_decision::UiDecisionProof>,
+    /// Set only by the re-admission of one accepted proposal: its ID.
+    pub ui_release: Option<String>,
     identity: VerifiedSid1,
     execution: Option<Arc<Execution>>,
     call_path: Vec<(String, String)>,
@@ -111,6 +113,7 @@ impl VerifiedCaller {
             settings_mount: None,
             tls_connection: None,
             ui_decision: None,
+            ui_release: None,
             identity: identity.clone(),
             execution: None,
             call_path: Vec::new(),
@@ -1529,13 +1532,18 @@ impl Runtime {
                     runtime.checkpoint_preflight(&caller, &target, &args, &document.0, &document.1).await?;
                     // One location and resource from committed state, before
                     // any confirmation, admission or provider I/O.
-                    let resolved = crate::desktop_resources::resolve_action(
+                    let mut resolved = crate::desktop_resources::resolve_action(
                         &runtime, &caller, caller.call_path(), &target, &args,
                     ).await?;
                     // A disruptive action is never executed on request: commit
                     // one private proposal and end this interaction as pending,
-                    // holding no execution slot while the human decides.
-                    if crate::desktop_resources::requires_confirmation(&resolved, &document.1) {
+                    // holding no execution slot while the human decides. Only
+                    // the re-admission of an accepted proposal releases it, once.
+                    if crate::desktop_resources::requires_confirmation(&resolved, &document.1)
+                        && let Some(released) = runtime.consume_accepted_proposal(&caller, &resolved, &args).await?
+                    {
+                        resolved.confirmation = Some(released);
+                    } else if crate::desktop_resources::requires_confirmation(&resolved, &document.1) {
                         let proposal = crate::desktop_resources::proposal(
                             &resolved, &args, caller.parent_operation_id(), chrono::Utc::now().timestamp(),
                         ).map_err(RuntimeError::before_effect)?;
@@ -2121,6 +2129,60 @@ impl Runtime {
             BackendStateUpdate::Fields(serde_json::json!({ UI_PROPOSALS_FIELD: proposals })),
             scope,
         )
+    }
+
+    /// Consume the accepted proposal this re-admission names, if the freshly
+    /// resolved action is exactly the one the human accepted. Without a
+    /// release marker nothing is consumed; a mismatch spends the proposal.
+    pub(crate) async fn consume_accepted_proposal(
+        &self,
+        caller: &VerifiedCaller,
+        resolved: &crate::desktop_resources::ResolvedAction,
+        args: &Value,
+    ) -> Result<Option<String>, RuntimeError> {
+        use op_plugins::state_plugins::gemma_brain::workspace::{
+            UI_PROPOSALS_FIELD, UiProposal, UiProposalStatus,
+        };
+        let Some(release) = caller.ui_release.as_deref() else { return Ok(None) };
+        let _serialized = crate::ui_decision::PROPOSALS.lock().await;
+        let scope = caller.private_scope();
+        let path = op_plugins::canonical::plugin_path("gemma_brain");
+        let current = self
+            .core()
+            .committed_snapshot(&scope, "gemma_brain", &path)
+            .map_err(|error| RuntimeError::before_effect(error.into()))?;
+        let mut proposals: std::collections::BTreeMap<String, UiProposal> = match current
+            .as_ref()
+            .and_then(|snapshot| snapshot.state.get(UI_PROPOSALS_FIELD))
+        {
+            None | Some(Value::Null) => Default::default(),
+            Some(value) => serde_json::from_value(value.clone())?,
+        };
+        let now = chrono::Utc::now().timestamp();
+        let Some(proposal) = proposals.remove(release) else {
+            return Err(RuntimeError::denied("the accepted proposal is no longer available"));
+        };
+        let expected = crate::desktop_resources::proposal_action(resolved, args)
+            .map_err(RuntimeError::before_effect)?;
+        let released = proposal.status == UiProposalStatus::Accepted
+            && proposal.decision.is_some()
+            && proposal.is_live(now)
+            && proposal.effect_operation_id == resolved.operation_id.to_string()
+            && proposal.action == expected;
+        proposals.retain(|_, live| live.is_live(now));
+        // Spent either way: one accepted gesture releases at most one effect.
+        self.commit_observation(
+            caller,
+            "gemma_brain",
+            BackendStateUpdate::Fields(serde_json::json!({ UI_PROPOSALS_FIELD: proposals })),
+            scope,
+        )?;
+        if !released {
+            return Err(RuntimeError::denied(
+                "the accepted action changed; a fresh request is required",
+            ));
+        }
+        Ok(Some(proposal.proposal_id))
     }
 
     // Cleanup of a revoked resource may only remove its own attachment.

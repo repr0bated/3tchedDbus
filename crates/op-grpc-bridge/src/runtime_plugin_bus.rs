@@ -810,6 +810,14 @@ impl BusPlugin {
         if let Some(stream) = tls && stream.tls_selection().await.is_none() {
             return Err(zbus::fdo::Error::AccessDenied("TLS stream ended".into()));
         }
+        if crate::ui_decision::is_decision(&self.plugin_id, method)
+            && let Some(proposal) = crate::ui_decision::accepted(&completed.result)
+        {
+            // Disposition only on this reply; the release runs separately.
+            let mut requester = completed.disclosure_caller.clone();
+            requester.ui_decision = None;
+            tokio::spawn(crate::ui_decision::readmit(self.runtime.clone(), requester, proposal));
+        }
         let wire = receipt_wire(&completed.receipt).map_err(|_| {
             unknown_outcome(
                 operation,

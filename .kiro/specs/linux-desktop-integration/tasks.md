@@ -70,7 +70,7 @@
   - **Verify:** Copied ID, fabricated header, forged JSON, generic invocation, different sender, stale subscription and switched carrier all fail; accepting never grants the target method. No trusted provenance from user input.
   - _Requirements: 5.1–5.2a, 5.5–5.7, 7.4, 7.6–7.7, 8.4_
 
-- [ ] 8. Complete the confirmation flow across both repositories.
+- [x] 8. Complete the confirmation flow across both repositories.
   - **After:** 6–7. **Files:** **`3tched.com`** `UI/` shell, Svelte catalog, registry and decision handler; **`3tchedDbus`** `B/{gateway_chat,runtime_chat_conversations,ui_workspace_dispatch,runtime}.rs`.
   - **Accept:** Reserve the trusted confirmation component outside generated specs. Show scope, resource, action, effective arguments, expected impact and expiry. Send only the decision from an explicit gesture. Atomically consume once; re-admit the original action. Chat continuation requires original turn linkage and fresh JEV admission, otherwise require a fresh request. Never reissue an effect to resume chat.
   - **Verify:** Chat “yes”, generated event, missing shell, decline, expiry, logout, changed policy/arguments and two accepting tabs. One valid gesture permits at most one matching effect; a pending or accepted proposal is not success.

@@ -179,6 +179,9 @@ pub(crate) struct ResolvedAction {
     pub(crate) resource: Option<GrantedResource>,
     pub(crate) binding_revision: Option<u64>,
     pub(crate) resources_revision: Option<u64>,
+    /// The consumed, human-accepted proposal that releases this exact
+    /// disruptive action once. Never set by resolution itself.
+    pub(crate) confirmation: Option<String>,
 }
 
 /// Plugins whose effects have a host provider and a guest provider. Their
@@ -228,6 +231,7 @@ pub(crate) async fn resolve_action(
         resource: None,
         binding_revision: None,
         resources_revision: None,
+        confirmation: None,
     };
     if !routed(&action.plugin) {
         return Ok(action);
@@ -341,6 +345,31 @@ fn impact(action: &ResolvedAction) -> String {
     }
 }
 
+/// The exact action a human is shown and accepts. Re-admission rebuilds it
+/// from fresh resolution and must reproduce it field for field.
+pub(crate) fn proposal_action(
+    action: &ResolvedAction,
+    args: &JsonValue,
+) -> anyhow::Result<op_plugins::state_plugins::gemma_brain::workspace::UiProposalAction> {
+    let (scope, target) = match &action.scope {
+        ActionScope::Owner => ("owner", None),
+        ActionScope::Guest { native_uuid } => ("guest", Some(native_uuid.clone())),
+        ActionScope::Host { host_id } => ("host", host_id.clone()),
+    };
+    Ok(op_plugins::state_plugins::gemma_brain::workspace::UiProposalAction {
+        plugin: action.plugin.clone(),
+        method: action.method.clone(),
+        arguments: args.clone(),
+        arguments_digest: action.arguments_digest.clone(),
+        schema_hash: action.schema_hash.clone(),
+        scope: scope.into(),
+        target,
+        resource: action.resource.as_ref().map(serde_json::to_value).transpose()?,
+        binding_revision: action.binding_revision,
+        resources_revision: action.resources_revision,
+    })
+}
+
 /// The private proposal for one resolved disruptive action. Its effect ID is
 /// reserved now and is distinct from the proposing operation.
 pub(crate) fn proposal(
@@ -350,13 +379,7 @@ pub(crate) fn proposal(
     now: i64,
 ) -> anyhow::Result<op_plugins::state_plugins::gemma_brain::workspace::UiProposal> {
     use op_plugins::state_plugins::gemma_brain::workspace::{
-        UI_PROPOSAL_TTL_SECONDS, UiProposal, UiProposalAction, UiProposalOrigin,
-        UiProposalStatus,
-    };
-    let (scope, target) = match &action.scope {
-        ActionScope::Owner => ("owner", None),
-        ActionScope::Guest { native_uuid } => ("guest", Some(native_uuid.clone())),
-        ActionScope::Host { host_id } => ("host", host_id.clone()),
+        UI_PROPOSAL_TTL_SECONDS, UiProposal, UiProposalOrigin, UiProposalStatus,
     };
     Ok(UiProposal {
         proposal_id: uuid::Uuid::new_v4().to_string(),
@@ -369,18 +392,7 @@ pub(crate) fn proposal(
             },
             None => UiProposalOrigin::Direct,
         },
-        action: UiProposalAction {
-            plugin: action.plugin.clone(),
-            method: action.method.clone(),
-            arguments: args.clone(),
-            arguments_digest: action.arguments_digest.clone(),
-            schema_hash: action.schema_hash.clone(),
-            scope: scope.into(),
-            target,
-            resource: action.resource.as_ref().map(serde_json::to_value).transpose()?,
-            binding_revision: action.binding_revision,
-            resources_revision: action.resources_revision,
-        },
+        action: proposal_action(action, args)?,
         impact: impact(action),
         created_at: now,
         expires_at: now + UI_PROPOSAL_TTL_SECONDS,
@@ -399,7 +411,9 @@ pub(crate) async fn confirm_unchanged(
     target: &crate::runtime::CheckpointTarget,
     args: &JsonValue,
 ) -> Result<(), crate::runtime::RuntimeError> {
-    let current = resolve_action(runtime, caller, &saved.origin, target, args).await?;
+    let mut current = resolve_action(runtime, caller, &saved.origin, target, args).await?;
+    // The consumed confirmation is carried, not resolved; compare the rest.
+    current.confirmation = saved.confirmation.clone();
     if &current != saved {
         return Err(crate::runtime::RuntimeError::denied(
             "admitted action changed before execution",
@@ -565,6 +579,7 @@ mod tests {
             resource,
             binding_revision: Some(3),
             resources_revision: Some(5),
+            confirmation: None,
         }
     }
 
@@ -578,6 +593,32 @@ mod tests {
             required_capability: Some("cap.service.lifecycle.shutdown@v1".into()),
             subid: "mut.service.lifecycle.shutdown@v1".into(),
         }
+    }
+
+    #[test]
+    fn re_admission_releases_only_the_exact_accepted_action() {
+        let host = GrantedResource::HostService {
+            host_id: HOST.into(),
+            service: op_plugins::service_def::ServiceName::new("op-desktop-pilot").unwrap(),
+        };
+        let accepted = action(ActionScope::Host { host_id: Some(HOST.into()) }, Some(host.clone()));
+        let args = serde_json::json!({"name": "op-desktop-pilot"});
+        let shown = proposal_action(&accepted, &args).unwrap();
+        // A fresh resolution for another operation reproduces the same action.
+        let mut again = accepted.clone();
+        again.operation_id = uuid::Uuid::new_v4();
+        assert_eq!(proposal_action(&again, &args).unwrap(), shown);
+        // Changed arguments, policy revision or resource do not.
+        let mut changed = again.clone();
+        changed.arguments_digest = "c".repeat(64);
+        assert_ne!(proposal_action(&changed, &args).unwrap(), shown);
+        let mut changed = again.clone();
+        changed.resources_revision = Some(6);
+        assert_ne!(proposal_action(&changed, &args).unwrap(), shown);
+        let mut changed = again.clone();
+        changed.scope = ActionScope::Host { host_id: Some("cccccccc-cccc-4ccc-8ccc-cccccccccccc".into()) };
+        assert_ne!(proposal_action(&changed, &args).unwrap(), shown);
+        assert_ne!(proposal_action(&again, &serde_json::json!({"name": "other"})).unwrap(), shown);
     }
 
     #[test]

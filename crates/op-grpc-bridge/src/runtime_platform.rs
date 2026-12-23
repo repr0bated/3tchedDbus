@@ -373,9 +373,10 @@ pub(crate) async fn dispatch(
         }
         if plugin == "service" {
             // Host start, stop and enablement are disruptive. They run only
-            // under a bound, one-use human confirmation of this exact action,
-            // which this adapter never receives yet; refuse before any effect.
-            if ctx.declaration.side_effect == op_state_store::SideEffect::Mutation {
+            // under a consumed, one-use human confirmation of this exact action.
+            if ctx.declaration.side_effect == op_state_store::SideEffect::Mutation
+                && ctx.resolved.confirmation.is_none()
+            {
                 return Err(RuntimeError::denied(
                     "disruptive host action requires a bound confirmation",
                 ));
