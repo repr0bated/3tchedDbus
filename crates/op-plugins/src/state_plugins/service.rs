@@ -6,7 +6,7 @@ use crate::service_def::ServiceName;
 use anyhow::Result;
 use async_trait::async_trait;
 pub use methods::{
-    ServiceInitOutput, ServiceOperationOutput, ServiceRefused, ServiceStatus,
+    ServiceAbsent, ServiceInitOutput, ServiceOperationOutput, ServiceRefused, ServiceStatus,
     dispatch_service_method,
 };
 use op_state::{ApplyResult, Checkpoint, DiffMetadata, PluginCapabilities, StateDiff, StatePlugin};
@@ -47,6 +47,14 @@ pub struct RunInput {
     #[serde(default)]
     #[schemars(length(max = 0))]
     pub args: Vec<String>,
+}
+
+/// Read one host service's observed supervisor state. Never an effect.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InspectInput {
+    /// Service name
+    pub name: String,
 }
 
 /// Shutdown method input - stop a service
@@ -220,6 +228,18 @@ pub(crate) fn service_schema() -> PluginSchema {
             "mut.service.lifecycle.run@v1",
         ),
     );
+    // Host-only: absent from the subsidiary projection, so a guest caller can
+    // never route an inspection elsewhere.
+    schema.methods.insert(
+        "inspect".to_string(),
+        method_decl_from_schemars_with_output::<InspectInput, ServiceStatus>(
+            "inspect",
+            SideEffect::Read,
+            true,
+            "cap.service.lifecycle.inspect@v1",
+            "obs.service.lifecycle.inspect@v1",
+        ),
+    );
     schema.methods.insert(
         "shutdown".to_string(),
         method_decl_from_schemars_with_output::<ShutdownInput, ServiceOperationOutput>(
@@ -236,6 +256,13 @@ pub(crate) fn service_schema() -> PluginSchema {
         CapabilityDecl {
             id: "cap.service.lifecycle.init@v1".to_string(),
             description: "Grants: init.".to_string(),
+        },
+    );
+    schema.capabilities.insert(
+        "cap.service.lifecycle.inspect@v1".to_string(),
+        CapabilityDecl {
+            id: "cap.service.lifecycle.inspect@v1".to_string(),
+            description: "Grants: inspect.".to_string(),
         },
     );
     schema.capabilities.insert(

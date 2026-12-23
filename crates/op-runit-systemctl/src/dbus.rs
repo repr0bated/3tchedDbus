@@ -178,6 +178,55 @@ impl RunitSystemctlService {
         }
     }
 
+    /// The observation `Inspect` returns. Kept separate from the interface so
+    /// it can be exercised against a fixture tree.
+    fn inspection(&self, service: &str) -> serde_json::Value {
+        let unreadable =
+            |reason: String| serde_json::json!({"name": service, "presence": "unreadable", "reason": reason});
+        let exists = |path: String| match std::fs::symlink_metadata(&path) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(format!("{path} is unreadable: {error}")),
+        };
+        let (defined, supervised) = match (exists(self.def_path(service)), exists(self.live_path(service))) {
+            (Ok(defined), Ok(supervised)) => (defined, supervised),
+            (Err(error), _) | (_, Err(error)) => return unreadable(error),
+        };
+        if !defined && !supervised {
+            return serde_json::json!({"name": service, "presence": "absent"});
+        }
+        if !supervised {
+            // Installed but not in the live runlevel: nothing runs it.
+            return serde_json::json!({
+                "name": service, "presence": "present",
+                "active_state": "inactive", "sub_state": "unsupervised",
+                "main_pid": null, "up_time": null,
+            });
+        }
+        let output = match Command::new("sv").arg("status").arg(self.live_path(service)).output() {
+            Ok(output) => output,
+            Err(error) => return unreadable(format!("sv status unavailable: {error}")),
+        };
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        Self::inspection_from_sv(service, &stdout)
+    }
+
+    fn inspection_from_sv(service: &str, stdout: &str) -> serde_json::Value {
+        let state = stdout.trim().split(": ").next().unwrap_or("");
+        if !matches!(state, "run" | "down") {
+            return serde_json::json!({
+                "name": service, "presence": "unreadable",
+                "reason": "the supervisor did not report a run or down state",
+            });
+        }
+        let status = ServiceStatus::from_sv_status_output(stdout, service);
+        serde_json::json!({
+            "name": service, "presence": "present",
+            "active_state": status.active_state, "sub_state": status.sub_state,
+            "main_pid": status.main_pid, "up_time": status.up_time,
+        })
+    }
+
     /// Check if a service is enabled (symlinked into the persistent `default` runlevel)
     fn is_service_enabled(&self, service: &str) -> bool {
         std::path::Path::new(&self.enable_link_path(service)).exists()
@@ -187,6 +236,31 @@ impl RunitSystemctlService {
 #[cfg(test)]
 mod path_security_tests {
     use super::RunitSystemctlService;
+
+    #[test]
+    fn inspection_proves_absence_and_never_guesses_state() {
+        let root = std::env::temp_dir().join(format!("runit-inspect-test-{}", std::process::id()));
+        let (sv, live) = (root.join("sv"), root.join("service"));
+        std::fs::create_dir_all(sv.join("installed")).unwrap();
+        std::fs::create_dir_all(&live).unwrap();
+        let service = RunitSystemctlService {
+            sv_dir: sv.to_string_lossy().into(),
+            runtime_dir: live.to_string_lossy().into(),
+            enable_dir: root.join("default").to_string_lossy().into(),
+        };
+        assert_eq!(service.inspection("missing")["presence"], "absent");
+        let installed = service.inspection("installed");
+        assert_eq!(installed["presence"], "present");
+        assert_eq!(installed["sub_state"], "unsupervised");
+        assert!(installed.get("ready").is_none());
+        let running = RunitSystemctlService::inspection_from_sv("x", "run: /run/runit/service/x: (pid 42) 9s\n");
+        assert_eq!(running["active_state"], "active");
+        assert_eq!(running["main_pid"], 42);
+        for unknown in ["", "fail: x: unable to open supervise/ok", "warning: x: unknown"] {
+            assert_eq!(RunitSystemctlService::inspection_from_sv("x", unknown)["presence"], "unreadable");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn disable_unlink_failure_is_not_success() {
@@ -534,6 +608,24 @@ impl RunitSystemctlService {
 
         info!("Service {} disabled", service);
         (true, format!("Service {service} disabled"))
+    }
+
+    /// Read-only, root-only inspection of one service. It never enables,
+    /// creates, starts or stops anything and claims no readiness or health:
+    /// `presence` is `present` with the supervisor's observed state,
+    /// `absent` only when neither a definition nor a supervised entry exists,
+    /// or `unreadable` when the state cannot be proven either way.
+    async fn inspect(
+        &self,
+        service: &str,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) -> String {
+        if let Err(error) = Self::authorize_lifecycle(service, connection, &header).await {
+            return serde_json::json!({"name": service, "presence": "unreadable", "reason": error})
+                .to_string();
+        }
+        self.inspection(service).to_string()
     }
 
     /// Get detailed status of a service (JSON format)

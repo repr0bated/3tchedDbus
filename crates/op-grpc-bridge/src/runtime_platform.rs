@@ -1062,6 +1062,9 @@ fn fold_service_result(
             receipt.name,
             json!({"enabled": receipt.enabled, "definition_type": receipt.definition_type}),
         )
+    } else if method == "inspect" {
+        let status: native::service::ServiceStatus = serde_json::from_value(result.clone())?;
+        (status.name.clone(), serde_json::to_value(status)?)
     } else {
         let receipt: native::service::ServiceOperationOutput =
             serde_json::from_value(result.clone())?;

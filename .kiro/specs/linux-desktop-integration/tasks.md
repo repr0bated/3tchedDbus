@@ -82,7 +82,7 @@
   - **Verify:** Preserve siblings; reject delayed results and cross-session recovery. Distinguish offline before send, read timeout, conclusive refusal and possible effect with `outcome_unknown`. Duplicates consult the tracker without redispatch. No fabricated receipt, private payload in logs or Personal-mode ledger/vector entry.
   - _Requirements: 5.3–5.4, 5.7, 6.1–6.4, 7.8–7.10, 8.6, 8.9_
 
-- [ ] 10. Add the independent host service read.
+- [x] 10. Add the independent host service read.
   - **After:** 4–5, 9. **Files:** `P/{service,service/methods}.rs`, `crates/op-plugins/src/service_def.rs`, `B/{runtime_platform,runtime_guest}.rs`, `crates/op-runit-systemctl/src/dbus.rs`.
   - **Accept:** Declare read-only `service.inspect({name}) → ServiceStatus` with `cap.service.lifecycle.inspect@v1`. Validate `ServiceName`, scope and returned name. Use internal runit `Status` without lifecycle effects. Expose observed active state, substate and optional PID/uptime only. Distinguish proven in-scope absence from unreadable status.
   - **Verify:** Inspection alone cannot mutate. Test malformed names, absent and protected services, malformed/unknown provider data and an attempted guest redirect. No enablement, creation, readiness or health inference.

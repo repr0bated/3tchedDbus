@@ -1,5 +1,5 @@
 //! Runit lifecycle through the existing root-guarded native D-Bus provider.
-use super::{InitInput, RunInput, ServiceName, ShutdownInput};
+use super::{InitInput, InspectInput, RunInput, ServiceName, ShutdownInput};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -16,7 +16,7 @@ pub struct ServiceInitOutput {
     pub enabled: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct ServiceStatus {
     pub name: String,
     pub active_state: String,
@@ -50,7 +50,86 @@ pub enum ServiceRefused {
     },
 }
 
+/// Inspection proved that no definition or supervised entry exists for the
+/// name on the admitted host. Distinct from a state that cannot be read.
+#[derive(Debug, thiserror::Error)]
+#[error("service {0} is not present on this host")]
+pub struct ServiceAbsent(pub String);
+
+/// The provider's inspection reply. Anything else is unreadable.
+#[derive(Deserialize)]
+#[serde(tag = "presence", rename_all = "snake_case", deny_unknown_fields)]
+enum Inspection {
+    Present {
+        name: String,
+        active_state: String,
+        sub_state: String,
+        main_pid: Option<u32>,
+        up_time: Option<String>,
+    },
+    Absent {
+        name: String,
+    },
+    Unreadable {
+        name: String,
+        reason: String,
+    },
+}
+
+async fn inspect_on(connection: &Connection, args: &Value) -> Result<Value> {
+    let input: InspectInput = serde_json::from_value(args.clone())?;
+    ServiceName::new(&input.name)?;
+    let proxy = Proxy::new(connection, DESTINATION, PATH, DESTINATION).await?;
+    let raw: String = proxy.call("Inspect", &(input.name.as_str(),)).await?;
+    let inspection: Inspection =
+        serde_json::from_str(&raw).context("runit inspection reply is malformed")?;
+    let status = match inspection {
+        Inspection::Present {
+            name,
+            active_state,
+            sub_state,
+            main_pid,
+            up_time,
+        } => {
+            ensure!(
+                matches!(
+                    (active_state.as_str(), sub_state.as_str()),
+                    ("active", "running") | ("inactive", "dead" | "unsupervised")
+                ),
+                "runit inspection reported an unknown state"
+            );
+            ServiceStatus {
+                name,
+                active_state,
+                sub_state,
+                main_pid,
+                up_time,
+            }
+        }
+        Inspection::Absent { name } => {
+            ensure!(name == input.name, "provider status refers to another service");
+            return Err(ServiceAbsent(name).into());
+        }
+        Inspection::Unreadable { name, reason } => {
+            ensure!(name == input.name, "provider status refers to another service");
+            anyhow::bail!("status of {name} is unreadable: {reason}");
+        }
+    };
+    ensure!(
+        status.name == input.name,
+        "provider status refers to another service"
+    );
+    Ok(serde_json::to_value(status)?)
+}
+
 pub async fn dispatch_service_method(method: &str, args: &Value) -> Result<Value> {
+    if method == "inspect" {
+        return tokio::time::timeout(Duration::from_secs(30), async {
+            inspect_on(&Connection::system().await?, args).await
+        })
+        .await
+        .context("runit inspection timed out")?;
+    }
     tokio::time::timeout(Duration::from_secs(30), async {
         let connection = Connection::system()
             .await
@@ -193,6 +272,18 @@ mod tests {
         fn status(&self, name: &str) -> String {
             json!({"name":name,"active_state":"active","sub_state":"running","main_pid":123,"up_time":"2s"}).to_string()
         }
+        fn inspect(&self, name: &str) -> String {
+            self.calls.lock().unwrap().push(format!("Inspect:{name}"));
+            match name {
+                "absent" => json!({"presence":"absent","name":name}),
+                "unreadable" => json!({"presence":"unreadable","name":name,"reason":"no supervisor"}),
+                "malformed" => json!({"presence":"present","name":name,"active_state":"active","sub_state":"running","main_pid":1,"up_time":null,"ready":true}),
+                "strange" => json!({"presence":"present","name":name,"active_state":"activating","sub_state":"start","main_pid":null,"up_time":null}),
+                "redirect" => json!({"presence":"present","name":"other","active_state":"active","sub_state":"running","main_pid":1,"up_time":null}),
+                _ => json!({"presence":"present","name":name,"active_state":"active","sub_state":"running","main_pid":7,"up_time":"3s"}),
+            }
+            .to_string()
+        }
     }
     impl Fixture {
         fn reply(&self, operation: &str, name: &str) -> (bool, String) {
@@ -229,6 +320,28 @@ mod tests {
         .unwrap();
         (server, client, calls)
     }
+    #[tokio::test]
+    async fn inspection_reads_only_and_distinguishes_absence() {
+        let (_server, client, calls) = pair(false).await;
+        let status: ServiceStatus = serde_json::from_value(
+            inspect_on(&client, &json!({"name":"fixture"})).await.unwrap(),
+        )
+        .unwrap();
+        assert_eq!((status.main_pid, status.active_state.as_str()), (Some(7), "active"));
+        let absent = inspect_on(&client, &json!({"name":"absent"})).await.unwrap_err();
+        assert!(absent.downcast_ref::<ServiceAbsent>().is_some());
+        for name in ["unreadable", "malformed", "strange", "redirect"] {
+            let error = inspect_on(&client, &json!({ "name": name })).await.unwrap_err();
+            assert!(error.downcast_ref::<ServiceAbsent>().is_none(), "{name}");
+        }
+        for bad in [json!({"name":"../x"}), json!({"name":"ok","force":true}), json!({})] {
+            assert!(inspect_on(&client, &bad).await.is_err());
+        }
+        // Inspection is the only provider call it ever makes.
+        assert!(calls.lock().unwrap().iter().all(|call| call.starts_with("Inspect:")));
+        assert_eq!(calls.lock().unwrap().len(), 6);
+    }
+
     #[tokio::test]
     async fn lifecycle_wire_calls_and_observed_receipts() {
         let (_server, client, calls) = pair(false).await;
