@@ -127,7 +127,7 @@
   - **Verify:** Wrong user first, same-UID impostor, elevated agent, shared bus ambiguity, forged consent, another channel's proof, session loss and a competing attachment. None can reserve or evict the rightful slot, learn choices or publish results. Loss closes the handoff.
   - _Requirements: 2.1–2.2, 2.6–2.10, 5.2–5.3, 6.2, 8.5_
 
-- [ ] 17. Make disablement durable without persisting permission.
+- [x] 17. Make disablement durable without persisting permission.
   - **After:** 3, 14, 16. **Files:** `L/{connector,revocation}.rs`, `C/identity_transactions/desktop_resources.rs`, `B/{desktop_resources,desktop_provider}.rs`.
   - **Accept:** Implement the deny-only record and atomic write protocol in design §8 at `/var/lib/op-desktop-connector/revocation.json` (`0700` directory, `0600` file). The connector increments the local floor; the bridge increments the remote floor in Cozo. Fence first, merge by componentwise maximum, persist before acknowledging the exact pair and retain pending until matched. Permit off-state proof only for reconciliation, then close.
   - **Verify:** Concurrent offline disables, stale/duplicate acknowledgement, changed binding, counter exhaustion, torn or missing file, failed sync and restart on either side. No cached grants, app state, consent, success acknowledgement after write failure or restored access on reconnect.

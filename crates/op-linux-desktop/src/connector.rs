@@ -1,14 +1,15 @@
 //! The confined connector's private local handoff (design §4). The agent
 //! reaches it only on the system bus; its identity comes from the bus's
 //! kernel credentials, a pidfd, `/proc` and login1, never from a caller's
-//! claim. Consent is the agent's act; the connector can only carry it.
+//! claim. Consent is the agent's act; the connector can only carry it, or
+//! record its withdrawal in the deny-only revocation record (design §8).
 
 use std::ffi::CString;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -16,9 +17,11 @@ use ed25519_dalek::{Signer, SigningKey};
 use futures::StreamExt;
 use serde_json::{Map, Value};
 use tokio::io::unix::AsyncFd;
+use tokio::sync::Mutex;
 use zbus::fdo::DBusProxy;
 use zbus::names::{BusName, OwnedUniqueName};
 
+use crate::revocation::Revocation;
 use crate::session::SessionWatch;
 use crate::transport::{self, CA_BUNDLE, PROOF_TIMEOUT, ProviderSocket};
 use crate::wire::{self, Channel, Kind, Record, Sender, Subprotocol};
@@ -30,8 +33,6 @@ pub const OBJECT_PATH: &str = "/com/threetched/DesktopConnector1";
 pub const AGENT_GROUP: &str = "op-desktop-agent";
 pub const ENV_DIR: &str = "/etc/op-dbus/env";
 pub const KEY_PATH: &str = "/etc/op-dbus/secrets/op-desktop-connector.key";
-/// The connector's revocation revision, kept durably by the connector.
-pub const REVOCATION_PATH: &str = "/var/lib/op-desktop-connector/revocation-revision";
 
 /// The local access level the owner chose in the session UI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,15 +124,6 @@ fn group_gid(name: &str) -> Result<u32> {
     let entry = unsafe { libc::getgrnam(name.as_ptr()) };
     ensure!(!entry.is_null(), "the {} group is missing", AGENT_GROUP);
     Ok(unsafe { (*entry).gr_gid })
-}
-
-/// The connector's durable revocation revision; none recorded is 0.
-pub fn revocation_revision() -> Result<u64> {
-    match std::fs::read_to_string(REVOCATION_PATH) {
-        Ok(text) => Ok(wire::parse_u64(text.strip_suffix('\n').unwrap_or(&text))?),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
-        Err(error) => Err(error.into()),
-    }
 }
 
 /// `/proc/<pid>/status` identity, readable for any process.
@@ -271,12 +263,12 @@ async fn recheck(policy: &Policy, peer: &Peer, watch: &SessionWatch) -> Result<(
 
 /// The proof body: the fresh challenge, the app role, this connection's
 /// own exporter, the bindings the bridge sent, the installation binding,
-/// the chosen consent and the revocation revision.
+/// the chosen consent and the revocation pair it was given under.
 pub fn proof_body(
     challenge: &Record,
     exporter: &[u8],
     level: Level,
-    revocation_revision: u64,
+    floors: (u64, u64),
     installation_id: &str,
     binding_revision: u64,
 ) -> Result<Map<String, Value>> {
@@ -295,19 +287,45 @@ pub fn proof_body(
     body.insert("installation_id".into(), Value::String(installation_id.to_owned()));
     body.insert("binding_revision".into(), Value::String(binding_revision.to_string()));
     body.insert("consent".into(), Value::String(level.name().into()));
-    body.insert("revocation_revision".into(), Value::String(revocation_revision.to_string()));
+    body.extend(floor_fields(floors));
     Ok(body)
 }
 
-/// Sign the proof as this channel's first provider record.
-pub fn sign_proof(channel: &Channel, mut body: Map<String, Value>, key: &SigningKey) -> Result<Map<String, Value>> {
-    let record = Record { kind: Kind::Proof, seq: 1, body: body.clone() };
+fn floor_fields((local, remote): (u64, u64)) -> Map<String, Value> {
+    let mut body = Map::new();
+    body.insert("local_floor".into(), Value::String(local.to_string()));
+    body.insert("remote_floor".into(), Value::String(remote.to_string()));
+    body
+}
+
+/// Sign one outgoing record as this channel's `seq`-th provider record.
+pub fn sign(channel: &Channel, kind: Kind, seq: u64, mut body: Map<String, Value>, key: &SigningKey) -> Result<Map<String, Value>> {
+    let record = Record { kind, seq, body: body.clone() };
     let input = channel.signing_input(Sender::Connector, &record)?;
     body.insert("signature".into(), Value::String(wire::encode_bytes(&key.sign(&input).to_bytes())));
     Ok(body)
 }
 
-async fn attach(policy: &Policy, level: Level) -> Result<ProviderSocket> {
+/// The bridge's merged pair in its `attached` record.
+fn attached_pair(record: &Record) -> Result<(u64, u64)> {
+    ensure!(record.kind == Kind::Attached, "the bridge refused the attachment");
+    ensure!(record.body.len() == 2, "the attachment carries more than the revocation pair");
+    let text = |name: &str| record.body.get(name).and_then(Value::as_str).with_context(|| format!("no {name}"));
+    Ok((wire::parse_u64(text("local_floor")?)?, wire::parse_u64(text("remote_floor")?)?))
+}
+
+/// What one attachment came to.
+enum Attach {
+    /// The consent is current: the app channel stays open.
+    Held(ProviderSocket),
+    /// Reconciliation only, or consent given under a pair the bridge has
+    /// since moved past. The channel is closed.
+    Reconciled,
+}
+
+async fn attach(policy: &Policy, level: Level, revocation: &Mutex<Revocation>) -> Result<Attach> {
+    let mut record = revocation.lock().await;
+    ensure!(level == Level::Off || record.trusted, "revocation reconciliation is pending");
     let door = tokio::net::lookup_host(policy.door.as_str())
         .await?
         .next()
@@ -315,32 +333,54 @@ async fn attach(policy: &Policy, level: Level) -> Result<ProviderSocket> {
     let config = transport::client_config(transport::root_store(Path::new(CA_BUNDLE))?);
     let mut socket = ProviderSocket::connect(door, Subprotocol::App, config).await?;
     let challenge = socket.challenge().await?;
-    let body = proof_body(
-        &challenge,
-        socket.exporter(),
-        level,
-        revocation_revision()?,
-        &policy.installation_id,
-        policy.binding_revision,
-    )?;
-    let body = sign_proof(socket.channel(), body, &policy.key)?;
+    let proven = record.pair();
+    let body = proof_body(&challenge, socket.exporter(), level, proven, &policy.installation_id, policy.binding_revision)?;
+    let body = sign(socket.channel(), Kind::Proof, 1, body, &policy.key)?;
     socket.send(Kind::Proof, body).await?;
     let attached = tokio::time::timeout(PROOF_TIMEOUT, socket.receive())
         .await
         .context("the bridge did not attach in time")??;
-    ensure!(attached.kind == Kind::Attached, "the bridge refused the attachment");
-    Ok(socket)
+    let merged = attached_pair(&attached)?;
+    // Durable before acknowledged: a failed write sends nothing back.
+    record.adopt(merged.0, merged.1)?;
+    let current = merged == proven;
+    if !current {
+        let ack = sign(socket.channel(), Kind::Ack, 2, floor_fields(merged), &policy.key)?;
+        socket.send(Kind::Ack, ack).await?;
+    }
+    drop(record);
+    if level == Level::Off || !current {
+        socket.close().await;
+        return Ok(Attach::Reconciled);
+    }
+    Ok(Attach::Held(socket))
 }
 
-/// Keep the app channel while consent stands, reconnecting with backoff.
-async fn provide(policy: &Policy, level: Level) {
-    if level == Level::Off {
-        return std::future::pending().await;
-    }
+/// Exchange floors with consent `off` until the bridge has them.
+async fn reconcile(policy: Arc<Policy>, revocation: Arc<Mutex<Revocation>>, running: Arc<AtomicBool>) {
     let mut delay = Duration::from_secs(1);
     loop {
-        match attach(policy, level).await {
-            Ok(mut socket) => {
+        match attach(&policy, Level::Off, &revocation).await {
+            Ok(_) => {
+                if !revocation.lock().await.pending_ack {
+                    break;
+                }
+            }
+            Err(error) => tracing::warn!(error = %format!("{error:#}"), "revocation reconciliation failed"),
+        }
+        tokio::time::sleep(delay).await;
+        delay = (delay * 2).min(Duration::from_secs(60));
+    }
+    running.store(false, Ordering::Release);
+}
+
+/// Keep the app channel while consent stands. Returns only once the bridge
+/// shows the consent predates a disable.
+async fn provide(policy: &Policy, level: Level, revocation: &Mutex<Revocation>) {
+    let mut delay = Duration::from_secs(1);
+    loop {
+        match attach(policy, level, revocation).await {
+            Ok(Attach::Held(mut socket)) => {
                 delay = Duration::from_secs(1);
                 // Work arrives only for admitted operations; until the
                 // relay exists any record from the bridge ends the channel.
@@ -349,6 +389,7 @@ async fn provide(policy: &Policy, level: Level) {
                 }
                 socket.close().await;
             }
+            Ok(Attach::Reconciled) => return,
             Err(error) => tracing::warn!(error = %format!("{error:#}"), "app channel attachment failed"),
         }
         tokio::time::sleep(delay).await;
@@ -366,13 +407,33 @@ struct Live {
 /// `com.threetched.DesktopConnector1` on the system bus.
 pub struct Service {
     policy: Arc<Policy>,
-    live: Arc<tokio::sync::Mutex<Option<Live>>>,
+    revocation: Arc<Mutex<Revocation>>,
+    reconciling: Arc<AtomicBool>,
+    live: Arc<Mutex<Option<Live>>>,
     next: AtomicU64,
 }
 
 impl Service {
-    pub fn new(policy: Arc<Policy>) -> Self {
-        Self { policy, live: Arc::default(), next: AtomicU64::new(1) }
+    pub fn new(policy: Arc<Policy>, revocation: Revocation) -> Self {
+        let needs = !revocation.trusted || revocation.pending_ack;
+        let service = Self {
+            policy,
+            revocation: Arc::new(Mutex::new(revocation)),
+            reconciling: Arc::default(),
+            live: Arc::default(),
+            next: AtomicU64::new(1),
+        };
+        if needs {
+            service.reconcile();
+        }
+        service
+    }
+
+    /// One reconciliation at a time, in the background.
+    fn reconcile(&self) {
+        if self.reconciling.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            tokio::spawn(reconcile(self.policy.clone(), self.revocation.clone(), self.reconciling.clone()));
+        }
     }
 }
 
@@ -394,6 +455,7 @@ impl Service {
 
     /// The owner's choice in the session UI. The caller is pinned from bus
     /// and kernel evidence; a second session cannot displace the first.
+    /// `off` is a durable local disable, recorded before it is reported.
     async fn set_consent(
         &self,
         level: String,
@@ -416,10 +478,25 @@ impl Service {
         if let Some(current) = live.take() {
             let _ = current.stop.send(true);
         }
+        if level == Level::Off {
+            let disabled = self.revocation.lock().await.disable();
+            self.reconcile();
+            return disabled.map_err(|error| {
+                tracing::error!(error = %format!("{error:#}"), "a local disable was not recorded");
+                zbus::fdo::Error::Failed("the disable was not recorded; access stays off".into())
+            });
+        }
+        if !self.revocation.lock().await.trusted {
+            self.reconcile();
+            return Err(denied("revocation reconciliation is pending"));
+        }
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (stop, stopped) = tokio::sync::watch::channel(false);
         *live = Some(Live { id, sender, stop });
-        tokio::spawn(hold(self.policy.clone(), conn.clone(), peer, watch, level, stopped, self.live.clone(), id));
+        tokio::spawn(hold(
+            self.policy.clone(), conn.clone(), peer, watch, level, stopped,
+            self.live.clone(), self.revocation.clone(), id,
+        ));
         Ok(())
     }
 
@@ -436,6 +513,10 @@ impl Service {
             _ => Err(denied("no handoff for this caller")),
         }
     }
+
+    /// The handoff ended; the agent asks again if its session still allows.
+    #[zbus(signal)]
+    async fn consent_ended(emitter: &zbus::object_server::SignalEmitter<'_>) -> zbus::Result<()>;
 }
 
 /// Hold the handoff until the agent, its session or its consent ends.
@@ -447,14 +528,15 @@ async fn hold(
     mut watch: SessionWatch,
     level: Level,
     mut stop: tokio::sync::watch::Receiver<bool>,
-    live: Arc<tokio::sync::Mutex<Option<Live>>>,
+    live: Arc<Mutex<Option<Live>>>,
+    revocation: Arc<Mutex<Revocation>>,
     id: u64,
 ) {
     let ended: Result<()> = async {
         let dbus = DBusProxy::new(&conn).await?;
         let mut owner = dbus.receive_name_owner_changed_with_args(&[(0, peer.sender.as_str())]).await?;
         recheck(&policy, &peer, &watch).await?;
-        let channel = provide(&policy, level);
+        let channel = provide(&policy, level, &revocation);
         tokio::pin!(channel);
         loop {
             tokio::select! {
@@ -466,7 +548,7 @@ async fn hold(
                     ensure!(alive, "login1 evidence lost");
                     recheck(&policy, &peer, &watch).await?;
                 }
-                _ = &mut channel => bail!("the app channel ended"),
+                _ = &mut channel => bail!("the consent predates a disable"),
             }
         }
     }
@@ -477,6 +559,10 @@ async fn hold(
     let mut live = live.lock().await;
     if live.as_ref().is_some_and(|current| current.id == id) {
         *live = None;
+    }
+    drop(live);
+    if let Ok(emitter) = zbus::object_server::SignalEmitter::new(&conn, OBJECT_PATH) {
+        let _ = Service::consent_ended(&emitter).await;
     }
 }
 
@@ -492,6 +578,8 @@ pub trait Connector {
     fn identity(&self) -> zbus::Result<String>;
     fn set_consent(&self, level: &str) -> zbus::Result<()>;
     fn withdraw(&self) -> zbus::Result<()>;
+    #[zbus(signal)]
+    fn consent_ended(&self) -> zbus::Result<()>;
 }
 
 #[cfg(test)]
@@ -544,20 +632,29 @@ mod tests {
         let mut connector = Channel::provider(Subprotocol::App);
         let challenge = connector.receive(&opening).unwrap();
         let key = SigningKey::from_bytes(&[3; 32]);
-        let body = proof_body(&challenge, &[6; 32], Level::Inspect, 5, "inst", 7).unwrap();
-        let body = sign_proof(&connector, body, &key).unwrap();
-        let bytes = connector.send(Kind::Proof, body).unwrap();
+        let verify = |bridge: &Channel, record: &Record| {
+            let input = bridge.signing_input(Sender::Connector, record).unwrap();
+            let signature: [u8; 64] =
+                wire::parse_bytes(record.body["signature"].as_str().unwrap()).unwrap().try_into().unwrap();
+            key.verifying_key().verify_strict(&input, &ed25519_dalek::Signature::from_bytes(&signature)).unwrap();
+        };
+        let body = proof_body(&challenge, &[6; 32], Level::Inspect, (5, 1), "inst", 7).unwrap();
+        let bytes = connector.send(Kind::Proof, sign(&connector, Kind::Proof, 1, body, &key).unwrap()).unwrap();
         let record = bridge.receive(&bytes).unwrap();
-        let input = bridge.signing_input(Sender::Connector, &record).unwrap();
-        let signature: [u8; 64] =
-            wire::parse_bytes(record.body["signature"].as_str().unwrap()).unwrap().try_into().unwrap();
-        key.verifying_key().verify_strict(&input, &ed25519_dalek::Signature::from_bytes(&signature)).unwrap();
-        assert_eq!(record.body["consent"], "inspect");
+        verify(&bridge, &record);
+        assert_eq!((&record.body["consent"], &record.body["local_floor"]), (&json!("inspect"), &json!("5")));
         assert_eq!(record.body["exporter"], wire::encode_bytes(&[6; 32]));
+        // The bridge moved on: the connector adopts its pair and signs the ack.
+        let attached = bridge.send(Kind::Attached, floor_fields((5, 2))).unwrap();
+        let attached = connector.receive(&attached).unwrap();
+        assert_eq!(attached_pair(&attached).unwrap(), (5, 2));
+        let ack = sign(&connector, Kind::Ack, 2, floor_fields((5, 2)), &key).unwrap();
+        let ack = bridge.receive(&connector.send(Kind::Ack, ack).unwrap()).unwrap();
+        verify(&bridge, &ack);
         // A challenge meant for the executor is never answered.
         let mut wrong = challenge.clone();
         wrong.body.insert("role".into(), json!("executor"));
-        assert!(proof_body(&wrong, &[6; 32], Level::Off, 0, "inst", 7).is_err());
+        assert!(proof_body(&wrong, &[6; 32], Level::Off, (0, 0), "inst", 7).is_err());
     }
 
     #[test]

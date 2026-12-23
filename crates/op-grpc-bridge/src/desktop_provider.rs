@@ -62,8 +62,8 @@ impl ProviderHandshake {
     }
 
     /// Completes the handshake once the caller verified the proof.
-    pub(crate) fn attach(mut self) -> Result<(Channel, Vec<u8>), WireError> {
-        let bytes = self.channel.send(Kind::Attached, Map::new())?;
+    pub(crate) fn attach(mut self, body: Map<String, Value>) -> Result<(Channel, Vec<u8>), WireError> {
+        let bytes = self.channel.send(Kind::Attached, body)?;
         Ok((self.channel, bytes))
     }
 }
@@ -91,8 +91,9 @@ use std::time::Instant;
 use op_cozo_store::{BindingState, DesktopRole};
 use op_linux_desktop::transport::{EXPORTER_BYTES, PROOF_TIMEOUT};
 use op_plugins::state_plugins::browser_carrier::{
-    BeginProviderAttachmentInput, BeginProviderAttachmentOutput, CompleteProviderAttachmentInput,
-    CompleteProviderAttachmentOutput, ProviderSubprotocol,
+    AcknowledgeProviderRevocationInput, AcknowledgeProviderRevocationOutput, BeginProviderAttachmentInput,
+    BeginProviderAttachmentOutput, CompleteProviderAttachmentInput, CompleteProviderAttachmentOutput,
+    ProviderSubprotocol,
 };
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -104,12 +105,13 @@ use crate::ui_decision::DecisionCarrier;
 pub(crate) const PLUGIN: &str = "browser_carrier";
 pub(crate) const BEGIN: &str = "begin_provider_attachment";
 pub(crate) const COMPLETE: &str = "complete_provider_attachment";
+pub(crate) const ACKNOWLEDGE: &str = "acknowledge_provider_revocation";
 /// Root-owned public keys named by a role binding's `ed25519:<name>`
 /// verifier, provisioned with the installation binding, never from a socket.
 pub(crate) const VERIFIER_DIR: &str = "/etc/op-dbus/desktop-verifiers";
 
 pub(crate) fn is_attachment(plugin: &str, method: &str) -> bool {
-    plugin == PLUGIN && (method == BEGIN || method == COMPLETE)
+    plugin == PLUGIN && matches!(method, BEGIN | COMPLETE | ACKNOWLEDGE)
 }
 
 /// Attached only by the mounted carrier paths, for exactly the call file's
@@ -159,12 +161,15 @@ struct Binding {
 /// A verified provider on this connection. Work reaches it only from an
 /// operation the runtime already admitted.
 pub(crate) struct Attached {
+    id: Uuid,
     protocol: Subprotocol,
     channel: Channel,
     binding: Binding,
     consent: Option<Consent>,
-    revocation_revision: Option<u64>,
+    /// The connector's merged revocation pair, durable in the binding.
+    floors: Option<(u64, u64)>,
     reserves: bool,
+    expect_ack: bool,
 }
 
 /// The connector's local consent, as it proved it. `off` only reconciles.
@@ -284,7 +289,7 @@ fn verifying_key(reference: &str) -> anyhow::Result<ed25519_dalek::VerifyingKey>
 
 /// What a proof must state, exactly: the challenge, its role, the exporter
 /// of its own TLS connection, the bindings the bridge sent and, for the
-/// connector, its consent and revocation revision.
+/// connector, its consent and the revocation pair it was given under.
 struct ProofClaims {
     exporter: Vec<u8>,
     route_generation: u64,
@@ -292,7 +297,7 @@ struct ProofClaims {
     installation_id: String,
     binding_revision: u64,
     consent: Option<Consent>,
-    revocation_revision: Option<u64>,
+    floors: Option<(u64, u64)>,
     signature: [u8; 64],
 }
 
@@ -304,7 +309,7 @@ impl ProofClaims {
             "installation_id", "binding_revision", "signature",
         ];
         if app {
-            fields.extend(["consent", "revocation_revision"]);
+            fields.extend(["consent", "local_floor", "remote_floor"]);
         }
         if body.len() != fields.len() || !fields.iter().all(|field| body.contains_key(*field)) {
             return None;
@@ -320,7 +325,11 @@ impl ProofClaims {
             installation_id: text("installation_id")?.to_owned(),
             binding_revision: wire::parse_u64(text("binding_revision")?).ok()?,
             consent: if app { Some(Consent::parse(text("consent")?)?) } else { None },
-            revocation_revision: if app { Some(wire::parse_u64(text("revocation_revision")?).ok()?) } else { None },
+            floors: if app {
+                Some((wire::parse_u64(text("local_floor")?).ok()?, wire::parse_u64(text("remote_floor")?).ok()?))
+            } else {
+                None
+            },
             signature: wire::parse_bytes(text("signature")?).ok()?.try_into().ok()?,
         })
     }
@@ -333,6 +342,7 @@ pub(crate) async fn dispatch(ctx: &BackendContext<'_>, method: &str, args: &Valu
     let result = match method {
         BEGIN => begin(ctx, &carrier, args).await?,
         COMPLETE => complete(ctx, &carrier, args).await?,
+        ACKNOWLEDGE => acknowledge(ctx, &carrier, args).await?,
         _ => return Err(denied("not a provider attachment step")),
     };
     Ok(BackendOutcome {
@@ -426,8 +436,25 @@ async fn complete(ctx: &BackendContext<'_>, carrier: &Arc<DecisionCarrier>, args
     let key = verifying_key(&binding.verifier).map_err(|_| denied("the provider role verifier is unavailable"))?;
     key.verify_strict(&signed, &ed25519_dalek::Signature::from_bytes(&claims.signature))
         .map_err(|_| denied("the provider proof signature is invalid"))?;
-    let (channel, attached) = handshake.attach().map_err(|error| RuntimeError::before_effect(error.into()))?;
-    let reserves = claims.consent != Some(Consent::Off);
+    // The connector's proven pair is merged durably before anything is said back.
+    let mut reply = Map::new();
+    let (floors, current) = match claims.floors {
+        Some((local, remote)) => {
+            let stored = reconcile(ctx, &binding, local, remote, false).await?;
+            let merged = (stored.local_floor, stored.remote_floor);
+            reply.extend(object(json!({
+                "local_floor": merged.0.to_string(),
+                "remote_floor": merged.1.to_string(),
+            })));
+            (Some(merged), merged == (local, remote))
+        }
+        None => (None, true),
+    };
+    let (channel, attached) = handshake.attach(reply).map_err(|error| RuntimeError::before_effect(error.into()))?;
+    // Off, or consent given under a pair the bridge has since moved past,
+    // only reconciles: no slot, no access, close after the exchange.
+    let reserves = current && claims.consent != Some(Consent::Off);
+    let expect_ack = !current;
     {
         let mut slots = SLOTS.lock().map_err(|_| denied("provider slots unavailable"))?;
         slots.retain(|_, held| held.upgrade().is_some_and(|held| holds_slot(&held)));
@@ -440,19 +467,90 @@ async fn complete(ctx: &BackendContext<'_>, carrier: &Arc<DecisionCarrier>, args
             return Err(denied("the provider connection ended"));
         }
         *state = Some(Attachment::Attached(Attached {
+            id,
             protocol,
             channel,
             binding,
             consent: claims.consent,
-            revocation_revision: claims.revocation_revision,
+            floors,
             reserves,
+            expect_ack,
         }));
         if reserves {
             slots.insert(key, Arc::downgrade(carrier));
         }
     }
-    serde_json::to_value(CompleteProviderAttachmentOutput { attached: wire::encode_bytes(&attached) })
+    serde_json::to_value(CompleteProviderAttachmentOutput {
+        attached: wire::encode_bytes(&attached),
+        expect_ack,
+        close: !reserves,
+    })
+    .map_err(|error| RuntimeError::before_effect(error.into()))
+}
+
+/// The connector's one signed acknowledgement of the merged pair. Pending
+/// clears in the binding only on that exact pair.
+async fn acknowledge(ctx: &BackendContext<'_>, carrier: &Arc<DecisionCarrier>, args: &Value) -> Result<Value, RuntimeError> {
+    let input: AcknowledgeProviderRevocationInput = parse(args)?;
+    let bytes = wire::parse_bytes(&input.ack).map_err(|_| denied("the acknowledgement is malformed"))?;
+    let (binding, pair, signed, signature) = {
+        let mut state = carrier.provider().lock().map_err(|_| denied("provider state unavailable"))?;
+        let Some(Attachment::Attached(attached)) = state.as_mut() else {
+            return Err(denied("no provider attachment on this connection"));
+        };
+        if input.attachment_id != attached.id.to_string() || !attached.expect_ack || !carrier.live() {
+            return Err(denied("no acknowledgement is expected on this connection"));
+        }
+        // One answer, whatever it says.
+        attached.expect_ack = false;
+        let record = attached.channel.receive(&bytes).map_err(|_| denied("the acknowledgement is malformed"))?;
+        let signed = attached.channel.signing_input(attached.protocol.provider(), &record)
+            .map_err(|_| denied("the acknowledgement is malformed"))?;
+        let (pair, signature) = (record.kind == Kind::Ack)
+            .then(|| acknowledged_pair(&record.body))
+            .flatten()
+            .ok_or_else(|| denied("the acknowledgement is malformed"))?;
+        if attached.floors != Some(pair) {
+            return Err(denied("the acknowledgement names another revocation pair"));
+        }
+        (attached.binding.clone(), pair, signed, signature)
+    };
+    let key = verifying_key(&binding.verifier).map_err(|_| denied("the provider role verifier is unavailable"))?;
+    key.verify_strict(&signed, &ed25519_dalek::Signature::from_bytes(&signature))
+        .map_err(|_| denied("the acknowledgement signature is invalid"))?;
+    reconcile(ctx, &binding, pair.0, pair.1, true).await?;
+    serde_json::to_value(AcknowledgeProviderRevocationOutput { acknowledged: true })
         .map_err(|error| RuntimeError::before_effect(error.into()))
+}
+
+fn acknowledged_pair(body: &Map<String, Value>) -> Option<((u64, u64), [u8; 64])> {
+    if body.len() != 3 {
+        return None;
+    }
+    let text = |name: &str| body.get(name)?.as_str();
+    Some((
+        (wire::parse_u64(text("local_floor")?).ok()?, wire::parse_u64(text("remote_floor")?).ok()?),
+        wire::parse_bytes(text("signature")?).ok()?.try_into().ok()?,
+    ))
+}
+
+/// The durable merge or acknowledgement in the caller's own binding.
+async fn reconcile(
+    ctx: &BackendContext<'_>,
+    binding: &Binding,
+    local_floor: u64,
+    remote_floor: u64,
+    acknowledged: bool,
+) -> Result<op_cozo_store::RevocationFloors, RuntimeError> {
+    let store = ctx.runtime.identity_store().clone();
+    let owner = crate::desktop_resources::owner(ctx.caller);
+    let (installation, revision) = (binding.installation_id.clone(), binding.binding_revision);
+    tokio::task::spawn_blocking(move || {
+        store.reconcile_desktop_connector(&owner, &installation, revision, local_floor, remote_floor, acknowledged)
+    })
+    .await
+    .map_err(|error| RuntimeError::before_effect(error.into()))?
+    .map_err(|_| denied("the revocation pair could not be reconciled"))
 }
 
 #[cfg(test)]
@@ -484,7 +582,7 @@ mod tests {
         assert!(String::from_utf8(input).unwrap().starts_with(r#"["3tched.app.v1","connector","11","proof","1",{"challenge""#));
         // The same proof cannot be accepted twice.
         assert!(bridge.proof(&proof).is_err());
-        let (_, attached) = bridge.attach().unwrap();
+        let (_, attached) = bridge.attach(Map::new()).unwrap();
         connector.send(Kind::Proof, object(json!({}))).unwrap();
         assert_eq!(connector.receive(&attached).unwrap().kind, Kind::Attached);
     }

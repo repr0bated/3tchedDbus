@@ -60,6 +60,22 @@ pub struct RoleBinding {
     pub state: BindingState,
     #[serde(deserialize_with = "Option::deserialize")]
     pub unit: Option<String>,
+    /// Connector only. A rebound role starts again from zero: nothing
+    /// carries across a changed binding.
+    #[serde(default)]
+    pub revocation: RevocationFloors,
+}
+
+/// The connector binding's deny-only revocation pair (design §8). Both
+/// counters count disable events, never enables. The bridge alone advances
+/// `remote_floor`; `local_floor` is the connector's, merged by maximum.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RevocationFloors {
+    pub local_floor: u64,
+    pub remote_floor: u64,
+    /// The connector has not yet acknowledged this exact pair.
+    pub pending_ack: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -98,6 +114,10 @@ pub enum DesktopResourceChange {
     RevokeInstallation { installation_id: String },
     BindRole { installation_id: String, role: DesktopRole, verifier: String },
     RevokeRole { installation_id: String, role: DesktopRole },
+    /// Disable native app access from the backend. The connector binding's
+    /// remote floor advances and stays pending until the connector
+    /// acknowledges it; nothing here can enable access.
+    DisableConnector { installation_id: String },
 }
 
 fn canonical_uuid(value: &str) -> bool {
@@ -160,6 +180,7 @@ impl DesktopResources {
                     || role.binding_revision <= installation.binding_revision
                     || (installation.state == BindingState::Revoked
                         && role.state == BindingState::Enabled)
+                    || (role.role == DesktopRole::Executor && role.revocation != RevocationFloors::default())
                 {
                     return Err(err("invalid desktop installation role"));
                 }
@@ -267,6 +288,7 @@ impl DesktopResources {
                     binding_revision: revision,
                     state: BindingState::Enabled,
                     unit: (*role == DesktopRole::Executor).then(|| DESKTOP_PILOT_UNIT.to_owned()),
+                    revocation: RevocationFloors::default(),
                 });
             }
             Change::RevokeRole { installation_id, role } => {
@@ -278,6 +300,20 @@ impl DesktopResources {
                     .ok_or_else(|| err("desktop role is not bound"))?;
                 binding.state = BindingState::Revoked;
             }
+            Change::DisableConnector { installation_id } => {
+                let installation = self.installation_mut(installation_id)?;
+                let binding = installation
+                    .roles
+                    .iter_mut()
+                    .find(|current| current.role == DesktopRole::Connector && current.state == BindingState::Enabled)
+                    .ok_or_else(|| err("desktop connector is not bound"))?;
+                binding.revocation.remote_floor = binding
+                    .revocation
+                    .remote_floor
+                    .checked_add(1)
+                    .ok_or_else(|| err("desktop revocation floor exhausted"))?;
+                binding.revocation.pending_ack = true;
+            }
         }
         self.revision = self
             .revision
@@ -285,6 +321,56 @@ impl DesktopResources {
             .ok_or_else(|| err("desktop resource revision exhausted"))?;
         self.validate()?;
         Ok(self)
+    }
+
+    /// Merge a verified connector's proven pair by componentwise maximum,
+    /// or, with `acknowledged`, clear pending on that exact pair only. The
+    /// connector can never raise the bridge's own floor.
+    fn reconcile(
+        mut self,
+        installation_id: &str,
+        binding_revision: u64,
+        local_floor: u64,
+        remote_floor: u64,
+        acknowledged: bool,
+    ) -> Result<(Self, RevocationFloors, bool), CozoError> {
+        let installation = self.installation_mut(installation_id)?;
+        let binding = installation
+            .roles
+            .iter_mut()
+            .find(|current| {
+                current.role == DesktopRole::Connector
+                    && current.state == BindingState::Enabled
+                    && current.binding_revision == binding_revision
+            })
+            .ok_or_else(|| err("desktop connector binding changed"))?;
+        let stored = binding.revocation;
+        if remote_floor > stored.remote_floor {
+            return Err(err("connector claims a revocation floor the bridge never issued"));
+        }
+        let next = if acknowledged {
+            if (local_floor, remote_floor) != (stored.local_floor, stored.remote_floor) {
+                return Err(err("stale desktop revocation acknowledgement"));
+            }
+            RevocationFloors { pending_ack: false, ..stored }
+        } else {
+            let local = stored.local_floor.max(local_floor);
+            RevocationFloors {
+                local_floor: local,
+                remote_floor: stored.remote_floor,
+                pending_ack: (local_floor, remote_floor) != (local, stored.remote_floor),
+            }
+        };
+        let changed = next != stored;
+        binding.revocation = next;
+        if changed {
+            self.revision = self
+                .revision
+                .checked_add(1)
+                .ok_or_else(|| err("desktop resource revision exhausted"))?;
+            self.validate()?;
+        }
+        Ok((self, next, changed))
     }
 
     /// The enabled host service for an exact host and service, if bound.
@@ -418,11 +504,90 @@ impl CozoGraphShuttle {
         self.sync_identity_store()?;
         Ok(next)
     }
+
+    /// The bridge's half of revocation reconciliation for the connector
+    /// binding it just verified (design §8). Not an owner change: only the
+    /// mounted provider attachment reaches it, and it can only deny.
+    pub fn reconcile_desktop_connector(
+        &self,
+        owner: &DesktopResourceOwner,
+        installation_id: &str,
+        binding_revision: u64,
+        local_floor: u64,
+        remote_floor: u64,
+        acknowledged: bool,
+    ) -> Result<RevocationFloors, CozoError> {
+        let _guard = self
+            .identity_transaction
+            .lock()
+            .map_err(|_| err("identity transaction owner is poisoned"))?;
+        if let Some(directory) = &self.identity_directory {
+            directory.require_default_layout()?;
+        }
+        let tx = self.db.multi_transaction(true);
+        verify_owner(&tx, owner, None)?;
+        let current = read(&tx, owner)?;
+        let (next, floors, changed) =
+            current.reconcile(installation_id, binding_revision, local_floor, remote_floor, acknowledged)?;
+        if changed {
+            put(&tx, owner, &next)?;
+        }
+        commit_checked(&tx)?;
+        if changed {
+            self.sync_identity_store()?;
+        }
+        Ok(floors)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn connector_floors_merge_by_maximum_and_clear_only_on_the_exact_pair() {
+        let id = "6f1c2c8e-6b1d-4c35-9a4e-0d6b6b2a9f10";
+        let resources = DesktopResources {
+            revision: 1,
+            last_binding_revision: 2,
+            host_services: vec![],
+            installation: Some(InstallationResource {
+                installation_id: id.into(),
+                policy_revision: 1,
+                binding_revision: 1,
+                state: BindingState::Enabled,
+                roles: vec![RoleBinding {
+                    role: DesktopRole::Connector,
+                    verifier: "ed25519:k".into(),
+                    binding_revision: 2,
+                    state: BindingState::Enabled,
+                    unit: None,
+                    revocation: RevocationFloors::default(),
+                }],
+            }),
+        };
+        let floors = |resources: &DesktopResources| resources.role(DesktopRole::Connector).unwrap().1.revocation;
+        let disable = DesktopResourceChange::DisableConnector { installation_id: id.into() };
+        let disabled = resources.clone().apply(&disable).unwrap();
+        assert_eq!(floors(&disabled), RevocationFloors { local_floor: 0, remote_floor: 1, pending_ack: true });
+        // Two offline disables, and the backend disable not yet seen.
+        let (merged, _, changed) = disabled.clone().reconcile(id, 2, 2, 0, false).unwrap();
+        assert!(changed);
+        assert_eq!(floors(&merged), RevocationFloors { local_floor: 2, remote_floor: 1, pending_ack: true });
+        assert!(merged.clone().reconcile(id, 2, 2, 0, true).is_err(), "a stale pair is no acknowledgement");
+        let (acked, _, _) = merged.clone().reconcile(id, 2, 2, 1, true).unwrap();
+        assert!(!floors(&acked).pending_ack);
+        let (again, _, changed) = acked.clone().reconcile(id, 2, 2, 1, true).unwrap();
+        assert!(!changed && again == acked, "a duplicate acknowledgement is harmless");
+        // A concurrent backend disable defeats the older acknowledgement.
+        let raced = acked.clone().apply(&disable).unwrap();
+        assert!(raced.clone().reconcile(id, 2, 2, 1, true).is_err());
+        assert!(acked.clone().reconcile(id, 2, 2, 2, false).is_err(), "no floor beyond the bridge's");
+        assert!(acked.clone().reconcile(id, 3, 2, 1, false).is_err(), "never across a changed binding");
+        let mut exhausted = acked;
+        exhausted.installation.as_mut().unwrap().roles[0].revocation.remote_floor = u64::MAX;
+        assert!(exhausted.apply(&disable).is_err());
+    }
 
     const HOST: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     const INSTALLATION: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";

@@ -8,6 +8,7 @@
 use std::process::{ExitCode, Stdio};
 
 use anyhow::{Context, Result, bail, ensure};
+use futures::{FutureExt, StreamExt};
 use op_linux_desktop::connector::{ConnectorProxy, Level};
 use op_linux_desktop::session::{SYSTEM_BUS, SessionFacts, SessionWatch};
 
@@ -31,6 +32,7 @@ async fn run() -> Result<()> {
     let system = zbus::connection::Builder::address(SYSTEM_BUS)?.build().await?;
     let (mut watch, _) = SessionWatch::for_pid(&system, std::process::id()).await?;
     let connector = ConnectorProxy::new(&system).await?;
+    let mut ended = connector.receive_consent_ended().await?;
     loop {
         let facts = current(&mut watch, uid).await?;
         let identity = connector.identity().await.context("the desktop connector is not running")?;
@@ -39,12 +41,19 @@ async fn run() -> Result<()> {
         if watch.read().await.and_then(|facts| facts.require_owner(uid)).is_err() {
             continue;
         }
+        // Only an end after this choice counts.
+        while let Some(Some(_)) = ended.next().now_or_never() {}
         connector.set_consent(level.name()).await?;
         if level == Level::Off {
             return Ok(());
         }
         loop {
-            let alive = watch.changed().await;
+            let alive = tokio::select! {
+                alive = watch.changed() => alive,
+                // The connector ended the handoff: a disable it learned of,
+                // or a lost channel. Ask again; nothing carries over.
+                _ = ended.next() => break,
+            };
             if alive && watch.read().await.and_then(|facts| facts.require_owner(uid)).is_ok() {
                 continue;
             }

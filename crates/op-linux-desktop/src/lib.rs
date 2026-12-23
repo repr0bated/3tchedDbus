@@ -6,3 +6,4 @@ pub mod wire;
 pub mod transport;
 pub mod connector;
 pub mod session;
+pub mod revocation;

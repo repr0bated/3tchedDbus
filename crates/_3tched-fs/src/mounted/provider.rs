@@ -8,15 +8,16 @@ use super::*;
 pub(crate) const PLUGIN: &str = "browser_carrier";
 pub(crate) const BEGIN: &str = "begin_provider_attachment";
 pub(crate) const COMPLETE: &str = "complete_provider_attachment";
+pub(crate) const ACKNOWLEDGE: &str = "acknowledge_provider_revocation";
 pub(crate) const BIND: u32 = (1 << 30) | ID_IOCTL | 0x67;
 
 pub(crate) fn is_attachment(plugin: &str, method: &str) -> bool {
-    plugin == PLUGIN && (method == BEGIN || method == COMPLETE)
+    plugin == PLUGIN && matches!(method, BEGIN | COMPLETE | ACKNOWLEDGE)
 }
 
 impl MountedNamespace {
     /// One step of `challenge → proof → attached` for the provider on this
-    /// carrier: `begin_provider_attachment` or `complete_provider_attachment`.
+    /// carrier: begin, complete, or acknowledge the merged revocation pair.
     pub fn attach_provider(&self, carrier: &BrowserCarrier, method: &str, arguments: Value) -> Result<Value> {
         ensure!(is_attachment(PLUGIN, method), "not a provider attachment step");
         ensure!(self.instance_uuid()? == carrier.instance, "provider carrier mount changed");

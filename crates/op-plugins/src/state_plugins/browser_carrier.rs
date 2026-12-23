@@ -22,6 +22,7 @@ pub struct BrowserCarrierState {
 
 pub const BEGIN_PROVIDER_ATTACHMENT: &str = "begin_provider_attachment";
 pub const COMPLETE_PROVIDER_ATTACHMENT: &str = "complete_provider_attachment";
+pub const ACKNOWLEDGE_PROVIDER_REVOCATION: &str = "acknowledge_provider_revocation";
 
 /// The two versioned Linux provider subprotocols.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -65,6 +66,25 @@ pub struct CompleteProviderAttachmentInput {
 pub struct CompleteProviderAttachmentOutput {
     /// The bridge's attached record, unpadded base64url.
     pub attached: String,
+    /// One signed `ack` of the merged revocation pair must follow.
+    pub expect_ack: bool,
+    /// Reconciliation only: close once the exchange is done.
+    pub close: bool,
+}
+
+/// Relay the connector's one signed acknowledgement of the merged pair.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AcknowledgeProviderRevocationInput {
+    pub attachment_id: String,
+    /// The connector's `ack` record, unpadded base64url.
+    pub ack: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AcknowledgeProviderRevocationOutput {
+    pub acknowledged: bool,
 }
 
 pub struct BrowserCarrierPlugin;
@@ -80,7 +100,7 @@ impl StatePlugin for BrowserCarrierPlugin {
     }
 
     fn version(&self) -> &str {
-        "1.1.0"
+        "1.2.0"
     }
 
     fn schema(&self) -> Option<PluginSchema> {
@@ -122,7 +142,7 @@ pub(crate) fn browser_carrier_schema() -> PluginSchema {
         .expect("browser carrier schema serializes");
     let mut schema = super::schemars_adapter::plugin_schema_from_json(
         "browser_carrier",
-        "1.1.0",
+        "1.2.0",
         "Identity-bound opaque browser TLS byte carrier projected only through 3tchedFS",
         &root,
     );
@@ -159,6 +179,19 @@ pub(crate) fn browser_carrier_schema() -> PluginSchema {
             false,
             capability,
             "mut.network.browser-carrier.provider-complete@v1",
+        ),
+    );
+    schema.methods.insert(
+        ACKNOWLEDGE_PROVIDER_REVOCATION.to_owned(),
+        super::plugin_scaffold_helpers::method_decl_from_schemars_with_output::<
+            AcknowledgeProviderRevocationInput,
+            AcknowledgeProviderRevocationOutput,
+        >(
+            ACKNOWLEDGE_PROVIDER_REVOCATION,
+            op_state_store::SideEffect::Mutation,
+            false,
+            capability,
+            "mut.network.browser-carrier.provider-acknowledge@v1",
         ),
     );
     schema.duplex_streams.insert(

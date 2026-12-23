@@ -39,7 +39,7 @@ pub use identity_inventory::{
 };
 pub use identity_transactions::{
     BindingState, DESKTOP_PILOT_UNIT, DesktopResourceChange, DesktopResourceOwner,
-    DesktopResources, DesktopRole, HostServiceResource, InstallationResource, RoleBinding,
+    DesktopResources, DesktopRole, HostServiceResource, InstallationResource, RevocationFloors, RoleBinding,
     CONTROL_PLANE_NATIVE_NAME, CleanProvisionReceipt, ContainerExecJournal, ContainerExecRequest,
     HISTORICAL_CONTROL_PLANE_NATIVE_NAME,
     ContainerRenameJournal, ContainerRenameRequest, DesktopBinding, DesktopGeneration, DesktopMode,

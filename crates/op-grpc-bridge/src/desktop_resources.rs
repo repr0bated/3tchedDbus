@@ -458,6 +458,7 @@ mod tests {
                     binding_revision: executor_revision,
                     state,
                     unit: Some(DESKTOP_PILOT_UNIT.into()),
+                    revocation: Default::default(),
                 }],
             }),
         }

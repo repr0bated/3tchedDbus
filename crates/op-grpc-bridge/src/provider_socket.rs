@@ -34,6 +34,7 @@ use crate::tls_door::{ConnectionShutdown, MountedBrowser};
 
 const BEGIN: &str = "begin_provider_attachment";
 const COMPLETE: &str = "complete_provider_attachment";
+const ACKNOWLEDGE: &str = "acknowledge_provider_revocation";
 
 type Socket = WebSocketStream<TokioIo<hyper::upgrade::Upgraded>>;
 
@@ -85,6 +86,21 @@ async fn serve(socket: &mut Socket, mut browser: MountedBrowser, protocol: Subpr
     }))
     .await?;
     socket.send(Message::Binary(wire::parse_bytes(&text(&completed, "attached")?)?)).await?;
+    if completed["expect_ack"].as_bool() == Some(true) {
+        let ack = tokio::time::timeout(PROOF_TIMEOUT, next_record(socket))
+            .await
+            .map_err(|_| anyhow::anyhow!("no revocation acknowledgement in time"))??;
+        anyhow::ensure!(ack.len() <= CONTROL_LIMIT, "the acknowledgement is over the control limit");
+        mounted(browser.clone(), ACKNOWLEDGE, json!({
+            "attachment_id": attachment_id,
+            "ack": wire::encode_bytes(&ack),
+        }))
+        .await?;
+    }
+    // Reconciliation only, or anything unclear: close.
+    if completed["close"].as_bool() != Some(false) {
+        return Ok(());
+    }
     // Attached. Work arrives only from an operation the runtime admitted,
     // so any record from the provider here ends the connection.
     loop {

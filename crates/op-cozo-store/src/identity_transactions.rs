@@ -8,7 +8,7 @@ pub use desktop_policy::{DesktopBinding, DesktopGeneration, DesktopMode, Desktop
 mod desktop_resources;
 pub use desktop_resources::{
     BindingState, DESKTOP_PILOT_UNIT, DesktopResourceChange, DesktopResourceOwner, DesktopResources,
-    DesktopRole, HostServiceResource, InstallationResource, RoleBinding,
+    DesktopRole, HostServiceResource, InstallationResource, RevocationFloors, RoleBinding,
 };
 mod native_attachment;
 mod native_upgrade;
