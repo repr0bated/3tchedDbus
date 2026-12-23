@@ -169,10 +169,10 @@
   - **Verify:** Package contents, owner/modes, wrong architecture, missing verifier, disabled first launch and removal/reinstall. No bundled private keys, automatic consent, privileged app process or hidden desktop.
   - _Requirements: 1.3, 2.2, 2.5, 2.8–2.10, 4.4, 8.5, 8.8_
 
-- [ ] 23a. Add the remote call route to `3tched-fs`.
-  - **After:** 23. **Files:** `F/{dispatch,fuse_fs,publication,main}.rs`, the remote mount proto and its generated client.
-  - **Accept:** A `Remote` call route beside `Bus` and `Local`. Publication open, wait and read, `AuthorizeMethod`, `CallWithOperationId` and `ReadProgress` travel as typed gRPC requests on one attached connection; duplex opens and confirmation binding are refused. Receipts, errno mapping and outcome-unknown handling are those of the bus route. The mount keeps no catalog or state of its own.
-  - **Verify:** The same mounted operations give the same receipts and errors over both routes. Refused, unknown and unattached cases fail closed. Nothing is cached across connections.
+- [x] 23a. Carry the desktop mount's operations to its identity over gRPC.
+  - **After:** 23. **Files:** `L/{mount,wire}.rs`, `L/proto/remote_mount.proto`, `L/build.rs`.
+  - **Accept:** A remote executor implements 3tched-fs's `LocalExecutor`, so the mount keeps the existing `Local` route and its receipt checks unchanged. The identity's sealed view is replicated, checked by content hash and pinned. Publication open, wait and query, grant checks, calls, progress and cancel travel as typed gRPC requests on one connection, proven once by a perspective-key proof bound to its exporter (subprotocol `3tched.mount.v1`). A connection the door no longer admits proves again before the request is repeated once. Duplex opens and prepared descriptors keep the trait's refusals. Failures keep their call-error kinds, and a call lost in transit is outcome-unknown with its operation id. The mount keeps no catalog or state of its own.
+  - **Verify:** Calls, grants, progress and publications reach the identity's side unchanged. A proof under another key, another connection's exporter or another challenge never attaches. A view that fails its content hash is not kept. Nothing is cached across connections.
   - _Requirements: 2.9, 3.2, 4.4, 5.1–5.4, 8.3_
 
 - [ ] 23b. Serve the mount through the identity door.

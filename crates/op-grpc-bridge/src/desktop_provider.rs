@@ -264,6 +264,9 @@ async fn trusted_binding(ctx: &BackendContext<'_>, protocol: Subprotocol) -> Res
     let role = match protocol {
         Subprotocol::App => DesktopRole::Connector,
         Subprotocol::Executor => DesktopRole::Executor,
+        Subprotocol::Mount => {
+            return Err(RuntimeError::before_effect(anyhow::anyhow!("the mount attaches through the door, not a provider socket")));
+        }
     };
     resources
         .role(role)
@@ -633,7 +636,7 @@ pub(crate) const EXCHANGE_LIMIT: Duration = Duration::from_secs(30);
 
 /// The provider role a mounted carrier stream name carries, if any.
 pub(crate) fn stream_protocol(stream: &str) -> Option<Subprotocol> {
-    [Subprotocol::App, Subprotocol::Executor].into_iter().find(|protocol| protocol.stream() == stream)
+    [Subprotocol::App, Subprotocol::Executor].into_iter().find(|protocol| protocol.stream() == Some(stream))
 }
 
 /// One bounded buffer per direction. Overflow closes; a closed pipe still

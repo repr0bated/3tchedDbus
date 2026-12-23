@@ -112,7 +112,10 @@ async fn relay(socket: &mut Socket, mut browser: MountedBrowser, protocol: Subpr
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     let stream = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
         let mount = crate::container_ui::open_own_mount(Path::new(crate::container_ui::UI_MOUNT))?;
-        Ok(mount.accept_duplex(CARRIER, protocol.stream())?)
+        let stream = protocol
+            .stream()
+            .ok_or_else(|| anyhow::anyhow!("{} rides no provider stream", protocol.name()))?;
+        Ok(mount.accept_duplex(CARRIER, stream)?)
     })
     .await??;
     let limit = protocol.message_limit();

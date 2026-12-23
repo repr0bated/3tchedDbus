@@ -1,0 +1,138 @@
+// The desktop's stateless mount of its identity container (design §3, "The
+// desktop's mount of its identity"). The desktop holds no namespace of its
+// own: it replicates the identity's sealed view, verified by content hash,
+// and carries every call, grant check, progress read and publication
+// selection to the identity's door, where it runs as that container and is
+// written to the container's ledger.
+//
+// The identity is proven once per TLS connection. Challenge and Attach carry
+// the provider wire's signed records on subprotocol 3tched.mount.v1: the
+// door's challenge {connection_epoch, challenge}, the mount's proof
+// {challenge, exporter} signed with the identity's perspective key, and the
+// door's attached {exporter}. The exporter is this connection's RFC 5705
+// exporter under EXPORTER-3tched-mount-v1, so a proof cannot be replayed on
+// another connection. Every other method on a connection that has not
+// attached answers UNAUTHENTICATED before it does anything, and only then;
+// the mount attaches again and repeats the request once.
+syntax = "proto3";
+
+package threetched.mount.v1;
+
+service RemoteMount {
+  rpc Challenge(ChallengeRequest) returns (WireRecord);
+  rpc Attach(WireRecord) returns (WireRecord);
+  // The identity's current sealed view of one surface: the canonical view
+  // body and every object it names, keyed by content hash.
+  rpc GetView(ViewRequest) returns (ViewBundle);
+  // The current exact grant for one sealed method; a value of null admits.
+  rpc Authorize(MethodRef) returns (Outcome);
+  // Runs the method as the identity container. The value is the
+  // MethodExecutionReceipt-shaped result the mount validates.
+  rpc Call(CallRequest) returns (Outcome);
+  // What a running operation this connection started has published for its
+  // caller; waits for the operation to begin and ends when it finishes.
+  rpc WatchProgress(OperationRef) returns (stream ProgressChunk);
+  rpc Cancel(OperationRef) returns (Outcome);
+  // One read-only publication session of the identity's projection.
+  rpc OpenPublication(PublicationOpen) returns (PublicationReply);
+  // One 3tchedFS publication request, as its JSON encoding.
+  rpc QueryPublication(PublicationQuery) returns (PublicationReply);
+  rpc WaitPublication(PublicationHandle) returns (PublicationReply);
+  rpc ClosePublication(PublicationHandle) returns (PublicationReply);
+}
+
+enum Surface {
+  SURFACE_UNSPECIFIED = 0;
+  SURFACE_OUR = 1;
+  SURFACE_BINARY = 2;
+}
+
+message ChallengeRequest {}
+
+message WireRecord {
+  bytes record = 1;
+}
+
+message ViewRequest {
+  Surface surface = 1;
+}
+
+message ViewBundle {
+  string view_id = 1;
+  bytes view_body = 2;
+  map<string, bytes> objects = 3;
+}
+
+// The view the mount projects pins the sealed declaration the door checks.
+message MethodRef {
+  Surface surface = 1;
+  string view_id = 2;
+  string plugin_id = 3;
+  string method = 4;
+}
+
+message CallRequest {
+  MethodRef method = 1;
+  bytes arguments = 2;
+  string operation_id = 3;
+}
+
+enum FailureKind {
+  FAILURE_KIND_UNSPECIFIED = 0;
+  FAILURE_KIND_JSON = 1;
+  FAILURE_KIND_ARGUMENTS = 2;
+  FAILURE_KIND_REGISTRATION = 3;
+  FAILURE_KIND_REFUSED = 4;
+  FAILURE_KIND_UNSUPPORTED = 5;
+  FAILURE_KIND_TRANSPORT = 6;
+  FAILURE_KIND_EXECUTOR = 7;
+  FAILURE_KIND_OUTCOME_UNKNOWN = 8;
+  FAILURE_KIND_CONTRACT = 9;
+}
+
+message Failure {
+  FailureKind kind = 1;
+  string message = 2;
+}
+
+message Outcome {
+  oneof answer {
+    bytes value = 1;
+    Failure failure = 2;
+  }
+}
+
+message OperationRef {
+  Surface surface = 1;
+  string operation_id = 2;
+}
+
+message ProgressChunk {
+  bytes document = 1;
+}
+
+message PublicationOpen {
+  Surface surface = 1;
+  string catalog = 2;
+  uint64 generation = 3;
+}
+
+message PublicationHandle {
+  string handle = 1;
+}
+
+message PublicationQuery {
+  string handle = 1;
+  bytes request = 2;
+  optional string schema_pin = 3;
+}
+
+message PublicationReply {
+  oneof reply {
+    string handle = 1;
+    bytes document = 2;
+    bool ready = 3;
+    int32 errno = 4;
+    bool closed = 5;
+  }
+}

@@ -8,3 +8,4 @@ pub mod connector;
 pub mod session;
 pub mod revocation;
 pub mod player;
+pub mod mount;

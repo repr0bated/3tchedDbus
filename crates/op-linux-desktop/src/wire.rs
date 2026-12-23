@@ -76,6 +76,9 @@ impl fmt::Debug for Keys {
 pub enum Subprotocol {
     App,
     Executor,
+    /// The desktop's mount of its identity. Only its handshake uses these
+    /// records, carried over gRPC; it is never negotiated on the provider socket.
+    Mount,
 }
 
 impl Subprotocol {
@@ -83,10 +86,12 @@ impl Subprotocol {
         match self {
             Self::App => "3tched.app.v1",
             Self::Executor => "3tched.executor.v1",
+            Self::Mount => "3tched.mount.v1",
         }
     }
 
-    /// The exact negotiated name, or nothing.
+    /// The exact provider-socket subprotocol negotiated, or nothing. The mount
+    /// is never negotiated there.
     pub fn from_name(name: &str) -> Option<Self> {
         [Self::App, Self::Executor].into_iter().find(|protocol| protocol.name() == name)
     }
@@ -96,15 +101,17 @@ impl Subprotocol {
         match self {
             Self::App => 64 * 1024,
             Self::Executor => 16 * 1024,
+            Self::Mount => CONTROL_LIMIT,
         }
     }
 
     /// The mounted stream that carries this subprotocol's records between
-    /// the door and the bridge once attached.
-    pub fn stream(self) -> &'static str {
+    /// the door and the bridge once attached. The mount rides no mounted stream.
+    pub fn stream(self) -> Option<&'static str> {
         match self {
-            Self::App => "provider_app",
-            Self::Executor => "provider_executor",
+            Self::App => Some("provider_app"),
+            Self::Executor => Some("provider_executor"),
+            Self::Mount => None,
         }
     }
 
@@ -113,6 +120,7 @@ impl Subprotocol {
         match self {
             Self::App => Sender::Connector,
             Self::Executor => Sender::Executor,
+            Self::Mount => Sender::Mount,
         }
     }
 }
@@ -122,6 +130,7 @@ pub enum Sender {
     Bridge,
     Connector,
     Executor,
+    Mount,
 }
 
 impl Sender {
@@ -130,6 +139,7 @@ impl Sender {
             Self::Bridge => "bridge",
             Self::Connector => "connector",
             Self::Executor => "executor",
+            Self::Mount => "mount",
         }
     }
 }
@@ -191,6 +201,9 @@ impl Kind {
             return false;
         }
         match (protocol, self) {
+            (Subprotocol::Mount, Self::Challenge | Self::Attached) => bridge,
+            (Subprotocol::Mount, Self::Proof) => !bridge,
+            (Subprotocol::Mount, _) => false,
             (_, Self::Challenge | Self::Attached | Self::Cancel) => bridge,
             (_, Self::Proof | Self::Result) => !bridge,
             (Subprotocol::App, Self::Revoke | Self::Ack) => true,
