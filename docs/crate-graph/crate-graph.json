@@ -847,7 +847,7 @@
         ],
         "has_lib": true,
         "rs_files": 310,
-        "loc": 189128,
+        "loc": 189157,
         "tests": 1114,
         "unsafe_refs": 327,
         "todo": 144,
@@ -1073,11 +1073,11 @@
         ],
         "has_lib": true,
         "rs_files": 187,
-        "loc": 173217,
+        "loc": 173247,
         "tests": 646,
         "unsafe_refs": 23,
         "todo": 1,
-        "unwrap_expect": 1569
+        "unwrap_expect": 1571
       }
     },
     {
@@ -2429,8 +2429,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-23T00:42:10Z",
-        "commit": "c933ce8617c26eba055894119baac89f702ae540",
+        "generated_at": "2026-12-23T00:49:51Z",
+        "commit": "f05f20508332ee484b31bde9df449fa846331335",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -5685,7 +5685,7 @@
       "props": {
         "crate": "op-core",
         "kind": "src",
-        "loc": 62
+        "loc": 66
       }
     },
     {
@@ -8646,7 +8646,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1438
+        "loc": 1443
       }
     },
     {
@@ -12300,7 +12300,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 434
+        "loc": 534
       }
     },
     {
@@ -12561,7 +12561,7 @@
       "props": {
         "crate": "op-runit-systemctl",
         "kind": "src",
-        "loc": 889
+        "loc": 986
       }
     },
     {
@@ -42903,6 +42903,14 @@
       }
     },
     {
+      "src": "mod:crates/op-plugins/src/state_plugins/service/methods.rs",
+      "rel": "imports",
+      "dst": "crate:op-core",
+      "props": {
+        "refs": 2
+      }
+    },
+    {
       "src": "mod:crates/op-plugins/src/state_plugins/sessdecl.rs",
       "rel": "defines_plugin",
       "dst": "plugin:sess_decl",
@@ -43347,7 +43355,7 @@
       "rel": "imports",
       "dst": "crate:op-core",
       "props": {
-        "refs": 3
+        "refs": 5
       }
     },
     {
