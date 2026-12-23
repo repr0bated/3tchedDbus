@@ -606,11 +606,15 @@ async fn accountability(ctx: &BackendContext<'_>) -> Result<(), RuntimeError> {
             op_plugins::state_plugins::snowball_plugin::SEARCH_OWN_EVENTS_CAPABILITY,
         )
         .await?;
-    let result = ctx
-        .runtime
-        .call_nested(ctx.caller, "project", "get_context", json!({}))
-        .await?;
-    let selected: ResolvedChatContext = serde_json::from_value(result.result)?;
+    // Read the asking session's context in process. A nested
+    // project.get_context call starts a new checkpointed operation inside this
+    // admitted one, which Runtime::call refuses ("new operation requires
+    // persisted continuation"), so every Accountability search failed with
+    // outcome_unknown. Same authorization and resolution as get_context.
+    let selected: ResolvedChatContext =
+        crate::runtime_workspace::project::current_chat_context(ctx)
+            .await
+            .map_err(RuntimeError::before_effect)?;
     if selected.session_id != ctx.caller.session_id || selected.mode != ChatMode::Accountability {
         return Err(RuntimeError::denied(
             "own-session evidence search requires this session's Accountability mode",
