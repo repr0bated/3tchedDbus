@@ -282,6 +282,11 @@ pub struct SealSignature {
     pub binding: String,
     pub operation_id: String,
     pub signature: String,
+    /// Set when the caller has no WireGuard identity of its own: the
+    /// control plane (Malkovich) signed for this principal, over the principal
+    /// and the seal together. The seal's `agent` still names who made it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_behalf_of: Option<String>,
 }
 
 /// Whether a listed seal is signed, and whether its signature verifies.
@@ -293,6 +298,9 @@ pub enum SignatureStatus {
     Unsigned,
     /// Signed by the perspective key the Decoy bound to the sealing identity.
     Verified { perspective_pubkey: String },
+    /// The caller has no WireGuard identity, so the control plane (Malkovich)
+    /// signed it with its own Decoy-bound perspective key, for that caller.
+    ControlPlane { perspective_pubkey: String, on_behalf_of: String },
     /// Signed, but the signature, its binding or its identity does not check.
     Invalid { reason: String },
 }
@@ -580,4 +588,79 @@ pub(crate) fn snowball_schema() -> PluginSchema {
 // (single source of the catalog; no central dispatch list).
 inventory::submit! {
     crate::default_registry::PluginReg::new("snowball", |_ctx| std::sync::Arc::new(SnowballPlugin::new()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn report() -> Seal {
+        Seal::Report(SealReport {
+            run_id: "run-1".into(),
+            agent: "agent".into(),
+            task: "task".into(),
+            status: "done".into(),
+            summary: "summary".into(),
+            commits: vec!["abc".into()],
+            next: Some("next".into()),
+        })
+    }
+
+    fn validator(schema: serde_json::Value) -> jsonschema::Validator {
+        jsonschema::Validator::new(&schema).expect("schema compiles")
+    }
+
+    fn assert_valid(validator: &jsonschema::Validator, value: &serde_json::Value) {
+        let errors: Vec<String> = validator
+            .iter_errors(value)
+            .map(|error| format!("{} at {}", error, error.instance_path))
+            .collect();
+        assert!(errors.is_empty(), "{errors:#?}");
+    }
+
+    #[test]
+    fn published_state_conforms_to_the_state_schema() {
+        let state = SnowballState {
+            status: "active".into(),
+            base_path: "/var/lib/op-dbus/snowball".into(),
+            seal: Some(report()),
+            seal_signature: None,
+        };
+        let schema = serde_json::to_value(schemars::schema_for!(SnowballState)).unwrap();
+        assert_valid(&validator(schema), &serde_json::to_value(state).unwrap());
+    }
+
+    #[test]
+    fn list_seals_output_conforms_to_its_declared_contract() {
+        let entry = SealedEntry {
+            event_id: 1,
+            event_hash: "h".into(),
+            prev_hash: "p".into(),
+            timestamp: "2026-12-23T00:00:00Z".into(),
+            actor_id: "a".into(),
+            operation_id: "o".into(),
+            seal: report(),
+            signature: SignatureStatus::Unsigned,
+            comments: vec![],
+        };
+        let mut on_behalf = entry.clone();
+        on_behalf.signature = SignatureStatus::ControlPlane {
+            perspective_pubkey: "k".into(),
+            on_behalf_of: "a".into(),
+        };
+        let output = ListSealsOutput {
+            runs: vec![SealedRun {
+                run_id: "run-1".into(),
+                report: Some(entry),
+                tool_calls: vec![on_behalf],
+            }],
+            has_more: false,
+        };
+        let schema = snowball_schema();
+        let returns = schema.methods["list_seals"].returns.as_ref().expect("contract");
+        assert_valid(
+            &validator(serde_json::to_value(returns).unwrap()),
+            &serde_json::to_value(output).unwrap(),
+        );
+    }
 }

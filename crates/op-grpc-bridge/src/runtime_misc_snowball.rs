@@ -131,11 +131,26 @@ fn decoy_trust() -> Result<DecoyTrust> {
     )
 }
 
-/// Sign with the caller's perspective key, read from its identity volume.
-/// `None` until the identity's key has been handed over; a key that is present
-/// but does not verify refuses the seal instead of sealing it unsigned.
-fn sign_seal(session: &str, operation_id: &str, payload: &[u8]) -> Result<Option<SealSignature>> {
-    use op_identity::perspective;
+/// The control plane's (Malkovich's) WireGuard public key, or `None` when this
+/// host has no control plane configured.
+fn control_plane_wireguard() -> Result<Option<String>> {
+    let path = std::env::var("OP_CHATBOT_WIREGUARD_PUBKEY_FILE")
+        .unwrap_or_else(|_| "/etc/op-dbus/env/op-chatbot-wireguard-pubkey".into());
+    let key = match std::fs::read_to_string(&path) {
+        Ok(key) => key.trim().to_owned(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(anyhow::Error::new(error).context(format!("reading {path}"))),
+    };
+    ensure!(!key.is_empty(), "control-plane WireGuard key is empty");
+    Ok(Some(key))
+}
+
+/// The caller's own WireGuard identity: its identity volume and WireGuard
+/// public key. `None` when the caller has no Decoy-issued identity of its own.
+fn wireguard_identity(session: &str) -> Result<Option<(std::path::PathBuf, String)>> {
+    if uuid::Uuid::parse_str(session).map_or(true, |id| id.to_string() != session) {
+        return Ok(None);
+    }
     let volume = match crate::runtime_cognitive::identity_volume(session) {
         Ok(volume) => volume,
         Err(error)
@@ -147,25 +162,76 @@ fn sign_seal(session: &str, operation_id: &str, payload: &[u8]) -> Result<Option
         }
         Err(error) => return Err(error),
     };
-    if !volume.join(perspective::KEY_FILE).try_exists()?
-        && !volume.join(perspective::BINDING_FILE).try_exists()?
-    {
-        return Ok(None);
-    }
-    let wireguard = std::fs::read_to_string(volume.join("wireguard_pubkey"))
-        .context("identity volume has no wireguard_pubkey")?;
-    let wireguard = wireguard.trim();
+    let wireguard = match std::fs::read_to_string(volume.join("wireguard_pubkey")) {
+        Ok(key) => key.trim().to_owned(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(anyhow::Error::new(error).context("reading wireguard_pubkey")),
+    };
     ensure!(
-        op_identity::session::derive_session_id(wireguard) == session,
+        op_identity::session::derive_session_id(&wireguard) == session,
         "identity volume WireGuard key does not derive its session"
     );
-    let perspective = perspective::load(&volume, &decoy_trust()?, wireguard)?
-        .context("perspective key disappeared while signing")?;
-    let signature = perspective.sign(operation_id, payload)?;
+    Ok(Some((volume, wireguard)))
+}
+
+/// The identity's perspective key, `None` until it has been handed over. A key
+/// that is present but does not verify is an error, never an unsigned seal.
+fn load_perspective(
+    volume: &std::path::Path,
+    wireguard: &str,
+) -> Result<Option<op_identity::perspective::Perspective>> {
+    use op_identity::perspective::{BINDING_FILE, KEY_FILE, load};
+    if !volume.join(KEY_FILE).try_exists()? && !volume.join(BINDING_FILE).try_exists()? {
+        return Ok(None);
+    }
+    load(volume, &decoy_trust()?, wireguard)?
+        .context("perspective key disappeared while signing")
+        .map(Some)
+}
+
+/// What the control plane signs for a caller with no WireGuard identity: that
+/// caller and the seal together, so the signature names whom it was made for.
+fn on_behalf_payload(actor_id: &str, seal: &Seal) -> Result<Vec<u8>> {
+    Ok(serde_json::to_vec(&json!({ "on_behalf_of": actor_id, "seal": seal }))?)
+}
+
+/// Sign with the caller's own perspective key. A caller with no WireGuard
+/// identity (a host session, an outside agent) is signed with the control
+/// plane's (Malkovich's) perspective key, for that caller; the seal's `agent`
+/// still names who made it. `None` while the signing key is not yet handed over.
+fn sign_seal(
+    session: &str,
+    actor_id: &str,
+    operation_id: &str,
+    seal: &Seal,
+) -> Result<Option<SealSignature>> {
+    let (volume, wireguard, on_behalf_of) = match wireguard_identity(session)? {
+        Some((volume, wireguard)) => (volume, wireguard, None),
+        None => {
+            let Some(control) = control_plane_wireguard()? else {
+                return Ok(None);
+            };
+            let control_session = op_identity::session::derive_session_id(&control);
+            let Some((volume, wireguard)) = wireguard_identity(&control_session)? else {
+                return Ok(None);
+            };
+            ensure!(wireguard == control, "control-plane identity volume holds another key");
+            (volume, wireguard, Some(actor_id.to_owned()))
+        }
+    };
+    let Some(perspective) = load_perspective(&volume, &wireguard)? else {
+        return Ok(None);
+    };
+    let payload = match &on_behalf_of {
+        Some(actor) => on_behalf_payload(actor, seal)?,
+        None => serde_json::to_vec(seal)?,
+    };
+    let signature = perspective.sign(operation_id, &payload)?;
     Ok(Some(SealSignature {
         binding: perspective.binding.to_base64()?,
         operation_id: operation_id.to_owned(),
         signature: base64::engine::general_purpose::STANDARD.encode(signature),
+        on_behalf_of,
     }))
 }
 
@@ -177,21 +243,17 @@ fn signature_status(
     operation_id: &str,
     actor_id: &str,
     trust: &Result<DecoyTrust, String>,
+    control_plane: &Result<Option<String>, String>,
 ) -> SignatureStatus {
     let Some(value) = state.get("seal_signature").filter(|value| !value.is_null()) else {
         return SignatureStatus::Unsigned;
     };
-    let invalid = |reason: String| SignatureStatus::Invalid { reason };
-    let check = || -> Result<String> {
+    let check = || -> Result<SignatureStatus> {
         let signed: SealSignature =
             serde_json::from_value(value.clone()).context("seal signature is malformed")?;
         let trust = trust.as_ref().map_err(|error| anyhow::anyhow!("{error}"))?;
         let binding =
             op_identity::perspective::PerspectiveBinding::verify_signed_base64(&signed.binding, trust)?;
-        ensure!(
-            op_identity::session::derive_principal_id(&binding.wireguard_pubkey) == actor_id,
-            "the perspective key belongs to another identity than the one that sealed it"
-        );
         ensure!(
             signed.operation_id == operation_id,
             "signed for another ledger operation"
@@ -199,18 +261,51 @@ fn signature_status(
         let signature = base64::engine::general_purpose::STANDARD
             .decode(signed.signature.as_bytes())
             .context("seal signature is not standard base64")?;
-        op_identity::perspective::verify_seal(
-            &binding,
-            &signed.operation_id,
-            &serde_json::to_vec(seal)?,
-            &signature,
-        )?;
-        Ok(binding.perspective_pubkey_base64())
+        let perspective_pubkey = binding.perspective_pubkey_base64();
+        match &signed.on_behalf_of {
+            None => {
+                ensure!(
+                    op_identity::session::derive_principal_id(&binding.wireguard_pubkey) == actor_id,
+                    "the perspective key belongs to another identity than the one that sealed it"
+                );
+                op_identity::perspective::verify_seal(
+                    &binding,
+                    &signed.operation_id,
+                    &serde_json::to_vec(seal)?,
+                    &signature,
+                )?;
+                Ok(SignatureStatus::Verified { perspective_pubkey })
+            }
+            Some(on_behalf_of) => {
+                ensure!(
+                    on_behalf_of == actor_id,
+                    "signed for another caller than the one that sealed it"
+                );
+                let control = control_plane
+                    .as_ref()
+                    .map_err(|error| anyhow::anyhow!("{error}"))?
+                    .as_ref()
+                    .context("no control plane is configured to check this signature")?;
+                ensure!(
+                    binding.wireguard_pubkey == *control,
+                    "signed on behalf by a key that is not the control plane's"
+                );
+                op_identity::perspective::verify_seal(
+                    &binding,
+                    &signed.operation_id,
+                    &on_behalf_payload(actor_id, seal)?,
+                    &signature,
+                )?;
+                Ok(SignatureStatus::ControlPlane {
+                    perspective_pubkey,
+                    on_behalf_of: on_behalf_of.clone(),
+                })
+            }
+        }
     };
-    match check() {
-        Ok(perspective_pubkey) => SignatureStatus::Verified { perspective_pubkey },
-        Err(error) => invalid(format!("{error:#}")),
-    }
+    check().unwrap_or_else(|error| SignatureStatus::Invalid {
+        reason: format!("{error:#}"),
+    })
 }
 
 async fn seal(ctx: &BackendContext<'_>, seal: Seal) -> Result<(Value, BackendStateUpdate), RuntimeError> {
@@ -219,10 +314,11 @@ async fn seal(ctx: &BackendContext<'_>, seal: Seal) -> Result<(Value, BackendSta
         .await
         .map_err(RuntimeError::before_effect)?;
     let session = ctx.caller.session_id.clone();
+    let actor_id = ctx.caller.principal_id.clone();
     let operation_id = ctx.operation_id.to_string();
-    let payload = serde_json::to_vec(&seal)?;
+    let signed = seal.clone();
     let signature =
-        tokio::task::spawn_blocking(move || sign_seal(&session, &operation_id, &payload))
+        tokio::task::spawn_blocking(move || sign_seal(&session, &actor_id, &operation_id, &signed))
             .await
             .map_err(|error| RuntimeError::before_effect(error.into()))?
             .map_err(RuntimeError::before_effect)?;
@@ -326,6 +422,8 @@ async fn list_seals(ctx: &BackendContext<'_>, input: ListSealsInput) -> Result<V
     .map_err(|error| RuntimeError::backend(error.into()))?
     .map_err(RuntimeError::backend)?;
     let trust = decoy_trust().map_err(|error| format!("decoy trust store unreadable: {error:#}"));
+    let control_plane = control_plane_wireguard()
+        .map_err(|error| format!("control-plane key unreadable: {error:#}"));
     // Runs in order of their latest sealed event; entries oldest first.
     let mut runs: Vec<(u64, SealedRun)> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
@@ -348,6 +446,7 @@ async fn list_seals(ctx: &BackendContext<'_>, input: ListSealsInput) -> Result<V
             &publication.operation_id,
             &event.actor_id,
             &trust,
+            &control_plane,
         );
         let entry = SealedEntry {
             event_id: event.event_id,

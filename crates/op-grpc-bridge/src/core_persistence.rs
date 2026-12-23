@@ -288,35 +288,57 @@ impl PersistentCore {
             owner.pin(catalog, &plugin.id, &plugin.schema_hash)?;
         }
         // The Snowball ledger is an append-only log on the identity sled. It is
-        // not a subvolume and startup does not play it back. A valid checkpoint
-        // is the derived state. The append cursor is the durable tail: the open
-        // segment's last line, or, when that segment is empty, the last line of
-        // the newest sealed segment. A missing checkpoint never restarts at id 1
-        // while any line exists.
+        // not a subvolume and startup never plays it back from genesis. A valid
+        // checkpoint is the derived state up to its tip; the durable records
+        // after that tip are folded in once, record by record, so a restart
+        // resumes from the whole ledger and not from a stale checkpoint. The
+        // append cursor is the durable tail: the open segment's last line, or,
+        // when that segment is empty, the last line of the newest sealed
+        // segment. A missing checkpoint never restarts at id 1 while any line
+        // exists.
         owner.reset_control_index()?;
         owner.reset_owner_definition_index()?;
         let mut restored = false;
+        let mut fold_from = None;
         match checkpoint {
             Ok(None) => {
                 tracing::info!("bridge Snowball ledger opened with no checkpoint and no replay");
             }
-            Ok(Some(checkpoint)) => match owner.restore_checkpoint(checkpoint) {
-                Ok((after, _)) => {
-                    restored = true;
-                    tracing::info!(
-                        after,
-                        "bridge Snowball ledger checkpoint restored; ledger was not replayed"
-                    );
+            Ok(Some(checkpoint)) => {
+                let retained = Checkpoint {
+                    header: checkpoint.header.clone(),
+                    state: checkpoint.state.clone(),
+                };
+                match owner.restore_checkpoint(checkpoint) {
+                    Ok((after, head)) => {
+                        restored = true;
+                        tracing::info!(after, "bridge Snowball ledger checkpoint restored");
+                        fold_from = Some((after, head, retained));
+                    }
+                    Err(error) => {
+                        tracing::error!(%error, "bridge ledger checkpoint rejected; derived state starts empty and the ledger is not replayed");
+                    }
                 }
-                Err(error) => {
-                    tracing::error!(%error, "bridge ledger checkpoint rejected; derived state starts empty and the ledger is not replayed");
-                }
-            },
+            }
             Err(error) => {
                 tracing::error!(%error, "bridge ledger checkpoint unreadable; derived state starts empty and the ledger is not replayed");
             }
         }
         owner.ledger.index_open_offsets()?;
+        if let Some((after, head, retained)) = fold_from {
+            match owner.fold_tail(after, head) {
+                Ok(0) => {}
+                Ok(folded) => tracing::info!(
+                    after,
+                    folded,
+                    "bridge Snowball ledger tail after the checkpoint folded into derived state"
+                ),
+                Err(error) => {
+                    tracing::error!(%error, "bridge ledger tail could not be folded; derived state stays at the checkpoint");
+                    owner.restore_checkpoint(retained)?;
+                }
+            }
+        }
         let durable = owner.ledger.durable_tip()?;
         let folded = owner.tip.as_ref().map(|event| event.event_id).unwrap_or(0);
         match durable {
@@ -829,6 +851,21 @@ impl PersistentCore {
             visit(line)?;
             Ok(event_id)
         })
+    }
+
+    /// Fold every durable record after the restored checkpoint tip into derived
+    /// state. The chain is verified before anything is folded; returns how many
+    /// records were folded.
+    fn fold_tail(&mut self, after: u64, head: String) -> Result<u64> {
+        let mut lines = Vec::new();
+        Self::walk_records(&self.ledger, after, head, |line| {
+            lines.push(line);
+            Ok(())
+        })?;
+        for line in &lines {
+            self.accept_line(line)?;
+        }
+        Ok(lines.len() as u64)
     }
 
     /// Walk the retained history: from genesis when the whole chain is on the
@@ -2393,5 +2430,91 @@ mod snowball_checkpoint_contracts {
             PersistentCore::walk_records(&reader.ledger, after, previous, |_| Ok(())).unwrap(),
             0
         );
+    }
+
+    fn bound(id: u64, prev: String, owner: &StateScope, action: &LedgerAction) -> AuditEvent {
+        let mut event = AuditEvent::new(
+            id,
+            prev,
+            "actor".into(),
+            "plugin".into(),
+            "1".into(),
+            OperationType::PropertySet,
+            "/p:m".into(),
+            Vec::new(),
+            op_state_store::Decision::Allow,
+            &simd_json::json!({"record_digest": binding(owner, action).unwrap()}),
+        );
+        event.result_effective_hash = action.effective_hash(&event.plugin_id).unwrap();
+        event.event_hash = event.compute_hash();
+        event
+    }
+
+    fn line_for(writer: &PersistentCore, record: LedgerRecord) -> SnowballLine {
+        let identity = writer.public_identity(&record.owner, "actor", None);
+        let episode = scope_key(&record.owner).unwrap();
+        let edge = edges::build_edge(writer.edge_input(&record, &episode, identity)).unwrap();
+        SnowballLine { record, edge }
+    }
+
+    #[test]
+    fn restart_folds_the_durable_tail_after_the_checkpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut writer = bare(dir.path());
+        let empty = LedgerAction::State {
+            publications: Vec::new(),
+            orchestration: None,
+        };
+        let first = bound(1, genesis_hash(), &StateScope::Public, &empty);
+        let line = line_for(
+            &writer,
+            LedgerRecord {
+                version: 1,
+                owner: StateScope::Public,
+                event: first.clone(),
+                action: empty,
+            },
+        );
+        writer.ledger.append(1, &serde_json::to_string(&line).unwrap()).unwrap();
+        writer.accept_line(&line).unwrap();
+        writer.write_checkpoint().unwrap();
+        // Written after the checkpoint, as a crash before the next one leaves it.
+        let published = Publication {
+            scope: StateScope::Public,
+            plugin_id: "plugin".into(),
+            schema_hash: "s".into(),
+            object_path: "/org/opdbus/v1/plugins/plugin".into(),
+            operation_id: "op".into(),
+            state: Some(serde_json::json!({"a": 2})),
+        };
+        let action = LedgerAction::State {
+            publications: vec![published.clone()],
+            orchestration: None,
+        };
+        let second = bound(2, first.event_hash.clone(), &StateScope::Public, &action);
+        let line = line_for(
+            &writer,
+            LedgerRecord {
+                version: 1,
+                owner: StateScope::Public,
+                event: second,
+                action,
+            },
+        );
+        writer.ledger.append(2, &serde_json::to_string(&line).unwrap()).unwrap();
+        drop(writer);
+
+        let (_, checkpoint) = SnowballLedger::open(&dir.path().join("ledger")).unwrap();
+        let mut reader = bare(dir.path());
+        reader.ledger.index_open_offsets().unwrap();
+        let (after, previous) = reader
+            .restore_checkpoint(checkpoint.unwrap().unwrap())
+            .unwrap();
+        assert_eq!(after, 1);
+        assert_eq!(reader.fold_tail(after, previous).unwrap(), 1);
+        assert_eq!(reader.at_event_id(), 2);
+        let head = &reader.heads[&(StateScope::Public, "plugin".to_owned())];
+        assert_eq!(head.event_id, 2);
+        assert_eq!(head.state_hash, state_hash(published.state.as_ref()).unwrap());
     }
 }

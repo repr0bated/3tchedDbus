@@ -31,7 +31,13 @@ MOUNT=${OP_3TCHEDFS_MOUNT:-}
 if [[ -z $MOUNT ]]; then
   native=(incus --force-local --project default)
   if ((EUID != 0)); then native=(sudo -n "${native[@]}"); fi
-  key=$(< /etc/op-dbus/env/op-chatbot-wireguard-pubkey)
+  # The key file is root-only; a non-root agent reads it the same way it
+  # reaches incus, through non-interactive sudo.
+  if ((EUID != 0)); then
+    key=$(sudo -n cat /etc/op-dbus/env/op-chatbot-wireguard-pubkey) || die 'control-plane key is unreadable'
+  else
+    key=$(< /etc/op-dbus/env/op-chatbot-wireguard-pubkey)
+  fi
   [[ -n $key ]] || die 'control-plane key is missing'
   binding=$("${native[@]}" list --format=json | jq -er --arg key "$key" '
       [.[] | select(.type == "container" and .status == "Running"

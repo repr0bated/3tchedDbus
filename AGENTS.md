@@ -400,7 +400,7 @@ Seal through the `snowball` plugin as Malkovich, using the configured control-pl
 - Text fields are capped at 16 KiB, names at 512 bytes, commits at 64. Never put a secret, SID1 or the sled genesis in any field.
 - **Read** with `deploy/scripts/3tchedfs-invoke.sh snowball list_seals '{"limit":50}'` (optional `run_id`), or on the Seals view of the chatbot canvas. Each run shows its report with its tool calls under it.
 - **Comments** are not authoritative. `deploy/scripts/3tchedfs-invoke.sh snowball comment_seal '{"event_hash":"…","text":"…"}' --confirm-side-effects` links a note (up to 4 KiB) to one sealed entry by its event hash. Comments live in their own Cozo store, not on the ledger; they are unsigned and never change the sealed record. The ledger entry is the record; a comment is commentary on it. Do not cite a comment as evidence.
-- **Signatures:** once an identity has its perspective key (`deploy/provisioning/README.md`, Perspective key), the host bridge signs each of its seals with it, and `list_seals` shows each entry as verified, unsigned or invalid. Seals made before the key was installed stay unsigned.
+- **Signatures:** once an identity has its perspective key (`deploy/provisioning/README.md`, Perspective key), the host bridge signs each of its seals with it, and `list_seals` shows each entry as verified, unsigned or invalid. A caller with no WireGuard identity of its own (a host session, an outside agent) is signed with Malkovich's perspective key on its behalf and shows as `control_plane`, with the caller it was signed for; the entry's `agent` still names who made it. Seals made before the key was installed stay unsigned.
 
 ## Owner rules carried from the retired HANDOFF
 
