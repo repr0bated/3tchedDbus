@@ -7,7 +7,7 @@
 | Path | `crates/op-core` |
 | Package | `op-core` |
 | Workspace member | yes |
-| Source lines | 5143 |
+| Source lines | 5147 |
 | Entry | `crates/op-core/src/lib.rs` |
 
 ## Crate documentation
@@ -42,7 +42,7 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-core/src/projection_batch_publication.rs`: Multi-plugin raw state publication under one canonical namespace manifest. Public: type `ProjectionDocuments`, struct `ProjectionBatchCommit`, enum `ProjectionBatchPublication`, fn `commit_projection_batch_durable_in`, fn `recover_projection_batch_in`.
 - `crates/op-core/src/projection_shm.rs`: Shared-memory projection layer for the projected plugin tree. Public: SHM_STATE_DIR `&str`, SHM_CREDENTIAL_DIR `&str`, SHM_PROJECTION_DIR `&str`, SHM_PROJECTION_MANIFEST `&str`, fn `shm_state_dir`, fn `atomic_write_shm`, fn `atomic_write_shm_with_permissions`, fn `projection_file_path`, fn `projection_file_path_in`, fn `credential_projection_dir_for_state_dir`, fn `credential_projection_dir`, fn `credential_projection_file_path`, and 8 more.
 - `crates/op-core/src/projection_transactions.rs`: Locked publication/read transactions for the canonical raw SHM state tree. Public: struct `ProjectionSnapshot`, struct `ProjectionCommit`, struct `PendingDocumentPublication`, struct `PendingCredentialPublication`, fn `prepare_projection_directory_in`, fn `read_projection_snapshot_in`, fn `read_projection_snapshot_bounded_in`, fn `read_projection_snapshot`, fn `update_projection_in`, fn `restrict_projection_file_in`, fn `update_projection`, fn `update_projection_with_credentials_in`.
-- `crates/op-core/src/runit.rs`: Runit service-supervision paths — the single source of truth. Public: SV_DIR `&str`, RUNSVDIR_DEFAULT `&str`, SERVICE_DIR `&str`, SV_BIN `&str`, RUNSVDIR_PROC `&str`, fn `definition_path`, fn `live_path`, fn `enabled_path`, fn `supervise_stat_path`, fn `log_current_path`.
+- `crates/op-core/src/runit.rs`: Runit service-supervision paths — the single source of truth. Public: SV_DIR `&str`, RUNSVDIR_DEFAULT `&str`, SERVICE_DIR `&str`, DESKTOP_PILOT `&str`, SV_BIN `&str`, RUNSVDIR_PROC `&str`, fn `definition_path`, fn `live_path`, fn `enabled_path`, fn `supervise_stat_path`, fn `log_current_path`.
 - `crates/op-core/src/security.rs`: Core security types and access control logic Public: enum `SecurityLevel`, enum `AccessZone`, struct `NetworkConfig`, fn `trust_networks`.
 - `crates/op-core/src/self_identity.rs`: Self-Repository Identity Public: fn `get_self_repo_path`, fn `is_self_repo_configured`, struct `SelfRepositoryInfo`.
 - `crates/op-core/src/state_publisher.rs`: Public: enum `ChangeType`, trait `StatePublisher`.

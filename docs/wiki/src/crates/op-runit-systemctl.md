@@ -7,7 +7,7 @@
 | Path | `crates/op-runit-systemctl` |
 | Package | `op-runit-systemctl` |
 | Workspace member | yes |
-| Source lines | 1089 |
+| Source lines | 1186 |
 | Entry | `crates/op-runit-systemctl/src/main.rs` |
 
 ## Crate documentation

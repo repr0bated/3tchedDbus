@@ -58,11 +58,10 @@ The identity sled answers **who is calling**. The sealed operation, its admitted
 - 9. Testing strategy and release boundaries
 - 10. Assumptions and open questions
 
-## Tasks: 11 of 30 done
+## Tasks: 12 of 30 done
 
 Open tasks (first line of each, up to 20):
 
-- 12. Constrain pilot lifecycle effects inside the runit provider.
 - 13. Deliver agent-free backend administration in chat and controls.
 - 14. Implement one bounded provider codec and signature input.
 - 15. Bind both provider channels to the real door connection.
