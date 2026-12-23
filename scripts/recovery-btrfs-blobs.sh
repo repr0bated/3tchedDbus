@@ -4,22 +4,40 @@
 # The physical ublk device alone chunks disk writes.
 set -euo pipefail
 umask 077
+: "${OP_BTRFS_STAGING_RESERVE_BYTES:=0}"
+: "${OP_BTRFS_SEND_RATE:=}"
 schema='{"name":"opdbus-btrfs-send-blob","version":2,"codec":"zstd","fields":{"source_uuid":"uuid","raw_bytes":"u64","raw_sha256":"sha256","payload_bytes":"u64","payload_sha256":"sha256"}}'
 hash() { sha256sum -- "$1" | cut -d' ' -f1; }
 size() { stat -c %s -- "$1"; }
 check_ext4() { test "$(findmnt -n -o FSTYPE -T "$1")" = ext4 || { echo "Staging must be on ext4: $1" >&2; exit 1; }; }
 pack() {
-    local source="$1" dest="$2" parent work uuid stream payload header temp
+    local source="$1" dest="$2" parent work uuid stream payload header temp available reserve cap rate
     source="$(realpath -e -- "$source")"; parent="$(realpath -e -- "$(dirname "$dest")")"
     dest="$parent/$(basename "$dest")"; check_ext4 "$parent"
     test ! -e "$dest"; test "$(btrfs property get -ts "$source" ro)" = ro=true
     test -z "$(btrfs subvolume list -o "$source")" || { echo "Nested subvolumes require separate streams" >&2; exit 1; }
     uuid="$(btrfs subvolume show "$source" | awk '$1=="UUID:" {print $2; exit}')"
     [[ "$uuid" =~ ^[0-9a-f-]{36}$ ]]
+    # Staging may briefly hold two raw and two compressed copies. Bound
+    # the stream by available ext4 space and an operator-specified reserve.
+    available="$(df -B1 --output=avail "$parent" | tail -n 1 | tr -d '[:space:]')"
+    reserve="$OP_BTRFS_STAGING_RESERVE_BYTES"
+    [[ "$available" =~ ^[0-9]+$ && "$reserve" =~ ^[0-9]+$ ]]
+    (( available > reserve + 16777216 )) || { echo "Insufficient staging capacity" >&2; exit 1; }
+    cap=$(((available-reserve-16777216)/4))
+    ((cap>0))
+    if ((cap>1099511627776)); then cap=1099511627776; fi
+    rate="$OP_BTRFS_SEND_RATE"
     work="$(mktemp -d "$parent/.btrfs-blob-pack.XXXXXXXX")"
-    echo "Staging $uuid: $work" >&2
+    echo "Staging $uuid: $work (raw-stream cap $cap bytes, reserve $reserve)" >&2
     stream="$work/stream.raw"; payload="$work/payload.zst"; temp="$work/stream.blob"
-    btrfs send -f "$stream" "$source"
+    if [[ -n "$rate" ]]; then
+        command -v pv >/dev/null
+        btrfs send "$source" | pv -q -L "$rate" | head -c "$((cap+1))" > "$stream"
+    else
+        btrfs send "$source" | head -c "$((cap+1))" > "$stream"
+    fi
+    test "$(size "$stream")" -le "$cap"
     zstd -1 -T1 -q -c -- "$stream" > "$payload"
     header="$(jq -cn --argjson schema "$schema" --arg uuid "$uuid" --argjson rb "$(size "$stream")" --arg rh "$(hash "$stream")" --argjson pb "$(size "$payload")" --arg ph "$(hash "$payload")" '{schema:$schema,source_uuid:$uuid,raw_bytes:$rb,raw_sha256:$rh,payload_bytes:$pb,payload_sha256:$ph}')"
     { printf '%s\n' "$header"; cat -- "$payload"; } > "$temp"
