@@ -246,6 +246,43 @@ pub(super) fn journal_event(event: &AuditEvent) -> JournalEvent {
     }
 }
 
+// The archived Snowball v3 schema at contract 64ce8e13 and the admitted
+// signing schema at b1fe9bf0 have byte-equivalent existing field definitions.
+// The only additional state field, seal_signature, is optional. The method
+// and capability changes do not alter an already hash-bound state document.
+// Accept only this exact pair during historical projection recovery, never
+// as authorization for a new call or for any future schema.
+fn snowball_projection_pin_compatible(
+    plugin: &str,
+    contract: &str,
+    expected: &str,
+    persisted_projection: bool,
+) -> bool {
+    persisted_projection
+        && plugin == "snowball"
+        && contract == "b1fe9bf067316efcbb93c98293d29dc54106dfe2b3a8bac7002f94a59c5996e5"
+        && matches!(
+            expected,
+            "64ce8e135d30ee5a89e19a9f84b37150f6937ef132d37454a10286ab7502a6ea"
+                | "6fc459f5f4e5e547c97c89cf97a3df5add51dae26e9387f4016e29f2da42b2cf"
+        )
+}
+
+#[cfg(test)]
+#[test]
+fn snowball_historical_projection_pin_is_exact_and_recovery_only() {
+    let current = "b1fe9bf067316efcbb93c98293d29dc54106dfe2b3a8bac7002f94a59c5996e5";
+    let old = "64ce8e135d30ee5a89e19a9f84b37150f6937ef132d37454a10286ab7502a6ea";
+    let old_blob = "6fc459f5f4e5e547c97c89cf97a3df5add51dae26e9387f4016e29f2da42b2cf";
+    for expected in [old, old_blob] {
+        assert!(snowball_projection_pin_compatible("snowball", current, expected, true));
+        assert!(!snowball_projection_pin_compatible("snowball", current, expected, false));
+        assert!(!snowball_projection_pin_compatible("other", current, expected, true));
+        assert!(!snowball_projection_pin_compatible("snowball", "future", expected, true));
+    }
+    assert!(!snowball_projection_pin_compatible("snowball", current, "unknown", true));
+}
+
 impl PersistentCore {
     fn open(catalog: &Catalog, ledger_dir: PathBuf) -> Result<Self> {
         let catalog_dir = std::env::var_os("OP_BLOB_CATALOG_DIR")
@@ -744,7 +781,13 @@ impl PersistentCore {
                 || (persisted_projection
                     && plugin_id == "model_registry"
                     && contract == MODEL_REGISTRY_THREETCHED_CONTRACT
-                    && expected == MODEL_REGISTRY_CHECKPOINT_BLOB),
+                    && expected == MODEL_REGISTRY_CHECKPOINT_BLOB)
+                || snowball_projection_pin_compatible(
+                    plugin_id,
+                    &contract,
+                    expected,
+                    persisted_projection,
+                ),
             "state schema pin mismatch for {plugin_id}"
         );
         // The SHM manifest names the sealed blob by its schema hash, and the
