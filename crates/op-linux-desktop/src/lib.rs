@@ -7,3 +7,4 @@ pub mod transport;
 pub mod connector;
 pub mod session;
 pub mod revocation;
+pub mod player;

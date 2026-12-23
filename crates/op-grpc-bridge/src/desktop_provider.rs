@@ -1250,6 +1250,98 @@ pub(crate) async fn exchange(
     outcome
 }
 
+// The player reads (design §4, §8). An admitted, reserved `list` or
+// `status` goes to the connector's pinned agent; the bridge validates the
+// answer against the sealed contract and decides the receipt itself.
+
+pub(crate) fn is_player_read(plugin: &str, method: &str) -> bool {
+    plugin == op_plugins::state_plugins::media_player::PLUGIN && matches!(method, "list" | "status")
+}
+
+fn player_error(code: &str) -> RuntimeError {
+    RuntimeError::unsupported_before_effect(code.to_owned())
+}
+
+pub(crate) async fn player(ctx: &BackendContext<'_>, method: &str, args: &Value) -> Result<BackendOutcome, RuntimeError> {
+    // The same installation binding as admitted, read now.
+    let resources = crate::desktop_resources::read_own(ctx.runtime.identity_store().clone(), ctx.caller)
+        .await
+        .map_err(RuntimeError::before_effect)?;
+    let binding_revision = resources
+        .role(DesktopRole::Connector)
+        .map(|(_, binding)| binding.binding_revision)
+        .ok_or_else(|| player_error("desktop_unavailable"))?;
+    let grants = ctx.runtime.current_grants(ctx.caller).await?;
+    let deadline_ms = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0)
+        .saturating_add(EXCHANGE_LIMIT.as_millis() as u64);
+    let correlation = Correlation { binding_revision, deadline_ms, seal: ctx.resolved.schema_hash.clone() };
+    let payload = json!({ "method": method, "input": args });
+    let reply = exchange(ctx.operation_id, Kind::Request, correlation, grants, payload, Instant::now() + EXCHANGE_LIMIT)
+        .await
+        .map_err(|error| match error {
+            ExchangeError::Denied => RuntimeError::denied("denied"),
+            ExchangeError::Cancelled => RuntimeError::cancelled("cancelled"),
+            // A read has no effect to be uncertain about.
+            ExchangeError::Unavailable | ExchangeError::OutcomeUnknown => player_error("desktop_unavailable"),
+        })?;
+    let result = read_outcome(ctx.declaration, method, args, &reply).map_err(player_error)?;
+    Ok(BackendOutcome {
+        result,
+        state: BackendStateUpdate::Unchanged,
+        scope: ctx.caller.private_scope(),
+        additional: Vec::new(),
+        guard: None,
+    })
+}
+
+/// The provider's answer as the sealed contract admits it, or the closed
+/// code that the receipt reports.
+fn read_outcome(
+    declaration: &op_state_store::MethodDecl,
+    method: &str,
+    args: &Value,
+    reply: &Map<String, Value>,
+) -> Result<Value, &'static str> {
+    use op_plugins::state_plugins::media_player::{ListOutput, PlayerErrorCode, PlayerState};
+    const REJECTED: &str = "provider_rejected";
+    let outcome = reply.get("outcome").and_then(Value::as_object).filter(|outcome| outcome.len() == 1).ok_or(REJECTED)?;
+    if let Some(code) = outcome.get("error") {
+        let code: PlayerErrorCode = serde_json::from_value(code.clone()).map_err(|_| REJECTED)?;
+        let name = serde_json::to_value(code).ok().and_then(|name| name.as_str().map(str::to_owned)).ok_or(REJECTED)?;
+        return Err(match name.as_str() {
+            "invalid_input" => "invalid_input",
+            "denied" => "denied",
+            "desktop_unavailable" => "desktop_unavailable",
+            "busy" => "busy",
+            "unsupported" => "unsupported",
+            "no_active_instance" => "no_active_instance",
+            "ambiguous_target" => "ambiguous_target",
+            "stale_target" => "stale_target",
+            "too_many_choices" => "too_many_choices",
+            // An effect's uncertainty is not a read's to report.
+            _ => REJECTED,
+        });
+    }
+    let output = outcome.get("ok").cloned().ok_or(REJECTED)?;
+    crate::method_contract_admission::validate_admitted_output(declaration, &output).map_err(|_| REJECTED)?;
+    match method {
+        "list" => serde_json::from_value::<ListOutput>(output.clone())
+            .map_err(|_| REJECTED)?
+            .validate()
+            .map_err(|_| REJECTED)?,
+        "status" => {
+            let state: PlayerState = serde_json::from_value(output.clone()).map_err(|_| REJECTED)?;
+            state.validate().map_err(|_| REJECTED)?;
+            // The state of exactly the instance asked about.
+            if Some(&output["instance"]) != args.get("instance") {
+                return Err(REJECTED);
+            }
+        }
+        _ => return Err(REJECTED),
+    }
+    Ok(output)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1330,6 +1422,32 @@ mod tests {
         let mut short = record.body.clone();
         short.remove("installation_id");
         assert!(ProofClaims::parse(Subprotocol::Executor, &short).is_none());
+    }
+
+    #[test]
+    fn only_a_sealed_answer_becomes_a_player_result() {
+        let schema = op_plugins::state_plugins::media_player::media_player_schema();
+        let (list, status) = (&schema.methods["list"], &schema.methods["status"]);
+        let id = Uuid::new_v4().to_string();
+        let instance = json!({"kind": "instance", "id": id});
+        let reply = |outcome: Value| object(json!({ "outcome": outcome }));
+        let listed = json!({"choices": [{"label": "Player", "target": instance, "actions": ["status"]}]});
+        assert_eq!(read_outcome(list, "list", &json!({}), &reply(json!({"ok": listed}))), Ok(listed));
+        assert_eq!(read_outcome(list, "list", &json!({}), &reply(json!({"error": "stale_target"}))), Err("stale_target"));
+        assert_eq!(read_outcome(list, "list", &json!({}), &reply(json!({"error": "outcome_unknown"}))), Err("provider_rejected"));
+        assert_eq!(read_outcome(list, "list", &json!({}), &reply(json!({"error": "org.freedesktop.DBus.Error"}))), Err("provider_rejected"));
+        let extra = json!({"choices": [{"label": "Player", "target": instance, "actions": ["status"], "exec": "x"}]});
+        assert_eq!(read_outcome(list, "list", &json!({}), &reply(json!({"ok": extra}))), Err("provider_rejected"));
+        let state = |id: &str| json!({"instance": {"kind": "instance", "id": id}, "playback": "playing",
+            "can_control": true, "can_play": true, "can_pause": true, "can_raise": false});
+        let asked = json!({"instance": instance});
+        assert!(read_outcome(status, "status", &asked, &reply(json!({"ok": state(&id)}))).is_ok());
+        // Another instance's state, or effect flags without control, is refused.
+        let other = Uuid::new_v4().to_string();
+        assert_eq!(read_outcome(status, "status", &asked, &reply(json!({"ok": state(&other)}))), Err("provider_rejected"));
+        let mut uncontrolled = state(&id);
+        uncontrolled["can_control"] = json!(false);
+        assert_eq!(read_outcome(status, "status", &asked, &reply(json!({"ok": uncontrolled}))), Err("provider_rejected"));
     }
 
     #[test]

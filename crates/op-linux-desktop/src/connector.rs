@@ -21,6 +21,7 @@ use tokio::sync::Mutex;
 use zbus::fdo::DBusProxy;
 use zbus::names::{BusName, OwnedUniqueName};
 
+use crate::player::AgentProxy;
 use crate::revocation::Revocation;
 use crate::session::SessionWatch;
 use crate::transport::{self, CA_BUNDLE, PROOF_TIMEOUT, ProviderSocket};
@@ -376,13 +377,13 @@ async fn reconcile(policy: Arc<Policy>, revocation: Arc<Mutex<Revocation>>, runn
 
 /// Keep the app channel while consent stands. Returns only once the bridge
 /// shows the consent predates a disable.
-async fn provide(policy: &Policy, level: Level, revocation: &Mutex<Revocation>) {
+async fn provide(policy: &Policy, level: Level, revocation: &Mutex<Revocation>, agent: &AgentProxy<'_>) {
     let mut delay = Duration::from_secs(1);
     loop {
         match attach(policy, level, revocation).await {
             Ok(Attach::Held(mut socket)) => {
                 delay = Duration::from_secs(1);
-                match serve(policy, revocation, &mut socket).await {
+                match serve(policy, level, revocation, agent, &mut socket).await {
                     Ok(()) => {
                         // A backend disable, adopted durably and acknowledged.
                         socket.close().await;
@@ -400,13 +401,26 @@ async fn provide(policy: &Policy, level: Level, revocation: &Mutex<Revocation>) 
     }
 }
 
-/// The attached app channel. Revocation and cancellation are the records it
-/// carries until player operations are sealed; anything else ends it.
-/// Returns only once a backend disable is adopted and acknowledged.
-async fn serve(policy: &Policy, revocation: &Mutex<Revocation>, socket: &mut ProviderSocket) -> Result<()> {
+/// The attached app channel: admitted player work for the pinned agent,
+/// revocation and cancellation. Returns only once a backend disable is
+/// adopted and acknowledged.
+async fn serve(
+    policy: &Policy,
+    level: Level,
+    revocation: &Mutex<Revocation>,
+    agent: &AgentProxy<'_>,
+    socket: &mut ProviderSocket,
+) -> Result<()> {
     loop {
         let record = socket.receive().await?;
         match record.kind {
+            Kind::Request => {
+                let mut body = correlation(&record)?;
+                body.insert("outcome".into(), answer(policy, level, agent, &record).await);
+                let seq = socket.channel().next_seq();
+                let body = sign(socket.channel(), Kind::Result, seq, body, &policy.key)?;
+                socket.send(Kind::Result, body).await?;
+            }
             Kind::Revoke => {
                 let pair = revoke_pair(&record)?;
                 let mut held = revocation.lock().await;
@@ -424,6 +438,44 @@ async fn serve(policy: &Policy, revocation: &Mutex<Revocation>, socket: &mut Pro
             Kind::Cancel => {}
             other => bail!("the app channel carries no {} record", other.name()),
         }
+    }
+}
+
+/// The correlation fields a result echoes, exactly as the bridge sent them.
+fn correlation(record: &Record) -> Result<Map<String, Value>> {
+    ensure!(record.body.len() == 5, "a request carries correlation and payload only");
+    let mut echoed = Map::new();
+    for field in ["operation_id", "binding_revision", "deadline_ms", "seal"] {
+        let value = record.body.get(field).filter(|value| value.is_string()).with_context(|| format!("no {field}"))?;
+        echoed.insert(field.into(), value.clone());
+    }
+    Ok(echoed)
+}
+
+/// One admitted read for the agent, under this binding, consent and
+/// deadline. Anything the agent says beyond a known answer is a rejection.
+async fn answer(policy: &Policy, level: Level, agent: &AgentProxy<'_>, record: &Record) -> Value {
+    use crate::player::{Code, forwarded, relayable};
+    let refused = |code: Code| serde_json::json!({ "error": code.name() });
+    let field = |name: &str| record.body.get(name).and_then(Value::as_str).and_then(|text| wire::parse_u64(text).ok());
+    if field("binding_revision") != Some(policy.binding_revision) {
+        return refused(Code::Denied);
+    }
+    let Some(deadline) = field("deadline_ms") else { return refused(Code::InvalidInput) };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
+        .unwrap_or(u64::MAX);
+    let remaining = Duration::from_millis(deadline.saturating_sub(now)).min(Duration::from_secs(30));
+    if remaining.is_zero() || level == Level::Off {
+        return refused(Code::DesktopUnavailable);
+    }
+    let Some(request) = record.body.get("payload").and_then(forwarded) else { return refused(Code::InvalidInput) };
+    match tokio::time::timeout(remaining, agent.player(&request)).await {
+        Ok(Ok(reply)) => relayable(&reply),
+        // A read has no effect to be uncertain about.
+        _ => refused(Code::DesktopUnavailable),
     }
 }
 
@@ -573,7 +625,9 @@ async fn hold(
         let dbus = DBusProxy::new(&conn).await?;
         let mut owner = dbus.receive_name_owner_changed_with_args(&[(0, peer.sender.as_str())]).await?;
         recheck(&policy, &peer, &watch).await?;
-        let channel = provide(&policy, level, &revocation);
+        // Work reaches only this pinned agent, by its unique name.
+        let agent = AgentProxy::builder(&conn).destination(peer.sender.as_str())?.build().await?;
+        let channel = provide(&policy, level, &revocation, &agent);
         tokio::pin!(channel);
         loop {
             tokio::select! {

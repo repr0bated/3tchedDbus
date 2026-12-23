@@ -145,7 +145,7 @@
   - **Verify:** Seal round trip and pinned declaration mismatch, extra fields, raw addresses/paths/commands, invalid references, duplicate actions, invalid labels, 64 choices versus overflow, control without read and streamed-only permissions. Unsupported bus members never become methods.
   - _Requirements: 2.3–2.3b, 3.1–3.5, 5.2–5.2a, 6.3–6.5_
 
-- [ ] 20. Discover eligible players and observe current state locally.
+- [x] 20. Discover eligible players and observe current state locally.
   - **After:** 16, 18–19. **Files:** `L/{session,player}.rs`, `L/bin/op-desktop-agent.rs`, `B/{desktop_provider,runtime_platform}.rs`.
   - **Accept:** Dispatch admitted `list` and `status` through the connector to the pinned agent. Resolve trusted installed choices and running MPRIS owners on the verified session bus only. Bind unpredictable references to the association, definition revision or unique owner and process epoch. Watch replacement and loss. Read only the five R6.5 properties individually; filter unrelated signals locally. Intersect trusted support with current grants and consent. No `GetAll`, implicit activation or event cache.
   - **Verify:** Missing bus, unsupported installation, installed but inactive, two eligible instances, owner replacement, foreign reference, manual playback change and a metadata-emitting player. No fallback bus, title, URI, artwork, executable or other user's choices in any output.
