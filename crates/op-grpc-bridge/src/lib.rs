@@ -118,6 +118,7 @@ pub(crate) mod runtime_desktop;
 pub(crate) mod desktop_capacity;
 pub(crate) mod desktop_authority;
 pub(crate) mod desktop_resources;
+pub(crate) mod desktop_provider;
 #[path = "runtime_fuse.rs"]
 pub(crate) mod runtime_fuse;
 #[path = "runtime_execution_delegation.rs"]

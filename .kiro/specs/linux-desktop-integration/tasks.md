@@ -108,7 +108,7 @@
 
 ## B. Native applications — optional agent and connector
 
-- [ ] 14. Implement one bounded provider codec and signature input.
+- [x] 14. Implement one bounded provider codec and signature input.
   - **After:** 5, 9. **Files:** `Cargo.toml`, `Cargo.lock`, `crates/op-linux-desktop/Cargo.toml`, `L/{lib,wire}.rs`, `crates/op-grpc-bridge/Cargo.toml`, `B/desktop_provider.rs`.
   - **Accept:** Add the Rust 2024 member with a shared transport-only library. Implement design §3 for `3tched.app.v1` and `3tched.executor.v1`: one unfragmented binary JSON object, strict role/state/sequence/epoch checks, depth 16, 64/16 KiB total and 4 KiB control limits, smaller method bounds prevailing. Use RFC 8785 bytes of `[subprotocol, sender, connection_epoch, kind, seq, body]` excluding only the outer signature. Preserve nested signatures, decimal 64-bit strings and unpadded base64url. Reuse declared payload types.
   - **Verify:** Fixed cross-binary proof/report/release vectors, reordered keys, `u64::MAX`, overflow, duplicate fields, noncanonical numbers/bytes, invalid UTF-8, role and epoch swaps, replay, exact limits and one byte over. Reject before allocating an unbounded body.

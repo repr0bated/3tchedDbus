@@ -1,0 +1,13 @@
+[package]
+name = "op-linux-desktop"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Transport-only provider wire shared by the bridge, the desktop connector and the protected executor"
+
+[dependencies]
+base64 = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }

@@ -38,6 +38,7 @@ members = [
     "crates/op-compliance",
     "crates/op-assistant-grpc",
     "crates/op-runit-systemctl",
+    "crates/op-linux-desktop",
     "crates/op-xray-daemon",
     "crates/op-dbus-cli",
     "crates/op-chat-responder",
@@ -89,6 +90,7 @@ op-identity = { path = "crates/op-identity" }
 op-jsonrpc = { path = "crates/op-jsonrpc" }
 op-cozo-store = { path = "crates/op-cozo-store" }
 op-runit-systemctl = { path = "crates/op-runit-systemctl" }
+op-linux-desktop = { path = "crates/op-linux-desktop" }
 op-xray-daemon = { path = "crates/op-xray-daemon" }
 
 # Async

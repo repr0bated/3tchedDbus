@@ -6384,6 +6384,7 @@ dependencies = [
  "op-cozo-store",
  "op-execution-tracker",
  "op-identity",
+ "op-linux-desktop",
  "op-llm",
  "op-mcp",
  "op-network",
@@ -6544,6 +6545,16 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "op-linux-desktop"
+version = "1.0.0"
+dependencies = [
+ "base64 0.21.7",
+ "serde",
+ "serde_json",
+ "thiserror 1.0.69",
 ]
 
 [[package]]
