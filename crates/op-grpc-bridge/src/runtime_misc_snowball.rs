@@ -189,6 +189,30 @@ fn load_perspective(
         .map(Some)
 }
 
+/// The control plane's (Malkovich's) perspective key, which the host bridge
+/// signs with for itself. `None` until it has been handed over.
+pub(crate) fn control_plane_perspective() -> Result<Option<op_identity::perspective::Perspective>> {
+    let Some(control) = control_plane_wireguard()? else {
+        return Ok(None);
+    };
+    let Some((volume, wireguard)) = wireguard_identity(&op_identity::session::derive_session_id(&control))? else {
+        return Ok(None);
+    };
+    ensure!(wireguard == control, "control-plane identity volume holds another key");
+    load_perspective(&volume, &wireguard)
+}
+
+/// An identity's Decoy-signed perspective binding, to check what it signed.
+/// `None` for a caller with no WireGuard identity or no key handed over.
+pub(crate) fn identity_perspective_binding(
+    session: &str,
+) -> Result<Option<op_identity::perspective::PerspectiveBinding>> {
+    let Some((volume, wireguard)) = wireguard_identity(session)? else {
+        return Ok(None);
+    };
+    op_identity::perspective::load_binding(&volume, &decoy_trust()?, &wireguard)
+}
+
 /// What the control plane signs for a caller with no WireGuard identity: that
 /// caller and the seal together, so the signature names whom it was made for.
 fn on_behalf_payload(actor_id: &str, seal: &Seal) -> Result<Vec<u8>> {
@@ -205,21 +229,11 @@ fn sign_seal(
     operation_id: &str,
     seal: &Seal,
 ) -> Result<Option<SealSignature>> {
-    let (volume, wireguard, on_behalf_of) = match wireguard_identity(session)? {
-        Some((volume, wireguard)) => (volume, wireguard, None),
-        None => {
-            let Some(control) = control_plane_wireguard()? else {
-                return Ok(None);
-            };
-            let control_session = op_identity::session::derive_session_id(&control);
-            let Some((volume, wireguard)) = wireguard_identity(&control_session)? else {
-                return Ok(None);
-            };
-            ensure!(wireguard == control, "control-plane identity volume holds another key");
-            (volume, wireguard, Some(actor_id.to_owned()))
-        }
+    let (perspective, on_behalf_of) = match wireguard_identity(session)? {
+        Some((volume, wireguard)) => (load_perspective(&volume, &wireguard)?, None),
+        None => (control_plane_perspective()?, Some(actor_id.to_owned())),
     };
-    let Some(perspective) = load_perspective(&volume, &wireguard)? else {
+    let Some(perspective) = perspective else {
         return Ok(None);
     };
     let payload = match &on_behalf_of {

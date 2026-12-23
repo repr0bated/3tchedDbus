@@ -13,7 +13,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail, ensure};
-use ed25519_dalek::{Signer, SigningKey};
+use base64::Engine as _;
+use ed25519_dalek::{SigningKey, VerifyingKey};
 use futures::StreamExt;
 use serde_json::{Map, Value};
 use tokio::io::unix::AsyncFd;
@@ -25,7 +26,7 @@ use crate::player::AgentProxy;
 use crate::revocation::Revocation;
 use crate::session::SessionWatch;
 use crate::transport::{self, CA_BUNDLE, PROOF_TIMEOUT, ProviderSocket};
-use crate::wire::{self, Channel, Kind, Record, Sender, Subprotocol};
+use crate::wire::{self, Keys, Kind, Record, Sender, Signer, Subprotocol};
 
 pub const BUS_NAME: &str = "com.threetched.DesktopConnector";
 pub const OBJECT_PATH: &str = "/com/threetched/DesktopConnector1";
@@ -33,7 +34,9 @@ pub const OBJECT_PATH: &str = "/com/threetched/DesktopConnector1";
 /// no other program can run with it as the effective group.
 pub const AGENT_GROUP: &str = "op-desktop-agent";
 pub const ENV_DIR: &str = "/etc/op-dbus/env";
-pub const KEY_PATH: &str = "/etc/op-dbus/secrets/op-desktop-connector.key";
+/// The identity's own perspective key (its identity volume's
+/// `perspective.key`), readable only by the connector account.
+pub const KEY_PATH: &str = "/etc/op-dbus/secrets/perspective.key";
 
 /// The local access level the owner chose in the session UI.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -66,6 +69,8 @@ pub struct Policy {
     pub binding_revision: u64,
     pub door: String,
     key: SigningKey,
+    /// The control plane's perspective key: every bridge record verifies under it.
+    bridge: VerifyingKey,
 }
 
 impl Policy {
@@ -81,7 +86,13 @@ impl Policy {
             binding_revision: wire::parse_u64(&setting("OP_DESKTOP_CONNECTOR_BINDING_REVISION")?)?,
             door: setting("OP_DESKTOP_DOOR")?,
             key: signing_key(Path::new(KEY_PATH))?,
+            bridge: VerifyingKey::from_bytes(&standard32(&setting("OP_DESKTOP_BRIDGE_KEY")?, "the bridge key")?)?,
         })
+    }
+
+    /// This end's signer and the bridge key every record must verify under.
+    pub fn keys(&self) -> Keys {
+        Keys::new(Signer::from_key(self.key.clone()), self.bridge)
     }
 }
 
@@ -96,7 +107,7 @@ fn setting(name: &str) -> Result<String> {
     Ok(value.to_owned())
 }
 
-/// The connector's own resource key, readable only by its account.
+/// The identity's perspective key, readable only by the connector account.
 fn signing_key(path: &Path) -> Result<SigningKey> {
     let metadata = std::fs::symlink_metadata(path).with_context(|| format!("{} is missing", path.display()))?;
     // SAFETY: getuid has no preconditions.
@@ -104,10 +115,15 @@ fn signing_key(path: &Path) -> Result<SigningKey> {
     ensure!(metadata.is_file() && metadata.uid() == uid && metadata.mode() & 0o077 == 0,
         "{} must be private to the connector account", path.display());
     let text = std::fs::read_to_string(path)?;
-    let seed: [u8; 32] = wire::parse_bytes(text.strip_suffix('\n').unwrap_or(&text))?
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("the connector key is not a 32-byte seed"))?;
-    Ok(SigningKey::from_bytes(&seed))
+    Ok(SigningKey::from_bytes(&standard32(text.strip_suffix('\n').unwrap_or(&text), "the perspective key")?))
+}
+
+/// 32 bytes in canonical standard base64, as the identity volume keeps keys.
+fn standard32(text: &str, what: &str) -> Result<[u8; 32]> {
+    let engine = base64::engine::general_purpose::STANDARD;
+    let bytes = engine.decode(text).with_context(|| format!("{what} is not standard base64"))?;
+    ensure!(engine.encode(&bytes) == text, "{what} is not canonical base64");
+    bytes.try_into().map_err(|_| anyhow::anyhow!("{what} is not 32 bytes"))
 }
 
 fn account_uid(name: &str) -> Result<u32> {
@@ -299,14 +315,6 @@ fn floor_fields((local, remote): (u64, u64)) -> Map<String, Value> {
     body
 }
 
-/// Sign one outgoing record as this channel's `seq`-th provider record.
-pub fn sign(channel: &Channel, kind: Kind, seq: u64, mut body: Map<String, Value>, key: &SigningKey) -> Result<Map<String, Value>> {
-    let record = Record { kind, seq, body: body.clone() };
-    let input = channel.signing_input(Sender::Connector, &record)?;
-    body.insert("signature".into(), Value::String(wire::encode_bytes(&key.sign(&input).to_bytes())));
-    Ok(body)
-}
-
 /// The bridge's merged pair in its `attached` record.
 fn attached_pair(record: &Record) -> Result<(u64, u64)> {
     ensure!(record.kind == Kind::Attached, "the bridge refused the attachment");
@@ -332,11 +340,10 @@ async fn attach(policy: &Policy, level: Level, revocation: &Mutex<Revocation>) -
         .next()
         .context("the door address does not resolve")?;
     let config = transport::client_config(transport::root_store(Path::new(CA_BUNDLE))?);
-    let mut socket = ProviderSocket::connect(door, Subprotocol::App, config).await?;
+    let mut socket = ProviderSocket::connect(door, Subprotocol::App, config, policy.keys()).await?;
     let challenge = socket.challenge().await?;
     let proven = record.pair();
     let body = proof_body(&challenge, socket.exporter(), level, proven, &policy.installation_id, policy.binding_revision)?;
-    let body = sign(socket.channel(), Kind::Proof, 1, body, &policy.key)?;
     socket.send(Kind::Proof, body).await?;
     let attached = tokio::time::timeout(PROOF_TIMEOUT, socket.receive())
         .await
@@ -346,8 +353,7 @@ async fn attach(policy: &Policy, level: Level, revocation: &Mutex<Revocation>) -
     record.adopt(merged.0, merged.1)?;
     let current = merged == proven;
     if !current {
-        let ack = sign(socket.channel(), Kind::Ack, 2, floor_fields(merged), &policy.key)?;
-        socket.send(Kind::Ack, ack).await?;
+        socket.send(Kind::Ack, floor_fields(merged)).await?;
     }
     drop(record);
     if level == Level::Off || !current {
@@ -417,8 +423,6 @@ async fn serve(
             Kind::Request => {
                 let mut body = correlation(&record)?;
                 body.insert("outcome".into(), answer(policy, level, agent, &record).await);
-                let seq = socket.channel().next_seq();
-                let body = sign(socket.channel(), Kind::Result, seq, body, &policy.key)?;
                 socket.send(Kind::Result, body).await?;
             }
             Kind::Revoke => {
@@ -428,9 +432,7 @@ async fn serve(
                 held.adopt(pair.0, pair.1)?;
                 let merged = held.pair();
                 drop(held);
-                let seq = socket.channel().next_seq();
-                let ack = sign(socket.channel(), Kind::Ack, seq, floor_fields(merged), &policy.key)?;
-                socket.send(Kind::Ack, ack).await?;
+                socket.send(Kind::Ack, floor_fields(merged)).await?;
                 return Ok(());
             }
             // One operation at a time, each answered before the next record:
@@ -682,6 +684,7 @@ pub trait Connector {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wire::Channel;
     use serde_json::json;
 
     const STATUS: &str = "Name:\top-desktop-agen\nUid:\t1000\t1000\t1000\t1000\nGid:\t1000\t997\t997\t997\n\
@@ -719,35 +722,42 @@ mod tests {
 
     #[test]
     fn the_connector_signs_exactly_what_the_bridge_verifies() {
-        let mut bridge = Channel::bridge(Subprotocol::App);
-        let opening = bridge
-            .send(Kind::Challenge, json!({
-                "challenge": wire::encode_bytes(&[4; 32]), "connection_epoch": "8", "role": "connector",
-                "route_generation": "2", "session_epoch": "opaque",
-            }).as_object().unwrap().clone())
-            .unwrap();
-        let mut connector = Channel::provider(Subprotocol::App);
-        let challenge = connector.receive(&opening).unwrap();
-        let key = SigningKey::from_bytes(&[3; 32]);
-        let verify = |bridge: &Channel, record: &Record| {
-            let input = bridge.signing_input(Sender::Connector, record).unwrap();
-            let signature: [u8; 64] =
-                wire::parse_bytes(record.body["signature"].as_str().unwrap()).unwrap().try_into().unwrap();
-            key.verifying_key().verify_strict(&input, &ed25519_dalek::Signature::from_bytes(&signature)).unwrap();
+        let (bridge_key, identity) = (SigningKey::from_bytes(&[5; 32]), SigningKey::from_bytes(&[3; 32]));
+        let bridge_end = |signer: &SigningKey| {
+            Channel::bridge(Subprotocol::App, Keys::new(Signer::from_key(signer.clone()), identity.verifying_key()))
         };
+        let provider_end = |signer: &SigningKey| {
+            Channel::provider(Subprotocol::App, Keys::new(Signer::from_key(signer.clone()), bridge_key.verifying_key()))
+        };
+        let open = |bridge: &mut Channel| {
+            bridge
+                .send(Kind::Challenge, json!({
+                    "challenge": wire::encode_bytes(&[4; 32]), "connection_epoch": "8", "role": "connector",
+                    "route_generation": "2", "session_epoch": "opaque",
+                }).as_object().unwrap().clone())
+                .unwrap()
+        };
+        let mut bridge = bridge_end(&bridge_key);
+        let mut connector = provider_end(&identity);
+        let challenge = connector.receive(&open(&mut bridge)).unwrap();
         let body = proof_body(&challenge, &[6; 32], Level::Inspect, (5, 1), "inst", 7).unwrap();
-        let bytes = connector.send(Kind::Proof, sign(&connector, Kind::Proof, 1, body, &key).unwrap()).unwrap();
-        let record = bridge.receive(&bytes).unwrap();
-        verify(&bridge, &record);
+        let record = bridge.receive(&connector.send(Kind::Proof, body).unwrap()).unwrap();
         assert_eq!((&record.body["consent"], &record.body["local_floor"]), (&json!("inspect"), &json!("5")));
         assert_eq!(record.body["exporter"], wire::encode_bytes(&[6; 32]));
         // The bridge moved on: the connector adopts its pair and signs the ack.
-        let attached = bridge.send(Kind::Attached, floor_fields((5, 2))).unwrap();
-        let attached = connector.receive(&attached).unwrap();
+        let attached = connector.receive(&bridge.send(Kind::Attached, floor_fields((5, 2))).unwrap()).unwrap();
         assert_eq!(attached_pair(&attached).unwrap(), (5, 2));
-        let ack = sign(&connector, Kind::Ack, 2, floor_fields((5, 2)), &key).unwrap();
-        let ack = bridge.receive(&connector.send(Kind::Ack, ack).unwrap()).unwrap();
-        verify(&bridge, &ack);
+        let ack = bridge.receive(&connector.send(Kind::Ack, floor_fields((5, 2))).unwrap()).unwrap();
+        assert_eq!(ack.body, floor_fields((5, 2)));
+        // Any key but the identity's is refused at the proof, and any bridge
+        // key but the control plane's at the challenge.
+        let mut bridge = bridge_end(&bridge_key);
+        let mut stranger = provider_end(&SigningKey::from_bytes(&[8; 32]));
+        let challenge = stranger.receive(&open(&mut bridge)).unwrap();
+        let proof = stranger.send(Kind::Proof, proof_body(&challenge, &[6; 32], Level::Off, (0, 0), "inst", 7).unwrap()).unwrap();
+        assert!(bridge.receive(&proof).is_err());
+        let mut impostor = bridge_end(&SigningKey::from_bytes(&[9; 32]));
+        assert!(provider_end(&identity).receive(&open(&mut impostor)).is_err());
         // A challenge meant for the executor is never answered.
         let mut wrong = challenge.clone();
         wrong.body.insert("role".into(), json!("executor"));

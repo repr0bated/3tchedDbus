@@ -1,10 +1,12 @@
 //! The bridge end of the Linux provider channels (design §3). The bridge
 //! opens each channel with its own fresh challenge and epoch, and accepts a
-//! proof only as an answer to that exact challenge, once. Verifying the
-//! proof's key and bindings is the caller's, against values it derived
-//! itself; nothing in a record is trusted for them.
+//! proof only as an answer to that exact challenge, once. The channel
+//! verifies every record under the identity's perspective key and signs
+//! its own with the control plane's; checking the proof's bindings is the
+//! caller's, against values it derived itself. Nothing in a record is
+//! trusted for them.
 
-use op_linux_desktop::wire::{self, Channel, Kind, Record, Subprotocol, WireError};
+use op_linux_desktop::wire::{self, Channel, Keys, Kind, Record, Signer, Subprotocol, WireError};
 use serde_json::{Map, Value, json};
 
 pub(crate) const CHALLENGE_BYTES: usize = 32;
@@ -21,13 +23,14 @@ impl ProviderHandshake {
         protocol: Subprotocol,
         epoch: u64,
         bindings: Map<String, Value>,
+        keys: Keys,
     ) -> anyhow::Result<(Self, Vec<u8>)> {
         let mut challenge = [0u8; CHALLENGE_BYTES];
         rustls::crypto::aws_lc_rs::default_provider()
             .secure_random
             .fill(&mut challenge)
             .map_err(|_| anyhow::anyhow!("no secure randomness for a provider challenge"))?;
-        Self::with_challenge(protocol, epoch, challenge, bindings)
+        Self::with_challenge(protocol, epoch, challenge, bindings, keys)
     }
 
     fn with_challenge(
@@ -35,8 +38,9 @@ impl ProviderHandshake {
         epoch: u64,
         challenge: [u8; CHALLENGE_BYTES],
         bindings: Map<String, Value>,
+        keys: Keys,
     ) -> anyhow::Result<(Self, Vec<u8>)> {
-        let mut channel = Channel::bridge(protocol);
+        let mut channel = Channel::bridge(protocol, keys);
         let mut body = bindings;
         body.insert("challenge".into(), Value::String(wire::encode_bytes(&challenge)));
         body.insert("connection_epoch".into(), Value::String(epoch.to_string()));
@@ -44,21 +48,20 @@ impl ProviderHandshake {
         Ok((Self { channel, challenge }, bytes))
     }
 
-    /// The provider's proof, checked as the one answer to this challenge,
-    /// with the exact bytes its signature must cover.
-    pub(crate) fn proof(&mut self, bytes: &[u8]) -> Result<(Record, Vec<u8>), WireError> {
+    /// The provider's proof, signed under the role's key and checked as the
+    /// one answer to this challenge.
+    pub(crate) fn proof(&mut self, bytes: &[u8]) -> Result<Record, WireError> {
         let mut probe = self.channel.clone();
         let record = probe.receive(bytes)?;
         let echoed = match record.body.get("challenge") {
             Some(Value::String(text)) => wire::parse_bytes(text)?,
             _ => return Err(WireError::Shape),
         };
-        if echoed != self.challenge || !matches!(record.body.get("signature"), Some(Value::String(_))) {
+        if echoed != self.challenge {
             return Err(WireError::Shape);
         }
-        let input = probe.signing_input(probe.protocol().provider(), &record)?;
         self.channel = probe;
-        Ok((record, input))
+        Ok(record)
     }
 
     /// Completes the handshake once the caller verified the proof.
@@ -81,9 +84,6 @@ fn object(value: Value) -> Map<String, Value> {
 // it leaves nothing to retry on that connection.
 
 use std::collections::HashMap;
-use std::io::Read as _;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
-use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::Instant;
@@ -106,9 +106,10 @@ pub(crate) const PLUGIN: &str = "browser_carrier";
 pub(crate) const BEGIN: &str = "begin_provider_attachment";
 pub(crate) const COMPLETE: &str = "complete_provider_attachment";
 pub(crate) const ACKNOWLEDGE: &str = "acknowledge_provider_revocation";
-/// Root-owned public keys named by a role binding's `ed25519:<name>`
-/// verifier, provisioned with the installation binding, never from a socket.
-pub(crate) const VERIFIER_DIR: &str = "/etc/op-dbus/desktop-verifiers";
+/// A role binding's verifier names the identity's own perspective key as
+/// `perspective:<standard base64>`. The key itself is read from the identity
+/// volume's Decoy-signed binding, never from a socket.
+const VERIFIER_PREFIX: &str = "perspective:";
 
 pub(crate) fn is_attachment(plugin: &str, method: &str) -> bool {
     plugin == PLUGIN && matches!(method, BEGIN | COMPLETE | ACKNOWLEDGE)
@@ -170,8 +171,6 @@ pub(crate) struct Attached {
     floors: Option<(u64, u64)>,
     reserves: bool,
     expect_ack: bool,
-    /// The role's pinned verifier, read once at attachment.
-    key: ed25519_dalek::VerifyingKey,
     /// The route generation this attachment and its work are bound to.
     generation: u64,
     /// The door's one relay of this channel's records.
@@ -279,32 +278,20 @@ async fn trusted_binding(ctx: &BackendContext<'_>, protocol: Subprotocol) -> Res
         .ok_or_else(|| denied("this installation has no trusted binding for the provider role"))
 }
 
-/// The pinned public key a binding's verifier names. The directory and the
-/// file must be root-owned and not writable by anyone else.
-fn verifying_key(reference: &str) -> anyhow::Result<ed25519_dalek::VerifyingKey> {
+/// The keys for one provider channel: the bridge signs with the control
+/// plane's perspective key, and the provider's records must verify under the
+/// caller identity's own, which the role binding pins.
+fn role_keys(caller: &VerifiedCaller, binding: &Binding) -> anyhow::Result<Keys> {
     use anyhow::Context as _;
-    let name = reference.strip_prefix("ed25519:").context("the verifier is not an Ed25519 reference")?;
-    anyhow::ensure!(
-        !name.is_empty() && name.len() <= 128 && !name.starts_with('.')
-            && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')),
-        "invalid verifier name"
+    let pinned = binding.verifier.strip_prefix(VERIFIER_PREFIX).context("the verifier is not a perspective key")?;
+    let identity = crate::runtime_misc::identity_perspective_binding(&caller.session_id)?
+        .context("the identity has no perspective key")?;
+    anyhow::ensure!(identity.perspective_pubkey_base64() == pinned, "the role binding pins another perspective key");
+    let bridge = Arc::new(
+        crate::runtime_misc::control_plane_perspective()?
+            .context("the bridge has no perspective key to sign with")?,
     );
-    let directory = std::fs::symlink_metadata(VERIFIER_DIR)?;
-    anyhow::ensure!(directory.is_dir() && directory.uid() == 0 && directory.mode() & 0o022 == 0,
-        "the verifier directory is not root-owned");
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(Path::new(VERIFIER_DIR).join(name))?;
-    let metadata = file.metadata()?;
-    anyhow::ensure!(metadata.is_file() && metadata.uid() == 0 && metadata.mode() & 0o022 == 0,
-        "the verifier key is not root-owned");
-    let mut text = String::new();
-    file.take(256).read_to_string(&mut text)?;
-    let key: [u8; 32] = wire::parse_bytes(text.strip_suffix('\n').unwrap_or(&text))?
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("the verifier key is not 32 bytes"))?;
-    Ok(ed25519_dalek::VerifyingKey::from_bytes(&key)?)
+    Ok(Keys::new(Signer::new(move |message| bridge.sign_provider_record(message).ok()), identity.perspective_pubkey))
 }
 
 /// What a proof must state, exactly: the challenge, its role, the exporter
@@ -318,7 +305,6 @@ struct ProofClaims {
     binding_revision: u64,
     consent: Option<Consent>,
     floors: Option<(u64, u64)>,
-    signature: [u8; 64],
 }
 
 impl ProofClaims {
@@ -326,7 +312,7 @@ impl ProofClaims {
         let app = matches!(protocol, Subprotocol::App);
         let mut fields = vec![
             "challenge", "role", "exporter", "route_generation", "session_epoch",
-            "installation_id", "binding_revision", "signature",
+            "installation_id", "binding_revision",
         ];
         if app {
             fields.extend(["consent", "local_floor", "remote_floor"]);
@@ -350,7 +336,6 @@ impl ProofClaims {
             } else {
                 None
             },
-            signature: wire::parse_bytes(text("signature")?).ok()?.try_into().ok()?,
         })
     }
 }
@@ -451,6 +436,7 @@ async fn begin(ctx: &BackendContext<'_>, carrier: &Arc<DecisionCarrier>, args: &
         *state = Some(Attachment::Spent);
     }
     let binding = trusted_binding(ctx, protocol).await?;
+    let keys = role_keys(ctx.caller, &binding).map_err(|_| denied("the provider role keys are unavailable"))?;
     let route_generation = carrier.lease().generation();
     let session_epoch = session_epoch(ctx.caller);
     let bindings = object(json!({
@@ -458,7 +444,7 @@ async fn begin(ctx: &BackendContext<'_>, carrier: &Arc<DecisionCarrier>, args: &
         "route_generation": route_generation.to_string(),
         "session_epoch": session_epoch,
     }));
-    let (handshake, challenge) = ProviderHandshake::open(protocol, next_epoch(), bindings)
+    let (handshake, challenge) = ProviderHandshake::open(protocol, next_epoch(), bindings, keys)
         .map_err(RuntimeError::before_effect)?;
     let id = Uuid::new_v4();
     let mut state = carrier.provider().lock().map_err(|_| denied("provider state unavailable"))?;
@@ -504,7 +490,8 @@ async fn complete(ctx: &BackendContext<'_>, carrier: &Arc<DecisionCarrier>, args
         .filter(|exporter| exporter.len() == EXPORTER_BYTES)
         .ok_or_else(|| denied("the door exporter is malformed"))?;
     let proof = wire::parse_bytes(&input.proof).map_err(|_| denied("the provider proof is malformed"))?;
-    let (record, signed) = handshake.proof(&proof).map_err(|_| denied("the provider proof does not answer this challenge"))?;
+    let record = handshake.proof(&proof)
+        .map_err(|_| denied("the provider proof does not answer this challenge under the identity's key"))?;
     let claims = ProofClaims::parse(protocol, &record.body).ok_or_else(|| denied("the provider proof is malformed"))?;
     if claims.exporter != exporter || claims.route_generation != route_generation
         || claims.session_epoch != session_epoch || claims.installation_id != binding.installation_id
@@ -516,10 +503,6 @@ async fn complete(ctx: &BackendContext<'_>, carrier: &Arc<DecisionCarrier>, args
     if trusted_binding(ctx, protocol).await? != binding {
         return Err(denied("the provider binding changed"));
     }
-    let key = verifying_key(&binding.verifier).map_err(|_| denied("the provider role verifier is unavailable"))?;
-    key.verify_strict(&signed, &ed25519_dalek::Signature::from_bytes(&claims.signature))
-        .map_err(|_| denied("the provider proof signature is invalid"))?;
-    let verifier = key;
     // The connector's proven pair is merged durably before anything is said back.
     let mut reply = Map::new();
     let (floors, current) = match claims.floors {
@@ -559,7 +542,6 @@ async fn complete(ctx: &BackendContext<'_>, carrier: &Arc<DecisionCarrier>, args
             floors,
             reserves,
             expect_ack,
-            key: verifier,
             generation: route_generation,
             stream: None,
             in_flight: None,
@@ -582,7 +564,7 @@ async fn complete(ctx: &BackendContext<'_>, carrier: &Arc<DecisionCarrier>, args
 async fn acknowledge(ctx: &BackendContext<'_>, carrier: &Arc<DecisionCarrier>, args: &Value) -> Result<Value, RuntimeError> {
     let input: AcknowledgeProviderRevocationInput = parse(args)?;
     let bytes = wire::parse_bytes(&input.ack).map_err(|_| denied("the acknowledgement is malformed"))?;
-    let (binding, pair, signed, signature) = {
+    let (binding, pair) = {
         let mut state = carrier.provider().lock().map_err(|_| denied("provider state unavailable"))?;
         let Some(Attachment::Attached(attached)) = state.as_mut() else {
             return Err(denied("no provider attachment on this connection"));
@@ -592,35 +574,28 @@ async fn acknowledge(ctx: &BackendContext<'_>, carrier: &Arc<DecisionCarrier>, a
         }
         // One answer, whatever it says.
         attached.expect_ack = false;
-        let record = attached.channel.receive(&bytes).map_err(|_| denied("the acknowledgement is malformed"))?;
-        let signed = attached.channel.signing_input(attached.protocol.provider(), &record)
-            .map_err(|_| denied("the acknowledgement is malformed"))?;
-        let (pair, signature) = (record.kind == Kind::Ack)
+        let record = attached.channel.receive(&bytes)
+            .map_err(|_| denied("the acknowledgement is malformed or not signed by the identity"))?;
+        let pair = (record.kind == Kind::Ack)
             .then(|| acknowledged_pair(&record.body))
             .flatten()
             .ok_or_else(|| denied("the acknowledgement is malformed"))?;
         if attached.floors != Some(pair) {
             return Err(denied("the acknowledgement names another revocation pair"));
         }
-        (attached.binding.clone(), pair, signed, signature)
+        (attached.binding.clone(), pair)
     };
-    let key = verifying_key(&binding.verifier).map_err(|_| denied("the provider role verifier is unavailable"))?;
-    key.verify_strict(&signed, &ed25519_dalek::Signature::from_bytes(&signature))
-        .map_err(|_| denied("the acknowledgement signature is invalid"))?;
     reconcile(ctx, &binding, pair.0, pair.1, true).await?;
     serde_json::to_value(AcknowledgeProviderRevocationOutput { acknowledged: true })
         .map_err(|error| RuntimeError::before_effect(error.into()))
 }
 
-fn acknowledged_pair(body: &Map<String, Value>) -> Option<((u64, u64), [u8; 64])> {
-    if body.len() != 3 {
+fn acknowledged_pair(body: &Map<String, Value>) -> Option<(u64, u64)> {
+    if body.len() != 2 {
         return None;
     }
     let text = |name: &str| body.get(name)?.as_str();
-    Some((
-        (wire::parse_u64(text("local_floor")?).ok()?, wire::parse_u64(text("remote_floor")?).ok()?),
-        wire::parse_bytes(text("signature")?).ok()?.try_into().ok()?,
-    ))
+    Some((wire::parse_u64(text("local_floor")?).ok()?, wire::parse_u64(text("remote_floor")?).ok()?))
 }
 
 /// The durable merge or acknowledgement in the caller's own binding.
@@ -891,13 +866,6 @@ impl ProviderStream {
             return Err(());
         }
         let record = attached.channel.receive(bytes).map_err(|_| ())?;
-        let signed = attached.channel.signing_input(attached.protocol.provider(), &record).map_err(|_| ())?;
-        let signature: [u8; 64] = record.body.get("signature")
-            .and_then(Value::as_str)
-            .and_then(|text| wire::parse_bytes(text).ok())
-            .and_then(|bytes| bytes.try_into().ok())
-            .ok_or(())?;
-        attached.key.verify_strict(&signed, &ed25519_dalek::Signature::from_bytes(&signature)).map_err(|_| ())?;
         match record.kind {
             Kind::Result | Kind::Ready => {
                 let waiting = attached.in_flight.as_mut().and_then(|flight| flight.waiting.take()).ok_or(())?;
@@ -908,7 +876,7 @@ impl ProviderStream {
                 Ok(())
             }
             Kind::Ack => {
-                let (pair, _) = acknowledged_pair(&record.body).ok_or(())?;
+                let pair = acknowledged_pair(&record.body).ok_or(())?;
                 if !attached.expect_ack || attached.floors != Some(pair) {
                     return Err(());
                 }
@@ -1367,12 +1335,22 @@ fn read_outcome(
 mod tests {
     use super::*;
 
+    fn test_keys() -> (Keys, Keys) {
+        let bridge = ed25519_dalek::SigningKey::from_bytes(&[11; 32]);
+        let provider = ed25519_dalek::SigningKey::from_bytes(&[12; 32]);
+        (
+            Keys::new(Signer::from_key(bridge.clone()), provider.verifying_key()),
+            Keys::new(Signer::from_key(provider), bridge.verifying_key()),
+        )
+    }
+
     #[test]
     fn a_proof_answers_only_this_challenge_and_only_once() {
         let challenge = [9u8; CHALLENGE_BYTES];
+        let (bridge_keys, connector_keys) = test_keys();
         let (mut bridge, opening) =
-            ProviderHandshake::with_challenge(Subprotocol::App, 11, challenge, Map::new()).unwrap();
-        let mut connector = Channel::provider(Subprotocol::App);
+            ProviderHandshake::with_challenge(Subprotocol::App, 11, challenge, Map::new(), bridge_keys).unwrap();
+        let mut connector = Channel::provider(Subprotocol::App, connector_keys);
         let received = connector.receive(&opening).unwrap();
         assert_eq!(received.body["challenge"], wire::encode_bytes(&challenge));
         let answer = |connector: &mut Channel, echoed: &[u8]| {
@@ -1380,16 +1358,22 @@ mod tests {
                 .clone()
                 .send(
                     Kind::Proof,
-                    object(json!({"challenge": wire::encode_bytes(echoed), "signature": wire::encode_bytes(&[1; 64])})),
+                    object(json!({"challenge": wire::encode_bytes(echoed)})),
                 )
                 .unwrap()
         };
         // Another channel's challenge is refused and consumes nothing.
         assert!(bridge.proof(&answer(&mut connector, &[8; CHALLENGE_BYTES])).is_err());
+        // So is a proof under any key but the identity's.
+        let other = ed25519_dalek::SigningKey::from_bytes(&[13; 32]);
+        let bridge_key = ed25519_dalek::SigningKey::from_bytes(&[11; 32]).verifying_key();
+        let mut stranger = Channel::provider(Subprotocol::App, Keys::new(Signer::from_key(other), bridge_key));
+        stranger.receive(&opening).unwrap();
+        assert!(bridge.proof(&answer(&mut stranger, &challenge)).is_err());
         let proof = answer(&mut connector, &challenge);
-        let (record, input) = bridge.proof(&proof).unwrap();
+        let record = bridge.proof(&proof).unwrap();
         assert_eq!(record.kind, Kind::Proof);
-        assert!(String::from_utf8(input).unwrap().starts_with(r#"["3tched.app.v1","connector","11","proof","1",{"challenge""#));
+        assert!(!record.body.contains_key("signature"));
         // The same proof cannot be accepted twice.
         assert!(bridge.proof(&proof).is_err());
         let (_, attached) = bridge.attach(Map::new()).unwrap();
@@ -1399,42 +1383,29 @@ mod tests {
 
     #[test]
     fn challenges_are_fresh() {
-        let (first, _) = ProviderHandshake::open(Subprotocol::Executor, 1, Map::new()).unwrap();
-        let (second, _) = ProviderHandshake::open(Subprotocol::Executor, 1, Map::new()).unwrap();
+        let (first, _) = ProviderHandshake::open(Subprotocol::Executor, 1, Map::new(), test_keys().0).unwrap();
+        let (second, _) = ProviderHandshake::open(Subprotocol::Executor, 1, Map::new(), test_keys().0).unwrap();
         assert_ne!(first.challenge, second.challenge);
     }
 
     #[test]
     fn a_signed_proof_binds_the_door_exporter_and_role() {
-        use ed25519_dalek::{Signer, SigningKey};
         let challenge = [5u8; CHALLENGE_BYTES];
         let bindings = object(json!({"role": "executor", "route_generation": "4", "session_epoch": "e"}));
+        let (bridge_keys, executor_keys) = test_keys();
         let (mut bridge, opening) =
-            ProviderHandshake::with_challenge(Subprotocol::Executor, 3, challenge, bindings).unwrap();
-        let mut executor = Channel::provider(Subprotocol::Executor);
+            ProviderHandshake::with_challenge(Subprotocol::Executor, 3, challenge, bindings, bridge_keys).unwrap();
+        let mut executor = Channel::provider(Subprotocol::Executor, executor_keys);
         executor.receive(&opening).unwrap();
-        let key = SigningKey::from_bytes(&[7u8; 32]);
         let body = object(json!({
             "challenge": wire::encode_bytes(&challenge), "role": "executor",
             "exporter": wire::encode_bytes(&[2u8; EXPORTER_BYTES]), "route_generation": "4",
             "session_epoch": "e", "installation_id": "inst", "binding_revision": "9",
         }));
-        let sign = |signature: &[u8]| {
-            let mut body = body.clone();
-            body.insert("signature".into(), Value::String(wire::encode_bytes(signature)));
-            executor.clone().send(Kind::Proof, body).unwrap()
-        };
-        // The signed bytes exclude the signature, so a probe yields them.
-        let (_, input) = bridge.clone().proof(&sign(&[0; 64])).unwrap();
-        let signature = key.sign(&input).to_bytes();
-        let (record, signed) = bridge.proof(&sign(&signature)).unwrap();
-        assert_eq!(signed, input);
+        let record = bridge.proof(&executor.send(Kind::Proof, body).unwrap()).unwrap();
         let claims = ProofClaims::parse(Subprotocol::Executor, &record.body).unwrap();
         assert_eq!(claims.exporter, [2u8; EXPORTER_BYTES]);
         assert_eq!((claims.route_generation, claims.binding_revision), (4, 9));
-        key.verifying_key()
-            .verify_strict(&signed, &ed25519_dalek::Signature::from_bytes(&claims.signature))
-            .unwrap();
         // Never one role's proof for the other, and never a partial one.
         let mut connector = record.body.clone();
         connector.insert("role".into(), json!("connector"));
@@ -1482,16 +1453,17 @@ mod tests {
     }
 
     #[test]
-    fn verifier_names_cannot_leave_the_pinned_directory() {
-        for reference in ["ed25519:../x", "ed25519:.hidden", "ed25519:", "rsa:key", "ed25519:a/b"] {
-            assert!(verifying_key(reference).is_err());
+    fn a_role_binding_names_only_a_perspective_key() {
+        let caller = crate::runtime::caller_fixture();
+        for verifier in ["ed25519:executor", "perspective", "", "rsa:key"] {
+            let binding = Binding { installation_id: "inst".into(), binding_revision: 1, verifier: verifier.into() };
+            assert!(role_keys(&caller, &binding).is_err());
         }
     }
 
     mod live {
         use super::*;
         use _3tched_fs::fuse_fs::BoundDuplexStream as _;
-        use ed25519_dalek::{Signer as _, SigningKey};
 
         fn caller() -> VerifiedCaller {
             let mut caller = crate::runtime::caller_fixture();
@@ -1505,34 +1477,32 @@ mod tests {
             caller: &VerifiedCaller,
             consent: Consent,
             acked: Arc<Mutex<Vec<(u64, u64)>>>,
-        ) -> (Arc<DecisionCarrier>, ProviderStream, Channel, SigningKey) {
+        ) -> (Arc<DecisionCarrier>, ProviderStream, Channel) {
             let routes: &'static crate::browser_route_generation::Registry =
                 Box::leak(Box::new(crate::browser_route_generation::Registry::new()));
             let fingerprint = crate::browser_route_generation::ExactBindingFingerprint::from_bytes([1; 32]);
             let lease = routes.replace(&caller.session_id, fingerprint, i64::MAX).unwrap();
             let carrier = DecisionCarrier::new(caller, lease);
+            let (bridge_keys, connector_keys) = test_keys();
             let (mut handshake, opening) =
-                ProviderHandshake::with_challenge(Subprotocol::App, 31, [4; CHALLENGE_BYTES], Map::new()).unwrap();
-            let mut connector = Channel::provider(Subprotocol::App);
+                ProviderHandshake::with_challenge(Subprotocol::App, 31, [4; CHALLENGE_BYTES], Map::new(), bridge_keys).unwrap();
+            let mut connector = Channel::provider(Subprotocol::App, connector_keys);
             connector.receive(&opening).unwrap();
             let proof = connector.send(Kind::Proof, object(json!({
                 "challenge": wire::encode_bytes(&[4; CHALLENGE_BYTES]),
-                "signature": wire::encode_bytes(&[0; 64]),
             }))).unwrap();
             handshake.proof(&proof).unwrap();
             let (channel, attached) = handshake.attach(Map::new()).unwrap();
             connector.receive(&attached).unwrap();
-            let key = SigningKey::from_bytes(&[6; 32]);
             *carrier.provider().lock().unwrap() = Some(Attachment::Attached(Attached {
                 id: Uuid::new_v4(),
                 protocol: Subprotocol::App,
                 channel,
-                binding: Binding { installation_id: "inst".into(), binding_revision: 9, verifier: "ed25519:test".into() },
+                binding: Binding { installation_id: "inst".into(), binding_revision: 9, verifier: "perspective:test".into() },
                 consent: Some(consent),
                 floors: Some((1, 1)),
                 reserves: true,
                 expect_ack: false,
-                key: key.verifying_key(),
                 generation: carrier.lease().generation(),
                 stream: None,
                 in_flight: None,
@@ -1541,7 +1511,7 @@ mod tests {
             SLOTS.lock().unwrap().insert(slot_key(caller, Subprotocol::App), Arc::downgrade(&carrier));
             let sink: AckSink = Arc::new(move |acknowledged: Acknowledged| acked.lock().unwrap().push(acknowledged.pair));
             let stream = attach_stream(caller, Subprotocol::App, 512 * 1024, sink).unwrap();
-            (carrier, stream, connector, key)
+            (carrier, stream, connector)
         }
 
         fn sent(stream: &ProviderStream) -> Vec<u8> {
@@ -1552,10 +1522,7 @@ mod tests {
             record
         }
 
-        fn signed(connector: &mut Channel, key: &SigningKey, kind: Kind, mut body: Map<String, Value>) -> Vec<u8> {
-            let record = Record { kind, seq: connector.next_seq(), body: body.clone() };
-            let input = connector.signing_input(op_linux_desktop::wire::Sender::Connector, &record).unwrap();
-            body.insert("signature".into(), json!(wire::encode_bytes(&key.sign(&input).to_bytes())));
+        fn signed(connector: &mut Channel, kind: Kind, body: Map<String, Value>) -> Vec<u8> {
             let bytes = connector.send(kind, body).unwrap();
             let mut framed = (bytes.len() as u32).to_be_bytes().to_vec();
             framed.extend(bytes);
@@ -1587,7 +1554,7 @@ mod tests {
         #[tokio::test]
         async fn egress_rechecks_both_grants() {
             let caller = caller();
-            let (_carrier, stream, _, _) = attach(&caller, Consent::Control, Default::default());
+            let (_carrier, stream, _) = attach(&caller, Consent::Control, Default::default());
             let operation = Uuid::new_v4();
             let _reservation = reserve(&caller, Subprotocol::App, true, operation).unwrap();
             let control_only = [crate::desktop_resources::NATIVE_CONTROL_CAPABILITY.to_owned()].into_iter().collect();
@@ -1601,7 +1568,7 @@ mod tests {
         #[test]
         fn admission_needs_both_grants_for_an_effect() {
             let caller = caller();
-            let (_carrier, _stream, _, _) = attach(&caller, Consent::Control, Default::default());
+            let (_carrier, _stream, _) = attach(&caller, Consent::Control, Default::default());
             let read_only: std::collections::HashSet<String> =
                 [crate::desktop_resources::NATIVE_READ_CAPABILITY.to_owned()].into_iter().collect();
             let control = Some(crate::desktop_resources::NATIVE_CONTROL_CAPABILITY);
@@ -1617,7 +1584,7 @@ mod tests {
         #[test]
         fn a_second_simultaneous_call_is_busy_and_old_references_die_with_their_attachment() {
             let caller = caller();
-            let (carrier, _stream, _, _) = attach(&caller, Consent::Control, Default::default());
+            let (carrier, _stream, _) = attach(&caller, Consent::Control, Default::default());
             let first = reserve(&caller, Subprotocol::App, true, Uuid::new_v4()).unwrap();
             assert_eq!(reserve(&caller, Subprotocol::App, false, Uuid::new_v4()).err(), Some(Refusal::Busy));
             drop(first);
@@ -1626,7 +1593,7 @@ mod tests {
             // A reconnection ends the old connection and attaches anew; the
             // old reservation cannot reach the new channel.
             carrier.end();
-            let (_replacement, _new_stream, _, _) = attach(&caller, Consent::Inspect, Default::default());
+            let (_replacement, _new_stream, _) = attach(&caller, Consent::Inspect, Default::default());
             let outcome = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
                 .block_on(exchange(held, Kind::Request, correlation(), granted(), json!({}), Instant::now() + Duration::from_secs(1)));
             assert_eq!(outcome, Err(ExchangeError::Unavailable));
@@ -1638,7 +1605,7 @@ mod tests {
         #[tokio::test]
         async fn one_signed_echoing_result_answers_one_request() {
             let caller = caller();
-            let (_carrier, stream, mut connector, key) = attach(&caller, Consent::Control, Default::default());
+            let (_carrier, stream, mut connector) = attach(&caller, Consent::Control, Default::default());
             let operation = Uuid::new_v4();
             let reservation = reserve(&caller, Subprotocol::App, true, operation).unwrap();
             let pending = tokio::spawn(exchange(
@@ -1651,7 +1618,7 @@ mod tests {
             let mut body = request.body.clone();
             body.remove("payload");
             body.insert("outcome".into(), json!({"players": []}));
-            let framed = signed(&mut connector, &key, Kind::Result, body.clone());
+            let framed = signed(&mut connector, Kind::Result, body.clone());
             // Records may arrive split across writes.
             let (head, tail) = framed.split_at(7);
             assert_eq!(stream.write(head).unwrap(), head.len());
@@ -1659,7 +1626,7 @@ mod tests {
             let result = pending.await.unwrap().unwrap();
             assert_eq!(result["outcome"], json!({"players": []}));
             // A second answer to the same request ends the channel.
-            assert!(stream.write(&signed(&mut connector, &key, Kind::Result, body)).is_err());
+            assert!(stream.write(&signed(&mut connector, Kind::Result, body)).is_err());
             assert!(live_consent(&caller).is_none());
             drop(reservation);
         }
@@ -1667,7 +1634,7 @@ mod tests {
         #[tokio::test]
         async fn a_stalled_exchange_ends_at_its_deadline_and_retires_the_channel() {
             let caller = caller();
-            let (_carrier, stream, mut connector, _) = attach(&caller, Consent::Control, Default::default());
+            let (_carrier, stream, mut connector) = attach(&caller, Consent::Control, Default::default());
             let operation = Uuid::new_v4();
             let _reservation = reserve(&caller, Subprotocol::App, true, operation).unwrap();
             let outcome = exchange(operation, Kind::Request, correlation(), granted(), json!({}), Instant::now() + Duration::from_millis(30)).await;
@@ -1681,7 +1648,7 @@ mod tests {
         #[tokio::test]
         async fn cancellation_interrupts_a_waiting_exchange() {
             let caller = caller();
-            let (_carrier, stream, _, _) = attach(&caller, Consent::Control, Default::default());
+            let (_carrier, stream, _) = attach(&caller, Consent::Control, Default::default());
             let early = Uuid::new_v4();
             let reservation = reserve(&caller, Subprotocol::App, true, early).unwrap();
             assert!(cancel(early));
@@ -1704,7 +1671,7 @@ mod tests {
         fn a_backend_disable_fences_then_revokes_and_takes_one_acknowledgement() {
             let caller = caller();
             let acked = Arc::new(Mutex::new(Vec::new()));
-            let (carrier, stream, mut connector, key) = attach(&caller, Consent::Control, acked.clone());
+            let (carrier, stream, mut connector) = attach(&caller, Consent::Control, acked.clone());
             assert_eq!(live_consent(&caller), Some(Consent::Control));
             let fenced = fence_connector(&caller).unwrap();
             assert!(Arc::ptr_eq(&fenced, &carrier));
@@ -1715,8 +1682,8 @@ mod tests {
             assert_eq!(revoke.kind, Kind::Revoke);
             assert_eq!(revoke.body["remote_floor"], "2");
             // An acknowledgement of another pair is refused and ends the relay.
-            let wrong = signed(&mut connector.clone(), &key, Kind::Ack, floor_fields((1, 1)));
-            let ack = signed(&mut connector, &key, Kind::Ack, floor_fields((1, 2)));
+            let wrong = signed(&mut connector.clone(), Kind::Ack, floor_fields((1, 1)));
+            let ack = signed(&mut connector, Kind::Ack, floor_fields((1, 2)));
             assert_eq!(stream.write(&ack).unwrap(), ack.len());
             assert_eq!(*acked.lock().unwrap(), vec![(1, 2)]);
             assert_eq!(stream.read(&mut [0; 8]).unwrap(), 0);

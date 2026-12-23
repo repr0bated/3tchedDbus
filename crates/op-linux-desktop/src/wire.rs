@@ -7,18 +7,70 @@
 //! bytes are unpadded base64url; JSON numbers are not accepted at all, so a
 //! value can never be rounded. Signed bytes are the RFC 8785 canonical form
 //! of `[subprotocol, sender, connection_epoch, kind, seq, body]` with only
-//! the outer `body.signature` removed.
+//! the outer `body.signature` removed. Every record is signed, over
+//! `PKP1 || u32le(len) || those bytes`, with the sender's perspective key; a
+//! received record is handed on only once it verifies, without its signature.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::de::{DeserializeSeed, Error as _, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
 use std::fmt;
+use std::sync::Arc;
+
+use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
 
 /// Deepest container nesting accepted, counting the outer object as 1.
 pub const MAX_DEPTH: usize = 16;
 /// Handshake, revocation and cancellation records, envelope included.
 pub const CONTROL_LIMIT: usize = 4 * 1024;
+/// Prefix of every record signature. The same perspective key also signs
+/// ledger seals (`PKS1`); the prefix keeps the two apart.
+pub const SIGNATURE_DOMAIN: &[u8; 4] = b"PKP1";
+
+/// The bytes actually signed for a record: `PKP1 || u32le(len) || input`.
+pub fn signed_message(input: &[u8]) -> Vec<u8> {
+    let mut message = Vec::with_capacity(8 + input.len());
+    message.extend_from_slice(SIGNATURE_DOMAIN);
+    message.extend_from_slice(&(input.len() as u32).to_le_bytes());
+    message.extend_from_slice(input);
+    message
+}
+
+/// Signs this end's records: the bridge with the control plane's
+/// perspective key, a provider with the identity's.
+#[derive(Clone)]
+pub struct Signer(Arc<dyn Fn(&[u8]) -> Option<[u8; 64]> + Send + Sync>);
+
+impl Signer {
+    pub fn new(sign: impl Fn(&[u8]) -> Option<[u8; 64]> + Send + Sync + 'static) -> Self {
+        Self(Arc::new(sign))
+    }
+
+    pub fn from_key(key: SigningKey) -> Self {
+        Self::new(move |message| Some(key.sign(message).to_bytes()))
+    }
+}
+
+/// This end's signer and the one key its peer's records verify under.
+/// There is no unsigned channel.
+#[derive(Clone)]
+pub struct Keys {
+    signer: Signer,
+    peer: VerifyingKey,
+}
+
+impl Keys {
+    pub fn new(signer: Signer, peer: VerifyingKey) -> Self {
+        Self { signer, peer }
+    }
+}
+
+impl fmt::Debug for Keys {
+    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.debug_struct("Keys").field("peer", &self.peer).finish_non_exhaustive()
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Subprotocol {
@@ -170,6 +222,8 @@ pub enum WireError {
     Order,
     #[error("the sequence space for this connection is exhausted")]
     Exhausted,
+    #[error("record signature is missing or does not verify")]
+    Signature,
 }
 
 /// A record whose envelope passed every check. The body is still only the
@@ -193,21 +247,22 @@ pub struct Channel {
     attached: bool,
     sent: u64,
     received: u64,
+    keys: Keys,
 }
 
 impl Channel {
     /// The bridge end. Its peer is the subprotocol's provider role.
-    pub fn bridge(protocol: Subprotocol) -> Self {
-        Self::new(protocol, Sender::Bridge, protocol.provider())
+    pub fn bridge(protocol: Subprotocol, keys: Keys) -> Self {
+        Self::new(protocol, Sender::Bridge, protocol.provider(), keys)
     }
 
     /// The provider end for this subprotocol.
-    pub fn provider(protocol: Subprotocol) -> Self {
-        Self::new(protocol, protocol.provider(), Sender::Bridge)
+    pub fn provider(protocol: Subprotocol, keys: Keys) -> Self {
+        Self::new(protocol, protocol.provider(), Sender::Bridge, keys)
     }
 
-    fn new(protocol: Subprotocol, local: Sender, peer: Sender) -> Self {
-        Self { protocol, local, peer, epoch: None, attached: false, sent: 0, received: 0 }
+    fn new(protocol: Subprotocol, local: Sender, peer: Sender, keys: Keys) -> Self {
+        Self { protocol, local, peer, epoch: None, attached: false, sent: 0, received: 0, keys }
     }
 
     pub fn protocol(&self) -> Subprotocol {
@@ -266,7 +321,7 @@ impl Channel {
         if envelope.len() != 3 {
             return Err(WireError::Shape);
         }
-        let (Some(Value::String(kind)), Some(Value::String(seq)), Some(Value::Object(body))) =
+        let (Some(Value::String(kind)), Some(Value::String(seq)), Some(Value::Object(mut body))) =
             (envelope.remove("kind"), envelope.remove("seq"), envelope.remove("body"))
         else {
             return Err(WireError::Shape);
@@ -282,9 +337,6 @@ impl Channel {
         if seq != expected {
             return Err(WireError::Sequence { got: seq, expected });
         }
-        if let Some(signature) = body.get("signature") {
-            parse_bytes(signature.as_str().ok_or(WireError::Noncanonical("signature"))?)?;
-        }
         let mut probe = self.clone();
         probe.advance(kind)?;
         if kind == Kind::Challenge {
@@ -294,15 +346,28 @@ impl Channel {
                 .ok_or(WireError::Shape)?;
             probe.bind_epoch(parse_u64(epoch)?)?;
         }
+        let signature: [u8; 64] = match body.remove("signature") {
+            Some(Value::String(text)) => parse_bytes(&text)?.try_into().map_err(|_| WireError::Signature)?,
+            _ => return Err(WireError::Signature),
+        };
+        let input = signing_input(self.protocol, self.peer, probe.epoch.ok_or(WireError::Order)?, kind, seq, &body)?;
+        self.keys
+            .peer
+            .verify_strict(&signed_message(&input), &Signature::from_bytes(&signature))
+            .map_err(|_| WireError::Signature)?;
         *self = probe;
         self.received = seq;
         Ok(Record { kind, seq, body })
     }
 
     /// Encode one outgoing record with the next sequence, or refuse it.
-    pub fn send(&mut self, kind: Kind, body: Map<String, Value>) -> Result<Vec<u8>, WireError> {
+    pub fn send(&mut self, kind: Kind, mut body: Map<String, Value>) -> Result<Vec<u8>, WireError> {
         if !kind.allowed(self.protocol, self.local) {
             return Err(WireError::Kind(kind.name().into()));
+        }
+        // The signature is this end's own, never the caller's.
+        if body.contains_key("signature") {
+            return Err(WireError::Shape);
         }
         let seq = self.sent.checked_add(1).ok_or(WireError::Exhausted)?;
         let mut probe = self.clone();
@@ -311,6 +376,9 @@ impl Channel {
             let epoch = body.get("connection_epoch").and_then(Value::as_str).ok_or(WireError::Shape)?;
             probe.bind_epoch(parse_u64(epoch)?)?;
         }
+        let input = signing_input(self.protocol, self.local, probe.epoch.ok_or(WireError::Order)?, kind, seq, &body)?;
+        let signature = (self.keys.signer.0)(&signed_message(&input)).ok_or(WireError::Signature)?;
+        body.insert("signature".into(), Value::String(encode_bytes(&signature)));
         let mut envelope = Map::new();
         envelope.insert("body".into(), Value::Object(body));
         envelope.insert("kind".into(), Value::String(kind.name().into()));
@@ -333,11 +401,6 @@ impl Channel {
         self.sent.saturating_add(1)
     }
 
-    /// The exact bytes `sender` signs for a record on this channel.
-    pub fn signing_input(&self, sender: Sender, record: &Record) -> Result<Vec<u8>, WireError> {
-        let epoch = self.epoch.ok_or(WireError::Order)?;
-        signing_input(self.protocol, sender, epoch, record.kind, record.seq, &record.body)
-    }
 }
 
 /// RFC 8785 bytes of `[subprotocol, sender, connection_epoch, kind, seq,
@@ -552,13 +615,22 @@ mod tests {
         value.as_object().unwrap().clone()
     }
 
+    fn keys() -> (Keys, Keys) {
+        let (bridge, provider) = (SigningKey::from_bytes(&[1; 32]), SigningKey::from_bytes(&[2; 32]));
+        (
+            Keys::new(Signer::from_key(bridge.clone()), provider.verifying_key()),
+            Keys::new(Signer::from_key(provider), bridge.verifying_key()),
+        )
+    }
+
     fn attached_pair(protocol: Subprotocol) -> (Channel, Channel) {
-        let (mut bridge, mut provider) = (Channel::bridge(protocol), Channel::provider(protocol));
+        let (bridge_keys, provider_keys) = keys();
+        let (mut bridge, mut provider) = (Channel::bridge(protocol, bridge_keys), Channel::provider(protocol, provider_keys));
         let challenge = bridge
             .send(Kind::Challenge, body(json!({"connection_epoch": "7", "challenge": encode_bytes(&[1; 32])})))
             .unwrap();
         provider.receive(&challenge).unwrap();
-        let proof = provider.send(Kind::Proof, body(json!({"signature": encode_bytes(&[2; 64])}))).unwrap();
+        let proof = provider.send(Kind::Proof, Map::new()).unwrap();
         bridge.receive(&proof).unwrap();
         provider.receive(&bridge.send(Kind::Attached, Map::new()).unwrap()).unwrap();
         (bridge, provider)
@@ -631,11 +703,11 @@ mod tests {
         // No second handshake on an attached channel.
         assert!(bridge.send(Kind::Challenge, body(json!({"connection_epoch": "7"}))).is_err());
         // A record from the wrong role is refused before its body is used.
-        let mut other = Channel::bridge(Subprotocol::App);
+        let mut other = Channel::bridge(Subprotocol::App, keys().0);
         let forged = br#"{"body":{},"kind":"request","seq":"1"}"#;
         assert!(matches!(other.receive(forged), Err(WireError::Kind(_))));
         // Before attachment only the handshake, in order.
-        let mut fresh = Channel::provider(Subprotocol::Executor);
+        let mut fresh = Channel::provider(Subprotocol::Executor, keys().1);
         assert!(matches!(fresh.receive(br#"{"body":{},"kind":"inspect","seq":"1"}"#), Err(WireError::Order)));
     }
 
@@ -643,7 +715,8 @@ mod tests {
     fn limits_hold_at_the_exact_byte() {
         let (mut bridge, mut provider) = attached_pair(Subprotocol::Executor);
         let limit = Subprotocol::Executor.message_limit();
-        let envelope = canonical(&json!({"body": {"p": ""}, "kind": "inspect", "seq": "3"})).unwrap().len();
+        let signed = json!({"body": {"p": "", "signature": encode_bytes(&[0; 64])}, "kind": "inspect", "seq": "3"});
+        let envelope = canonical(&signed).unwrap().len();
         let fill = |extra: usize| body(json!({ "p": "a".repeat(limit - envelope + extra) }));
         let exact = bridge.clone().send(Kind::Inspect, fill(0)).unwrap();
         assert_eq!(exact.len(), limit);
@@ -658,6 +731,27 @@ mod tests {
         assert!(matches!(bridge.send(Kind::Cancel, big_cancel), Err(WireError::TooLarge { .. })));
         assert!(matches!(provider.receive(&[0xff, 0xfe]), Err(WireError::NotUtf8)));
         let bad_signature = br#"{"body":{"signature":"AQID="},"kind":"ready","seq":"3"}"#;
-        assert!(Channel::bridge(Subprotocol::Executor).receive(bad_signature).is_err());
+        assert!(Channel::bridge(Subprotocol::Executor, keys().0).receive(bad_signature).is_err());
+    }
+
+    #[test]
+    fn every_record_is_signed_and_verified_under_the_peers_key() {
+        let (mut bridge, mut provider) = attached_pair(Subprotocol::App);
+        let request = bridge.send(Kind::Request, body(json!({"operation_id": "x"}))).unwrap();
+        let tampered = String::from_utf8(request.clone()).unwrap().replace(r#""x""#, r#""y""#);
+        assert!(matches!(provider.clone().receive(tampered.as_bytes()), Err(WireError::Signature)));
+        let unsigned = br#"{"body":{"operation_id":"x"},"kind":"request","seq":"3"}"#;
+        assert!(matches!(provider.clone().receive(unsigned), Err(WireError::Signature)));
+        // Verified, the record is handed on without its signature.
+        assert_eq!(provider.receive(&request).unwrap().body, body(json!({"operation_id": "x"})));
+        // A caller cannot supply its own signature.
+        assert!(matches!(bridge.send(Kind::Request, body(json!({"signature": "AQID"}))), Err(WireError::Shape)));
+        // A provider holding another key is refused at its proof.
+        let mut fresh = Channel::bridge(Subprotocol::App, keys().0);
+        let other = Keys::new(Signer::from_key(SigningKey::from_bytes(&[9; 32])), SigningKey::from_bytes(&[1; 32]).verifying_key());
+        let mut stranger = Channel::provider(Subprotocol::App, other);
+        stranger.receive(&fresh.send(Kind::Challenge, body(json!({"connection_epoch": "7"}))).unwrap()).unwrap();
+        assert!(matches!(fresh.receive(&stranger.send(Kind::Proof, Map::new()).unwrap()), Err(WireError::Signature)));
+        assert!(signed_message(b"[]").starts_with(SIGNATURE_DOMAIN));
     }
 }

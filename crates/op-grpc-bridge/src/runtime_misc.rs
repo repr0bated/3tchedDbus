@@ -16,6 +16,7 @@ mod cozo;
 mod freedesktop;
 #[path = "runtime_misc_snowball.rs"]
 mod snowball;
+pub(crate) use snowball::{control_plane_perspective, identity_perspective_binding};
 #[path = "runtime_misc_livelog.rs"]
 mod livelog;
 #[path = "runtime_misc_session_bus.rs"]

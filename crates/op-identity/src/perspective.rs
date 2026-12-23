@@ -37,6 +37,9 @@ pub const BINDING_FILE: &str = "perspective.binding";
 
 const BINDING_MAGIC: &[u8; 4] = b"PKB1";
 const SEAL_MAGIC: &[u8; 4] = b"PKS1";
+/// Prefix of a Linux desktop provider-channel record signature, so a record
+/// signature can never be read as a seal or a binding.
+pub const PROVIDER_MAGIC: &[u8; 4] = b"PKP1";
 const SIGNATURE_LEN: usize = 64;
 const MAX_BINDING_LEN: usize = 1024;
 const MAX_KEY_ID_LEN: usize = 256;
@@ -269,6 +272,19 @@ impl Perspective {
             .sign(&seal_bytes(&wireguard, operation_id, payload))
             .to_bytes())
     }
+
+    /// Sign one provider-channel record. `message` is the wire's
+    /// `PKP1 || u32le(len) || signing_input`; anything else is refused.
+    pub fn sign_provider_record(&self, message: &[u8]) -> Result<[u8; SIGNATURE_LEN]> {
+        ensure!(provider_framed(message), "not a provider record message");
+        Ok(self.key.sign(message).to_bytes())
+    }
+}
+
+fn provider_framed(message: &[u8]) -> bool {
+    message.len() >= 8
+        && message.starts_with(PROVIDER_MAGIC)
+        && u32::from_le_bytes(message[4..8].try_into().expect("4 bytes")) as usize == message.len() - 8
 }
 
 /// Verify a seal signature made by [`Perspective::sign`] under `binding`.
@@ -326,6 +342,20 @@ pub fn load(
     Perspective::new(key, binding).map(Some)
 }
 
+/// The identity volume's Decoy-signed binding alone, for checking what the
+/// identity signed. `None` when it has not been handed over.
+pub fn load_binding(
+    dir: &Path,
+    trusted: &HashMap<String, VerifyingKey>,
+    wireguard_pubkey: &str,
+) -> Result<Option<PerspectiveBinding>> {
+    let path = dir.join(BINDING_FILE);
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    PerspectiveBinding::verify_base64(&read_private(&path)?, trusted, wireguard_pubkey).map(Some)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,5 +411,30 @@ mod tests {
         let wrong = derive(&[5u8; 32]);
         let binding = PerspectiveBinding::verify_base64(&text, &trust(), &wg).unwrap();
         assert!(Perspective::new(wrong, binding).is_err());
+    }
+
+    #[test]
+    fn provider_records_are_signed_only_in_their_own_frame() {
+        let secret = [3u8; 32];
+        let wg = wireguard_public(&secret);
+        let key = derive(&secret);
+        let binding =
+            PerspectiveBinding::issue(&decoy(), "decoy-1", &wg, key.verifying_key(), 7).unwrap();
+        let perspective = Perspective::new(key, binding).unwrap();
+        let input = b"[\"3tched.app.v1\"]";
+        let mut message = PROVIDER_MAGIC.to_vec();
+        message.extend_from_slice(&(input.len() as u32).to_le_bytes());
+        message.extend_from_slice(input);
+        let signature = perspective.sign_provider_record(&message).unwrap();
+        perspective
+            .binding
+            .perspective_pubkey
+            .verify(&message, &Signature::from_bytes(&signature))
+            .unwrap();
+        // A seal's bytes, a bare input or a wrong length are never signed here.
+        assert!(perspective.sign_provider_record(input).is_err());
+        assert!(perspective.sign_provider_record(&seal_bytes(&[0; 32], "op", b"x")).is_err());
+        message.push(0);
+        assert!(perspective.sign_provider_record(&message).is_err());
     }
 }

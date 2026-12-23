@@ -1,10 +1,10 @@
 //! The provider's outbound connection to the identity door (design §3).
 //! Only WebPKI validation against the root-owned distribution CA bundle and
-//! the exact door name are trusted; the door's own key, the provider's key
-//! and every binding are checked above this layer. One negotiated
+//! the exact door name are trusted; every record is checked against the
+//! peer's perspective key by the wire channel and every binding above it. One negotiated
 //! subprotocol, binary messages only, no extensions, bounded frames.
 
-use crate::wire::{Channel, Kind, Record, Subprotocol};
+use crate::wire::{Channel, Keys, Kind, Record, Subprotocol};
 use anyhow::{Context, Result, bail, ensure};
 use futures::{SinkExt, StreamExt};
 use serde_json::{Map, Value};
@@ -86,13 +86,14 @@ impl ProviderSocket {
         door: SocketAddr,
         protocol: Subprotocol,
         config: Arc<rustls::ClientConfig>,
+        keys: Keys,
     ) -> Result<Self> {
-        tokio::time::timeout(UPGRADE_TIMEOUT, Self::open(door, protocol, config))
+        tokio::time::timeout(UPGRADE_TIMEOUT, Self::open(door, protocol, config, keys))
             .await
             .context("the door did not accept the provider upgrade in time")?
     }
 
-    async fn open(door: SocketAddr, protocol: Subprotocol, config: Arc<rustls::ClientConfig>) -> Result<Self> {
+    async fn open(door: SocketAddr, protocol: Subprotocol, config: Arc<rustls::ClientConfig>, keys: Keys) -> Result<Self> {
         let tcp = TcpStream::connect(door).await?;
         let name = rustls::pki_types::ServerName::try_from(DOOR_NAME)?;
         let tls = TlsConnector::from(config).connect(name, tcp).await?;
@@ -112,7 +113,7 @@ impl ProviderSocket {
             protocol.name()
         );
         ensure!(headers.get("sec-websocket-extensions").is_none(), "the door negotiated an extension");
-        Ok(Self { socket, channel: Channel::provider(protocol), exporter })
+        Ok(Self { socket, channel: Channel::provider(protocol, keys), exporter })
     }
 
     /// This connection's own exporter, never one supplied by the peer.
