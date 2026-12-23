@@ -452,7 +452,7 @@ fn correlation(record: &Record) -> Result<Map<String, Value>> {
     Ok(echoed)
 }
 
-/// One admitted read for the agent, under this binding, consent and
+/// One admitted operation for the agent, under this binding, consent and
 /// deadline. Anything the agent says beyond a known answer is a rejection.
 async fn answer(policy: &Policy, level: Level, agent: &AgentProxy<'_>, record: &Record) -> Value {
     use crate::player::{Code, forwarded, relayable};
@@ -471,10 +471,16 @@ async fn answer(policy: &Policy, level: Level, agent: &AgentProxy<'_>, record: &
     if remaining.is_zero() || level == Level::Off {
         return refused(Code::DesktopUnavailable);
     }
-    let Some(request) = record.body.get("payload").and_then(forwarded) else { return refused(Code::InvalidInput) };
+    let Some((request, effect)) = record.body.get("payload").and_then(forwarded) else {
+        return refused(Code::InvalidInput);
+    };
+    if effect && level != Level::Control {
+        return refused(Code::Denied);
+    }
     match tokio::time::timeout(remaining, agent.player(&request)).await {
         Ok(Ok(reply)) => relayable(&reply),
-        // A read has no effect to be uncertain about.
+        // An effect may have happened; a read has nothing to be uncertain about.
+        _ if effect => refused(Code::OutcomeUnknown),
         _ => refused(Code::DesktopUnavailable),
     }
 }

@@ -151,7 +151,7 @@
   - **Verify:** Missing bus, unsupported installation, installed but inactive, two eligible instances, owner replacement, foreign reference, manual playback change and a metadata-emitting player. No fallback bus, title, URI, artwork, executable or other user's choices in any output.
   - _Requirements: 2.8–2.10, 3.1–3.5, 4.3, 4.6, 5.4, 6.4–6.5_
 
-- [ ] 21. Operate the selected player without toggles or duplicate launches.
+- [x] 21. Operate the selected player without toggles or duplicate launches.
   - **After:** 20. **Files:** `L/{player,activation}.rs`, `B/{desktop_provider,runtime_platform}.rs`.
   - **Accept:** Recheck the pinned owner and current support before explicit `Pause` or `Play`; observe again and report already-satisfied state without a second effect. Use `Raise` only with `CanRaise`; return unconfirmed without focus evidence. For explicit open resolve existing instances first. For eligible absence only, call `StartServiceByName` for `org.gnome.Rhythmbox3` with flags zero, then verify the expected `org.mpris.MediaPlayer2.rhythmbox` process and session before issuing a fresh reference.
   - **Verify:** Repeated pause/play, unsupported raise, owner loss, shadowed activation file, ambiguous bus, missing MPRIS integration, stale launch reference and lost reply. No unsolicited launch, alternate executable, input replay or retry of an uncertain effect.

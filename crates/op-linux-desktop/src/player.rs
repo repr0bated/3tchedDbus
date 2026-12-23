@@ -339,6 +339,10 @@ impl Players {
                 match (request.get("method").and_then(Value::as_str), request.get("input")) {
                     (Some("list"), Some(input)) => self.list(input).await,
                     (Some("status"), Some(input)) => self.status(input).await,
+                    (Some("pause"), Some(input)) => self.playback(input, Want::Pause).await,
+                    (Some("play"), Some(input)) => self.playback(input, Want::Play).await,
+                    (Some("raise"), Some(input)) => self.raise(input).await,
+                    (Some("launch"), Some(input)) => self.launch(input).await,
                     _ => Err(Code::InvalidInput),
                 }
             }
@@ -486,24 +490,148 @@ impl Players {
     async fn status(&self, input: &Value) -> std::result::Result<Value, Code> {
         let id = reference(input, "instance", "instance")?.to_owned();
         let owner = self.pinned(&id).await?;
-        let playback = self.property(&owner, PLAYER_INTERFACE, "PlaybackStatus").await
+        Ok(self.observe(&owner, &id).await)
+    }
+
+    async fn playback_state(&self, owner: &Owner) -> &'static str {
+        let playback = self.property(owner, PLAYER_INTERFACE, "PlaybackStatus").await
             .and_then(|value| String::try_from(value).ok());
-        let playback = match playback.as_deref() {
+        match playback.as_deref() {
             Some("Playing") => "playing",
             Some("Paused") => "paused",
             Some("Stopped") => "stopped",
             _ => "unknown",
-        };
-        let (control, play, pause, raise) = self.support(&owner).await;
-        Ok(json!({
+        }
+    }
+
+    /// What the five properties show now.
+    async fn observe(&self, owner: &Owner, id: &str) -> Value {
+        let playback = self.playback_state(owner).await;
+        let (control, play, pause, raise) = self.support(owner).await;
+        json!({
             "instance": { "kind": "instance", "id": id },
             "playback": playback,
             "can_control": control,
             "can_play": play,
             "can_pause": pause,
             "can_raise": raise,
+        })
+    }
+
+    fn require_control(&self) -> std::result::Result<(), Code> {
+        if self.access == Access::Control { Ok(()) } else { Err(Code::Denied) }
+    }
+
+    /// One explicit call to the pinned owner, which never activates
+    /// anything. A refusal it returns is definite; a lost or failed
+    /// exchange leaves the effect unknown.
+    async fn invoke(&self, owner: &Owner, interface: &'static str, member: &'static str) -> std::result::Result<(), Code> {
+        match self.bus.call_method(Some(owner.unique.as_str()), MPRIS_PATH, Some(interface), member, &()).await {
+            Ok(_) => Ok(()),
+            Err(zbus::Error::MethodError(..)) => Err(Code::ProviderRejected),
+            Err(_) => Err(Code::OutcomeUnknown),
+        }
+    }
+
+    /// An explicit Pause or Play, never a toggle. Already in that state is
+    /// an observed no-op; otherwise the result is what is observed after.
+    async fn playback(&self, input: &Value, want: Want) -> std::result::Result<Value, Code> {
+        self.require_control()?;
+        let id = reference(input, "instance", "instance")?.to_owned();
+        let owner = self.pinned(&id).await?;
+        let (control, play, pause, _) = self.support(&owner).await;
+        let (supported, state, member) = match want {
+            Want::Play => (play, "playing", "Play"),
+            Want::Pause => (pause, "paused", "Pause"),
+        };
+        if !control || !supported {
+            return Err(Code::Unsupported);
+        }
+        if self.playback_state(&owner).await == state {
+            return Ok(json!({ "disposition": "already_requested_state", "observed": self.observe(&owner, &id).await }));
+        }
+        self.invoke(&owner, PLAYER_INTERFACE, member).await?;
+        // Sent: from here only an observation can say what happened.
+        let owner = self.pinned(&id).await.map_err(|_| Code::OutcomeUnknown)?;
+        Ok(json!({ "disposition": "accepted", "observed": self.observe(&owner, &id).await }))
+    }
+
+    /// Raise only where the player says it can. A return is not focus, and
+    /// no permitted evidence of focus exists here, so it stays unconfirmed.
+    async fn raise(&self, input: &Value) -> std::result::Result<Value, Code> {
+        self.require_control()?;
+        let id = reference(input, "instance", "instance")?.to_owned();
+        let owner = self.pinned(&id).await?;
+        if !self.support(&owner).await.3 {
+            return Err(Code::Unsupported);
+        }
+        self.invoke(&owner, ROOT_INTERFACE, "Raise").await?;
+        Ok(json!({
+            "instance": { "kind": "instance", "id": id },
+            "disposition": "accepted",
+            "activation": "unconfirmed",
         }))
     }
+
+    /// An explicit open of an absent approved player through its trusted
+    /// activation definition, flags zero and no arguments. A running
+    /// instance or a changed definition makes the choice stale, so nothing
+    /// is launched twice; a new reference is issued only for the owner
+    /// observed afterwards.
+    async fn launch(&self, input: &Value) -> std::result::Result<Value, Code> {
+        self.require_control()?;
+        let id = reference(input, "application", "launch")?.to_owned();
+        let (player, definition) = {
+            let references = self.references.lock().map_err(|_| Code::DesktopUnavailable)?;
+            match references.bound.get(&id) {
+                Some(Bound::Launch { player, definition }) => (*player, definition.clone()),
+                Some(Bound::Instance { .. }) => return Err(Code::InvalidInput),
+                None if references.retired.contains(&id) => return Err(Code::StaleTarget),
+                None => return Err(Code::Denied),
+            }
+        };
+        let approved = &self.approved[player];
+        let activation = approved.activation.as_deref().ok_or(Code::Unsupported)?;
+        let dbus = self.dbus().await?;
+        if self.activation.definition(activation).as_ref() != Some(&definition) || self.owner(&dbus, approved).await?.is_some() {
+            if let Ok(mut references) = self.references.lock() {
+                references.retire(|held| !matches!(held, Bound::Launch { player: held, .. } if *held == player));
+            }
+            return Err(Code::StaleTarget);
+        }
+        let name = WellKnownName::try_from(activation).map_err(|_| Code::Unsupported)?;
+        match dbus.start_service_by_name(name.clone(), 0).await {
+            Ok(_) => {}
+            Err(zbus::fdo::Error::ZBus(_)) => return Err(Code::OutcomeUnknown),
+            // The bus refused: nothing was started.
+            Err(_) => return Err(Code::ProviderRejected),
+        }
+        // Possibly started from here on: only an observation decides.
+        for _ in 0..50 {
+            if let Some(owner) = self.owner(&dbus, approved).await.map_err(|_| Code::OutcomeUnknown)? {
+                // Both names must be the one process that was launched.
+                let activated = dbus.get_name_owner(BusName::from(name.clone())).await.map_err(|_| Code::OutcomeUnknown)?;
+                let pid = dbus.get_connection_unix_process_id(BusName::from((*activated).clone())).await
+                    .map_err(|_| Code::OutcomeUnknown)?;
+                if pid != owner.pid {
+                    return Err(Code::OutcomeUnknown);
+                }
+                let instance = self.bind(Bound::Instance { player, owner }).map_err(|_| Code::OutcomeUnknown)?;
+                if let Ok(mut references) = self.references.lock() {
+                    references.retire(|held| !matches!(held, Bound::Launch { player: held, .. } if *held == player));
+                }
+                return Ok(json!({ "instance": { "kind": "instance", "id": instance }, "disposition": "launched" }));
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        Err(Code::OutcomeUnknown)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Want {
+    Pause,
+    Play,
 }
 
 /// The agent as the connector calls it.
@@ -531,18 +659,25 @@ pub fn relayable(answer: &str) -> Value {
     }
 }
 
-/// The request the connector forwards from a verified bridge record.
-pub fn forwarded(payload: &Value) -> Option<String> {
+/// The request the connector forwards from a verified bridge record, and
+/// whether it is an effect.
+pub fn forwarded(payload: &Value) -> Option<(String, bool)> {
     let payload: &Map<String, Value> = payload.as_object().filter(|payload| payload.len() == 2)?;
     let method = payload.get("method")?.as_str()?;
-    matches!(method, "list" | "status").then_some(())?;
-    Some(json!({ "method": method, "input": payload.get("input")? }).to_string())
+    let effect = match method {
+        "list" | "status" => false,
+        "pause" | "play" | "raise" | "launch" => true,
+        _ => return None,
+    };
+    Some((json!({ "method": method, "input": payload.get("input")? }).to_string(), effect))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    const LIST: &str = r#"{"method":"list","input":{}}"#;
 
     #[test]
     fn the_policy_is_closed() {
@@ -583,7 +718,8 @@ mod tests {
         for bad in [r#"{"error":"org.freedesktop.DBus.Error.ServiceUnknown"}"#, r#"{"ok":1}"#, r#"{"ok":{},"error":"busy"}"#, "x"] {
             assert_eq!(relayable(bad), json!({"error": "provider_rejected"}));
         }
-        assert!(forwarded(&json!({"method": "list", "input": {}})).is_some());
+        assert_eq!(forwarded(&json!({"method": "list", "input": {}})).map(|(_, effect)| effect), Some(false));
+        assert_eq!(forwarded(&json!({"method": "pause", "input": {}})).map(|(_, effect)| effect), Some(true));
         assert!(forwarded(&json!({"method": "open_uri", "input": {}})).is_none());
         assert!(forwarded(&json!({"method": "list", "input": {}, "bus": "x"})).is_none());
     }
@@ -627,13 +763,16 @@ mod tests {
         Bus { daemon, address, dir }
     }
 
-    struct Root;
+    struct Root {
+        can_raise: bool,
+    }
 
     #[zbus::interface(name = "org.mpris.MediaPlayer2")]
     impl Root {
+        fn raise(&self) {}
         #[zbus(property)]
         fn can_raise(&self) -> bool {
-            true
+            self.can_raise
         }
         #[zbus(property)]
         fn identity(&self) -> String {
@@ -644,10 +783,19 @@ mod tests {
     struct Player {
         playing: Arc<AtomicBool>,
         can_play: bool,
+        presses: Arc<AtomicUsize>,
     }
 
     #[zbus::interface(name = "org.mpris.MediaPlayer2.Player")]
     impl Player {
+        fn pause(&self) {
+            self.presses.fetch_add(1, Ordering::AcqRel);
+            self.playing.store(false, Ordering::Release);
+        }
+        fn play(&self) {
+            self.presses.fetch_add(1, Ordering::AcqRel);
+            self.playing.store(true, Ordering::Release);
+        }
         #[zbus(property)]
         fn playback_status(&self) -> String {
             if self.playing.load(Ordering::Acquire) { "Playing" } else { "Paused" }.into()
@@ -671,10 +819,16 @@ mod tests {
     }
 
     async fn player(bus: &Bus, name: &str, playing: Arc<AtomicBool>, can_play: bool) -> zbus::Connection {
+        player_full(bus, name, playing, can_play, true, Default::default()).await
+    }
+
+    async fn player_full(
+        bus: &Bus, name: &str, playing: Arc<AtomicBool>, can_play: bool, can_raise: bool, presses: Arc<AtomicUsize>,
+    ) -> zbus::Connection {
         zbus::connection::Builder::address(bus.address.as_str()).unwrap()
             .name(name.to_owned()).unwrap()
-            .serve_at(MPRIS_PATH, Root).unwrap()
-            .serve_at(MPRIS_PATH, Player { playing, can_play }).unwrap()
+            .serve_at(MPRIS_PATH, Root { can_raise }).unwrap()
+            .serve_at(MPRIS_PATH, Player { playing, can_play, presses }).unwrap()
             .build().await.unwrap()
     }
 
@@ -787,5 +941,71 @@ mod tests {
         std::fs::write(activation.shadows[0].join("org.gnome.Rhythmbox3.service"), "[D-BUS Service]\nName=org.gnome.Rhythmbox3\n").unwrap();
         let shadowed = players(&bus, rhythmbox, Access::Control, activation).await;
         assert_eq!(shadowed.answer(r#"{"method":"list","input":{}}"#).await, json!({"error": "unsupported"}));
+    }
+
+    fn call(method: &str, field: &str, target: &Value) -> String {
+        json!({ "method": method, "input": { field: target } }).to_string()
+    }
+
+    #[tokio::test]
+    async fn explicit_pause_and_play_never_toggle_or_repeat_an_effect() {
+        let bus = bus().await;
+        let playing = Arc::new(AtomicBool::new(true));
+        let presses = Arc::new(AtomicUsize::new(0));
+        let _a = player_full(&bus, "org.mpris.MediaPlayer2.alpha", playing.clone(), true, false, presses.clone()).await;
+        let alpha = approved(&[("Alpha", "org.mpris.MediaPlayer2.alpha", None)]);
+        let inspecting = players(&bus, alpha.clone(), Access::Inspect, activation_dirs()).await;
+        let players = players(&bus, alpha, Access::Control, activation_dirs()).await;
+        let target = choices(&players.answer(LIST).await)[0]["target"].clone();
+        let paused = players.answer(&call("pause", "instance", &target)).await;
+        assert_eq!(paused["ok"]["disposition"], "accepted");
+        assert_eq!(paused["ok"]["observed"]["playback"], "paused");
+        let again = players.answer(&call("pause", "instance", &target)).await;
+        assert_eq!(again["ok"]["disposition"], "already_requested_state");
+        assert_eq!(presses.load(Ordering::Acquire), 1);
+        assert_eq!(players.answer(&call("play", "instance", &target)).await["ok"]["observed"]["playback"], "playing");
+        assert_eq!(presses.load(Ordering::Acquire), 2);
+        // No raise without the player's CanRaise.
+        assert_eq!(players.answer(&call("raise", "instance", &target)).await, json!({"error": "unsupported"}));
+        // Inspection consent never acts.
+        let seen = choices(&inspecting.answer(LIST).await)[0]["target"].clone();
+        assert_eq!(inspecting.answer(&call("pause", "instance", &seen)).await, json!({"error": "denied"}));
+        assert_eq!(presses.load(Ordering::Acquire), 2);
+    }
+
+    #[tokio::test]
+    async fn raise_never_claims_focus_and_a_lost_owner_is_stale() {
+        let bus = bus().await;
+        let first = player(&bus, "org.mpris.MediaPlayer2.alpha", Arc::new(AtomicBool::new(true)), true).await;
+        let players = players(&bus, approved(&[("Alpha", "org.mpris.MediaPlayer2.alpha", None)]), Access::Control, activation_dirs()).await;
+        let target = choices(&players.answer(LIST).await)[0]["target"].clone();
+        let raised = players.answer(&call("raise", "instance", &target)).await;
+        assert_eq!(raised["ok"]["disposition"], "accepted");
+        assert_eq!(raised["ok"]["activation"], "unconfirmed");
+        drop(first);
+        assert_eq!(players.answer(&call("play", "instance", &target)).await, json!({"error": "stale_target"}));
+    }
+
+    #[tokio::test]
+    async fn a_launch_choice_is_stale_once_the_player_runs_or_its_definition_changes() {
+        let bus = bus().await;
+        let activation = activation_dirs();
+        let definition = activation.system.join("org.gnome.Rhythmbox3.service");
+        std::fs::write(&definition, "[D-BUS Service]\nName=org.gnome.Rhythmbox3\nExec=/usr/bin/rhythmbox\n").unwrap();
+        std::fs::set_permissions(&definition, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+        let rhythmbox = approved(&[("Rhythmbox", "org.mpris.MediaPlayer2.rhythmbox", Some("org.gnome.Rhythmbox3"))]);
+        let players = players(&bus, rhythmbox, Access::Control, activation).await;
+        let launch = choices(&players.answer(LIST).await)[0]["target"].clone();
+        // This bus has no such service: it refuses, and nothing started.
+        assert_eq!(players.answer(&call("launch", "application", &launch)).await, json!({"error": "provider_rejected"}));
+        // A changed definition retires the choice.
+        std::fs::write(&definition, "[D-BUS Service]\nName=org.gnome.Rhythmbox3\nExec=/usr/bin/rhythmbox --changed\n").unwrap();
+        assert_eq!(players.answer(&call("launch", "application", &launch)).await, json!({"error": "stale_target"}));
+        let fresh = choices(&players.answer(LIST).await)[0]["target"].clone();
+        assert_ne!(fresh, launch);
+        // Once it runs, launching again would duplicate it.
+        let _running = player(&bus, "org.mpris.MediaPlayer2.rhythmbox", Arc::new(AtomicBool::new(false)), true).await;
+        assert_eq!(players.answer(&call("launch", "application", &fresh)).await, json!({"error": "stale_target"}));
+        assert_eq!(players.answer(&call("launch", "instance", &fresh)).await, json!({"error": "invalid_input"}));
     }
 }

@@ -2041,7 +2041,7 @@ impl Runtime {
         if crate::desktop_provider::is_attachment(plugin, method) {
             return crate::desktop_provider::dispatch(ctx, method, args).await;
         }
-        if crate::desktop_provider::is_player_read(plugin, method) {
+        if crate::desktop_provider::is_player_method(plugin, method) {
             return crate::desktop_provider::player(ctx, method, args).await;
         }
         if plugin == "incus" && matches!(method, "create_instance" | "reconcile_creation") {

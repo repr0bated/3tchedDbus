@@ -1250,12 +1250,22 @@ pub(crate) async fn exchange(
     outcome
 }
 
-// The player reads (design §4, §8). An admitted, reserved `list` or
-// `status` goes to the connector's pinned agent; the bridge validates the
-// answer against the sealed contract and decides the receipt itself.
+// The player operations (design §4, §8). An admitted, reserved operation
+// goes to the connector's pinned agent; the bridge validates the answer
+// against the sealed contract and decides the receipt itself. A read never
+// has an uncertain outcome; an effect whose reply is lost or malformed does.
 
-pub(crate) fn is_player_read(plugin: &str, method: &str) -> bool {
-    plugin == op_plugins::state_plugins::media_player::PLUGIN && matches!(method, "list" | "status")
+pub(crate) fn is_player_method(plugin: &str, method: &str) -> bool {
+    plugin == op_plugins::state_plugins::media_player::PLUGIN
+        && matches!(method, "list" | "status" | "pause" | "play" | "raise" | "launch")
+}
+
+fn is_player_effect(method: &str) -> bool {
+    matches!(method, "pause" | "play" | "raise" | "launch")
+}
+
+fn outcome_unknown() -> RuntimeError {
+    RuntimeError::unknown(anyhow::anyhow!("outcome_unknown"))
 }
 
 fn player_error(code: &str) -> RuntimeError {
@@ -1281,10 +1291,14 @@ pub(crate) async fn player(ctx: &BackendContext<'_>, method: &str, args: &Value)
         .map_err(|error| match error {
             ExchangeError::Denied => RuntimeError::denied("denied"),
             ExchangeError::Cancelled => RuntimeError::cancelled("cancelled"),
-            // A read has no effect to be uncertain about.
+            ExchangeError::OutcomeUnknown if is_player_effect(method) => outcome_unknown(),
+            // Nothing was sent, or a read: no effect to be uncertain about.
             ExchangeError::Unavailable | ExchangeError::OutcomeUnknown => player_error("desktop_unavailable"),
         })?;
-    let result = read_outcome(ctx.declaration, method, args, &reply).map_err(player_error)?;
+    let result = read_outcome(ctx.declaration, method, args, &reply).map_err(|code| match code {
+        "outcome_unknown" => outcome_unknown(),
+        code => player_error(code),
+    })?;
     Ok(BackendOutcome {
         result,
         state: BackendStateUpdate::Unchanged,
@@ -1302,42 +1316,49 @@ fn read_outcome(
     args: &Value,
     reply: &Map<String, Value>,
 ) -> Result<Value, &'static str> {
-    use op_plugins::state_plugins::media_player::{ListOutput, PlayerErrorCode, PlayerState};
+    use op_plugins::state_plugins::media_player::{
+        LaunchOutput, ListOutput, PlaybackOutput, PlayerErrorCode as Code, PlayerState, RaiseOutput,
+    };
     const REJECTED: &str = "provider_rejected";
-    let outcome = reply.get("outcome").and_then(Value::as_object).filter(|outcome| outcome.len() == 1).ok_or(REJECTED)?;
+    let effect = is_player_effect(method);
+    // After possible dispatch, an answer that cannot be read leaves the
+    // effect unknown; a read's is simply rejected.
+    let unreadable = if effect { "outcome_unknown" } else { REJECTED };
+    let outcome = reply.get("outcome").and_then(Value::as_object).filter(|outcome| outcome.len() == 1).ok_or(unreadable)?;
     if let Some(code) = outcome.get("error") {
-        let code: PlayerErrorCode = serde_json::from_value(code.clone()).map_err(|_| REJECTED)?;
-        let name = serde_json::to_value(code).ok().and_then(|name| name.as_str().map(str::to_owned)).ok_or(REJECTED)?;
-        return Err(match name.as_str() {
-            "invalid_input" => "invalid_input",
-            "denied" => "denied",
-            "desktop_unavailable" => "desktop_unavailable",
-            "busy" => "busy",
-            "unsupported" => "unsupported",
-            "no_active_instance" => "no_active_instance",
-            "ambiguous_target" => "ambiguous_target",
-            "stale_target" => "stale_target",
-            "too_many_choices" => "too_many_choices",
-            // An effect's uncertainty is not a read's to report.
-            _ => REJECTED,
+        let code: Code = serde_json::from_value(code.clone()).map_err(|_| unreadable)?;
+        return Err(match code {
+            Code::InvalidInput => "invalid_input",
+            Code::Denied => "denied",
+            Code::DesktopUnavailable => "desktop_unavailable",
+            Code::Busy => "busy",
+            Code::Unsupported => "unsupported",
+            Code::NoActiveInstance => "no_active_instance",
+            Code::AmbiguousTarget => "ambiguous_target",
+            Code::StaleTarget => "stale_target",
+            Code::TooManyChoices => "too_many_choices",
+            Code::ProviderRejected => REJECTED,
+            Code::OutcomeUnknown if effect => "outcome_unknown",
+            // A read's uncertainty is not a reportable outcome.
+            Code::OutcomeUnknown => REJECTED,
         });
     }
-    let output = outcome.get("ok").cloned().ok_or(REJECTED)?;
-    crate::method_contract_admission::validate_admitted_output(declaration, &output).map_err(|_| REJECTED)?;
-    match method {
-        "list" => serde_json::from_value::<ListOutput>(output.clone())
-            .map_err(|_| REJECTED)?
-            .validate()
-            .map_err(|_| REJECTED)?,
-        "status" => {
-            let state: PlayerState = serde_json::from_value(output.clone()).map_err(|_| REJECTED)?;
-            state.validate().map_err(|_| REJECTED)?;
-            // The state of exactly the instance asked about.
-            if Some(&output["instance"]) != args.get("instance") {
-                return Err(REJECTED);
-            }
-        }
-        _ => return Err(REJECTED),
+    let output = outcome.get("ok").cloned().ok_or(unreadable)?;
+    crate::method_contract_admission::validate_admitted_output(declaration, &output).map_err(|_| unreadable)?;
+    let asked = |instance: &Value| Some(instance) == args.get("instance");
+    let admitted = match method {
+        "list" => serde_json::from_value::<ListOutput>(output.clone()).ok().is_some_and(|list| list.validate().is_ok()),
+        // The state of exactly the instance asked about.
+        "status" => serde_json::from_value::<PlayerState>(output.clone()).ok()
+            .is_some_and(|state| state.validate().is_ok() && asked(&output["instance"])),
+        "pause" | "play" => serde_json::from_value::<PlaybackOutput>(output.clone()).ok()
+            .is_some_and(|played| played.observed.validate().is_ok() && asked(&output["observed"]["instance"])),
+        "raise" => serde_json::from_value::<RaiseOutput>(output.clone()).is_ok() && asked(&output["instance"]),
+        "launch" => serde_json::from_value::<LaunchOutput>(output.clone()).is_ok(),
+        _ => false,
+    };
+    if !admitted {
+        return Err(unreadable);
     }
     Ok(output)
 }
@@ -1448,6 +1469,16 @@ mod tests {
         let mut uncontrolled = state(&id);
         uncontrolled["can_control"] = json!(false);
         assert_eq!(read_outcome(status, "status", &asked, &reply(json!({"ok": uncontrolled}))), Err("provider_rejected"));
+        // An effect's answer: accepted, refused, or unknown when unreadable.
+        let pause = &schema.methods["pause"];
+        let accepted = json!({"disposition": "accepted", "observed": state(&id)});
+        assert!(read_outcome(pause, "pause", &asked, &reply(json!({"ok": accepted}))).is_ok());
+        assert_eq!(read_outcome(pause, "pause", &asked, &reply(json!({"error": "provider_rejected"}))), Err("provider_rejected"));
+        assert_eq!(read_outcome(pause, "pause", &asked, &reply(json!({"error": "outcome_unknown"}))), Err("outcome_unknown"));
+        assert_eq!(read_outcome(pause, "pause", &asked, &reply(json!({"ok": {"disposition": "toggled"}}))), Err("outcome_unknown"));
+        assert_eq!(read_outcome(pause, "pause", &asked, &reply(json!({"stray": 1}))), Err("outcome_unknown"));
+        let raised = json!({"instance": instance, "disposition": "accepted", "activation": "observed"});
+        assert!(read_outcome(&schema.methods["raise"], "raise", &asked, &reply(json!({"ok": raised}))).is_ok());
     }
 
     #[test]
