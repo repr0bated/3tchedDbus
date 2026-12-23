@@ -35,9 +35,26 @@ pub struct ServiceOperationOutput {
     pub status: ServiceStatus,
 }
 
+/// A lifecycle request that provably had no effect: it was invalid, the
+/// supervisor could not be reached before anything was sent, or runit itself
+/// refused it. Every other failure may have had an effect.
+#[derive(Debug, thiserror::Error)]
+pub enum ServiceRefused {
+    #[error("service request refused before sending: {0}")]
+    BeforeSend(String),
+    #[error("runit {operation} rejected for {name}: {diagnostic}")]
+    Rejected {
+        operation: String,
+        name: String,
+        diagnostic: String,
+    },
+}
+
 pub async fn dispatch_service_method(method: &str, args: &Value) -> Result<Value> {
     tokio::time::timeout(Duration::from_secs(30), async {
-        let connection = Connection::system().await?;
+        let connection = Connection::system()
+            .await
+            .map_err(|error| ServiceRefused::BeforeSend(format!("system bus unavailable: {error}")))?;
         dispatch_on(&connection, method, args).await
     })
     .await
@@ -48,6 +65,12 @@ pub async fn dispatch_service_method(method: &str, args: &Value) -> Result<Value
 
 async fn dispatch_on(connection: &Connection, method: &str, args: &Value) -> Result<Value> {
     // Validate before making even a read-only provider call.
+    let (name, operation, expected_type) =
+        validate(method, args).map_err(|error| ServiceRefused::BeforeSend(format!("{error:#}")))?;
+    perform(connection, name, operation, expected_type).await
+}
+
+fn validate(method: &str, args: &Value) -> Result<(String, &'static str, Option<String>)> {
     let (name, operation, expected_type) = match method {
         "init" => {
             let input: InitInput = serde_json::from_value(args.clone())?;
@@ -72,23 +95,44 @@ async fn dispatch_on(connection: &Connection, method: &str, args: &Value) -> Res
         _ => anyhow::bail!("unknown service method: {method}"),
     };
     ServiceName::new(&name)?;
-    let proxy = Proxy::new(connection, DESTINATION, PATH, DESTINATION).await?;
+    Ok((name, operation, expected_type))
+}
+
+async fn perform(
+    connection: &Connection,
+    name: String,
+    operation: &'static str,
+    expected_type: Option<String>,
+) -> Result<Value> {
+    let proxy = Proxy::new(connection, DESTINATION, PATH, DESTINATION)
+        .await
+        .map_err(|error| ServiceRefused::BeforeSend(format!("runit provider unavailable: {error}")))?;
     let definition_type = if let Some(expected) = expected_type {
-        let native: String = proxy.call("GetUnitType", &(name.as_str(),)).await?;
-        ensure!(!native.is_empty(), "provider returned no definition type");
-        ensure!(
-            expected.is_empty() || native == expected,
-            "installed service type does not match requested type"
-        );
+        // A read-only precheck: failing it sends no lifecycle operation.
+        let native: String = proxy
+            .call("GetUnitType", &(name.as_str(),))
+            .await
+            .map_err(|error| ServiceRefused::BeforeSend(format!("definition type unavailable: {error}")))?;
+        if native.is_empty() {
+            Err(ServiceRefused::BeforeSend("provider returned no definition type".into()))?;
+        }
+        if !expected.is_empty() && native != expected {
+            Err(ServiceRefused::BeforeSend(
+                "installed service type does not match requested type".into(),
+            ))?;
+        }
         Some(native)
     } else {
         None
     };
     let (accepted, diagnostic): (bool, String) = proxy.call(operation, &(name.as_str(),)).await?;
-    ensure!(
-        accepted,
-        "runit {operation} rejected for {name}: {diagnostic}"
-    );
+    if !accepted {
+        Err(ServiceRefused::Rejected {
+            operation: operation.to_owned(),
+            name: name.clone(),
+            diagnostic,
+        })?;
+    }
     if let Some(definition_type) = definition_type {
         let enabled: String = proxy.call("IsEnabled", &(name.as_str(),)).await?;
         ensure!(
@@ -231,13 +275,23 @@ mod tests {
             assert!(dispatch_on(&client, method, &args).await.is_err());
         }
         assert!(calls.lock().unwrap().is_empty());
-        let (_server, client, _) = pair(true).await;
-        assert!(
-            dispatch_on(&client, "run", &json!({"name":"fixture"}))
-                .await
-                .unwrap_err()
-                .to_string()
-                .contains("rejected")
-        );
+        let (_server, client, calls) = pair(true).await;
+        let error = dispatch_on(&client, "run", &json!({"name":"fixture"}))
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<ServiceRefused>(),
+            Some(ServiceRefused::Rejected { .. })
+        ));
+        // An invalid request is refused before anything reaches the provider.
+        let before = calls.lock().unwrap().len();
+        let error = dispatch_on(&client, "run", &json!({"name":"../escape"}))
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error.downcast_ref::<ServiceRefused>(),
+            Some(ServiceRefused::BeforeSend(_))
+        ));
+        assert_eq!(calls.lock().unwrap().len(), before);
     }
 }

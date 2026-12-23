@@ -81,6 +81,7 @@ pub(crate) async fn dispatch(
         .context("guest native result is not JSON")
         .map_err(RuntimeError::unknown)?;
     let private_scope = ctx.caller.private_scope();
+    let mut guard: Option<Box<dyn Send + Sync>> = None;
     let state = match plugin {
         "software" | "packagekit" if ctx.declaration.side_effect == SideEffect::Mutation => {
             let inventory: PackageKitResult = serde_json::from_value(output.observation)
@@ -100,8 +101,12 @@ pub(crate) async fn dispatch(
             .map_err(RuntimeError::unknown)?
         }
         "service" => {
-            crate::runtime_platform::service_state(ctx, &private_scope, method, &output.result)
-                .map_err(RuntimeError::unknown)?
+            let (observed, held) =
+                crate::runtime_platform::service_state(ctx, &private_scope, method, &output.result)
+                    .await
+                    .map_err(RuntimeError::unknown)?;
+            guard = Some(held);
+            observed
         }
         _ => BackendStateUpdate::Unchanged,
     };
@@ -110,6 +115,6 @@ pub(crate) async fn dispatch(
         state,
         scope: private_scope,
         additional: Vec::new(),
-        guard: None,
+        guard,
     })
 }

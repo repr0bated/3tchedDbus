@@ -227,6 +227,7 @@ fn operation_error(ctx: &BackendContext<'_>, error: anyhow::Error) -> RuntimeErr
     if error.downcast_ref::<RuntimeDocumentUncertain>().is_some() {
         RuntimeError::unknown(error)
     } else if error.downcast_ref::<RuntimeDocumentRejected>().is_some()
+        || error.downcast_ref::<native::service::ServiceRefused>().is_some()
         || matches!(
             ctx.declaration.side_effect,
             op_state_store::SideEffect::Read
@@ -395,6 +396,7 @@ pub(crate) async fn dispatch(
     }
     let scope = private_scope(ctx);
     let mut state = BackendStateUpdate::Unchanged;
+    let mut guard: Option<Box<dyn Send + Sync>> = None;
     let result = match plugin {
         "config" | "endpoint" | "agent_config" => {
             let store = crate::runtime::subsidiary::documents(ctx).await?;
@@ -747,7 +749,10 @@ pub(crate) async fn dispatch(
             let result = native::service::dispatch_service_method(method, args)
                 .await
                 .map_err(|error| operation_error(ctx, error))?;
-            state = service_state(ctx, &scope, method, &result).map_err(RuntimeError::unknown)?;
+            let (observed, held) = service_state(ctx, &scope, method, &result).await
+                .map_err(RuntimeError::unknown)?;
+            state = observed;
+            guard = Some(held);
             result
         }
         "software" | "packagekit" => {
@@ -891,9 +896,12 @@ pub(crate) async fn dispatch(
         state,
         scope,
         additional: Vec::new(),
-        guard: None,
+        guard,
     })
 }
+
+/// Held from reading committed service observations until their commit.
+static SERVICE_OBSERVATIONS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn ensure_jail_receipt(
     method: &str,
@@ -1025,12 +1033,29 @@ pub(crate) fn rtnetlink_observation(
     Ok(BackendStateUpdate::Replace(root.into()))
 }
 
-pub(crate) fn service_state(
+/// Fold one service result into the requester's private observations and
+/// hold the observation lock until the caller commits it, so a concurrent
+/// result for a sibling service is never lost.
+pub(crate) async fn service_state(
+    ctx: &BackendContext<'_>,
+    scope: &StateScope,
+    method: &str,
+    result: &Value,
+) -> Result<(BackendStateUpdate, Box<dyn Send + Sync>)> {
+    let held = SERVICE_OBSERVATIONS.lock().await;
+    let state = fold_service_result(ctx, scope, method, result)?;
+    Ok((state, Box::new(held)))
+}
+
+fn fold_service_result(
     ctx: &BackendContext<'_>,
     scope: &StateScope,
     method: &str,
     result: &Value,
 ) -> Result<BackendStateUpdate> {
+    use crate::desktop_resources::ActionScope;
+    use crate::grant_document::GrantedResource;
+    use native::service::HostServiceObservation;
     let (name, fields) = if method == "init" {
         let receipt: native::service::ServiceInitOutput = serde_json::from_value(result.clone())?;
         (
@@ -1042,27 +1067,112 @@ pub(crate) fn service_state(
             serde_json::from_value(result.clone())?;
         (receipt.name, serde_json::to_value(receipt.status)?)
     };
-    let mut root = committed_root(ctx, "service", scope)?;
-    let services = root.entry("services").or_insert_with(|| json!({}));
-    if services.is_null() {
-        *services = json!({});
+    if let ActionScope::Guest { .. } = &ctx.resolved.scope {
+        // The guest supervisor's own name space: merge only that child.
+        let root = committed_root(ctx, "service", scope)?;
+        let mut services = match root.get("services") {
+            None | Some(Value::Null) => Map::new(),
+            Some(value) => value.as_object().cloned().context("committed services is not a map")?,
+        };
+        let service = services
+            .entry(name)
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .context("committed service is not an object")?;
+        merge_object(
+            service,
+            fields.as_object().context("native service readback is not an object")?.clone(),
+        );
+        return Ok(BackendStateUpdate::Fields(json!({ "services": services })));
     }
-    let services = services
-        .as_object_mut()
-        .context("committed services is not a map")?;
-    let service = services
-        .entry(name)
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .context("committed service is not an object")?;
-    merge_object(
-        service,
-        fields
-            .as_object()
-            .context("native service readback is not an object")?
-            .clone(),
-    );
-    Ok(BackendStateUpdate::Replace(root.into()))
+    // A host observation belongs to the admitted resource only: the returned
+    // name, host and scope must be exactly what was resolved and confirmed.
+    let (ActionScope::Host { host_id: Some(host) }, Some(GrantedResource::HostService { host_id, service })) =
+        (&ctx.resolved.scope, &ctx.resolved.resource)
+    else {
+        anyhow::bail!("service observation has no admitted host resource");
+    };
+    ensure!(host == host_id && service.as_str() == name, "service observation names another resource");
+    let observation = HostServiceObservation {
+        host_id: host_id.clone(),
+        service: name,
+        operation_id: ctx.operation_id.to_string(),
+        request_event_id: ctx.request_event_id,
+        binding_revision: ctx.resolved.binding_revision,
+        resources_revision: ctx.resolved.resources_revision,
+        observed_at: chrono::Utc::now().timestamp(),
+        status: fields,
+    };
+    let root = committed_root(ctx, "service", scope)?;
+    Ok(match merge_host_observation(&root, observation)? {
+        // Only the changed child map; every other root field and sibling stays.
+        Some(observations) => BackendStateUpdate::Fields(json!({ "host_services": observations })),
+        // A delayed result, old grant or replaced executor never overwrites.
+        None => BackendStateUpdate::Unchanged,
+    })
+}
+
+/// The committed host observations with `observation` in its own slot, or
+/// `None` when the committed one for that resource is not older.
+fn merge_host_observation(
+    root: &Map<String, Value>,
+    observation: native::service::HostServiceObservation,
+) -> Result<Option<std::collections::BTreeMap<String, native::service::HostServiceObservation>>> {
+    let mut observations: std::collections::BTreeMap<String, native::service::HostServiceObservation> =
+        match root.get("host_services") {
+            None | Some(Value::Null) => Default::default(),
+            Some(value) => serde_json::from_value(value.clone())
+                .context("committed host service observations are invalid")?,
+        };
+    let key = native::service::HostServiceObservation::key(&observation.host_id, &observation.service);
+    if observations.get(&key).is_some_and(|current| !current.is_superseded_by(&observation)) {
+        return Ok(None);
+    }
+    observations.insert(key, observation);
+    Ok(Some(observations))
+}
+
+#[cfg(test)]
+mod host_observation_tests {
+    use super::*;
+    use native::service::HostServiceObservation;
+
+    fn observed(host: &str, service: &str, event: u64, revision: u64) -> HostServiceObservation {
+        HostServiceObservation {
+            host_id: host.into(),
+            service: service.into(),
+            operation_id: uuid::Uuid::new_v4().to_string(),
+            request_event_id: event,
+            binding_revision: Some(1),
+            resources_revision: Some(revision),
+            observed_at: 0,
+            status: json!({"active_state": "active"}),
+        }
+    }
+
+    #[test]
+    fn each_resource_keeps_its_own_newest_observation() {
+        let mut root = Map::new();
+        let merged = merge_host_observation(&root, observed("host-a", "pilot", 10, 5)).unwrap().unwrap();
+        root.insert("host_services".into(), serde_json::to_value(&merged).unwrap());
+        // A sibling and the same name on another host are separate entries.
+        let merged = merge_host_observation(&root, observed("host-a", "other", 11, 5)).unwrap().unwrap();
+        root.insert("host_services".into(), serde_json::to_value(&merged).unwrap());
+        let merged = merge_host_observation(&root, observed("host-b", "pilot", 12, 5)).unwrap().unwrap();
+        assert_eq!(merged.len(), 3);
+        root.insert("host_services".into(), serde_json::to_value(&merged).unwrap());
+        // A delayed result from an earlier request or older policy is dropped.
+        assert!(merge_host_observation(&root, observed("host-a", "pilot", 9, 5)).unwrap().is_none());
+        assert!(merge_host_observation(&root, observed("host-a", "pilot", 20, 4)).unwrap().is_none());
+        // A newer one replaces only its own slot.
+        let merged = merge_host_observation(&root, observed("host-a", "pilot", 21, 5)).unwrap().unwrap();
+        assert_eq!(merged["host-a/pilot"].request_event_id, 21);
+        assert_eq!(merged["host-b/pilot"].request_event_id, 12);
+        assert_eq!(merged["host-a/other"].request_event_id, 11);
+        // A forged committed entry is not silently repaired.
+        root.insert("host_services".into(), json!({"host-a/pilot": {"status": {}}}));
+        assert!(merge_host_observation(&root, observed("host-a", "pilot", 30, 5)).is_err());
+    }
 }
 
 pub(crate) fn package_state(

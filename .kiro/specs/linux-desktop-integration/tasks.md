@@ -76,7 +76,7 @@
   - **Verify:** Chat “yes”, generated event, missing shell, decline, expiry, logout, changed policy/arguments and two accepting tabs. One valid gesture permits at most one matching effect; a pending or accepted proposal is not success.
   - _Requirements: 2.3a, 4.5, 5.1a–5.1b, 5.6–5.7, 7.4, 7.6–7.7, 8.4_
 
-- [ ] 9. Separate receipt recovery from authorized state observation.
+- [x] 9. Separate receipt recovery from authorized state observation.
   - **After:** 5. **Files:** `B/{runtime_checkpoint,runtime_sled_ledger,mutation_engine,runtime_publication,method_receipt_audit}.rs`, `P/_3tched_fs.rs`.
   - **Accept:** Correlate by original operation, requester/session, scope, resource, binding and applicable owner generation. Merge only the changed child in private SHM before notifying. Fence immediately on loss and publish invalidation through the tracked path. Preserve the single `ReceiptCompleted`/ledger commit and recover proof via `_3tched_fs.get_receipt`, never a new receipt store. Reauthorize each disclosure.
   - **Verify:** Preserve siblings; reject delayed results and cross-session recovery. Distinguish offline before send, read timeout, conclusive refusal and possible effect with `outcome_unknown`. Duplicates consult the tracker without redispatch. No fabricated receipt, private payload in logs or Personal-mode ledger/vector entry.
