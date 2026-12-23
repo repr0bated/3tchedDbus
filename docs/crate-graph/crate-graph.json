@@ -872,8 +872,8 @@
         ],
         "has_lib": true,
         "rs_files": 314,
-        "loc": 192127,
-        "tests": 1130,
+        "loc": 192248,
+        "tests": 1131,
         "unsafe_refs": 327,
         "todo": 144,
         "unwrap_expect": 2803
@@ -975,12 +975,12 @@
           "op-desktop-connector"
         ],
         "has_lib": true,
-        "rs_files": 8,
-        "loc": 2195,
-        "tests": 15,
-        "unsafe_refs": 13,
+        "rs_files": 9,
+        "loc": 3115,
+        "tests": 22,
+        "unsafe_refs": 14,
         "todo": 0,
-        "unwrap_expect": 74
+        "unwrap_expect": 93
       }
     },
     {
@@ -2473,8 +2473,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-23T06:25:57Z",
-        "commit": "508a4b7f679dad9ed085d36870f037bfe2b1ca0c",
+        "generated_at": "2026-12-23T06:43:23Z",
+        "commit": "d1b26a2c14583b69e0bc27386c7bcb6ccf87a9fc",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -7421,7 +7421,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1596
+        "loc": 1714
       }
     },
     {
@@ -8348,7 +8348,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2588
+        "loc": 2591
       }
     },
     {
@@ -9824,7 +9824,7 @@
       "props": {
         "crate": "op-linux-desktop",
         "kind": "bin",
-        "loc": 115
+        "loc": 189
       }
     },
     {
@@ -9842,7 +9842,7 @@
       "props": {
         "crate": "op-linux-desktop",
         "kind": "src",
-        "loc": 703
+        "loc": 757
       }
     },
     {
@@ -9851,7 +9851,16 @@
       "props": {
         "crate": "op-linux-desktop",
         "kind": "src",
-        "loc": 9
+        "loc": 10
+      }
+    },
+    {
+      "id": "mod:crates/op-linux-desktop/src/player.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-linux-desktop",
+        "kind": "src",
+        "loc": 791
       }
     },
     {
@@ -26457,6 +26466,12 @@
     {
       "src": "crate:op-linux-desktop",
       "rel": "contains",
+      "dst": "mod:crates/op-linux-desktop/src/player.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-linux-desktop",
+      "rel": "contains",
       "dst": "mod:crates/op-linux-desktop/src/revocation.rs",
       "props": {}
     },
@@ -36633,7 +36648,15 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 3
+        "refs": 6
+      }
+    },
+    {
+      "src": "mod:crates/op-grpc-bridge/src/desktop_provider.rs",
+      "rel": "imports",
+      "dst": "crate:op-state-store",
+      "props": {
+        "refs": 1
       }
     },
     {

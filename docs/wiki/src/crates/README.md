@@ -33,7 +33,7 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 | [op-inspector](op-inspector.md) | yes | 2342 | Inspector Gadget - Universal object inspector with AI gap-filling and Proxmox introspection |
 | [op-introspection](op-introspection.md) | yes | 1476 | DBus introspection capabilities for op-dbus-v2 |
 | [op-jsonrpc](op-jsonrpc.md) | yes | 1225 | JSON-RPC server with OVSDB and NonNet database support for op-dbus-v2 |
-| [op-linux-desktop](op-linux-desktop.md) | yes | 3113 | Transport-only provider wire shared by the bridge, the desktop connector and the protected executor |
+| [op-linux-desktop](op-linux-desktop.md) | yes | 3115 | Transport-only provider wire shared by the bridge, the desktop connector and the protected executor |
 | [op-llm](op-llm.md) | yes | 8617 | LLM provider integration with dynamic model discovery for HuggingFace |
 | [op-mcp-aggregator](op-mcp-aggregator.md) | yes | 5029 | MCP Server Aggregator - proxies and aggregates multiple MCP servers behind a single endpoint |
 | [op-mcp-door](op-mcp-door.md) | yes | 6444 | TLS-only MCP Streamable HTTP endpoint on the door; every tool call is a 3tchedFS call-file write |

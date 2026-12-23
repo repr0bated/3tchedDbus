@@ -58,11 +58,10 @@ The identity sled answers **who is calling**. The sealed operation, its admitted
 - 9. Testing strategy and release boundaries
 - 10. Assumptions and open questions
 
-## Tasks: 19 of 30 done
+## Tasks: 20 of 30 done
 
 Open tasks (first line of each, up to 20):
 
-- 20. Discover eligible players and observe current state locally.
 - 21. Operate the selected player without toggles or duplicate launches.
 - 22. Connect native chat and controls to the same admitted operations.
 - 23. Package the optional desktop integration for Gnoppix.
