@@ -30,7 +30,7 @@ pub struct Component {
     pub props_schema: Value,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_bindings: Vec<String>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":840,"context":"application_component","ip":[110,900],"pii":[80,930]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"2d01029d5e65ff9745e3387eeb8a79bed3a24a373248ee5c1abb0a183c9ea8bb","unstructured":"yes"} */ /// UI-authored cross-field constraints, applied after resolving state bindings.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":840,"context":"application_component","ip":[110,900],"pii":[80,930]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"0749ca1f44fb2bc1e50517c80138a0d1610fea2c12fcd7ea73d07398261a7aa1","st":[35,960,3],"unstructured":"yes","semantic_type_hint":"map"} */ /// UI-authored cross-field constraints, applied after resolving state bindings.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub string_item_fields: BTreeMap<String, Vec<String>>,
 }

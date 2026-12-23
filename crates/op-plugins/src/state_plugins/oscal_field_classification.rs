@@ -161,7 +161,7 @@ pub struct FieldFinding {
     pub root: FieldRoot,
     pub schema_pointer: String,
     pub selector: Option<Vec<PayloadStep>>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":640,"context":"compliance_audit","ip":[30,980],"pii":[70,930]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"reference","source_fingerprint":"f514f838a7f67aab7195d8812132b91836bd887c29521f406417d433e69f1645","unstructured":"yes"} */ /// Local reference and alternative pointers only; no defaults/examples.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":640,"context":"compliance_audit","ip":[30,980],"pii":[70,930]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"reference","source_fingerprint":"44a53847662d3a88d4c24b1fb4a538ea0ed760c9e068f76b29b25d6273d2fc8f","st":[3,930,3],"unstructured":"yes","semantic_type_hint":"collection"} */ /// Local reference and alternative pointers only; no defaults/examples.
     pub reference_chain: Vec<String>,
     pub branch_chain: Vec<String>,
     pub protection_floor: ProtectionFloor,

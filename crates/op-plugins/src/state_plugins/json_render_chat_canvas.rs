@@ -33,7 +33,7 @@ const HOST_COMPONENTS: [&str; 3] = [
 pub struct ChatCanvasEvidence {
     pub repository: String,
     pub source_revision: String,
-    /* x-3tched-field-context: {"direct_pii":"no","domain":"audit","evidence":[],"evidence_sufficient":"no","linkable_pii":"no","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":980,"context":"compliance_audit","decisions":{"direct_pii":[980,2230],"linkable_pii":[980,2230]},"ip":[30,980],"pii":[30,980]},"rubric":"field-context-v5-semantic-choice","secret":"unresolved","semantic_role":"evidence","source_fingerprint":"8e291a738c3774c85289be02e4e672618d9c168ef42c614004a6fa02db8616fc","unstructured":"yes"} */ /// sha256 of the imported export document.
+    /* x-3tched-field-context: {"direct_pii":"no","domain":"audit","evidence":[],"evidence_sufficient":"no","linkable_pii":"no","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":980,"context":"compliance_audit","decisions":{"direct_pii":[980,2230],"linkable_pii":[980,2230]},"ip":[30,980],"pii":[30,980]},"rubric":"field-context-v5-semantic-choice","secret":"unresolved","semantic_role":"evidence","source_fingerprint":"ec58e49c8a3a2091828f7a82e23133949b61a163c525c77b0f41ff3b0c8e4343","st":[26,1000,3],"unstructured":"yes","semantic_type_hint":"hash_digest"} */ /// sha256 of the imported export document.
     pub profile_sha256: String,
     /// Always source_checked: sealing is not a deployment attestation.
     pub assurance: String,
@@ -45,10 +45,10 @@ pub struct ChatCanvasProfile {
     pub id: String,
     pub evidence: ChatCanvasEvidence,
     pub components: Vec<ComponentDecl>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":600,"context":"application_component","ip":[20,990],"pii":[10,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"b53c7abdaa53fe948f21a2f327e65f18ee3baa4747539cfb029bea15b087ea9a","unstructured":"no"} */ /// Largest serialized canvas.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":600,"context":"application_component","ip":[20,990],"pii":[10,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"0967af24f01e83f64dff12bb3b53e9d2048c8cb4350930b0ef9a90655d9d6304","st":[62,920,3],"unstructured":"no","semantic_type_hint":"size"} */ /// Largest serialized canvas.
     pub max_bytes: u64,
     pub max_elements: u64,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":460,"context":"application_component","ip":[10,990],"pii":[10,1000]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"8f98d856f210ddc3faf30c941222b4768eacb722d1dbc7f77ed85517f6bad65f","unstructured":"no"} */ /// Deepest element nesting below the root.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":460,"context":"application_component","ip":[10,990],"pii":[10,1000]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"2df4a9fc577116f82ea5624800e2689d85e35e7153e4dfaae1c754e8be89a2db","st":[36,830,3],"unstructured":"no","semantic_type_hint":"measurement"} */ /// Deepest element nesting below the root.
     pub max_depth: u64,
 }
 
