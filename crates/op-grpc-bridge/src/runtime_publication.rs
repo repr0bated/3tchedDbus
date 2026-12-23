@@ -532,7 +532,10 @@ impl Publication {
                     let path = op_plugins::canonical::plugin_path(GEMMA);
                     let entry = self.runtime.catalog().plugin(GEMMA).ok_or(libc::ESTALE)?;
                     let snapshot = self.runtime.core().committed_snapshot(&confirmations.scope, GEMMA, &path)
-                        .map_err(|_| libc::EIO)?;
+                        .map_err(|error| {
+                            tracing::warn!(error = format!("{error:#}"), "confirmations committed snapshot unreadable");
+                            libc::EIO
+                        })?;
                     let now = chrono::Utc::now().timestamp();
                     let (open, event_id, generation) = match &snapshot {
                         Some(snapshot) => (open_proposals(&snapshot.state, now)?, snapshot.event_id, snapshot.generation),
@@ -555,12 +558,23 @@ impl Publication {
                     })?
                 } else if let Some(private) = &self.private {
                     let path = op_plugins::canonical::plugin_path(DESKTOP);
-                    let snapshot = self.runtime.core().committed_snapshot(&private.scope, DESKTOP, &path)
-                        .map_err(|_| libc::EIO)?;
+                    // The authorized readback is the desktop's truth; the
+                    // committed snapshot only names the event it was published
+                    // at. An unreadable snapshot is logged, not turned into a
+                    // bare EIO that leaves the page with no desktop state.
+                    let snapshot = match self.runtime.core().committed_snapshot(&private.scope, DESKTOP, &path) {
+                        Ok(snapshot) => snapshot.map(Ok),
+                        Err(error) => {
+                            tracing::warn!(error = format!("{error:#}"), "desktop committed snapshot unreadable; serving readback");
+                            Some(Err(()))
+                        }
+                    };
                     if let Some(snapshot) = snapshot {
                         let current = private.require(&self.runtime, &self.caller, self.generation).await?;
-                        let published = (snapshot.event_id != 0 && snapshot.schema_hash == private.hash
-                            && matches_projection(&snapshot.state, &current)).then_some(&snapshot);
+                        let snapshot = snapshot.ok();
+                        let published = snapshot.as_ref().filter(|snapshot| snapshot.event_id != 0
+                            && snapshot.schema_hash == private.hash
+                            && matches_projection(&snapshot.state, &current));
                         if published.is_none() {
                             tracing::info!("desktop frame served from readback; published snapshot is out of date");
                         }
@@ -568,7 +582,7 @@ impl Publication {
                             Some(snapshot) => snapshot.state.clone(),
                             None => serde_json::to_value(&current).map_err(|_| libc::EIO)?,
                         };
-                        let (event_id, generation) = (snapshot.event_id, snapshot.generation);
+                        let (event_id, generation) = snapshot.as_ref().map_or((0, 0), |s| (s.event_id, s.generation));
                         self.retained = Some(current);
                         self.disclosed.push(p.clone());
                         encode(&StateChange {
