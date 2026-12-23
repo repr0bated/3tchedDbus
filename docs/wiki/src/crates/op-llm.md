@@ -66,8 +66,8 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-llm/src/chat.rs`: Chat Manager - Manages provider switching and chat sessions Public: struct `ChatManager`.
 - `crates/op-llm/src/factory.rs`: Factory LLM Provider Public: struct `FactoryProvider`.
 - `crates/op-llm/src/gcloud_adc.rs`: Google Cloud ADC Provider - Uses gcloud application-default credentials Public: struct `GCloudADCProvider`.
-- `crates/op-llm/src/gemini.rs`: Google Gemini API Client Public: mod `endpoints`, enum `GeminiAuth`, struct `ServiceAccountCredentials`, struct `OAuthCredentials`, enum `GeminiCategory`, struct `GeminiModel`, struct `GeminiClient`.
 - `crates/op-llm/src/gemini_cli.rs`: Gemini CLI Integration via PTY Bridge Public: struct `GeminiCliProvider`, fn `create_gemini_cli_provider`, fn `create_gemini_cli_provider_with_webhook`.
+- `crates/op-llm/src/gemini.rs`: Google Gemini API Client Public: mod `endpoints`, enum `GeminiAuth`, struct `ServiceAccountCredentials`, struct `OAuthCredentials`, enum `GeminiCategory`, struct `GeminiModel`, struct `GeminiClient`.
 - `crates/op-llm/src/graph_turn_reminder.rs`: One lightweight reminder on each repository-managed inference request. Public: SYSTEM_GRAPH_TURN_REMINDER `&str`, fn `with_system_graph_reminder`.
 - `crates/op-llm/src/headless_oauth.rs`: Headless OAuth Token Provider Public: struct `OAuthToken`, struct `HeadlessOAuthProvider`.
 - `crates/op-llm/src/huggingface.rs`: HuggingFace LLM Provider with FORCED tool support Public: struct `HuggingFaceClient`.

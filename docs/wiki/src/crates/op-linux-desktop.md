@@ -7,7 +7,7 @@
 | Path | `crates/op-linux-desktop` |
 | Package | `op-linux-desktop` |
 | Workspace member | yes |
-| Source lines | 4499 |
+| Source lines | 4498 |
 | Entry | `crates/op-linux-desktop/src/lib.rs` |
 
 ## Crate documentation
@@ -35,7 +35,7 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-linux-desktop/src/bin/op-desktop-connector.rs`: The confined, non-interactive desktop connector (design §4). It owns the
 - `crates/op-linux-desktop/src/connector.rs`: The confined connector's private local handoff (design §4). The agent Public: BUS_NAME `&str`, OBJECT_PATH `&str`, AGENT_GROUP `&str`, ENV_DIR `&str`, KEY_PATH `&str`, enum `Level`, struct `Policy`, struct `ProcStatus`, fn `parse_status`, fn `session_from_cgroup`, struct `PidFd`, struct `Peer`, and 4 more.
 - `crates/op-linux-desktop/src/lib.rs`: Linux desktop integration: the parts the bridge, the optional desktop Public: mod `wire`, mod `transport`, mod `connector`, mod `session`, mod `revocation`, mod `player`, mod `mount`.
-- `crates/op-linux-desktop/src/mount.rs`: The desktop's stateless mount of its identity container (design §3, "The Public: mod `proto`, MOUNT_EXPORTER_LABEL `&[u8]`, CHALLENGE_BYTES `usize`, MAX_VIEW_BYTES `usize`, MAX_PROGRESS_BYTES `usize`, KEEPALIVE `Duration`, fn `client_config`, fn `surface_code`, fn `surface_of`, fn `outcome`, fn `outcome_result`, struct `Attachment`, and 4 more.
+- `crates/op-linux-desktop/src/mount.rs`: The desktop's stateless mount of its identity container (design §3, "The Public: mod `proto`, MOUNT_EXPORTER_LABEL `&[u8]`, CHALLENGE_BYTES `usize`, MAX_VIEW_BYTES `usize`, MAX_PROGRESS_BYTES `usize`, KEEPALIVE `Duration`, fn `client_config`, fn `surface_code`, fn `surface_of`, fn `outcome`, fn `outcome_result`, struct `Exporter`, and 2 more.
 - `crates/op-linux-desktop/src/player.rs`: The owner's native media players, seen only through the agent's Public: POLICY `&str`, AGENT_PATH `&str`, AGENT_INTERFACE `&str`, CONNECTOR_NAME `&str`, MAX_CHOICES `usize`, enum `Code`, struct `Approved`, fn `parse_policy`, fn `read_policy`, struct `Activation`, enum `Access`, type `SessionCheck`, and 5 more.
 - `crates/op-linux-desktop/src/revocation.rs`: The connector's deny-only revocation record (design §8). It counts Public: DIRECTORY `&str`, struct `Revocation`.
 - `crates/op-linux-desktop/src/session.rs`: The machine's own login1 evidence for one process's graphical session Public: SYSTEM_BUS `&str`, struct `SessionFacts`, struct `SessionWatch`.
