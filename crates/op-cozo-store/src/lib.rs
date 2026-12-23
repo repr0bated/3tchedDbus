@@ -2995,6 +2995,29 @@ mod human_principal_tests {
 
 #[cfg(test)]
 mod durable_cell_blob_tests {
+    #[test]
+    fn native_migration_preserves_complete_catalog_and_cells() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("offline-legacy");
+        let dest = root.path().join("new-native");
+        {
+            let old = CozoGraphShuttle::new_persistent_private(source.clone()).unwrap();
+            q(&old, "?[id,x] <- [[1,'alpha'],[2,'beta']] :create migr_test {id:Int=>x:String}");
+            q(&old, "::index create migr_test:by_x {x}");
+            q(&old, "?[id] <- [[3]] :create migr_key_only {id:Int}");
+            q(&old, ":create migr_empty {id:Int=>data:Any}");
+        }
+        let stats = migrate_offline_cell_store(&source,&dest).unwrap();
+        assert!(stats.relations >= 3 && stats.rows >= 3 && stats.cells >= 5);
+        assert!(stats.derived_records >= 2);
+        assert!(migrate_offline_cell_store(&source,&dest).is_err());
+        let new = CozoGraphShuttle::new_persistent_private(dest.clone()).unwrap();
+        assert_eq!(q(&new,"?[id,x] := *migr_test{id,x}").rows.len(),2);
+        assert_eq!(q(&new,"?[id] := *migr_test:by_x{x:'alpha',id}").rows.len(),1);
+        assert_eq!(q(&new,"?[id] := *migr_key_only{id}").rows.len(),1);
+        assert!(q(&new,"?[id] := *migr_empty{id}").rows.is_empty());
+        assert!(cozo::rocksdb_cell_blob_format(dest).unwrap() == Some(true));
+    }
     use super::*;
     use std::collections::BTreeMap;
     use std::fs;
@@ -3187,4 +3210,35 @@ mod durable_cell_blob_tests {
         found[n - 1] ^= 0x80;
         assert!(cozo::inspect_native_cell_blob(&found).is_err());
     }
+}
+
+/// Convert an exclusively owned offline copy of a legacy RocksDB store into a
+/// new native cell-blobs store. No application schema seeding or in-place
+/// edits. Return only counts after a complete independent reopen and scan.
+pub fn migrate_offline_cell_store(
+    source: &std::path::Path,
+    destination: &std::path::Path,
+) -> anyhow::Result<cozo::CellMigrationStats> {
+    anyhow::ensure!(source.is_dir() && !source.is_symlink(), "source must be an offline database-copy directory");
+    anyhow::ensure!(!destination.exists(), "destination already exists");
+    let source = source.canonicalize()?;
+    let parent = destination.parent().ok_or_else(|| anyhow::anyhow!("destination parent missing"))?.canonicalize()?;
+    let destination = parent.join(destination.file_name().ok_or_else(|| anyhow::anyhow!("destination name missing"))?);
+    anyhow::ensure!(!destination.starts_with(&source) && !source.starts_with(&destination), "nested database paths");
+    anyhow::ensure!(cozo::rocksdb_cell_blob_format(&source).map_err(|e| anyhow::anyhow!("{e}"))? == Some(false), "legacy format required");
+    let boundary = identity_transactions::PersistentIdentityBoundary::open_private_cell_blobs(&destination)?;
+    let stats = {
+        let old = cozo::new_cozo_rocksdb(&source).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let new = cozo::new_cozo_rocksdb_cell_blobs(&destination).map_err(|e| anyhow::anyhow!("{e}"))?;
+        old.migrate_legacy_cells(&new).map_err(|e| anyhow::anyhow!("{e}"))?
+    };
+    boundary.verify()?;
+    let verified = {
+        let old = cozo::new_cozo_rocksdb(&source).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let new = cozo::new_cozo_rocksdb_cell_blobs(&destination).map_err(|e| anyhow::anyhow!("{e}"))?;
+        old.verify_legacy_cells(&new).map_err(|e| anyhow::anyhow!("{e}"))?
+    };
+    anyhow::ensure!(stats == verified, "migration readback counts differ");
+    boundary.verify()?;
+    Ok(stats)
 }

@@ -18,3 +18,5 @@ pub(crate) mod minhash_lsh;
 mod tests;
 
 pub(crate) mod cell_blob;
+
+pub(crate) mod cell_blob_migrate;

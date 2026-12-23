@@ -332,6 +332,10 @@ fn run() -> Result<()> {
             )?;
             println!("verified {}", hash(&bytes(&a)?));
         }
+        [action, input, output] if action == "migrate-native" => {
+            let stats = op_cozo_store::migrate_offline_cell_store(Path::new(input), Path::new(output))?;
+            println!("MIGRATION_VERIFIED {:?}", stats);
+        }
         [action, input] if action == "inspect-native" => {
             let mut data = Vec::new();
             File::open(input)?
@@ -350,7 +354,7 @@ fn run() -> Result<()> {
             println!("verified {}", hash(&bytes(&a)?));
         }
         _ => bail!(
-            "usage: cozo-cell-blobs pack <archive.json> <bundle> | verify <bundle> | unpack <bundle> <archive.json> | inspect-native <CELLBL02-frame>"
+            "usage: cozo-cell-blobs pack <archive.json> <bundle> | verify <bundle> | unpack <bundle> <archive.json> | inspect-native <CELLBL02-frame> | migrate-native <offline-source-copy> <new-destination>"
         ),
     }
     Ok(())

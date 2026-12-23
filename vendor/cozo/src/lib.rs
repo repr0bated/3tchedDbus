@@ -50,6 +50,7 @@ use serde_json::json;
 pub use data::value::{DataValue, Num, RegexWrapper, UuidWrapper, Validity, ValidityTs};
 pub use fixed_rule::{FixedRule, FixedRuleInputRelation, FixedRulePayload};
 pub use runtime::cell_blob::inspect_native_cell_blob;
+pub use runtime::cell_blob_migrate::CellMigrationStats;
 pub use runtime::db::Db;
 pub use runtime::db::NamedRows;
 pub use runtime::relation::{decode_tuple_from_kv, try_decode_tuple_from_kv};
