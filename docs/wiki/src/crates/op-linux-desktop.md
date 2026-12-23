@@ -7,7 +7,7 @@
 | Path | `crates/op-linux-desktop` |
 | Package | `op-linux-desktop` |
 | Workspace member | yes |
-| Source lines | 2144 |
+| Source lines | 2195 |
 | Entry | `crates/op-linux-desktop/src/lib.rs` |
 
 ## Crate documentation
