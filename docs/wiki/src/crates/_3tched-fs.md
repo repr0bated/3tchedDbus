@@ -7,7 +7,7 @@
 | Path | `crates/_3tched-fs` |
 | Package | `_3tched-fs` |
 | Workspace member | yes |
-| Source lines | 23065 |
+| Source lines | 23189 |
 | Entry | `crates/_3tched-fs/src/lib.rs` |
 
 ## Crate documentation
@@ -47,6 +47,7 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/_3tched-fs/src/mounted.rs`: Direct operation access through the mounted identity namespace. No backend fallback. Public: mod `stop`, BIND_CALL_IOCTL `u32`, CANCEL_CALL_IOCTL `u32`, GUEST_UI_MOUNT `&str`, enum `IdentityMode`, struct `MountedDiagnostic`, struct `BrowserTls`, struct `BrowserCarrier`, struct `DesktopCall`, struct `DesktopReceipt`, struct `MountedNamespace`.
 - `crates/_3tched-fs/src/mounted/desktop.rs`: Restricted desktop guard ABI. Fixed-size little-endian records, no Public: enum `DesktopPhase`, struct `DesktopStatus`, enum `DesktopRefusal`, enum `DesktopRight`, enum `DesktopReport`, enum `DesktopDecision`, enum `DesktopCommand`, struct `DesktopGuard`.
 - `crates/_3tched-fs/src/mounted/proposal.rs`: A human proposal decision travels only on the open browser carrier that
+- `crates/_3tched-fs/src/mounted/provider.rs`: A Linux provider's attachment travels only on the open carrier that
 - `crates/_3tched-fs/src/mounted/stop.rs`: A single private exchange on an existing set_mode call description. Public: SIZE `usize`, REPLY `usize`, SUBMIT `u32`, FINISH `u32`, EXIT `u32`, enum `StopTarget`, enum `StopResult`, fn `request`, fn `response`.
 - `crates/_3tched-fs/src/mounted/tls.rs`: Bind a read of tls.get_connection to the open TLS carrier. The fixed Public: struct `NegotiatedTls`.
 - `crates/_3tched-fs/src/namespace.rs`: Public: ROOT_INO `u64`, enum `MountIdentity`, enum `Surface`, enum `FileSource`, enum `ProjectionTarget`, struct `Namespace`, struct `Node`, enum `NodeKind`, struct `WriteTarget`, fn `encode_component`.
