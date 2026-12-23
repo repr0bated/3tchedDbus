@@ -1,0 +1,41 @@
+# The confined connector: a dedicated non-interactive account with no
+# capabilities, no player bus and no service-control authority.
+[Unit]
+Description=3tched desktop connector
+After=dbus.service systemd-logind.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=dbus
+BusName=com.threetched.DesktopConnector
+ExecStart=/usr/libexec/op-desktop-agent/op-desktop-connector
+User=op-desktop-connector
+Group=op-desktop-connector
+StateDirectory=op-desktop-connector
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+UMask=0077
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

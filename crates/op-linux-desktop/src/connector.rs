@@ -1,0 +1,569 @@
+//! The confined connector's private local handoff (design §4). The agent
+//! reaches it only on the system bus; its identity comes from the bus's
+//! kernel credentials, a pidfd, `/proc` and login1, never from a caller's
+//! claim. Consent is the agent's act; the connector can only carry it.
+
+use std::ffi::CString;
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail, ensure};
+use ed25519_dalek::{Signer, SigningKey};
+use futures::StreamExt;
+use serde_json::{Map, Value};
+use tokio::io::unix::AsyncFd;
+use zbus::fdo::DBusProxy;
+use zbus::names::{BusName, OwnedUniqueName};
+
+use crate::session::SessionWatch;
+use crate::transport::{self, CA_BUNDLE, PROOF_TIMEOUT, ProviderSocket};
+use crate::wire::{self, Channel, Kind, Record, Sender, Subprotocol};
+
+pub const BUS_NAME: &str = "com.threetched.DesktopConnector";
+pub const OBJECT_PATH: &str = "/com/threetched/DesktopConnector1";
+/// Installing the agent setgid to this group is what pins its executable:
+/// no other program can run with it as the effective group.
+pub const AGENT_GROUP: &str = "op-desktop-agent";
+pub const ENV_DIR: &str = "/etc/op-dbus/env";
+pub const KEY_PATH: &str = "/etc/op-dbus/secrets/op-desktop-connector.key";
+/// The connector's revocation revision, kept durably by the connector.
+pub const REVOCATION_PATH: &str = "/var/lib/op-desktop-connector/revocation-revision";
+
+/// The local access level the owner chose in the session UI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    Off,
+    Inspect,
+    Control,
+}
+
+impl Level {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Inspect => "inspect",
+            Self::Control => "control",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        [Self::Off, Self::Inspect, Self::Control].into_iter().find(|level| level.name() == text)
+    }
+}
+
+/// The protected installation policy. Settings are root-owned, one per file.
+pub struct Policy {
+    pub owner_uid: u32,
+    pub agent_gid: u32,
+    pub identity: String,
+    pub installation_id: String,
+    pub binding_revision: u64,
+    pub door: String,
+    key: SigningKey,
+}
+
+impl Policy {
+    pub fn load() -> Result<Self> {
+        let owner = setting("OP_DESKTOP_OWNER")?;
+        let owner_uid = account_uid(&owner)?;
+        ensure!(owner_uid != 0, "the desktop owner cannot be root");
+        Ok(Self {
+            owner_uid,
+            agent_gid: group_gid(AGENT_GROUP)?,
+            identity: setting("OP_DESKTOP_IDENTITY")?,
+            installation_id: setting("OP_DESKTOP_INSTALLATION_ID")?,
+            binding_revision: wire::parse_u64(&setting("OP_DESKTOP_CONNECTOR_BINDING_REVISION")?)?,
+            door: setting("OP_DESKTOP_DOOR")?,
+            key: signing_key(Path::new(KEY_PATH))?,
+        })
+    }
+}
+
+fn setting(name: &str) -> Result<String> {
+    let path = Path::new(ENV_DIR).join(name);
+    let metadata = std::fs::symlink_metadata(&path).with_context(|| format!("{} is missing", path.display()))?;
+    ensure!(metadata.is_file() && metadata.uid() == 0 && metadata.mode() & 0o022 == 0,
+        "{} is not a root-owned setting", path.display());
+    let text = std::fs::read_to_string(&path)?;
+    let value = text.strip_suffix('\n').unwrap_or(&text);
+    ensure!(!value.is_empty() && !value.contains('\n'), "{} is not one value", path.display());
+    Ok(value.to_owned())
+}
+
+/// The connector's own resource key, readable only by its account.
+fn signing_key(path: &Path) -> Result<SigningKey> {
+    let metadata = std::fs::symlink_metadata(path).with_context(|| format!("{} is missing", path.display()))?;
+    // SAFETY: getuid has no preconditions.
+    let uid = unsafe { libc::getuid() };
+    ensure!(metadata.is_file() && metadata.uid() == uid && metadata.mode() & 0o077 == 0,
+        "{} must be private to the connector account", path.display());
+    let text = std::fs::read_to_string(path)?;
+    let seed: [u8; 32] = wire::parse_bytes(text.strip_suffix('\n').unwrap_or(&text))?
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("the connector key is not a 32-byte seed"))?;
+    Ok(SigningKey::from_bytes(&seed))
+}
+
+fn account_uid(name: &str) -> Result<u32> {
+    let name = CString::new(name)?;
+    // SAFETY: getpwnam reads a static record; it is copied before return,
+    // and this runs once at startup before any other thread uses it.
+    let entry = unsafe { libc::getpwnam(name.as_ptr()) };
+    ensure!(!entry.is_null(), "unknown desktop owner account");
+    Ok(unsafe { (*entry).pw_uid })
+}
+
+fn group_gid(name: &str) -> Result<u32> {
+    let name = CString::new(name)?;
+    // SAFETY: as for getpwnam.
+    let entry = unsafe { libc::getgrnam(name.as_ptr()) };
+    ensure!(!entry.is_null(), "the {} group is missing", AGENT_GROUP);
+    Ok(unsafe { (*entry).gr_gid })
+}
+
+/// The connector's durable revocation revision; none recorded is 0.
+pub fn revocation_revision() -> Result<u64> {
+    match std::fs::read_to_string(REVOCATION_PATH) {
+        Ok(text) => Ok(wire::parse_u64(text.strip_suffix('\n').unwrap_or(&text))?),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// `/proc/<pid>/status` identity, readable for any process.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ProcStatus {
+    pub uids: [u32; 4],
+    pub gids: [u32; 4],
+    pub cap_permitted: u64,
+    pub cap_effective: u64,
+    pub cap_ambient: u64,
+}
+
+pub fn parse_status(text: &str) -> Result<ProcStatus> {
+    let ids = |value: &str| -> Result<[u32; 4]> {
+        let parsed = value.split_whitespace().map(str::parse).collect::<Result<Vec<u32>, _>>()?;
+        parsed.try_into().map_err(|_| anyhow::anyhow!("malformed id line"))
+    };
+    let caps = |value: &str| Ok::<_, anyhow::Error>(u64::from_str_radix(value.trim(), 16)?);
+    let (mut uids, mut gids, mut permitted, mut effective, mut ambient) = (None, None, None, None, None);
+    for line in text.lines() {
+        let Some((key, value)) = line.split_once(':') else { continue };
+        match key {
+            "Uid" => uids = Some(ids(value)?),
+            "Gid" => gids = Some(ids(value)?),
+            "CapPrm" => permitted = Some(caps(value)?),
+            "CapEff" => effective = Some(caps(value)?),
+            "CapAmb" => ambient = Some(caps(value)?),
+            _ => {}
+        }
+    }
+    Ok(ProcStatus {
+        uids: uids.context("no Uid line")?,
+        gids: gids.context("no Gid line")?,
+        cap_permitted: permitted.context("no CapPrm line")?,
+        cap_effective: effective.context("no CapEff line")?,
+        cap_ambient: ambient.context("no CapAmb line")?,
+    })
+}
+
+impl ProcStatus {
+    /// The installed agent, run by the owner, unelevated: every user ID is
+    /// the owner's, the effective, saved and filesystem groups are the
+    /// agent group from its setgid file, and no capability is held.
+    pub fn require_agent(&self, owner_uid: u32, agent_gid: u32) -> Result<()> {
+        ensure!(self.uids == [owner_uid; 4], "the caller runs as another or an elevated user");
+        ensure!(self.gids[0] != agent_gid && self.gids[1..] == [agent_gid; 3],
+            "the caller is not the installed desktop agent");
+        ensure!(self.cap_permitted == 0 && self.cap_effective == 0 && self.cap_ambient == 0,
+            "the caller holds capabilities");
+        Ok(())
+    }
+}
+
+/// The login1 session scope the process was launched into.
+pub fn session_from_cgroup(text: &str, uid: u32) -> Result<String> {
+    let mut lines = text.lines();
+    let line = lines.next().context("no cgroup")?;
+    ensure!(lines.next().is_none(), "the caller is not on the unified cgroup hierarchy");
+    let path = line.strip_prefix("0::").context("the caller is not on the unified cgroup hierarchy")?;
+    let id = path
+        .strip_prefix(&format!("/user.slice/user-{uid}.slice/session-"))
+        .and_then(|rest| rest.strip_suffix(".scope"))
+        .context("the caller was not launched into a login session scope")?;
+    ensure!(!id.is_empty() && id.bytes().all(|byte| byte.is_ascii_alphanumeric()), "malformed session scope");
+    Ok(id.to_owned())
+}
+
+/// A pidfd pins the process: a PID can be reused only after this exits.
+pub struct PidFd(AsyncFd<OwnedFd>);
+
+impl PidFd {
+    pub fn open(pid: u32) -> Result<Self> {
+        // SAFETY: pidfd_open takes a PID and flags and returns a new fd.
+        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
+        ensure!(fd >= 0, "the caller exited: {}", std::io::Error::last_os_error());
+        // SAFETY: fd was just returned to us and is owned by nothing else.
+        let owned = unsafe { OwnedFd::from_raw_fd(fd as RawFd) };
+        Ok(Self(AsyncFd::new(owned)?))
+    }
+
+    /// Signal 0 through the pidfd: only exit gives ESRCH.
+    pub fn alive(&self) -> bool {
+        // SAFETY: a null siginfo with signal 0 only checks the target.
+        let rc = unsafe {
+            libc::syscall(libc::SYS_pidfd_send_signal, self.0.as_raw_fd(), 0, std::ptr::null::<libc::siginfo_t>(), 0)
+        };
+        rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+
+    /// Resolves when the process exits.
+    pub async fn exited(&self) {
+        let _ = self.0.readable().await;
+    }
+}
+
+/// A verified agent: its bus connection, process and session.
+pub struct Peer {
+    pub sender: OwnedUniqueName,
+    pub pid: u32,
+    pub pidfd: PidFd,
+    pub session: String,
+}
+
+async fn credentials(dbus: &DBusProxy<'_>, sender: &OwnedUniqueName) -> Result<(u32, u32)> {
+    let credentials = dbus.get_connection_credentials(BusName::from((**sender).clone())).await?;
+    Ok((
+        credentials.unix_user_id().context("the bus gave no caller user")?,
+        credentials.process_id().context("the bus gave no caller process")?,
+    ))
+}
+
+/// Pin the calling agent and its live session, from evidence only.
+pub async fn verify(policy: &Policy, conn: &zbus::Connection, sender: &OwnedUniqueName) -> Result<(Peer, SessionWatch)> {
+    let dbus = DBusProxy::new(conn).await?;
+    let (uid, pid) = credentials(&dbus, sender).await?;
+    ensure!(uid == policy.owner_uid, "the caller is not the desktop owner");
+    let pidfd = PidFd::open(pid)?;
+    // Still connected under the same credentials: the pidfd is this caller.
+    ensure!(credentials(&dbus, sender).await? == (uid, pid), "the caller changed");
+    parse_status(&std::fs::read_to_string(format!("/proc/{pid}/status"))?)?
+        .require_agent(policy.owner_uid, policy.agent_gid)?;
+    let scope = session_from_cgroup(&std::fs::read_to_string(format!("/proc/{pid}/cgroup"))?, uid)?;
+    ensure!(pidfd.alive(), "the caller exited");
+    let (watch, facts) = SessionWatch::for_pid(conn, pid).await?;
+    facts.require_owner(policy.owner_uid)?;
+    ensure!(facts.id == scope, "the caller's scope and login1 session differ");
+    ensure!(pidfd.alive(), "the caller exited");
+    Ok((Peer { sender: sender.clone(), pid, pidfd, session: facts.id }, watch))
+}
+
+async fn recheck(policy: &Policy, peer: &Peer, watch: &SessionWatch) -> Result<()> {
+    let facts = watch.read().await?;
+    facts.require_owner(policy.owner_uid)?;
+    ensure!(facts.id == peer.session && peer.pidfd.alive(), "the agent's session changed");
+    Ok(())
+}
+
+/// The proof body: the fresh challenge, the app role, this connection's
+/// own exporter, the bindings the bridge sent, the installation binding,
+/// the chosen consent and the revocation revision.
+pub fn proof_body(
+    challenge: &Record,
+    exporter: &[u8],
+    level: Level,
+    revocation_revision: u64,
+    installation_id: &str,
+    binding_revision: u64,
+) -> Result<Map<String, Value>> {
+    ensure!(challenge.kind == Kind::Challenge, "not a challenge");
+    let text = |name: &str| {
+        challenge.body.get(name).and_then(Value::as_str).with_context(|| format!("the challenge has no {name}"))
+    };
+    ensure!(text("role")? == Sender::Connector.name(), "the challenge is for another role");
+    wire::parse_u64(text("route_generation")?)?;
+    let mut body = Map::new();
+    for name in ["challenge", "route_generation", "session_epoch"] {
+        body.insert(name.into(), Value::String(text(name)?.to_owned()));
+    }
+    body.insert("role".into(), Value::String(Sender::Connector.name().into()));
+    body.insert("exporter".into(), Value::String(wire::encode_bytes(exporter)));
+    body.insert("installation_id".into(), Value::String(installation_id.to_owned()));
+    body.insert("binding_revision".into(), Value::String(binding_revision.to_string()));
+    body.insert("consent".into(), Value::String(level.name().into()));
+    body.insert("revocation_revision".into(), Value::String(revocation_revision.to_string()));
+    Ok(body)
+}
+
+/// Sign the proof as this channel's first provider record.
+pub fn sign_proof(channel: &Channel, mut body: Map<String, Value>, key: &SigningKey) -> Result<Map<String, Value>> {
+    let record = Record { kind: Kind::Proof, seq: 1, body: body.clone() };
+    let input = channel.signing_input(Sender::Connector, &record)?;
+    body.insert("signature".into(), Value::String(wire::encode_bytes(&key.sign(&input).to_bytes())));
+    Ok(body)
+}
+
+async fn attach(policy: &Policy, level: Level) -> Result<ProviderSocket> {
+    let door = tokio::net::lookup_host(policy.door.as_str())
+        .await?
+        .next()
+        .context("the door address does not resolve")?;
+    let config = transport::client_config(transport::root_store(Path::new(CA_BUNDLE))?);
+    let mut socket = ProviderSocket::connect(door, Subprotocol::App, config).await?;
+    let challenge = socket.challenge().await?;
+    let body = proof_body(
+        &challenge,
+        socket.exporter(),
+        level,
+        revocation_revision()?,
+        &policy.installation_id,
+        policy.binding_revision,
+    )?;
+    let body = sign_proof(socket.channel(), body, &policy.key)?;
+    socket.send(Kind::Proof, body).await?;
+    let attached = tokio::time::timeout(PROOF_TIMEOUT, socket.receive())
+        .await
+        .context("the bridge did not attach in time")??;
+    ensure!(attached.kind == Kind::Attached, "the bridge refused the attachment");
+    Ok(socket)
+}
+
+/// Keep the app channel while consent stands, reconnecting with backoff.
+async fn provide(policy: &Policy, level: Level) {
+    if level == Level::Off {
+        return std::future::pending().await;
+    }
+    let mut delay = Duration::from_secs(1);
+    loop {
+        match attach(policy, level).await {
+            Ok(mut socket) => {
+                delay = Duration::from_secs(1);
+                // Work arrives only for admitted operations; until the
+                // relay exists any record from the bridge ends the channel.
+                if let Ok(record) = socket.receive().await {
+                    tracing::warn!(kind = record.kind.name(), "unexpected record on the app channel");
+                }
+                socket.close().await;
+            }
+            Err(error) => tracing::warn!(error = %format!("{error:#}"), "app channel attachment failed"),
+        }
+        tokio::time::sleep(delay).await;
+        delay = (delay * 2).min(Duration::from_secs(60));
+    }
+}
+
+/// The live handoff: one agent, one session, one consent.
+struct Live {
+    id: u64,
+    sender: OwnedUniqueName,
+    stop: tokio::sync::watch::Sender<bool>,
+}
+
+/// `com.threetched.DesktopConnector1` on the system bus.
+pub struct Service {
+    policy: Arc<Policy>,
+    live: Arc<tokio::sync::Mutex<Option<Live>>>,
+    next: AtomicU64,
+}
+
+impl Service {
+    pub fn new(policy: Arc<Policy>) -> Self {
+        Self { policy, live: Arc::default(), next: AtomicU64::new(1) }
+    }
+}
+
+fn denied(reason: &str) -> zbus::fdo::Error {
+    zbus::fdo::Error::AccessDenied(reason.into())
+}
+
+fn sender(header: &zbus::message::Header<'_>) -> zbus::fdo::Result<OwnedUniqueName> {
+    header.sender().map(|name| OwnedUniqueName::from(name.to_owned())).ok_or_else(|| denied("no sender"))
+}
+
+#[zbus::interface(name = "com.threetched.DesktopConnector1")]
+impl Service {
+    /// The identity this connector attaches for, shown in the consent UI.
+    #[zbus(property)]
+    async fn identity(&self) -> String {
+        self.policy.identity.clone()
+    }
+
+    /// The owner's choice in the session UI. The caller is pinned from bus
+    /// and kernel evidence; a second session cannot displace the first.
+    async fn set_consent(
+        &self,
+        level: String,
+        #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+    ) -> zbus::fdo::Result<()> {
+        let level = Level::parse(&level).ok_or_else(|| zbus::fdo::Error::InvalidArgs("unknown access level".into()))?;
+        let sender = sender(&header)?;
+        let mut live = self.live.lock().await;
+        if let Some(current) = live.as_ref()
+            && current.sender != sender
+            && !current.stop.is_closed()
+        {
+            return Err(denied("another desktop session holds the connector"));
+        }
+        let (peer, watch) = verify(&self.policy, conn, &sender).await.map_err(|error| {
+            tracing::warn!(error = %format!("{error:#}"), "refused a desktop agent");
+            denied("this caller is not the owner's verified desktop agent")
+        })?;
+        if let Some(current) = live.take() {
+            let _ = current.stop.send(true);
+        }
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let (stop, stopped) = tokio::sync::watch::channel(false);
+        *live = Some(Live { id, sender, stop });
+        tokio::spawn(hold(self.policy.clone(), conn.clone(), peer, watch, level, stopped, self.live.clone(), id));
+        Ok(())
+    }
+
+    /// The agent ends its own handoff.
+    async fn withdraw(&self, #[zbus(header)] header: zbus::message::Header<'_>) -> zbus::fdo::Result<()> {
+        let sender = sender(&header)?;
+        let mut live = self.live.lock().await;
+        match live.as_ref() {
+            Some(current) if current.sender == sender => {
+                let _ = current.stop.send(true);
+                *live = None;
+                Ok(())
+            }
+            _ => Err(denied("no handoff for this caller")),
+        }
+    }
+}
+
+/// Hold the handoff until the agent, its session or its consent ends.
+#[allow(clippy::too_many_arguments)]
+async fn hold(
+    policy: Arc<Policy>,
+    conn: zbus::Connection,
+    peer: Peer,
+    mut watch: SessionWatch,
+    level: Level,
+    mut stop: tokio::sync::watch::Receiver<bool>,
+    live: Arc<tokio::sync::Mutex<Option<Live>>>,
+    id: u64,
+) {
+    let ended: Result<()> = async {
+        let dbus = DBusProxy::new(&conn).await?;
+        let mut owner = dbus.receive_name_owner_changed_with_args(&[(0, peer.sender.as_str())]).await?;
+        recheck(&policy, &peer, &watch).await?;
+        let channel = provide(&policy, level);
+        tokio::pin!(channel);
+        loop {
+            tokio::select! {
+                biased;
+                _ = stop.changed() => bail!("consent withdrawn"),
+                _ = peer.pidfd.exited() => bail!("the agent exited"),
+                _ = owner.next() => bail!("the agent left the bus"),
+                alive = watch.changed() => {
+                    ensure!(alive, "login1 evidence lost");
+                    recheck(&policy, &peer, &watch).await?;
+                }
+                _ = &mut channel => bail!("the app channel ended"),
+            }
+        }
+    }
+    .await;
+    if let Err(reason) = ended {
+        tracing::info!(reason = %format!("{reason:#}"), pid = peer.pid, "desktop handoff closed");
+    }
+    let mut live = live.lock().await;
+    if live.as_ref().is_some_and(|current| current.id == id) {
+        *live = None;
+    }
+}
+
+/// The agent's view of the connector.
+#[zbus::proxy(
+    interface = "com.threetched.DesktopConnector1",
+    default_service = "com.threetched.DesktopConnector",
+    default_path = "/com/threetched/DesktopConnector1",
+    gen_blocking = false
+)]
+pub trait Connector {
+    #[zbus(property)]
+    fn identity(&self) -> zbus::Result<String>;
+    fn set_consent(&self, level: &str) -> zbus::Result<()>;
+    fn withdraw(&self) -> zbus::Result<()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const STATUS: &str = "Name:\top-desktop-agen\nUid:\t1000\t1000\t1000\t1000\nGid:\t1000\t997\t997\t997\n\
+        CapInh:\t0000000000000000\nCapPrm:\t0000000000000000\nCapEff:\t0000000000000000\n\
+        CapBnd:\t000001ffffffffff\nCapAmb:\t0000000000000000\n";
+
+    #[test]
+    fn only_the_unelevated_setgid_agent_of_the_owner_passes() {
+        let status = parse_status(STATUS).unwrap();
+        status.require_agent(1000, 997).unwrap();
+        assert!(status.require_agent(1001, 997).is_err());
+        assert!(status.require_agent(1000, 998).is_err());
+        let impostor = parse_status(&STATUS.replace("1000\t997\t997\t997", "1000\t1000\t1000\t1000")).unwrap();
+        assert!(impostor.require_agent(1000, 997).is_err());
+        let elevated = parse_status(&STATUS.replace("Uid:\t1000\t1000\t1000\t1000", "Uid:\t1000\t0\t0\t0")).unwrap();
+        assert!(elevated.require_agent(1000, 997).is_err());
+        let capable = parse_status(&STATUS.replace("CapEff:\t0000000000000000", "CapEff:\t0000000000000400")).unwrap();
+        assert!(capable.require_agent(1000, 997).is_err());
+        assert!(parse_status("Uid:\t1000\n").is_err());
+    }
+
+    #[test]
+    fn the_launch_scope_must_be_the_owners_login_session() {
+        assert_eq!(session_from_cgroup("0::/user.slice/user-1000.slice/session-3.scope\n", 1000).unwrap(), "3");
+        for cgroup in [
+            "0::/user.slice/user-1000.slice/user@1000.service/app.slice/x.service\n",
+            "0::/user.slice/user-1001.slice/session-3.scope\n",
+            "0::/system.slice/op-desktop-connector.service\n",
+            "12:pids:/user.slice\n0::/user.slice/user-1000.slice/session-3.scope\n",
+            "0::/user.slice/user-1000.slice/session-.scope\n",
+        ] {
+            assert!(session_from_cgroup(cgroup, 1000).is_err(), "{cgroup}");
+        }
+    }
+
+    #[test]
+    fn the_connector_signs_exactly_what_the_bridge_verifies() {
+        let mut bridge = Channel::bridge(Subprotocol::App);
+        let opening = bridge
+            .send(Kind::Challenge, json!({
+                "challenge": wire::encode_bytes(&[4; 32]), "connection_epoch": "8", "role": "connector",
+                "route_generation": "2", "session_epoch": "opaque",
+            }).as_object().unwrap().clone())
+            .unwrap();
+        let mut connector = Channel::provider(Subprotocol::App);
+        let challenge = connector.receive(&opening).unwrap();
+        let key = SigningKey::from_bytes(&[3; 32]);
+        let body = proof_body(&challenge, &[6; 32], Level::Inspect, 5, "inst", 7).unwrap();
+        let body = sign_proof(&connector, body, &key).unwrap();
+        let bytes = connector.send(Kind::Proof, body).unwrap();
+        let record = bridge.receive(&bytes).unwrap();
+        let input = bridge.signing_input(Sender::Connector, &record).unwrap();
+        let signature: [u8; 64] =
+            wire::parse_bytes(record.body["signature"].as_str().unwrap()).unwrap().try_into().unwrap();
+        key.verifying_key().verify_strict(&input, &ed25519_dalek::Signature::from_bytes(&signature)).unwrap();
+        assert_eq!(record.body["consent"], "inspect");
+        assert_eq!(record.body["exporter"], wire::encode_bytes(&[6; 32]));
+        // A challenge meant for the executor is never answered.
+        let mut wrong = challenge.clone();
+        wrong.body.insert("role".into(), json!("executor"));
+        assert!(proof_body(&wrong, &[6; 32], Level::Off, 0, "inst", 7).is_err());
+    }
+
+    #[test]
+    fn levels_are_closed() {
+        assert_eq!(Level::parse("control"), Some(Level::Control));
+        assert_eq!(Level::parse("Control"), None);
+        assert_eq!(Level::parse("on"), None);
+    }
+}

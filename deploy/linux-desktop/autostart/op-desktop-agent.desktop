@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=3tched desktop access
+Comment=Asks before 3tched may use apps in this desktop session. Off unless you choose otherwise.
+Exec=/usr/libexec/op-desktop-agent/op-desktop-agent
+OnlyShowIn=XFCE;
+NoDisplay=true
+Terminal=false

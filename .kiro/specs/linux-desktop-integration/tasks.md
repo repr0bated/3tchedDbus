@@ -121,7 +121,7 @@
   - **Verify:** Untrusted issuer/time/name, valid leaf renewal, wrong peer, notices descriptor, stale mount, foreign handle, browser origin, protocol switch, lost login and logout. Bound upgrade and proof separately to five seconds each. One tab closing is not proof of logout.
   - _Requirements: 1.1–1.2, 2.1, 2.6–2.7, 5.1–5.2a, 5.6, 8.3a–8.3b_
 
-- [ ] 16. Verify the graphical agent before admitting the connector.
+- [x] 16. Verify the graphical agent before admitting the connector.
   - **After:** 3, 15. **Files:** `L/bin/{op-desktop-agent,op-desktop-connector}.rs`, `L/{session,connector}.rs`, `B/desktop_provider.rs`, `D/` local D-Bus policy and service definitions.
   - **Accept:** Keep consent in the unprivileged XFCE owner session. The confined non-interactive connector owns TLS, not the player bus. Pin the private D-Bus sender, kernel credentials, pidfd, executable, launcher and login1 session. Subscribe before initial reads and recheck active, unlocked session and seat. Bind the pinned connector proof to the fresh challenge, exporter, role, login generation, session epoch, consent and revocation revision. No key enrollment at connection time.
   - **Verify:** Wrong user first, same-UID impostor, elevated agent, shared bus ambiguity, forged consent, another channel's proof, session loss and a competing attachment. None can reserve or evict the rightful slot, learn choices or publish results. Loss closes the handoff.

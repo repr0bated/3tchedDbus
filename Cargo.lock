@@ -6553,7 +6553,9 @@ version = "1.0.0"
 dependencies = [
  "anyhow",
  "base64 0.21.7",
+ "ed25519-dalek",
  "futures",
+ "libc",
  "rcgen 0.13.2",
  "rustls 0.23.42",
  "rustls-pemfile 2.2.0",
@@ -6563,6 +6565,9 @@ dependencies = [
  "tokio",
  "tokio-rustls 0.26.4",
  "tokio-tungstenite",
+ "tracing",
+ "tracing-subscriber",
+ "zbus",
 ]
 
 [[package]]
