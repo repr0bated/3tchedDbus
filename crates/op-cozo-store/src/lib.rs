@@ -294,19 +294,50 @@ impl CozoGraphShuttle {
         Self::open_persistent(path, true)
     }
 
+    /// Create or reopen a native version-4 schema-bearing per-cell store.
+    /// An ordinary legacy store is never silently upgraded in place.
+    pub fn new_persistent_cell_blobs(path: PathBuf) -> std::result::Result<Self, CozoError> {
+        let existing = cozo::rocksdb_cell_blob_format(&path)
+            .map_err(|e| CozoError::Other(format!("read Cozo format: {e}")))?;
+        if existing == Some(false) {
+            return Err(CozoError::Other(
+                "Legacy Cozo store must be exported and rebuilt; no in-place conversion".into(),
+            ));
+        }
+        Self::open_persistent_mode(path, true, true)
+    }
+
     fn open_persistent(path: PathBuf, private: bool) -> std::result::Result<Self, CozoError> {
+        let is_cell_blob = cozo::rocksdb_cell_blob_format(&path)
+            .map_err(|e| CozoError::Other(format!("read Cozo format: {e}")))?
+            .unwrap_or(false);
+        Self::open_persistent_mode(path, private || is_cell_blob, is_cell_blob)
+    }
+
+    fn open_persistent_mode(
+        path: PathBuf,
+        private: bool,
+        cell_blobs: bool,
+    ) -> std::result::Result<Self, CozoError> {
         let ps = path
             .to_str()
             .ok_or_else(|| CozoError::Other("Cozo database path must be valid UTF-8".into()))?
             .to_string();
-        let directory = if private {
+        let directory = if cell_blobs {
+            identity_transactions::PersistentIdentityBoundary::open_private_cell_blobs(&path)?
+        } else if private {
             identity_transactions::PersistentIdentityBoundary::open_private(&path)?
         } else {
             identity_transactions::PersistentIdentityBoundary::open(&path)?
         };
         // The held boundary installs the native allocation options before
         // opening RocksDB; Cozo0.7.6 ignores JSON options for this engine.
-        let db = DbInstance::new("rocksdb", &ps, Default::default())
+        let engine = if cell_blobs {
+            "rocksdb-cell-blobs"
+        } else {
+            "rocksdb"
+        };
+        let db = DbInstance::new(engine, &ps, Default::default())
             .map_err(|e| CozoError::Other(format!("failed to open CozoDB at {ps}: {e}")))?;
         directory.verify()?;
         let s = Self {
@@ -2959,5 +2990,201 @@ mod human_principal_tests {
             human_principal_cozo_db_path(),
             PathBuf::from(DEFAULT_HUMAN_PRINCIPAL_COZO_DB_PATH)
         );
+    }
+}
+
+#[cfg(test)]
+mod durable_cell_blob_tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use std::fs;
+
+    fn q(db: &CozoGraphShuttle, script: &str) -> NamedRows {
+        db.db()
+            .run_script(script, BTreeMap::new(), ScriptMutability::Mutable)
+            .unwrap()
+    }
+
+    #[test]
+    fn native_schema_cells_are_persisted_and_reopened() {
+        let root = tempfile::tempdir().unwrap();
+        let destination = std::env::var_os("OP_NATIVE_CELL_BLOB_TEST_DEST")
+            .map(|path| tempfile::tempdir_in(path).unwrap());
+        let path = destination
+            .as_ref()
+            .map(|d| d.path())
+            .unwrap_or(root.path())
+            .join("cell-store");
+        // Legacy fixture and raw-backup refusal stay on ordinary staging.
+        let legacy = root.path().join("legacy");
+        {
+            let _legacy = CozoGraphShuttle::new_persistent_private(legacy.clone()).unwrap();
+        }
+        assert!(CozoGraphShuttle::new_persistent_cell_blobs(legacy).is_err());
+        {
+            let store = CozoGraphShuttle::new_persistent_cell_blobs(path.clone()).unwrap();
+            assert_eq!(cozo::rocksdb_cell_blob_format(&path).unwrap(), Some(true));
+            let rows = DataValue::List(vec![DataValue::List(vec![
+                DataValue::Num(Num::Int(9_007_199_254_740_993)),
+                DataValue::Bytes(vec![0, 1, 255]),
+                DataValue::List(vec![
+                    DataValue::Num(Num::Float(-0.0)),
+                    DataValue::from("tuple"),
+                ]),
+                DataValue::List(vec![
+                    DataValue::Num(Num::Float(0.25)),
+                    DataValue::Num(Num::Float(0.75)),
+                ]),
+            ])]);
+            store.db().run_script(
+                "?[id,payload,pair,vector] <- $rows :create durable_cells {id:Int => payload:Any,pair:Any,vector:<F32;2>}",
+                BTreeMap::from([("rows".into(),rows)]),
+                ScriptMutability::Mutable
+            ).unwrap();
+            q(&store, "::index create durable_cells:by_payload {payload}");
+            q(
+                &store,
+                "?[id,payload] <- [[9007199254740993,'changed']] :update durable_cells {id=>payload}",
+            );
+            assert_eq!(
+                q(
+                    &store,
+                    "?[payload] := *durable_cells{id:9007199254740993,payload}"
+                )
+                .rows,
+                vec![vec![DataValue::from("changed")]]
+            );
+            assert_eq!(
+                q(
+                    &store,
+                    "?[id] := *durable_cells:by_payload{payload:'changed',id}"
+                )
+                .rows,
+                vec![vec![DataValue::Num(Num::Int(9_007_199_254_740_993))]]
+            );
+            q(
+                &store,
+                "?[id] <- [[1],[2]] :create durable_key_only {id:Int}",
+            );
+            q(&store, "?[id] <- [[1]] :rm durable_key_only {id}");
+            store
+                .db()
+                .import_relations(BTreeMap::from([(
+                    "durable_key_only".into(),
+                    NamedRows::new(vec!["id".into()], vec![vec![DataValue::Num(Num::Int(3))]]),
+                )]))
+                .unwrap();
+            assert_eq!(
+                q(&store, "?[id] := *durable_key_only{id} :sort id").rows,
+                vec![
+                    vec![DataValue::Num(Num::Int(2))],
+                    vec![DataValue::Num(Num::Int(3))]
+                ]
+            );
+            q(
+                &store,
+                "?[id,v] <- [[1,'first']] :create durable_ensure {id:Int=>v:String}",
+            );
+            q(&store, "::index create durable_ensure:by_v {v}");
+            q(
+                &store,
+                "?[id,v] <- [[1,'first']] :ensure durable_ensure {id=>v}",
+            );
+            assert!(
+                store
+                    .db()
+                    .run_script(
+                        "?[id,v] <- [[1,'wrong']] :ensure durable_ensure {id=>v}",
+                        BTreeMap::new(),
+                        ScriptMutability::Mutable
+                    )
+                    .is_err()
+            );
+            q(&store, "?[id] <- [[5]] :insert durable_key_only {id}");
+            assert!(
+                store
+                    .db()
+                    .backup_db(root.path().join("raw-backup"))
+                    .unwrap_err()
+                    .to_string()
+                    .contains("Raw SQLite backup")
+            );
+            assert!(!root.path().join("raw-backup").exists());
+            let _ = q(
+                &store,
+                "?[id,v] <- [[1,'first']] :create durable_replace {id:Int=>v:String}",
+            );
+            let _ = q(
+                &store,
+                "?[id,v] <- [[2,'second']] :replace durable_replace {id:Int=>v:String}",
+            );
+            assert_eq!(
+                q(&store, "?[id,v] := *durable_replace{id,v}").rows,
+                vec![vec![DataValue::Num(Num::Int(2)), DataValue::from("second")]]
+            );
+        }
+        // The legacy constructor detects the persisted format and opens
+        // the correct no-compression mode. The raw old engine refuses it.
+        assert!(cozo::DbInstance::new("rocksdb", &path, "").is_err());
+        let reopened = CozoGraphShuttle::new_persistent_private(path.clone()).unwrap();
+        assert_eq!(
+            q(
+                &reopened,
+                "?[payload] := *durable_cells{id:9007199254740993,payload}"
+            )
+            .rows,
+            vec![vec![DataValue::from("changed")]]
+        );
+        let cells = q(
+            &reopened,
+            "?[pair,vector] := *durable_cells{id:9007199254740993,pair,vector}",
+        )
+        .rows;
+        assert_eq!(cells.len(), 1);
+        assert!(
+            matches!(&cells[0][1], DataValue::Vec(Vector::F32(v)) if v.as_slice()==Some(&[0.25,0.75]))
+        );
+        q(&reopened, "?[id] <- [[4]] :put durable_key_only {id}");
+        drop(reopened);
+        // Recover actual native frames from raw persisted RocksDB files:
+        // the reader needs no catalog, database connection or plugin schema.
+        let mut expected_frame = None;
+        for entry in fs::read_dir(path.join("data"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+        {
+            let p = entry.path();
+            if !matches!(
+                p.extension().and_then(|e| e.to_str()),
+                Some("log" | "sst" | "blob")
+            ) {
+                continue;
+            }
+            let data = fs::read(p).unwrap();
+            for (offset, magic) in data.windows(8).enumerate() {
+                if magic != b"CELLBL02" {
+                    continue;
+                }
+                if let Ok((length, cell)) = cozo::inspect_native_cell_blob(&data[offset..]) {
+                    if cell["header"]["relation"] == "durable_cells"
+                        && cell["header"]["columns"][1]["name"] == "payload"
+                        && cell["header"]["column"] == 1
+                        && cell["cell"] == serde_json::json!({"Str":"changed"})
+                    {
+                        assert_eq!(
+                            cell["primary_key"][0],
+                            serde_json::json!({"Num":{"Int":9_007_199_254_740_993i64}})
+                        );
+                        expected_frame = Some(data[offset..offset + length].to_vec());
+                    }
+                }
+            }
+        }
+        let mut found =
+            expected_frame.expect("independent raw cell recovery did not find committed payload");
+        assert!(cozo::inspect_native_cell_blob(&found[..found.len() - 1]).is_err());
+        let n = found.len();
+        found[n - 1] ^= 0x80;
+        assert!(cozo::inspect_native_cell_blob(&found).is_err());
     }
 }

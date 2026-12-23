@@ -332,12 +332,25 @@ fn run() -> Result<()> {
             )?;
             println!("verified {}", hash(&bytes(&a)?));
         }
+        [action, input] if action == "inspect-native" => {
+            let mut data = Vec::new();
+            File::open(input)?
+                .take((2 * LIMIT + 53) as u64)
+                .read_to_end(&mut data)?;
+            let (consumed, cell) =
+                cozo::inspect_native_cell_blob(&data).map_err(|err| anyhow::anyhow!("{err}"))?;
+            ensure!(
+                consumed == data.len(),
+                "expected exactly one standalone native cell blob"
+            );
+            println!("{}", serde_json::to_string_pretty(&cell)?);
+        }
         [action, input] if action == "verify" => {
             let a = decode(&mut BufReader::new(File::open(input)?))?;
             println!("verified {}", hash(&bytes(&a)?));
         }
         _ => bail!(
-            "usage: cozo-cell-blobs pack <archive.json> <bundle> | verify <bundle> | unpack <bundle> <archive.json>"
+            "usage: cozo-cell-blobs pack <archive.json> <bundle> | verify <bundle> | unpack <bundle> <archive.json> | inspect-native <CELLBL02-frame>"
         ),
     }
     Ok(())

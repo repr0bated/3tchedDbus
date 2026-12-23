@@ -281,6 +281,8 @@ rovs-openflow = { path = "vendor/rovs-openflow" }
 # Vendored same-version fix: compare JSON objects by key, independent of
 # serde_json's insertion order when the workspace enables preserve_order.
 jsonschema = { path = "vendor/jsonschema" }
+# Pinned Cozo fork: opt-in cell-blob persistence format.
+cozo = { path = "vendor/cozo" }
 
 # ── Build profiles ───────────────────────────────────────────────────────────
 # Added 2026-09-01. There was no [profile.*] section at all, so everything ran

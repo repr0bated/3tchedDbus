@@ -457,6 +457,12 @@ impl PersistentIdentityBoundary {
         Self::open_with_profile(path, true, CBLK_ROCKSDB_OPTIONS)
     }
 
+    /// A schema-bearing logical cell store uses the same no-compression
+    /// physical RocksDB options as CBLK, but a distinct native Cozo format.
+    pub(super) fn open_private_cell_blobs(path: &Path) -> std::result::Result<Self, CozoError> {
+        Self::open_with_profile(path, true, CBLK_ROCKSDB_OPTIONS)
+    }
+
     fn open_with_profile(
         path: &Path,
         private: bool,
