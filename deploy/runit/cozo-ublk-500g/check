@@ -1,4 +1,10 @@
 #!/bin/sh
-test "$(findmnt -rn -M /mnt/cozo-btrfs-500g -o SOURCE,FSTYPE,UUID)" = \
-    '/dev/ublkb3 btrfs b6a13d79-ed2d-4057-8d0c-252fb7947f94' &&
-    test -d /mnt/cozo-btrfs-500g/3tched-pool
+set -eu
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+test -b /dev/ublkb3
+test -s /etc/sv/cozo-ublk-500g/fs.uuid
+read -r expected < /etc/sv/cozo-ublk-500g/fs.uuid
+test "$(blkid -p -s UUID -o value /dev/ublkb3)" = "$expected"
+test "$(findmnt -rn -M /mnt/cozo-btrfs-500g -o SOURCE,FSTYPE)" = "/dev/ublkb3 btrfs"
+
+test -d /mnt/cozo-btrfs-500g/3tched-pool

@@ -5,6 +5,7 @@
 # op-dbus-consumes: /usr/share/op-dbus/plugin-blobs
 set -eu
 exec 2>&1
+export OP_COZO_NEW_STORE_CELL_BLOBS=1
 # The identity entries admit only the decoy (owner, 2026-12-07). Never listen
 # without that gate: a load failure stops the start. Installed from
 # deploy/runit/op-grpc-bridge/opdbus-decoy-only.nft.
