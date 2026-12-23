@@ -847,11 +847,11 @@
         ],
         "has_lib": true,
         "rs_files": 310,
-        "loc": 188565,
-        "tests": 1110,
+        "loc": 188789,
+        "tests": 1112,
         "unsafe_refs": 327,
         "todo": 144,
-        "unwrap_expect": 2702
+        "unwrap_expect": 2709
       }
     },
     {
@@ -2429,8 +2429,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-23T00:03:21Z",
-        "commit": "2a83ba0d57656cee3f94d408b42b3a547823b7ce",
+        "generated_at": "2026-12-23T00:12:51Z",
+        "commit": "fc4a841d3937fae715c01a64fae518d595b2d5fe",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -7359,7 +7359,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 624
+        "loc": 665
       }
     },
     {
@@ -8268,7 +8268,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2492
+        "loc": 2554
       }
     },
     {
@@ -8403,7 +8403,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 273
+        "loc": 280
       }
     },
     {
@@ -8646,7 +8646,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1295
+        "loc": 1296
       }
     },
     {
@@ -8664,7 +8664,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1073
+        "loc": 1081
       }
     },
     {
@@ -8673,7 +8673,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 631
+        "loc": 645
       }
     },
     {
@@ -9006,7 +9006,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 280
+        "loc": 371
       }
     },
     {
@@ -36041,7 +36041,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 7
+        "refs": 10
       }
     },
     {
@@ -37977,7 +37977,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 15
+        "refs": 17
       }
     },
     {
@@ -39673,7 +39673,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 2
+        "refs": 4
       }
     },
     {
