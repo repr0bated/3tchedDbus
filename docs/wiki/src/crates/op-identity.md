@@ -50,9 +50,9 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-identity/src/registration.rs`: Registration helpers for signup flows. Public: struct `WireGuardKeyPair`, fn `generate_wireguard_keypair`, fn `generate_magic_link_token`.
 - `crates/op-identity/src/schema_bridge.rs`: Session-genesis verification and sealed schema-catalog identity. Public: enum `SubidCategory`, struct `SubidTaxonomy`, enum `SessionGenesisVerifyError`, fn `resolve_verified_session`, fn `verify_session_genesis`, fn `schema_catalog_hash_previous`, fn `schema_catalog_hash`.
 - `crates/op-identity/src/sealed_id.rs`: SID1 — the sealed, server-authored session identity carried by local clients. Public: INLINE_PREFIX `&str`, HTTP_HEADER_NAME `&str`, struct `NextDnsContext`, struct `SealedId`, enum `SealedIdError`.
-- `crates/op-identity/src/session.rs`: Session management using WireGuard pubkey as identity. Public: fn `session_proof`, fn `verify_session_proof`, fn `derive_session_id`, fn `derive_principal_id`, struct `Session`, struct `SessionManager`.
 - `crates/op-identity/src/session_genesis.rs`: Session genesis — the single author of the session identity anchor. Public: fn `mint_genesis`.
 - `crates/op-identity/src/session_projection.rs`: Read-only access to the authoritative per-session identity projection. Public: SESSION_SELECTOR_ENV `&str`, PRINCIPAL_KIND_HUMAN `&str`, PRINCIPAL_KIND_SERVICE `&str`, struct `SessionIdentity`, enum `SessionProjectionError`, fn `read_identity_sessions`, fn `read_identity_credential_sessions`, fn `resolve_identity_session`, fn `resolve_identity_credential_session`, fn `configured_identity_session`.
+- `crates/op-identity/src/session.rs`: Session management using WireGuard pubkey as identity. Public: fn `session_proof`, fn `verify_session_proof`, fn `derive_session_id`, fn `derive_principal_id`, struct `Session`, struct `SessionManager`.
 - `crates/op-identity/src/wireguard.rs`: Compatibility identity API for callers that inject a verified pubkey. Public: struct `WireGuardIdentity`, struct `PeerInfo`.
 
 ## Path dependencies
