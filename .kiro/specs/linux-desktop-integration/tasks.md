@@ -157,7 +157,7 @@
   - **Verify:** Repeated pause/play, unsupported raise, owner loss, shadowed activation file, ambiguous bus, missing MPRIS integration, stale launch reference and lost reply. No unsolicited launch, alternate executable, input replay or retry of an uncertain effect.
   - _Requirements: 3.3–3.5, 4.1–4.6, 5.1–5.7, 6.1–6.5_
 
-- [ ] 22. Connect native chat and controls to the same admitted operations.
+- [x] 22. Connect native chat and controls to the same admitted operations.
   - **After:** 13, 18–21. **Files:** `B/{gateway_chat,identity_mcp,ui_workspace_dispatch,runtime_publication}.rs`, **`3tched.com`** `UI/` session, catalog, registry and player controls.
   - **Accept:** Project only permitted choices from the mounted schema. Identify scope before acting, clarify ambiguous targets and allow an explicit reversible action without another prompt. Render distinct typed errors and evidence-based results. Reconnect by refreshing authorization, recovering eligible proof and reading current state, not by resending an effect.
   - **Verify:** Chat and UI agree on manual resume, read-only status, busy, offline, absent player, ambiguous selection and unknown outcome. Neither streamed nor native input crosses scope. Local rendering and ordinary input remain independent of model and network availability.
