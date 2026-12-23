@@ -115,6 +115,11 @@ impl WorkspaceOrigin {
     pub(crate) fn matches(&self, host: &HeaderValue, origin: &HeaderValue) -> bool {
         host.as_bytes() == self.authority().as_bytes() && origin.as_bytes() == self.0.as_bytes()
     }
+
+    /// An HTTP/2 request names no Host header; its Origin alone must be ours.
+    pub(crate) fn matches_origin(&self, origin: &[u8]) -> bool {
+        origin == self.0.as_bytes()
+    }
 }
 
 // Staged external modules require only 'self'. The pinned Kit fallback also

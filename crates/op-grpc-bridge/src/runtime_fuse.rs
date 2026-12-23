@@ -1458,6 +1458,8 @@ struct RuntimeDuplex {
     socket: Arc<std::net::TcpStream>,
     tls: std::sync::OnceLock<_3tched_fs::mounted::NegotiatedTls>,
     desktop: Option<Arc<desktop::Carrier>>,
+    /// What this connection delivered to confirmations subscriptions.
+    ui: Arc<crate::ui_decision::DecisionCarrier>,
     lease: crate::browser_route_generation::Lease,
     aborted: AtomicBool,
     lifetime: Mutex<Option<tokio::task::JoinHandle<()>>>,
@@ -1478,6 +1480,7 @@ fn notify_poll_waiter(waiter: &Mutex<Option<fuser::PollHandle>>) {
 impl RuntimeDuplex {
     fn new(
         socket: std::net::TcpStream,
+        caller: &VerifiedCaller,
         lease: crate::browser_route_generation::Lease,
         handle: tokio::runtime::Handle,
         desktop: Option<Arc<desktop::Carrier>>,
@@ -1503,6 +1506,7 @@ impl RuntimeDuplex {
             socket,
             tls: std::sync::OnceLock::new(),
             desktop,
+            ui: crate::ui_decision::DecisionCarrier::new(caller, lease.clone()),
             lease,
             aborted: AtomicBool::new(false),
             lifetime: Mutex::new(Some(lifetime)),
@@ -1594,6 +1598,7 @@ impl RuntimeDuplex {
     }
 
     fn stop(&self) {
+        self.ui.end();
         if let Some(carrier) = &self.desktop {
             carrier.close();
         }
@@ -1621,6 +1626,31 @@ impl BoundDuplexStream for RuntimeDuplex {
                 .ok_or_else(|| CallError::Refused("hosted TLS carrier required".into()))?;
             let receipt = owner.read_tls(info, operation).await?;
             self.require_active().map_err(|_| CallError::Refused("TLS stream closed".into()))?;
+            Ok(receipt)
+        })
+    }
+
+    fn confirmation_carrier(
+        &self,
+    ) -> Pin<Box<dyn Future<Output = Result<_3tched_fs::publication::CarrierRef, CallError>> + Send + '_>> {
+        Box::pin(async move {
+            self.require_active().map_err(|_| CallError::Refused("browser carrier ended".into()))?;
+            let carrier: Arc<dyn std::any::Any + Send + Sync> = self.ui.clone();
+            Ok(_3tched_fs::publication::CarrierRef::Local(carrier))
+        })
+    }
+
+    fn decide_ui_proposal(
+        &self,
+        arguments: Value,
+        operation: uuid::Uuid,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, CallError>> + Send + '_>> {
+        Box::pin(async move {
+            self.require_active().map_err(|_| CallError::Refused("browser carrier ended".into()))?;
+            let owner = self.desktop.as_ref()
+                .ok_or_else(|| CallError::Refused("hosted browser carrier required".into()))?;
+            let receipt = owner.decide(arguments, operation, self.ui.clone()).await?;
+            self.require_active().map_err(|_| CallError::Refused("browser carrier ended".into()))?;
             Ok(receipt)
         })
     }
@@ -1761,6 +1791,7 @@ async fn open_browser_endpoint(
     let desktop = local.map(|owner| desktop::Carrier::new(owner, &prepared));
     let endpoint = RuntimeDuplex::new(
         prepared.socket,
+        &prepared.caller,
         prepared.lease,
         tokio::runtime::Handle::current(),
         desktop,
@@ -1789,6 +1820,15 @@ impl CallerDuplex {
         };
         self.authorize().await?;
         endpoint.bind_tls(info)
+    }
+
+    /// This sender's live connection, for a confirmations rendezvous or a
+    /// proposal decision. A notices subscription has none.
+    pub(crate) async fn decision_carrier(&self) -> Option<Arc<crate::ui_decision::DecisionCarrier>> {
+        let BrowserEndpoint::Connection(endpoint) = &self.endpoint else { return None };
+        self.authorize().await.ok()?;
+        endpoint.require_active().ok()?;
+        endpoint.ui.live().then(|| endpoint.ui.clone())
     }
 
     pub(crate) async fn tls_selection(&self) -> Option<_3tched_fs::mounted::NegotiatedTls> {

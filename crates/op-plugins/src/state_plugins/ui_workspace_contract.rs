@@ -155,6 +155,52 @@ pub enum UiProposalOrigin {
 #[serde(rename_all = "snake_case")]
 pub enum UiProposalStatus {
     Pending,
+    /// A bound human decision accepted it; the original action may be
+    /// re-admitted once. Accepting is never itself an effect.
+    Accepted,
+}
+
+/// The one bound human decision recorded on an accepted proposal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UiProposalDecisionRecord {
+    /// The decision call file's own operation ID.
+    pub operation_id: String,
+    pub decided_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum UiProposalDecision {
+    Accept,
+    Decline,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum UiProposalDisposition {
+    Accepted,
+    Declined,
+}
+
+/// Only the proposal reference and the decision; never arguments, a target
+/// or a method to run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UiDecideProposalInput {
+    /// Canonical hyphenated UUID of the delivered proposal.
+    pub proposal_id: String,
+    pub revision: u64,
+    pub decision: UiProposalDecision,
+}
+
+/// The decision's disposition only, never an effect receipt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UiDecideProposalOutput {
+    pub proposal_id: String,
+    pub revision: u64,
+    pub disposition: UiProposalDisposition,
 }
 
 /// The exact admitted action the human is asked to confirm, as resolved from
@@ -197,12 +243,18 @@ pub struct UiProposal {
     pub created_at: i64,
     pub expires_at: i64,
     pub status: UiProposalStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision: Option<UiProposalDecisionRecord>,
 }
 
 impl UiProposal {
     /// Still awaiting a decision at `now`.
     pub fn is_open(&self, now: i64) -> bool {
         self.status == UiProposalStatus::Pending && now < self.expires_at
+    }
+    /// Pending or accepted and not yet expired: still occupies a slot.
+    pub fn is_live(&self, now: i64) -> bool {
+        now < self.expires_at
     }
 }
 
@@ -311,6 +363,17 @@ pub(crate) fn declare_methods(schema: &mut PluginSchema) {
         false,
         "gemma.invoke",
         "mut.service.gemma.ui-renderer.rebind@v2"
+    );
+    // Human-only: reachable solely through the live mounted browser carrier
+    // that received the proposal, never as a model tool or a UI event.
+    method!(
+        "decide_ui_proposal",
+        UiDecideProposalInput,
+        UiDecideProposalOutput,
+        Mutation,
+        false,
+        "cap.ui.proposal.decide@v1",
+        "mut.service.gemma.ui-proposal.decide@v1"
     );
     method!(
         "recover_ui_workspace",

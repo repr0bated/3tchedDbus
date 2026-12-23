@@ -135,7 +135,7 @@ impl StatePlugin for GemmaBrainPlugin {
     }
 
     fn version(&self) -> &str {
-        "4.1.0"
+        "4.2.0"
     }
 
     fn schema(&self) -> Option<PluginSchema> {
@@ -180,7 +180,7 @@ pub(crate) fn gemma_brain_schema() -> PluginSchema {
         .expect("schemars schema serializes to JSON");
     let mut schema = super::schemars_adapter::plugin_schema_from_json(
         "gemma_brain",
-        "4.1.0",
+        "4.2.0",
         "Gemma cognitive brain: local tag taxonomy, subid classification, reasoning perspectives, and private JSON-render UI workspace",
         &root,
     );

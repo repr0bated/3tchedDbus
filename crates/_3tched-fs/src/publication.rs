@@ -24,15 +24,18 @@ pub enum Request {
     /// An isolated subscription, never part of Catalog or Subscribe.
     SubscribeDesktop,
     /// The caller's own pending proposals only; exclusive like the desktop
-    /// selection and never part of Catalog, Subscribe or model streams.
-    SubscribeConfirmations,
+    /// selection and never part of Catalog, Subscribe or model streams. The
+    /// UUID names the caller's own open browser carrier descriptor (from its
+    /// `tls::CARRIER` ioctl); the mount resolves it and binds delivery to
+    /// that live connection. It is never forwarded as provenance.
+    SubscribeConfirmations(uuid::Uuid),
 }
 impl Request {
     pub fn plugin(&self) -> Option<&str> {
         match self {
             Self::Schema(p) | Self::Initial(p) | Self::Current(p) => Some(p),
             Self::SubscribeDesktop => Some("browser_desktop"),
-            Self::SubscribeConfirmations => Some("gemma_brain"),
+            Self::SubscribeConfirmations(_) => Some("gemma_brain"),
             _ => None,
         }
     }
@@ -43,11 +46,25 @@ pub type Pending<'a, T> = Pin<Box<dyn Future<Output = Result<T, i32>> + Send + '
 pub trait Readiness: Send + Sync {
     fn wait(&self) -> Pending<'_, bool>;
 }
+/// The live browser connection a confirmations selection is delivered to.
+/// A hosted mount hands the bridge's own connection object across; a remote
+/// mount holds a single-use rendezvous that the connection's own sender
+/// issued, so the publication sender can name it without sharing a bus name.
+pub enum CarrierRef {
+    Local(std::sync::Arc<dyn std::any::Any + Send + Sync>),
+    Rendezvous(uuid::Uuid),
+}
+
 /// The backend retains the current response's disclosure guard until the next
 /// selection. Check repeats that guard without changing the observation.
 pub trait Source: Send {
     fn query(&mut self, req: Request, schema_pin: Option<String>) -> Pending<'_, Vec<u8>>;
     fn readiness(&self) -> Result<std::sync::Arc<dyn Readiness>, i32>;
+    /// Bind confirmation delivery to one live browser connection before the
+    /// exclusive selection. A backend without proposals refuses.
+    fn bind_carrier(&mut self, _carrier: CarrierRef) -> Pending<'_, ()> {
+        Box::pin(async { Err(libc::EOPNOTSUPP) })
+    }
 }
 
 pub struct Reader(pub(crate) File);

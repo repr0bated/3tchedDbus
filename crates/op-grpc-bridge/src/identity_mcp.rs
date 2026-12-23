@@ -395,6 +395,7 @@ async fn tools_list(runtime: &Runtime, caller: &VerifiedCaller) -> Result<Value,
 
 fn excluded(plugin: &str, method: &str) -> bool {
     plugin == op_plugins::state_plugins::browser_desktop::PLUGIN_NAME
+        || crate::ui_decision::is_decision(plugin, method)
         || (plugin == "chat_sdk"
             && (method == op_plugins::state_plugins::chat_sdk::TURN_METHOD
                 || method == op_plugins::state_plugins::chat_sdk::CLEAR_MEMORY_METHOD))
@@ -819,5 +820,14 @@ mod owner_tests {
     fn without_configuration_two_candidates_are_unknown() {
         assert_eq!(pick_owner(sessions(&["gnoppix", "jeremy"]), None), None);
         assert_eq!(pick_owner(Vec::new(), None), None);
+    }
+}
+
+#[cfg(test)]
+mod decision_tool_tests {
+    #[test]
+    fn a_proposal_decision_is_never_a_model_tool() {
+        assert!(super::excluded(crate::ui_decision::PLUGIN, crate::ui_decision::DECIDE));
+        assert!(!super::excluded(crate::ui_decision::PLUGIN, "get_ui_workspace"));
     }
 }

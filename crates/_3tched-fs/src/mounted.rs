@@ -17,6 +17,7 @@ use crate::model::{MethodDecl, PluginSchema, TypedObjectBlob};
 use crate::namespace::{MountIdentity, Surface, encode_component};
 
 pub(crate) mod desktop;
+pub(crate) mod proposal;
 pub mod stop;
 pub(crate) mod tls;
 pub use tls::NegotiatedTls;

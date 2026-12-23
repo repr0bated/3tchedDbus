@@ -101,9 +101,21 @@ struct Senders {
     binding: HashSet<String>,
 }
 
+/// A single-use name for one sender's live browser connection, so that the
+/// same identity's publication sender can bind confirmation delivery to it.
+struct ConfirmationRendezvous {
+    carrier: std::sync::Weak<crate::ui_decision::DecisionCarrier>,
+    identity: (String, String, String),
+    expires: std::time::Instant,
+}
+
+const RENDEZVOUS_LIFETIME: Duration = Duration::from_secs(10);
+const MAX_RENDEZVOUS: usize = 256;
+
 #[derive(Clone)]
 struct Registry {
     senders: Arc<Mutex<Senders>>,
+    rendezvous: Arc<Mutex<HashMap<uuid::Uuid, ConfirmationRendezvous>>>,
     host: Arc<ProcessIdentity>,
     catalog_dir: PathBuf,
     state_dir: String,
@@ -282,6 +294,49 @@ impl CallerSession {
                 (0, bytes)
             }
             Err(error) => { *slot = None; (error, vec![]) }
+        }
+    }
+
+    /// On the sender that owns a live browser connection: a short-lived,
+    /// single-use name for it. It carries no authority by itself.
+    async fn issue_confirmation_rendezvous(&self, #[zbus(header)] header: Header<'_>) -> (i32, String) {
+        let Ok(state) = self.registry.state(&header) else { return (libc::EACCES, String::new()) };
+        let Ok(caller) = state.identity.caller().await else { return (libc::EACCES, String::new()) };
+        let Some(endpoint) = state.duplex.lock().await.clone() else { return (libc::EBADF, String::new()) };
+        let Some(carrier) = endpoint.decision_carrier().await else { return (libc::EPIPE, String::new()) };
+        let Ok(mut pending) = self.registry.rendezvous.lock() else { return (libc::EIO, String::new()) };
+        let now = std::time::Instant::now();
+        pending.retain(|_, entry| entry.expires > now && entry.carrier.strong_count() > 0);
+        if pending.len() >= MAX_RENDEZVOUS { return (libc::EBUSY, String::new()); }
+        let token = uuid::Uuid::new_v4();
+        pending.insert(token, ConfirmationRendezvous {
+            carrier: Arc::downgrade(&carrier),
+            identity: (caller.principal_id, caller.session_id, caller.session_genesis),
+            expires: now + RENDEZVOUS_LIFETIME,
+        });
+        (0, token.to_string())
+    }
+
+    /// On the publication sender of the same identity: consume the name and
+    /// bind this descriptor's confirmation delivery to that connection.
+    async fn bind_confirmations(&self, #[zbus(header)] header: Header<'_>, token: &str) -> i32 {
+        let Ok(token) = uuid::Uuid::parse_str(token) else { return libc::EINVAL };
+        let Ok(state) = self.registry.state(&header) else { return libc::EACCES };
+        let Ok(caller) = state.identity.caller().await else { return libc::EACCES };
+        let entry = match self.registry.rendezvous.lock() {
+            Ok(mut pending) => pending.remove(&token),
+            Err(_) => return libc::EIO,
+        };
+        let Some(entry) = entry.filter(|entry| entry.expires > std::time::Instant::now()) else { return libc::EACCES };
+        if entry.identity != (caller.principal_id.clone(), caller.session_id.clone(), caller.session_genesis.clone()) {
+            return libc::EACCES;
+        }
+        let Some(carrier) = entry.carrier.upgrade() else { return libc::EPIPE };
+        let Ok(mut slot) = state.publication.try_lock() else { return libc::EBUSY };
+        let Some(reader) = slot.as_mut() else { return libc::EBADF };
+        match reader.bind_decision_carrier(carrier) {
+            Ok(()) => 0,
+            Err(errno) => errno,
         }
     }
 
@@ -687,6 +742,14 @@ impl BusPlugin {
                     zbus::fdo::Error::AccessDenied("current mounted TLS stream required".into())
                 )?)
             } else { None };
+            let mut caller = caller;
+            if crate::ui_decision::is_decision(&self.plugin_id, method) {
+                // Only this sender's own live connection can carry a decision.
+                let denied = || zbus::fdo::Error::AccessDenied("live browser connection required".into());
+                let endpoint = state.duplex.lock().await.clone().ok_or_else(denied)?;
+                let carrier = endpoint.decision_carrier().await.ok_or_else(denied)?;
+                caller.ui_decision = Some(crate::ui_decision::UiDecisionProof { operation, carrier });
+            }
             sender_state = Some(state);
             (caller, None, stream)
         };
@@ -903,6 +966,7 @@ pub(crate) async fn start(runtime: Arc<Runtime>) -> Result<PluginBusServer> {
         .unwrap_or_else(|| PathBuf::from(op_blob::catalog::DEFAULT_SHM_DIR));
     let registry = Registry {
         senders: Default::default(),
+        rendezvous: Default::default(),
         host,
         catalog_dir,
         state_dir: op_core::projection_shm::shm_state_dir(),

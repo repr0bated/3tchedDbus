@@ -1,7 +1,7 @@
 //! Read-only backing for an already bound FUSE descriptor. All values and
 //! generations come from the single durable SHM publication owner.
 use std::{collections::{BTreeMap, HashSet}, sync::Arc};
-use _3tched_fs::publication::{HEARTBEAT, MAX_DOCUMENT, Pending, PluginPins, Readiness, Request, Source};
+use _3tched_fs::publication::{CarrierRef, HEARTBEAT, MAX_DOCUMENT, Pending, PluginPins, Readiness, Request, Source};
 use crate::{core::{StateNotice, StateScope}, proto::{ChangeType, StateChange, StateFrameKind}, runtime::{Runtime, VerifiedCaller}};
 use prost::Message;
 use tokio::sync::broadcast;
@@ -13,6 +13,7 @@ use op_plugins::state_plugins::gemma_brain::workspace::{
 };
 
 const GEMMA: &str = "gemma_brain";
+type DecisionCarrier = crate::ui_decision::DecisionCarrier;
 
 #[cfg(test)]
 mod tests {
@@ -118,25 +119,33 @@ fn confirmation_notice(scope: &StateScope, event: &StateNotice) -> bool {
 
 /// Only the caller's own open proposals: no workspace spec, job, tag or any
 /// other gemma_brain field crosses this selection.
-fn confirmations_view(state: &serde_json::Value, now: i64) -> Result<serde_json::Value, i32> {
+fn open_proposals(state: &serde_json::Value, now: i64) -> Result<BTreeMap<String, UiProposal>, i32> {
     let proposals: BTreeMap<String, UiProposal> = match state.get(UI_PROPOSALS_FIELD) {
         None | Some(serde_json::Value::Null) => BTreeMap::new(),
         Some(value) => serde_json::from_value(value.clone()).map_err(|_| libc::EIO)?,
     };
-    let open: BTreeMap<_, _> = proposals.into_iter().filter(|(_, proposal)| proposal.is_open(now)).collect();
-    Ok(serde_json::json!({ UI_PROPOSALS_FIELD: open }))
+    Ok(proposals.into_iter().filter(|(_, proposal)| proposal.is_open(now)).collect())
+}
+
+#[cfg(test)]
+fn confirmations_view(state: &serde_json::Value, now: i64) -> Result<serde_json::Value, i32> {
+    Ok(serde_json::json!({ UI_PROPOSALS_FIELD: open_proposals(state, now)? }))
 }
 
 /// The confirmation reader is the requesting human itself, never the
 /// configured renderer, and needs a current exact decision grant.
+/// Delivery is bound to one live browser connection; a replaced or ended
+/// connection ends the selection.
 struct Confirmations {
     scope: StateScope,
+    carrier: Arc<DecisionCarrier>,
 }
 
 impl Confirmations {
     async fn require(&self, runtime: &Runtime, caller: &VerifiedCaller, generation: u64) -> Result<(), i32> {
         caller.authority.revalidate().await.map_err(|_| libc::EACCES)?;
         if caller.private_scope() != self.scope { return Err(libc::ESTALE); }
+        if !self.carrier.live() || !self.carrier.same_caller(caller) { return Err(libc::EPIPE); }
         let grants = runtime.current_grants(caller).await.map_err(|_| libc::EACCES)?;
         if !grants.contains(UI_PROPOSAL_DECIDE_CAPABILITY) { return Err(libc::EACCES); }
         pin(runtime, generation)
@@ -332,6 +341,10 @@ pub(crate) struct Publication {
     workspace: Option<Workspace>,
     private: Option<Arc<Private>>,
     confirmations: Option<Arc<Confirmations>>,
+    /// The live connection named before a confirmations selection, and this
+    /// descriptor's own delivery key on it.
+    carrier: Option<Arc<DecisionCarrier>>,
+    delivery: uuid::Uuid,
     retained: Option<BrowserDesktopState>,
     generation: u64, cursor: Option<Arc<Ready>>,
     disclosed: Vec<String>,
@@ -352,7 +365,8 @@ impl Publication {
             None
         };
         let this = Self {
-            runtime, caller, generation, renderer, workspace, private: None, confirmations: None, retained: None,
+            runtime, caller, generation, renderer, workspace, private: None, confirmations: None,
+            carrier: None, delivery: uuid::Uuid::new_v4(), retained: None,
             cursor: None, disclosed: Vec::new(), public_values: false,
         };
         this.guard().await?;
@@ -426,11 +440,12 @@ impl Publication {
                     hash: reader.hash,
                     scope: self.caller.private_scope(),
                 }));
-            } else if matches!(req, Request::SubscribeConfirmations) {
+            } else if matches!(req, Request::SubscribeConfirmations(_)) {
                 if self.cursor.is_some() || self.private.is_some() || self.confirmations.is_some() {
                     return Err(libc::EACCES);
                 }
-                let confirmations = Confirmations { scope: self.caller.private_scope() };
+                let carrier = self.carrier.clone().ok_or(libc::EACCES)?;
+                let confirmations = Confirmations { scope: self.caller.private_scope(), carrier };
                 confirmations.require(&self.runtime, &self.caller, self.generation).await?;
                 // The renderer's grants never widen or replace the requester's own.
                 self.renderer = None;
@@ -455,7 +470,7 @@ impl Publication {
         let bytes = match req {
             Request::Binding => _3tched_fs::publication::binding_tag(&self.caller.session_id).to_vec(),
             Request::Check => unreachable!(),
-            Request::Subscribe | Request::SubscribeDesktop | Request::SubscribeConfirmations => {
+            Request::Subscribe | Request::SubscribeDesktop | Request::SubscribeConfirmations(_) => {
                 if self.cursor.is_some() { return Err(libc::EALREADY); }
                 let scope = match (&self.private, &self.confirmations) {
                     (Some(reader), _) => &reader.scope,
@@ -519,10 +534,14 @@ impl Publication {
                     let snapshot = self.runtime.core().committed_snapshot(&confirmations.scope, GEMMA, &path)
                         .map_err(|_| libc::EIO)?;
                     let now = chrono::Utc::now().timestamp();
-                    let (view, event_id, generation) = match &snapshot {
-                        Some(snapshot) => (confirmations_view(&snapshot.state, now)?, snapshot.event_id, snapshot.generation),
-                        None => (confirmations_view(&serde_json::Value::Null, now)?, 0, 0),
+                    let (open, event_id, generation) = match &snapshot {
+                        Some(snapshot) => (open_proposals(&snapshot.state, now)?, snapshot.event_id, snapshot.generation),
+                        None => (BTreeMap::new(), 0, 0),
                     };
+                    // Exactly what this connection is shown is what it may
+                    // decide; the previous delivery is superseded.
+                    confirmations.carrier.deliver(self.delivery, &open)?;
+                    let view = serde_json::json!({ UI_PROPOSALS_FIELD: open });
                     self.disclosed.push(p.clone());
                     encode(&StateChange {
                         plugin_id: p, object_path: path, event_id,
@@ -578,9 +597,33 @@ fn encode(frame: &StateChange) -> Result<Vec<u8>, i32> {
     if frame.encoded_len() > MAX_DOCUMENT { return Err(libc::EFBIG); }
     Ok(frame.encode_to_vec())
 }
+impl Publication {
+    /// Name the live connection a later confirmations selection delivers to.
+    /// It must be this caller's own and is fixed for the descriptor.
+    pub(crate) fn bind_decision_carrier(&mut self, carrier: Arc<DecisionCarrier>) -> Result<(), i32> {
+        if self.carrier.is_some() || self.cursor.is_some() { return Err(libc::EALREADY); }
+        if !carrier.live() || !carrier.same_caller(&self.caller) { return Err(libc::EACCES); }
+        self.carrier = Some(carrier);
+        Ok(())
+    }
+}
+
+impl Drop for Publication {
+    fn drop(&mut self) {
+        if let Some(carrier) = &self.carrier { carrier.retire(self.delivery); }
+    }
+}
+
 impl Source for Publication {
     fn readiness(&self) -> Result<Arc<dyn Readiness>, i32> {
         Ok(self.cursor.clone().ok_or(libc::EBADF)?)
+    }
+    fn bind_carrier(&mut self, carrier: CarrierRef) -> Pending<'_, ()> {
+        Box::pin(async move {
+            let CarrierRef::Local(carrier) = carrier else { return Err(libc::EINVAL) };
+            let carrier = carrier.downcast::<DecisionCarrier>().map_err(|_| libc::EINVAL)?;
+            self.bind_decision_carrier(carrier)
+        })
     }
     fn query(&mut self, req: Request, schema_pin: Option<String>) -> Pending<'_, Vec<u8>> {
         Box::pin(async move { let result = self.select(req, schema_pin).await; if result.is_err() { self.cursor = None; } result })

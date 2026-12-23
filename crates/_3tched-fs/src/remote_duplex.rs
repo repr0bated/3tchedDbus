@@ -314,6 +314,41 @@ impl BoundDuplexStream for RemoteDuplex {
         })
     }
 
+    fn confirmation_carrier(
+        &self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<crate::publication::CarrierRef, CallError>> + Send + '_>> {
+        Box::pin(async move {
+            self.authorize().map_err(|e| CallError::Refused(e.to_string()))?;
+            let (status, token): (i32, String) = self.inner.proxy
+                .call("IssueConfirmationRendezvous", &()).await
+                .map_err(|e| CallError::Transport(e.to_string()))?;
+            if status != 0 {
+                return Err(CallError::Refused("confirmation carrier refused".into()));
+            }
+            let token = uuid::Uuid::parse_str(&token)
+                .map_err(|_| CallError::Transport("invalid confirmation rendezvous".into()))?;
+            Ok(crate::publication::CarrierRef::Rendezvous(token))
+        })
+    }
+
+    fn decide_ui_proposal(
+        &self,
+        arguments: serde_json::Value,
+        operation: uuid::Uuid,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<serde_json::Value, CallError>> + Send + '_>> {
+        Box::pin(async move {
+            self.authorize().map_err(|e| CallError::Refused(e.to_string()))?;
+            // This stream's own sender: the bridge pairs the decision with
+            // the connection it already holds for that sender.
+            let result = crate::dispatch::plugin_call(
+                self.inner.proxy.connection(), crate::mounted::proposal::PLUGIN,
+                crate::mounted::proposal::DECIDE, &arguments, &operation.to_string(),
+            ).await?;
+            self.authorize().map_err(|e| CallError::Refused(e.to_string()))?;
+            Ok(result)
+        })
+    }
+
     fn authorize(&self) -> io::Result<()> {
         match self.inner.errno() {
             Some(errno) => Err(io::Error::from_raw_os_error(errno)),

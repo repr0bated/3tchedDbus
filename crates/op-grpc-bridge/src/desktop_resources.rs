@@ -385,6 +385,7 @@ pub(crate) fn proposal(
         created_at: now,
         expires_at: now + UI_PROPOSAL_TTL_SECONDS,
         status: UiProposalStatus::Pending,
+        decision: None,
     })
 }
 

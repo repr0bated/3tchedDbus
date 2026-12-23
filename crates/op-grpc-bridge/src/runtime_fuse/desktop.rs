@@ -48,6 +48,31 @@ impl Carrier {
         Ok(receipt)
     }
 
+    /// A proposal decision rides the same accepted descriptor: the caller is
+    /// this connection's own, and the proof names only this call file's
+    /// operation and this connection's delivery record.
+    pub(super) async fn decide(
+        &self, arguments: Value, operation: Uuid, carrier: Arc<crate::ui_decision::DecisionCarrier>,
+    ) -> Result<Value, CallError> {
+        let validate = || {
+            if self.ended.load(Ordering::Acquire) || !self.lease.is_active() || !carrier.live()
+                || self.runtime.fuse_calls().binding_for_mount(self.mount).as_ref() != Some(&self.binding)
+            {
+                return Err(CallError::Refused("browser carrier ended".into()));
+            }
+            Ok(())
+        };
+        validate()?;
+        let mut caller = self.caller.clone();
+        caller.ui_decision = Some(crate::ui_decision::UiDecisionProof { operation, carrier: carrier.clone() });
+        let receipt = mounted_receipt(
+            &self.runtime, caller, self.mount, crate::ui_decision::PLUGIN, crate::ui_decision::DECIDE,
+            arguments, operation,
+        ).await?;
+        validate()?;
+        Ok(receipt)
+    }
+
     pub(super) fn new(mount: &FuseExecutor, stream: &PreparedDuplex) -> Arc<Self> {
         Arc::new(Self {
             runtime: mount.runtime.clone(),

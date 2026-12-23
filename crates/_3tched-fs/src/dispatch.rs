@@ -407,6 +407,15 @@ pub(crate) async fn publication(address: &str, session: &str, catalog: &str, gen
                 if errno == 0 { Ok(bytes) } else { Err(errno) }
             })
         }
+        fn bind_carrier(&mut self, carrier: crate::publication::CarrierRef) -> crate::publication::Pending<'_, ()> {
+            Box::pin(async move {
+                // A different sender owns the connection; only its single-use
+                // rendezvous can name it here.
+                let crate::publication::CarrierRef::Rendezvous(token) = carrier else { return Err(libc::EINVAL) };
+                let errno: i32 = self.0.call("BindConfirmations", &(token.to_string(),)).await.map_err(|_| libc::EIO)?;
+                if errno == 0 { Ok(()) } else { Err(errno) }
+            })
+        }
     }
     Ok(Box::new(Remote(proxy)))
 }

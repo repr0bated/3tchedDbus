@@ -292,6 +292,24 @@ impl MountedBrowser {
         self.carrier.limits()
     }
 
+    /// The exclusive confirmations selection, delivered to this connection.
+    pub(crate) fn confirmations(
+        &self, mount: &_3tched_fs::mounted::MountedNamespace,
+    ) -> anyhow::Result<_3tched_fs::publication::Request> {
+        anyhow::ensure!(!*self.shutdown.0.borrow() && self.shutdown.0.has_changed().is_ok(),
+            "mounted connection shutting down");
+        mount.confirmations_selection(&self.carrier)
+    }
+
+    /// One human decision, through this connection's own descriptor.
+    pub(crate) fn decide(
+        &self, mount: &_3tched_fs::mounted::MountedNamespace, arguments: serde_json::Value,
+    ) -> anyhow::Result<serde_json::Value> {
+        anyhow::ensure!(!*self.shutdown.0.borrow() && self.shutdown.0.has_changed().is_ok(),
+            "mounted connection shutting down");
+        mount.decide_ui_proposal(&self.carrier, arguments)
+    }
+
     /// Discovery and the descriptor rendezvous are blocking mount work.
     pub(crate) fn bind_desktop(&self) -> anyhow::Result<(
         _3tched_fs::mounted::DesktopCall,

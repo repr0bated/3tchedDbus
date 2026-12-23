@@ -1,0 +1,280 @@
+//! The human decision on a private proposal is bound to the live mounted
+//! browser connection that received it. Only that connection's own
+//! descriptor can submit `gemma_brain.decide_ui_proposal`; a copied
+//! proposal ID, a header, a client ID, a generated UI event or a model tool
+//! cannot. A replaced connection starts with nothing delivered.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use op_plugins::state_plugins::gemma_brain::workspace::{
+    UI_PROPOSALS_FIELD, UiDecideProposalInput, UiDecideProposalOutput, UiProposal, UiProposalDecision,
+    UiProposalDecisionRecord, UiProposalDisposition, UiProposalStatus,
+};
+use serde_json::Value;
+use uuid::Uuid;
+
+use crate::core::BackendStateUpdate;
+use crate::runtime::{BackendContext, BackendOutcome, RuntimeError, VerifiedCaller};
+
+pub(crate) const PLUGIN: &str = "gemma_brain";
+pub(crate) const DECIDE: &str = "decide_ui_proposal";
+
+/// Serializes every read-modify-write of a requester's proposals, from
+/// publication through the commit of a decision.
+pub(crate) static PROPOSALS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub(crate) fn is_decision(plugin: &str, method: &str) -> bool {
+    plugin == PLUGIN && method == DECIDE
+}
+
+/// One accepted browser TLS connection's delivery record. It lives inside
+/// that connection's bridge endpoint and ends with it.
+pub(crate) struct DecisionCarrier {
+    lease: crate::browser_route_generation::Lease,
+    principal_id: String,
+    session_id: String,
+    session_genesis: String,
+    ended: AtomicBool,
+    /// Per active confirmations subscription: proposal ID to the revision
+    /// last delivered on it. Superseded revisions are discarded.
+    deliveries: std::sync::Mutex<HashMap<Uuid, BTreeMap<String, u64>>>,
+}
+
+impl DecisionCarrier {
+    pub(crate) fn new(caller: &VerifiedCaller, lease: crate::browser_route_generation::Lease) -> Arc<Self> {
+        Arc::new(Self {
+            lease,
+            principal_id: caller.principal_id.clone(),
+            session_id: caller.session_id.clone(),
+            session_genesis: caller.session_genesis.clone(),
+            ended: AtomicBool::new(false),
+            deliveries: std::sync::Mutex::new(HashMap::new()),
+        })
+    }
+
+    pub(crate) fn live(&self) -> bool {
+        !self.ended.load(Ordering::Acquire) && self.lease.is_active()
+    }
+
+    pub(crate) fn end(&self) {
+        self.ended.store(true, Ordering::Release);
+        if let Ok(mut deliveries) = self.deliveries.lock() {
+            deliveries.clear();
+        }
+    }
+
+    /// The same authenticated human, session and login as the connection.
+    pub(crate) fn same_caller(&self, caller: &VerifiedCaller) -> bool {
+        caller.principal_id == self.principal_id
+            && caller.session_id == self.session_id
+            && caller.session_genesis == self.session_genesis
+    }
+
+    /// Record what one subscription just delivered on this connection.
+    pub(crate) fn deliver(&self, subscription: Uuid, open: &BTreeMap<String, UiProposal>) -> Result<(), i32> {
+        if !self.live() {
+            return Err(libc::EPIPE);
+        }
+        let delivered = open.iter().map(|(id, proposal)| (id.clone(), proposal.revision)).collect();
+        self.deliveries.lock().map_err(|_| libc::EIO)?.insert(subscription, delivered);
+        Ok(())
+    }
+
+    /// A dropped subscription can no longer support a decision.
+    pub(crate) fn retire(&self, subscription: Uuid) {
+        if let Ok(mut deliveries) = self.deliveries.lock() {
+            deliveries.remove(&subscription);
+        }
+    }
+
+    fn delivered(&self, proposal_id: &str, revision: u64) -> bool {
+        self.live()
+            && self.deliveries.lock().is_ok_and(|deliveries| {
+                deliveries.values().any(|open| open.get(proposal_id) == Some(&revision))
+            })
+    }
+
+    /// One gesture per delivery: the same view cannot decide twice.
+    fn spend(&self, proposal_id: &str) {
+        if let Ok(mut deliveries) = self.deliveries.lock() {
+            for open in deliveries.values_mut() {
+                open.remove(proposal_id);
+            }
+        }
+    }
+}
+
+/// Attached only by the mounted carrier paths, for exactly the call file's
+/// own operation. Never deserialized, copied from a request or inherited by
+/// a nested call.
+#[derive(Clone)]
+pub(crate) struct UiDecisionProof {
+    pub(crate) operation: Uuid,
+    pub(crate) carrier: Arc<DecisionCarrier>,
+}
+
+/// Reject before admission any decision that did not arrive on a carrier.
+pub(crate) fn require_carrier(caller: &VerifiedCaller, operation: Uuid) -> Result<(), RuntimeError> {
+    let bound = caller.ui_decision.as_ref().is_some_and(|proof| {
+        proof.operation == operation && proof.carrier.live() && proof.carrier.same_caller(caller)
+    });
+    if !bound || !caller.call_path().is_empty() {
+        return Err(RuntimeError::denied(
+            "a proposal decision requires the live browser connection that received it",
+        ));
+    }
+    Ok(())
+}
+
+/// Accept or decline one delivered, still-pending proposal revision.
+pub(crate) async fn decide(ctx: &BackendContext<'_>, args: &Value) -> Result<BackendOutcome, RuntimeError> {
+    require_carrier(ctx.caller, ctx.operation_id)?;
+    let proof = ctx.caller.ui_decision.as_ref().expect("checked above");
+    let input: UiDecideProposalInput = serde_json::from_value(args.clone())
+        .map_err(|error| RuntimeError::before_effect(error.into()))?;
+    let canonical = Uuid::parse_str(&input.proposal_id).ok().map(|id| id.to_string());
+    if canonical.as_deref() != Some(input.proposal_id.as_str()) {
+        return Err(RuntimeError::before_effect(anyhow::anyhow!("proposal_id is not a canonical UUID")));
+    }
+    let guard = PROPOSALS.lock().await;
+    if !proof.carrier.delivered(&input.proposal_id, input.revision) {
+        return Err(RuntimeError::denied("this proposal revision was not delivered to this connection"));
+    }
+    let scope = ctx.caller.private_scope();
+    let path = op_plugins::canonical::plugin_path(PLUGIN);
+    let current = ctx.runtime.core()
+        .committed_snapshot(&scope, PLUGIN, &path)
+        .map_err(|error| RuntimeError::before_effect(error.into()))?;
+    let mut proposals: BTreeMap<String, UiProposal> = match current
+        .as_ref()
+        .and_then(|snapshot| snapshot.state.get(UI_PROPOSALS_FIELD))
+    {
+        None | Some(Value::Null) => BTreeMap::new(),
+        Some(value) => serde_json::from_value(value.clone())
+            .map_err(|error| RuntimeError::before_effect(error.into()))?,
+    };
+    let now = chrono::Utc::now().timestamp();
+    proposals.retain(|_, proposal| proposal.is_live(now));
+    let open = proposals.get(&input.proposal_id)
+        .is_some_and(|proposal| proposal.revision == input.revision && proposal.is_open(now));
+    if !open {
+        proof.carrier.spend(&input.proposal_id);
+        return Err(RuntimeError::denied("the proposal is no longer pending at this revision"));
+    }
+    let disposition = match input.decision {
+        UiProposalDecision::Decline => {
+            proposals.remove(&input.proposal_id);
+            UiProposalDisposition::Declined
+        }
+        UiProposalDecision::Accept => {
+            let proposal = proposals.get_mut(&input.proposal_id).expect("checked above");
+            proposal.status = UiProposalStatus::Accepted;
+            proposal.decision = Some(UiProposalDecisionRecord {
+                operation_id: ctx.operation_id.to_string(),
+                decided_at: now,
+            });
+            UiProposalDisposition::Accepted
+        }
+    };
+    proof.carrier.spend(&input.proposal_id);
+    let output = serde_json::to_value(UiDecideProposalOutput {
+        proposal_id: input.proposal_id,
+        revision: input.revision,
+        disposition,
+    })
+    .map_err(|error| RuntimeError::before_effect(error.into()))?;
+    Ok(BackendOutcome {
+        result: output,
+        state: BackendStateUpdate::Fields(serde_json::json!({ UI_PROPOSALS_FIELD: proposals })),
+        scope,
+        additional: Vec::new(),
+        // Hold the proposal lock until the decision is committed.
+        guard: Some(Box::new(guard)),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::browser_route_generation::{ExactBindingFingerprint, Registry};
+
+    fn proposal(id: &str, revision: u64) -> UiProposal {
+        serde_json::from_value(serde_json::json!({
+            "proposal_id": id, "revision": revision, "effect_operation_id": "e", "request_operation_id": "r",
+            "origin": {"kind": "direct"},
+            "action": {"plugin": "service", "method": "shutdown", "arguments": {"name": "x"},
+                "arguments_digest": "d", "schema_hash": "h", "scope": "host", "target": "host-a",
+                "resource": null, "binding_revision": 3, "resources_revision": 5},
+            "impact": "Stops x on this host.", "created_at": 0, "expires_at": i64::MAX, "status": "pending"
+        }))
+        .unwrap()
+    }
+
+    fn open(id: &str, revision: u64) -> BTreeMap<String, UiProposal> {
+        BTreeMap::from([(id.to_owned(), proposal(id, revision))])
+    }
+
+    #[test]
+    fn only_the_connection_that_received_a_revision_can_decide_it_once() {
+        let routes = Registry::new();
+        let caller = crate::runtime::caller_fixture();
+        let fingerprint = ExactBindingFingerprint::from_bytes([1; 32]);
+        let lease = routes.replace(&caller.session_id, fingerprint, i64::MAX).unwrap();
+        let carrier = DecisionCarrier::new(&caller, lease.clone());
+        let elsewhere = DecisionCarrier::new(&caller, lease);
+        let id = Uuid::new_v4().to_string();
+        let subscription = Uuid::new_v4();
+
+        carrier.deliver(subscription, &open(&id, 2)).unwrap();
+        assert!(carrier.delivered(&id, 2));
+        // A superseded revision and a copied ID on another connection.
+        assert!(!carrier.delivered(&id, 1));
+        assert!(!elsewhere.delivered(&id, 2));
+        // One gesture per delivery.
+        carrier.spend(&id);
+        assert!(!carrier.delivered(&id, 2));
+        // A dropped subscription no longer supports a decision.
+        carrier.deliver(subscription, &open(&id, 2)).unwrap();
+        carrier.retire(subscription);
+        assert!(!carrier.delivered(&id, 2));
+        // A new login generation ends the old connection's deliveries.
+        carrier.deliver(subscription, &open(&id, 2)).unwrap();
+        routes.replace(&caller.session_id, fingerprint, i64::MAX).unwrap();
+        assert!(!carrier.live());
+        assert!(!carrier.delivered(&id, 2));
+        assert_eq!(carrier.deliver(subscription, &open(&id, 2)), Err(libc::EPIPE));
+    }
+
+    #[test]
+    fn a_decision_requires_its_own_live_carrier_proof_for_this_operation() {
+        let routes = Registry::new();
+        let caller = crate::runtime::caller_fixture();
+        let lease = routes
+            .replace(&caller.session_id, ExactBindingFingerprint::from_bytes([2; 32]), i64::MAX)
+            .unwrap();
+        let operation = Uuid::new_v4();
+        // Ordinary invocation: no carrier at all.
+        assert!(require_carrier(&caller, operation).is_err());
+
+        let carrier = DecisionCarrier::new(&caller, lease.clone());
+        let mut bound = caller.clone();
+        bound.ui_decision = Some(UiDecisionProof { operation, carrier: carrier.clone() });
+        assert!(require_carrier(&bound, operation).is_ok());
+        // Another operation ID, as a copied or replayed call would present.
+        assert!(require_carrier(&bound, Uuid::new_v4()).is_err());
+
+        // A connection of a different sender or session cannot decide.
+        let mut stranger = caller.clone();
+        stranger.session_id = Uuid::new_v4().to_string();
+        let foreign = DecisionCarrier::new(&stranger, lease);
+        let mut forged = caller.clone();
+        forged.ui_decision = Some(UiDecisionProof { operation, carrier: foreign });
+        assert!(require_carrier(&forged, operation).is_err());
+
+        // An ended connection cannot decide.
+        carrier.end();
+        assert!(require_carrier(&bound, operation).is_err());
+    }
+}

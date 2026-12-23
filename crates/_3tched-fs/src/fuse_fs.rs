@@ -308,6 +308,24 @@ pub trait BoundDuplexStream: Send + Sync {
         Box::pin(async { Err(CallError::Refused("live TLS stream required".into())) })
     }
 
+    /// Name this connection to a confirmations publication. Only a browser
+    /// connection that can later carry the decision answers.
+    fn confirmation_carrier(
+        &self,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<crate::publication::CarrierRef, CallError>> + Send + '_>> {
+        Box::pin(async { Err(CallError::Refused("live browser carrier required".into())) })
+    }
+
+    /// Submit one human proposal decision under this connection's authority
+    /// and the call file's operation ID.
+    fn decide_ui_proposal(
+        &self,
+        _arguments: Value,
+        _operation: uuid::Uuid,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<Value, CallError>> + Send + '_>> {
+        Box::pin(async { Err(CallError::Refused("live browser carrier required".into())) })
+    }
+
     /// Bind an empty desktop operation to this stream. Only a hosted
     /// browser endpoint can supply the corresponding prepared executor.
     fn prepare_desktop(
@@ -1451,6 +1469,13 @@ impl Filesystem for TypedFuse {
         }
         if cmd == crate::mounted::tls::BIND {
             match self.bind_tls(ino, fh, request.uid(), flags, in_data, out_size) {
+                Ok(()) => reply.ioctl(0, &[]),
+                Err(error) => reply.error(error),
+            }
+            return;
+        }
+        if cmd == crate::mounted::proposal::BIND {
+            match self.bind_decision(ino, fh, request.uid(), flags, in_data, out_size) {
                 Ok(()) => reply.ioctl(0, &[]),
                 Err(error) => reply.error(error),
             }

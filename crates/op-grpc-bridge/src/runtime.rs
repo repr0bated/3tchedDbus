@@ -77,6 +77,8 @@ pub(crate) struct VerifiedCaller {
     pub settings_mount: Option<crate::runtime_fuse::SettingsMount>,
     /// Only the mounted TLS carrier may attach its public handshake facts.
     pub tls_connection: Option<(Uuid, _3tched_fs::mounted::NegotiatedTls)>,
+    /// Only the mounted browser carrier may attach a proposal decision.
+    pub ui_decision: Option<crate::ui_decision::UiDecisionProof>,
     identity: VerifiedSid1,
     execution: Option<Arc<Execution>>,
     call_path: Vec<(String, String)>,
@@ -108,6 +110,7 @@ impl VerifiedCaller {
             retirement_mount: None,
             settings_mount: None,
             tls_connection: None,
+            ui_decision: None,
             identity: identity.clone(),
             execution: None,
             call_path: Vec::new(),
@@ -1470,6 +1473,9 @@ impl Runtime {
             if crate::runtime_desktop::policy::is_settings(plugin, method) {
                 caller.settings_mount(operation_id)?;
             }
+            if crate::ui_decision::is_decision(plugin, method) {
+                crate::ui_decision::require_carrier(&caller, operation_id)?;
+            }
             let args = self.declared_arguments(plugin, method, args);
             let args =
                 crate::runtime_chat::with_picker_model(self, &caller, plugin, method, args).await;
@@ -1990,6 +1996,9 @@ impl Runtime {
         if crate::runtime_desktop::policy::is_settings(plugin, method) {
             return crate::runtime_desktop::policy::set_mode(ctx, args).await;
         }
+        if crate::ui_decision::is_decision(plugin, method) {
+            return crate::ui_decision::decide(ctx, args).await;
+        }
         if plugin == "incus" && matches!(method, "create_instance" | "reconcile_creation") {
             return crate::runtime_creation::dispatch(ctx, method, args).await;
         }
@@ -2082,13 +2091,12 @@ impl Runtime {
         use op_plugins::state_plugins::gemma_brain::workspace::{
             MAX_PENDING_UI_PROPOSALS, UI_PROPOSALS_FIELD, UiProposal,
         };
-        static PROPOSALS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         caller
             .authority
             .revalidate()
             .await
             .map_err(|_| RuntimeError::denied("proposal owner is no longer valid"))?;
-        let _serialized = PROPOSALS.lock().await;
+        let _serialized = crate::ui_decision::PROPOSALS.lock().await;
         let scope = caller.private_scope();
         let path = op_plugins::canonical::plugin_path("gemma_brain");
         let current = self
@@ -2102,7 +2110,7 @@ impl Runtime {
             None | Some(Value::Null) => Default::default(),
             Some(value) => serde_json::from_value(value.clone())?,
         };
-        proposals.retain(|_, open| open.is_open(proposal.created_at));
+        proposals.retain(|_, live| live.is_live(proposal.created_at));
         if proposals.len() >= MAX_PENDING_UI_PROPOSALS {
             return Err(RuntimeError::denied("too many pending confirmations"));
         }

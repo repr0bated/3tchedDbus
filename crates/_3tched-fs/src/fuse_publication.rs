@@ -27,15 +27,19 @@ impl Selected {
         crate::source::verify_pinned_catalog(&self.catalog, &self.view.source_catalog_hash, self.view.source_catalog_generation, &hashes, &schemas).map_err(|_| ESTALE)?;
         Ok(hashes.into_values().next())
     }
-    async fn select(&mut self, req: Select) -> Result<i32, i32> {
+    async fn select(&mut self, req: Select, carrier: Option<Arc<dyn BoundDuplexStream>>) -> Result<i32, i32> {
         if matches!(req, Select::Check) {
             self.check().await?;
             return Ok(0);
         }
+        if let Some(carrier) = carrier {
+            let carrier = carrier.confirmation_carrier().await.map_err(|error| error.errno())?;
+            self.source.bind_carrier(carrier).await?;
+        }
         let plugin = req.plugin().map(str::to_owned);
         let schema_pin = self.pin(plugin.as_deref())?;
-        let list = matches!(req, Select::Catalog | Select::Next | Select::SubscribeDesktop | Select::SubscribeConfirmations);
-        let subscribing = matches!(req, Select::Subscribe | Select::SubscribeDesktop | Select::SubscribeConfirmations);
+        let list = matches!(req, Select::Catalog | Select::Next | Select::SubscribeDesktop | Select::SubscribeConfirmations(_));
+        let subscribing = matches!(req, Select::Subscribe | Select::SubscribeDesktop | Select::SubscribeConfirmations(_));
         self.bytes = None;
         // Charge the retained response, not the 16 MiB ceiling across the
         // source round trip: holding DOCUMENT_LIMIT per in-flight query let
@@ -169,11 +173,19 @@ impl TypedFuse {
     pub(super) fn publication_ioctl(&self, ino:u64, fh:u64, uid:u32, input:&[u8], reply:ReplyIoctl) {
         let Some(end) = input.iter().position(|b| *b==0) else { reply.error(EINVAL); return; };
         let Ok(req) = serde_json::from_slice(&input[..end]) else { reply.error(EINVAL); return; };
+        // Resolve the named carrier on the dispatcher, before the handle is taken.
+        let carrier = match &req {
+            Select::SubscribeConfirmations(id) => match self.confirmation_carrier(*id, uid) {
+                Ok(carrier) => Some(carrier),
+                Err(errno) => { reply.error(errno); return; }
+            },
+            _ => None,
+        };
         let (mut slot, mut end) = match self.publication_handle(ino,fh,uid) { Ok(h)=>h,Err(e)=>{reply.error(e);return} };
         let files = Arc::downgrade(&self.publications.table);
         self.publications.rt.as_ref().unwrap().spawn(async move {
             let Some(selected) = slot.as_mut() else {reply.error(ESTALE);return};
-            let result = tokio::select! { _ = end.changed()=>Err(ESTALE), n=tokio::time::timeout(DEADLINE,selected.select(req))=>n.unwrap_or(Err(libc::ETIMEDOUT)) };
+            let result = tokio::select! { _ = end.changed()=>Err(ESTALE), n=tokio::time::timeout(DEADLINE,selected.select(req, carrier))=>n.unwrap_or(Err(libc::ETIMEDOUT)) };
             if result.is_err() {
                 *slot = None;
                 if let Some(files) = files.upgrade() { files.lock().remove(&fh); }

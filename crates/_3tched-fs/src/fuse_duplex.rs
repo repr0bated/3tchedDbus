@@ -101,6 +101,32 @@ impl BoundLocalCall for TlsRead {
     }
 }
 
+/// One human decision, executed only through the open browser carrier that
+/// received the proposal. The operation ID is allocated here, never by the
+/// caller, and the endpoint is weak: a closed connection cannot decide.
+struct ProposalDecision {
+    operation: Uuid,
+    endpoint: std::sync::Weak<dyn BoundDuplexStream>,
+}
+
+impl BoundLocalCall for ProposalDecision {
+    fn operation_id(&self) -> Uuid { self.operation }
+
+    fn call(
+        self: Box<Self>, plugin: String, method: String,
+        _declaration: crate::model::MethodDecl, arguments: Value,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<Value, CallError>> + Send>> {
+        Box::pin(async move {
+            if plugin != crate::mounted::proposal::PLUGIN || method != crate::mounted::proposal::DECIDE {
+                return Err(CallError::Refused("invalid proposal decision descriptor".into()));
+            }
+            let endpoint = self.endpoint.upgrade()
+                .ok_or_else(|| CallError::Refused("browser carrier closed".into()))?;
+            endpoint.decide_ui_proposal(arguments, self.operation).await
+        })
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Files {
     table: Arc<Mutex<HashMap<u64, Entry>>>,
@@ -521,13 +547,11 @@ impl TypedFuse {
         Ok(operation)
     }
 
-    pub(super) fn bind_tls(
-        &self, ino: u64, fh: u64, uid: u32, flags: u32, input: &[u8], out_size: u32,
-    ) -> Result<(), i32> {
-        if flags != 0 || out_size != 0 || input.len() != 24 { return Err(EINVAL); }
-        let id = Uuid::from_slice(&input[..16]).map_err(|_| EINVAL)?;
-        let info = crate::mounted::NegotiatedTls::decode(&input[16..]).ok_or(EINVAL)?;
-        let table = self.duplex.table.lock();
+    /// The caller's own open, authorized browser TLS connection, named by
+    /// the descriptor ID only its holder can read with `tls::CARRIER`.
+    fn live_carrier<'a>(
+        table: &'a HashMap<u64, Entry>, id: Uuid, uid: u32,
+    ) -> Result<&'a Entry, i32> {
         let entry = table.values().find(|entry| entry.descriptor == id).ok_or(ESTALE)?;
         if entry.uid != uid || entry.subscription.is_some() || entry.read_eof || entry.write_shutdown
             || entry.plugin != "browser_carrier" || entry.stream != "browser_tls"
@@ -535,6 +559,48 @@ impl TypedFuse {
             return Err(EACCES);
         }
         Self::duplex_authorized(entry)?;
+        Ok(entry)
+    }
+
+    /// Hand a confirmations publication the same live connection that will
+    /// later carry the decision.
+    pub(super) fn confirmation_carrier(&self, id: Uuid, uid: u32) -> Result<Arc<dyn BoundDuplexStream>, i32> {
+        let table = self.duplex.table.lock();
+        Ok(Self::live_carrier(&table, id, uid)?.endpoint.clone())
+    }
+
+    /// Bind an unwritten `gemma_brain.decide_ui_proposal` call file to the
+    /// caller's live carrier before any argument byte is accepted.
+    pub(super) fn bind_decision(
+        &self, ino: u64, fh: u64, uid: u32, flags: u32, input: &[u8], out_size: u32,
+    ) -> Result<(), i32> {
+        if flags != 0 || out_size != 0 || input.len() != 16 { return Err(EINVAL); }
+        let id = Uuid::from_slice(input).map_err(|_| EINVAL)?;
+        let table = self.duplex.table.lock();
+        let entry = Self::live_carrier(&table, id, uid)?;
+        let mut file = self.open_files.get(&fh).ok_or(EBADF)?.lock();
+        file.check(ino, uid, true)?;
+        if !matches!(&file.node.kind, NodeKind::CallFile { plugin_id, method }
+            if plugin_id == crate::mounted::proposal::PLUGIN && method == crate::mounted::proposal::DECIDE)
+            || file.access != libc::O_RDWR || file.bound_call.is_some()
+            || file.dirty || !file.bytes.bytes.is_empty()
+        {
+            return Err(EACCES);
+        }
+        file.bound_call = Some(Box::new(ProposalDecision {
+            endpoint: Arc::downgrade(&entry.endpoint), operation: Uuid::new_v4(),
+        }));
+        Ok(())
+    }
+
+    pub(super) fn bind_tls(
+        &self, ino: u64, fh: u64, uid: u32, flags: u32, input: &[u8], out_size: u32,
+    ) -> Result<(), i32> {
+        if flags != 0 || out_size != 0 || input.len() != 24 { return Err(EINVAL); }
+        let id = Uuid::from_slice(&input[..16]).map_err(|_| EINVAL)?;
+        let info = crate::mounted::NegotiatedTls::decode(&input[16..]).ok_or(EINVAL)?;
+        let table = self.duplex.table.lock();
+        let entry = Self::live_carrier(&table, id, uid)?;
         let mut file = self.open_files.get(&fh).ok_or(EBADF)?.lock();
         file.check(ino, uid, true)?;
         if !matches!(&file.node.kind, NodeKind::CallFile { plugin_id, method }

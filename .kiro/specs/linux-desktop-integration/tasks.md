@@ -64,7 +64,7 @@
   - **Verify:** A chat tool and rendered action produce the same scoped proposal. No proposal in public, mixed, editable or model streams. Recheck ownership and authority on initial read, wake and after backpressure. No confirmation for inspection.
   - _Requirements: 4.5, 5.1a, 5.4–5.7, 7.4, 7.6, 7.10, 8.4_
 
-- [ ] 7. Bind the human decision to its live mounted carrier.
+- [x] 7. Bind the human decision to its live mounted carrier.
   - **After:** 6. **Files:** `P/ui_workspace_contract.rs`, `B/{tls_door,container_ui_door,runtime_fuse,ui_workspace_dispatch,identity_mcp}.rs`, `F/{mounted,remote_duplex}.rs`.
   - **Accept:** Declare human-only `gemma_brain.decide_ui_proposal({proposal_id, revision, decision})` returning disposition only. Bind the same-origin `MountedBrowser`, active private delivery, mount, sender, login generation and call-file operation ID on hosted and `CallerV1` paths. Exclude generic events and model tools. A replacement carrier needs fresh delivery and a new gesture.
   - **Verify:** Copied ID, fabricated header, forged JSON, generic invocation, different sender, stale subscription and switched carrier all fail; accepting never grants the target method. No trusted provenance from user input.

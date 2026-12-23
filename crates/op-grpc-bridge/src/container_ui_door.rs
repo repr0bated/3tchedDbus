@@ -77,6 +77,12 @@ pub(crate) trait UiNamespace: Send + Sync {
     fn read_tls(&self, _browser: &crate::tls_door::MountedBrowser) -> Result<Value> {
         anyhow::bail!("current browser carrier unavailable")
     }
+    fn confirmations(&self, _browser: &crate::tls_door::MountedBrowser) -> Result<Select> {
+        anyhow::bail!("current browser carrier unavailable")
+    }
+    fn decide(&self, _browser: &crate::tls_door::MountedBrowser, _arguments: Value) -> Result<Value> {
+        anyhow::bail!("current browser carrier unavailable")
+    }
     fn invoke_settings(&self, path: &str, arguments: Value) -> Result<Value> {
         self.invoke(path, arguments)
     }
@@ -149,6 +155,12 @@ impl UiNamespace for GuestNamespace {
     }
     fn read_tls(&self, browser: &crate::tls_door::MountedBrowser) -> Result<Value> {
         browser.read_tls(&self.mount)
+    }
+    fn confirmations(&self, browser: &crate::tls_door::MountedBrowser) -> Result<Select> {
+        browser.confirmations(&self.mount)
+    }
+    fn decide(&self, browser: &crate::tls_door::MountedBrowser, arguments: Value) -> Result<Value> {
+        browser.decide(&self.mount, arguments)
     }
     fn invoke_settings(&self, path: &str, arguments: Value) -> Result<Value> {
         self.mount.invoke_settings(path, arguments, crate::desktop_workspace::agent::stop_for_target)
@@ -559,6 +571,12 @@ impl PluginService for UiService {
         let context = if request.get_ref().plugin_id == "tls" && request.get_ref().method_name == "get_connection" {
             Some(MountedCall::Tls(browser.cloned()
                 .ok_or_else(|| Status::permission_denied("current mounted TLS stream required"))?))
+        } else if crate::ui_decision::is_decision(&request.get_ref().plugin_id, &request.get_ref().method_name) {
+            if !same_origin(request.extensions(), request.metadata()) {
+                return Err(Status::permission_denied("a proposal decision requires the same-origin shell"));
+            }
+            Some(MountedCall::Decision(browser.cloned()
+                .ok_or_else(|| Status::permission_denied("a proposal decision requires the live browser connection"))?))
         } else { None };
         // The call file allocates its own operation id; do not accept one and
         // silently ignore it.
@@ -732,6 +750,7 @@ impl UiService {
             namespace.invoke_settings(&path, arguments)
         } else { match live {
             Some(MountedCall::Tls(browser)) => namespace.read_tls(&browser),
+            Some(MountedCall::Decision(browser)) => namespace.decide(&browser, arguments),
             Some(MountedCall::Streaming(LiveCall { progress, cancel })) => {
                 if cancel.load(Ordering::Acquire) {
                     return Err(Status::cancelled("turn ended before dispatch"));
@@ -797,7 +816,38 @@ fn admit_ui_call(plugin: &str, method: &str, mounted: bool) -> Result<(), Status
     if plugin == DESKTOP_STATE && (!mounted || method != "set_mode") {
         return Err(Status::permission_denied("desktop settings require a mounted browser"));
     }
+    if crate::ui_decision::is_decision(plugin, method) && !mounted {
+        return Err(Status::permission_denied("a proposal decision requires the live browser connection"));
+    }
     Ok(())
+}
+
+/// The trusted shell's own origin, as the browser reports it. This checks
+/// the request's channel, never who the human is.
+fn same_origin(extensions: &tonic::Extensions, metadata: &tonic::metadata::MetadataMap) -> bool {
+    let Some(pin) = extensions.get::<crate::container_ui::WorkspaceOrigin>() else { return false };
+    let single = |name: &str| {
+        let mut values = metadata.get_all(name).iter();
+        let first = values.next().map(|value| value.as_bytes().to_vec());
+        if values.next().is_some() { None } else { first }
+    };
+    single("origin").is_some_and(|origin| pin.matches_origin(&origin))
+        && single("sec-fetch-site").as_deref() == Some(b"same-origin".as_slice())
+}
+
+/// The shell asks for its confirmations with exactly this selection.
+pub(crate) const CONFIRMATIONS_TAG: &str = "ui.confirmations";
+
+fn confirmations_selection(req: &SubscribeRequest, mounted: bool) -> Result<bool, Status> {
+    if !req.tags.iter().any(|tag| tag == CONFIRMATIONS_TAG) {
+        return Ok(false);
+    }
+    if !mounted || req.tags.len() != 1 || req.plugin_ids != [crate::ui_decision::PLUGIN]
+        || !req.path_patterns.is_empty()
+    {
+        return Err(Status::permission_denied("confirmations require an exclusive mounted subscription"));
+    }
+    Ok(true)
 }
 
 fn private_desktop_selection(req: &SubscribeRequest, mounted: bool) -> Result<bool, Status> {
@@ -808,6 +858,46 @@ fn private_desktop_selection(req: &SubscribeRequest, mounted: bool) -> Result<bo
         return Err(Status::permission_denied("desktop state requires an exclusive mounted subscription"));
     }
     Ok(true)
+}
+
+#[test]
+fn a_decision_and_its_confirmations_need_the_live_mounted_browser() {
+    let decide = crate::ui_decision::DECIDE;
+    assert!(admit_ui_call(crate::ui_decision::PLUGIN, decide, false).is_err());
+    assert!(admit_ui_call(crate::ui_decision::PLUGIN, decide, true).is_ok());
+    let mut req = SubscribeRequest::default();
+    assert!(!confirmations_selection(&req, true).unwrap());
+    req.tags.push(CONFIRMATIONS_TAG.into());
+    // Not exclusive, not mounted, or mixed with another plugin or pattern.
+    assert!(confirmations_selection(&req, true).is_err());
+    req.plugin_ids.push(crate::ui_decision::PLUGIN.into());
+    assert!(confirmations_selection(&req, false).is_err());
+    assert!(confirmations_selection(&req, true).unwrap());
+    req.path_patterns.push("*".into());
+    assert!(confirmations_selection(&req, true).is_err());
+    req.path_patterns.clear();
+    req.plugin_ids.push("chat_sdk".into());
+    assert!(confirmations_selection(&req, true).is_err());
+}
+
+#[test]
+fn only_the_pinned_origin_reports_a_same_origin_decision() {
+    let origin = crate::container_ui::WorkspaceOrigin::parse("https://guest.example:8443").unwrap();
+    let request = |headers: &[(&'static str, &'static str)], pinned: bool| {
+        let mut extensions = tonic::Extensions::new();
+        if pinned { extensions.insert(origin.clone()); }
+        let mut metadata = tonic::metadata::MetadataMap::new();
+        for (name, value) in headers { metadata.append(*name, value.parse().unwrap()); }
+        same_origin(&extensions, &metadata)
+    };
+    let good = [("origin", "https://guest.example:8443"), ("sec-fetch-site", "same-origin")];
+    assert!(request(&good, true));
+    assert!(!request(&good, false));
+    assert!(!request(&[("origin", "https://guest.example:8443")], true));
+    assert!(!request(&[("origin", "https://foreign.example"), ("sec-fetch-site", "same-origin")], true));
+    assert!(!request(&[("origin", "https://guest.example:8443"), ("sec-fetch-site", "cross-site")], true));
+    assert!(!request(&[("origin", "https://guest.example:8443"), ("origin", "https://guest.example:8443"),
+        ("sec-fetch-site", "same-origin")], true));
 }
 
 #[test]
@@ -850,6 +940,25 @@ impl PinnedUi {
                 return Err(Status::permission_denied("private publication outside pinned view"));
             }
             objects.retain(|p, _| p == DESKTOP_STATE);
+            view["publication_schema_hashes"] = serde_json::to_value(pins)
+                .map_err(|_| Status::internal("private publication pin unavailable"))?;
+            Ok(view)
+        }).await
+    }
+
+    async fn subscribe_confirmations(&self, browser: crate::tls_door::MountedBrowser) -> Result<Value, Status> {
+        self.on_mount(move |ns| {
+            let selection = ns.confirmations(&browser).map_err(publication_failed)?;
+            let pins: PluginPins = serde_json::from_slice(
+                &ns.publication(selection).map_err(publication_failed)?,
+            ).map_err(|_| Status::data_loss("invalid private publication pin"))?;
+            let plugin = crate::ui_decision::PLUGIN;
+            let mut view = ns.call_view().map_err(read_failed)?;
+            let objects = view["objects"].as_object_mut().ok_or_else(|| Status::unavailable("mounted catalog absent"))?;
+            if pins.len() != 1 || !pins.contains_key(plugin) || !objects.contains_key(plugin) {
+                return Err(Status::permission_denied("private publication outside pinned view"));
+            }
+            objects.retain(|p, _| p == plugin);
             view["publication_schema_hashes"] = serde_json::to_value(pins)
                 .map_err(|_| Status::internal("private publication pin unavailable"))?;
             Ok(view)
@@ -954,13 +1063,19 @@ impl StateSync for UiService {
         &self,
         request: Request<SubscribeRequest>,
     ) -> Result<Response<Self::SubscribeStream>, Status> {
-        let mounted = request.extensions().get::<crate::tls_door::MountedBrowser>().is_some();
-        let req = request.into_inner();
+        let browser = request.extensions().get::<crate::tls_door::MountedBrowser>().cloned();
+        let mounted = browser.is_some();
+        let mut req = request.into_inner();
         let desktop = private_desktop_selection(&req, mounted)?;
+        let confirmations = confirmations_selection(&req, mounted)?;
         let pinned = self.pin().await?;
         // Subscribe before reading so no commit falls between the two.
         let view = Arc::new(if desktop {
             pinned.subscribe_desktop().await?
+        } else if let (true, Some(browser)) = (confirmations, browser) {
+            // The tag selects the stream; frames carry no tag to match.
+            req.tags.clear();
+            pinned.subscribe_confirmations(browser).await?
         } else {
             pinned.subscribe_public().await?
         });
@@ -1066,6 +1181,7 @@ async fn exchange_selection(
 enum MountedCall {
     Streaming(LiveCall),
     Tls(crate::tls_door::MountedBrowser),
+    Decision(crate::tls_door::MountedBrowser),
 }
 
 struct LiveCall {
