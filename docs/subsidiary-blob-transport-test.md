@@ -36,3 +36,21 @@ the logical cell recovery path. Production identities and seeds still
 require complete coverage, verified conversion and recovery, and
 quiesced cutover after vectorization.
 
+
+## Replacement: a single transport blob
+
+Jeremy identified redundant transport splitting as unnecessary complexity.
+The filesystem transport tool now emits one blob per Btrfs subvolume.
+The blob has one self-describing schema header, source UUID, original
+stream length/hash and compressed payload length/hash. Compression is
+streamed into one payload; the output is atomically published only after
+decompression and byte-for-byte comparison. The receiving ublk device
+alone handles 64 KiB physical chunk allocation.
+
+The same real source image was retested at 01:33 ET: one blob decoded to
+142,199,137 bytes with the identical stream SHA-256 recorded above.
+LXD again imported the recovered directory, initialized a stopped
+instance on the new subsidiary pool and read three original files
+and the unique recovered-copy marker. All comparisons passed; disposable
+instance/image/subvolumes removed. The single-blob tool replaces the
+earlier multi-frame transport for future filesystem moves.
