@@ -169,6 +169,24 @@
   - **Verify:** Package contents, owner/modes, wrong architecture, missing verifier, disabled first launch and removal/reinstall. No bundled private keys, automatic consent, privileged app process or hidden desktop.
   - _Requirements: 1.3, 2.2, 2.5, 2.8–2.10, 4.4, 8.5, 8.8_
 
+- [ ] 23a. Add the remote call route to `3tched-fs`.
+  - **After:** 23. **Files:** `F/{dispatch,fuse_fs,publication,main}.rs`, the remote mount proto and its generated client.
+  - **Accept:** A `Remote` call route beside `Bus` and `Local`. Publication open, wait and read, `AuthorizeMethod`, `CallWithOperationId` and `ReadProgress` travel as typed gRPC requests on one attached connection; duplex opens and confirmation binding are refused. Receipts, errno mapping and outcome-unknown handling are those of the bus route. The mount keeps no catalog or state of its own.
+  - **Verify:** The same mounted operations give the same receipts and errors over both routes. Refused, unknown and unattached cases fail closed. Nothing is cached across connections.
+  - _Requirements: 2.9, 3.2, 4.4, 5.1–5.4, 8.3_
+
+- [ ] 23b. Serve the mount through the identity door.
+  - **After:** 15, 23a. **Files:** `B/{container_ui_door,tls_door,desktop_provider}.rs`, `P/browser_carrier.rs`, `C/` role bindings, `L/wire.rs`.
+  - **Accept:** A `mount` provider role attaches like the connector: challenge, exporter-bound proof under the identity's perspective key, bridge verification and a ledgered receipt. The door serves the remote mount service only to an attached mount connection and forwards each request on its own `BindCurrentContainer` bus connection. Every other connection is refused.
+  - **Verify:** Unattached, replayed, cross-connection, other-identity and expired attachments are refused. Calls run under the container's current grants and appear on the ledger. Logout and generation replacement end the mount.
+  - _Requirements: 2.9, 5.1–5.4, 7.1, 8.3_
+
+- [ ] 23c. Mount the identity on the Gnoppix box.
+  - **After:** 23, 23b. **Files:** `D/` mount unit, settings and package contents.
+  - **Accept:** The opt-in package adds a supervised mount of `/run/mounts/3tchedFS` and `/run/mounts/threetched` from the identity door, off until configured, under the connector account that holds the perspective key. The owner can read the mounts and call through them; nobody else can. Removal unmounts and leaves the executor, host inventory and guest overlay alone.
+  - **Verify:** Mount contents match the container's, a local call is ledgered on antix1, an unreachable door leaves the desktop usable, and removal and reinstall start detached.
+  - _Requirements: 1.3, 2.8–2.10, 4.4, 8.5, 8.8_
+
 ## C. Managed Linux — mandatory for V1, independent of the app package
 
 - [ ] 24. Seal the four fixed-target local system operations.
