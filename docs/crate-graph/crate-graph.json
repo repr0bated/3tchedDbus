@@ -847,11 +847,11 @@
         ],
         "has_lib": true,
         "rs_files": 310,
-        "loc": 188789,
-        "tests": 1112,
+        "loc": 189106,
+        "tests": 1114,
         "unsafe_refs": 327,
         "todo": 144,
-        "unwrap_expect": 2709
+        "unwrap_expect": 2731
       }
     },
     {
@@ -1073,11 +1073,11 @@
         ],
         "has_lib": true,
         "rs_files": 187,
-        "loc": 172971,
+        "loc": 173077,
         "tests": 645,
         "unsafe_refs": 23,
         "todo": 1,
-        "unwrap_expect": 1562
+        "unwrap_expect": 1564
       }
     },
     {
@@ -2429,8 +2429,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-23T00:14:32Z",
-        "commit": "477ca7c7934669d3d8181fb7b5d6f1ac841402e4",
+        "generated_at": "2026-12-23T00:28:52Z",
+        "commit": "c2ecdc2a666d54ccbf6529666bf4de99212839dc",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -7134,7 +7134,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2397
+        "loc": 2500
       }
     },
     {
@@ -8421,7 +8421,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 115
+        "loc": 120
       }
     },
     {
@@ -8592,7 +8592,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 645
+        "loc": 744
       }
     },
     {
@@ -8646,7 +8646,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1296
+        "loc": 1406
       }
     },
     {
@@ -12291,7 +12291,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 224
+        "loc": 263
       }
     },
     {
@@ -12300,7 +12300,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 243
+        "loc": 297
       }
     },
     {
@@ -12345,7 +12345,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 653
+        "loc": 666
       }
     },
     {
@@ -14642,7 +14642,7 @@
       "label": "plugin",
       "props": {
         "file": "crates/op-plugins/src/state_plugins/service.rs",
-        "line": 223,
+        "line": 262,
         "declared": true,
         "dbus_path": "/org/opdbus/v1/plugins/service"
       }
@@ -14682,7 +14682,7 @@
       "label": "plugin",
       "props": {
         "file": "crates/op-plugins/src/state_plugins/snowball_plugin.rs",
-        "line": 582,
+        "line": 590,
         "declared": true,
         "dbus_path": "/org/opdbus/v1/plugins/snowball"
       }
@@ -38865,7 +38865,7 @@
       "rel": "imports",
       "dst": "crate:op-identity",
       "props": {
-        "refs": 6
+        "refs": 9
       }
     },
     {
