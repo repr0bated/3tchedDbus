@@ -33,8 +33,8 @@ Features:
 
 Each file's first `//!` line and its top-level `pub` items, read from the source.
 
-- `crates/op-cache/src/agent_registry.rs`: Agent registry with capability definitions Public: enum `AgentCapability`, enum `AgentPriority`, struct `AgentDefinition`, type `AgentExecutor`, struct `RegisteredAgent`, struct `AgentRegistry`, struct `RegistryStats`.
 - `crates/op-cache/src/agent.rs`: Agent type aliases for op-cache.
+- `crates/op-cache/src/agent_registry.rs`: Agent registry with capability definitions Public: enum `AgentCapability`, enum `AgentPriority`, struct `AgentDefinition`, type `AgentExecutor`, struct `RegisteredAgent`, struct `AgentRegistry`, struct `RegistryStats`.
 - `crates/op-cache/src/btrfs_cache.rs`: BTRFS-backed cache with CozoDB index, compression, and NUMA optimization Public: enum `CachePlacementStrategy`, enum `MemoryPolicy`, struct `BtrfsCache`, struct `CacheStats`, struct `NumaInfo`.
 - `crates/op-cache/src/capability_resolver.rs`: Capability resolver - maps requests to agent sequences Public: struct `CapabilityRequest`, struct `ResolvedSequence`, struct `CapabilityResolver`, struct `ResolverStats`.
 - `crates/op-cache/src/grpc/agent_service.rs`: Agent service implementation Public: type `AgentExecutor`, struct `AgentServiceImpl`.

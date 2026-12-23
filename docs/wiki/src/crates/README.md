@@ -27,13 +27,13 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 | [op-dynamic-loader](op-dynamic-loader.md) | yes | 409 | Dynamic Tool Loading Enhancement - Complements existing MCP tool loading with intelligent caching and execution tracking |
 | [op-execution-tracker](op-execution-tracker.md) | yes | 928 | Scoped receipt-linked execution control records and core-proof materialization |
 | [op-gateway](op-gateway.md) | yes | 1877 | MCP Gateway with WireGuard authentication and smart routing |
-| [op-grpc-bridge](op-grpc-bridge.md) | yes | 182427 | Bidirectional D-Bus <-> gRPC bridge with event chain integration |
+| [op-grpc-bridge](op-grpc-bridge.md) | yes | 182409 | Bidirectional D-Bus <-> gRPC bridge with event chain integration |
 | [op-http](op-http.md) | yes | 1040 | Central HTTP/TLS server for all op-dbus modules |
-| [op-identity](op-identity.md) | yes | 7057 | (no description in Cargo.toml) |
+| [op-identity](op-identity.md) | yes | 7112 | (no description in Cargo.toml) |
 | [op-inspector](op-inspector.md) | yes | 2342 | Inspector Gadget - Universal object inspector with AI gap-filling and Proxmox introspection |
 | [op-introspection](op-introspection.md) | yes | 1476 | DBus introspection capabilities for op-dbus-v2 |
 | [op-jsonrpc](op-jsonrpc.md) | yes | 1225 | JSON-RPC server with OVSDB and NonNet database support for op-dbus-v2 |
-| [op-linux-desktop](op-linux-desktop.md) | yes | 3341 | Transport-only provider wire shared by the bridge, the desktop connector and the protected executor |
+| [op-linux-desktop](op-linux-desktop.md) | yes | 3446 | Transport-only provider wire shared by the bridge, the desktop connector and the protected executor |
 | [op-llm](op-llm.md) | yes | 8617 | LLM provider integration with dynamic model discovery for HuggingFace |
 | [op-mcp-aggregator](op-mcp-aggregator.md) | yes | 5029 | MCP Server Aggregator - proxies and aggregates multiple MCP servers behind a single endpoint |
 | [op-mcp-door](op-mcp-door.md) | yes | 6444 | TLS-only MCP Streamable HTTP endpoint on the door; every tool call is a 3tchedFS call-file write |

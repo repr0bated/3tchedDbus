@@ -7,7 +7,7 @@
 | Path | `crates/op-linux-desktop` |
 | Package | `op-linux-desktop` |
 | Workspace member | yes |
-| Source lines | 3341 |
+| Source lines | 3446 |
 | Entry | `crates/op-linux-desktop/src/lib.rs` |
 
 ## Crate documentation
@@ -33,13 +33,13 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 
 - `crates/op-linux-desktop/src/bin/op-desktop-agent.rs`: The XFCE session agent (design §4). It runs as the desktop owner in the
 - `crates/op-linux-desktop/src/bin/op-desktop-connector.rs`: The confined, non-interactive desktop connector (design §4). It owns the
-- `crates/op-linux-desktop/src/connector.rs`: The confined connector's private local handoff (design §4). The agent Public: BUS_NAME `&str`, OBJECT_PATH `&str`, AGENT_GROUP `&str`, ENV_DIR `&str`, KEY_PATH `&str`, enum `Level`, struct `Policy`, struct `ProcStatus`, fn `parse_status`, fn `session_from_cgroup`, struct `PidFd`, struct `Peer`, and 5 more.
+- `crates/op-linux-desktop/src/connector.rs`: The confined connector's private local handoff (design §4). The agent Public: BUS_NAME `&str`, OBJECT_PATH `&str`, AGENT_GROUP `&str`, ENV_DIR `&str`, KEY_PATH `&str`, enum `Level`, struct `Policy`, struct `ProcStatus`, fn `parse_status`, fn `session_from_cgroup`, struct `PidFd`, struct `Peer`, and 4 more.
 - `crates/op-linux-desktop/src/lib.rs`: Linux desktop integration: the parts the bridge, the optional desktop Public: mod `wire`, mod `transport`, mod `connector`, mod `session`, mod `revocation`, mod `player`.
 - `crates/op-linux-desktop/src/player.rs`: The owner's native media players, seen only through the agent's Public: POLICY `&str`, AGENT_PATH `&str`, AGENT_INTERFACE `&str`, CONNECTOR_NAME `&str`, MAX_CHOICES `usize`, enum `Code`, struct `Approved`, fn `parse_policy`, fn `read_policy`, struct `Activation`, enum `Access`, type `SessionCheck`, and 5 more.
 - `crates/op-linux-desktop/src/revocation.rs`: The connector's deny-only revocation record (design §8). It counts Public: DIRECTORY `&str`, struct `Revocation`.
 - `crates/op-linux-desktop/src/session.rs`: The machine's own login1 evidence for one process's graphical session Public: SYSTEM_BUS `&str`, struct `SessionFacts`, struct `SessionWatch`.
 - `crates/op-linux-desktop/src/transport.rs`: The provider's outbound connection to the identity door (design §3). Public: DOOR_NAME `&str`, CA_BUNDLE `&str`, PROVIDER_PATH `&str`, EXPORTER_LABEL `&[u8]`, EXPORTER_BYTES `usize`, UPGRADE_TIMEOUT `Duration`, PROOF_TIMEOUT `Duration`, fn `root_store`, fn `client_config`, fn `upgrade_request`, struct `ProviderSocket`.
-- `crates/op-linux-desktop/src/wire.rs`: The provider wire records for `3tched.app.v1` and `3tched.executor.v1` Public: MAX_DEPTH `usize`, CONTROL_LIMIT `usize`, enum `Subprotocol`, enum `Sender`, enum `Kind`, enum `WireError`, struct `Record`, struct `Channel`, fn `signing_input`, fn `parse_u64`, fn `parse_bytes`, fn `encode_bytes`, and 1 more.
+- `crates/op-linux-desktop/src/wire.rs`: The provider wire records for `3tched.app.v1` and `3tched.executor.v1` Public: MAX_DEPTH `usize`, CONTROL_LIMIT `usize`, SIGNATURE_DOMAIN `&[u8`, fn `signed_message`, struct `Signer`, struct `Keys`, enum `Subprotocol`, enum `Sender`, enum `Kind`, enum `WireError`, struct `Record`, struct `Channel`, and 5 more.
 
 ## API documentation
 

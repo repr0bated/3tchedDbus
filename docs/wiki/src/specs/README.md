@@ -21,20 +21,4 @@ Specs are design records. A checked task does not show that it was built or depl
 | [ephemeral-ip-ipfs](ephemeral-ip-ipfs.md) | 0 of 13 | SPECIFICATION ONLY |
 | [exchange-point](exchange-point.md) | no task list |  |
 | [golden-ui-release](golden-ui-release.md) | 8 of 10 |  |
-| [identity-bound-fuse-application-migration](identity-bound-fuse-application-migration.md) | no task list | SPECIFICATION ONLY |
-| [identity-chat-interface](identity-chat-interface.md) | 0 of 23 |  |
-| [linux-desktop-integration](linux-desktop-integration.md) | 23 of 30 |  |
-| [mcp-door-adapter](mcp-door-adapter.md) | 14 of 15 | APPROVED FOR IMPLEMENTATION |
-| [openflow-browser-route](openflow-browser-route.md) | 0 of 9 |  |
-| [provisioning-system-subsidiary](provisioning-system-subsidiary.md) | 0 of 9 | SPEC ONLY, NOT APPROVED FOR IMPLEMENTATION |
-| [release-overlay-target-rotation](release-overlay-target-rotation.md) | 0 of 33 |  |
-| [rovs-openflow](rovs-openflow.md) | 7 of 13 |  |
-| [schema-tagged-routing](schema-tagged-routing.md) | no task list | **draft / proposal** |
-| [standalone-network](standalone-network.md) | 2 of 6 | draft |
-| [subsidiary-activity-grouping](subsidiary-activity-grouping.md) | 0 of 30 | OWNER-AUTHORIZED IMPLEMENTATION, INCOMPLETE |
-| [subsidiary-container](subsidiary-container.md) | 0 of 11 |  |
-| [system-graph-refresh](system-graph-refresh.md) | 1 of 4 | ACCEPTED (owner, 2026-12-06) |
-| [ui-networking-authoritative-2026-11-27](ui-networking-authoritative-2026-11-27.md) | 4 of 9 | **AUTHORITATIVE**, owner direction recorded 2026-11-27 |
-| [vector-dump-chain-links](vector-dump-chain-links.md) | 0 of 13 |  |
-| [zeroclaw-gateway-chat](zeroclaw-gateway-chat.md) | 7 of 18 | ACCEPTED (owner answers and "i trust your judgement", 2026-12-06) |
-| [zeroclaw-schema-materialized-surface](zeroclaw-schema-materialized-surface.md) | 0 of 13 |  |
+| [guest-fuse](guest-fuse.md) | no task list |  |
