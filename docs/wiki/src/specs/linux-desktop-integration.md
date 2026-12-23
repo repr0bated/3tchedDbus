@@ -58,11 +58,10 @@ The identity sled answers **who is calling**. The sealed operation, its admitted
 - 9. Testing strategy and release boundaries
 - 10. Assumptions and open questions
 
-## Tasks: 14 of 30 done
+## Tasks: 15 of 30 done
 
 Open tasks (first line of each, up to 20):
 
-- 15. Bind both provider channels to the real door connection.
 - 16. Verify the graphical agent before admitting the connector.
 - 17. Make disablement durable without persisting permission.
 - 18. Expose access state and enforce one live app operation.
