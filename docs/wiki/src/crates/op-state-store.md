@@ -7,7 +7,7 @@
 | Path | `crates/op-state-store` |
 | Package | `op-state-store` |
 | Workspace member | yes |
-| Source lines | 10618 |
+| Source lines | 10719 |
 | Entry | `crates/op-state-store/src/lib.rs` |
 
 ## Crate documentation
@@ -29,9 +29,9 @@ Features:
 
 - `op-public-record`
 
-## Top-level modules (18)
+## Top-level modules (19)
 
-`disaster_recovery`, `error`, `event_chain`, `exact_schema`, `execution_job`, `memory_store`, `method_receipt`, `metrics`, `plugin_schema`, `public_link`, `public_link_tests`, `public_record`, `public_record_tests`, `public_state`, `schema_projection`, `schema_validator`, `state_schema_shape`, `state_store`
+`disaster_recovery`, `error`, `event_chain`, `exact_schema`, `execution_job`, `field_semantic_context`, `memory_store`, `method_receipt`, `metrics`, `plugin_schema`, `public_link`, `public_link_tests`, `public_record`, `public_record_tests`, `public_state`, `schema_projection`, `schema_validator`, `state_schema_shape`, `state_store`
 
 ## Source files
 
@@ -43,7 +43,8 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-state-store/src/event_chain.rs`: Event Chain - Snowball-style Compliance and Reproducibility Layer Public: enum `OperationType`, enum `Decision`, enum `ActionOrigin`, enum `DenyReason`, struct `ChainEvent`, struct `MerkleNode`, struct `EventBatch`, struct `MerkleProof`, struct `StateSnapshot`, struct `EventChain`, struct `ChainConfig`, struct `ChainVerificationResult`, and 2 more.
 - `crates/op-state-store/src/exact_schema.rs`: Explicit exact-schema fields, authored once by a plugin and sealed unchanged. Public: struct `ExactSchemaError`, fn `validate_exact_schema_document`, fn `compile_method_schema`, fn `embed_exact_schema`, fn `self_contained_field_schema`, fn `self_contained_method_field_schema`.
 - `crates/op-state-store/src/execution_job.rs`: Public: enum `ExecutionStatus`, struct `ExecutionResult`, struct `ExecutionJob`.
-- `crates/op-state-store/src/lib.rs`: OP State Store - schema, in-memory state, and event-chain primitives. Public: mod `disaster_recovery`, mod `error`, mod `event_chain`, mod `exact_schema`, mod `execution_job`, mod `memory_store`, mod `method_receipt`, mod `metrics`, mod `plugin_schema`, mod `public_link`, mod `public_record`, mod `public_state`, and 6 more.
+- `crates/op-state-store/src/field_semantic_context.rs`: Source-authored semantic field annotations. These describe candidate Public: FIELD_CONTEXT_EXTENSION `&str`, enum `Judgment`, struct `SourceEvidenceRef`, struct `FieldSemanticClassification`, fn `take_schema_classifications`.
+- `crates/op-state-store/src/lib.rs`: OP State Store - schema, in-memory state, and event-chain primitives. Public: mod `disaster_recovery`, mod `error`, mod `event_chain`, mod `exact_schema`, mod `execution_job`, mod `memory_store`, mod `method_receipt`, mod `metrics`, mod `plugin_schema`, mod `public_link`, mod `public_record`, mod `public_state`, and 7 more.
 - `crates/op-state-store/src/memory_store.rs`: Pure in-memory StateStore — no SQLite, no drift. Public: struct `MemoryStore`.
 - `crates/op-state-store/src/method_receipt.rs`: Canonical method accountability envelope, independent of domain schemas. Public: MAX_METHOD_ARGUMENT_BYTES `usize`, MAX_METHOD_RECEIPT_BYTES `usize`, struct `UnsupportedBeforeEffect`, struct `AuditedMethodRefusal`, struct `MethodEventProof`, enum `MethodRecoveryStatus`, struct `GetMethodReceiptInput`, struct `MethodReceiptRecovery`, struct `MethodExecutionReceipt`, fn `valid_event_hash`, fn `validate_json_size`, fn `validate_method_result`.
 - `crates/op-state-store/src/metrics.rs`: Prometheus metrics for state store operations Public: fn `register_metrics`, struct `OperationTimer`, fn `record_job_transition`, fn `record_job_completion`, fn `record_plugin_query`, fn `record_plugin_apply`, fn `record_checkpoint`, fn `record_audit_entry`, fn `record_store_error`, fn `update_job_counts`, fn `gather_metrics`.

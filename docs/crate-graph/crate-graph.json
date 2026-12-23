@@ -475,7 +475,7 @@
         ],
         "has_lib": true,
         "rs_files": 36,
-        "loc": 199248,
+        "loc": 199252,
         "tests": 160,
         "unsafe_refs": 39,
         "todo": 6,
@@ -563,12 +563,12 @@
         "description": "Schema-driven plugin object blobs: schemars struct -> PluginSchema (single source of truth) -> sealed zero-copy blob (schema + D-Bus/gRPC identity + reflection descriptors + OSCAL metadata) -> active reflection catalog -> btrfs filesystem image",
         "bins": [],
         "has_lib": true,
-        "rs_files": 18,
-        "loc": 5166,
-        "tests": 44,
+        "rs_files": 19,
+        "loc": 5227,
+        "tests": 45,
         "unsafe_refs": 0,
         "todo": 0,
-        "unwrap_expect": 60
+        "unwrap_expect": 61
       }
     },
     {
@@ -655,7 +655,7 @@
         ],
         "has_lib": true,
         "rs_files": 32,
-        "loc": 12618,
+        "loc": 12619,
         "tests": 57,
         "unsafe_refs": 9,
         "todo": 10,
@@ -1117,11 +1117,11 @@
         ],
         "has_lib": true,
         "rs_files": 191,
-        "loc": 175793,
-        "tests": 655,
+        "loc": 175817,
+        "tests": 656,
         "unsafe_refs": 23,
         "todo": 1,
-        "unwrap_expect": 1605
+        "unwrap_expect": 1606
       }
     },
     {
@@ -1204,8 +1204,8 @@
           "op-public-record"
         ],
         "has_lib": true,
-        "rs_files": 20,
-        "loc": 10618,
+        "rs_files": 21,
+        "loc": 10719,
         "tests": 104,
         "unsafe_refs": 2,
         "todo": 0,
@@ -2480,8 +2480,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-23T12:44:04Z",
-        "commit": "eec9f48a91cf98031a66cb87b6294d40d5988927",
+        "generated_at": "2026-12-23T14:37:46Z",
+        "commit": "f07e33f3ec1f1710a2b222176c280a0e081d40a2",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -2685,7 +2685,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 1514
+        "loc": 1518
       }
     },
     {
@@ -4476,7 +4476,7 @@
       "props": {
         "crate": "op-blob",
         "kind": "src",
-        "loc": 572
+        "loc": 576
       }
     },
     {
@@ -4548,7 +4548,7 @@
       "props": {
         "crate": "op-blob",
         "kind": "src",
-        "loc": 134
+        "loc": 157
       }
     },
     {
@@ -4594,6 +4594,15 @@
         "crate": "op-blob",
         "kind": "test",
         "loc": 97
+      }
+    },
+    {
+      "id": "mod:crates/op-blob/tests/field_semantic_contract.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-blob",
+        "kind": "test",
+        "loc": 34
       }
     },
     {
@@ -5430,7 +5439,7 @@
       "props": {
         "crate": "op-cognitive",
         "kind": "src",
-        "loc": 801
+        "loc": 802
       }
     },
     {
@@ -12513,7 +12522,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 857
+        "loc": 881
       }
     },
     {
@@ -13039,12 +13048,21 @@
       }
     },
     {
+      "id": "mod:crates/op-state-store/src/field_semantic_context.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-state-store",
+        "kind": "src",
+        "loc": 94
+      }
+    },
+    {
       "id": "mod:crates/op-state-store/src/lib.rs",
       "label": "module",
       "props": {
         "crate": "op-state-store",
         "kind": "src",
-        "loc": 73
+        "loc": 75
       }
     },
     {
@@ -13080,7 +13098,7 @@
       "props": {
         "crate": "op-state-store",
         "kind": "src",
-        "loc": 2638
+        "loc": 2643
       }
     },
     {
@@ -17936,6 +17954,12 @@
       "src": "crate:op-blob",
       "rel": "contains",
       "dst": "mod:crates/op-blob/tests/exact_field_contract.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-blob",
+      "rel": "contains",
+      "dst": "mod:crates/op-blob/tests/field_semantic_contract.rs",
       "props": {}
     },
     {
@@ -32229,6 +32253,12 @@
     {
       "src": "crate:op-state-store",
       "rel": "contains",
+      "dst": "mod:crates/op-state-store/src/field_semantic_context.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-state-store",
+      "rel": "contains",
       "dst": "mod:crates/op-state-store/src/lib.rs",
       "props": {}
     },
@@ -34569,7 +34599,7 @@
       "rel": "imports",
       "dst": "crate:op-state-store",
       "props": {
-        "refs": 22
+        "refs": 23
       }
     },
     {
@@ -34801,7 +34831,7 @@
       "rel": "imports",
       "dst": "crate:op-state-store",
       "props": {
-        "refs": 4
+        "refs": 6
       }
     },
     {
@@ -34838,6 +34868,14 @@
     },
     {
       "src": "mod:crates/op-blob/tests/exact_field_contract.rs",
+      "rel": "imports",
+      "dst": "crate:op-state-store",
+      "props": {
+        "refs": 2
+      }
+    },
+    {
+      "src": "mod:crates/op-blob/tests/field_semantic_contract.rs",
       "rel": "imports",
       "dst": "crate:op-state-store",
       "props": {
@@ -43783,7 +43821,7 @@
       "rel": "imports",
       "dst": "crate:op-state-store",
       "props": {
-        "refs": 5
+        "refs": 7
       }
     },
     {
