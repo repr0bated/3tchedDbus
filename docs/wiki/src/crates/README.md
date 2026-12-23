@@ -20,7 +20,7 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 | [op-compliance](op-compliance.md) | yes | 324 | (no description in Cargo.toml) |
 | [op-container](op-container.md) | yes | 2093 | Container storage: new Incus containers as writable CoW snapshots of the shared read-only seed |
 | [op-core](op-core.md) | yes | 5147 | Core types and utilities for op-dbus-v2 |
-| [op-cozo-store](op-cozo-store.md) | yes | 28520 | (no description in Cargo.toml) |
+| [op-cozo-store](op-cozo-store.md) | yes | 28564 | (no description in Cargo.toml) |
 | [op-dbus-cli](op-dbus-cli.md) | yes | 3341 | CLI tool for introspecting the org.opdbus.v1.plugins D-Bus tree |
 | [op-dbus-model](op-dbus-model.md) | yes | 113 | (no description in Cargo.toml) |
 | [op-deployment](op-deployment.md) | yes | 8613 | Container and image deployment management |
