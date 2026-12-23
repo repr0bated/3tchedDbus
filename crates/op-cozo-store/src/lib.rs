@@ -304,13 +304,35 @@ impl CozoGraphShuttle {
                 "Legacy Cozo store must be exported and rebuilt; no in-place conversion".into(),
             ));
         }
+        Self::select_persistent_cell_blob_mode(&path, true)?;
         Self::open_persistent_mode(path, true, true)
     }
 
-    fn open_persistent(path: PathBuf, private: bool) -> std::result::Result<Self, CozoError> {
-        let is_cell_blob = cozo::rocksdb_cell_blob_format(&path)
+    // The explicit rollout setting affects creation only. Existing legacy
+    // stores must remain readable until an offline verified migration.
+    fn select_persistent_cell_blob_mode(
+        path: &std::path::Path,
+        rollout: bool,
+    ) -> std::result::Result<bool, CozoError> {
+        match cozo::rocksdb_cell_blob_format(path)
             .map_err(|e| CozoError::Other(format!("read Cozo format: {e}")))?
-            .unwrap_or(false);
+        {
+            Some(mode) => Ok(mode),
+            None => {
+                if path.join("data").join("CURRENT").exists() {
+                    return Err(CozoError::Other(
+                        "Cozo backing exists without a format manifest; refuse to initialize".into(),
+                    ));
+                }
+                Ok(rollout)
+            }
+        }
+    }
+
+    fn open_persistent(path: PathBuf, private: bool) -> std::result::Result<Self, CozoError> {
+        let rollout = std::env::var_os("OP_COZO_NEW_STORE_CELL_BLOBS")
+            .is_some_and(|v| v == "1");
+        let is_cell_blob = Self::select_persistent_cell_blob_mode(&path, rollout)?;
         Self::open_persistent_mode(path, private || is_cell_blob, is_cell_blob)
     }
 
@@ -3026,6 +3048,28 @@ mod durable_cell_blob_tests {
         db.db()
             .run_script(script, BTreeMap::new(), ScriptMutability::Mutable)
             .unwrap()
+    }
+
+    #[test]
+    fn native_store_rollout_preserves_existing_formats() {
+        let dir = tempfile::tempdir().unwrap();
+        let fresh = dir.path().join("fresh");
+        assert!(CozoGraphShuttle::select_persistent_cell_blob_mode(&fresh, true).unwrap());
+        assert!(!CozoGraphShuttle::select_persistent_cell_blob_mode(&fresh, false).unwrap());
+        {
+            let _native = CozoGraphShuttle::open_persistent_mode(fresh.clone(), true, true).unwrap();
+        }
+        assert!(CozoGraphShuttle::select_persistent_cell_blob_mode(&fresh, false).unwrap());
+        let legacy = dir.path().join("legacy");
+        {
+            let _legacy = CozoGraphShuttle::open_persistent_mode(legacy.clone(), true, false).unwrap();
+        }
+        assert!(!CozoGraphShuttle::select_persistent_cell_blob_mode(&legacy, true).unwrap());
+        let damaged = dir.path().join("missing-manifest");
+        fs::create_dir_all(damaged.join("data")).unwrap();
+        fs::write(damaged.join("data/CURRENT"), b"existing").unwrap();
+        assert!(CozoGraphShuttle::select_persistent_cell_blob_mode(&damaged, true).is_err());
+        assert!(CozoGraphShuttle::new_persistent_cell_blobs(damaged).is_err());
     }
 
     #[test]
