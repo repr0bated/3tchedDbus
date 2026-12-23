@@ -100,7 +100,7 @@
   - **Verify:** Disabled or replaced definition at execution, missing service, forced variant outside the UI, delayed stop, supervisor refusal and permission loss after confirmation. No enablement, forced kill or substitute. Follow acceptance with separately permitted inspection.
   - _Requirements: 7.1a–7.1c, 7.4–7.9_
 
-- [ ] 13. Deliver agent-free backend administration in chat and controls.
+- [x] 13. Deliver agent-free backend administration in chat and controls.
   - **After:** 8–12. **Files:** **`3tched.com`** `UI/` session, catalog, registry and shell; **`3tchedDbus`** `B/{container_ui_door,gateway_chat,ui_workspace_dispatch}.rs`.
   - **Accept:** Use mounted discovery for permitted services, identity containers, plugins, configuration and diagnostics. Filter before matching and use the five R2.3a labels. Offer only authorized actions. Show receipt and fresh observation separately, including differing state, denial, invalid input, unknown service, failure, stale and uncertain outcomes. Supply a visible response even if the model returns none.
   - **Verify:** No agent installed, inspection-only and mutation-only profiles, hidden resources, missing observation, stale grants and reconnect after a lost response. Preserve receipt references without leaking secrets or claiming health. Both origins use the same admission path.

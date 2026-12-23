@@ -255,9 +255,19 @@ pub(crate) async fn turn(
         let validator = canvas_validator(ctx);
         output.view = crate::turn_view::build(&output.text, &calls, validator.as_ref());
         if output.view.is_none() && output.text.trim().is_empty() {
-            output.status = TurnStatus::Error;
-            output.text = "The model returned neither text nor a canvas.".into();
-        } else if input.mode == op_plugins::state_plugins::project::ChatMode::ControlPlane {
+            match tracked_summary(&output.tracked) {
+                // The model wrote nothing, but its calls ran: the human still
+                // sees what each one came to, by receipt reference.
+                Some(summary) => output.text = summary,
+                None => {
+                    output.status = TurnStatus::Error;
+                    output.text = "The model returned neither text nor a canvas.".into();
+                }
+            }
+        }
+        if output.status == TurnStatus::Complete
+            && input.mode == op_plugins::state_plugins::project::ChatMode::ControlPlane
+        {
             ctx.runtime.chat()
                 .record_gateway_turn(ctx, &chat.to_string(), &input.message, &output.text,
                     answering_agent.as_deref().context("completed turn has no gateway agent")?)
@@ -272,6 +282,53 @@ pub(crate) async fn turn(
         additional: Vec::new(),
         guard: None,
     })
+}
+
+/// A visible answer built only from the turn's own receipts, for a model
+/// that returned no text: each tool, what its receipt says, and the
+/// receipt reference. It names no payload, so nothing private is repeated.
+fn tracked_summary(tracked: &[op_plugins::state_plugins::chat_sdk::TrackedCall]) -> Option<String> {
+    if tracked.is_empty() {
+        return None;
+    }
+    let lines = tracked.iter().map(|call| {
+        let meaning = match call.outcome.as_str() {
+            "completed" => "accepted (not a health check)",
+            "confirmation_pending" => "waiting for your confirmation",
+            "outcome_unknown" => "outcome unknown; check before trying again",
+            _ => "refused",
+        };
+        format!("- {}: {meaning} (receipt {})", call.tool, call.operation_id)
+    });
+    Some(format!(
+        "The model gave no answer. These requests ran:\n{}",
+        lines.collect::<Vec<_>>().join("\n")
+    ))
+}
+
+#[cfg(test)]
+mod tracked_summary_tests {
+    use op_plugins::state_plugins::chat_sdk::TrackedCall;
+
+    #[test]
+    fn a_silent_model_still_gets_a_visible_receipt_summary() {
+        assert!(super::tracked_summary(&[]).is_none());
+        let call = |tool: &str, outcome: &str| TrackedCall {
+            operation_id: format!("op-{tool}"),
+            tool: tool.into(),
+            outcome: outcome.into(),
+            event_hash: "h".into(),
+        };
+        let text = super::tracked_summary(&[
+            call("service.run", "confirmation_pending"),
+            call("service.inspect", "completed"),
+            call("service.shutdown", "outcome_unknown"),
+        ])
+        .unwrap();
+        assert!(text.contains("service.run: waiting for your confirmation (receipt op-service.run)"));
+        assert!(text.contains("service.inspect: accepted (not a health check)"));
+        assert!(text.contains("outcome unknown"));
+    }
 }
 
 /// One live config property. The body is not logged. `None` when the path is absent.
