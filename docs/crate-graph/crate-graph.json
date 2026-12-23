@@ -563,12 +563,12 @@
         "description": "Schema-driven plugin object blobs: schemars struct -> PluginSchema (single source of truth) -> sealed zero-copy blob (schema + D-Bus/gRPC identity + reflection descriptors + OSCAL metadata) -> active reflection catalog -> btrfs filesystem image",
         "bins": [],
         "has_lib": true,
-        "rs_files": 19,
-        "loc": 5227,
-        "tests": 45,
+        "rs_files": 20,
+        "loc": 5333,
+        "tests": 47,
         "unsafe_refs": 0,
         "todo": 0,
-        "unwrap_expect": 61
+        "unwrap_expect": 65
       }
     },
     {
@@ -1117,7 +1117,7 @@
         ],
         "has_lib": true,
         "rs_files": 191,
-        "loc": 175817,
+        "loc": 175823,
         "tests": 656,
         "unsafe_refs": 23,
         "todo": 1,
@@ -1205,7 +1205,7 @@
         ],
         "has_lib": true,
         "rs_files": 21,
-        "loc": 10719,
+        "loc": 10725,
         "tests": 104,
         "unsafe_refs": 2,
         "todo": 0,
@@ -2480,8 +2480,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-23T14:43:36Z",
-        "commit": "2a9a0ab12debc57e6153c8b1af3f0002f3bf874f",
+        "generated_at": "2026-12-23T14:46:07Z",
+        "commit": "7d0e1e96e0d34e9d6de4da1246d21e46b55efe17",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -4516,6 +4516,15 @@
       }
     },
     {
+      "id": "mod:crates/op-blob/src/field_context.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-blob",
+        "kind": "src",
+        "loc": 104
+      }
+    },
+    {
       "id": "mod:crates/op-blob/src/identity.rs",
       "label": "module",
       "props": {
@@ -4548,7 +4557,7 @@
       "props": {
         "crate": "op-blob",
         "kind": "src",
-        "loc": 157
+        "loc": 159
       }
     },
     {
@@ -11181,7 +11190,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "bin",
-        "loc": 1117
+        "loc": 1123
       }
     },
     {
@@ -13053,7 +13062,7 @@
       "props": {
         "crate": "op-state-store",
         "kind": "src",
-        "loc": 94
+        "loc": 100
       }
     },
     {
@@ -17905,6 +17914,12 @@
     {
       "src": "crate:op-blob",
       "rel": "contains",
+      "dst": "mod:crates/op-blob/src/field_context.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-blob",
+      "rel": "contains",
       "dst": "mod:crates/op-blob/src/identity.rs",
       "props": {}
     },
@@ -18013,6 +18028,16 @@
       "props": {
         "kind": "normal",
         "req": "^0.4",
+        "optional": false
+      }
+    },
+    {
+      "src": "crate:op-blob",
+      "rel": "uses_ext",
+      "dst": "ext:inventory",
+      "props": {
+        "kind": "normal",
+        "req": "^0.3",
         "optional": false
       }
     },
@@ -34812,6 +34837,14 @@
     },
     {
       "src": "mod:crates/op-blob/src/catalog.rs",
+      "rel": "imports",
+      "dst": "crate:op-state-store",
+      "props": {
+        "refs": 2
+      }
+    },
+    {
+      "src": "mod:crates/op-blob/src/field_context.rs",
       "rel": "imports",
       "dst": "crate:op-state-store",
       "props": {

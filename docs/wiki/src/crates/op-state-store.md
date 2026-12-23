@@ -7,7 +7,7 @@
 | Path | `crates/op-state-store` |
 | Package | `op-state-store` |
 | Workspace member | yes |
-| Source lines | 10719 |
+| Source lines | 10725 |
 | Entry | `crates/op-state-store/src/lib.rs` |
 
 ## Crate documentation
