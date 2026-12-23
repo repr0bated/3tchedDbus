@@ -145,6 +145,13 @@ pub fn try_blobify_plugin_schema_with_identity(
     }
     schema.name = blob::canonical_plugin_id(plugin_id);
     field_context::apply_registered_contexts(&mut schema)?;
+    if schema.field_classifications.values().any(|v|v.subtype.is_some()) {
+        let taxonomy=op_state_store::field_semantic_context::FieldSemanticTypeTaxonomy::canonical();
+        if schema.semantic_subtype_taxonomy.as_ref().is_some_and(|t|t!=&taxonomy) {return Err("invalid semantic subtype taxonomy".into())}
+        schema.semantic_subtype_taxonomy=Some(taxonomy);
+    } else if schema.semantic_subtype_taxonomy.is_some() {
+        return Err("semantic subtype dictionary without classified subtypes".into());
+    }
     let canonical_value = blob::canonicalize_json_object_keys(
         serde_json::to_value(&schema)
             .map_err(|error| format!("plugin {plugin_id:?} schema serialization: {error}"))?,

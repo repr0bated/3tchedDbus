@@ -66,6 +66,7 @@ pub fn state_contract_hash(schema_json: &str) -> Result<String, String> {
     // state shape or call authority. Method annotation extensions are lifted
     // into this one root map by the full-schema producer before sealing.
     value.as_object_mut().expect("checked object").remove("field_classifications");
+    value.as_object_mut().expect("checked object").remove("semantic_subtype_taxonomy");
     let text = serde_json::to_string(&canonicalize_json_object_keys(value))
         .map_err(|error| format!("schema json: {error}"))?;
     let mut hasher = Sha256::new();

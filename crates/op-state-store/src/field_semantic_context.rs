@@ -55,6 +55,115 @@ impl FieldRoutingReview {
     }
 }
 
+/// Stable compact codes for semantic value meaning. Append only; each
+/// sealed schema containing codes includes the full versioned dictionary.
+pub const FIELD_SUBTYPE_KINDS: &[&str] = &[
+    "binary_data",
+    "boolean_flag",
+    "certificate",
+    "collection",
+    "command",
+    "configuration_key",
+    "content_payload",
+    "coordinate",
+    "count",
+    "credential_reference",
+    "credential_token",
+    "currency_code",
+    "date",
+    "date_of_birth",
+    "description",
+    "document_content",
+    "domain_name",
+    "duration",
+    "email_address",
+    "enum_discriminator",
+    "error_message",
+    "file_name",
+    "file_path",
+    "financial_account",
+    "generic_identifier",
+    "government_identifier",
+    "hash_digest",
+    "health_information",
+    "hostname",
+    "index",
+    "integer",
+    "ip_address",
+    "json_text",
+    "log_message",
+    "mac_address",
+    "map",
+    "measurement",
+    "media_type",
+    "monetary_amount",
+    "network_prefix",
+    "null_value",
+    "number",
+    "organization_identifier",
+    "organization_name",
+    "password",
+    "payment_card",
+    "percentage",
+    "permission_role",
+    "person_name",
+    "phone_number",
+    "port_number",
+    "postal_code",
+    "private_key",
+    "property_address",
+    "public_key",
+    "query",
+    "regular_expression",
+    "resource_identifier",
+    "schema_constraint",
+    "schema_reference",
+    "session_identifier",
+    "signature",
+    "size",
+    "source_code",
+    "status",
+    "structured_record",
+    "text",
+    "time",
+    "timestamp",
+    "timezone",
+    "unknown",
+    "uri",
+    "user_identifier",
+    "username",
+    "uuid",
+    "variable_name",
+    "version",
+];
+pub const FIELD_SUBTYPE_BASES: &[&str] = &["schema_format","explicit_schema_name","schema_type_or_structure","jev_choice"];
+pub const FIELD_SUBTYPE_JEV_MIN_CONFIDENCE: u16 = 650;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FieldSemanticType(pub u8, pub u16, pub u8);
+impl FieldSemanticType {
+    pub fn validate(&self)->Result<(),String>{
+        if usize::from(self.0)>=FIELD_SUBTYPE_KINDS.len() || self.1>1000 || usize::from(self.2)>=FIELD_SUBTYPE_BASES.len() {
+            return Err("invalid semantic subtype code/confidence/basis".into())
+        }
+        Ok(())
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct FieldSemanticTypeTaxonomy {
+    pub version: u16,
+    pub kinds: Vec<String>,
+    pub bases: Vec<String>,
+    pub jev_min_confidence: u16,
+}
+impl FieldSemanticTypeTaxonomy {
+    pub fn canonical()->Self {
+        Self {version:1, kinds:FIELD_SUBTYPE_KINDS.iter().map(|s|s.to_string()).collect(),
+            bases:FIELD_SUBTYPE_BASES.iter().map(|s|s.to_string()).collect(),jev_min_confidence:FIELD_SUBTYPE_JEV_MIN_CONFIDENCE}
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct FieldSemanticClassification {
@@ -77,6 +186,11 @@ pub struct FieldSemanticClassification {
     pub targets: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routing: Option<FieldRoutingReview>,
+    /// Compact [candidate subtype code, confidence in thousandths, basis code].
+    /// The canonical schema root includes the dictionary; subthreshold Jev
+    /// choices are unresolved, not asserted field types.
+    #[serde(default, rename="st", skip_serializing_if = "Option::is_none")]
+    pub subtype: Option<FieldSemanticType>,
 }
 
 fn sha(s: &str) -> bool { s.len()==64 && s.bytes().all(|b|b.is_ascii_hexdigit()) }
@@ -98,6 +212,7 @@ impl FieldSemanticClassification {
             return Err("insufficient evidence requires review".into());
         }
         if let Some(routing)=&self.routing { routing.validate()?; }
+        if let Some(subtype)=&self.subtype { subtype.validate()?; }
         if self.targets.len()>262_144 || self.targets.iter().any(|t| t.len()>8192 || !t.contains("#/")) {
             return Err("invalid field classification targets".into());
         }

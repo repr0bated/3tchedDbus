@@ -324,6 +324,9 @@ pub struct PluginSchema {
     /// Paths identify the exact producer schema root and JSON pointer.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub field_classifications: std::collections::BTreeMap<String, crate::field_semantic_context::FieldSemanticClassification>,
+    /// Self-contained dictionary of compact source-authored subtype codes. Non-authorizing metadata.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semantic_subtype_taxonomy: Option<crate::field_semantic_context::FieldSemanticTypeTaxonomy>,
     /// Explicit allowlist for the shared public state projection. Absence or
     /// an empty policy withholds all state; methods and field declarations do
     /// not infer exposure.
@@ -1411,6 +1414,7 @@ impl PluginSchemaBuilder {
             display_name: self.display_name,
             fields: self.fields,
             field_classifications: Default::default(),
+            semantic_subtype_taxonomy: None,
             public_state: self.public_state,
             field_writes: self.field_writes,
             dependencies: self.dependencies,

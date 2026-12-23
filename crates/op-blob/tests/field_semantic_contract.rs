@@ -2,7 +2,7 @@ use op_state_store::{MethodDecl,PluginSchema,SideEffect};
 use op_state_store::field_semantic_context::{FieldSemanticClassification,Judgment,FIELD_CONTEXT_EXTENSION};
 
 fn label()->FieldSemanticClassification {
- FieldSemanticClassification{rubric:"fixture-v2".into(),model:"jev-1.16.0".into(),source_fingerprint:"a".repeat(64),semantic_role:"identifier".into(),domain:"identity".into(),direct_pii:Judgment::Unresolved,linkable_pii:Judgment::Unresolved,proprietary_ip:Judgment::No,secret:Judgment::No,restricted:Judgment::Unresolved,unstructured:Judgment::No,evidence_sufficient:Judgment::Unresolved,evidence:vec![],review_required:true,targets:vec![],routing:None}
+ FieldSemanticClassification{rubric:"fixture-v2".into(),model:"jev-1.16.0".into(),source_fingerprint:"a".repeat(64),semantic_role:"identifier".into(),domain:"identity".into(),direct_pii:Judgment::Unresolved,linkable_pii:Judgment::Unresolved,proprietary_ip:Judgment::No,secret:Judgment::No,restricted:Judgment::Unresolved,unstructured:Judgment::No,evidence_sufficient:Judgment::Unresolved,evidence:vec![],review_required:true,targets:vec![],routing:None,subtype:None}
 }
 fn schema(annotated:bool)->PluginSchema{
  let mut field=serde_json::json!({"type":"string"});
@@ -47,5 +47,24 @@ fn routing_context_and_likelihood_scores_survive_seal_without_changing_contract(
  let decoded:PluginSchema=serde_json::from_str(op_blob::BlobRef::new(&bytes).unwrap().schema_json()).unwrap();
  assert_eq!(decoded.field_classifications["state#/properties/status"],classification);
  candidate.field_classifications.get_mut("state#/properties/status").unwrap().routing.as_mut().unwrap().pii=Some([3001,1000]);
+ assert!(op_blob::try_blobify_plugin_schema("context_fixture",candidate).is_err());
+}
+
+#[test]
+fn compact_subtype_dictionary_is_self_contained_and_preserves_state_contract() {
+ use op_state_store::field_semantic_context::{FieldSemanticType,FieldSemanticTypeTaxonomy,FIELD_SUBTYPE_KINDS};
+ let base=op_blob::try_blobify_plugin_schema("context_fixture",schema(false)).unwrap();
+ let mut candidate=schema(false);
+ let mut classification=label();
+ let code=FIELD_SUBTYPE_KINDS.iter().position(|k|*k=="email_address").unwrap() as u8;
+ classification.subtype=Some(FieldSemanticType(code,980,0));
+ candidate.field_classifications.insert("state#/properties/status".into(),classification.clone());
+ let blob=op_blob::try_blobify_plugin_schema("context_fixture",candidate.clone()).unwrap();
+ assert_eq!(op_blob::blob::state_contract_hash(&base.schema_json).unwrap(),op_blob::blob::state_contract_hash(&blob.schema_json).unwrap());
+ let bytes=blob.seal();
+ let decoded:PluginSchema=serde_json::from_str(op_blob::BlobRef::new(&bytes).unwrap().schema_json()).unwrap();
+ assert_eq!(decoded.field_classifications["state#/properties/status"],classification);
+ assert_eq!(decoded.semantic_subtype_taxonomy,Some(FieldSemanticTypeTaxonomy::canonical()));
+ candidate.field_classifications.get_mut("state#/properties/status").unwrap().subtype=Some(FieldSemanticType(255,1000,0));
  assert!(op_blob::try_blobify_plugin_schema("context_fixture",candidate).is_err());
 }
