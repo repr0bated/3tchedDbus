@@ -65,6 +65,7 @@ pub mod keypair;
 pub mod keyring;
 pub mod large_language_model;
 pub mod large_language_model_methods;
+pub mod livelog;
 pub mod login1;
 pub mod lxd;
 pub mod mail_server;

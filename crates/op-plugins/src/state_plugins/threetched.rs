@@ -209,6 +209,7 @@ fn picker_surfaces(config: &Value) -> Result<Vec<UiSurface>> {
         },
         desktop_surface(),
         seals_surface(),
+        livelog_surface(),
     ])
 }
 
@@ -223,6 +224,24 @@ fn seals_surface() -> UiSurface {
             "seals": 1,
             "list": "snowball.list_seals",
             "entries": ["report", "tool_call"]
+        })
+        .to_string(),
+    }
+}
+
+/// The live log: every ledger entry, agents' handoffs as they work and host
+/// procfs readings, streamed through `livelog.follow`. One view with Live,
+/// Handoffs and Ledger tabs; all of it derives from the Snowball ledger except
+/// the procfs readings, which are live only.
+fn livelog_surface() -> UiSurface {
+    UiSurface {
+        path: "/livelog".into(),
+        name: "livelog".into(),
+        schema: "livelog.live".into(),
+        purpose: serde_json::json!({
+            "livelog": 1,
+            "follow": "livelog.follow",
+            "tabs": ["live", "handoffs", "ledger"]
         })
         .to_string(),
     }

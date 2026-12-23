@@ -1811,6 +1811,45 @@ impl BridgeCore {
     /// Completed `<plugin>.<method>` calls on the durable ledger, across every
     /// scope, each with its bound event and the state it published. Read from
     /// the chain itself on every call; nothing is copied or cached.
+    /// Durable ledger records after `after`, oldest first, the newest `limit`
+    /// of them, as (event, action) JSON, with the durable tip. Callers expose
+    /// metadata only, never a payload or state.
+    pub fn ledger_records_after(
+        &self,
+        after: u64,
+        limit: usize,
+    ) -> Result<(Vec<(serde_json::Value, serde_json::Value)>, u64)> {
+        let _boundary = self
+            .inner
+            .commit
+            .lock()
+            .map_err(|_| anyhow::anyhow!("bridge commit owner poisoned"))?;
+        let owner = self
+            .inner
+            .persistent
+            .as_ref()
+            .context("durable bridge required")?
+            .lock()
+            .map_err(|_| anyhow::anyhow!("durable bridge owner poisoned"))?;
+        owner.require_available()?;
+        let tip = owner.ledger.durable_tip()?.map(|(id, _)| id).unwrap_or(0);
+        let start = after.max(tip.saturating_sub(limit as u64));
+        let mut found = Vec::new();
+        if start < tip {
+            owner.ledger.visit_after(start, |text| {
+                let line: SnowballLine =
+                    serde_json::from_str(text).context("decode bridge ledger line")?;
+                let id = line.record.event.event_id;
+                found.push((
+                    serde_json::to_value(&line.record.event)?,
+                    serde_json::to_value(&line.record.action)?,
+                ));
+                Ok(id)
+            })?;
+        }
+        Ok((found, tip))
+    }
+
     pub fn completed_publications(
         &self,
         plugin: &str,

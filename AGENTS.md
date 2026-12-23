@@ -393,6 +393,9 @@ HANDOFF.md is retired and no longer in the repo. Do not create, read or update a
 
 Seal through the `snowball` plugin as Malkovich, using the configured control-plane identity (`snowball.seal` grant). Each seal is one MutationEngine call, so it lands on the ledger like every other call: hash-chained, edge-chained and bound to the caller's identity. Pick one `run_id` per agent run (ASCII letters, digits, `-_.:`, up to 128 bytes) and use it for every entry of that run.
 
+- **Your handoff, live, as you work:** post it at each step and before stopping at a usage limit, so the owner sees it stream and a fresh session can resume:
+  `deploy/scripts/3tchedfs-invoke.sh livelog post '{"run_id":"…","agent":"…","task":"…","status":"working|blocked|waiting|done","line":"what just happened","steps":[{"state":"done","text":"…: what came of it"},{"state":"working","text":"…"},{"state":"todo","text":"…"}],"blockers":"…","needs_owner":"…","next":"…","commits":["<sha>"]}' --confirm-side-effects`
+  Use the run's `run_id`. `steps` (up to 64), `blockers`, `needs_owner`, `next` and `commits` are optional. The Live log view on the chatbot canvas streams it with every ledger entry and host procfs readings (Live, Handoffs and Ledger tabs).
 - **Each tool call** (bash, edits, searches; 3tched plugin calls are already on the ledger by themselves):
   `deploy/scripts/3tchedfs-invoke.sh snowball seal_tool_call '{"run_id":"…","agent":"…","tool":"…","input":"…","outcome":"…","ok":true}' --confirm-side-effects`
 - **The final report**, once, at the end of the run:
