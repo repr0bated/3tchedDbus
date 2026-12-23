@@ -39,6 +39,8 @@ use crate::{
 
 #[path = "antigravity_dispatch.rs"]
 mod antigravity;
+#[path = "runtime_workspace_cms.rs"]
+mod cms;
 #[path = "runtime_workspace_gallery.rs"]
 mod gallery;
 #[path = "runtime_workspace_project.rs"]
@@ -230,6 +232,7 @@ pub(crate) fn supports(plugin: &str, method: &str) -> bool {
             method,
             "register" | "lookup" | "list_by_category" | "resolve" | "export" | "assess_fields"
         ),
+        "cms" => cms::supports(method),
         "project" => project::supports(method),
         "routing_decision" | "schema_tag_registry" => routing::supports(plugin, method),
         "schema_renderer" => matches!(
@@ -450,6 +453,7 @@ pub(crate) async fn dispatch(
             ))
         }
         "datastore" => datastore(ctx, method, args).await,
+        "cms" => cms::dispatch(ctx, method, args).await,
         "project" => owner.projects.dispatch(ctx, method, args).await,
         "routing_decision" | "schema_tag_registry" => {
             routing::dispatch(ctx, plugin, method, args).await

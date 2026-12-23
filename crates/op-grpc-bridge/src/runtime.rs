@@ -94,6 +94,10 @@ pub(crate) struct VerifiedCaller {
 }
 
 impl VerifiedCaller {
+    pub(crate) fn direct_cms_editorial_decision(&self) -> bool {
+        !self.requires_checkpoint && self.checkpoint.is_none()
+            && self.parent_operation_id.is_none() && self.call_path.len() == 1
+    }
     /// The nested plugin/method path that produced this request.
     pub(crate) fn call_path(&self) -> &[(String, String)] {
         &self.call_path

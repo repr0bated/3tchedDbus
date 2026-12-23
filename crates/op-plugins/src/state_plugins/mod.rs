@@ -26,6 +26,8 @@ pub mod browser_desktop;
 pub mod chat_response;
 pub mod chat_response_methods;
 pub mod chat_sdk;
+pub mod cms;
+pub mod cms_methods;
 pub mod cognitive;
 pub mod cognitive_agents;
 pub mod common;
