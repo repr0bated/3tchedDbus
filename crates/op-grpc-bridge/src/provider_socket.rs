@@ -33,8 +33,8 @@ use tokio_tungstenite::{
 use crate::tls_door::{ConnectionShutdown, MountedBrowser};
 
 const CARRIER: &str = "browser_carrier";
-pub(super) pub(super) const BEGIN: &str = "begin_provider_attachment";
-pub(super) pub(super) const COMPLETE: &str = "complete_provider_attachment";
+pub(super) const BEGIN: &str = "begin_provider_attachment";
+pub(super) const COMPLETE: &str = "complete_provider_attachment";
 const ACKNOWLEDGE: &str = "acknowledge_provider_revocation";
 
 type Socket = WebSocketStream<TokioIo<hyper::upgrade::Upgraded>>;
@@ -178,7 +178,7 @@ async fn next_record(socket: &mut Socket) -> anyhow::Result<Vec<u8>> {
 
 /// One attachment step through this carrier's own descriptor. Mount work
 /// blocks, so it runs off the executor.
-pub(super) pub(super) async fn mounted(browser: MountedBrowser, method: &'static str, arguments: Value) -> anyhow::Result<Value> {
+pub(super) async fn mounted(browser: MountedBrowser, method: &'static str, arguments: Value) -> anyhow::Result<Value> {
     let receipt = tokio::task::spawn_blocking(move || {
         let mount = crate::container_ui::open_own_mount(Path::new(crate::container_ui::UI_MOUNT))?;
         browser.attach_provider(&mount, method, arguments)
@@ -188,7 +188,7 @@ pub(super) pub(super) async fn mounted(browser: MountedBrowser, method: &'static
         .ok_or_else(|| anyhow::anyhow!("the provider attachment has no result"))
 }
 
-pub(super) pub(super) fn text(value: &Value, field: &str) -> anyhow::Result<String> {
+pub(super) fn text(value: &Value, field: &str) -> anyhow::Result<String> {
     value[field].as_str().map(str::to_owned).ok_or_else(|| anyhow::anyhow!("attachment result has no {field}"))
 }
 

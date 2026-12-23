@@ -42,8 +42,6 @@ mod desktop_socket;
 mod provider_socket;
 #[path = "mount_door.rs"]
 mod mount_door;
-#[path = "mount_door.rs"]
-mod mount_door;
 
 const MAX_BLOCKING_MOUNT_WORK: usize = 32;
 
