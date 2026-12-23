@@ -18,6 +18,10 @@ use std::sync::Arc;
 
 pub(crate) const GET_METHOD: &str = "get_own_desktop_resources";
 pub(crate) const CHANGE_METHOD: &str = "change_own_desktop_resources";
+/// The sealed owner read of native app access. It reports and never enables.
+pub(crate) const ACCESS_METHOD: &str = "get_own_desktop_access";
+pub(crate) const NATIVE_READ_CAPABILITY: &str = "cap.desktop.native.read@v1";
+pub(crate) const NATIVE_CONTROL_CAPABILITY: &str = "cap.desktop.native.control@v1";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -118,8 +122,16 @@ pub(crate) async fn owner_operation(
                 .sealed_identity
                 .clone()
                 .context("desktop resource change requires the caller's SID1")?;
+            // Fence first: a backend disable stops the live slot before it
+            // commits, and stays fenced if the commit fails.
+            let fenced = match input.change {
+                op_cozo_store::DesktopResourceChange::DisableConnector { .. } => {
+                    crate::desktop_provider::fence_connector(caller)
+                }
+                _ => None,
+            };
             let owner = owner(caller);
-            tokio::task::spawn_blocking(move || {
+            let resources = tokio::task::spawn_blocking(move || {
                 store.change_desktop_resources(
                     &owner,
                     &credential,
@@ -128,11 +140,69 @@ pub(crate) async fn owner_operation(
                 )
             })
             .await
-            .context("desktop resource change task failed")??
+            .context("desktop resource change task failed")??;
+            // Committed: the fenced connector learns the new pair and acknowledges it.
+            if let Some(carrier) = fenced
+                && let Some((_, binding)) = resources.role(DesktopRole::Connector)
+            {
+                crate::desktop_provider::revoke_connector(
+                    &carrier,
+                    (binding.revocation.local_floor, binding.revocation.remote_floor),
+                );
+            }
+            resources
         }
         _ => anyhow::bail!("unknown desktop resource operation"),
     };
     Ok(serde_json::json!({ "resources": resources }))
+}
+
+/// Native app access for the verified owner: the connector's live local
+/// consent intersected with current grants, or why there is none.
+pub(crate) async fn access(
+    store: Arc<CozoGraphShuttle>,
+    caller: &VerifiedCaller,
+    grants: &std::collections::HashSet<String>,
+) -> anyhow::Result<JsonValue> {
+    let resources = read_own(store, caller).await?;
+    let connector = resources.role(DesktopRole::Connector);
+    let state = match connector {
+        None => "off",
+        Some((_, binding)) if binding.revocation.pending_ack => "revocation_pending",
+        Some(_) => match crate::desktop_provider::live_consent(caller) {
+            None => "unavailable",
+            Some(consent) => access_level(consent, grants),
+        },
+    };
+    Ok(serde_json::json!({
+        "state": state,
+        "resources_revision": resources.revision,
+        "installation_id": connector.map(|(installation, _)| installation.installation_id.clone()),
+    }))
+}
+
+fn access_level(consent: crate::desktop_provider::Consent, grants: &std::collections::HashSet<String>) -> &'static str {
+    use crate::desktop_provider::Consent;
+    let read = grants.contains(NATIVE_READ_CAPABILITY);
+    let control = read && grants.contains(NATIVE_CONTROL_CAPABILITY);
+    match consent {
+        Consent::Control if control => "controllable",
+        Consent::Control | Consent::Inspect if read => "inspection_only",
+        _ => "off",
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn access_is_consent_intersected_with_grants() {
+    use crate::desktop_provider::Consent;
+    let grants = |caps: &[&str]| caps.iter().map(|cap| cap.to_string()).collect::<std::collections::HashSet<_>>();
+    let both = grants(&[NATIVE_READ_CAPABILITY, NATIVE_CONTROL_CAPABILITY]);
+    assert_eq!(access_level(Consent::Control, &both), "controllable");
+    assert_eq!(access_level(Consent::Inspect, &both), "inspection_only");
+    assert_eq!(access_level(Consent::Control, &grants(&[NATIVE_READ_CAPABILITY])), "inspection_only");
+    assert_eq!(access_level(Consent::Control, &grants(&[NATIVE_CONTROL_CAPABILITY])), "off");
+    assert_eq!(access_level(Consent::Off, &both), "off");
 }
 
 /// Non-secret setting naming this host's opaque resource ID (envdir file

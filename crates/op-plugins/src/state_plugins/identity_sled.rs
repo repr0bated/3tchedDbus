@@ -530,6 +530,31 @@ pub(crate) fn identity_sled_schema() -> PluginSchema {
     pub struct OwnDesktopResourcesOutput {
         pub resources: op_cozo_store::DesktopResources,
     }
+    /// Read native app access for the verified owner. It reports and never
+    /// enables: turning access on is a local act at the desktop.
+    #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct GetOwnDesktopAccessInput {}
+    /// The intersection of the connector's live local consent and current
+    /// grants, or why there is none.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+    #[serde(rename_all = "snake_case")]
+    pub enum DesktopAccessState {
+        Off,
+        RevocationPending,
+        Unavailable,
+        InspectionOnly,
+        Controllable,
+    }
+    #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    pub struct OwnDesktopAccessOutput {
+        pub state: DesktopAccessState,
+        /// The resource revision a turn-off must compare-and-swap on.
+        pub resources_revision: u64,
+        #[serde(deserialize_with = "Option::deserialize")]
+        pub installation_id: Option<String>,
+    }
     /// Read-only, own-session inputs needed to prepare a trusted root repair
     /// plan. This never returns SID1 bytes or accepts a caller-chosen target.
     #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -1038,6 +1063,16 @@ pub(crate) fn identity_sled_schema() -> PluginSchema {
             true,
             DESKTOP_RESOURCES_CAPABILITY,
             "obs.service.identity-sled.desktop-resources.get@v1",
+        ),
+    );
+    schema.methods.insert(
+        "get_own_desktop_access".to_string(),
+        method_decl_from_schemars_with_output::<GetOwnDesktopAccessInput, OwnDesktopAccessOutput>(
+            "get_own_desktop_access",
+            SideEffect::Read,
+            true,
+            DESKTOP_RESOURCES_CAPABILITY,
+            "obs.service.identity-sled.desktop-access.get@v1",
         ),
     );
     schema.methods.insert(

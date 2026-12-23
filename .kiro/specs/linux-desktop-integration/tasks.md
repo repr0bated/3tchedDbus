@@ -133,7 +133,7 @@
   - **Verify:** Concurrent offline disables, stale/duplicate acknowledgement, changed binding, counter exhaustion, torn or missing file, failed sync and restart on either side. No cached grants, app state, consent, success acknowledgement after write failure or restored access on reconnect.
   - _Requirements: 2.4–2.5, 2.7, 2.9, 5.4, 6.2, 8.8_
 
-- [ ] 18. Expose access state and enforce one live app operation.
+- [x] 18. Expose access state and enforce one live app operation.
   - **After:** 5, 9, 16–17. **Files:** `P/identity_sled.rs`, `B/{identity_sled_dispatch,desktop_provider,runtime,runtime_publication}.rs`, `L/{session,connector}.rs`, **`3tched.com`** `UI/` settings catalog and registry.
   - **Accept:** Add sealed owner settings for access observation and disablement independent of player authority; no remote enable. Display off, pending revocation, unavailable, inspection only or controllable from live consent and grants. Require fresh local owner consent and reconciliation to attach. Reserve one generation-bound operation nonblockingly before the runtime queue; release on every terminal or cancellation path. Bound waits by the earlier of the original deadline and 30 seconds; cancellation must interrupt a stalled read.
   - **Verify:** Simultaneous calls return `busy` for the second, lock/switch/logout and watch loss fence immediately, and old references stay invalid after reconnection. Neither disabling nor disconnecting terminates apps, chat, administration or OS protection.

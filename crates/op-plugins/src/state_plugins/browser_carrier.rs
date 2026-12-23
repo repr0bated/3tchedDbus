@@ -100,7 +100,7 @@ impl StatePlugin for BrowserCarrierPlugin {
     }
 
     fn version(&self) -> &str {
-        "1.2.0"
+        "1.3.0"
     }
 
     fn schema(&self) -> Option<PluginSchema> {
@@ -142,7 +142,7 @@ pub(crate) fn browser_carrier_schema() -> PluginSchema {
         .expect("browser carrier schema serializes");
     let mut schema = super::schemars_adapter::plugin_schema_from_json(
         "browser_carrier",
-        "1.2.0",
+        "1.3.0",
         "Identity-bound opaque browser TLS byte carrier projected only through 3tchedFS",
         &root,
     );
@@ -207,6 +207,26 @@ pub(crate) fn browser_carrier_schema() -> PluginSchema {
             subid: "mut.network.browser-carrier.open@v1".to_owned(),
         },
     );
+    // One attached provider's framed records, between the door and the
+    // bridge. The bridge verifies and correlates every record; the door
+    // only carries them.
+    for (stream, role, chunk, subid) in [
+        ("provider_app", "app connector", 128 * 1024, "mut.network.browser-carrier.provider-app@v1"),
+        ("provider_executor", "protected executor", 32 * 1024, "mut.network.browser-carrier.provider-executor@v1"),
+    ] {
+        schema.duplex_streams.insert(
+            stream.to_owned(),
+            DuplexStreamDecl {
+                name: stream.to_owned(),
+                description: format!("Framed provider records for this identity's attached {role}."),
+                media_type: "application/octet-stream".to_owned(),
+                max_chunk_bytes: chunk,
+                buffer_bytes: 4 * chunk,
+                required_capability: capability.to_owned(),
+                subid: subid.to_owned(),
+            },
+        );
+    }
     schema
 }
 

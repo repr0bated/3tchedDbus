@@ -91,6 +91,7 @@ pub(crate) fn supports(plugin: &str, method: &str) -> bool {
                 | "get_session_history"
                 | crate::desktop_resources::GET_METHOD
                 | crate::desktop_resources::CHANGE_METHOD
+                | crate::desktop_resources::ACCESS_METHOD
         ),
         "human_principal" => matches!(
             method,
@@ -1985,6 +1986,20 @@ async fn identity_method(
             if method == crate::desktop_resources::GET_METHOD {
                 engine.revalidate().await?;
             }
+            Ok(output)
+        }
+        crate::desktop_resources::ACCESS_METHOD => {
+            let sled = stored_session(&engine.caller.session_id)
+                .await?
+                .context("identity session not found")?;
+            engine.verify_own(&sled).await?;
+            let grants = engine
+                .runtime
+                .current_grants(&engine.caller)
+                .await
+                .map_err(|error| anyhow::anyhow!("current grants unavailable: {error:?}"))?;
+            let output = crate::desktop_resources::access(store.cozo.clone(), &engine.caller, &grants).await?;
+            engine.revalidate().await?;
             Ok(output)
         }
         "inspect_own_root_repair_preflight" => {

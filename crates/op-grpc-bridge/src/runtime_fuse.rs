@@ -1430,7 +1430,7 @@ pub(crate) async fn establish_browser_route(
     })
 }
 
-async fn lease_ended(lease: crate::browser_route_generation::Lease) {
+pub(crate) async fn lease_ended(lease: crate::browser_route_generation::Lease) {
     let mut revoked = lease.revocation_receiver();
     loop {
         if !lease.is_active() {
@@ -1748,6 +1748,26 @@ impl Drop for RuntimeDuplex {
 enum BrowserEndpoint {
     Notices(CarrierEndpoint),
     Connection(RuntimeDuplex),
+    /// An attached provider's records, never browser bytes.
+    Provider(crate::desktop_provider::ProviderStream),
+}
+
+/// The one record stream of the caller's attached provider in that role.
+async fn open_provider_endpoint(
+    runtime: &Runtime,
+    caller: &VerifiedCaller,
+    stream: &str,
+    protocol: op_linux_desktop::wire::Subprotocol,
+    schema_hash: &str,
+    declaration: &DuplexStreamDecl,
+    open: DuplexOpen,
+) -> Result<crate::desktop_provider::ProviderStream, CallError> {
+    if !matches!(open, DuplexOpen::Subscribe(_)) {
+        return Err(CallError::Refused("a provider stream is opened once per attachment".into()));
+    }
+    authorize_carrier_stream(runtime, caller, stream, schema_hash, declaration).await?;
+    crate::desktop_provider::open_stream(runtime, caller, protocol, declaration.buffer_bytes)
+        .map_err(|reason| CallError::Refused(reason.into()))
 }
 
 async fn authorize_browser(
@@ -1756,14 +1776,26 @@ async fn authorize_browser(
     schema_hash: &str,
     declaration: &DuplexStreamDecl,
 ) -> Result<(), CallError> {
+    authorize_carrier_stream(runtime, caller, BROWSER_CARRIER_STREAM, schema_hash, declaration).await
+}
+
+/// The browser TLS stream and the attached providers' record streams share
+/// the carrier's seal and its exact grant.
+async fn authorize_carrier_stream(
+    runtime: &Runtime,
+    caller: &VerifiedCaller,
+    stream: &str,
+    schema_hash: &str,
+    declaration: &DuplexStreamDecl,
+) -> Result<(), CallError> {
     let (pinned, actual) = runtime
-        .pinned_duplex_stream(BROWSER_CARRIER_PLUGIN, BROWSER_CARRIER_STREAM)
+        .pinned_duplex_stream(BROWSER_CARRIER_PLUGIN, stream)
         .map_err(|_| CallError::Refused("sealed browser carrier unavailable".into()))?;
     if pinned.schema_hash != schema_hash || !same_duplex_declaration(&actual, declaration) {
         return Err(CallError::Refused("sealed browser carrier changed".into()));
     }
     runtime
-        .authorize_duplex_stream(caller, BROWSER_CARRIER_PLUGIN, BROWSER_CARRIER_STREAM)
+        .authorize_duplex_stream(caller, BROWSER_CARRIER_PLUGIN, stream)
         .await
         .map_err(|_| CallError::Refused("current browser carrier grant denied".into()))
 }
@@ -1824,6 +1856,7 @@ pub(crate) struct CallerDuplex {
     fingerprint: crate::browser_route_generation::ExactBindingFingerprint,
     schema_hash: String,
     declaration: DuplexStreamDecl,
+    stream: String,
     endpoint: BrowserEndpoint,
     reader: tokio::sync::Mutex<()>,
     writer: tokio::sync::Mutex<()>,
@@ -1863,7 +1896,11 @@ impl CallerDuplex {
                 &endpoint.lease, &self.fingerprint, chrono::Utc::now().timestamp(),
             ).map_err(|_| CallError::Refused("browser route generation is inactive".into()))?;
         }
-        authorize_browser(&self.runtime, &self.caller, &self.schema_hash, &self.declaration).await
+        if let BrowserEndpoint::Provider(endpoint) = &self.endpoint {
+            endpoint.authorize()
+                .map_err(|_| CallError::Refused("the provider attachment ended".into()))?;
+        }
+        authorize_carrier_stream(&self.runtime, &self.caller, &self.stream, &self.schema_hash, &self.declaration).await
     }
 
     async fn wait_ready(endpoint: &RuntimeDuplex, write: bool) -> std::io::Result<()> {
@@ -1895,6 +1932,20 @@ impl CallerDuplex {
                 }
                 changed.await;
             },
+            BrowserEndpoint::Provider(endpoint) => loop {
+                self.authorize().await?;
+                // Registered before the read, so a record queued after it wakes us.
+                let changed = endpoint.changed();
+                let mut bytes = vec![0; maximum];
+                match endpoint.read(&mut bytes) {
+                    Ok(read) => {
+                        bytes.truncate(read);
+                        return Ok((bytes, read == 0));
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => changed.await,
+                    Err(error) => return Err(CallError::Transport(error.to_string())),
+                }
+            },
             BrowserEndpoint::Connection(endpoint) => loop {
                 self.authorize().await?;
                 let mut bytes = vec![0; maximum];
@@ -1915,6 +1966,15 @@ impl CallerDuplex {
 
     pub(crate) async fn write(&self, bytes: &[u8]) -> Result<usize, CallError> {
         let _writer = self.writer.lock().await;
+        if let BrowserEndpoint::Provider(endpoint) = &self.endpoint {
+            let declared = usize::try_from(self.declaration.max_chunk_bytes)
+                .map_err(|_| CallError::Contract("duplex chunk limit exceeds usize".into()))?;
+            if bytes.is_empty() || bytes.len() > declared {
+                return Err(CallError::Contract("duplex write exceeds sealed chunk bound".into()));
+            }
+            self.authorize().await?;
+            return endpoint.write(bytes).map_err(|error| CallError::Transport(error.to_string()));
+        }
         let BrowserEndpoint::Connection(endpoint) = &self.endpoint else {
             return Err(CallError::Refused("browser notices are read-only".into()));
         };
@@ -1945,6 +2005,8 @@ impl CallerDuplex {
             BrowserEndpoint::Notices(_) => Ok(()),
             BrowserEndpoint::Connection(endpoint) => endpoint.shutdown_write()
                 .map_err(|error| CallError::Transport(error.to_string())),
+            BrowserEndpoint::Provider(endpoint) => endpoint.shutdown_write()
+                .map_err(|error| CallError::Transport(error.to_string())),
         }
     }
 
@@ -1952,6 +2014,7 @@ impl CallerDuplex {
         match &self.endpoint {
             BrowserEndpoint::Notices(control) => control.abort(),
             BrowserEndpoint::Connection(endpoint) => endpoint.abort(),
+            BrowserEndpoint::Provider(endpoint) => endpoint.abort(),
         }
     }
 
@@ -1959,6 +2022,7 @@ impl CallerDuplex {
         match &self.endpoint {
             BrowserEndpoint::Notices(control) => control.carrier.ended().await,
             BrowserEndpoint::Connection(endpoint) => lease_ended(endpoint.lease.clone()).await,
+            BrowserEndpoint::Provider(endpoint) => endpoint.ended().await,
         }
     }
 }
@@ -1974,7 +2038,10 @@ pub(crate) async fn accept_caller_duplex(
     declaration: &DuplexStreamDecl,
     open: DuplexOpen,
 ) -> Result<Arc<CallerDuplex>, CallError> {
-    if plugin != BROWSER_CARRIER_PLUGIN || stream != BROWSER_CARRIER_STREAM {
+    let provider = (plugin == BROWSER_CARRIER_PLUGIN)
+        .then(|| crate::desktop_provider::stream_protocol(stream))
+        .flatten();
+    if provider.is_none() && (plugin != BROWSER_CARRIER_PLUGIN || stream != BROWSER_CARRIER_STREAM) {
         return Err(CallError::Refused("mounted duplex stream has no bridge carrier".into()));
     }
     let state_dir = op_core::projection_shm::shm_state_dir();
@@ -1987,10 +2054,14 @@ pub(crate) async fn accept_caller_duplex(
     {
         return Err(CallError::Refused("caller differs from committed browser identity".into()));
     }
-    let endpoint = open_browser_endpoint(
-        runtime, &caller, &binding, schema_hash, declaration, None, open,
-    ).await?;
+    let endpoint = match provider {
+        Some(protocol) => BrowserEndpoint::Provider(
+            open_provider_endpoint(runtime, &caller, stream, protocol, schema_hash, declaration, open).await?,
+        ),
+        None => open_browser_endpoint(runtime, &caller, &binding, schema_hash, declaration, None, open).await?,
+    };
     Ok(Arc::new(CallerDuplex {
+        stream: stream.to_owned(),
         runtime: runtime.clone(),
         caller,
         route_caller,
@@ -2296,6 +2367,10 @@ impl LocalExecutor for FuseExecutor {
     /// turn's browser went away). Only a running chat turn can stop early.
     fn cancel(&self, operation_id: uuid::Uuid) -> Result<(), CallError> {
         if self.start_only() { return Err(CallError::Refused("guest is stopped".into())); }
+        // A native exchange in flight is interrupted where it waits.
+        if crate::desktop_provider::cancel(operation_id) {
+            return Ok(());
+        }
         if crate::chat_stream::cancel(operation_id) {
             Ok(())
         } else {
@@ -2316,6 +2391,14 @@ impl LocalExecutor for FuseExecutor {
     > {
         Box::pin(async move {
             if self.start_only() { return Err(CallError::Refused("guest is stopped".into())); }
+            if plugin == BROWSER_CARRIER_PLUGIN
+                && let Some(protocol) = crate::desktop_provider::stream_protocol(stream)
+            {
+                let endpoint = open_provider_endpoint(
+                    &self.runtime, &self.caller, stream, protocol, schema_hash, declaration, open,
+                ).await?;
+                return Ok(Box::new(endpoint) as Box<dyn BoundDuplexStream>);
+            }
             if plugin != BROWSER_CARRIER_PLUGIN || stream != BROWSER_CARRIER_STREAM {
                 return Err(CallError::Refused("mounted duplex stream has no bridge carrier".into()));
             }
@@ -2327,6 +2410,7 @@ impl LocalExecutor for FuseExecutor {
             let endpoint: Box<dyn BoundDuplexStream> = match endpoint {
                 BrowserEndpoint::Notices(control) => Box::new(control),
                 BrowserEndpoint::Connection(connection) => Box::new(connection),
+                BrowserEndpoint::Provider(stream) => Box::new(stream),
             };
             Ok(endpoint)
         })

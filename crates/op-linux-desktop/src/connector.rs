@@ -382,10 +382,13 @@ async fn provide(policy: &Policy, level: Level, revocation: &Mutex<Revocation>) 
         match attach(policy, level, revocation).await {
             Ok(Attach::Held(mut socket)) => {
                 delay = Duration::from_secs(1);
-                // Work arrives only for admitted operations; until the
-                // relay exists any record from the bridge ends the channel.
-                if let Ok(record) = socket.receive().await {
-                    tracing::warn!(kind = record.kind.name(), "unexpected record on the app channel");
+                match serve(policy, revocation, &mut socket).await {
+                    Ok(()) => {
+                        // A backend disable, adopted durably and acknowledged.
+                        socket.close().await;
+                        return;
+                    }
+                    Err(error) => tracing::info!(error = %format!("{error:#}"), "app channel closed"),
                 }
                 socket.close().await;
             }
@@ -395,6 +398,40 @@ async fn provide(policy: &Policy, level: Level, revocation: &Mutex<Revocation>) 
         tokio::time::sleep(delay).await;
         delay = (delay * 2).min(Duration::from_secs(60));
     }
+}
+
+/// The attached app channel. Revocation and cancellation are the records it
+/// carries until player operations are sealed; anything else ends it.
+/// Returns only once a backend disable is adopted and acknowledged.
+async fn serve(policy: &Policy, revocation: &Mutex<Revocation>, socket: &mut ProviderSocket) -> Result<()> {
+    loop {
+        let record = socket.receive().await?;
+        match record.kind {
+            Kind::Revoke => {
+                let pair = revoke_pair(&record)?;
+                let mut held = revocation.lock().await;
+                // Durable before acknowledged: a failed write sends nothing back.
+                held.adopt(pair.0, pair.1)?;
+                let merged = held.pair();
+                drop(held);
+                let seq = socket.channel().next_seq();
+                let ack = sign(socket.channel(), Kind::Ack, seq, floor_fields(merged), &policy.key)?;
+                socket.send(Kind::Ack, ack).await?;
+                return Ok(());
+            }
+            // One operation at a time, each answered before the next record:
+            // a cancellation can only name work that is no longer running here.
+            Kind::Cancel => {}
+            other => bail!("the app channel carries no {} record", other.name()),
+        }
+    }
+}
+
+/// The pair a backend disable pushes: exactly the two floors.
+fn revoke_pair(record: &Record) -> Result<(u64, u64)> {
+    ensure!(record.body.len() == 2, "the revocation carries more than its pair");
+    let text = |name: &str| record.body.get(name).and_then(Value::as_str).with_context(|| format!("no {name}"));
+    Ok((wire::parse_u64(text("local_floor")?)?, wire::parse_u64(text("remote_floor")?)?))
 }
 
 /// The live handoff: one agent, one session, one consent.

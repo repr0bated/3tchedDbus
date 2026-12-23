@@ -32,6 +32,7 @@ use tokio_tungstenite::{
 
 use crate::tls_door::{ConnectionShutdown, MountedBrowser};
 
+const CARRIER: &str = "browser_carrier";
 const BEGIN: &str = "begin_provider_attachment";
 const COMPLETE: &str = "complete_provider_attachment";
 const ACKNOWLEDGE: &str = "acknowledge_provider_revocation";
@@ -69,7 +70,7 @@ async fn attach(upgrade: OnUpgrade, browser: MountedBrowser, protocol: Subprotoc
     let _ = socket.close(None).await;
 }
 
-async fn serve(socket: &mut Socket, mut browser: MountedBrowser, protocol: Subprotocol) -> anyhow::Result<()> {
+async fn serve(socket: &mut Socket, browser: MountedBrowser, protocol: Subprotocol) -> anyhow::Result<()> {
     // The door's own exporter for this TLS session, never the provider's claim.
     let exporter = browser.exporter().ok_or_else(|| anyhow::anyhow!("no TLS exporter for this carrier"))?;
     let begun = mounted(browser.clone(), BEGIN, json!({ "subprotocol": protocol.name() })).await?;
@@ -101,18 +102,65 @@ async fn serve(socket: &mut Socket, mut browser: MountedBrowser, protocol: Subpr
     if completed["close"].as_bool() != Some(false) {
         return Ok(());
     }
-    // Attached. Work arrives only from an operation the runtime admitted,
-    // so any record from the provider here ends the connection.
-    loop {
-        tokio::select! {
-            biased;
-            _ = browser.cancelled() => return Ok(()),
-            incoming = socket.next() => match incoming {
-                Some(Ok(Message::Ping(payload) | Message::Pong(payload))) if payload.is_empty() => {}
-                _ => return Ok(()),
-            },
+    relay(socket, browser, protocol).await
+}
+
+/// Attached: this connection's records cross its own provider stream. The
+/// door frames and carries them and decides nothing; the bridge verifies,
+/// correlates and ends the stream.
+async fn relay(socket: &mut Socket, mut browser: MountedBrowser, protocol: Subprotocol) -> anyhow::Result<()> {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let stream = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+        let mount = crate::container_ui::open_own_mount(Path::new(crate::container_ui::UI_MOUNT))?;
+        Ok(mount.accept_duplex(CARRIER, protocol.stream())?)
+    })
+    .await??;
+    let limit = protocol.message_limit();
+    let (mut reader, mut writer) = tokio::io::split(stream);
+    let (records, mut outbound) = tokio::sync::mpsc::channel::<Vec<u8>>(1);
+    let pump = tokio::spawn(async move {
+        loop {
+            let mut header = [0u8; 4];
+            if reader.read_exact(&mut header).await.is_err() {
+                return;
+            }
+            let len = usize::try_from(u32::from_be_bytes(header)).unwrap_or(usize::MAX);
+            if len == 0 || len > limit {
+                return;
+            }
+            let mut record = vec![0; len];
+            if reader.read_exact(&mut record).await.is_err() || records.send(record).await.is_err() {
+                return;
+            }
+        }
+    });
+    let relayed = async {
+        loop {
+            tokio::select! {
+                biased;
+                _ = browser.cancelled() => return Ok(()),
+                record = outbound.recv() => match record {
+                    Some(record) => socket.send(Message::Binary(record)).await?,
+                    // The bridge ended this channel.
+                    None => return Ok(()),
+                },
+                incoming = socket.next() => match incoming {
+                    Some(Ok(Message::Binary(record))) => {
+                        anyhow::ensure!(!record.is_empty() && record.len() <= limit, "a provider record is over its limit");
+                        writer.write_all(&u32::try_from(record.len())?.to_be_bytes()).await?;
+                        writer.write_all(&record).await?;
+                        writer.flush().await?;
+                    }
+                    Some(Ok(Message::Ping(payload) | Message::Pong(payload))) if payload.is_empty() => {}
+                    _ => return Ok(()),
+                },
+            }
         }
     }
+    .await;
+    pump.abort();
+    let _ = writer.shutdown().await;
+    relayed
 }
 
 async fn next_record(socket: &mut Socket) -> anyhow::Result<Vec<u8>> {
@@ -216,7 +264,6 @@ fn handshake(request: &Request) -> Result<([(HeaderName, HeaderValue); 4], Subpr
 mod tests {
     use super::*;
     use axum::body::Body;
-    use base64::Engine as _;
 
     fn request(extra: &[(&str, &str)], protocol: &str) -> Request {
         let mut builder = axum::http::Request::builder()

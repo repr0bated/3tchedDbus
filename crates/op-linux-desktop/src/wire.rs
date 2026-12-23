@@ -47,6 +47,15 @@ impl Subprotocol {
         }
     }
 
+    /// The mounted stream that carries this subprotocol's records between
+    /// the door and the bridge once attached.
+    pub fn stream(self) -> &'static str {
+        match self {
+            Self::App => "provider_app",
+            Self::Executor => "provider_executor",
+        }
+    }
+
     /// The provider end of this subprotocol.
     pub fn provider(self) -> Sender {
         match self {
@@ -317,6 +326,11 @@ impl Channel {
         *self = probe;
         self.sent = seq;
         Ok(bytes)
+    }
+
+    /// The sequence the next record sent on this channel carries.
+    pub fn next_seq(&self) -> u64 {
+        self.sent.saturating_add(1)
     }
 
     /// The exact bytes `sender` signs for a record on this channel.

@@ -421,6 +421,14 @@ impl RuntimeError {
     pub(crate) fn cancelled(message: impl Into<String>) -> Self {
         Self::new(ErrorKind::Cancelled, message)
     }
+    /// Overlapping native work, refused at entry before the execution queue.
+    pub(crate) fn busy() -> Self {
+        Self::new(ErrorKind::BeforeEffect, "busy")
+    }
+    /// No attached desktop provider can take this native work now.
+    pub(crate) fn desktop_unavailable() -> Self {
+        Self::new(ErrorKind::BeforeEffect, "desktop_unavailable")
+    }
     pub(crate) fn review(message: impl Into<String>) -> Self {
         Self::new(ErrorKind::NeedsReview, message)
     }
@@ -1496,6 +1504,15 @@ impl Runtime {
                 caller.require_execution_checkpoint();
             }
             let context = self.execution_context(&caller, plugin, method, operation_id)?;
+            // Overlapping native work is refused here, before the execution
+            // queue and without waiting. The reservation is bound to the live
+            // attachment and released when this operation ends, on every path.
+            let native = match self.pinned_method(plugin, method) {
+                Ok((_, declaration)) => crate::desktop_provider::admit_native(
+                    &caller, declaration.required_capability.as_deref(), operation_id,
+                )?,
+                Err(_) => None,
+            };
             self.inner
                 .tracker
                 .reserve(context.clone())
@@ -1511,6 +1528,7 @@ impl Runtime {
             tokio::spawn(async move {
                 use futures::FutureExt as _;
                 use op_execution_tracker::{ExecutionProof, ExecutionStatus as Status};
+                let _native = native;
                 let target = match runtime.checkpoint_target(&caller, &plugin, &method, &args, operation_id) {
                     Ok(target) => target,
                     Err(error) => {
