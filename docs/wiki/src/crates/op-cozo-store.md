@@ -7,7 +7,7 @@
 | Path | `crates/op-cozo-store` |
 | Package | `op-cozo-store` |
 | Workspace member | yes |
-| Source lines | 28195 |
+| Source lines | 28216 |
 | Entry | `crates/op-cozo-store/src/lib.rs` |
 
 ## Binaries

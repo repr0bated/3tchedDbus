@@ -731,7 +731,7 @@
         ],
         "has_lib": true,
         "rs_files": 45,
-        "loc": 28337,
+        "loc": 28358,
         "tests": 176,
         "unsafe_refs": 10,
         "todo": 2,
@@ -872,11 +872,11 @@
         ],
         "has_lib": true,
         "rs_files": 314,
-        "loc": 192006,
-        "tests": 1127,
+        "loc": 192127,
+        "tests": 1130,
         "unsafe_refs": 327,
         "todo": 144,
-        "unwrap_expect": 2793
+        "unwrap_expect": 2803
       }
     },
     {
@@ -1116,12 +1116,12 @@
           "opblob"
         ],
         "has_lib": true,
-        "rs_files": 190,
-        "loc": 175229,
-        "tests": 650,
+        "rs_files": 191,
+        "loc": 175793,
+        "tests": 655,
         "unsafe_refs": 23,
         "todo": 1,
-        "unwrap_expect": 1601
+        "unwrap_expect": 1605
       }
     },
     {
@@ -2473,8 +2473,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-23T05:50:24Z",
-        "commit": "ee744692dc0ddf38ded43efd8946305ee4d62de1",
+        "generated_at": "2026-12-23T06:25:57Z",
+        "commit": "508a4b7f679dad9ed085d36870f037bfe2b1ca0c",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -5819,7 +5819,7 @@
       "props": {
         "crate": "op-cozo-store",
         "kind": "bin",
-        "loc": 351
+        "loc": 372
       }
     },
     {
@@ -7421,7 +7421,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1535
+        "loc": 1596
       }
     },
     {
@@ -7691,7 +7691,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 975
+        "loc": 977
       }
     },
     {
@@ -7952,7 +7952,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 289
+        "loc": 344
       }
     },
     {
@@ -8348,7 +8348,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2585
+        "loc": 2588
       }
     },
     {
@@ -11471,7 +11471,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 572
+        "loc": 658
       }
     },
     {
@@ -12069,6 +12069,15 @@
       }
     },
     {
+      "id": "mod:crates/op-plugins/src/state_plugins/media_player.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-plugins",
+        "kind": "src",
+        "loc": 477
+      }
+    },
+    {
       "id": "mod:crates/op-plugins/src/state_plugins/memory_methods.rs",
       "label": "module",
       "props": {
@@ -12092,7 +12101,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 184
+        "loc": 185
       }
     },
     {
@@ -14622,6 +14631,16 @@
         "line": 723,
         "declared": true,
         "dbus_path": "/org/opdbus/v1/plugins/mail_server"
+      }
+    },
+    {
+      "id": "plugin:media_player",
+      "label": "plugin",
+      "props": {
+        "file": "crates/op-plugins/src/state_plugins/media_player.rs",
+        "line": 387,
+        "declared": true,
+        "dbus_path": "/org/opdbus/v1/plugins/media_player"
       }
     },
     {
@@ -29596,6 +29615,12 @@
     {
       "src": "crate:op-plugins",
       "rel": "contains",
+      "dst": "mod:crates/op-plugins/src/state_plugins/media_player.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-plugins",
+      "rel": "contains",
       "dst": "mod:crates/op-plugins/src/state_plugins/memory_methods.rs",
       "props": {}
     },
@@ -30433,6 +30458,12 @@
       "src": "crate:op-plugins",
       "rel": "registers_plugin",
       "dst": "plugin:mail_server",
+      "props": {}
+    },
+    {
+      "src": "crate:op-plugins",
+      "rel": "registers_plugin",
+      "dst": "plugin:media_player",
       "props": {}
     },
     {
@@ -35344,6 +35375,14 @@
     {
       "src": "mod:crates/op-grpc-bridge/src/admission.rs",
       "rel": "imports",
+      "dst": "crate:op-plugins",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-grpc-bridge/src/admission.rs",
+      "rel": "imports",
       "dst": "crate:op-state-store",
       "props": {
         "refs": 1
@@ -36594,7 +36633,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 1
+        "refs": 3
       }
     },
     {
@@ -36610,7 +36649,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 10
+        "refs": 12
       }
     },
     {
@@ -36665,6 +36704,14 @@
       "src": "mod:crates/op-grpc-bridge/src/exchange_point.rs",
       "rel": "imports",
       "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-grpc-bridge/src/exchange_point.rs",
+      "rel": "imports",
+      "dst": "crate:op-plugins",
       "props": {
         "refs": 1
       }
@@ -37018,7 +37065,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 8
+        "refs": 10
       }
     },
     {
@@ -37784,9 +37831,17 @@
     {
       "src": "mod:crates/op-grpc-bridge/src/method_contract_admission.rs",
       "rel": "imports",
+      "dst": "crate:op-plugins",
+      "props": {
+        "refs": 2
+      }
+    },
+    {
+      "src": "mod:crates/op-grpc-bridge/src/method_contract_admission.rs",
+      "rel": "imports",
       "dst": "crate:op-state-store",
       "props": {
-        "refs": 4
+        "refs": 5
       }
     },
     {
@@ -42857,6 +42912,28 @@
       "dst": "crate:op-state-store",
       "props": {
         "refs": 3
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/media_player.rs",
+      "rel": "defines_plugin",
+      "dst": "plugin:media_player",
+      "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/media_player.rs",
+      "rel": "imports",
+      "dst": "crate:op-state",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/media_player.rs",
+      "rel": "imports",
+      "dst": "crate:op-state-store",
+      "props": {
+        "refs": 2
       }
     },
     {
