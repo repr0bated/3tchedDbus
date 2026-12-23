@@ -161,16 +161,16 @@ pub struct GetConfigInput {}
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct GetConfigOutput {
-    /// Absent until an operator explicitly creates the singleton row.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"configuration","source_fingerprint":"ce73f98db9c8c92646f7e264605a9acc60af8d0ee3a03c9aa790bf33082d3d64","unstructured":"yes"} */ /// Absent until an operator explicitly creates the singleton row.
     pub config: Option<CtlPlaneChatbotConfig>,
-    /// Zero only when the row is absent.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"c61be4b9b40b043125609345257729b64bab9bafeb6e484fa904b6ba58a3f153","unstructured":"no"} */ /// Zero only when the row is absent.
     pub revision: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetConfigInput {
-    /// Zero creates the previously absent singleton row. Any other value must
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"d0925894489365f8c524b89c08803008f0cdfa0d0b50dcf55a6247197d82ce61","unstructured":"no"} */ /// Zero creates the previously absent singleton row. Any other value must
     /// exactly match the current durable revision.
     pub expected_revision: u64,
     pub config: CtlPlaneChatbotConfig,
@@ -188,7 +188,7 @@ pub enum ConfigPublication {
 pub struct SetConfigOutput {
     pub config: CtlPlaneChatbotConfig,
     pub revision: u64,
-    /// Whether the committed config value differs from the preceding row. A
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"outcome","source_fingerprint":"08e0207ebf248b86554ed68b1f630a3ab46f7afdb4f82a735f2374d7394cca5c","unstructured":"no"} */ /// Whether the committed config value differs from the preceding row. A
     /// successful same-value CAS still advances the durable revision.
     pub changed: bool,
     pub publication: ConfigPublication,
@@ -249,22 +249,22 @@ pub struct GetDoorbellInput {}
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GetDoorbellOutput {
-    /// `sha256(principal, session, genesis)` — opaque to the broker.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"6fc23b09c02653add32fa1e96e70133ddb60522cfb215a712dd8d93a3b577e25","unstructured":"yes"} */ /// `sha256(principal, session, genesis)` — opaque to the broker.
     pub owner_key: String,
-    /// `opdbus/wake/<owner_key>`.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"communication","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"3e4c708b65c5f6f9cba2c6361ece318133c6a9f3c096bbf61af4fc1ccae68386","unstructured":"yes"} */ /// `opdbus/wake/<owner_key>`.
     pub topic: String,
-    /// `wss://<host:port>` of the broker's doorbell listener.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"faffa3e8a7a422d8e86b84f107da5fff8e2a90e1ca3cf2c53fbef95d1055ee4f","unstructured":"yes"} */ /// `wss://<host:port>` of the broker's doorbell listener.
     pub listener: String,
-    /// Password prefixes the doorbell accepts (`sid1:` inline, `oia1:` base64).
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"identity_access","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"credential","source_fingerprint":"592582eed26fe8265d51f8720dd465356344eda3c59ffe776cf720b9502d9850","unstructured":"yes"} */ /// Password prefixes the doorbell accepts (`sid1:` inline, `oia1:` base64).
     pub password_prefixes: Vec<String>,
-    /// The private state children a wake tells the caller to re-read.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"reference","source_fingerprint":"4ab313dcdb06679bd5894fb47959769349cf1fdbe2fba83c41312ab484a72bd5","unstructured":"yes"} */ /// The private state children a wake tells the caller to re-read.
     pub knowledge_paths: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ListKnowledgeInput {
-    /// Newest pushes to return (0 = default 32, max 200).
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"e2870c7eb40d9b6743295734e981b80520094bc337093a0cc17aefd7d12cedc5","unstructured":"no"} */ /// Newest pushes to return (0 = default 32, max 200).
     #[serde(default)]
     pub limit: u32,
 }
@@ -272,10 +272,10 @@ pub struct ListKnowledgeInput {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ListKnowledgeOutput {
-    /// Newest first.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"82b24832827ebcf0e7ee6c6409eaed722ec2caadd390fb811292e9b6db4aadb5","unstructured":"yes"} */ /// Newest first.
     pub knowledge: Vec<KnowledgePush>,
     pub knowledge_count: u64,
-    /// The scope revision (shared with episodes); a wake carries it as `seq`.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"cdee04e0c37524b84ac9d321ee386d1996871f68c04743f384814961f08e8057","unstructured":"no"} */ /// The scope revision (shared with episodes); a wake carries it as `seq`.
     pub episode_revision: u64,
     pub knowledge_truncated: bool,
 }
@@ -295,8 +295,8 @@ pub struct QueryContextInput {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ContextMatch {
-    pub episode: ReasoningEpisode,
-    pub score: f32,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"reference","source_fingerprint":"851471a6490c4c01a91fecccb06e037b0b1761dc9ad0b2afbd1bad0995c79726","unstructured":"yes"} */ pub episode: ReasoningEpisode,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"0f37285eb7dfc94867bcbc73963034c15c66c423e7a6af2a78ce28d3a1b10336","unstructured":"no"} */ pub score: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

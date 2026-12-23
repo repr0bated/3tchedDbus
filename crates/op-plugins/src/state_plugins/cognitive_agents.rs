@@ -111,11 +111,11 @@ pub struct ShellInput {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AgentWorkflowStep {
-    pub agent_type: String,
-    pub operation: String,
-    pub arguments: Value,
-    pub condition: Option<String>,
-    pub name: Option<String>,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"12b7c396f87f043cbd092eddcb11864eb2f1d1a3659cdabf02bc234f8ef97c23","unstructured":"yes"} */ pub agent_type: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"action","source_fingerprint":"4449ae2379b1cb8e0ea5c1030749d85d5bb8ab074d56151693438468f89ce012","unstructured":"yes"} */ pub operation: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"fbf2d2b82280966d27d316fab4e0984abc3ee7f5e76478ce74a03ab02ff303bf","unstructured":"yes"} */ pub arguments: Value,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"1b6d11f3d125194827a4b0d6bdaf4f04dfd216de3102af1cb197ab2bcd7424f7","unstructured":"yes"} */ pub condition: Option<String>,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"3fde2a7a7c248daf96849956a78f6a7f04571848b37311279797199431aae919","unstructured":"yes"} */ pub name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

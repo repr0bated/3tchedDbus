@@ -58,7 +58,7 @@ pub fn is_gallery_method(method: &str) -> bool {
 pub struct SaveCandidateInput {
     pub name: String,
     pub description: String,
-    /// A json-render spec: `{root, elements}`.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"1feec50e48624c1dc5da8dc125e87baca8b7dd5015c813c0f79070b1edfc8818","unstructured":"yes"} */ /// A json-render spec: `{root, elements}`.
     pub spec: Value,
     pub svelte_source: String,
     pub compiled_output: String,
@@ -75,10 +75,10 @@ pub struct CandidateRefInput {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PageInput {
-    /// Return items older than this ID (the previous page's `next_before`).
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"2629fa050131a83ff9de2512a9e9cf25a66b13a84715e2090a6f984a4de84673","unstructured":"yes"} */ /// Return items older than this ID (the previous page's `next_before`).
     #[serde(default)]
     pub before: Option<String>,
-    /// Page size; 0 means the default.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"configuration","source_fingerprint":"adfff5ceb32d61280351a6874f367cfab4e521ff7cf36e55ae2b53e7602c4847","unstructured":"no"} */ /// Page size; 0 means the default.
     #[serde(default)]
     pub limit: u32,
 }
@@ -90,7 +90,7 @@ pub struct CatalogPageInput {
     pub before: Option<String>,
     #[serde(default)]
     pub limit: u32,
-    /// Include retired entries.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"fded869a88074c2f72b453b87bcaf46307f8749f257c9573be8a0560fb6e9a37","unstructured":"no"} */ /// Include retired entries.
     #[serde(default)]
     pub include_retired: bool,
 }
@@ -118,35 +118,35 @@ pub struct RetireInput {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Candidate {
-    pub candidate_id: String,
-    pub principal_id: String,
-    pub name: String,
-    pub description: String,
-    pub spec: Value,
-    pub svelte_source: String,
-    pub compiled_output: String,
-    /// sha256 of the canonical element content.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"identifier","source_fingerprint":"1c7b2ec23395c7455641c5230cf0299bf4f13dd184bc0008a513813386cb11bd","unstructured":"yes"} */ pub candidate_id: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"identity_access","evidence":[{"chunk_id":"chk_ver_2cce6fbde62d2997efd282ad_structured-v3_4","chunk_sha256":"375e19f7efd25d1203322ddc04fcb64980b66a5857debb30029d4d59d0fb1d33","source_sha256":"4f9e277a177adbcca9527612ce450a33dc6096773fa229d413d801d196c61985","source_uri":"https://raw.githubusercontent.com/oscal-compass/compliance-trestle/ebd4da3f4758b74f4536c2b6e176a2740c573cf1/release-schemas/oscal_assessment-results_schema.json","version_id":"ver_2cce6fbde62d2997efd282ad"}],"evidence_sufficient":"yes","linkable_pii":"yes","model":"jev-1.16.0","proprietary_ip":"no","restricted":"no","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"identity","source_fingerprint":"bb114ab51777caab5fc1ddfcfbe5d6a07a102b4649d184a14b94c32a14628810","unstructured":"yes"} */ pub principal_id: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"f46111ed591418be96938a56a4eb8785c324e04ad95618eb15f09407bd04a485","unstructured":"yes"} */ pub name: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"content","source_fingerprint":"643388afde4a27e077bd30c71a8519c4f56377b2c445ee7767b117de346edbb8","unstructured":"yes"} */ pub description: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"9cec252fd80c0ec655b0a2a488304f0bd3d9f3abec08da085f9fb6c0bf362f95","unstructured":"yes"} */ pub spec: Value,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"content","source_fingerprint":"caf5b5d1a28e96e93bf956d08b6665fe517c537641988538012e1d78f418a616","unstructured":"yes"} */ pub svelte_source: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"content","source_fingerprint":"ff7c0b891849e17a5b8c37a8df26a4ec2aebed3af8f2da2a4c7c4c235f63365a","unstructured":"yes"} */ pub compiled_output: String,
+    /* x-3tched-field-context: {"direct_pii":"no","domain":"unresolved","evidence":[{"chunk_id":"chk_ver_8a7c1cd4af7964e33b9b6e46_structured-v3_16","chunk_sha256":"87f1cb943e4777ec3eae8c92177282f88164c7a8ba7b833922ed075bb13efb28","source_sha256":"5b8f6f9b8117bb42ad8466d11d1695f0be9cc31350c2a3aea770614d96d70d3f","source_uri":"https://raw.githubusercontent.com/oscal-compass/compliance-trestle/ebd4da3f4758b74f4536c2b6e176a2740c573cf1/release-schemas/oscal_mapping_schema.json","version_id":"ver_8a7c1cd4af7964e33b9b6e46"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"jev-1.16.0","proprietary_ip":"no","restricted":"no","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"evidence","source_fingerprint":"3fc383eadce53b96cf53425c0a4ca921831be0bb3957482f6bd08a700a68904e","unstructured":"yes"} */ /// sha256 of the canonical element content.
     pub content_hash: String,
-    /// sha256 of the canonical json-render spec. Kept so the existing store index still matches the canvas.
+    /* x-3tched-field-context: {"direct_pii":"no","domain":"unresolved","evidence":[{"chunk_id":"chk_ver_dd3833fdbd2e2c9fa867f51e_structured-v3_3","chunk_sha256":"d4886d2f5f473ca95ba5979a340273103882c11af099b3dabbfbaeab716de106","source_sha256":"ce5af374558db3aebcf0e200750b1367d53e3284d4eccddd8005cdf12897b531","source_uri":"https://raw.githubusercontent.com/oscal-compass/compliance-trestle/ebd4da3f4758b74f4536c2b6e176a2740c573cf1/docs/predicates/oscal-signing/v1.md","version_id":"ver_dd3833fdbd2e2c9fa867f51e"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"jev-1.16.0","proprietary_ip":"no","restricted":"no","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"evidence","source_fingerprint":"a4cf4aaa03b5cd0e5588cc8e2d4e3ca5e15ba01360a04cd697e1342e8a6c2c1b","unstructured":"unresolved"} */ /// sha256 of the canonical json-render spec. Kept so the existing store index still matches the canvas.
     pub spec_hash: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"relationship","source_fingerprint":"f1cb118a3e301d69dd22957fd1b34b25ce4a90fff0edc97ca4dfba6e4fe050d3","unstructured":"yes"} */ #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cozo_relations: Option<std::collections::BTreeMap<String, Vec<Value>>>,
-    /// The chat Canvas profile export the spec was validated against.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"evidence","source_fingerprint":"7ab131f51883ee03ca13e7a14031852edf05a8db48c84865d1623520bb6047f7","unstructured":"yes"} */ /// The chat Canvas profile export the spec was validated against.
     pub profile_sha256: String,
-    pub created_at: String,
-    #[serde(default)]
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"time","source_fingerprint":"d15065fd3d72852078ad24f60437c396e7cf1fdcb3fe54006de11523843e7c77","unstructured":"yes"} */ pub created_at: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"reference","source_fingerprint":"eefb454890d95a891fc83b0024aaf913013bc0a3f39ab54780ed9dffdab7a9bc","unstructured":"yes"} */ #[serde(default)]
     pub promoted_entry_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CandidateSummary {
-    pub candidate_id: String,
-    pub name: String,
-    pub content_hash: String,
-    pub spec_hash: String,
-    pub created_at: String,
-    #[serde(default)]
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"identifier","source_fingerprint":"dbc5e34c7987705c6de4ec9082cd794ff198300052063a874610acb9edb8273b","unstructured":"yes"} */ pub candidate_id: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"025db57a1554ad13fc89acdcff18ed78cbf55d14c7204bcb2d1a644dcd8f0143","unstructured":"yes"} */ pub name: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"evidence","source_fingerprint":"f72699ef0ea6ad712b0f399001c782e91689babc6351eadb9158650f7dee39ef","unstructured":"yes"} */ pub content_hash: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"evidence","source_fingerprint":"34e425ff9f6488407a64c7a8755ad175286b1bf63b51044dfaecf07d24186038","unstructured":"yes"} */ pub spec_hash: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"time","source_fingerprint":"dae85c9f18e67d957fcc4fed69626cea3f00e5e2a9c40558a5f1a9b530bd963f","unstructured":"yes"} */ pub created_at: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"reference","source_fingerprint":"74b6f6b03c7fffda9d60418cf4d525157bf87d1e096d188d1dda87ac57aab679","unstructured":"yes"} */ #[serde(default)]
     pub promoted_entry_id: Option<String>,
 }
 
@@ -172,12 +172,12 @@ pub struct CandidateOutput {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CandidatePage {
-    /// Newest first.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"container","source_fingerprint":"40c28e666cbb9987fa56e30ff11ba88c873c80e4eba31690c97c0a9fbda25ce9","unstructured":"yes"} */ /// Newest first.
     pub candidates: Vec<CandidateSummary>,
-    /// Pass as `before` for the next page; absent on the last page.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"reference","source_fingerprint":"7661e91d7b9af3a36e4923d59fe2a1f728c40281448f6cf2d38a30e87f162e74","unstructured":"yes"} */ /// Pass as `before` for the next page; absent on the last page.
     #[serde(default)]
     pub next_before: Option<String>,
-    /// All of the caller's candidates.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"97f9f1dba28715e19996157dcb0b805fc428be130d0b7359b2b18054c33d5dda","unstructured":"no"} */ /// All of the caller's candidates.
     pub total: u64,
 }
 
@@ -190,39 +190,39 @@ pub struct DeletedOutput {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CatalogEntry {
-    pub entry_id: String,
-    pub name: String,
-    pub description: String,
-    pub spec: Value,
-    pub svelte_source: String,
-    pub compiled_output: String,
-    pub content_hash: String,
-    pub spec_hash: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"identifier","source_fingerprint":"33017b92d7057c5357b6e65a28245a31bf7446c7f1d7a2d420e281b5f59eec2f","unstructured":"yes"} */ pub entry_id: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"c654b3146190c0cbcfc35c9332cbbbfbec43ce57e9addbc8e4a4f61907ebe64e","unstructured":"yes"} */ pub name: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"content","source_fingerprint":"fbd336dd35c691ef476c9d3ea628469e0dfcf66550b292a2da376c97a135e7b0","unstructured":"yes"} */ pub description: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"cd5b985f6ce7c5f04a74249cd6fc16af10e14c5d29163a29754eaa92e86c16e4","unstructured":"yes"} */ pub spec: Value,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"content","source_fingerprint":"eea40641b0795c38895c2fc3d6b614a3d57c4df2ce4514792973104de20d229a","unstructured":"yes"} */ pub svelte_source: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"content","source_fingerprint":"152332ae63b9abd61d33b09e162ad5c65d1d8a534b2a9d6f045d8cdc3d3ae27c","unstructured":"yes"} */ pub compiled_output: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"evidence","source_fingerprint":"02c7659df54aa9db656379de0beaddf8b65321cfa2cb319634d8ee8ffa8a1d76","unstructured":"yes"} */ pub content_hash: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"evidence","source_fingerprint":"85b91fa0ecd8bbf247ebdabe34b021ab29fc3d41b4c3c95aeacc0e64bf2b1f45","unstructured":"yes"} */ pub spec_hash: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"relationship","source_fingerprint":"5256f5eee5616d58addc2b51e1a9aa1a4714c5464086c3e8d4435c0fc6cfa0a4","unstructured":"yes"} */ #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cozo_relations: Option<std::collections::BTreeMap<String, Vec<Value>>>,
-    pub profile_sha256: String,
-    pub from_candidate_id: String,
-    pub promoted_by: String,
-    pub promoted_at: String,
-    /// `active` or `retired`.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"evidence","source_fingerprint":"f3209711986c5a7c8b14a86d37f5dd2433b76452dc232d4d2f740737940accf7","unstructured":"yes"} */ pub profile_sha256: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"reference","source_fingerprint":"b10f62a8f4b466cfa6e6ea34fb9304b89855783a5d26671d10044727c4292f98","unstructured":"yes"} */ pub from_candidate_id: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"identity","source_fingerprint":"675c9587fe01b4caad1787786421439573fed56da78cf67ed83a908745fd7f09","unstructured":"yes"} */ pub promoted_by: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"time","source_fingerprint":"16b65f4117ed1fc4e4b7d9527ba446ebf846fb2b4d17758603cacd7d459572cb","unstructured":"yes"} */ pub promoted_at: String,
+    /* x-3tched-field-context: {"direct_pii":"no","domain":"unresolved","evidence":[{"chunk_id":"chk_ver_43f10689b5feec4ac12350c9_structured-v3_0","chunk_sha256":"80bee07524c71cac4e21264a32a8aba9ce64aba271b0de17c0d28591eba8d6f1","source_sha256":"46298613cfdfdc10539c046429dda4c11f0f19dfe5dbd365680ecc21cd2734b0","source_uri":"https://raw.githubusercontent.com/oscal-compass/compliance-trestle/ebd4da3f4758b74f4536c2b6e176a2740c573cf1/fuzz/corpus/oscal_load/minimal_catalog.json","version_id":"ver_43f10689b5feec4ac12350c9"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"jev-1.16.0","proprietary_ip":"no","restricted":"no","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"observed_state","source_fingerprint":"80026ef4d94ba94d65c256134c0e8d02a3b1aa45d72ba1719b5f1ca7c22117e9","unstructured":"no"} */ /// `active` or `retired`.
     pub status: String,
-    #[serde(default)]
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"time","source_fingerprint":"a4fd9892f79b36eb1b283bffc7181c7a5eaa3ad740038d7e2db28c5590c874e0","unstructured":"yes"} */ #[serde(default)]
     pub retired_at: Option<String>,
-    #[serde(default)]
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"identity","source_fingerprint":"9cf095a95374f4cd8e30b67215c576196953985c88472ff967ed1497905202c3","unstructured":"yes"} */ #[serde(default)]
     pub retired_by: Option<String>,
-    #[serde(default)]
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"content","source_fingerprint":"7864ca8c5b94e0303914b79b110de300df8b95717d562fce0f5ad04b1044b4a6","unstructured":"yes"} */ #[serde(default)]
     pub retire_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CatalogEntrySummary {
-    pub entry_id: String,
-    pub name: String,
-    pub description: String,
-    pub spec_hash: String,
-    pub promoted_at: String,
-    pub status: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"identifier","source_fingerprint":"9c0ff451e5f247fa3841bc324cb8d9060a2cc8ae2cfce932dda992ecf973420f","unstructured":"yes"} */ pub entry_id: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"2cab27c1eb24e59401c26e3cb9d966933f8b3cb193ca9d9a6672844e7217895e","unstructured":"yes"} */ pub name: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"content","source_fingerprint":"06af037b0a1c968a06b6bc757020034ce7dfb46e79d45a610d24951852e51261","unstructured":"yes"} */ pub description: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"evidence","source_fingerprint":"c7815325606c9b213ea11ecd04595f1fb0285cb2f1de9d82aca1811845846451","unstructured":"yes"} */ pub spec_hash: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"time","source_fingerprint":"4f93434f5bafa0452ded831cb31732c2725ba660c63224c161a3986e51fd38c9","unstructured":"yes"} */ pub promoted_at: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"observed_state","source_fingerprint":"2cbdb2a543bee968c98c4baf709659a3d434f1409ae663211edec93c02b16322","unstructured":"yes"} */ pub status: String,
 }
 
 impl From<&CatalogEntry> for CatalogEntrySummary {
@@ -247,11 +247,11 @@ pub struct CatalogEntryOutput {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CatalogPage {
-    /// Newest promotion first.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"container","source_fingerprint":"e46bc6b0fb5ac63cd494fbb9fcc004b60ae98fec5f0075737267ff42560336ea","unstructured":"yes"} */ /// Newest promotion first.
     pub entries: Vec<CatalogEntrySummary>,
     #[serde(default)]
     pub next_before: Option<String>,
-    /// Active entries (all entries when retired ones are included).
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"f3aebf3b7e2848b5f0acc90ae2d8e38fab159b1744d1853b1c8f0392f4a226d4","unstructured":"no"} */ /// Active entries (all entries when retired ones are included).
     pub total: u64,
 }
 

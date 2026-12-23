@@ -164,7 +164,7 @@ pub enum UiProposalStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UiProposalDecisionRecord {
-    /// The decision call file's own operation ID.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"identifier","source_fingerprint":"13a78f3d04e7e24801acfe5a63037697b9fddd5f88691371b792115bada28f77","unstructured":"yes"} */ /// The decision call file's own operation ID.
     pub operation_id: String,
     pub decided_at: i64,
 }
@@ -211,16 +211,16 @@ pub struct UiDecideProposalOutput {
 pub struct UiProposalAction {
     pub plugin: String,
     pub method: String,
-    /// Canonical validated arguments, as admitted.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"6094b431a760091a1c263759caddc58de170e4fe32cb119664d5c5b4e5c960b7","unstructured":"yes"} */ /// Canonical validated arguments, as admitted.
     pub arguments: Value,
     pub arguments_digest: String,
-    /// Sealed schema pin of the plugin the action targets.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"evidence","source_fingerprint":"96927e8f4ada855a95a5f739e2a52e7bc1d6c03a15f8603cc4bbea8b652c9e6b","unstructured":"yes"} */ /// Sealed schema pin of the plugin the action targets.
     pub schema_hash: String,
-    /// `host`, `guest` or `owner`.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"b892b584ac4a055b61c218b1299c153691dfe1b9b3bce98e929c160624c8678b","unstructured":"unresolved"} */ /// `host`, `guest` or `owner`.
     pub scope: String,
-    /// The host or guest the action runs on, when it has one.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"e80c5c188c801b8708ba3e21cb6d6202e8bfa71881b40cb08b8b83f446a0c390","unstructured":"yes"} */ /// The host or guest the action runs on, when it has one.
     pub target: Option<String>,
-    /// The exact granted resource, when the action needs one.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"3c848ebde98e4d6a037ab507bab238f1998aa1a5a0818720b3ff76afbe054f33","unstructured":"yes"} */ /// The exact granted resource, when the action needs one.
     pub resource: Option<Value>,
     pub binding_revision: Option<u64>,
     pub resources_revision: Option<u64>,

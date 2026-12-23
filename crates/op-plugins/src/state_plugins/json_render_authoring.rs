@@ -13,30 +13,30 @@ const SOURCES: &str =
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AuthoringDocument {
-    /// Stable relative reference identifier, never a runtime file path.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"36c88202cadc37fbea73e5a6b90c5966c7e4ac4d9ba155cd81fcec84aa2b3057","unstructured":"yes"} */ /// Stable relative reference identifier, never a runtime file path.
     #[schemars(extend("x-oscal-subid" = "src.software.plugin.json-render.authoring-document-path@v1"))]
     pub path: String,
-    /// Public upstream documentation or source reference. Any runtime link
+    /* x-3tched-field-context: {"direct_pii":"no","domain":"unresolved","evidence":[{"chunk_id":"chk_ver_fd9a0b4cef798d0217e1701d_structured-v3_31","chunk_sha256":"3d5f6404a76911535c75b4505fe57131edba216178f80180c9186e8886adc194","source_sha256":"9dabcd5445380d403372eca035563a4d76b407f59658489ad4d057d78a074e90","source_uri":"https://raw.githubusercontent.com/usnistgov/oscal-tools/3bce753b76b5e200777697021a77f8dee42b2300/docs/content/demos/csx/baseline-reviewer/catalog-with-profile-ui.sef.json","version_id":"ver_fd9a0b4cef798d0217e1701d"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"jev-1.16.0","proprietary_ip":"no","restricted":"no","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"content","source_fingerprint":"055d83cb38faea82ba67d2556382b060f26d1202bf267795fb5c6610b7fe7866","unstructured":"yes"} */ /// Public upstream documentation or source reference. Any runtime link
     /// adaptations are recorded alongside the original upstream digest.
     #[schemars(extend("x-oscal-subid" = "src.software.plugin.json-render.authoring-document-content@v1"))]
     pub content: String,
-    /// Public upstream repository owning this reference.
+    /* x-3tched-field-context: {"direct_pii":"no","domain":"unresolved","evidence":[{"chunk_id":"chk_ver_8a7c1cd4af7964e33b9b6e46_structured-v3_30","chunk_sha256":"f76c39069e13384ff4a8a907e1986c7305ad6c56a79cd619e29274977622c57e","source_sha256":"5b8f6f9b8117bb42ad8466d11d1695f0be9cc31350c2a3aea770614d96d70d3f","source_uri":"https://raw.githubusercontent.com/oscal-compass/compliance-trestle/ebd4da3f4758b74f4536c2b6e176a2740c573cf1/release-schemas/oscal_mapping_schema.json","version_id":"ver_8a7c1cd4af7964e33b9b6e46"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"jev-1.16.0","proprietary_ip":"no","restricted":"no","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"unresolved","source_fingerprint":"e0fabad7884a5b5d1db6645706bd14514a8fe4354ffeba89bc344ae63a89ef9b","unstructured":"yes"} */ /// Public upstream repository owning this reference.
     #[schemars(extend("x-oscal-subid" = "src.software.plugin.json-render.authoring-document-repository@v1"))]
     pub repository: String,
-    /// Exact upstream commit at capture, not a deployment assertion.
+    /* x-3tched-field-context: {"direct_pii":"no","domain":"audit","evidence":[{"chunk_id":"chk_ver_8a7c1cd4af7964e33b9b6e46_structured-v3_30","chunk_sha256":"f76c39069e13384ff4a8a907e1986c7305ad6c56a79cd619e29274977622c57e","source_sha256":"5b8f6f9b8117bb42ad8466d11d1695f0be9cc31350c2a3aea770614d96d70d3f","source_uri":"https://raw.githubusercontent.com/oscal-compass/compliance-trestle/ebd4da3f4758b74f4536c2b6e176a2740c573cf1/release-schemas/oscal_mapping_schema.json","version_id":"ver_8a7c1cd4af7964e33b9b6e46"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"jev-1.16.0","proprietary_ip":"no","restricted":"no","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"evidence","source_fingerprint":"d6117908c67d8a31be835e45c47a03c54f764db217f7f7fc239722d52608eeeb","unstructured":"yes"} */ /// Exact upstream commit at capture, not a deployment assertion.
     #[schemars(extend("x-oscal-subid" = "src.software.plugin.json-render.authoring-document-revision@v1"))]
     pub revision: String,
-    /// Path inside the upstream repository at that revision.
+    /* x-3tched-field-context: {"direct_pii":"no","domain":"unresolved","evidence":[{"chunk_id":"chk_ver_8a7c1cd4af7964e33b9b6e46_structured-v3_30","chunk_sha256":"f76c39069e13384ff4a8a907e1986c7305ad6c56a79cd619e29274977622c57e","source_sha256":"5b8f6f9b8117bb42ad8466d11d1695f0be9cc31350c2a3aea770614d96d70d3f","source_uri":"https://raw.githubusercontent.com/oscal-compass/compliance-trestle/ebd4da3f4758b74f4536c2b6e176a2740c573cf1/release-schemas/oscal_mapping_schema.json","version_id":"ver_8a7c1cd4af7964e33b9b6e46"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"jev-1.16.0","proprietary_ip":"no","restricted":"no","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"unresolved","source_fingerprint":"529b370c074f3d9b7a9e2797c19c28a2db225e276e4b66ad112310827fec73cf","unstructured":"yes"} */ /// Path inside the upstream repository at that revision.
     #[schemars(extend("x-oscal-subid" = "src.software.plugin.json-render.authoring-document-source-path@v1"))]
     pub source_path: String,
-    /// Captured content digest checked when preparing the schema.
+    /* x-3tched-field-context: {"direct_pii":"no","domain":"unresolved","evidence":[{"chunk_id":"chk_ver_f6780474c73e60d4cb3c9aa6_structured-v3_390","chunk_sha256":"43fd0a98b017b50cd20cf5eb6ec2051b644c4af791b461714f7338120dc67649","source_sha256":"6bc872788f9237e3687e3434353a233b71ed54d7092ab4502f2dab56d1855ad6","source_uri":"https://pages.nist.gov/OSCAL-Reference/models/v1.2.3/mapping/json-reference/","version_id":"ver_f6780474c73e60d4cb3c9aa6"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"jev-1.16.0","proprietary_ip":"no","restricted":"no","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"evidence","source_fingerprint":"72f5545bc59aa03fb698d5a5ed09288c9339f3bc55b55795eac61a81fa4fe311","unstructured":"unresolved"} */ /// Captured content digest checked when preparing the schema.
     #[schemars(extend("x-oscal-subid" = "src.software.plugin.json-render.authoring-document-sha256@v1"))]
     pub sha256: String,
-    /// Original upstream bytes when the runtime copy has adapted links.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"audit","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"evidence","source_fingerprint":"b2fcac80c895f05411a1cbe2d723f8b2b290ef615e9cac6a12ec3f4cf21b5630","unstructured":"yes"} */ /// Original upstream bytes when the runtime copy has adapted links.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-oscal-subid" = "src.software.plugin.json-render.authoring-upstream-sha256@v1"))]
     pub upstream_sha256: Option<String>,
-    /// Description of the packaging-only changes to this document.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"7aec229b4d00e4e0c03f92a855fac6013f6c5db7f6cee42c9b0a0852754c1833","unstructured":"yes"} */ /// Description of the packaging-only changes to this document.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-oscal-subid" = "src.software.plugin.json-render.authoring-adaptation@v1"))]
     pub adaptation: Option<String>,
@@ -45,17 +45,17 @@ pub struct AuthoringDocument {
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UiAuthoring {
-    /// Version of this public documentation envelope.
+    /* x-3tched-field-context: {"direct_pii":"no","domain":"software","evidence":[{"chunk_id":"chk_ver_8a7c1cd4af7964e33b9b6e46_structured-v3_21","chunk_sha256":"21c4c28f63df28a19eea90d1eb65a1e78fc3ff3632cfe1e0d3c44cdbb584f416","source_sha256":"5b8f6f9b8117bb42ad8466d11d1695f0be9cc31350c2a3aea770614d96d70d3f","source_uri":"https://raw.githubusercontent.com/oscal-compass/compliance-trestle/ebd4da3f4758b74f4536c2b6e176a2740c573cf1/release-schemas/oscal_mapping_schema.json","version_id":"ver_8a7c1cd4af7964e33b9b6e46"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"jev-1.16.0","proprietary_ip":"no","restricted":"no","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"unresolved","source_fingerprint":"13299c8ae7e56aa888bb04a5db1fd1b8ab034a6678f26a0fb2be619496063483","unstructured":"yes"} */ /// Version of this public documentation envelope.
     #[schemars(extend("x-oscal-subid" = "sch.software.plugin.json-render.authoring-format@v1"))]
     pub format: String,
-    /// The canonical UI-authoring skill. Reading it does not grant tools.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"1ef68181848e5d07d4463fdee5f082afc095a1e5fc2d727bf2a9e41c221406aa","unstructured":"yes"} */ /// The canonical UI-authoring skill. Reading it does not grant tools.
     #[schemars(extend("x-oscal-subid" = "src.software.plugin.json-render.authoring-instructions@v1"))]
     pub instructions: String,
-    /// All retained skill entrypoints and the shared reference set for every
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"f5893bbcbb984e7fa2016b5c57f09c2318679ab1da76bcd50aeaadb075ebcbfb","unstructured":"yes"} */ /// All retained skill entrypoints and the shared reference set for every
     /// mode; supporting documents are selected through an admitted reader.
     #[schemars(extend("x-oscal-subid" = "sch.software.plugin.json-render.authoring-prompt-paths@v1"))]
     pub prompt_document_paths: Vec<String>,
-    /// Public references pinned to the captured application versions.
+    /* x-3tched-field-context: {"direct_pii":"no","domain":"software","evidence":[{"chunk_id":"chk_ver_6edb3e231dde9fe1f96b5994_structured-v3_0","chunk_sha256":"d7679dce24d1fc32fab919de2793fad6897a76cce8654ebc87c0d4844cf538d0","source_sha256":"55323a1f9de36d55395ff94f45c1ec39ae2b5e4ccf5d1a304b4d198a4a46a528","source_uri":"https://raw.githubusercontent.com/usnistgov/oscal-tools/3bce753b76b5e200777697021a77f8dee42b2300/csx/baseline-reviewer/catalog-with-profile-ui2.sef.json","version_id":"ver_6edb3e231dde9fe1f96b5994"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"jev-1.16.0","proprietary_ip":"no","restricted":"no","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"reference","source_fingerprint":"91edd80384cdbfc79028675cfc939c70c2e867d4369b8ae00d130dcc6d530152","unstructured":"yes"} */ /// Public references pinned to the captured application versions.
     #[schemars(extend("x-oscal-subid" = "src.software.plugin.json-render.authoring-documents@v1"))]
     pub documents: Vec<AuthoringDocument>,
 }

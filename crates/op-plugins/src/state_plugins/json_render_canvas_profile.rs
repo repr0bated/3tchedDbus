@@ -21,7 +21,7 @@ pub struct CanvasImplementationEvidence {
     pub registry_sha256: String,
     pub package_lock_sha256: String,
     pub core_version: String,
-    /// `@json-render/svelte` package version for the SvelteKit host.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"bb2e8c0c7451cef6ab6fc3ec51455a955094eaf06e4178dbf7051df704550486","unstructured":"yes"} */ /// `@json-render/svelte` package version for the SvelteKit host.
     pub svelte_version: String,
     /// Always source_checked: sealing is not a deployment attestation.
     pub assurance: String,
@@ -32,12 +32,12 @@ pub struct CanvasImplementationEvidence {
 pub struct CanvasProfile {
     pub id: String,
     pub evidence: CanvasImplementationEvidence,
-    /// Distinct from the upstream reference inventory in JsonRenderState.components.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"4358037eee825e2c3b9fb1a70776e8944c0570d116213aab156861810d3fa05a","unstructured":"yes"} */ /// Distinct from the upstream reference inventory in JsonRenderState.components.
     pub components: Vec<ComponentDecl>,
-    /// Exact built-in actions implemented by the pinned renderer and admitted
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"action","source_fingerprint":"edfc6224fe3889a893db13f4b2ca8948df873cfdd221a3c84907e4f9414a92ee","unstructured":"yes"} */ /// Exact built-in actions implemented by the pinned renderer and admitted
     /// by the server-side event reducer.
     pub actions: Vec<ActionDecl>,
-    /// Generated props remain literal; state is changed only through a
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"5414fa5dbd5cb2b0a9e8364f3322ab57af22972bd01c091eca8fe0b9c7e5618b","unstructured":"no"} */ /// Generated props remain literal; state is changed only through a
     /// validated action binding, never through prop expressions.
     pub literal_props_only: bool,
     pub json_limits: JsonLimits,

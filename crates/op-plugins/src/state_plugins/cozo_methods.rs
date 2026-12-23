@@ -37,8 +37,8 @@ mod tests;
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct RelationRows {
-    pub headers: Vec<String>,
-    pub rows: Vec<Vec<Value>>,
+    /* x-3tched-field-context: {"direct_pii":"no","domain":"unresolved","evidence":[{"chunk_id":"chk_ver_ad9a74ea28253f25a702babf_structured-v3_172","chunk_sha256":"fd84e9cd08a01664d2b183706dbff1b5130df174fae6985340169fb498752bdb","source_sha256":"fd1012d4dcb7c1a48a2aabe81e8cb6a82adfc7de0fe29c870c546be1c5ee2cc5","source_uri":"https://raw.githubusercontent.com/usnistgov/oscal-tools/3bce753b76b5e200777697021a77f8dee42b2300/csx/format-converter/oscal-catalog_XMLtoJSON_converter.sef.json","version_id":"ver_ad9a74ea28253f25a702babf"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"jev-1.16.0","proprietary_ip":"no","restricted":"no","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"container","source_fingerprint":"bd2e7b3fb19adfc50809f891aa5db49238a35bfe0c69e1449889a639b9678aa7","unstructured":"yes"} */ pub headers: Vec<String>,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"storage","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"container","source_fingerprint":"a23078b410d607210f5579fbbaea4ad18a0caf46f297fcd1d82b484d337ee7e8","unstructured":"yes"} */ pub rows: Vec<Vec<Value>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -51,13 +51,13 @@ pub struct ImportOutput {
     pub relations: Vec<String>,
     pub rows: u64,
     pub committed: bool,
-    /// Imports use normal transactional puts, including their index/trigger semantics.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"storage","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"63b702200edf427e16c704858f27921729d4f96065ea456f8672dcc45831afdf","unstructured":"no"} */ /// Imports use normal transactional puts, including their index/trigger semantics.
     pub triggers_enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct ExportOutput {
-    /// Native Cozo JSON representation; backup uses a separate tagged codec
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"storage","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"74c04e9f77006c949d020012a5546b61d5318e77d70ac8d0f8fbb46fa176eb97","unstructured":"yes"} */ /// Native Cozo JSON representation; backup uses a separate tagged codec
     /// to preserve Bytes/Uuid/vector values inside Any columns losslessly.
     pub encoding: String,
     pub data: BTreeMap<String, RelationRows>,
@@ -66,45 +66,45 @@ pub struct ExportOutput {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct RelationSummary {
-    pub name: String,
-    pub arity: u64,
-    pub access_level: String,
-    pub n_keys: u64,
-    pub n_non_keys: u64,
-    pub n_put_triggers: u64,
-    pub n_rm_triggers: u64,
-    pub n_replace_triggers: u64,
-    pub description: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"identifier","source_fingerprint":"f04fa1182788bead7cda1490608fbfd1977bc3ae166577099759ba837be8756c","unstructured":"yes"} */ pub name: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"d7bc4e1c14b28827d6cb2225186df01508270046e8e50c7cb2212fc07cbe6c20","unstructured":"no"} */ pub arity: u64,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"dcb50c25ac6257d2887241343974550f706f0f273de7a21721589eccdff74370","unstructured":"unresolved"} */ pub access_level: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"06f9f75dd45a8f7d57473cede3ef72d59fef45af1b7c0177e6aea097f6cdb7d3","unstructured":"no"} */ pub n_keys: u64,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"ce4c900d2ffb82e31a227c731f548ef9e90cfd64b76d38455adf4f457d1783c4","unstructured":"no"} */ pub n_non_keys: u64,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"6227bd64051f033a8b9a39ec7e64de3d8be1285796cf13ec8f0bc39aa032dae8","unstructured":"no"} */ pub n_put_triggers: u64,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"b3bd1f06aa683d29cde3ad734858ac1633e4253856eb8d919a6e632996bc21cd","unstructured":"no"} */ pub n_rm_triggers: u64,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"dd40b3040e50a0017a4611f910b46733c8c6e87dca86c324181d26292bf61387","unstructured":"no"} */ pub n_replace_triggers: u64,
+    /* x-3tched-field-context: {"direct_pii":"no","domain":"software","evidence":[{"chunk_id":"chk_ver_f6780474c73e60d4cb3c9aa6_structured-v3_51","chunk_sha256":"8f434b6a1aa305d5a446444047360bcb91ed5dfdf5d15252d32c1ed451118713","source_sha256":"6bc872788f9237e3687e3434353a233b71ed54d7092ab4502f2dab56d1855ad6","source_uri":"https://pages.nist.gov/OSCAL-Reference/models/v1.2.3/mapping/json-reference/","version_id":"ver_f6780474c73e60d4cb3c9aa6"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"jev-1.16.0","proprietary_ip":"no","restricted":"no","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"content","source_fingerprint":"e684b94d6b8355509531451e60015cb258c1ce4642e696bf17087fee193a1bac","unstructured":"yes"} */ pub description: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ColumnDescription {
-    pub column: String,
-    pub is_key: bool,
-    pub index: u64,
-    #[serde(rename = "type")]
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"03faf785185159bf145edfed010545a6723bb4c4e85417e9c7d745d9dc587658","unstructured":"yes"} */ pub column: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"683327205a9d662478a68afa22b7c7d16a94338b1bea7cdbcde400e15373dd35","unstructured":"no"} */ pub is_key: bool,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"7b86329f0b19a9c604808708da048d98150265575434396cdc77d5cc2c2520e7","unstructured":"no"} */ pub index: u64,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"b223eb77a0cfc73a4f3c7bf14281a7f571ae63cf84520c0c68d635f5ea519709","unstructured":"yes"} */ #[serde(rename = "type")]
     pub type_name: String,
-    pub has_default: bool,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"3e9cb2acee66cd2f8436b90c05f8bdfe4cf034ba1469726186efe05a532c959e","unstructured":"no"} */ pub has_default: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct IndexDescription {
-    pub name: String,
-    #[serde(rename = "type")]
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"identifier","source_fingerprint":"108e92a5228bda6ee8c1ab8556f287b064ac161ae6a0f2696f7e49ca8fc73308","unstructured":"yes"} */ pub name: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"fbdf3ad6d387ead9a50dfe9f4db190141903544f62a7116c6418196617db11dc","unstructured":"yes"} */ #[serde(rename = "type")]
     pub index_type: String,
-    pub relations: Vec<String>,
-    pub config: Value,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"relationship","source_fingerprint":"a99155b53f8875a8ceff885214c554169c99d62724bf23b8d216c89ed2f4e810","unstructured":"yes"} */ pub relations: Vec<String>,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"configuration","source_fingerprint":"7b5b7deca699d29c2066d006d8120d873f1c8e4e5801ec5c5bd2b66d712837cc","unstructured":"yes"} */ pub config: Value,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct TriggerDescription {
-    #[serde(rename = "type")]
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"4251adb30304b307ee40bcc0c92e1bd5c88ca6e63def23c1c56890f9479bdcb5","unstructured":"yes"} */ #[serde(rename = "type")]
     pub event: String,
-    pub idx: u64,
-    pub trigger: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"8078fc604c57f975c0a39ff4705fdac0c643f36a8cb392f096ccc5a95ab45004","unstructured":"no"} */ pub idx: u64,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"416395dd301c7687119a1afa1e72e58b6d02757de59dd25d70a7c020c7dfee4b","unstructured":"yes"} */ pub trigger: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -140,7 +140,7 @@ pub struct RestoreReceipt {
     pub rows: u64,
     pub committed: bool,
     pub atomic: bool,
-    /// A native engine transaction commit; no claim of a SQLite engine image
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"storage","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"5ab8a74170bccedd2dc43205e51f7df566089c92ec853bb1438af637767740e2","unstructured":"yes"} */ /// A native engine transaction commit; no claim of a SQLite engine image
     /// or power-loss durability beyond the configured Cozo storage engine.
     pub durability: String,
 }

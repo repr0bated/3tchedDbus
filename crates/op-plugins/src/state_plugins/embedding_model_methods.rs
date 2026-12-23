@@ -52,19 +52,19 @@ fn request_dimensions_default() -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct EmbeddingConfig {
-    pub provider: EmbeddingProvider,
-    pub model_id: String,
-    /// An embedding endpoint or API base; normalized to the provider's
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"206a1ad486fa008f25c327d9720d002121c6522b0b0de187f2f620eddcc69584","unstructured":"unresolved"} */ pub provider: EmbeddingProvider,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"e67f7dca2efe6ddecb791f7edfae1a62d30a90429413f3c5c6627fd26dbed014","unstructured":"yes"} */ pub model_id: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"configuration","source_fingerprint":"c16e2c20f31bf80afca6870fb0bc5587a139c25f9b795e912429f615184ff6da","unstructured":"yes"} */ /// An embedding endpoint or API base; normalized to the provider's
     /// embedding URL before persistence. Credentials/query strings forbidden.
     pub endpoint: String,
-    /// Expected vector length. Different models are not assumed to share a
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"dc490b4a18b9c14f69b755343c1a1df5447f432647f5f073c30f5e0475aab68f","unstructured":"no"} */ /// Expected vector length. Different models are not assumed to share a
     /// vector space simply because their dimensions match.
     pub dimensions: u32,
-    /// Disable for models/protocol versions without a dimensions argument;
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"a3ba670ec03dff9074d3c397407e298be7ce046d8d36b3247ae7b98dd2777438","unstructured":"no"} */ /// Disable for models/protocol versions without a dimensions argument;
     /// returned vector lengths are still checked against dimensions.
     #[serde(default = "request_dimensions_default")]
     pub request_dimensions: bool,
-    #[serde(default = "default_timeout_ms")]
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"time","source_fingerprint":"be7ae1a601feb34ad42805a5d552efeb1a0e4b2d3aa0fcfeb50d03ea4d66d00e","unstructured":"no"} */ #[serde(default = "default_timeout_ms")]
     pub timeout_ms: u64,
 }
 
@@ -166,7 +166,7 @@ pub enum EmbeddingInputType {
 #[serde(deny_unknown_fields)]
 pub struct EmbedInput {
     pub texts: Vec<String>,
-    /// Retrieval role applied by adapters with native support. Adapters without
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"bf76cab8659764b17fdb99db0914a0c585914161bc8c19d426e56f7af67e8270","unstructured":"unresolved"} */ /// Retrieval role applied by adapters with native support. Adapters without
     /// a corresponding wire field accept the semantic hint but omit it from
     /// their provider request.
     #[serde(default)]
@@ -179,7 +179,7 @@ pub struct EmbedInput {
 pub struct EmbedOutput {
     pub vectors: Vec<Vec<f32>>,
     pub dimensions: u32,
-    /// Requested model from the configuration revision used by this request.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"c8f967bcecfd1fd6fa00a3eedfe71af4972fda405cf682ec44bc2ce18d07477d","unstructured":"yes"} */ /// Requested model from the configuration revision used by this request.
     pub model: String,
     pub provider_model: Option<String>,
     pub provider: EmbeddingProvider,
@@ -190,11 +190,11 @@ pub struct EmbedOutput {
 pub struct ListModelsOutput {
     pub models: Vec<String>,
     pub provider: EmbeddingProvider,
-    /// "provider" for a native model-list response, "configured" when the
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"c4a540579c59b721ebe2b148fedafb825dffd16a1605ebd18ba4af5a88fd825a","unstructured":"yes"} */ /// "provider" for a native model-list response, "configured" when the
     /// provider has no model-list endpoint (Voyage).
     pub source: String,
     pub enumerated: bool,
-    /// Model-list APIs do not prove that every listed model embeds text.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"f09ec25cd832756c49efe5a17d90524150f680db54d902f028926203345a3b22","unstructured":"no"} */ /// Model-list APIs do not prove that every listed model embeds text.
     pub embedding_support_verified: bool,
     pub config_revision: u64,
 }
