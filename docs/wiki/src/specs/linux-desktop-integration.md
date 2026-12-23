@@ -58,11 +58,10 @@ The identity sled answers **who is calling**. The sealed operation, its admitted
 - 9. Testing strategy and release boundaries
 - 10. Assumptions and open questions
 
-## Tasks: 5 of 30 done
+## Tasks: 6 of 30 done
 
 Open tasks (first line of each, up to 20):
 
-- 6. Publish one private proposal for either request origin.
 - 7. Bind the human decision to its live mounted carrier.
 - 8. Complete the confirmation flow across both repositories.
 - 9. Separate receipt recovery from authorized state observation.
@@ -82,4 +81,5 @@ Open tasks (first line of each, up to 20):
 - 23. Package the optional desktop integration for Gnoppix.
 - 24. Seal the four fixed-target local system operations.
 - 25. Define the protected installation baseline and recovery boundary.
+- 26. Implement independent boot enforcement and fresh signed evidence.
 

@@ -7,7 +7,7 @@
 | Path | `crates/_3tched-fs` |
 | Package | `_3tched-fs` |
 | Workspace member | yes |
-| Source lines | 22862 |
+| Source lines | 23065 |
 | Entry | `crates/_3tched-fs/src/lib.rs` |
 
 ## Crate documentation
@@ -46,10 +46,11 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/_3tched-fs/src/model.rs`: Public: FORMAT_VERSION `&str`, enum `StateValueScope`, struct `TypedObjectBlob`, struct `PluginSchema`, struct `FieldSchema`, enum `FieldType`, struct `ReadOnlyCondition`, enum `Constraint`, struct `MethodDecl`, struct `DuplexStreamDecl`, enum `SideEffect`, struct `SignalDecl`, and 3 more.
 - `crates/_3tched-fs/src/mounted.rs`: Direct operation access through the mounted identity namespace. No backend fallback. Public: mod `stop`, BIND_CALL_IOCTL `u32`, CANCEL_CALL_IOCTL `u32`, GUEST_UI_MOUNT `&str`, enum `IdentityMode`, struct `MountedDiagnostic`, struct `BrowserTls`, struct `BrowserCarrier`, struct `DesktopCall`, struct `DesktopReceipt`, struct `MountedNamespace`.
 - `crates/_3tched-fs/src/mounted/desktop.rs`: Restricted desktop guard ABI. Fixed-size little-endian records, no Public: enum `DesktopPhase`, struct `DesktopStatus`, enum `DesktopRefusal`, enum `DesktopRight`, enum `DesktopReport`, enum `DesktopDecision`, enum `DesktopCommand`, struct `DesktopGuard`.
+- `crates/_3tched-fs/src/mounted/proposal.rs`: A human proposal decision travels only on the open browser carrier that
 - `crates/_3tched-fs/src/mounted/stop.rs`: A single private exchange on an existing set_mode call description. Public: SIZE `usize`, REPLY `usize`, SUBMIT `u32`, FINISH `u32`, EXIT `u32`, enum `StopTarget`, enum `StopResult`, fn `request`, fn `response`.
 - `crates/_3tched-fs/src/mounted/tls.rs`: Bind a read of tls.get_connection to the open TLS carrier. The fixed Public: struct `NegotiatedTls`.
 - `crates/_3tched-fs/src/namespace.rs`: Public: ROOT_INO `u64`, enum `MountIdentity`, enum `Surface`, enum `FileSource`, enum `ProjectionTarget`, struct `Namespace`, struct `Node`, enum `NodeKind`, struct `WriteTarget`, fn `encode_component`.
-- `crates/_3tched-fs/src/publication.rs`: Read-only projection. One opened file binds one native caller. No method, Public: NODE `&str`, MAX_DOCUMENT `usize`, fn `binding_tag`, type `PluginPins`, HEARTBEAT `std`, enum `Request`, type `Pending`, trait `Readiness`, trait `Source`, struct `Reader`.
+- `crates/_3tched-fs/src/publication.rs`: Read-only projection. One opened file binds one native caller. No method, Public: NODE `&str`, MAX_DOCUMENT `usize`, fn `binding_tag`, type `PluginPins`, HEARTBEAT `std`, enum `Request`, type `Pending`, trait `Readiness`, enum `CarrierRef`, trait `Source`, struct `Reader`.
 - `crates/_3tched-fs/src/remote_duplex.rs`: Bounded client side of a schema-declared duplex stream over the existing
 - `crates/_3tched-fs/src/source.rs`: Public: DEFAULT_CATALOG_DIR `&str`, DEFAULT_STATE_DIR `&str`, MAX_SNAPSHOT_BYTES `u64`, struct `CommittedPublicValue`, struct `CommittedPublicSnapshot`, fn `verify_pinned_catalog`, fn `read_committed_public_snapshot`, fn `read_committed_public_value`, struct `SourceCatalog`, struct `SourceSnapshot`.
 - `crates/_3tched-fs/src/store.rs`: Public: DEFAULT_STORE_DIR `&str`, MAX_DOCUMENT_BYTES `u64`, struct `StageConflict`, struct `ViewManifest`, struct `Workspace`, struct `ObjectStore`, fn `render_document`, fn `render_arguments`.
