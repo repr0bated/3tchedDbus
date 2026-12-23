@@ -846,12 +846,12 @@
           "repair-adopt"
         ],
         "has_lib": true,
-        "rs_files": 310,
-        "loc": 189162,
-        "tests": 1114,
+        "rs_files": 311,
+        "loc": 189334,
+        "tests": 1117,
         "unsafe_refs": 327,
         "todo": 144,
-        "unwrap_expect": 2732
+        "unwrap_expect": 2744
       }
     },
     {
@@ -937,6 +937,22 @@
         "unsafe_refs": 4,
         "todo": 0,
         "unwrap_expect": 12
+      }
+    },
+    {
+      "id": "crate:op-linux-desktop",
+      "label": "crate",
+      "props": {
+        "path": "crates/op-linux-desktop",
+        "description": "Transport-only provider wire shared by the bridge, the desktop connector and the protected executor",
+        "bins": [],
+        "has_lib": true,
+        "rs_files": 2,
+        "loc": 654,
+        "tests": 5,
+        "unsafe_refs": 0,
+        "todo": 0,
+        "unwrap_expect": 21
       }
     },
     {
@@ -2429,8 +2445,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-23T01:00:44Z",
-        "commit": "43d11b68462f3628f078074b1ea82854ba113652",
+        "generated_at": "2026-12-23T01:15:47Z",
+        "commit": "016ac19bd692feccbb64fa68b175f95d45f24ca0",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -7134,7 +7150,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2519
+        "loc": 2520
       }
     },
     {
@@ -7351,6 +7367,15 @@
         "crate": "op-grpc-bridge",
         "kind": "src",
         "loc": 443
+      }
+    },
+    {
+      "id": "mod:crates/op-grpc-bridge/src/desktop_provider.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-grpc-bridge",
+        "kind": "src",
+        "loc": 113
       }
     },
     {
@@ -7809,7 +7834,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 191
+        "loc": 192
       }
     },
     {
@@ -9718,6 +9743,24 @@
         "crate": "op-jsonrpc",
         "kind": "src",
         "loc": 365
+      }
+    },
+    {
+      "id": "mod:crates/op-linux-desktop/src/lib.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-linux-desktop",
+        "kind": "src",
+        "loc": 5
+      }
+    },
+    {
+      "id": "mod:crates/op-linux-desktop/src/wire.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-linux-desktop",
+        "kind": "src",
+        "loc": 649
       }
     },
     {
@@ -22773,6 +22816,12 @@
     {
       "src": "crate:op-grpc-bridge",
       "rel": "contains",
+      "dst": "mod:crates/op-grpc-bridge/src/desktop_provider.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-grpc-bridge",
+      "rel": "contains",
       "dst": "mod:crates/op-grpc-bridge/src/desktop_resources.rs",
       "props": {}
     },
@@ -24232,6 +24281,14 @@
       "src": "crate:op-grpc-bridge",
       "rel": "depends_on",
       "dst": "crate:op-identity",
+      "props": {
+        "optional": false
+      }
+    },
+    {
+      "src": "crate:op-grpc-bridge",
+      "rel": "depends_on",
+      "dst": "crate:op-linux-desktop",
       "props": {
         "optional": false
       }
@@ -26123,6 +26180,58 @@
       "props": {
         "kind": "normal",
         "req": "^1.6",
+        "optional": false
+      }
+    },
+    {
+      "src": "crate:op-linux-desktop",
+      "rel": "contains",
+      "dst": "mod:crates/op-linux-desktop/src/lib.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-linux-desktop",
+      "rel": "contains",
+      "dst": "mod:crates/op-linux-desktop/src/wire.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-linux-desktop",
+      "rel": "uses_ext",
+      "dst": "ext:base64",
+      "props": {
+        "kind": "normal",
+        "req": "^0.21",
+        "optional": false
+      }
+    },
+    {
+      "src": "crate:op-linux-desktop",
+      "rel": "uses_ext",
+      "dst": "ext:serde",
+      "props": {
+        "kind": "normal",
+        "req": "^1",
+        "optional": false
+      }
+    },
+    {
+      "src": "crate:op-linux-desktop",
+      "rel": "uses_ext",
+      "dst": "ext:serde_json",
+      "props": {
+        "kind": "normal",
+        "req": "^1",
+        "optional": false
+      }
+    },
+    {
+      "src": "crate:op-linux-desktop",
+      "rel": "uses_ext",
+      "dst": "ext:thiserror",
+      "props": {
+        "kind": "normal",
+        "req": "^1",
         "optional": false
       }
     },
@@ -36024,6 +36133,14 @@
       "src": "mod:crates/op-grpc-bridge/src/desktop_policy.rs",
       "rel": "imports",
       "dst": "crate:op-plugins",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-grpc-bridge/src/desktop_provider.rs",
+      "rel": "imports",
+      "dst": "crate:op-linux-desktop",
       "props": {
         "refs": 1
       }
