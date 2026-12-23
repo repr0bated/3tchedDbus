@@ -129,7 +129,8 @@ expected="-rw-r--r-- root/root ./etc/xdg/autostart/op-desktop-agent.desktop
 -rw-r--r-- root/root ./usr/share/dbus-1/system-services/com.threetched.DesktopConnector.service
 -rw-r--r-- root/root ./usr/share/dbus-1/system.d/com.threetched.DesktopConnector.conf
 -rw-r--r-- root/root ./usr/share/doc/op-desktop-agent/provenance.json"
-actual=$(dpkg-deb -c "$deb" | awk '$1 !~ /^d/ {print $1, $2, $6}' | sort)
+expected=$(LC_ALL=C sort <<<"$expected")
+actual=$(dpkg-deb -c "$deb" | awk '$1 !~ /^d/ {print $1, $2, $6}' | LC_ALL=C sort)
 [ "$actual" = "$expected" ] || fail "unexpected package contents:
 $actual"
 [ -z "$(dpkg-deb -c "$deb" | awk '$2 != "root/root"')" ] || fail "an entry is not owned by root"
