@@ -847,11 +847,11 @@
         ],
         "has_lib": true,
         "rs_files": 310,
-        "loc": 189106,
+        "loc": 189128,
         "tests": 1114,
         "unsafe_refs": 327,
         "todo": 144,
-        "unwrap_expect": 2731
+        "unwrap_expect": 2732
       }
     },
     {
@@ -1073,11 +1073,11 @@
         ],
         "has_lib": true,
         "rs_files": 187,
-        "loc": 173077,
-        "tests": 645,
+        "loc": 173217,
+        "tests": 646,
         "unsafe_refs": 23,
         "todo": 1,
-        "unwrap_expect": 1564
+        "unwrap_expect": 1569
       }
     },
     {
@@ -1092,11 +1092,11 @@
         ],
         "has_lib": false,
         "rs_files": 3,
-        "loc": 997,
-        "tests": 3,
+        "loc": 1089,
+        "tests": 4,
         "unsafe_refs": 0,
         "todo": 0,
-        "unwrap_expect": 5
+        "unwrap_expect": 8
       }
     },
     {
@@ -2429,8 +2429,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-23T00:28:52Z",
-        "commit": "c2ecdc2a666d54ccbf6529666bf4de99212839dc",
+        "generated_at": "2026-12-23T00:42:10Z",
+        "commit": "c933ce8617c26eba055894119baac89f702ae540",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -7134,7 +7134,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2500
+        "loc": 2519
       }
     },
     {
@@ -8646,7 +8646,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1406
+        "loc": 1438
       }
     },
     {
@@ -10950,7 +10950,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "bin",
-        "loc": 145
+        "loc": 151
       }
     },
     {
@@ -12291,7 +12291,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 263
+        "loc": 290
       }
     },
     {
@@ -12300,7 +12300,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 297
+        "loc": 434
       }
     },
     {
@@ -12561,7 +12561,7 @@
       "props": {
         "crate": "op-runit-systemctl",
         "kind": "src",
-        "loc": 797
+        "loc": 889
       }
     },
     {
@@ -14642,7 +14642,7 @@
       "label": "plugin",
       "props": {
         "file": "crates/op-plugins/src/state_plugins/service.rs",
-        "line": 262,
+        "line": 289,
         "declared": true,
         "dbus_path": "/org/opdbus/v1/plugins/service"
       }
@@ -35697,7 +35697,7 @@
       "rel": "imports",
       "dst": "crate:op-state-store",
       "props": {
-        "refs": 11
+        "refs": 12
       }
     },
     {
