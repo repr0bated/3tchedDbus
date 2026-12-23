@@ -475,7 +475,7 @@
         ],
         "has_lib": true,
         "rs_files": 37,
-        "loc": 199283,
+        "loc": 199287,
         "tests": 160,
         "unsafe_refs": 39,
         "todo": 6,
@@ -564,11 +564,11 @@
         "bins": [],
         "has_lib": true,
         "rs_files": 20,
-        "loc": 5350,
-        "tests": 48,
+        "loc": 5377,
+        "tests": 49,
         "unsafe_refs": 0,
         "todo": 0,
-        "unwrap_expect": 65
+        "unwrap_expect": 66
       }
     },
     {
@@ -655,7 +655,7 @@
         ],
         "has_lib": true,
         "rs_files": 32,
-        "loc": 12619,
+        "loc": 12620,
         "tests": 57,
         "unsafe_refs": 9,
         "todo": 10,
@@ -976,7 +976,7 @@
         ],
         "has_lib": true,
         "rs_files": 11,
-        "loc": 4498,
+        "loc": 4510,
         "tests": 31,
         "unsafe_refs": 14,
         "todo": 0,
@@ -1205,7 +1205,7 @@
         ],
         "has_lib": true,
         "rs_files": 21,
-        "loc": 10763,
+        "loc": 10882,
         "tests": 104,
         "unsafe_refs": 2,
         "todo": 0,
@@ -2480,8 +2480,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-23T15:53:22Z",
-        "commit": "d2d4ae7c285bafe357b4684a86460352446a0128",
+        "generated_at": "2026-12-23T16:23:23Z",
+        "commit": "95fd784984664564f12d54562c61314f9cd5d6bd",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -2694,7 +2694,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 1518
+        "loc": 1522
       }
     },
     {
@@ -4485,7 +4485,7 @@
       "props": {
         "crate": "op-blob",
         "kind": "src",
-        "loc": 576
+        "loc": 577
       }
     },
     {
@@ -4566,7 +4566,7 @@
       "props": {
         "crate": "op-blob",
         "kind": "src",
-        "loc": 159
+        "loc": 166
       }
     },
     {
@@ -4620,7 +4620,7 @@
       "props": {
         "crate": "op-blob",
         "kind": "test",
-        "loc": 51
+        "loc": 70
       }
     },
     {
@@ -5457,7 +5457,7 @@
       "props": {
         "crate": "op-cognitive",
         "kind": "src",
-        "loc": 802
+        "loc": 803
       }
     },
     {
@@ -9903,7 +9903,7 @@
       "props": {
         "crate": "op-linux-desktop",
         "kind": "src",
-        "loc": 1027
+        "loc": 1039
       }
     },
     {
@@ -13071,7 +13071,7 @@
       "props": {
         "crate": "op-state-store",
         "kind": "src",
-        "loc": 138
+        "loc": 253
       }
     },
     {
@@ -13116,7 +13116,7 @@
       "props": {
         "crate": "op-state-store",
         "kind": "src",
-        "loc": 2643
+        "loc": 2647
       }
     },
     {
@@ -34639,7 +34639,7 @@
       "rel": "imports",
       "dst": "crate:op-state-store",
       "props": {
-        "refs": 23
+        "refs": 24
       }
     },
     {
@@ -34879,7 +34879,7 @@
       "rel": "imports",
       "dst": "crate:op-state-store",
       "props": {
-        "refs": 6
+        "refs": 7
       }
     },
     {
@@ -34927,7 +34927,7 @@
       "rel": "imports",
       "dst": "crate:op-state-store",
       "props": {
-        "refs": 3
+        "refs": 4
       }
     },
     {
