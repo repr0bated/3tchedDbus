@@ -112,7 +112,7 @@ async fn handle(
         })),
         "notifications/initialized" => Ok(json!({})),
         "ping" => Ok(json!({})),
-        "tools/list" => tools_list(&runtime, &scope.actor).await,
+        "tools/list" => tools_list(&runtime, &scope.actor, &alias).await,
         "tools/call" => tools_call(&runtime, &scope, &alias, &params, forma_turn).await,
         "resources/list" => Ok(resources_list()),
         "resources/read" => resources_read(&runtime, &params).await,
@@ -364,7 +364,37 @@ async fn requester_turn(
     }
 }
 
-async fn tools_list(runtime: &Runtime, caller: &VerifiedCaller) -> Result<Value, Fail> {
+/// A user identity's chat agent (every alias but the owner's mode agents)
+/// lists only these granted methods in full, plus `find_methods` and
+/// `call_method`. The gateway writes every listed tool's schema into each
+/// turn's prompt: a user listing all its granted methods sent ~78k tokens per
+/// turn and waited 20–80 s for the first token. Every other granted method
+/// stays callable through `call_method` under the same checks.
+const USER_LISTED: &[(&str, &str)] = &[
+    ("json_render", "list_components"),
+    ("json_render", "get_component_schema"),
+    ("json_render", "build_prompt_surface"),
+    ("jev", "judge"),
+];
+const FIND_TOOL: &str = "find_methods";
+const CALL_TOOL: &str = "call_method";
+const FIND_LIMIT: u64 = 20;
+
+/// Whether this alias gets the short listing (a user identity's agent).
+fn short_listing(alias: &str) -> bool {
+    !OWNER_ALIASES.contains(&alias)
+}
+
+/// One granted sealed method as a tool.
+struct GrantedTool {
+    plugin: String,
+    method: String,
+    args: Value,
+    side_effect: Value,
+}
+
+/// The caller's granted, non-excluded sealed methods, sorted by tool name.
+async fn granted_tools(runtime: &Runtime, caller: &VerifiedCaller) -> Result<Vec<GrantedTool>, Fail> {
     let grants = runtime
         .current_grants(caller)
         .await
@@ -383,14 +413,112 @@ async fn tools_list(runtime: &Runtime, caller: &VerifiedCaller) -> Result<Value,
             if !grants.contains(capability) {
                 continue;
             }
-            tools.push(json!({
-                "name": encode_tool(plugin, method),
-                "inputSchema": declaration.args,
-            }));
+            tools.push(GrantedTool {
+                plugin: plugin.clone(),
+                method: method.clone(),
+                args: declaration.args.clone(),
+                side_effect: serde_json::to_value(&declaration.side_effect).unwrap_or(Value::Null),
+            });
         }
     }
-    tools.sort_by(|left, right| left["name"].as_str().cmp(&right["name"].as_str()));
+    tools.sort_by_cached_key(|tool| encode_tool(&tool.plugin, &tool.method));
+    Ok(tools)
+}
+
+async fn tools_list(runtime: &Runtime, caller: &VerifiedCaller, alias: &str) -> Result<Value, Fail> {
+    let granted = granted_tools(runtime, caller).await?;
+    let short = short_listing(alias);
+    let mut tools: Vec<Value> = granted
+        .iter()
+        .filter(|tool| {
+            !short
+                || USER_LISTED
+                    .iter()
+                    .any(|(plugin, method)| tool.plugin == *plugin && tool.method == *method)
+        })
+        .map(|tool| json!({
+            "name": encode_tool(&tool.plugin, &tool.method),
+            "inputSchema": tool.args,
+        }))
+        .collect();
+    if short {
+        tools.push(json!({
+            "name": FIND_TOOL,
+            "description": "Find the other sealed methods you may call, by words in their plugin and method names (for example \"desktop status\" or \"identity_sled\"). Returns each match's tool name, side effect and argument schema. Call a match with call_method.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "Words to match against plugin and method names." },
+                    "plugin": { "type": "string", "description": "Only methods of this plugin." },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": FIND_LIMIT }
+                },
+                "required": ["query"],
+                "additionalProperties": false
+            },
+        }));
+        tools.push(json!({
+            "name": CALL_TOOL,
+            "description": "Call a sealed method that find_methods returned, by its tool name, with arguments that match its schema.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "tool": { "type": "string", "description": "The tool name from find_methods, <plugin>__<method>." },
+                    "arguments": { "type": "object" }
+                },
+                "required": ["tool"],
+                "additionalProperties": false
+            },
+        }));
+    }
     Ok(json!({ "tools": tools }))
+}
+
+/// `find_methods`: granted methods whose plugin and method names contain the
+/// most query words, best first.
+async fn find_methods(runtime: &Runtime, caller: &VerifiedCaller, arguments: Option<&Value>) -> Result<Value, Fail> {
+    let Some(arguments) = arguments.filter(|value| value.is_object()) else {
+        return Ok(tool_error("find_methods needs a query"));
+    };
+    let Some(query) = arguments.get("query").and_then(Value::as_str) else {
+        return Ok(tool_error("find_methods needs a query"));
+    };
+    let plugin = arguments.get("plugin").and_then(Value::as_str);
+    let limit = arguments
+        .get("limit")
+        .and_then(Value::as_u64)
+        .unwrap_or(FIND_LIMIT)
+        .clamp(1, FIND_LIMIT) as usize;
+    let words: Vec<String> = query
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    let mut matches: Vec<(usize, GrantedTool)> = granted_tools(runtime, caller)
+        .await?
+        .into_iter()
+        .filter(|tool| plugin.is_none_or(|plugin| tool.plugin == plugin))
+        .filter_map(|tool| {
+            let name = format!("{} {}", tool.plugin, tool.method).to_ascii_lowercase();
+            let score = words.iter().filter(|word| name.contains(word.as_str())).count();
+            (score > 0 || (words.is_empty() && plugin.is_some())).then_some((score, tool))
+        })
+        .collect();
+    // Stable sort keeps tool-name order among equal scores.
+    matches.sort_by(|left, right| right.0.cmp(&left.0));
+    let found: Vec<Value> = matches
+        .into_iter()
+        .take(limit)
+        .map(|(_, tool)| json!({
+            "tool": encode_tool(&tool.plugin, &tool.method),
+            "side_effect": tool.side_effect,
+            "input_schema": tool.args,
+        }))
+        .collect();
+    if found.is_empty() {
+        return Ok(tool_result("no granted method matches; try other words", false));
+    }
+    let text = serde_json::to_string(&found).unwrap_or_else(|_| "[]".into());
+    Ok(tool_result(&text, false))
 }
 
 fn excluded(plugin: &str, method: &str) -> bool {
@@ -439,13 +567,27 @@ async fn tools_call(
         .get("name")
         .and_then(Value::as_str)
         .ok_or(Fail::Params)?;
+    // A user's agent reaches its unlisted methods through `find_methods` and
+    // `call_method`; the inner call then takes the same path as a listed tool.
+    let bare = name.strip_prefix(&format!("id_{alias}__")).unwrap_or(name);
+    let (name, arguments) = if short_listing(alias) && bare == FIND_TOOL {
+        return find_methods(runtime, caller, params.get("arguments")).await;
+    } else if short_listing(alias) && bare == CALL_TOOL {
+        let outer = params.get("arguments").filter(|value| value.is_object());
+        let Some(tool) = outer.and_then(|value| value.get("tool")).and_then(Value::as_str) else {
+            return Ok(tool_error("call_method needs a tool name from find_methods"));
+        };
+        (tool, outer.and_then(|value| value.get("arguments")))
+    } else {
+        (name, params.get("arguments"))
+    };
     let Some((plugin, method)) = decode_tool(name, alias) else {
         return Ok(tool_error("unknown tool"));
     };
     if excluded(&plugin, &method) || !granted_method(runtime, caller, &plugin, &method).await {
         return Ok(tool_error("unknown tool"));
     }
-    let arguments = match params.get("arguments") {
+    let arguments = match arguments {
         None => json!({}),
         Some(value) if value.is_object() => value.clone(),
         Some(_) => return Ok(tool_error("invalid arguments")),
