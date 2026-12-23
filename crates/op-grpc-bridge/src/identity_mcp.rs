@@ -416,7 +416,7 @@ async fn granted_tools(runtime: &Runtime, caller: &VerifiedCaller) -> Result<Vec
             tools.push(GrantedTool {
                 plugin: plugin.clone(),
                 method: method.clone(),
-                args: declaration.args.clone(),
+                args: serde_json::to_value(&declaration.args).map_err(|_| Fail::Internal)?,
                 side_effect: serde_json::to_value(&declaration.side_effect).unwrap_or(Value::Null),
             });
         }
