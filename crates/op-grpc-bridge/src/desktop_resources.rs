@@ -20,8 +20,8 @@ pub(crate) const GET_METHOD: &str = "get_own_desktop_resources";
 pub(crate) const CHANGE_METHOD: &str = "change_own_desktop_resources";
 /// The sealed owner read of native app access. It reports and never enables.
 pub(crate) const ACCESS_METHOD: &str = "get_own_desktop_access";
-pub(crate) const NATIVE_READ_CAPABILITY: &str = "cap.desktop.native.read@v1";
-pub(crate) const NATIVE_CONTROL_CAPABILITY: &str = "cap.desktop.native.control@v1";
+pub(crate) const NATIVE_READ_CAPABILITY: &str = op_plugins::state_plugins::media_player::READ;
+pub(crate) const NATIVE_CONTROL_CAPABILITY: &str = op_plugins::state_plugins::media_player::CONTROL;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

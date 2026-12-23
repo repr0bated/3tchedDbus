@@ -997,6 +997,8 @@ impl Drop for ProviderStream {
 
 struct InFlight {
     operation: Uuid,
+    /// Reserved as an effect: egress needs control and read again.
+    control: bool,
     waiting: Option<Waiting>,
 }
 
@@ -1057,7 +1059,7 @@ pub(crate) fn reserve(
     if attached.in_flight.is_some() {
         return Err(Refusal::Busy);
     }
-    attached.in_flight = Some(InFlight { operation, waiting: None });
+    attached.in_flight = Some(InFlight { operation, control, waiting: None });
     reserved.insert(operation, Held {
         carrier: Arc::downgrade(&carrier),
         attachment: attached.id,
@@ -1066,17 +1068,30 @@ pub(crate) fn reserve(
     Ok(Reservation { operation })
 }
 
-/// The entry check for a method that needs the native app provider.
+/// Whether a method declaring this capability needs the native app provider.
+pub(crate) fn is_native(capability: Option<&str>) -> bool {
+    matches!(
+        capability,
+        Some(crate::desktop_resources::NATIVE_CONTROL_CAPABILITY | crate::desktop_resources::NATIVE_READ_CAPABILITY)
+    )
+}
+
+/// The entry check for a method that needs the native app provider: every
+/// capability it needs from current grants, then the channel's one slot.
 pub(crate) fn admit_native(
     caller: &VerifiedCaller,
     capability: Option<&str>,
+    grants: &std::collections::HashSet<String>,
     operation: Uuid,
 ) -> Result<Option<Reservation>, RuntimeError> {
-    let control = match capability {
-        Some(crate::desktop_resources::NATIVE_CONTROL_CAPABILITY) => true,
-        Some(crate::desktop_resources::NATIVE_READ_CAPABILITY) => false,
+    let (control, primary) = match capability {
+        Some(primary @ crate::desktop_resources::NATIVE_CONTROL_CAPABILITY) => (true, primary),
+        Some(primary @ crate::desktop_resources::NATIVE_READ_CAPABILITY) => (false, primary),
         _ => return Ok(None),
     };
+    if !op_plugins::state_plugins::media_player::grants_admit(primary, |held| grants.contains(held)) {
+        return Err(RuntimeError::denied("denied"));
+    }
     reserve(caller, Subprotocol::App, control, operation).map(Some).map_err(|refusal| match refusal {
         Refusal::Busy => RuntimeError::busy(),
         Refusal::Unavailable => RuntimeError::desktop_unavailable(),
@@ -1136,6 +1151,8 @@ pub(crate) enum ExchangeError {
     Unavailable,
     /// Interrupted before anything was sent.
     Cancelled,
+    /// Current grants no longer admit the operation; nothing was sent.
+    Denied,
     /// The record may have reached the provider; its effect is unknown.
     OutcomeUnknown,
 }
@@ -1155,6 +1172,7 @@ pub(crate) async fn exchange(
     operation: Uuid,
     kind: Kind,
     correlation: Correlation,
+    grants: std::collections::HashSet<String>,
     payload: Value,
     deadline: Instant,
 ) -> Result<Map<String, Value>, ExchangeError> {
@@ -1185,6 +1203,16 @@ pub(crate) async fn exchange(
         }
         if held.interrupt.requested.load(Ordering::Acquire) {
             return Err(ExchangeError::Cancelled);
+        }
+        // Rechecked immediately before egress, from grants read for it.
+        let control = attached.in_flight.as_ref().is_some_and(|flight| flight.control);
+        let primary = if control {
+            crate::desktop_resources::NATIVE_CONTROL_CAPABILITY
+        } else {
+            crate::desktop_resources::NATIVE_READ_CAPABILITY
+        };
+        if !op_plugins::state_plugins::media_player::grants_admit(primary, |held| grants.contains(held)) {
+            return Err(ExchangeError::Denied);
         }
         let stream = attached.stream.clone().ok_or(ExchangeError::Unavailable)?;
         let mut body = correlated.clone();
@@ -1400,6 +1428,39 @@ mod tests {
             .unwrap();
         }
 
+        fn granted() -> std::collections::HashSet<String> {
+            [crate::desktop_resources::NATIVE_READ_CAPABILITY, crate::desktop_resources::NATIVE_CONTROL_CAPABILITY]
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        }
+
+        #[tokio::test]
+        async fn egress_rechecks_both_grants() {
+            let caller = caller();
+            let (_carrier, stream, _, _) = attach(&caller, Consent::Control, Default::default());
+            let operation = Uuid::new_v4();
+            let _reservation = reserve(&caller, Subprotocol::App, true, operation).unwrap();
+            let control_only = [crate::desktop_resources::NATIVE_CONTROL_CAPABILITY.to_owned()].into_iter().collect();
+            assert_eq!(
+                exchange(operation, Kind::Request, correlation(), control_only, json!({}), Instant::now() + Duration::from_secs(1)).await,
+                Err(ExchangeError::Denied),
+            );
+            assert!(matches!(stream.read(&mut [0; 8]), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock));
+        }
+
+        #[test]
+        fn admission_needs_both_grants_for_an_effect() {
+            let caller = caller();
+            let (_carrier, _stream, _, _) = attach(&caller, Consent::Control, Default::default());
+            let read_only: std::collections::HashSet<String> =
+                [crate::desktop_resources::NATIVE_READ_CAPABILITY.to_owned()].into_iter().collect();
+            let control = Some(crate::desktop_resources::NATIVE_CONTROL_CAPABILITY);
+            assert!(admit_native(&caller, control, &read_only, Uuid::new_v4()).is_err());
+            assert!(admit_native(&caller, Some("cap.desktop.stream.view@v1"), &granted(), Uuid::new_v4()).unwrap().is_none());
+            assert!(admit_native(&caller, control, &granted(), Uuid::new_v4()).unwrap().is_some());
+        }
+
         fn correlation() -> Correlation {
             Correlation { binding_revision: 9, deadline_ms: 4_000_000_000_000, seal: "seal".into() }
         }
@@ -1418,7 +1479,7 @@ mod tests {
             carrier.end();
             let (_replacement, _new_stream, _, _) = attach(&caller, Consent::Inspect, Default::default());
             let outcome = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap()
-                .block_on(exchange(held, Kind::Request, correlation(), json!({}), Instant::now() + Duration::from_secs(1)));
+                .block_on(exchange(held, Kind::Request, correlation(), granted(), json!({}), Instant::now() + Duration::from_secs(1)));
             assert_eq!(outcome, Err(ExchangeError::Unavailable));
             // Inspection consent never carries control.
             assert_eq!(reserve(&caller, Subprotocol::App, true, Uuid::new_v4()).err(), Some(Refusal::Unavailable));
@@ -1432,7 +1493,7 @@ mod tests {
             let operation = Uuid::new_v4();
             let reservation = reserve(&caller, Subprotocol::App, true, operation).unwrap();
             let pending = tokio::spawn(exchange(
-                operation, Kind::Request, correlation(), json!({"op": "list"}), Instant::now() + Duration::from_secs(5),
+                operation, Kind::Request, correlation(), granted(), json!({"op": "list"}), Instant::now() + Duration::from_secs(5),
             ));
             queued(&stream).await;
             let request = connector.receive(&sent(&stream)).unwrap();
@@ -1460,7 +1521,7 @@ mod tests {
             let (_carrier, stream, mut connector, _) = attach(&caller, Consent::Control, Default::default());
             let operation = Uuid::new_v4();
             let _reservation = reserve(&caller, Subprotocol::App, true, operation).unwrap();
-            let outcome = exchange(operation, Kind::Request, correlation(), json!({}), Instant::now() + Duration::from_millis(30)).await;
+            let outcome = exchange(operation, Kind::Request, correlation(), granted(), json!({}), Instant::now() + Duration::from_millis(30)).await;
             assert_eq!(outcome, Err(ExchangeError::OutcomeUnknown));
             assert_eq!(connector.receive(&sent(&stream)).unwrap().kind, Kind::Request);
             assert_eq!(connector.receive(&sent(&stream)).unwrap().kind, Kind::Cancel);
@@ -1476,14 +1537,14 @@ mod tests {
             let reservation = reserve(&caller, Subprotocol::App, true, early).unwrap();
             assert!(cancel(early));
             assert_eq!(
-                exchange(early, Kind::Request, correlation(), json!({}), Instant::now() + Duration::from_secs(5)).await,
+                exchange(early, Kind::Request, correlation(), granted(), json!({}), Instant::now() + Duration::from_secs(5)).await,
                 Err(ExchangeError::Cancelled),
             );
             drop(reservation);
             let operation = Uuid::new_v4();
             let _reservation = reserve(&caller, Subprotocol::App, true, operation).unwrap();
             let pending = tokio::spawn(exchange(
-                operation, Kind::Request, correlation(), json!({}), Instant::now() + Duration::from_secs(25),
+                operation, Kind::Request, correlation(), granted(), json!({}), Instant::now() + Duration::from_secs(25),
             ));
             queued(&stream).await;
             assert!(cancel(operation));

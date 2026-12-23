@@ -1508,10 +1508,13 @@ impl Runtime {
             // queue and without waiting. The reservation is bound to the live
             // attachment and released when this operation ends, on every path.
             let native = match self.pinned_method(plugin, method) {
-                Ok((_, declaration)) => crate::desktop_provider::admit_native(
-                    &caller, declaration.required_capability.as_deref(), operation_id,
-                )?,
-                Err(_) => None,
+                Ok((_, declaration)) if crate::desktop_provider::is_native(declaration.required_capability.as_deref()) => {
+                    let grants = self.current_grants(&caller).await?;
+                    crate::desktop_provider::admit_native(
+                        &caller, declaration.required_capability.as_deref(), &grants, operation_id,
+                    )?
+                }
+                _ => None,
             };
             self.inner
                 .tracker

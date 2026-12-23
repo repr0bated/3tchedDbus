@@ -139,7 +139,7 @@
   - **Verify:** Simultaneous calls return `busy` for the second, lock/switch/logout and watch loss fence immediately, and old references stay invalid after reconnection. Neither disabling nor disconnecting terminates apps, chat, administration or OS protection.
   - _Requirements: 2.2–2.9, 5.2–5.4, 6.1–6.3, 8.7–8.8_
 
-- [ ] 19. Seal the six typed player operations.
+- [x] 19. Seal the six typed player operations.
   - **After:** 4, 14. **Files:** `P/{media_player,mod}.rs`, `crates/op-plugins/src/default_registry.rs`, `B/{method_contract_admission,desktop_provider}.rs`.
   - **Accept:** Declare `list`, `status`, `pause`, `play`, `raise`, `launch`, distinct `LaunchRef`/`InstanceRef`, typed results and closed `PlayerErrorCode` per design §8. Require `cap.desktop.native.read@v1` for reads and add `cap.desktop.native.control@v1` for effects. Enforce both for effects at discovery, admission and egress. Allow no streamed grant substitution.
   - **Verify:** Seal round trip and pinned declaration mismatch, extra fields, raw addresses/paths/commands, invalid references, duplicate actions, invalid labels, 64 choices versus overflow, control without read and streamed-only permissions. Unsupported bus members never become methods.

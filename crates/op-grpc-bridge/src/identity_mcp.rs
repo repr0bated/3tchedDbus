@@ -410,7 +410,7 @@ async fn granted_tools(runtime: &Runtime, caller: &VerifiedCaller) -> Result<Vec
             let Some(capability) = declaration.required_capability.as_ref() else {
                 continue;
             };
-            if !grants.contains(capability) {
+            if !op_plugins::state_plugins::media_player::grants_admit(capability, |held| grants.contains(held)) {
                 continue;
             }
             tools.push(GrantedTool {
@@ -789,7 +789,9 @@ async fn granted_method(
     declaration
         .required_capability
         .as_ref()
-        .is_some_and(|capability| grants.contains(capability))
+        .is_some_and(|capability| {
+            op_plugins::state_plugins::media_player::grants_admit(capability, |held| grants.contains(held))
+        })
 }
 
 async fn running_turn(

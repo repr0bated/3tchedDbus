@@ -83,7 +83,7 @@ async fn schema(runtime: &Runtime, caller: &VerifiedCaller) -> Result<Value, Rep
             let Some(capability) = declaration.required_capability.as_deref() else {
                 continue;
             };
-            if grants.contains(capability) {
+            if op_plugins::state_plugins::media_player::grants_admit(capability, |held| grants.contains(held)) {
                 methods.push(
                     json!({"name": method.name, "required_capability": capability,
                     "subid": declaration.subid}),

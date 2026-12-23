@@ -139,9 +139,9 @@ pub(crate) fn require_method_grant(
         requested_capability == Some(required),
         "requested capability does not match the sealed method"
     );
+    let held = crate::grant_document::capabilities_for_principal(grants, &claims.principal_id);
     anyhow::ensure!(
-        crate::grant_document::capabilities_for_principal(grants, &claims.principal_id)
-            .contains(required),
+        op_plugins::state_plugins::media_player::grants_admit(required, |capability| held.contains(capability)),
         "principal lacks the required capability"
     );
     Ok((declaration.clone(), pinned.schema_hash))

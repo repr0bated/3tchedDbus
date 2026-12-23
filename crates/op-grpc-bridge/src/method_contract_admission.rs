@@ -287,3 +287,58 @@ fn admit_fixture_method(
         compiled,
     )
 }
+
+#[cfg(test)]
+mod media_player_contract {
+    use super::{validate_admitted_arguments, validate_admitted_output};
+    use op_plugins::state_plugins::media_player::media_player_schema;
+    use serde_json::json;
+
+    #[test]
+    fn the_sealed_player_contract_round_trips_and_refuses_what_it_does_not_declare() {
+        let schema = media_player_schema();
+        let encoded = serde_json::to_value(&schema).unwrap();
+        let sealed: op_state_store::PluginSchema = serde_json::from_value(encoded.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&sealed).unwrap(), encoded);
+        assert!(sealed.validate_capability_closure().ok());
+        let id = uuid::Uuid::new_v4().to_string();
+        let instance = json!({"kind": "instance", "id": id});
+        let status = &sealed.methods["status"];
+        validate_admitted_arguments(status, &json!({"instance": instance})).unwrap();
+        for refused in [
+            json!({"instance": instance, "path": "/usr/bin/player"}),
+            json!({"instance": {"kind": "instance", "id": id, "bus": ":1.42"}}),
+            json!({"instance": {"kind": "launch", "id": id}}),
+            json!({"instance": {"kind": "instance", "id": id.to_uppercase()}}),
+            json!({"instance": {"kind": "instance", "id": "org.mpris.MediaPlayer2.vlc"}}),
+            json!({"command": "playerctl play"}),
+        ] {
+            assert!(validate_admitted_arguments(status, &refused).is_err());
+        }
+        assert!(validate_admitted_arguments(&sealed.methods["launch"], &json!({"application": instance})).is_err());
+        let list = &sealed.methods["list"];
+        validate_admitted_arguments(list, &json!({})).unwrap();
+        assert!(validate_admitted_arguments(list, &json!({"filter": "vlc"})).is_err());
+        let choice = |_| json!({
+            "label": "Player",
+            "target": {"kind": "instance", "id": uuid::Uuid::new_v4().to_string()},
+            "actions": ["status"],
+        });
+        let many = |count: usize| json!({"choices": (0..count).map(choice).collect::<Vec<_>>()});
+        validate_admitted_output(list, &many(64)).unwrap();
+        assert!(validate_admitted_output(list, &many(65)).is_err());
+        let one = |choice: serde_json::Value| json!({"choices": [choice]});
+        for refused in [
+            json!({"label": "", "target": {"kind": "launch", "id": id}, "actions": ["launch"]}),
+            json!({"label": "Player", "target": instance, "actions": ["play", "play"]}),
+            json!({"label": "Player", "target": instance, "actions": ["open_uri"]}),
+            json!({"label": "Player", "target": instance, "actions": ["status"], "exec": "vlc"}),
+        ] {
+            assert!(validate_admitted_output(list, &one(refused)).is_err());
+        }
+        // A declaration that differs from the sealed one is not it.
+        let mut tampered = sealed.methods["status"].clone();
+        tampered.required_capability = Some(op_plugins::state_plugins::media_player::CONTROL.into());
+        assert_ne!(serde_json::to_value(&tampered).unwrap(), serde_json::to_value(status).unwrap());
+    }
+}
