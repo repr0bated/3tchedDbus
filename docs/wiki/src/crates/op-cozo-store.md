@@ -7,11 +7,12 @@
 | Path | `crates/op-cozo-store` |
 | Package | `op-cozo-store` |
 | Workspace member | yes |
-| Source lines | 27844 |
+| Source lines | 28195 |
 | Entry | `crates/op-cozo-store/src/lib.rs` |
 
 ## Binaries
 
+- `cozo-cell-blobs`
 - `desktop-policy`
 - `identity-sled-bind`
 - `identity_sled_bind`
@@ -31,6 +32,7 @@
 
 Each file's first `//!` line and its top-level `pub` items, read from the source.
 
+- `crates/op-cozo-store/src/bin/cozo-cell-blobs.rs`: Portable per-cell recovery envelopes. This is a conversion tool, not a
 - `crates/op-cozo-store/src/bin/desktop-policy.rs`: Operator tool: read or set one human workspace's desktop mode through
 - `crates/op-cozo-store/src/bin/identity_sled_bind.rs`: Bind provisioned identity containers into Cozo: instance JSON + btrfs
 - `crates/op-cozo-store/src/bin/inventory/mod.rs`: Bounded inventory of explicitly supplied prepared bytes, not deployed state. Public: fn `run`.

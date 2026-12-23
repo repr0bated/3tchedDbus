@@ -33,6 +33,14 @@
       }
     },
     {
+      "id": "bin:cozo-cell-blobs",
+      "label": "bin",
+      "props": {
+        "crate": "op-cozo-store",
+        "src": "crates/op-cozo-store/src/bin/cozo-cell-blobs.rs"
+      }
+    },
+    {
       "id": "bin:cozo-ublk",
       "label": "bin",
       "props": {
@@ -711,6 +719,7 @@
         "path": "crates/op-cozo-store",
         "description": "",
         "bins": [
+          "cozo-cell-blobs",
           "desktop-policy",
           "identity-sled-bind",
           "list-genesis",
@@ -721,12 +730,12 @@
           "ublk-block-store"
         ],
         "has_lib": true,
-        "rs_files": 44,
-        "loc": 27986,
-        "tests": 175,
+        "rs_files": 45,
+        "loc": 28337,
+        "tests": 176,
         "unsafe_refs": 10,
         "todo": 2,
-        "unwrap_expect": 501
+        "unwrap_expect": 503
       }
     },
     {
@@ -863,7 +872,7 @@
         ],
         "has_lib": true,
         "rs_files": 314,
-        "loc": 192002,
+        "loc": 192006,
         "tests": 1127,
         "unsafe_refs": 327,
         "todo": 144,
@@ -2464,8 +2473,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-23T05:22:31Z",
-        "commit": "452c54232a8c500707c736ec529d7a767ad5e1b5",
+        "generated_at": "2026-12-23T05:50:24Z",
+        "commit": "ee744692dc0ddf38ded43efd8946305ee4d62de1",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -5805,6 +5814,15 @@
       }
     },
     {
+      "id": "mod:crates/op-cozo-store/src/bin/cozo-cell-blobs.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-cozo-store",
+        "kind": "bin",
+        "loc": 351
+      }
+    },
+    {
       "id": "mod:crates/op-cozo-store/src/bin/desktop-policy.rs",
       "label": "module",
       "props": {
@@ -7403,7 +7421,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1534
+        "loc": 1535
       }
     },
     {
@@ -8231,7 +8249,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 304
+        "loc": 303
       }
     },
     {
@@ -8663,7 +8681,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 744
+        "loc": 748
       }
     },
     {
@@ -15246,6 +15264,12 @@
       "props": {}
     },
     {
+      "src": "bin:cozo-cell-blobs",
+      "rel": "bin_entry",
+      "dst": "mod:crates/op-cozo-store/src/bin/cozo-cell-blobs.rs",
+      "props": {}
+    },
+    {
       "src": "bin:cozo-ublk",
       "rel": "bin_entry",
       "dst": "mod:crates/cozo-ublk/src/main.rs",
@@ -20336,6 +20360,12 @@
     {
       "src": "crate:op-cozo-store",
       "rel": "contains",
+      "dst": "mod:crates/op-cozo-store/src/bin/cozo-cell-blobs.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-cozo-store",
+      "rel": "contains",
       "dst": "mod:crates/op-cozo-store/src/bin/desktop-policy.rs",
       "props": {}
     },
@@ -20586,6 +20616,12 @@
       "props": {
         "optional": false
       }
+    },
+    {
+      "src": "crate:op-cozo-store",
+      "rel": "provides_bin",
+      "dst": "bin:cozo-cell-blobs",
+      "props": {}
     },
     {
       "src": "crate:op-cozo-store",
