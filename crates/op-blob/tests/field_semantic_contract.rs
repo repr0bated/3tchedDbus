@@ -2,7 +2,7 @@ use op_state_store::{MethodDecl,PluginSchema,SideEffect};
 use op_state_store::field_semantic_context::{FieldSemanticClassification,Judgment,FIELD_CONTEXT_EXTENSION};
 
 fn label()->FieldSemanticClassification {
- FieldSemanticClassification{rubric:"fixture-v2".into(),model:"jev-1.16.0".into(),source_fingerprint:"a".repeat(64),semantic_role:"identifier".into(),domain:"identity".into(),direct_pii:Judgment::Unresolved,linkable_pii:Judgment::Unresolved,proprietary_ip:Judgment::No,secret:Judgment::No,restricted:Judgment::Unresolved,unstructured:Judgment::No,evidence_sufficient:Judgment::Unresolved,evidence:vec![],review_required:true,targets:vec![]}
+ FieldSemanticClassification{rubric:"fixture-v2".into(),model:"jev-1.16.0".into(),source_fingerprint:"a".repeat(64),semantic_role:"identifier".into(),domain:"identity".into(),direct_pii:Judgment::Unresolved,linkable_pii:Judgment::Unresolved,proprietary_ip:Judgment::No,secret:Judgment::No,restricted:Judgment::Unresolved,unstructured:Judgment::No,evidence_sufficient:Judgment::Unresolved,evidence:vec![],review_required:true,targets:vec![],routing:None}
 }
 fn schema(annotated:bool)->PluginSchema{
  let mut field=serde_json::json!({"type":"string"});
@@ -31,4 +31,21 @@ fn semantic_annotations_are_sealed_without_changing_existing_state_contract(){
  changed.methods.get_mut("inspect").unwrap().args=simd_json::json!({"type":"object","properties":{"uuid":{"type":"integer"}}});
  let changed=op_blob::try_blobify_plugin_schema("context_fixture",changed).unwrap();
  assert_ne!(op_blob::blob::state_contract_hash(&changed.schema_json).unwrap(),op_blob::blob::state_contract_hash(&old.schema_json).unwrap());
+}
+
+#[test]
+fn routing_context_and_likelihood_scores_survive_seal_without_changing_contract() {
+ use op_state_store::field_semantic_context::{FieldRoutingReview,ReviewContext};
+ let base=op_blob::try_blobify_plugin_schema("context_fixture",schema(false)).unwrap();
+ let mut candidate=schema(false);
+ let mut classification=label();
+ classification.routing=Some(FieldRoutingReview{context:ReviewContext::IdentityAccess,confidence:915,pii:Some([2200,840]),ip:Some([100,921]),decisions:Default::default()});
+ candidate.field_classifications.insert("state#/properties/status".into(),classification.clone());
+ let blob=op_blob::try_blobify_plugin_schema("context_fixture",candidate.clone()).unwrap();
+ assert_eq!(op_blob::blob::state_contract_hash(&base.schema_json).unwrap(),op_blob::blob::state_contract_hash(&blob.schema_json).unwrap());
+ let bytes=blob.seal();
+ let decoded:PluginSchema=serde_json::from_str(op_blob::BlobRef::new(&bytes).unwrap().schema_json()).unwrap();
+ assert_eq!(decoded.field_classifications["state#/properties/status"],classification);
+ candidate.field_classifications.get_mut("state#/properties/status").unwrap().routing.as_mut().unwrap().pii=Some([3001,1000]);
+ assert!(op_blob::try_blobify_plugin_schema("context_fixture",candidate).is_err());
 }

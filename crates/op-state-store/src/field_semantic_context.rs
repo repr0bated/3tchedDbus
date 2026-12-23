@@ -20,6 +20,41 @@ pub struct SourceEvidenceRef {
     pub version_id: String,
 }
 
+/// First-stage Jev context choice, separate from data-sensitivity judgments.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all="snake_case")]
+pub enum ReviewContext {
+    IndustryRecord, WorkflowOperation, ApplicationComponent, CodeSchema,
+    Infrastructure, IdentityAccess, ComplianceAudit, ArbitraryContent,
+    StructuralMetadata, Unknown,
+}
+
+/// Likelihood routing and explicit semantic choice evidence. Scores are
+/// thousandths: likelihood 0..=3000, confidence 0..=1000. This is not a grant
+/// or a claim that regulatory evidence is sufficient.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct FieldRoutingReview {
+    pub context: ReviewContext,
+    pub confidence: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pii: Option<[u16; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ip: Option<[u16; 2]>,
+    /// Axis -> [Choice confidence, semantic support], both in thousandths.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub decisions: BTreeMap<String, [u16; 2]>,
+}
+impl FieldRoutingReview {
+    fn validate(&self)->Result<(),String>{
+        if self.confidence>1000 || [self.pii,self.ip].into_iter().flatten().any(|[s,c]|s>3000||c>1000) ||
+        self.decisions.iter().any(|(axis,[c,s])| !["direct_pii","linkable_pii","proprietary_ip","secret","restricted"].contains(&axis.as_str()) || *c>1000 || *s>3000) {
+            return Err("invalid semantic routing scores".into())
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct FieldSemanticClassification {
@@ -40,6 +75,8 @@ pub struct FieldSemanticClassification {
     /// Exact canonical sealed occurrence paths for a source-owned group.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub targets: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub routing: Option<FieldRoutingReview>,
 }
 
 fn sha(s: &str) -> bool { s.len()==64 && s.bytes().all(|b|b.is_ascii_hexdigit()) }
@@ -60,6 +97,7 @@ impl FieldSemanticClassification {
         if self.evidence_sufficient!=Judgment::Yes && !self.review_required {
             return Err("insufficient evidence requires review".into());
         }
+        if let Some(routing)=&self.routing { routing.validate()?; }
         if self.targets.len()>262_144 || self.targets.iter().any(|t| t.len()>8192 || !t.contains("#/")) {
             return Err("invalid field classification targets".into());
         }

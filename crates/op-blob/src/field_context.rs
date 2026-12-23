@@ -85,7 +85,7 @@ mod tests{
   use op_state_store::field_semantic_context::Judgment;
   let mut s=PluginSchema::builder("fixture").string_field("name",true,"Name").build();
   let pin=crate::blob::state_contract_hash(&serde_json::to_string(&s).unwrap()).unwrap();
-  let label=FieldSemanticClassification{rubric:"v3".into(),model:"jev-1.16.0".into(),source_fingerprint:"a".repeat(64),semantic_role:"identifier".into(),domain:"application".into(),direct_pii:Judgment::Unresolved,linkable_pii:Judgment::Unresolved,proprietary_ip:Judgment::Unresolved,secret:Judgment::Unresolved,restricted:Judgment::Unresolved,unstructured:Judgment::No,evidence_sufficient:Judgment::Unresolved,evidence:vec![],review_required:true,targets:vec!["state#/fields/name".into()]};
+  let label=FieldSemanticClassification{rubric:"v3".into(),model:"jev-1.16.0".into(),source_fingerprint:"a".repeat(64),semantic_role:"identifier".into(),domain:"application".into(),direct_pii:Judgment::Unresolved,linkable_pii:Judgment::Unresolved,proprietary_ip:Judgment::Unresolved,secret:Judgment::Unresolved,restricted:Judgment::Unresolved,unstructured:Judgment::No,evidence_sufficient:Judgment::Unresolved,evidence:vec![],review_required:true,targets:vec!["state#/fields/name".into()],routing:None};
   let make=|label:FieldSemanticClassification, hash:String| {
    let table=BTreeMap::from([(format!("group#{}",label.source_fingerprint),label)]);
    PluginFieldContexts{plugin_id:"fixture",contract_sha256:Box::leak(hash.into_boxed_str()),annotations_json:Box::leak(serde_json::to_string(&table).unwrap().into_boxed_str())}
