@@ -880,11 +880,11 @@
         ],
         "has_lib": true,
         "rs_files": 315,
-        "loc": 192781,
-        "tests": 1132,
+        "loc": 192970,
+        "tests": 1133,
         "unsafe_refs": 327,
         "todo": 144,
-        "unwrap_expect": 2797
+        "unwrap_expect": 2804
       }
     },
     {
@@ -1125,12 +1125,12 @@
           "opblob"
         ],
         "has_lib": true,
-        "rs_files": 191,
-        "loc": 215965,
-        "tests": 657,
+        "rs_files": 192,
+        "loc": 216337,
+        "tests": 661,
         "unsafe_refs": 23,
         "todo": 1,
-        "unwrap_expect": 1608
+        "unwrap_expect": 1613
       }
     },
     {
@@ -2489,8 +2489,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-23T22:47:09Z",
-        "commit": "0b65773d2e788b891bccad0ccb98834fc14d3655",
+        "generated_at": "2026-12-23T22:52:14Z",
+        "commit": "2aa438857f2f2adc811935b6584bbdc9bbd2c7c0",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -7473,7 +7473,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 736
+        "loc": 795
       }
     },
     {
@@ -7995,7 +7995,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 344
+        "loc": 395
       }
     },
     {
@@ -8418,7 +8418,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 741
+        "loc": 751
       }
     },
     {
@@ -8787,7 +8787,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1443
+        "loc": 1487
       }
     },
     {
@@ -8805,7 +8805,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1088
+        "loc": 1113
       }
     },
     {
@@ -12076,6 +12076,15 @@
       }
     },
     {
+      "id": "mod:crates/op-plugins/src/state_plugins/linux_desktop.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-plugins",
+        "kind": "src",
+        "loc": 371
+      }
+    },
+    {
       "id": "mod:crates/op-plugins/src/state_plugins/livelog.rs",
       "label": "module",
       "props": {
@@ -12189,7 +12198,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 185
+        "loc": 186
       }
     },
     {
@@ -14688,6 +14697,16 @@
         "line": 134,
         "declared": true,
         "dbus_path": "/org/opdbus/v1/plugins/large_language_model"
+      }
+    },
+    {
+      "id": "plugin:linux_desktop",
+      "label": "plugin",
+      "props": {
+        "file": "crates/op-plugins/src/state_plugins/linux_desktop.rs",
+        "line": 293,
+        "declared": true,
+        "dbus_path": "/org/opdbus/v1/plugins/linux_desktop"
       }
     },
     {
@@ -29854,6 +29873,12 @@
     {
       "src": "crate:op-plugins",
       "rel": "contains",
+      "dst": "mod:crates/op-plugins/src/state_plugins/linux_desktop.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-plugins",
+      "rel": "contains",
       "dst": "mod:crates/op-plugins/src/state_plugins/livelog.rs",
       "props": {}
     },
@@ -30727,6 +30752,12 @@
       "src": "crate:op-plugins",
       "rel": "registers_plugin",
       "dst": "plugin:large_language_model",
+      "props": {}
+    },
+    {
+      "src": "crate:op-plugins",
+      "rel": "registers_plugin",
+      "dst": "plugin:linux_desktop",
       "props": {}
     },
     {
@@ -36972,7 +37003,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 12
+        "refs": 14
       }
     },
     {
@@ -37172,7 +37203,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 2
+        "refs": 7
       }
     },
     {
@@ -38156,7 +38187,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 2
+        "refs": 3
       }
     },
     {
@@ -38164,7 +38195,7 @@
       "rel": "imports",
       "dst": "crate:op-state-store",
       "props": {
-        "refs": 5
+        "refs": 6
       }
     },
     {
@@ -39924,7 +39955,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 3
+        "refs": 6
       }
     },
     {
@@ -39932,7 +39963,7 @@
       "rel": "imports",
       "dst": "crate:op-state-store",
       "props": {
-        "refs": 4
+        "refs": 5
       }
     },
     {
@@ -43407,6 +43438,28 @@
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/large_language_model.rs",
+      "rel": "imports",
+      "dst": "crate:op-state-store",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/linux_desktop.rs",
+      "rel": "defines_plugin",
+      "dst": "plugin:linux_desktop",
+      "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/linux_desktop.rs",
+      "rel": "imports",
+      "dst": "crate:op-state",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/linux_desktop.rs",
       "rel": "imports",
       "dst": "crate:op-state-store",
       "props": {
