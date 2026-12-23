@@ -163,6 +163,8 @@ pub struct PluginSchema {
     pub display_name: Option<String>,
     #[serde(default)]
     pub fields: BTreeMap<String, FieldSchema>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub field_classifications: BTreeMap<String, op_state_store::field_semantic_context::FieldSemanticClassification>,
     #[serde(default)]
     pub dependencies: Vec<String>,
     #[serde(default)]
@@ -594,6 +596,7 @@ pub fn from_sealed(sealed: op_state_store::PluginSchema) -> Result<PluginSchema>
         description,
         display_name,
         fields,
+        field_classifications,
         public_state,
         field_writes,
         dependencies,
@@ -625,6 +628,7 @@ pub fn from_sealed(sealed: op_state_store::PluginSchema) -> Result<PluginSchema>
         description,
         display_name,
         fields: sealed_fields(fields)?,
+        field_classifications,
         dependencies,
         immutable_paths,
         tags,

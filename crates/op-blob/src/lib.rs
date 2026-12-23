@@ -110,6 +110,29 @@ pub fn try_blobify_plugin_schema_with_identity(
     mut schema: op_state_store::PluginSchema,
     identity: Option<BlobIdentity>,
 ) -> Result<PluginObjectBlob, String> {
+    use op_state_store::field_semantic_context::take_schema_classifications;
+    // Lift producer annotations from method and signal JSON Schema nodes into
+    // the same canonical sealed plugin document, not into a separate registry.
+    fn migrate(node: &mut simd_json::OwnedValue, root: &str, labels: &mut std::collections::BTreeMap<String, op_state_store::field_semantic_context::FieldSemanticClassification>) -> Result<(), String> {
+        let mut raw = serde_json::to_value(&*node).map_err(|_| "invalid schema annotation source".to_string())?;
+        let before = labels.len();
+        take_schema_classifications(&mut raw, root, labels)?;
+        if labels.len() != before {
+            *node = serde_json::from_value(raw).map_err(|_| "invalid normalized schema".to_string())?;
+        }
+        Ok(())
+    }
+    for (key,method) in &mut schema.methods {
+        migrate(&mut method.args, &format!("method_input:{key}#"), &mut schema.field_classifications)?;
+        if let Some(result) = &mut method.returns { migrate(result, &format!("method_result:{key}#"), &mut schema.field_classifications)?; }
+    }
+    for signal in &mut schema.signals {
+        if let Some(payload) = &mut signal.payload { migrate(payload, &format!("signal:{}#",signal.name), &mut schema.field_classifications)?; }
+    }
+    for (path,annotation) in &schema.field_classifications {
+        if path.len()>8192 || !path.contains('#') { return Err("invalid classification root and pointer".into()); }
+        annotation.validate()?;
+    }
     schema.validate_duplex_streams()?;
     for stream in schema.duplex_streams.values() {
         validate_subid(&stream.subid).map_err(|error| {

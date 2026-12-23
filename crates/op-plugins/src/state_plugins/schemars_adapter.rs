@@ -61,7 +61,14 @@ pub fn try_plugin_schema_from_json(
     description: &str,
     root: &JVal,
 ) -> Result<PluginSchema, op_state_store::state_schema_shape::StateSchemaShapeError> {
-    let prepared = op_state_store::state_schema_shape::prepare_state_schema(root)?;
+    let mut raw = root.clone();
+    let mut field_classifications = std::collections::BTreeMap::new();
+    op_state_store::field_semantic_context::take_schema_classifications(
+        &mut raw, "state#", &mut field_classifications,
+    ).map_err(|_| op_state_store::state_schema_shape::StateSchemaShapeError {
+        reason: "invalid field classification metadata",
+    })?;
+    let prepared = op_state_store::state_schema_shape::prepare_state_schema(&raw)?;
     let root = &prepared;
     let defs = root
         .get("$defs")
@@ -112,6 +119,7 @@ pub fn try_plugin_schema_from_json(
         .description(description)
         .build();
     schema.fields = fields;
+    schema.field_classifications = field_classifications;
     schema.subids = subids;
     // Struct-level `#[schemars(extend("x-immutable-paths" = [...]))]` → immutable_paths.
     if let Some(paths) = root.get("x-immutable-paths").and_then(JVal::as_array) {
@@ -854,4 +862,20 @@ mod explicit_exact_record_tests {
         );
         assert!(schema.public_state.is_empty());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn semantic_context_survives_state_adapter_without_promoting_examples() {
+    let fixture=serde_json::json!({
+        "type":"object","properties":{"status":{"type":"string","x-3tched-field-context":{
+          "rubric":"fixture-v2","model":"jev-1.16.0","source_fingerprint":"a".repeat(64),
+          "semantic_role":"status","domain":"software","direct_pii":"unresolved","linkable_pii":"unresolved",
+          "proprietary_ip":"no","secret":"no","restricted":"unresolved","unstructured":"no",
+          "evidence_sufficient":"unresolved","evidence":[],"review_required":true
+        }, "examples":[{"x-3tched-field-context":"instance data is not schema annotation"}]}}
+    });
+    let schema=try_plugin_schema_from_json("context_fixture","1","fixture",&fixture).unwrap();
+    assert_eq!(schema.field_classifications.len(),1);
+    assert_eq!(schema.field_classifications["state#/properties/status"].semantic_role,"status");
 }

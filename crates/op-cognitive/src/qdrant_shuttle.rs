@@ -766,6 +766,7 @@ mod tests {
             description: "Human reviewable reasoning episodes".into(),
             display_name: None,
             fields,
+            field_classifications: Default::default(),
             public_state: Default::default(),
             field_writes: std::collections::HashMap::new(),
             duplex_streams: std::collections::HashMap::new(),

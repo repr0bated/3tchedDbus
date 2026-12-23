@@ -62,6 +62,10 @@ pub fn state_contract_hash(schema_json: &str) -> Result<String, String> {
         .as_object_mut()
         .ok_or("schema json is not an object")?
         .remove("purpose");
+    // Explicit semantic classifications are sealed/auditable metadata, not
+    // state shape or call authority. Method annotation extensions are lifted
+    // into this one root map by the full-schema producer before sealing.
+    value.as_object_mut().expect("checked object").remove("field_classifications");
     let text = serde_json::to_string(&canonicalize_json_object_keys(value))
         .map_err(|error| format!("schema json: {error}"))?;
     let mut hasher = Sha256::new();

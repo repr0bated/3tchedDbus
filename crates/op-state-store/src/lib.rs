@@ -71,3 +71,5 @@ pub struct CanonicalDbExport {
     pub executions: Vec<simd_json::OwnedValue>,
     pub snowball: Vec<simd_json::OwnedValue>,
 }
+
+pub mod field_semantic_context;
