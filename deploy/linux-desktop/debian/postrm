@@ -1,0 +1,26 @@
+#!/bin/sh
+# Removal leaves the protected executor, the host inventory, the guest
+# overlay and the administrator's settings and keys under /etc/op-dbus as
+# they are. A kept revocation record still reads as off. Purge drops it, and
+# a missing record also reads as off with reconciliation required, so any
+# later install starts disabled.
+set -e
+agent=/usr/libexec/op-desktop-agent/op-desktop-agent
+case "$1" in
+    remove|purge)
+        if dpkg-statoverride --list "$agent" >/dev/null; then
+            dpkg-statoverride --remove "$agent"
+        fi
+        if [ -d /run/systemd/system ]; then
+            systemctl daemon-reload
+        fi
+        if [ -S /run/dbus/system_bus_socket ]; then
+            dbus-send --system --type=method_call --dest=org.freedesktop.DBus \
+                /org/freedesktop/DBus org.freedesktop.DBus.ReloadConfig
+        fi
+        ;;
+esac
+if [ "$1" = purge ]; then
+    rm -rf /var/lib/op-desktop-connector
+fi
+exit 0

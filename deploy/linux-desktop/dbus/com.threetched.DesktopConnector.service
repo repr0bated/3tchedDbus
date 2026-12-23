@@ -1,0 +1,7 @@
+# System bus activation: the connector starts only when the desktop agent
+# asks for it, and runs under its own confined systemd unit.
+[D-BUS Service]
+Name=com.threetched.DesktopConnector
+Exec=/bin/false
+User=op-desktop-connector
+SystemdService=op-desktop-connector.service

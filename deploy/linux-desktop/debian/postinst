@@ -1,0 +1,21 @@
+#!/bin/sh
+# Creates the connector account and the agent group, then makes the agent
+# setgid to that group, which is how the connector pins the executable.
+# Never enables or starts the connector and grants no access: access stays
+# off until the desktop owner turns it on locally.
+set -e
+agent=/usr/libexec/op-desktop-agent/op-desktop-agent
+if [ "$1" = configure ]; then
+    systemd-sysusers op-desktop-agent.conf
+    if ! dpkg-statoverride --list "$agent" >/dev/null; then
+        dpkg-statoverride --update --add root op-desktop-agent 2755 "$agent"
+    fi
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload
+    fi
+    if [ -S /run/dbus/system_bus_socket ]; then
+        dbus-send --system --type=method_call --dest=org.freedesktop.DBus \
+            /org/freedesktop/DBus org.freedesktop.DBus.ReloadConfig
+    fi
+fi
+exit 0

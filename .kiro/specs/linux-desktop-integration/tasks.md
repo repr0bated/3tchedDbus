@@ -163,7 +163,7 @@
   - **Verify:** Chat and UI agree on manual resume, read-only status, busy, offline, absent player, ambiguous selection and unknown outcome. Neither streamed nor native input crosses scope. Local rendering and ordinary input remain independent of model and network availability.
   - _Requirements: 2.3–2.3b, 3.1–3.5, 4.1–4.6, 5.1–5.7, 6.1–6.5_
 
-- [ ] 23. Package the optional desktop integration for Gnoppix.
+- [x] 23. Package the optional desktop integration for Gnoppix.
   - **After:** 16–22. **Files:** `D/` agent packaging, XFCE startup, connector unit, bus policy and activation allowlist; `crates/op-linux-desktop/Cargo.toml`.
   - **Accept:** Build `op-desktop-agent` and `op-desktop-connector` for the approved amd64 glibc baseline. Deliver them together in the opt-in `op-desktop-agent` Debian package with authenticated repository metadata. Keep it off by default. Separate service storage, secrets and settings per design. Removal invalidates app access without changing the executor, host inventory or guest overlay.
   - **Verify:** Package contents, owner/modes, wrong architecture, missing verifier, disabled first launch and removal/reinstall. No bundled private keys, automatic consent, privileged app process or hidden desktop.
