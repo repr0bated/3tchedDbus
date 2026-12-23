@@ -570,3 +570,89 @@ fn system_graph_read_contract_never_grants_arbitrary_query_or_refresh() {
         );
     }
 }
+
+/// Explicit integration test: native schema export on staging storage, encode
+/// before placing the bundle on the empty subsidiary filesystem, then recover
+/// and reopen a disposable native DB on staging storage. No live DB is opened.
+#[test]
+#[ignore = "requires OP_CELL_BLOB_TEST_BIN and an isolated OP_CELL_BLOB_TEST_DEST"]
+fn cozo_cell_blob_subsidiary_roundtrip() {
+    use std::process::Command;
+    let bin = std::env::var_os("OP_CELL_BLOB_TEST_BIN").unwrap();
+    let dest = std::env::var_os("OP_CELL_BLOB_TEST_DEST").unwrap();
+    let stage = tempfile::tempdir().unwrap();
+    let store = CozoGraphShuttle::new_in_memory().unwrap();
+    let rows = DataValue::List(vec![DataValue::List(vec![
+        DataValue::Num(Num::Int(9_007_199_254_740_993)),
+        DataValue::Bytes(vec![0, 1, 255]),
+        DataValue::Null,
+        DataValue::List(vec![
+            DataValue::Num(Num::Float(0.25)),
+            DataValue::Num(Num::Float(0.75)),
+        ]),
+        DataValue::List(vec![DataValue::Num(Num::Int(7)), DataValue::from("tuple")]),
+    ])]);
+    run(
+        &store,
+        "?[id,payload,optional,vector,pair] <- $rows :create portable_cell_blob {id:Int => payload:Any,optional:Int?,vector:<F32;2>,pair:(Int,String)}",
+        BTreeMap::from([("rows".into(), rows)]),
+        false,
+    ).unwrap();
+    query(
+        &store,
+        "::index create portable_cell_blob:by_optional {optional}",
+    );
+    query(
+        &store,
+        ":create portable_cell_empty {id:Int => text:String}",
+    );
+    let names = vec!["portable_cell_blob".into(), "portable_cell_empty".into()];
+    let source = archive_from_snapshot(snapshot(&store, &names, true).unwrap()).unwrap();
+    let expected = exported(&store, "portable_cell_blob").rows;
+    let input = stage.path().join("native.json");
+    fs::write(&input, serde_json::to_vec(&source).unwrap()).unwrap();
+    let packed = stage.path().join("cells.blob");
+    let invoke = |args: &[&std::ffi::OsStr]| {
+        let output = Command::new(&bin).args(args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    invoke(&["pack".as_ref(), input.as_os_str(), packed.as_os_str()]);
+    invoke(&["verify".as_ref(), packed.as_os_str()]);
+    // Only after native export, pack and independent verification do we
+    // create disposable files on the new destination.
+    let scratch = tempfile::tempdir_in(dest).unwrap();
+    let placed = scratch.path().join("cells.blob");
+    fs::copy(&packed, &placed).unwrap();
+    File::open(&placed).unwrap().sync_all().unwrap();
+    File::open(scratch.path()).unwrap().sync_all().unwrap();
+    invoke(&["verify".as_ref(), placed.as_os_str()]);
+    let recovered = stage.path().join("recovered.json");
+    invoke(&["unpack".as_ref(), placed.as_os_str(), recovered.as_os_str()]);
+    let archive: RelationArchive =
+        serde_json::from_reader(File::open(&recovered).unwrap()).unwrap();
+    assert_eq!(
+        serde_json::to_value(&archive).unwrap(),
+        serde_json::to_value(&source).unwrap()
+    );
+    let db_path = stage.path().join("restored");
+    {
+        let restored = CozoGraphShuttle::new_persistent(db_path.clone()).unwrap();
+        restore_archive(&restored, &archive).unwrap();
+        assert_eq!(exported(&restored, "portable_cell_blob").rows, expected);
+        assert!(exported(&restored, "portable_cell_empty").rows.is_empty());
+    }
+    {
+        let reopened = CozoGraphShuttle::new_persistent(db_path).unwrap();
+        assert_eq!(exported(&reopened, "portable_cell_blob").rows, expected);
+        let replay = archive_from_snapshot(snapshot(&reopened, &names, true).unwrap()).unwrap();
+        assert_eq!(
+            serde_json::to_value(replay).unwrap(),
+            serde_json::to_value(source).unwrap()
+        );
+    }
+    scratch.close().unwrap();
+}
