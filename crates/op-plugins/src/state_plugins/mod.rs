@@ -70,6 +70,7 @@ pub mod login1;
 pub mod lxd;
 pub mod mail_server;
 pub mod mcp;
+pub mod linux_desktop;
 pub mod media_player;
 pub mod memory_methods;
 pub mod memory_plugin;

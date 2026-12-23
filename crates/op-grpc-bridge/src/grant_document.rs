@@ -19,14 +19,14 @@ pub const GRANT_GROUPS: &[&str] = &[
 /// eligible host route; it never creates one or stands in for a method grant.
 pub const HOST_SERVICE_ACCESS: &str = "cap.service.host.access@v1";
 /// The protected installation guard's enforcement read.
-pub const INSTALLATION_GOVERNANCE_READ: &str = "cap.linux.desktop.governance.read@v1";
+pub const INSTALLATION_GOVERNANCE_READ: &str = op_plugins::state_plugins::linux_desktop::GOVERNANCE_READ;
 /// The only fixed unit a managed installation exposes in V1.
-pub const INSTALLATION_PILOT_UNIT: &str = "gnoppix-local-pilot.service";
+pub const INSTALLATION_PILOT_UNIT: &str = op_plugins::state_plugins::linux_desktop::PILOT_UNIT;
 /// Exact per-action grants on that fixed unit.
 pub const INSTALLATION_UNIT_CAPABILITIES: &[&str] = &[
-    "cap.linux.desktop.service.inspect@v1",
-    "cap.linux.desktop.service.start@v1",
-    "cap.linux.desktop.service.stop@v1",
+    op_plugins::state_plugins::linux_desktop::SERVICE_INSPECT,
+    op_plugins::state_plugins::linux_desktop::SERVICE_START,
+    op_plugins::state_plugins::linux_desktop::SERVICE_STOP,
 ];
 
 /// One closed resource that a principal's exact grant entry may name. Each

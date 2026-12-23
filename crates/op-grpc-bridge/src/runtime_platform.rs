@@ -14,6 +14,7 @@ mod lxd;
 /// Incus creation, retired MCP and listener ownership are integrated separately.
 pub(crate) fn supports(plugin: &str, method: &str) -> bool {
     match plugin {
+        "linux_desktop" => op_plugins::state_plugins::linux_desktop::required_capability(method).is_some(),
         "adc" => method == "get_status",
         "agent_config" => matches!(
             method,
@@ -353,6 +354,9 @@ pub(crate) async fn dispatch(
         .revalidate()
         .await
         .map_err(|error| RuntimeError::denied(error.to_string()))?;
+    if plugin == op_plugins::state_plugins::linux_desktop::PLUGIN {
+        return linux_desktop(ctx, method, args).await;
+    }
     if crate::runtime::guest::supports(plugin) {
         // Consume the admitted location; never fall through to another
         // provider. The guest must still be the same verified subsidiary.
@@ -914,6 +918,46 @@ pub(crate) async fn dispatch(
 
 /// Held from reading committed service observations until their commit.
 static SERVICE_OBSERVATIONS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The managed installation's four operations (R8.10). They consume the
+/// admitted installation as is and never fall back to runit, a guest or the
+/// desktop agent. Only the protected executor performs them, over its own
+/// channel, and only once its fresh enforcement evidence admits it; with no
+/// admitted executor the unit operations are refused before any effect and
+/// the enforcement read reports that no evidence is available.
+async fn linux_desktop(ctx: &BackendContext<'_>, method: &str, args: &Value) -> Result<BackendOutcome, RuntimeError> {
+    use crate::desktop_resources::ActionScope;
+    use op_plugins::state_plugins::linux_desktop::{EmptyInput, EnforcementState, Evidence, LinuxDesktopErrorCode as Code};
+    let refuse = |code: Code| RuntimeError::unsupported_before_effect(code.name());
+    if serde_json::from_value::<EmptyInput>(args.clone()).is_err() {
+        return Err(refuse(Code::InvalidInput));
+    }
+    if !matches!(ctx.resolved.scope, ActionScope::Installation { .. }) {
+        return Err(RuntimeError::denied("execution location changed after admission"));
+    }
+    // Start and stop are disruptive and run only under a consumed, one-use
+    // human confirmation of this exact action.
+    if ctx.declaration.side_effect == op_state_store::SideEffect::Mutation && ctx.resolved.confirmation.is_none() {
+        return Err(RuntimeError::denied("disruptive local action requires a bound confirmation"));
+    }
+    // The same grant, installation, executor revision and resource as admitted.
+    crate::desktop_resources::confirm_unchanged(ctx.runtime, ctx.caller, ctx.resolved, ctx.checkpoint_target, args).await?;
+    let binding_revision = ctx.resolved.binding_revision.ok_or_else(|| refuse(Code::StaleBinding))?;
+    match method {
+        "get_enforcement_state" => {
+            let state = EnforcementState::unmanaged(Evidence::Unavailable, binding_revision);
+            state.validate().map_err(refuse)?;
+            Ok(BackendOutcome {
+                result: serde_json::to_value(state).map_err(|error| RuntimeError::backend(error.into()))?,
+                state: BackendStateUpdate::Unchanged,
+                scope: private_scope(ctx),
+                additional: Vec::new(),
+                guard: None,
+            })
+        }
+        _ => Err(refuse(Code::ExecutorUnavailable)),
+    }
+}
 
 fn ensure_jail_receipt(
     method: &str,

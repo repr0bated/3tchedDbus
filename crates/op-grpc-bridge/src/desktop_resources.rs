@@ -226,6 +226,9 @@ pub(crate) enum ActionScope {
     Guest { native_uuid: String },
     /// This host. `host_id` is set exactly when a host resource was resolved.
     Host { host_id: Option<String> },
+    /// The owner's managed installation, reached only through its protected
+    /// executor at this executor binding revision.
+    Installation { installation_id: String, executor_revision: u64 },
 }
 
 /// The private, immutable admission decision for one operation. It is built
@@ -303,6 +306,9 @@ pub(crate) async fn resolve_action(
         resources_revision: None,
         confirmation: None,
     };
+    if action.plugin == op_plugins::state_plugins::linux_desktop::PLUGIN {
+        return resolve_installation(runtime, caller, target, action).await;
+    }
     if !routed(&action.plugin) {
         return Ok(action);
     }
@@ -323,16 +329,36 @@ pub(crate) async fn resolve_action(
     let resource = requested_host_service(&host_id, args).ok_or_else(refused)?;
     let (grants, _) = runtime.current_effective_grants(caller).await?;
     let now = chrono::Utc::now().timestamp();
-    // A delegated executor never widens authority: the resource is the
-    // requester's own binding, and both the requester's and the executor's
-    // current grants must admit it at the same revision.
-    let (resources, requester_grants) = match &target.attribution {
-        None => (
-            read_own(runtime.identity_store().clone(), caller)
-                .await
-                .map_err(|_| refused())?,
-            None,
-        ),
+    let (resources, requester_grants) = owner_resources(runtime, caller, target).await.ok_or_else(refused)?;
+    let revision = admit_for_both(
+        &grants,
+        requester_grants.as_ref(),
+        &resources,
+        crate::grant_document::HOST_SERVICE_ACCESS,
+        &resource,
+        now,
+    )
+    .ok_or_else(refused)?;
+    action.scope = ActionScope::Host {
+        host_id: Some(host_id),
+    };
+    action.resource = Some(resource);
+    action.binding_revision = Some(revision);
+    action.resources_revision = Some(resources.revision);
+    Ok(action)
+}
+
+/// The resources the action acts on and, under delegation, the requester's
+/// own grants. A delegated executor never widens authority: the resource is
+/// the requester's own binding, and both the requester's and the executor's
+/// current grants must admit it at the same revision. None on any failure.
+async fn owner_resources(
+    runtime: &crate::runtime::Runtime,
+    caller: &VerifiedCaller,
+    target: &crate::runtime::CheckpointTarget,
+) -> Option<(DesktopResources, Option<EffectiveGrants>)> {
+    match &target.attribution {
+        None => Some((read_own(runtime.identity_store().clone(), caller).await.ok()?, None)),
         Some(attribution) => {
             let owner = DesktopResourceOwner {
                 session_id: attribution.requestor_session_id.clone(),
@@ -353,32 +379,64 @@ pub(crate) async fn resolve_action(
                 ))
             })
             .await
-            .map_err(|_| refused())?
-            .map_err(|_| refused())?
+            .ok()?
+            .ok()
         }
-    };
-    let revision = admit(
-        &grants,
-        &resources,
-        crate::grant_document::HOST_SERVICE_ACCESS,
-        &resource,
-        now,
-    )
-    .ok_or_else(refused)?;
-    if let Some(requester) = &requester_grants
-        && admit(
-            requester,
-            &resources,
-            crate::grant_document::HOST_SERVICE_ACCESS,
-            &resource,
-            now,
-        ) != Some(revision)
-    {
+    }
+}
+
+/// The executor's (caller's) admission, and the requester's at the same
+/// revision when one delegated the call.
+fn admit_for_both(
+    grants: &EffectiveGrants,
+    requester: Option<&EffectiveGrants>,
+    resources: &DesktopResources,
+    capability: &str,
+    resource: &GrantedResource,
+    now: i64,
+) -> Option<u64> {
+    let revision = admit(grants, resources, capability, resource, now)?;
+    match requester {
+        Some(requester) if admit(requester, resources, capability, resource, now) != Some(revision) => None,
+        _ => Some(revision),
+    }
+}
+
+/// A `linux_desktop` operation acts on the owner's one enabled installation:
+/// the guard for the enforcement read, the approved unit for the other
+/// three. It needs the exact method grant on that resource at its current
+/// binding revision and an enabled executor role naming the approved unit.
+/// The arguments select nothing; the binding is the only source.
+async fn resolve_installation(
+    runtime: &crate::runtime::Runtime,
+    caller: &VerifiedCaller,
+    target: &crate::runtime::CheckpointTarget,
+    mut action: ResolvedAction,
+) -> Result<ResolvedAction, crate::runtime::RuntimeError> {
+    use op_plugins::state_plugins::linux_desktop::{PILOT_UNIT, required_capability, targets_unit};
+    let refused = || crate::runtime::RuntimeError::denied("the managed installation is not available to this caller");
+    let capability = required_capability(&action.method).ok_or_else(refused)?;
+    // A subsidiary has no installation of its own and never reaches its owner's.
+    if crate::runtime::subsidiary::caller_scope(runtime, caller).await?.is_some() {
         return Err(refused());
     }
-    action.scope = ActionScope::Host {
-        host_id: Some(host_id),
+    let (grants, _) = runtime.current_effective_grants(caller).await?;
+    let now = chrono::Utc::now().timestamp();
+    let (resources, requester_grants) = owner_resources(runtime, caller, target).await.ok_or_else(refused)?;
+    let (installation, executor) = resources.role(DesktopRole::Executor).ok_or_else(refused)?;
+    if executor.unit.as_deref() != Some(PILOT_UNIT) {
+        return Err(refused());
+    }
+    let installation_id = installation.installation_id.clone();
+    let executor_revision = executor.binding_revision;
+    let resource = if targets_unit(&action.method) {
+        GrantedResource::InstallationUnit { installation_id: installation_id.clone(), unit: PILOT_UNIT.to_owned() }
+    } else {
+        GrantedResource::InstallationGuard { installation_id: installation_id.clone() }
     };
+    let revision = admit_for_both(&grants, requester_grants.as_ref(), &resources, capability, &resource, now)
+        .ok_or_else(refused)?;
+    action.scope = ActionScope::Installation { installation_id, executor_revision };
     action.resource = Some(resource);
     action.binding_revision = Some(revision);
     action.resources_revision = Some(resources.revision);
@@ -425,6 +483,7 @@ pub(crate) fn proposal_action(
         ActionScope::Owner => ("owner", None),
         ActionScope::Guest { native_uuid } => ("guest", Some(native_uuid.clone())),
         ActionScope::Host { host_id } => ("host", host_id.clone()),
+        ActionScope::Installation { installation_id, .. } => ("installation", Some(installation_id.clone())),
     };
     Ok(op_plugins::state_plugins::gemma_brain::workspace::UiProposalAction {
         plugin: action.plugin.clone(),

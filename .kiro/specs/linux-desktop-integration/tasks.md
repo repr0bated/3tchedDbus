@@ -189,7 +189,7 @@
 
 ## C. Managed Linux — mandatory for V1, independent of the app package
 
-- [ ] 24. Seal the four fixed-target local system operations.
+- [x] 24. Seal the four fixed-target local system operations.
   - **After:** 3–5, 9. **Files:** `P/{linux_desktop,mod}.rs`, `crates/op-plugins/src/default_registry.rs`, `B/{method_contract_admission,runtime_platform,desktop_resources}.rs`.
   - **Accept:** Implement the exact R8.10 `{}` inputs, four primary grants, typed errors and `EnforcementState`, `LocalServiceState`, `LocalServiceAction` results. Require the matching guard or installation-unit row and executor revision. Only `gnoppix-local-pilot.service` is eligible. No mutation result includes process details. Keep dispatch closed without an admitted executor.
   - **Verify:** Isolate the two reads, then combine them; neither permits start/stop. Reject extra unit, machine, arguments, force, arbitrary verb, host grant or native grant. Missing evidence cannot produce `managed=true`.

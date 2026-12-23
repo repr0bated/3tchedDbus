@@ -342,3 +342,54 @@ mod media_player_contract {
         assert_ne!(serde_json::to_value(&tampered).unwrap(), serde_json::to_value(status).unwrap());
     }
 }
+
+#[cfg(test)]
+mod linux_desktop_contract {
+    use super::{validate_admitted_arguments, validate_admitted_output};
+    use op_plugins::state_plugins::linux_desktop::{PILOT_UNIT, linux_desktop_schema};
+    use serde_json::json;
+
+    #[test]
+    fn the_sealed_installation_contract_takes_nothing_and_names_only_the_fixed_unit() {
+        let schema = linux_desktop_schema();
+        let encoded = serde_json::to_value(&schema).unwrap();
+        let sealed: op_state_store::PluginSchema = serde_json::from_value(encoded.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&sealed).unwrap(), encoded);
+        assert!(sealed.validate_capability_closure().ok());
+        for (name, method) in &sealed.methods {
+            validate_admitted_arguments(method, &json!({})).unwrap();
+            for refused in [
+                json!({"unit": PILOT_UNIT}),
+                json!({"unit": "sshd.service"}),
+                json!({"machine": "gnoppix-dev"}),
+                json!({"force": true}),
+                json!({"command": "systemctl restart"}),
+                json!({"arguments": ["--now"]}),
+            ] {
+                assert!(validate_admitted_arguments(method, &refused).is_err(), "{name} took {refused}");
+            }
+        }
+        let enforcement = &sealed.methods["get_enforcement_state"];
+        validate_admitted_output(enforcement, &json!({"managed": false, "evidence": "unavailable", "binding_revision": 2})).unwrap();
+        assert!(validate_admitted_output(enforcement, &json!({"managed": true, "evidence": "trusted", "binding_revision": 2})).is_err());
+        let inspect = &sealed.methods["inspect_service"];
+        validate_admitted_output(inspect, &json!({"unit": PILOT_UNIT, "active_state": "active", "sub_state": "running"})).unwrap();
+        for refused in [
+            json!({"unit": "sshd.service", "active_state": "active", "sub_state": "running"}),
+            json!({"unit": PILOT_UNIT, "active_state": "active", "sub_state": "running", "main_pid": 7}),
+        ] {
+            assert!(validate_admitted_output(inspect, &refused).is_err());
+        }
+        let start = &sealed.methods["start_service"];
+        validate_admitted_output(start, &json!({"action": "start", "disposition": "accepted"})).unwrap();
+        for refused in [
+            json!({"action": "start", "disposition": "accepted", "active_state": "active"}),
+            json!({"action": "start", "disposition": "done"}),
+            json!({"action": "restart", "disposition": "accepted"}),
+        ] {
+            assert!(validate_admitted_output(start, &refused).is_err());
+        }
+        // The grant document's resource rows use the plugin's own names.
+        assert_eq!(crate::grant_document::INSTALLATION_PILOT_UNIT, PILOT_UNIT);
+    }
+}
