@@ -1,13 +1,24 @@
 #!/bin/sh
 # Removal leaves the protected executor, the host inventory, the guest
 # overlay and the administrator's settings and keys under /etc/op-dbus as
-# they are. A kept revocation record still reads as off. Purge drops it, and
+# they are. The mount points go, and fuse.conf loses user_allow_other only if
+# this package added it. A kept revocation record still reads as off. Purge drops it, and
 # a missing record also reads as off with reconciliation required, so any
 # later install starts disabled.
 set -e
 agent=/usr/libexec/op-desktop-agent/op-desktop-agent
+fuse=/etc/fuse.conf
+marker=/var/lib/op-desktop-agent/fuse-user-allow-other
 case "$1" in
     remove|purge)
+        rmdir /run/mounts/3tchedFS /run/mounts/threetched 2>/dev/null || true
+        if [ -e "$marker" ]; then
+            if [ -f "$fuse" ]; then
+                sed -i '/^# Added by op-desktop-agent for its identity mount\.$/{N;/\nuser_allow_other$/d}' "$fuse"
+            fi
+            rm -f "$marker"
+            rmdir /var/lib/op-desktop-agent 2>/dev/null || true
+        fi
         if dpkg-statoverride --list "$agent" >/dev/null; then
             dpkg-statoverride --remove "$agent"
         fi

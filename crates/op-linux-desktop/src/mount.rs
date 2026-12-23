@@ -189,12 +189,26 @@ struct Attached {
     proof: u64,
 }
 
+/// The views the mount projects. The door pins a view per connection, so a
+/// new connection, or a view the identity replaced, is replicated again.
+#[derive(Default)]
+struct Pins {
+    /// Bumped each time the views are pinned again, so requests refused at
+    /// the same time replicate once, not once each.
+    round: u64,
+    views: HashMap<i32, (ObjectStore, String)>,
+}
+
 /// One proven connection to the identity's door, shared by both surfaces.
 pub struct Remote {
     client: Client,
     link: Arc<Mutex<Link>>,
     keys: Keys,
     attached: tokio::sync::Mutex<Option<Attached>>,
+    pins: tokio::sync::Mutex<Pins>,
+    /// Signalled when the identity's view of a projected surface is no
+    /// longer the one mounted; the mount then remounts the new view.
+    changed: tokio::sync::Notify,
     runtime: tokio::runtime::Handle,
 }
 
@@ -219,6 +233,8 @@ impl Remote {
             link,
             keys,
             attached: tokio::sync::Mutex::new(None),
+            pins: tokio::sync::Mutex::new(Pins::default()),
+            changed: tokio::sync::Notify::new(),
             runtime: tokio::runtime::Handle::current(),
         });
         remote.attach(None).await?;
@@ -286,7 +302,7 @@ impl Remote {
     /// One request on a proven connection. A connection the door has not seen
     /// attach answers UNAUTHENTICATED before doing anything, so that request
     /// is repeated once after attaching again.
-    async fn invoke<T, F, Fut>(&self, request: F) -> Result<T, Status>
+    async fn attached<T, F, Fut>(&self, request: &F) -> Result<T, Status>
     where
         F: Fn(Client) -> Fut,
         Fut: Future<Output = Result<tonic::Response<T>, Status>>,
@@ -301,6 +317,56 @@ impl Remote {
             other => other,
         }
         .map(tonic::Response::into_inner)
+    }
+
+    /// One request on a proven connection with the mounted views pinned. A
+    /// method reference the door cannot match to this connection's views
+    /// answers ABORTED before any effect: the views are replicated on this
+    /// connection again, and the request is repeated once if none of them
+    /// changed. A changed view is left to the mount to remount.
+    async fn invoke<T, F, Fut>(&self, request: F) -> Result<T, Status>
+    where
+        F: Fn(Client) -> Fut,
+        Fut: Future<Output = Result<tonic::Response<T>, Status>>,
+    {
+        let round = self.pins.lock().await.round;
+        match self.attached(&request).await {
+            Err(status) if status.code() == Code::Aborted => {
+                if self.repin(round).await.map_err(|error| Status::aborted(format!("{error:#}")))? {
+                    self.attached(&request).await
+                } else {
+                    Err(status)
+                }
+            }
+            other => other,
+        }
+    }
+
+    /// Replicates every mounted surface on the open connection again, unless
+    /// another request already did since `round`. True when every view is
+    /// still the one mounted.
+    async fn repin(&self, round: u64) -> Result<bool> {
+        let mut pins = self.pins.lock().await;
+        if pins.round == round {
+            let views: Vec<(i32, ObjectStore, String)> =
+                pins.views.iter().map(|(code, (store, id))| (*code, store.clone(), id.clone())).collect();
+            for (code, store, mounted) in views {
+                let view = self.fetch(code, &store).await?;
+                if view.view_id != mounted {
+                    tracing::info!(surface = code, "the identity's view changed; remounting");
+                    self.changed.notify_one();
+                    return Ok(false);
+                }
+            }
+            pins.round += 1;
+        }
+        Ok(true)
+    }
+
+    /// Waits until the identity's view of a mounted surface is replaced. A
+    /// change seen before the wait began is not lost.
+    pub async fn view_changed(&self) {
+        self.changed.notified().await;
     }
 
     /// The same request, run on the connection's own runtime so it can be
@@ -320,8 +386,18 @@ impl Remote {
     /// store's current pointer is not moved; the mount pins the returned view.
     pub async fn replicate(&self, surface: Surface, store: &ObjectStore) -> Result<ViewManifest> {
         let code = surface_code(surface) as i32;
+        let view = self.fetch(code, store).await?;
+        let mut pins = self.pins.lock().await;
+        pins.views.insert(code, (store.clone(), view.view_id.clone()));
+        pins.round += 1;
+        Ok(view)
+    }
+
+    /// One GetView on the open connection, imported and checked; this pins
+    /// that view for the connection at the door.
+    async fn fetch(&self, code: i32, store: &ObjectStore) -> Result<ViewManifest> {
         let bundle = self
-            .invoke(|mut client| async move { client.get_view(proto::ViewRequest { surface: code }).await })
+            .attached(&|mut client: Client| async move { client.get_view(proto::ViewRequest { surface: code }).await })
             .await
             .map_err(|status| anyhow!("the identity did not send its view: {}", status.message()))?;
         let mut total = bundle.view_body.len();
@@ -479,6 +555,11 @@ impl LocalExecutor for RemoteExecutor {
                 Ok(Ok(outcome)) => outcome_result(outcome),
                 Ok(Err(status)) if status.code() == Code::Unauthenticated => Err(CallError::Refused(format!(
                     "the identity did not accept this connection: {}",
+                    status.message()
+                ))),
+                // Refused before any effect: the mount is being refreshed.
+                Ok(Err(status)) if status.code() == Code::Aborted => Err(CallError::Refused(format!(
+                    "the identity's view changed; the mount is remounting it: {}",
                     status.message()
                 ))),
                 Ok(Err(status)) => Err(CallError::OutcomeUnknown(format!(

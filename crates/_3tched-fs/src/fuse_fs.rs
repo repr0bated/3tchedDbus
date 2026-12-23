@@ -401,6 +401,10 @@ pub struct TypedFuse {
     uid: u32,
     gid: u32,
     call_owner_uid: u32,
+    /// Only the call owner (and root) may enter the mount: its root directory
+    /// is the owner's alone. Set for a container-bound mount delegated to one
+    /// local account.
+    private_owner: bool,
     route: Option<CallRoute>,
     budget: Arc<Budget>,
     slots: Arc<Budget>,
@@ -500,6 +504,7 @@ impl TypedFuse {
             uid,
             gid: unsafe { libc::getgid() },
             call_owner_uid: uid,
+            private_owner: false,
             route,
             budget: Arc::new(Budget::default()),
             slots: Arc::new(Budget::default()),
@@ -557,6 +562,24 @@ impl TypedFuse {
             .declare_local_owner(uid, (self.uid != uid).then_some(self.uid));
         Ok(self)
     }
+    /// Delegates a container-bound mount to one local account. The hosting
+    /// process holds the identity and shares its own authority with that
+    /// account alone: the account owns the call files, and the root
+    /// directory admits only it, so nobody else on the machine can read the
+    /// mount or call through it. Any other route keeps the root-only rule of
+    /// `with_call_owner_uid`.
+    pub fn with_private_owner(mut self, uid: u32) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            matches!(self.route, Some(CallRoute::Local(_))),
+            "only a container-bound mount can be delegated to one local owner"
+        );
+        anyhow::ensure!(uid != 0, "a delegated mount's owner cannot be root");
+        self.call_owner_uid = uid;
+        self.private_owner = true;
+        self.namespace
+            .declare_local_owner(uid, (self.uid != uid).then_some(self.uid));
+        Ok(self)
+    }
     /// Publish only a single host runtime directory component on a bound view.
     pub fn with_runtime_directory(mut self, name: String) -> anyhow::Result<Self> {
         anyhow::ensure!(
@@ -604,6 +627,9 @@ impl TypedFuse {
     }
     fn attr(&self, node: &Node, size: Option<u64>) -> Result<FileAttr, i32> {
         let (kind, size, perm, nlink) = match &node.kind {
+            NodeKind::Directory if self.private_owner && node.ino == crate::namespace::ROOT_INO => {
+                (FileType::Directory, 0, 0o500, 2)
+            }
             NodeKind::Directory => (FileType::Directory, 0, 0o555, 2),
             NodeKind::File(crate::namespace::FileSource::Publications) => (FileType::RegularFile, 0, 0o400, 1),
             NodeKind::File(_) | NodeKind::LiveFile { .. } => (
@@ -636,7 +662,10 @@ impl TypedFuse {
             kind,
             perm,
             nlink,
-            uid: if node_writable(node) || self.is_publication(node.ino) {
+            uid: if node_writable(node)
+                || self.is_publication(node.ino)
+                || (self.private_owner && node.ino == crate::namespace::ROOT_INO)
+            {
                 self.call_owner_uid
             } else {
                 self.uid
@@ -2887,6 +2916,43 @@ mod tests {
         } else {
             assert!(fs.with_call_owner_uid(owner).is_err());
         }
+    }
+    #[test]
+    fn private_owner_is_only_for_bound_mounts_and_closes_the_root() {
+        struct Refuses;
+        impl LocalExecutor for Refuses {
+            fn authorize(&self, _plugin: &str, _method: &str, _declaration: &crate::model::MethodDecl) -> Result<(), CallError> {
+                Ok(())
+            }
+            fn call<'a>(
+                &'a self,
+                _plugin_id: &'a str,
+                _method_name: &'a str,
+                _method: &'a crate::model::MethodDecl,
+                _arguments: Value,
+                _operation_id: &'a str,
+            ) -> std::pin::Pin<Box<dyn Future<Output = Result<Value, CallError>> + Send + 'a>> {
+                Box::pin(async { Err(CallError::Refused("not in this test".into())) })
+            }
+        }
+        let (_bus, bus) = call_fixture();
+        assert!(bus.with_private_owner(4242).is_err());
+        let (_root, bound) = call_fixture_with(CallRoute::Local(Arc::new(Refuses)));
+        assert!(bound.with_private_owner(0).is_err());
+        let (_directory, bound) = call_fixture_with(CallRoute::Local(Arc::new(Refuses)));
+        let daemon_uid = bound.uid;
+        let owner = daemon_uid.wrapping_add(7);
+        let mut fs = bound.with_private_owner(owner).unwrap();
+        let root = fs.attr(fs.namespace.node(ROOT_INO).unwrap(), None).unwrap();
+        assert_eq!((root.uid, root.perm), (owner, 0o500));
+        let plugins = fs.namespace.lookup(ROOT_INO, OsStr::new("plugins")).unwrap().clone();
+        assert_eq!(fs.attr(&plugins, None).unwrap().perm, 0o555);
+        let ino = method_node(&fs, "call").ino;
+        assert_eq!(fs.attr(method_node(&fs, "call"), None).unwrap().uid, owner);
+        assert!(fs.open_handle(ino, libc::O_RDWR, owner).is_ok());
+        assert_eq!(fs.open_handle(ino, libc::O_RDWR, owner.wrapping_add(1)).err(), Some(EACCES));
+        fs.refresh_namespace().unwrap();
+        assert_eq!(fs.namespace.local_call_owner_uid, Some(owner));
     }
     #[test]
     fn bus_binding_refusal_is_terminal_before_plugin_execution() {

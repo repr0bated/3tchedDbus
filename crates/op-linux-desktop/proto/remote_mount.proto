@@ -15,6 +15,12 @@
 // another connection. Every other method on a connection that has not
 // attached answers UNAUTHENTICATED before it does anything, and only then;
 // the mount attaches again and repeats the request once.
+//
+// A view is pinned per connection by GetView. A method reference to a surface
+// this connection has not replicated, to another view, or to a view the
+// identity has since replaced answers ABORTED before it does anything; the
+// mount replicates on this connection again and repeats the request once if
+// the view is unchanged, or remounts the new view.
 syntax = "proto3";
 
 package threetched.mount.v1;

@@ -1,6 +1,6 @@
 #!/bin/bash
-# Build the opt-in op-desktop-agent Debian package (graphical agent and
-# confined connector) for the approved Gnoppix amd64 glibc baseline, check
+# Build the opt-in op-desktop-agent Debian package (graphical agent, confined
+# connector and identity mount) for the approved Gnoppix amd64 glibc baseline, check
 # it, and, given a signing key, publish authenticated repository metadata.
 #
 #   package.sh --glibc-baseline X.Y --out DIR [--sign-key KEY --suite NAME]
@@ -35,7 +35,7 @@ root=$(git -C "$here" rev-parse --show-toplevel)
 cd "$root"
 pkg=op-desktop-agent
 target=x86_64-unknown-linux-gnu
-sources=(Cargo.toml Cargo.lock crates/op-linux-desktop deploy/linux-desktop)
+sources=(Cargo.toml Cargo.lock crates/op-linux-desktop crates/_3tched-fs deploy/linux-desktop)
 
 # The provenance names one commit, so what is packaged must be exactly it.
 git diff --quiet HEAD -- "${sources[@]}" || fail "the packaged sources have uncommitted changes"
@@ -61,7 +61,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 stage=$work/$pkg
 needed_glibc=2.0
-for bin in op-desktop-agent op-desktop-connector; do
+for bin in op-desktop-agent op-desktop-connector op-desktop-mount; do
     file=$bindir/$bin
     header=$(readelf -h "$file")
     grep -q 'Class:.*ELF64' <<<"$header" && grep -q 'Machine:.*X86-64' <<<"$header" \
@@ -81,6 +81,8 @@ for bin in op-desktop-agent op-desktop-connector; do
     strip --strip-unneeded "$stage/usr/libexec/$pkg/$bin"
 done
 install -D -m 0644 "$here/systemd/op-desktop-connector.service" "$stage/usr/lib/systemd/system/op-desktop-connector.service"
+install -D -m 0644 "$here/systemd/op-desktop-mount.service" "$stage/usr/lib/systemd/system/op-desktop-mount.service"
+install -D -m 0644 "$here/tmpfiles/op-desktop-mount.conf" "$stage/usr/lib/tmpfiles.d/op-desktop-mount.conf"
 install -D -m 0644 "$here/sysusers/op-desktop-agent.conf" "$stage/usr/lib/sysusers.d/op-desktop-agent.conf"
 install -D -m 0644 "$here/dbus/com.threetched.DesktopConnector.conf" "$stage/usr/share/dbus-1/system.d/com.threetched.DesktopConnector.conf"
 install -D -m 0644 "$here/dbus/com.threetched.DesktopConnector.service" "$stage/usr/share/dbus-1/system-services/com.threetched.DesktopConnector.service"
@@ -92,8 +94,9 @@ provenance() {
     printf '  "source_commit": "%s",\n  "source_date_epoch": %s,\n  "rustc": "%s",\n' "$commit" "$SOURCE_DATE_EPOCH" "$(rustc --version)"
     printf '  "glibc_baseline": "%s",\n  "glibc_required": "%s",\n' "$baseline" "$needed_glibc"
     printf '  "seal_versions": {"browser_carrier": "%s", "media_player": "%s"},\n' "$carrier" "$player"
-    printf '  "binaries": {"op-desktop-agent": "%s", "op-desktop-connector": "%s"}' \
-        "$(digest "$stage/usr/libexec/$pkg/op-desktop-agent")" "$(digest "$stage/usr/libexec/$pkg/op-desktop-connector")"
+    printf '  "binaries": {"op-desktop-agent": "%s", "op-desktop-connector": "%s", "op-desktop-mount": "%s"}' \
+        "$(digest "$stage/usr/libexec/$pkg/op-desktop-agent")" "$(digest "$stage/usr/libexec/$pkg/op-desktop-connector")" \
+        "$(digest "$stage/usr/libexec/$pkg/op-desktop-mount")"
 }
 install -d -m 0755 "$stage/usr/share/doc/$pkg"
 { provenance; printf '\n}\n'; } > "$stage/usr/share/doc/$pkg/provenance.json"
@@ -107,7 +110,7 @@ install -m 0644 "$here/debian/conffiles" "$stage/DEBIAN/conffiles"
 {
     printf 'Package: %s\nVersion: %s\nArchitecture: amd64\nMaintainer: %s\n' "$pkg" "$version" "$maintainer"
     printf 'Installed-Size: %s\nSection: admin\nPriority: optional\n' "$(du -sk --exclude=DEBIAN "$stage" | cut -f1)"
-    printf 'Depends: libc6 (>= %s), libgcc-s1, dbus, systemd, zenity, ca-certificates\n' "$needed_glibc"
+    printf 'Depends: libc6 (>= %s), libgcc-s1, dbus, systemd, zenity, ca-certificates, fuse3\n' "$needed_glibc"
     printf 'Description: %s\n' "$(cat "$here/debian/description")"
 } > "$stage/DEBIAN/control"
 
@@ -123,9 +126,12 @@ dpkg-deb --root-owner-group -Zxz --build "$stage" "$deb" >/dev/null
 [ "$(dpkg-deb -f "$deb" Architecture)" = amd64 ] || fail "wrong package architecture"
 expected="-rw-r--r-- root/root ./etc/xdg/autostart/op-desktop-agent.desktop
 -rw-r--r-- root/root ./usr/lib/systemd/system/op-desktop-connector.service
+-rw-r--r-- root/root ./usr/lib/systemd/system/op-desktop-mount.service
 -rw-r--r-- root/root ./usr/lib/sysusers.d/op-desktop-agent.conf
+-rw-r--r-- root/root ./usr/lib/tmpfiles.d/op-desktop-mount.conf
 -rwxr-xr-x root/root ./usr/libexec/op-desktop-agent/op-desktop-agent
 -rwxr-xr-x root/root ./usr/libexec/op-desktop-agent/op-desktop-connector
+-rwxr-xr-x root/root ./usr/libexec/op-desktop-agent/op-desktop-mount
 -rw-r--r-- root/root ./usr/share/dbus-1/system-services/com.threetched.DesktopConnector.service
 -rw-r--r-- root/root ./usr/share/dbus-1/system.d/com.threetched.DesktopConnector.conf
 -rw-r--r-- root/root ./usr/share/doc/op-desktop-agent/provenance.json"

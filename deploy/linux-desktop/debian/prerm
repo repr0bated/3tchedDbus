@@ -1,11 +1,12 @@
 #!/bin/sh
 # Stopping the connector ends the app association at once; the bridge sees
-# the relay end. Nothing else on the machine changes.
+# the relay end. Stopping the mount unmounts the identity. Nothing else on
+# the machine changes.
 set -e
 case "$1" in
     remove|upgrade|deconfigure)
         if [ -d /run/systemd/system ]; then
-            systemctl stop op-desktop-connector.service
+            systemctl stop op-desktop-connector.service op-desktop-mount.service
         fi
         ;;
 esac

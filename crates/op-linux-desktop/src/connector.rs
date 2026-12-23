@@ -96,6 +96,33 @@ impl Policy {
     }
 }
 
+/// What the desktop's mount of its identity needs: the owner it is shared
+/// with, the door, and the connector's own keys. It runs under the connector
+/// account, which holds the perspective key.
+pub struct MountSettings {
+    pub owner_uid: u32,
+    pub door: String,
+    key: SigningKey,
+    bridge: VerifyingKey,
+}
+
+impl MountSettings {
+    pub fn load() -> Result<Self> {
+        let owner_uid = account_uid(&setting("OP_DESKTOP_OWNER")?)?;
+        ensure!(owner_uid != 0, "the desktop owner cannot be root");
+        Ok(Self {
+            owner_uid,
+            door: setting("OP_DESKTOP_DOOR")?,
+            key: signing_key(Path::new(KEY_PATH))?,
+            bridge: VerifyingKey::from_bytes(&standard32(&setting("OP_DESKTOP_BRIDGE_KEY")?, "the bridge key")?)?,
+        })
+    }
+
+    pub fn keys(&self) -> Keys {
+        Keys::new(Signer::from_key(self.key.clone()), self.bridge)
+    }
+}
+
 fn setting(name: &str) -> Result<String> {
     let path = Path::new(ENV_DIR).join(name);
     let metadata = std::fs::symlink_metadata(&path).with_context(|| format!("{} is missing", path.display()))?;

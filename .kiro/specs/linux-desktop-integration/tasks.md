@@ -181,7 +181,7 @@
   - **Verify:** Unattached, replayed, cross-connection, other-identity and expired attachments are refused. Calls run under the container's current grants and appear on the ledger. Logout and generation replacement end the mount.
   - _Requirements: 2.9, 5.1–5.4, 7.1, 8.3_
 
-- [ ] 23c. Mount the identity on the Gnoppix box.
+- [x] 23c. Mount the identity on the Gnoppix box.
   - **After:** 23, 23b. **Files:** `D/` mount unit, settings and package contents.
   - **Accept:** The opt-in package adds a supervised mount of `/run/mounts/3tchedFS` and `/run/mounts/threetched` from the identity door, off until configured, under the connector account that holds the perspective key. The owner can read the mounts and call through them; nobody else can. Removal unmounts and leaves the executor, host inventory and guest overlay alone.
   - **Verify:** Mount contents match the container's, a local call is ledgered on antix1, an unreachable door leaves the desktop usable, and removal and reinstall start detached.

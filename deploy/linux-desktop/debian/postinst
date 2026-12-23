@@ -1,12 +1,23 @@
 #!/bin/sh
 # Creates the connector account and the agent group, then makes the agent
 # setgid to that group, which is how the connector pins the executable.
-# Never enables or starts the connector and grants no access: access stays
-# off until the desktop owner turns it on locally.
+# Creates the identity mount's mount points and lets the connector account
+# mount with allow_other, which is the only way the owner can see a mount it
+# makes; the mounted root still admits only the owner. Never enables or
+# starts the connector or the mount and grants no access: both stay off
+# until the desktop owner turns them on.
 set -e
 agent=/usr/libexec/op-desktop-agent/op-desktop-agent
+fuse=/etc/fuse.conf
+marker=/var/lib/op-desktop-agent/fuse-user-allow-other
 if [ "$1" = configure ]; then
     systemd-sysusers op-desktop-agent.conf
+    systemd-tmpfiles --create op-desktop-mount.conf
+    if ! grep -qx '[[:space:]]*user_allow_other[[:space:]]*' "$fuse" 2>/dev/null; then
+        printf '# Added by op-desktop-agent for its identity mount.\nuser_allow_other\n' >> "$fuse"
+        install -d -m 0755 /var/lib/op-desktop-agent
+        : > "$marker"
+    fi
     if ! dpkg-statoverride --list "$agent" >/dev/null; then
         dpkg-statoverride --update --add root op-desktop-agent 2755 "$agent"
     fi

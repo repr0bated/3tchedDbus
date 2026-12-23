@@ -1,0 +1,47 @@
+# The desktop's mount of its identity: the identity container's own 3tchedFS
+# and threetched surfaces at /run/mounts, replicated from the identity door
+# and called through it, so every call runs as the container on antix1 and
+# lands on its ledger. Only the desktop owner can enter the mounts. Off until
+# the administrator provisions the connector's settings and key and the
+# service is enabled; stopping it unmounts both and leaves nothing behind.
+[Unit]
+Description=3tched identity mount
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/op-dbus/env/OP_DESKTOP_OWNER
+ConditionPathExists=/etc/op-dbus/env/OP_DESKTOP_DOOR
+ConditionPathExists=/etc/op-dbus/env/OP_DESKTOP_BRIDGE_KEY
+ConditionPathExists=/etc/op-dbus/secrets/perspective.key
+# An unreachable door only delays the mount; the desktop does not wait on it.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+ExecStartPre=-/usr/bin/fusermount3 -uz /run/mounts/3tchedFS
+ExecStartPre=-/usr/bin/fusermount3 -uz /run/mounts/threetched
+ExecStart=/usr/libexec/op-desktop-agent/op-desktop-mount
+ExecStopPost=-/usr/bin/fusermount3 -uz /run/mounts/3tchedFS
+ExecStopPost=-/usr/bin/fusermount3 -uz /run/mounts/threetched
+User=op-desktop-connector
+Group=op-desktop-connector
+RuntimeDirectory=op-desktop-mount
+RuntimeDirectoryMode=0700
+# An unprivileged account mounts through fusermount3, which is setuid root:
+# new privileges stay allowed and the bounding set keeps only what it uses.
+# No option here gives the service a mount namespace of its own, so the
+# mounts are the desktop's.
+CapabilityBoundingSet=CAP_SYS_ADMIN
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+UMask=0077
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

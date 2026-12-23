@@ -1,6 +1,9 @@
 Optional 3tched native app access for the XFCE desktop
  The desktop agent asks the owner at the active, unlocked session before
  3tched may inspect or control approved media players, and the confined
- connector carries the admitted requests over the existing door. Access is
- off until the desktop owner turns it on locally. The package holds no
- keys, enrols no identity and does not manage the system.
+ connector carries the admitted requests over the existing door. The
+ identity mount shows the identity container's own 3tchedFS and threetched
+ surfaces at /run/mounts to the desktop owner alone, and runs every call
+ through them as that container. Access and the mount are off until the
+ desktop owner turns them on. The package holds no keys, enrols no identity
+ and does not manage the system.

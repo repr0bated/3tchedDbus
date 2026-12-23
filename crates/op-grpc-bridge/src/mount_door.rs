@@ -165,19 +165,22 @@ impl Door {
 
     /// The sealed declaration a method reference names, while the container's
     /// view is still the one the mount was sent.
+    /// A reference this connection cannot match to its pinned view answers
+    /// ABORTED before any effect, so the mount replicates on this connection
+    /// again and then repeats the request or remounts.
     async fn declaration(&self, exporter: &Exporter, method: &proto::MethodRef) -> Result<MethodDecl, Status> {
         let surface = surface(method.surface)?;
         let pinned = self.with(exporter, |connection| connection.views.get(&method.surface).cloned())?;
         let (container_view, sent) =
-            pinned.ok_or_else(|| Status::failed_precondition("this connection has not replicated that surface"))?;
+            pinned.ok_or_else(|| Status::aborted("this connection has not replicated that surface"))?;
         if sent != method.view_id {
-            return Err(Status::failed_precondition("the mount projects another view; replicate again"));
+            return Err(Status::aborted("the mount projects another view; replicate again"));
         }
         let (plugin, name) = (method.plugin_id.clone(), method.method.clone());
         tokio::task::spawn_blocking(move || -> Result<MethodDecl, Status> {
             let mount = open(surface).map_err(|error| Status::unavailable(format!("{error:#}")))?;
             if mount.view_id().map_err(internal)? != container_view {
-                return Err(Status::failed_precondition("the identity's view changed; replicate again"));
+                return Err(Status::aborted("the identity's view changed; replicate again"));
             }
             mount.method_decl(&plugin, &name).map_err(|error| Status::not_found(format!("{error:#}")))
         })
