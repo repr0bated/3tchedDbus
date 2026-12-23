@@ -40,6 +40,10 @@ use crate::proto::{
 mod desktop_socket;
 #[path = "provider_socket.rs"]
 mod provider_socket;
+#[path = "mount_door.rs"]
+mod mount_door;
+#[path = "mount_door.rs"]
+mod mount_door;
 
 const MAX_BLOCKING_MOUNT_WORK: usize = 32;
 
@@ -1675,6 +1679,9 @@ pub(crate) fn router(service: UiService) -> axum::Router {
         service.clone(),
         refuse_identity,
     )))
+    // The desktop's mount of this identity: native gRPC only, and only on a
+    // connection that arrived through this container's own carrier.
+    .add_service(mount_door::RemoteMountServer::new(mount_door::Door::default()))
     .prepare()
     .into_axum_router();
     // tonic's router is axum 0.8; mount it as a plain service under axum 0.7.

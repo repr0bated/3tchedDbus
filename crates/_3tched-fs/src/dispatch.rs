@@ -381,7 +381,7 @@ pub(crate) async fn duplex_over_bus(
     .await
 }
 
-pub(crate) async fn publication(address: &str, session: &str, catalog: &str, generation: u64) -> Result<Box<dyn crate::publication::Source>, i32> {
+pub async fn publication(address: &str, session: &str, catalog: &str, generation: u64) -> Result<Box<dyn crate::publication::Source>, i32> {
     let connection = bind_bus(address, session).await.map_err(|e| e.errno())?;
     let proxy = Proxy::new_owned(connection, PLUGIN_BUS_NAME, CALLER_OBJECT_PATH, CALLER_INTERFACE)
         .await.map_err(|_| libc::EIO)?;

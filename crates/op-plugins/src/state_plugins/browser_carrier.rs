@@ -24,13 +24,15 @@ pub const BEGIN_PROVIDER_ATTACHMENT: &str = "begin_provider_attachment";
 pub const COMPLETE_PROVIDER_ATTACHMENT: &str = "complete_provider_attachment";
 pub const ACKNOWLEDGE_PROVIDER_REVOCATION: &str = "acknowledge_provider_revocation";
 
-/// The two versioned Linux provider subprotocols.
+/// The versioned Linux provider subprotocols, and the desktop mount's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub enum ProviderSubprotocol {
     #[serde(rename = "3tched.app.v1")]
     App,
     #[serde(rename = "3tched.executor.v1")]
     Executor,
+    #[serde(rename = "3tched.mount.v1")]
+    Mount,
 }
 
 /// Start `challenge → proof → attached` for the provider on this carrier.

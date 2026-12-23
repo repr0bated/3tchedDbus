@@ -7,9 +7,10 @@
 //
 // The identity is proven once per TLS connection. Challenge and Attach carry
 // the provider wire's signed records on subprotocol 3tched.mount.v1: the
-// door's challenge {connection_epoch, challenge}, the mount's proof
-// {challenge, exporter} signed with the identity's perspective key, and the
-// door's attached {exporter}. The exporter is this connection's RFC 5705
+// door's challenge {connection_epoch, challenge, role, route_generation,
+// session_epoch}, the mount's proof {challenge, role, exporter,
+// route_generation, session_epoch} signed with the identity's perspective key,
+// and the door's attached {exporter}. The exporter is this connection's RFC 5705
 // exporter under EXPORTER-3tched-mount-v1, so a proof cannot be replayed on
 // another connection. Every other method on a connection that has not
 // attached answers UNAUTHENTICATED before it does anything, and only then;
@@ -32,7 +33,6 @@ service RemoteMount {
   // What a running operation this connection started has published for its
   // caller; waits for the operation to begin and ends when it finishes.
   rpc WatchProgress(OperationRef) returns (stream ProgressChunk);
-  rpc Cancel(OperationRef) returns (Outcome);
   // One read-only publication session of the identity's projection.
   rpc OpenPublication(PublicationOpen) returns (PublicationReply);
   // One 3tchedFS publication request, as its JSON encoding.

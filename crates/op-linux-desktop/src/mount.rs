@@ -28,7 +28,6 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
 use std::time::Duration;
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 use tokio_rustls::{TlsConnector, client::TlsStream};
 use tonic::transport::{Channel as GrpcChannel, Endpoint};
@@ -122,88 +121,9 @@ pub fn outcome_result(outcome: proto::Outcome) -> Result<Value, CallError> {
     }
 }
 
-/// The door's end of one connection's attachment: its challenge, then the
-/// mount's proof checked against this connection's own exporter.
-pub struct Attachment {
-    channel: Channel,
-    challenge: [u8; CHALLENGE_BYTES],
-}
-
-impl Attachment {
-    pub fn challenge(keys: Keys, epoch: u64, challenge: [u8; CHALLENGE_BYTES]) -> Result<(Self, Vec<u8>)> {
-        let mut channel = Channel::bridge(Subprotocol::Mount, keys);
-        let mut body = Map::new();
-        body.insert("connection_epoch".into(), Value::String(epoch.to_string()));
-        body.insert("challenge".into(), Value::String(wire::encode_bytes(&challenge)));
-        let record = channel.send(Kind::Challenge, body)?;
-        Ok((Self { channel, challenge }, record))
-    }
-
-    /// The attached record for a proof that answers this challenge on this
-    /// connection under the identity's perspective key, or a refusal.
-    pub fn accept(mut self, proof: &[u8], exporter: &[u8; EXPORTER_BYTES]) -> Result<Vec<u8>> {
-        let record = self.channel.receive(proof).context("the mount proof did not verify")?;
-        ensure!(record.kind == Kind::Proof, "the mount sent {} where a proof belongs", record.kind.name());
-        let exporter = wire::encode_bytes(exporter);
-        ensure!(record.body.len() == 2, "the mount proof carries unknown fields");
-        ensure!(
-            record.body.get("challenge").and_then(Value::as_str) == Some(wire::encode_bytes(&self.challenge).as_str()),
-            "the mount proof answers another challenge"
-        );
-        ensure!(
-            record.body.get("exporter").and_then(Value::as_str) == Some(exporter.as_str()),
-            "the mount proof names another connection"
-        );
-        let mut attached = Map::new();
-        attached.insert("exporter".into(), Value::String(exporter));
-        Ok(self.channel.send(Kind::Attached, attached)?)
-    }
-}
-
 /// The exporter of one door-side TLS connection, given to every request on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Exporter(pub [u8; EXPORTER_BYTES]);
-
-/// One accepted door-side TLS connection that carries its own exporter.
-pub struct ExportedTls<S> {
-    io: tokio_rustls::server::TlsStream<S>,
-    exporter: Exporter,
-}
-
-impl<S: AsyncRead + AsyncWrite + Unpin> ExportedTls<S> {
-    pub fn new(io: tokio_rustls::server::TlsStream<S>) -> Result<Self> {
-        let session = io.get_ref().1;
-        ensure!(session.alpn_protocol() == Some(b"h2".as_slice()), "the mount did not select h2");
-        let mut exporter = [0; EXPORTER_BYTES];
-        session.export_keying_material(&mut exporter, MOUNT_EXPORTER_LABEL, None)?;
-        Ok(Self { io, exporter: Exporter(exporter) })
-    }
-}
-
-impl<S: Send + Sync + 'static> tonic::transport::server::Connected for ExportedTls<S> {
-    type ConnectInfo = Exporter;
-    fn connect_info(&self) -> Exporter {
-        self.exporter
-    }
-}
-
-impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for ExportedTls<S> {
-    fn poll_read(mut self: Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.io).poll_read(cx, buf)
-    }
-}
-
-impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for ExportedTls<S> {
-    fn poll_write(mut self: Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.io).poll_write(cx, buf)
-    }
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.io).poll_flush(cx)
-    }
-    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.io).poll_shutdown(cx)
-    }
-}
 
 /// The connection currently open to the door; the generation changes each
 /// time a new connection replaces it.
@@ -332,9 +252,18 @@ impl Remote {
         let record = channel.receive(&challenge).context("the door's challenge did not verify under the bridge key")?;
         let nonce = record.body.get("challenge").and_then(Value::as_str).context("the challenge carries no nonce")?;
         ensure!(wire::parse_bytes(nonce)?.len() == CHALLENGE_BYTES, "the challenge nonce has the wrong length");
+        ensure!(
+            record.body.get("role").and_then(Value::as_str) == Some(Subprotocol::Mount.provider().name()),
+            "the challenge is for another role"
+        );
         let mut body = Map::new();
         body.insert("challenge".into(), Value::String(nonce.to_owned()));
         body.insert("exporter".into(), Value::String(wire::encode_bytes(&exporter)));
+        // The bridge's own bindings for this connection, answered as given.
+        for field in ["role", "route_generation", "session_epoch"] {
+            let value = record.body.get(field).cloned().with_context(|| format!("the challenge names no {field}"))?;
+            body.insert(field.into(), value);
+        }
         let proof = channel.send(Kind::Proof, body)?;
         let reply = client
             .attach(proto::WireRecord { record: proof })
@@ -425,7 +354,8 @@ impl Remote {
 
 /// The mount's executor: each operation runs as the identity container on
 /// the far side of the door. Duplex streams and prepared descriptors stay
-/// with the identity's own mount and keep the trait's refusals.
+/// with the identity's own mount and keep the trait's refusals. A call runs to
+/// completion on the identity: it cannot be cancelled from the desktop.
 pub struct RemoteExecutor {
     remote: Arc<Remote>,
     surface: proto::Surface,
@@ -566,14 +496,6 @@ impl LocalExecutor for RemoteExecutor {
         self.progress.lock().ok()?.get(&operation_id).cloned()
     }
 
-    fn cancel(&self, operation_id: uuid::Uuid) -> Result<(), CallError> {
-        let request = self.operation(operation_id);
-        drop(self.remote.run(move |mut client| {
-            let request = request.clone();
-            async move { client.cancel(request).await }
-        }));
-        Ok(())
-    }
 }
 
 fn reply(result: Result<Result<proto::PublicationReply, Status>, tokio::task::JoinError>) -> Result<Reply, i32> {
@@ -661,8 +583,92 @@ mod tests {
     use std::collections::{BTreeMap, HashSet};
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
+    use std::task::Poll;
+    use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
     use tokio::net::TcpListener;
     use tonic::{Request as GrpcRequest, Response};
+
+    /// The bridge's side of the handshake as the door relays it: its signed
+    /// challenge with the bindings it chose, and the proof checked against
+    /// them and this connection's own exporter.
+    struct Attachment {
+        channel: Channel,
+        challenge: [u8; CHALLENGE_BYTES],
+    }
+
+    const BINDINGS: [(&str, &str); 3] = [("role", "mount"), ("route_generation", "3"), ("session_epoch", "epoch")];
+
+    impl Attachment {
+        fn challenge(keys: Keys, epoch: u64, challenge: [u8; CHALLENGE_BYTES]) -> Result<(Self, Vec<u8>)> {
+            let mut channel = Channel::bridge(Subprotocol::Mount, keys);
+            let mut body = Map::new();
+            body.insert("connection_epoch".into(), Value::String(epoch.to_string()));
+            body.insert("challenge".into(), Value::String(wire::encode_bytes(&challenge)));
+            for (field, value) in BINDINGS {
+                body.insert(field.into(), Value::String(value.into()));
+            }
+            let record = channel.send(Kind::Challenge, body)?;
+            Ok((Self { channel, challenge }, record))
+        }
+
+        fn accept(mut self, proof: &[u8], exporter: &[u8; EXPORTER_BYTES]) -> Result<Vec<u8>> {
+            let record = self.channel.receive(proof).context("the mount proof did not verify")?;
+            ensure!(record.kind == Kind::Proof, "not a proof");
+            let exporter = wire::encode_bytes(exporter);
+            let mut expected = vec![("challenge", wire::encode_bytes(&self.challenge)), ("exporter", exporter.clone())];
+            expected.extend(BINDINGS.map(|(field, value)| (field, value.to_owned())));
+            ensure!(
+                record.body.len() == expected.len()
+                    && expected.iter().all(|(field, value)| record.body.get(*field).and_then(Value::as_str) == Some(value.as_str())),
+                "the mount proof is bound to another challenge, connection or binding"
+            );
+            let mut attached = Map::new();
+            attached.insert("exporter".into(), Value::String(exporter));
+            Ok(self.channel.send(Kind::Attached, attached)?)
+        }
+    }
+
+/// One accepted door-side TLS connection that carries its own exporter.
+struct ExportedTls<S> {
+    io: tokio_rustls::server::TlsStream<S>,
+    exporter: Exporter,
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> ExportedTls<S> {
+    fn new(io: tokio_rustls::server::TlsStream<S>) -> Result<Self> {
+        let session = io.get_ref().1;
+        ensure!(session.alpn_protocol() == Some(b"h2".as_slice()), "the mount did not select h2");
+        let mut exporter = [0; EXPORTER_BYTES];
+        session.export_keying_material(&mut exporter, MOUNT_EXPORTER_LABEL, None)?;
+        Ok(Self { io, exporter: Exporter(exporter) })
+    }
+}
+
+impl<S: Send + Sync + 'static> tonic::transport::server::Connected for ExportedTls<S> {
+    type ConnectInfo = Exporter;
+    fn connect_info(&self) -> Exporter {
+        self.exporter
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for ExportedTls<S> {
+    fn poll_read(mut self: Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_read(cx, buf)
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for ExportedTls<S> {
+    fn poll_write(mut self: Pin<&mut Self>, cx: &mut std::task::Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.io).poll_write(cx, buf)
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_flush(cx)
+    }
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+}
+
 
     fn schema() -> PluginSchema {
         _3tched_fs::model::from_sealed(
@@ -712,7 +718,6 @@ mod tests {
         attached: Mutex<HashSet<Exporter>>,
         attaches: AtomicUsize,
         tamper: AtomicBool,
-        cancelled: Mutex<Vec<String>>,
     }
 
     impl Door {
@@ -724,7 +729,6 @@ mod tests {
                 attached: Mutex::new(HashSet::new()),
                 attaches: AtomicUsize::new(0),
                 tamper: AtomicBool::new(false),
-                cancelled: Mutex::new(Vec::new()),
             })
         }
 
@@ -824,12 +828,6 @@ mod tests {
             let chunk = proto::ProgressChunk { document: br#"{"tokens":"hel"}"#.to_vec() };
             let stream = futures::stream::iter([Ok(chunk)]).chain(futures::stream::pending());
             Ok(Response::new(Box::pin(stream) as Progress))
-        }
-
-        async fn cancel(&self, request: GrpcRequest<proto::OperationRef>) -> Result<Response<proto::Outcome>, Status> {
-            self.0.admit(&request)?;
-            self.0.cancelled.lock().unwrap().push(request.into_inner().operation_id);
-            Ok(Response::new(outcome(Ok(Value::Null))))
         }
 
         async fn open_publication(
@@ -968,9 +966,7 @@ mod tests {
         assert_eq!(result["operation_id"], json!(operation.to_string()));
         assert!(executor.progress(operation).is_none(), "progress ends with the operation");
 
-        executor.cancel(operation).unwrap();
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        assert_eq!(*fixture.door.cancelled.lock().unwrap(), vec![operation.to_string()]);
+        assert!(matches!(executor.cancel(operation), Err(CallError::Unsupported(_))));
 
         let mut source = executor.publication("fixture", 1).await.unwrap();
         assert_eq!(source.query(Request::Catalog, None).await.unwrap(), br#"{"demo":"pin"}"#.to_vec());
@@ -1025,6 +1021,9 @@ mod tests {
             let mut body = Map::new();
             body.insert("challenge".into(), Value::String(wire::encode_bytes(&[5; CHALLENGE_BYTES])));
             body.insert("exporter".into(), Value::String(wire::encode_bytes(&exporter)));
+            for (field, value) in BINDINGS {
+                body.insert(field.into(), Value::String(value.into()));
+            }
             let proof = mount.send(Kind::Proof, body).unwrap();
             (attachment, mount, proof)
         };

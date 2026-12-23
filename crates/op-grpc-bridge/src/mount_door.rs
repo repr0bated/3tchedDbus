@@ -1,0 +1,391 @@
+//! The identity door's side of the desktop's mount (design §3, "The
+//! desktop's mount of its identity"). A mount connection attaches once,
+//! through this carrier's own mounted `browser_carrier` steps: the bridge
+//! signs the challenge, checks the proof under the identity's perspective key
+//! and this connection's own exporter, and ledgers the attachment. Every later
+//! request on the connection is carried on the door's own
+//! `BindCurrentContainer` connection to the plugins bus, so it runs as this
+//! container under its current grants and is written to its ledger. The door
+//! decides nothing itself and keeps nothing past the connection.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use _3tched_fs::dispatch::{self, CallError, LiveProgress};
+use _3tched_fs::fuse_fs::CallRoute;
+use _3tched_fs::model::MethodDecl;
+use _3tched_fs::mounted::{IdentityMode, MountedNamespace};
+use _3tched_fs::namespace::Surface;
+use _3tched_fs::publication::{Request as Selection, Source};
+use op_linux_desktop::mount::{Exporter, outcome, proto, surface_of};
+use op_linux_desktop::wire::{self, Subprotocol};
+use proto::publication_reply::Reply;
+use serde_json::{Value, json};
+use tonic::{Request, Response, Status};
+use uuid::Uuid;
+
+use super::provider_socket::{BEGIN, COMPLETE, mounted, text};
+use crate::tls_door::MountedBrowser;
+
+/// The plugins bus inside the container, as the container's own guest mount
+/// reaches it.
+const PLUGIN_BUS: &str = "unix:path=/run/opdbus/bus/plugins.sock";
+/// The binary surface keeps its managed name across releases; exactly one of
+/// these is mounted.
+const BINARY_MOUNTS: [&str; 2] = ["/run/mounts/threetched", "/run/mounts/threetchedFS"];
+const PROGRESS_POLL: Duration = Duration::from_millis(60);
+/// How long a progress reader waits for the operation it names to begin.
+const PROGRESS_START: Duration = Duration::from_secs(5);
+
+pub(crate) use proto::remote_mount_server::RemoteMountServer;
+
+/// The door's state for each mount connection, keyed by that connection's
+/// own exporter and dropped when the connection ends.
+#[derive(Clone, Default)]
+pub(crate) struct Door {
+    connections: Arc<Mutex<HashMap<Exporter, Connection>>>,
+}
+
+#[derive(Default)]
+struct Connection {
+    /// The attachment the bridge began on this connection, until answered.
+    pending: Option<String>,
+    attached: bool,
+    /// Per surface: the container's view the mount replicated, and the id of
+    /// the view the mount was sent.
+    views: HashMap<i32, (String, String)>,
+    publications: HashMap<String, Arc<tokio::sync::Mutex<Box<dyn Source>>>>,
+    progress: HashMap<Uuid, Arc<LiveProgress>>,
+}
+
+fn route() -> CallRoute {
+    CallRoute::Bus { address: PLUGIN_BUS.into(), session: String::new() }
+}
+
+fn internal(error: impl std::fmt::Display) -> Status {
+    Status::internal(error.to_string())
+}
+
+/// The mounted carrier and exporter the TLS door put on this request. Only a
+/// connection that arrived through this container's own carrier has them.
+fn carried<T>(request: &Request<T>) -> Result<(MountedBrowser, Exporter), Status> {
+    let browser = request
+        .extensions()
+        .get::<MountedBrowser>()
+        .cloned()
+        .ok_or_else(|| Status::permission_denied("the mount is served only through the identity's door"))?;
+    let exporter = request
+        .extensions()
+        .get::<Exporter>()
+        .copied()
+        .ok_or_else(|| Status::permission_denied("this connection has no exporter"))?;
+    Ok((browser, exporter))
+}
+
+/// One surface of this container's own mount.
+fn open(surface: Surface) -> anyhow::Result<MountedNamespace> {
+    match surface {
+        Surface::Our => crate::container_ui::open_own_mount(Path::new(crate::container_ui::UI_MOUNT)),
+        Surface::Binary => {
+            let mut refused = Vec::new();
+            for path in BINARY_MOUNTS {
+                match MountedNamespace::open_for_identity_mode(Path::new(path), IdentityMode::GuestKernel, None) {
+                    Ok(mount) => return Ok(mount),
+                    Err(error) => refused.push(format!("{path}: {error:#}")),
+                }
+            }
+            anyhow::bail!("no binary surface is mounted ({})", refused.join("; "))
+        }
+    }
+}
+
+/// The view the mount is sent: every plugin's public object as its canonical
+/// bytes, keyed by content hash, and a body naming them that hashes to the
+/// view id. The field order is the store's view body, so the mount's own
+/// store rewrites it to the same id.
+#[derive(serde::Serialize)]
+struct ViewBody<'a> {
+    format: &'a Value,
+    source_catalog_hash: &'a Value,
+    source_catalog_generation: &'a Value,
+    parent_view: Option<String>,
+    objects: BTreeMap<String, String>,
+}
+
+fn bundle(mount: &MountedNamespace) -> anyhow::Result<proto::ViewBundle> {
+    let view = mount.catalog_view()?.clone();
+    let mut objects = HashMap::new();
+    let mut names = BTreeMap::new();
+    for plugin in mount.plugins()? {
+        let bytes = serde_json::to_vec(&mount.object(&plugin)?)?;
+        let hash = blake3::hash(&bytes).to_hex().to_string();
+        names.insert(plugin, hash.clone());
+        objects.insert(hash, bytes);
+    }
+    let view_body = serde_json::to_vec(&ViewBody {
+        format: &view["format"],
+        source_catalog_hash: &view["source_catalog_hash"],
+        source_catalog_generation: &view["source_catalog_generation"],
+        parent_view: None,
+        objects: names,
+    })?;
+    Ok(proto::ViewBundle { view_id: blake3::hash(&view_body).to_hex().to_string(), view_body, objects })
+}
+
+fn surface(code: i32) -> Result<Surface, Status> {
+    surface_of(code).ok_or_else(|| Status::invalid_argument("no such surface"))
+}
+
+fn publication(reply: Reply) -> Result<Response<proto::PublicationReply>, Status> {
+    Ok(Response::new(proto::PublicationReply { reply: Some(reply) }))
+}
+
+impl Door {
+    fn with<R>(&self, exporter: &Exporter, act: impl FnOnce(&mut Connection) -> R) -> Result<R, Status> {
+        let mut connections = self.connections.lock().map_err(|_| Status::internal("mount state unavailable"))?;
+        let connection = connections
+            .get_mut(exporter)
+            .ok_or_else(|| Status::unauthenticated("this connection has not attached"))?;
+        Ok(act(connection))
+    }
+
+    /// The exporter of an attached connection. Anything else is refused
+    /// before it reaches the bus.
+    fn admit<T>(&self, request: &Request<T>) -> Result<Exporter, Status> {
+        let (_, exporter) = carried(request)?;
+        if self.with(&exporter, |connection| connection.attached)? {
+            Ok(exporter)
+        } else {
+            Err(Status::unauthenticated("this connection has not attached"))
+        }
+    }
+
+    /// The sealed declaration a method reference names, while the container's
+    /// view is still the one the mount was sent.
+    async fn declaration(&self, exporter: &Exporter, method: &proto::MethodRef) -> Result<MethodDecl, Status> {
+        let surface = surface(method.surface)?;
+        let pinned = self.with(exporter, |connection| connection.views.get(&method.surface).cloned())?;
+        let (container_view, sent) =
+            pinned.ok_or_else(|| Status::failed_precondition("this connection has not replicated that surface"))?;
+        if sent != method.view_id {
+            return Err(Status::failed_precondition("the mount projects another view; replicate again"));
+        }
+        let (plugin, name) = (method.plugin_id.clone(), method.method.clone());
+        tokio::task::spawn_blocking(move || -> Result<MethodDecl, Status> {
+            let mount = open(surface).map_err(|error| Status::unavailable(format!("{error:#}")))?;
+            if mount.view_id().map_err(internal)? != container_view {
+                return Err(Status::failed_precondition("the identity's view changed; replicate again"));
+            }
+            mount.method_decl(&plugin, &name).map_err(|error| Status::not_found(format!("{error:#}")))
+        })
+        .await
+        .map_err(internal)?
+    }
+
+    fn source(&self, exporter: &Exporter, handle: &str) -> Result<Option<Arc<tokio::sync::Mutex<Box<dyn Source>>>>, Status> {
+        self.with(exporter, |connection| connection.publications.get(handle).cloned())
+    }
+}
+
+#[async_trait::async_trait]
+impl proto::remote_mount_server::RemoteMount for Door {
+    async fn challenge(&self, request: Request<proto::ChallengeRequest>) -> Result<Response<proto::WireRecord>, Status> {
+        let (browser, exporter) = carried(&request)?;
+        {
+            let mut connections = self.connections.lock().map_err(|_| Status::internal("mount state unavailable"))?;
+            if connections.contains_key(&exporter) {
+                return Err(Status::failed_precondition("this connection already began its attachment"));
+            }
+            connections.insert(exporter, Connection::default());
+        }
+        // The connection's state goes with the connection.
+        let (connections, mut ended) = (self.connections.clone(), browser.clone());
+        tokio::spawn(async move {
+            ended.cancelled().await;
+            if let Ok(mut connections) = connections.lock() {
+                connections.remove(&exporter);
+            }
+        });
+        let begun = mounted(browser, BEGIN, json!({ "subprotocol": Subprotocol::Mount.name() }))
+            .await
+            .map_err(|error| Status::permission_denied(format!("{error:#}")))?;
+        let attachment = text(&begun, "attachment_id").map_err(internal)?;
+        let record = wire::parse_bytes(&text(&begun, "challenge").map_err(internal)?).map_err(internal)?;
+        self.with(&exporter, |connection| connection.pending = Some(attachment))?;
+        Ok(Response::new(proto::WireRecord { record }))
+    }
+
+    async fn attach(&self, request: Request<proto::WireRecord>) -> Result<Response<proto::WireRecord>, Status> {
+        let (browser, exporter) = carried(&request)?;
+        let attachment = self
+            .with(&exporter, |connection| connection.pending.take())?
+            .ok_or_else(|| Status::failed_precondition("no challenge is pending on this connection"))?;
+        let completed = mounted(browser, COMPLETE, json!({
+            "attachment_id": attachment,
+            "proof": wire::encode_bytes(&request.get_ref().record),
+            "exporter": wire::encode_bytes(&exporter.0),
+        }))
+        .await
+        .map_err(|error| Status::permission_denied(format!("{error:#}")))?;
+        let record = wire::parse_bytes(&text(&completed, "attached").map_err(internal)?).map_err(internal)?;
+        self.with(&exporter, |connection| connection.attached = true)?;
+        Ok(Response::new(proto::WireRecord { record }))
+    }
+
+    async fn get_view(&self, request: Request<proto::ViewRequest>) -> Result<Response<proto::ViewBundle>, Status> {
+        let exporter = self.admit(&request)?;
+        let code = request.get_ref().surface;
+        let surface = surface(code)?;
+        let (container_view, bundle) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+            let mount = open(surface)?;
+            let bundle = bundle(&mount)?;
+            Ok((mount.view_id()?.to_owned(), bundle))
+        })
+        .await
+        .map_err(internal)?
+        .map_err(|error| Status::unavailable(format!("{error:#}")))?;
+        let sent = bundle.view_id.clone();
+        self.with(&exporter, |connection| connection.views.insert(code, (container_view, sent)))?;
+        Ok(Response::new(bundle))
+    }
+
+    async fn authorize(&self, request: Request<proto::MethodRef>) -> Result<Response<proto::Outcome>, Status> {
+        let exporter = self.admit(&request)?;
+        let method = request.into_inner();
+        let declaration = self.declaration(&exporter, &method).await?;
+        let result = dispatch::authorize_transport(&route(), &method.plugin_id, &method.method, &declaration).await;
+        Ok(Response::new(outcome(result.map(|()| Value::Null))))
+    }
+
+    async fn call(&self, request: Request<proto::CallRequest>) -> Result<Response<proto::Outcome>, Status> {
+        let exporter = self.admit(&request)?;
+        let call = request.into_inner();
+        let method = call.method.ok_or_else(|| Status::invalid_argument("the call names no method"))?;
+        let operation = Uuid::parse_str(&call.operation_id)
+            .map_err(|_| Status::invalid_argument("the operation id is not a UUID"))?;
+        let declaration = self.declaration(&exporter, &method).await?;
+        let arguments: Value = match serde_json::from_slice(&call.arguments) {
+            Ok(arguments) => arguments,
+            Err(error) => return Ok(Response::new(outcome(Err(CallError::Json(error.to_string()))))),
+        };
+        let live = Arc::new(LiveProgress::default());
+        let fresh = self.with(&exporter, |connection| {
+            !connection.progress.contains_key(&operation) && connection.progress.insert(operation, live.clone()).is_none()
+        })?;
+        if !fresh {
+            return Err(Status::already_exists("that operation is already running on this connection"));
+        }
+        let result = dispatch::call_over_bus_live(
+            PLUGIN_BUS,
+            "",
+            &method.plugin_id,
+            &method.method,
+            &declaration,
+            arguments,
+            Some(operation),
+            Some(&live),
+        )
+        .await;
+        // The connection may have ended while the call ran.
+        if let Ok(mut connections) = self.connections.lock()
+            && let Some(connection) = connections.get_mut(&exporter)
+        {
+            connection.progress.remove(&operation);
+        }
+        Ok(Response::new(outcome(result.map(|receipt| receipt.result))))
+    }
+
+    type WatchProgressStream = Pin<Box<dyn futures::Stream<Item = Result<proto::ProgressChunk, Status>> + Send>>;
+
+    async fn watch_progress(&self, request: Request<proto::OperationRef>) -> Result<Response<Self::WatchProgressStream>, Status> {
+        let exporter = self.admit(&request)?;
+        let operation = Uuid::parse_str(&request.get_ref().operation_id)
+            .map_err(|_| Status::invalid_argument("the operation id is not a UUID"))?;
+        let connections = self.connections.clone();
+        let deadline = tokio::time::Instant::now() + PROGRESS_START;
+        let stream = futures::stream::unfold((None::<Vec<u8>>, false), move |(last, seen)| {
+            let connections = connections.clone();
+            async move {
+                let mut seen = seen;
+                loop {
+                    let live = connections
+                        .lock()
+                        .ok()
+                        .and_then(|connections| connections.get(&exporter).and_then(|c| c.progress.get(&operation).cloned()));
+                    match live {
+                        // Begun and finished, or never begun in time.
+                        None if seen || tokio::time::Instant::now() > deadline => return None,
+                        None => {}
+                        Some(live) => {
+                            seen = true;
+                            if let Some(document) = live.read()
+                                && last.as_ref() != Some(&document)
+                            {
+                                let chunk = proto::ProgressChunk { document: document.clone() };
+                                return Some((Ok(chunk), (Some(document), true)));
+                            }
+                        }
+                    }
+                    tokio::time::sleep(PROGRESS_POLL).await;
+                }
+            }
+        });
+        Ok(Response::new(Box::pin(stream) as Self::WatchProgressStream))
+    }
+
+    async fn open_publication(&self, request: Request<proto::PublicationOpen>) -> Result<Response<proto::PublicationReply>, Status> {
+        let exporter = self.admit(&request)?;
+        let open = request.into_inner();
+        surface(open.surface)?;
+        match dispatch::publication(PLUGIN_BUS, "", &open.catalog, open.generation).await {
+            Ok(source) => {
+                let handle = Uuid::new_v4().to_string();
+                let source = Arc::new(tokio::sync::Mutex::new(source));
+                self.with(&exporter, |connection| connection.publications.insert(handle.clone(), source))?;
+                publication(Reply::Handle(handle))
+            }
+            Err(errno) => publication(Reply::Errno(errno)),
+        }
+    }
+
+    async fn query_publication(&self, request: Request<proto::PublicationQuery>) -> Result<Response<proto::PublicationReply>, Status> {
+        let exporter = self.admit(&request)?;
+        let query = request.into_inner();
+        let Some(source) = self.source(&exporter, &query.handle)? else {
+            return publication(Reply::Errno(libc::EBADF));
+        };
+        let Ok(selection) = serde_json::from_slice::<Selection>(&query.request) else {
+            return publication(Reply::Errno(libc::EINVAL));
+        };
+        let mut source = source.lock().await;
+        publication(match source.query(selection, query.schema_pin).await {
+            Ok(document) => Reply::Document(document),
+            Err(errno) => Reply::Errno(errno),
+        })
+    }
+
+    async fn wait_publication(&self, request: Request<proto::PublicationHandle>) -> Result<Response<proto::PublicationReply>, Status> {
+        let exporter = self.admit(&request)?;
+        let Some(source) = self.source(&exporter, &request.get_ref().handle)? else {
+            return publication(Reply::Errno(libc::EBADF));
+        };
+        let readiness = source.lock().await.readiness();
+        publication(match readiness {
+            Ok(readiness) => match readiness.wait().await {
+                Ok(ready) => Reply::Ready(ready),
+                Err(errno) => Reply::Errno(errno),
+            },
+            Err(errno) => Reply::Errno(errno),
+        })
+    }
+
+    async fn close_publication(&self, request: Request<proto::PublicationHandle>) -> Result<Response<proto::PublicationReply>, Status> {
+        let exporter = self.admit(&request)?;
+        let handle = request.into_inner().handle;
+        let closed = self.with(&exporter, |connection| connection.publications.remove(&handle).is_some())?;
+        publication(Reply::Closed(closed))
+    }
+}

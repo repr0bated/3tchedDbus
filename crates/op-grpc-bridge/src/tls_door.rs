@@ -405,6 +405,15 @@ async fn serve_upgradeable_stream<I>(
             None,
         )
         .ok();
+    // The desktop mount proves itself over its own label on the same session.
+    let mount_exporter = tls.get_ref().1
+        .export_keying_material(
+            [0u8; op_linux_desktop::transport::EXPORTER_BYTES],
+            op_linux_desktop::mount::MOUNT_EXPORTER_LABEL,
+            None,
+        )
+        .ok()
+        .map(op_linux_desktop::mount::Exporter);
     let tls = PermittedIo { inner: tls, _permit: permit.clone() };
     let request_shutdown = shutdown.clone();
     let service = hyper::service::service_fn(move |request: hyper::Request<Incoming>| {
@@ -426,6 +435,12 @@ async fn serve_upgradeable_stream<I>(
                     exporter,
                     shutdown: request_shutdown.clone(),
                 });
+                if let Some(mount_exporter) = mount_exporter {
+                    request.extensions_mut().insert(mount_exporter);
+                }
+                if let Some(mount_exporter) = mount_exporter {
+                    request.extensions_mut().insert(mount_exporter);
+                }
             }
         }
         request.extensions_mut().insert(permit.clone());

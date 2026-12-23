@@ -175,9 +175,9 @@
   - **Verify:** Calls, grants, progress and publications reach the identity's side unchanged. A proof under another key, another connection's exporter or another challenge never attaches. A view that fails its content hash is not kept. Nothing is cached across connections.
   - _Requirements: 2.9, 3.2, 4.4, 5.1–5.4, 8.3_
 
-- [ ] 23b. Serve the mount through the identity door.
-  - **After:** 15, 23a. **Files:** `B/{container_ui_door,tls_door,desktop_provider}.rs`, `P/browser_carrier.rs`, `C/` role bindings, `L/wire.rs`.
-  - **Accept:** A `mount` provider role attaches like the connector: challenge, exporter-bound proof under the identity's perspective key, bridge verification and a ledgered receipt. The door serves the remote mount service only to an attached mount connection and forwards each request on its own `BindCurrentContainer` bus connection. Every other connection is refused.
+- [x] 23b. Serve the mount through the identity door.
+  - **After:** 15, 23a. **Files:** `B/{container_ui_door,tls_door,desktop_provider}.rs`, `B/mount_door.rs`, `P/browser_carrier.rs`, `L/{mount,wire}.rs`, `F/dispatch.rs`.
+  - **Accept:** The mount attaches like the connector through the carrier's own `browser_carrier` steps: challenge, exporter-bound proof under the identity's own perspective binding (no installation or role binding), bridge verification and a ledgered receipt. It holds no provider slot. The door serves the remote mount service only to an attached mount connection and forwards each request on its own `BindCurrentContainer` bus connection. Every other connection is refused.
   - **Verify:** Unattached, replayed, cross-connection, other-identity and expired attachments are refused. Calls run under the container's current grants and appear on the ledger. Logout and generation replacement end the mount.
   - _Requirements: 2.9, 5.1–5.4, 7.1, 8.3_
 

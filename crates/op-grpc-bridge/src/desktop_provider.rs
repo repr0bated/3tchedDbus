@@ -265,7 +265,16 @@ async fn trusted_binding(ctx: &BackendContext<'_>, protocol: Subprotocol) -> Res
         Subprotocol::App => DesktopRole::Connector,
         Subprotocol::Executor => DesktopRole::Executor,
         Subprotocol::Mount => {
-            return Err(RuntimeError::before_effect(anyhow::anyhow!("the mount attaches through the door, not a provider socket")));
+            // The mount is the identity itself: its key is the identity's own
+            // perspective binding, with no installation or role binding.
+            let identity = crate::runtime_misc::identity_perspective_binding(&ctx.caller.session_id)
+                .map_err(RuntimeError::before_effect)?
+                .ok_or_else(|| denied("the identity has no perspective key"))?;
+            return Ok(Binding {
+                installation_id: String::new(),
+                binding_revision: 0,
+                verifier: format!("{VERIFIER_PREFIX}{}", identity.perspective_pubkey_base64()),
+            });
         }
     };
     resources
@@ -313,10 +322,12 @@ struct ProofClaims {
 impl ProofClaims {
     fn parse(protocol: Subprotocol, body: &Map<String, Value>) -> Option<Self> {
         let app = matches!(protocol, Subprotocol::App);
-        let mut fields = vec![
-            "challenge", "role", "exporter", "route_generation", "session_epoch",
-            "installation_id", "binding_revision",
-        ];
+        // The mount has no installation: it proves the identity itself.
+        let mount = matches!(protocol, Subprotocol::Mount);
+        let mut fields = vec!["challenge", "role", "exporter", "route_generation", "session_epoch"];
+        if !mount {
+            fields.extend(["installation_id", "binding_revision"]);
+        }
         if app {
             fields.extend(["consent", "local_floor", "remote_floor"]);
         }
@@ -331,8 +342,8 @@ impl ProofClaims {
             exporter: wire::parse_bytes(text("exporter")?).ok()?,
             route_generation: wire::parse_u64(text("route_generation")?).ok()?,
             session_epoch: text("session_epoch")?.to_owned(),
-            installation_id: text("installation_id")?.to_owned(),
-            binding_revision: wire::parse_u64(text("binding_revision")?).ok()?,
+            installation_id: if mount { String::new() } else { text("installation_id")?.to_owned() },
+            binding_revision: if mount { 0 } else { wire::parse_u64(text("binding_revision")?).ok()? },
             consent: if app { Some(Consent::parse(text("consent")?)?) } else { None },
             floors: if app {
                 Some((wire::parse_u64(text("local_floor")?).ok()?, wire::parse_u64(text("remote_floor")?).ok()?))
@@ -430,6 +441,7 @@ async fn begin(ctx: &BackendContext<'_>, carrier: &Arc<DecisionCarrier>, args: &
     let protocol = match input.subprotocol {
         ProviderSubprotocol::App => Subprotocol::App,
         ProviderSubprotocol::Executor => Subprotocol::Executor,
+        ProviderSubprotocol::Mount => Subprotocol::Mount,
     };
     {
         let mut state = carrier.provider().lock().map_err(|_| denied("provider state unavailable"))?;
@@ -520,10 +532,15 @@ async fn complete(ctx: &BackendContext<'_>, carrier: &Arc<DecisionCarrier>, args
         }
         None => (None, true),
     };
+    // The mount reads its own connection back from the attachment.
+    if protocol == Subprotocol::Mount {
+        reply.insert("exporter".into(), Value::String(wire::encode_bytes(&exporter)));
+    }
     let (channel, attached) = handshake.attach(reply).map_err(|error| RuntimeError::before_effect(error.into()))?;
     // Off, or consent given under a pair the bridge has since moved past,
     // only reconciles: no slot, no access, close after the exchange.
-    let reserves = current && claims.consent != Some(Consent::Off);
+    // A mount holds no provider slot: each mount connection proves itself.
+    let reserves = protocol != Subprotocol::Mount && current && claims.consent != Some(Consent::Off);
     let expect_ack = !current;
     {
         let mut slots = SLOTS.lock().map_err(|_| denied("provider slots unavailable"))?;
