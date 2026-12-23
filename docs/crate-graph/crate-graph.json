@@ -474,8 +474,8 @@
           "3tched-fs"
         ],
         "has_lib": true,
-        "rs_files": 36,
-        "loc": 199252,
+        "rs_files": 37,
+        "loc": 199283,
         "tests": 160,
         "unsafe_refs": 39,
         "todo": 6,
@@ -1117,7 +1117,7 @@
         ],
         "has_lib": true,
         "rs_files": 191,
-        "loc": 175823,
+        "loc": 215694,
         "tests": 656,
         "unsafe_refs": 23,
         "todo": 1,
@@ -2480,8 +2480,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-23T14:46:07Z",
-        "commit": "7d0e1e96e0d34e9d6de4da1246d21e46b55efe17",
+        "generated_at": "2026-12-23T15:10:38Z",
+        "commit": "abfe8cb0e93464e336ae701e27e3277b8c2fa11a",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -2542,6 +2542,15 @@
         "crate": "_3tched-fs",
         "kind": "example",
         "loc": 179
+      }
+    },
+    {
+      "id": "mod:crates/_3tched-fs/examples/verify-classified-catalog.rs",
+      "label": "module",
+      "props": {
+        "crate": "_3tched-fs",
+        "kind": "example",
+        "loc": 31
       }
     },
     {
@@ -11316,7 +11325,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 298
+        "loc": 334
       }
     },
     {
@@ -11325,7 +11334,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 499
+        "loc": 546
       }
     },
     {
@@ -11343,7 +11352,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 71
+        "loc": 5721
       }
     },
     {
@@ -11352,7 +11361,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 991
+        "loc": 1064
       }
     },
     {
@@ -11361,7 +11370,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 374
+        "loc": 439
       }
     },
     {
@@ -11370,7 +11379,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 235
+        "loc": 272
       }
     },
     {
@@ -11379,7 +11388,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 353
+        "loc": 387
       }
     },
     {
@@ -11388,7 +11397,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 1775
+        "loc": 1951
       }
     },
     {
@@ -11397,7 +11406,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 948
+        "loc": 1293
       }
     },
     {
@@ -11415,7 +11424,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 244
+        "loc": 2944
       }
     },
     {
@@ -11424,7 +11433,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 318
+        "loc": 601
       }
     },
     {
@@ -11442,7 +11451,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 1801
+        "loc": 9479
       }
     },
     {
@@ -11496,7 +11505,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 510
+        "loc": 546
       }
     },
     {
@@ -11505,7 +11514,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 573
+        "loc": 889
       }
     },
     {
@@ -11532,7 +11541,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 592
+        "loc": 850
       }
     },
     {
@@ -11541,7 +11550,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 1112
+        "loc": 1403
       }
     },
     {
@@ -11559,7 +11568,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 320
+        "loc": 407
       }
     },
     {
@@ -11604,7 +11613,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 1471
+        "loc": 1647
       }
     },
     {
@@ -11613,7 +11622,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 494
+        "loc": 536
       }
     },
     {
@@ -11622,7 +11631,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 382
+        "loc": 458
       }
     },
     {
@@ -11640,7 +11649,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 1832
+        "loc": 1992
       }
     },
     {
@@ -11658,7 +11667,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 381
+        "loc": 415
       }
     },
     {
@@ -11667,7 +11676,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 276
+        "loc": 400
       }
     },
     {
@@ -11676,7 +11685,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 237
+        "loc": 295
       }
     },
     {
@@ -11694,7 +11703,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 686
+        "loc": 761
       }
     },
     {
@@ -11703,7 +11712,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 1164
+        "loc": 1327
       }
     },
     {
@@ -11712,7 +11721,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 10008
+        "loc": 11175
       }
     },
     {
@@ -11721,7 +11730,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 489
+        "loc": 530
       }
     },
     {
@@ -11730,7 +11739,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 284
+        "loc": 615
       }
     },
     {
@@ -11757,7 +11766,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 540
+        "loc": 590
       }
     },
     {
@@ -11775,7 +11784,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 265
+        "loc": 649
       }
     },
     {
@@ -11811,7 +11820,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 670
+        "loc": 727
       }
     },
     {
@@ -11820,7 +11829,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 466
+        "loc": 517
       }
     },
     {
@@ -11829,7 +11838,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 1844
+        "loc": 2753
       }
     },
     {
@@ -11847,7 +11856,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 4576
+        "loc": 5170
       }
     },
     {
@@ -11865,7 +11874,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 89
+        "loc": 118
       }
     },
     {
@@ -11874,7 +11883,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 1356
+        "loc": 1768
       }
     },
     {
@@ -12000,7 +12009,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 310
+        "loc": 339
       }
     },
     {
@@ -12018,7 +12027,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 457
+        "loc": 489
       }
     },
     {
@@ -12045,7 +12054,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 390
+        "loc": 479
       }
     },
     {
@@ -12054,7 +12063,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 581
+        "loc": 778
       }
     },
     {
@@ -12072,7 +12081,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 38827
+        "loc": 42915
       }
     },
     {
@@ -12081,7 +12090,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 870
+        "loc": 1003
       }
     },
     {
@@ -12126,7 +12135,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 477
+        "loc": 567
       }
     },
     {
@@ -12144,7 +12153,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 434
+        "loc": 536
       }
     },
     {
@@ -12162,7 +12171,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 1465
+        "loc": 1592
       }
     },
     {
@@ -12171,7 +12180,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 1784
+        "loc": 1859
       }
     },
     {
@@ -12180,7 +12189,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 1089
+        "loc": 1871
       }
     },
     {
@@ -12207,7 +12216,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 1037
+        "loc": 1152
       }
     },
     {
@@ -12225,7 +12234,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 1773
+        "loc": 1966
       }
     },
     {
@@ -12234,7 +12243,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 683
+        "loc": 766
       }
     },
     {
@@ -12270,7 +12279,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 603
+        "loc": 853
       }
     },
     {
@@ -12288,7 +12297,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 690
+        "loc": 872
       }
     },
     {
@@ -12315,7 +12324,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 1026
+        "loc": 1115
       }
     },
     {
@@ -12324,7 +12333,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 492
+        "loc": 538
       }
     },
     {
@@ -12333,7 +12342,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 664
+        "loc": 767
       }
     },
     {
@@ -12351,7 +12360,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 700
+        "loc": 749
       }
     },
     {
@@ -12360,7 +12369,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 1021
+        "loc": 1119
       }
     },
     {
@@ -12369,7 +12378,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 752
+        "loc": 925
       }
     },
     {
@@ -12378,7 +12387,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 274
+        "loc": 842
       }
     },
     {
@@ -12414,7 +12423,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 250
+        "loc": 308
       }
     },
     {
@@ -12423,7 +12432,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 1280
+        "loc": 1413
       }
     },
     {
@@ -12441,7 +12450,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 730
+        "loc": 932
       }
     },
     {
@@ -12459,7 +12468,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 411
+        "loc": 462
       }
     },
     {
@@ -12468,7 +12477,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 1210
+        "loc": 1297
       }
     },
     {
@@ -12495,7 +12504,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 215
+        "loc": 286
       }
     },
     {
@@ -12513,7 +12522,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 388
+        "loc": 653
       }
     },
     {
@@ -12549,7 +12558,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 290
+        "loc": 361
       }
     },
     {
@@ -12567,7 +12576,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 567
+        "loc": 606
       }
     },
     {
@@ -12576,7 +12585,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 238
+        "loc": 289
       }
     },
     {
@@ -12585,7 +12594,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 229
+        "loc": 279
       }
     },
     {
@@ -12603,7 +12612,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 666
+        "loc": 821
       }
     },
     {
@@ -12612,7 +12621,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 977
+        "loc": 1042
       }
     },
     {
@@ -12621,7 +12630,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 1659
+        "loc": 7875
       }
     },
     {
@@ -12648,7 +12657,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 175
+        "loc": 258
       }
     },
     {
@@ -12657,7 +12666,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 278
+        "loc": 323
       }
     },
     {
@@ -12693,7 +12702,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 244
+        "loc": 320
       }
     },
     {
@@ -12702,7 +12711,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 921
+        "loc": 994
       }
     },
     {
@@ -12711,7 +12720,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 616
+        "loc": 709
       }
     },
     {
@@ -12729,7 +12738,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 268
+        "loc": 357
       }
     },
     {
@@ -12738,7 +12747,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 330
+        "loc": 533
       }
     },
     {
@@ -12747,7 +12756,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 310
+        "loc": 408
       }
     },
     {
@@ -12756,7 +12765,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 425
+        "loc": 509
       }
     },
     {
@@ -12765,7 +12774,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 645
+        "loc": 1420
       }
     },
     {
@@ -15701,6 +15710,12 @@
       "src": "crate:_3tched-fs",
       "rel": "contains",
       "dst": "mod:crates/_3tched-fs/examples/typed_validate.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:_3tched-fs",
+      "rel": "contains",
+      "dst": "mod:crates/_3tched-fs/examples/verify-classified-catalog.rs",
       "props": {}
     },
     {
@@ -41842,6 +41857,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/adc.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/adc.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -41860,6 +41883,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:agent_config",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/agent_config.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/agent_config.rs",
@@ -41910,6 +41941,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/ai_sdk.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/ai_sdk.rs",
+      "rel": "imports",
       "dst": "crate:op-state-store",
       "props": {
         "refs": 1
@@ -41920,6 +41959,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:antigravity",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/antigravity.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/antigravity.rs",
@@ -41946,6 +41993,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/antigravity_chat.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/antigravity_chat.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 2
@@ -41964,6 +42019,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:browser_carrier",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/browser_carrier.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/browser_carrier.rs",
@@ -41992,7 +42055,7 @@
       "rel": "imports",
       "dst": "crate:op-blob",
       "props": {
-        "refs": 2
+        "refs": 3
       }
     },
     {
@@ -42028,6 +42091,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/btrfs_plugin.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/btrfs_plugin.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -42046,6 +42117,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:chat_response",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/chat_response.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/chat_response.rs",
@@ -42072,6 +42151,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/chat_sdk.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/chat_sdk.rs",
+      "rel": "imports",
       "dst": "crate:op-state-store",
       "props": {
         "refs": 1
@@ -42082,6 +42169,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:cms",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/cms.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/cms.rs",
@@ -42112,6 +42207,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:cognitive",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/cognitive.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/cognitive.rs",
@@ -42178,6 +42281,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/config.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/config.rs",
+      "rel": "imports",
       "dst": "crate:op-cozo-store",
       "props": {
         "refs": 1
@@ -42204,6 +42315,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:cozo",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/cozo.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/cozo.rs",
@@ -42254,6 +42373,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/cron.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/cron.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -42272,6 +42399,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:ctl_plane_chatbot",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/ctl_plane_chatbot.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/ctl_plane_chatbot.rs",
@@ -42310,6 +42445,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:datastore",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/datastore.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/datastore.rs",
@@ -42376,6 +42519,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/dnsresolver.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/dnsresolver.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -42400,7 +42551,7 @@
       "rel": "imports",
       "dst": "crate:op-blob",
       "props": {
-        "refs": 1
+        "refs": 2
       }
     },
     {
@@ -42424,6 +42575,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:embedding_model",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/embedding_model.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/embedding_model.rs",
@@ -42466,6 +42625,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/emqx.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/emqx.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -42484,6 +42651,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:endpoint",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/endpoint.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/endpoint.rs",
@@ -42526,6 +42701,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/execution_delegation.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/execution_delegation.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -42544,6 +42727,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:fail2ban",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/fail2ban.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/fail2ban.rs",
@@ -42570,6 +42761,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/freedesktop.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/freedesktop.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -42588,6 +42787,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:full_system",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/full_system.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/full_system.rs",
@@ -42638,6 +42845,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/fuse.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/fuse.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -42656,6 +42871,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:gcloud_adc",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/gcloud_adc.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/gcloud_adc.rs",
@@ -42682,6 +42905,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/gemma_brain.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/gemma_brain.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -42700,6 +42931,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:ghostbridge",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/ghostbridge.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/ghostbridge.rs",
@@ -42726,6 +42965,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/grafana.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/grafana.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -42744,6 +42991,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:hardware",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/hardware.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/hardware.rs",
@@ -42772,7 +43027,7 @@
       "rel": "imports",
       "dst": "crate:op-blob",
       "props": {
-        "refs": 1
+        "refs": 2
       }
     },
     {
@@ -42802,7 +43057,7 @@
       "rel": "imports",
       "dst": "crate:op-blob",
       "props": {
-        "refs": 1
+        "refs": 2
       }
     },
     {
@@ -42834,6 +43089,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:incus",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/incus.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/incus.rs",
@@ -42892,6 +43155,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/jev.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/jev.rs",
+      "rel": "imports",
       "dst": "crate:op-state-store",
       "props": {
         "refs": 1
@@ -42902,6 +43173,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:json_render",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/json_render.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/json_render.rs",
@@ -42984,6 +43263,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/keypair.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/keypair.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -43002,6 +43289,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:keyring",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/keyring.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/keyring.rs",
@@ -43058,6 +43353,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/livelog.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/livelog.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -43076,6 +43379,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:login1",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/login1.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/login1.rs",
@@ -43102,6 +43413,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/lxd.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/lxd.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 12
@@ -43120,6 +43439,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:mail_server",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/mail_server.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/mail_server.rs",
@@ -43170,6 +43497,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/media_player.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/media_player.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -43200,6 +43535,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/memory_plugin.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/memory_plugin.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -43224,7 +43567,7 @@
       "rel": "imports",
       "dst": "crate:op-blob",
       "props": {
-        "refs": 1
+        "refs": 2
       }
     },
     {
@@ -43248,6 +43591,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:net",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/net.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/net.rs",
@@ -43290,6 +43641,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/notebooklm.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/notebooklm.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -43312,6 +43671,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/oci.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/oci.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -43330,6 +43697,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:openflow",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/openflow.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/openflow.rs",
@@ -43364,6 +43739,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/openflow_obfuscation.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/openflow_obfuscation.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -43382,6 +43765,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:oscal_subid_registry",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/oscal_subid_registry.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/oscal_subid_registry.rs",
@@ -43448,6 +43839,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/ovsdb_bridge.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/ovsdb_bridge.rs",
+      "rel": "imports",
       "dst": "crate:op-network",
       "props": {
         "refs": 4
@@ -43486,6 +43885,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/packagekit.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/packagekit.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -43504,6 +43911,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:pcidecl",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/pcidecl.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/pcidecl.rs",
@@ -43533,6 +43948,14 @@
       "dst": "crate:op-agents",
       "props": {
         "refs": 3
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/persona.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
       }
     },
     {
@@ -43568,6 +43991,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/privacy_routes.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/privacy_routes.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -43586,6 +44017,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:procfs",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/procfs.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/procfs.rs",
@@ -43620,6 +44059,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/project.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/project.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -43638,6 +44085,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:prometheus",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/prometheus.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/prometheus.rs",
@@ -43664,6 +44119,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/proxy_server.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/proxy_server.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 2
@@ -43682,6 +44145,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:qdrant",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/qdrant.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/qdrant.rs",
@@ -43708,6 +44179,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/routing_decision.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/routing_decision.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -43730,6 +44209,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/rovs_commands.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/rovs_commands.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 12
@@ -43748,6 +44235,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:rtnetlink",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/rtnetlink.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/rtnetlink.rs",
@@ -43798,6 +44293,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/schema_renderer.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/schema_renderer.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -43824,6 +44327,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:schema_tag_registry",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/schema_tag_registry.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/schema_tag_registry.rs",
@@ -43890,6 +44401,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/service.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/service.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -43916,6 +44435,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:sess_decl",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/sessdecl.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/sessdecl.rs",
@@ -43950,6 +44477,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/session_bus.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/session_bus.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -43968,6 +44503,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:shared_unix_socket",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/shared_unix_socket.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/shared_unix_socket.rs",
@@ -44002,6 +44545,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/snowball_plugin.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/snowball_plugin.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -44020,6 +44571,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:software",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/software.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/software.rs",
@@ -44048,7 +44607,7 @@
       "rel": "imports",
       "dst": "crate:op-blob",
       "props": {
-        "refs": 6
+        "refs": 7
       }
     },
     {
@@ -44076,6 +44635,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/tls.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/tls.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -44094,6 +44661,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:tunnel",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/tunnel.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/tunnel.rs",
@@ -44160,6 +44735,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/unix_socket.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/unix_socket.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -44182,6 +44765,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/users.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/users.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -44200,6 +44791,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:web_ui",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/web_ui.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/web_ui.rs",
@@ -44242,6 +44841,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/wg_opdbus.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/wg_opdbus.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -44260,6 +44867,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:wgcf",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/wgcf.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/wgcf.rs",
@@ -44286,6 +44901,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/wireguard.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/wireguard.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -44308,6 +44931,14 @@
     {
       "src": "mod:crates/op-plugins/src/state_plugins/workflows_plugin.rs",
       "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/workflows_plugin.rs",
+      "rel": "imports",
       "dst": "crate:op-state",
       "props": {
         "refs": 1
@@ -44326,6 +44957,14 @@
       "rel": "defines_plugin",
       "dst": "plugin:xray",
       "props": {}
+    },
+    {
+      "src": "mod:crates/op-plugins/src/state_plugins/xray.rs",
+      "rel": "imports",
+      "dst": "crate:op-blob",
+      "props": {
+        "refs": 1
+      }
     },
     {
       "src": "mod:crates/op-plugins/src/state_plugins/xray.rs",
