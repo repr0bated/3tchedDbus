@@ -280,6 +280,71 @@ when the picker is re-fetched; under the purpose index it exists exactly as long
 as the `browser_desktop` purpose is present and its capability is held,
 independent of picker timing.
 
+### A.9 The desktop is the homepage, not a page you navigate to
+
+The chatbox background **is** the desktop. Opening the identity's page opens its
+desktop — no click, no gallery first — and the desktop stays mounted across chat
+turns and rerenders. Everything below is measured against that.
+
+How a page is entered today, in the container build: `VITE_CONTAINER_CHAT=1`
+swaps the route root (`svelte-vite-options.ts:22`, set by `package.json:9`
+`build:container`), so the live entry is
+`src/container-chat/routes/[...path]/+page.svelte:7` → `ContainerChat.svelte`
+(`:33` → `ChatCanvas.svelte`). That route is one catch-all for every menu path, so
+the session and canvas persist across navigation instead of remounting;
+`ContainerChat` otherwise only short-circuits `/compliance` to `ComplianceView`
+(`:24-31`). `openChat` comes solely from the path (`+page.svelte:7`,
+`path === 'chat'`) and does one thing — `ChatCanvas.svelte:220` seeds `chatSize`.
+It has no bearing on the desktop. (The dashboard build instead routes through
+`src/routes/[...path]/+page.svelte:28` → `ChatApp`, which keeps the shell mounted
+by the same catch-all argument stated at `:10`.)
+
+`ChatCanvas` has no desktop default. The two states are exclusive branches of the
+same `{#if}`:
+
+```
+ChatCanvas.svelte:230-237   {#if showingDesktop} <div class="desktop-frame"> <Renderer …/>
+ChatCanvas.svelte:238-246   {:else if session} <section class="desktop-landing"> settings
+```
+
+and the CSS settles the precedence: the frame is `position: fixed; inset: …;
+z-index: 0` (`:411-415`) so it *is* the background only while it exists; the
+landing settings panel is ordinary flow inside `.canvas` (`:404-410`); and the
+tools column is a fixed overlay above both (`:428-434`) whose visibility is
+`toolsOpen`, seeded `false` (`:111`) and driven by the button at `:248-251`; the
+column itself is `hidden` unless the tools are open (`:253`). So: **without an
+attachment the page is a settings page with a full-window gallery column, not a
+desktop.** The column wins whenever `showingDesktop` is false, and the desktop
+only ever appears as a backdrop that the column floats over.
+
+`ea28069` ("land on desktop not gallery") moved in that direction and stopped at
+the boundary of the flag: it deleted the always-rendered `DesktopSettings` from
+the tools column and made the settings panel the `{:else}` of the frame branch,
+demoted provisioning behind its own toggle, renamed the tools button, and made
+the column `hidden={!!session && !toolsOpen}`. Its whole diff is that one file
+(`ChatCanvas.svelte`, +34/−8). It did **not** touch the flag itself —
+`showingDesktop = !!$desktopMember && !!ownedLink` (`:110`) still gates everything,
+and every input to it is still a gate.
+
+The gates that must fall, in the order they bind:
+
+| # | Gate | Site |
+|---|---|---|
+| 1 | the open request is consumed once and never re-arms | `session.ts:309-313` |
+| 2 | the surface member only arrives with the picker's schema frame | `session.ts:554-557` (A.6, A.8) |
+| 3 | `openDesktop` requires `phase ∈ {inactive, running}`, so `attached` blocks it | `session.ts:430` |
+| 4 | revision 0 is never initialized to `on_demand` because the env var is compiled out | `session.ts:324`, `:345-350` (A.5) |
+| 5 | the container build itself is opt-in: `publish:op-web` runs plain `npm run build` with no `VITE_CONTAINER_CHAT`, so what is published depends on the caller's environment | `publish-op-web.sh:54`, `package.json:9`, `svelte-vite-options.ts:22` |
+
+Only after all five are gone does making the desktop the default mean anything;
+until then a default would just be a blank backdrop behind a settings page.
+
+Target, in one line: **opening the identity's page opens its desktop — no click
+and no gallery first — and the desktop stays mounted across chat turns and
+rerenders** (the catch-all route already keeps the shell, and with it the
+attachment, mounted, so what is missing is the automatic attach, not the
+persistence).
+
 ---
 
 ## B. The 72-blob floor (86 live): what carries the composition, what is still X11-shaped
@@ -572,6 +637,7 @@ What each step costs to take effect, so no step assumes one silently:
 | 11 | rebuild + restart + reseal (purposes must ship in each blob's own schema) |
 | 12–15 | build+publish |
 | 16 | build+publish (and the env var must exist at build time or it is inlined absent again) |
+| 17 | build+publish, and the published build must be the container one (`VITE_CONTAINER_CHAT=1`, gate 5) |
 
 | # | Side | Change | Evidence it closes |
 |---|---|---|---|
@@ -591,9 +657,11 @@ What each step costs to take effect, so no step assumes one silently:
 | 14 | U | Render the composition as the per-blob `$state` spec the chat path already supports (`json_render_chat_canvas.rs:8-13`; reducer fields at `render-stream.ts:56-72`) so a rerender re-derives from state and `DesktopLink` stops being the holder of `#spec` (`desktop-link.ts:41`, `:195-199`); re-attach `attach()` as the `PixelViewport` fallback only if `$state` cannot carry window content (D.4) | B.3, D.3, C.3(4), D.4 |
 | 15 | U | Surface action failure instead of swallowing the encode throw (`desktop-link.ts:107-111`, `wire.ts:377`), and keep action payloads small enough to stay under 4096 until step 7 removes the socket from that path | C.2(2) |
 | 16 | U | Set `VITE_DESKTOP_ON_DEMAND_PRINCIPAL` for the container build, add it to the publish-time validation (`publish-op-web.sh:62`, `:67`) and to `.env.example`, restoring the principal/`view`/`start` gate and the revision-0 auto-init that the compiled bundle has lost (`session.ts:345-350`, `:324`) | A.5 |
+| 17 | U | Make the desktop the homepage: drop the `pending` one-shot so attach follows the committed phase whenever it is openable again (`session.ts:307-313`), and make `showingDesktop` depend on the attachment alone so the settings landing and the tools column stop being the default (`ChatCanvas.svelte:110`, `:230-246`); only after 1–16, since each of them is a gate on this (A.9) | A.9 |
 
-After 1–16 the desktop socket carries pixels, cursor, credit and input only;
-reads derive from committed per-blob state and writes are ordinary call files.
+After 1–17 the desktop socket carries pixels, cursor, credit and input only;
+reads derive from committed per-blob state and writes are ordinary call files, and
+the page opens on the desktop.
 
 ---
 
@@ -616,10 +684,12 @@ reads derive from committed per-blob state and writes are ordinary call files.
 - `browser_desktop` state surviving `Attached` after the frame stops (A.5(1)(2)):
   derived from the release conditions (`runtime_desktop.rs:633-646`) and the
   absence of a ping producer, not observed. **[UNVERIFIED]**
-- That the served bundle is this `dist/` build. The local artifact proves the
-  env expression is compiled out (`dist/assets/immutable/nodes/2.C1G8fVss.js`),
-  but `publish-op-web.sh:85-131` can redirect output to an overlay or a bind, so
-  which asset is actually served was not checked. **[UNVERIFIED]**
+- That the served bundle is this `dist/` build — or a container build at all. The
+  local artifact proves the env expression is compiled out
+  (`dist/assets/immutable/nodes/2.C1G8fVss.js`), but `publish-op-web.sh:85-131`
+  can redirect output to an overlay or a bind, and `:54` builds without
+  `VITE_CONTAINER_CHAT`, so neither the asset nor the route root actually served
+  was checked. **[UNVERIFIED]**
 - Whether `cap.desktop.configure@v1` is actually held by the observed principal
   (assumed true, because the settings fieldset and radios rendered enabled).
   **[UNVERIFIED]**
