@@ -375,6 +375,7 @@ impl Capacity {
         revision: u64,
         expected: Option<DesktopGeneration>,
         next: Option<DesktopGeneration>,
+        revoke_if_empty: bool,
     ) -> Result<DesktopPolicy, DesktopRefusal> {
         let capacity = self.clone();
         let owner = owner.clone();
@@ -393,7 +394,9 @@ impl Capacity {
             if let Some(actual) = actual {
                 let mut state = capacity.state.lock().map_err(|_| DesktopRefusal::Unavailable)?;
                 state.finish(key, actual.as_ref());
-                if actual.is_none() && let Some(view) = state.views.get(&key) {
+                if actual.is_none() && revoke_if_empty
+                    && let Some(view) = state.views.get(&key)
+                {
                     view.revoke.send_replace(true);
                 }
             }

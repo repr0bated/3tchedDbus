@@ -477,7 +477,7 @@ impl Session {
         let publication = self.claim.publication().await;
         self.policy = self.capacity.observe_generation(
             publication, self.runtime.identity_store().clone(), &self.owner, self.policy.revision,
-            self.policy.generation.clone(), Some(next),
+            self.policy.generation.clone(), Some(next), true,
         ).await?;
         Ok(())
     }
@@ -495,6 +495,7 @@ impl Session {
             self.policy.revision,
             Some(generation),
             None,
+            false,
         ).await?;
         Ok(())
     }
