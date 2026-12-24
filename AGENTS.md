@@ -111,6 +111,11 @@ binds. No `/opt/run-mounts` for these.
 - Follow demonstrated dependencies. Do not expand a repair into unrelated
   refactoring, new infrastructure, or speculative optimization.
 - When new evidence expands the scope, state why and update the task.
+- **Check before creating (owner, 2026-12-24).** Before adding anything — file,
+  unit, component, helper, doc — search for an existing one. Use it if it is right;
+  if it is wrong or stale, modify or delete that one rather than adding a parallel.
+  Duplicates accumulate invisibly and have done so here; a working duplicate is
+  still a defect.
 
 ### Memory routing and authority
 - Maintain a map of each memory source: its purpose, scope, owner, and
