@@ -30,13 +30,24 @@ It and the desktop touch at the one point that matters: **the desktop is what an
 installed system boots into**, so this document's purpose declaration and
 composition schema are part of that image's contract, not only of the browser's.
 
-**Two versions exist, and this document repairs one of them.** The token-streaming
-desktop is the impressive demo: it fits Knoppix's privacy base and the
-governance/sovereignty story, and it is the funding stepping stone. It is also not
-scalable — that is accepted. The durable path is the same views derived from blob
-state, which is what the repair steps build. So no step may optimise the token path
-at the expense of the derived one. The other version avoids per-frame tokens
-entirely; it is named here only by that, not designed.
+**Two shapes exist besides this one, and neither is a desktop stream.** One is a
+plain web version, with no desktop at all. The other is a full Linux VPS running the
+3tched governance backend. Both are named here, neither is designed.
+
+Two consequences follow, and they set the direction:
+
+- the interface must serve both with no desktop present — the web shape is this same
+  chat minus the canvas content, so nothing may come to depend on the canvas to
+  exist;
+- the VPS shape is where the governance backend runs, which is why the desktop is a
+  **view of a real session** and not an emulation.
+
+Within this one, the demo/scalable split still holds and only applies here: the
+token-streaming desktop is the impressive demo, fitting Knoppix's privacy base and
+the governance/sovereignty story, and it is the funding stepping stone; it is also
+not scalable, which is accepted. The durable path is the same views derived from
+blob state, which is what the repair steps build. So no step may optimise the token
+path at the expense of the derived one.
 
 ## 0. The rule this document holds every part to
 
@@ -831,10 +842,11 @@ stream runs on — it chooses no route and no page. The desktop being "homepage"
 therefore means the shell's first canvas (A.9), not a URL.
 
 Given that, the question is only whether the desktop's patches ride the same stream
-as chat. Two names, kept apart on purpose: the **token path** is this stream, the
-demo — impressive, not scalable, and not to be optimised into; the **derived path**
-is the same views read from blob state, durable and what the repair steps build.
-`socket` below is a third thing and belongs to neither.
+as chat. Two names within this, kept apart on purpose: the **token path** is this
+stream, the demo — impressive, not scalable, and not to be optimised into; the
+**derived path** is the same views read from blob state, durable and what the repair
+steps build. `socket` below is a third thing and belongs to neither. (The web and VPS
+shapes are outside both names — scope, not transport.)
 
 The four reasons:
 
