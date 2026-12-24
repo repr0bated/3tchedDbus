@@ -45,8 +45,9 @@ pub fn apply_registered_contexts(schema:&mut PluginSchema)->Result<(),String>{
 fn apply_contexts(schema:&mut PluginSchema,reg:&PluginFieldContexts)->Result<(),String>{
     let value=serde_json::to_value(&*schema).map_err(|e|e.to_string())?;
     let original=serde_json::to_string(&value).map_err(|e|e.to_string())?;
-    if crate::blob::state_contract_hash(&original)?!=reg.contract_sha256 {
-        return Err(format!("{}: field classifications stale; regenerate against current schema contract",schema.name))
+    let contract=crate::blob::state_contract_hash(&original)?;
+    if contract!=reg.contract_sha256 {
+        return Err(format!("{}: field classifications stale; regenerate against current schema contract {contract} (registered {})",schema.name,reg.contract_sha256))
     }
     let labels:BTreeMap<String,FieldSemanticClassification>=serde_json::from_str(reg.annotations_json)
         .map_err(|e|format!("{}: invalid field-context table: {e}",schema.name))?;
