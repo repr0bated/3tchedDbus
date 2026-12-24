@@ -17,7 +17,7 @@ two sources disagree. Nothing here was changed to make it agree.
    not in this repository.
 4. **The Qdrant change `5ff2b72`** and the "489 documents on chunk v3" status
    of the compliance corpus come from project notes. `5ff2b72` is not a
-   3tchedDbus object.
+   Malkovich object.
 5. **Service health.** Pages list services that are linked or enabled. None
    were checked for health.
 6. **Identity injection.** `AGENTS.md` said on 2026-09-25 that the interceptor
@@ -36,7 +36,7 @@ two sources disagree. Nothing here was changed to make it agree.
 | 3tchedFS service | `deploy/runit/retired-services` lists `3tched-fs` | `3tched-fs` is linked in `/etc/runit/runsvdir/default` |
 | Old book | `docs/book.toml` points to `docs/src` with a `SUMMARY.md` | That `SUMMARY.md` was deleted in commit `92152552`; only `docs/src/operations/network.md` remains |
 | Old book plugins | `docs/book.toml` needs `mdbook-mermaid` and `mdbook-linkcheck` | Neither is installed on antix1 |
-| Old book repo link | `docs/book.toml`: `Factory-AI/odbus` | Repository is 3tchedDbus, local only |
+| Old book repo link | `docs/book.toml`: `Factory-AI/odbus` | Repository is Malkovich, local only |
 | Getting started | `README.md` and `AGENTS.md` cite `docs/src/getting-started/*.md` | Those files do not exist |
 | Architecture doc | `docs/overview/architecture.md` (July 2026) names `op-grpc-adapters`, `op-dbus-mirror`, `op-projection`, `op-mcp-shim`, `op-s6-systemctl`, `op-gemma` | All retired |
 | 3tchedFS README | `crates/_3tched-fs` README builds from `/srv/git/odbus-verified` | Repository is now `/srv/git/3tchedDbus` |

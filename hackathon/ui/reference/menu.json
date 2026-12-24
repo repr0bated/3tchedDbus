@@ -67,7 +67,7 @@
   },
   {
     "id": "assistant",
-    "label": "Assistant",
+    "label": "Malkovich",
     "section": "Agent",
     "route": "/assistant"
   },

@@ -1,4 +1,4 @@
-//! Admission for the retired standalone Assistant compatibility transport.
+//! Admission for the retired standalone Malkovich compatibility transport.
 //!
 //! The canonical bridge verifies SID1 against the private sled, registered
 //! principal, revocation state, and exact grants. This process cannot reuse
@@ -26,7 +26,7 @@ pub struct WireGuardIdentity {
 pub fn wireguard_auth_interceptor(req: Request<()>) -> Result<Request<()>, Status> {
     if req.metadata().contains_key(ASSERTION_METADATA_KEY) {
         return Err(Status::unauthenticated(
-            "standalone Assistant transport cannot verify OIA1",
+            "standalone Malkovich transport cannot verify OIA1",
         ));
     }
     let mut values = req
@@ -45,7 +45,7 @@ pub fn wireguard_auth_interceptor(req: Request<()>) -> Result<Request<()>, Statu
     op_identity::sealed_id::SealedId::open(&wire)
         .map_err(|_| Status::unauthenticated("invalid SID1 credential"))?;
     Err(Status::unavailable(
-        "standalone Assistant RPCs disabled until canonical identity and grant admission is shared",
+        "standalone Malkovich RPCs disabled until canonical identity and grant admission is shared",
     ))
 }
 

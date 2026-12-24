@@ -1,4 +1,4 @@
-//! Tonic gRPC server wiring. Registers every Assistant gateway service,
+//! Tonic gRPC server wiring. Registers every Malkovich gateway service,
 //! reflection, health checks, the WireGuard auth interceptor, and an optional
 //! gRPC-Web layer for browser clients.
 //!
@@ -162,7 +162,7 @@ fn bind_addr(cfg: &ServerConfig) -> anyhow::Result<SocketAddr> {
     let addr: SocketAddr = format!("{}:{}", cfg.host, cfg.port).parse()?;
     anyhow::ensure!(
         addr.ip().is_loopback(),
-        "standalone Assistant gRPC listener must bind to loopback"
+        "standalone Malkovich gRPC listener must bind to loopback"
     );
     Ok(addr)
 }

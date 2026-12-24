@@ -1,5 +1,5 @@
-//! Assistant client wrapper. Thin convenience layer on top of [`Transport`]
-//! that normalises Assistant JSON-RPC responses into a `serde_json::Value`.
+//! Malkovich client wrapper. Thin convenience layer on top of [`Transport`]
+//! that normalises Malkovich JSON-RPC responses into a `serde_json::Value`.
 
 use crate::error::{AssistantError, Result};
 use crate::transport::{Transport, TransportConfig};
@@ -27,7 +27,7 @@ impl AssistantClient {
         &self.transport
     }
 
-    /// Invoke a named Assistant method.
+    /// Invoke a named Malkovich method.
     pub async fn call(&self, method: &str, params: Value) -> Result<Value> {
         let envelope = json!({
             "jsonrpc": "2.0",

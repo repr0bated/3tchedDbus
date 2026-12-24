@@ -213,7 +213,7 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             "/openclaw/models",
             get(handlers::openclaw::openclaw_models_handler),
         )
-        // Assistant endpoints (user-facing aliases — same handlers, branded URLs)
+        // Malkovich endpoints (user-facing aliases — same handlers, branded URLs)
         .route(
             "/assistant/status",
             get(handlers::openclaw::openclaw_status_handler),

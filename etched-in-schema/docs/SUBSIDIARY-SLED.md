@@ -34,7 +34,7 @@ How an identity works as the embodiment of a subsidiary. Marked **existing**
 - **Subsidiaries**: Linux users on the system. Each subsidiary is bounded by
   its home directory. **Planned.**
 - **Hackathon subsidiary**: embodied by identity `<subsidiary-session>` (today's
-  `3tchedCtlChatbot`). **Existing.**
+  `Malkovich`). **Existing.**
 
 ## What the sled is (existing)
 

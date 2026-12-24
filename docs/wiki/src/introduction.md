@@ -1,7 +1,7 @@
 # 3tched: Book and Wiki
 
 This book is the guide and wiki for **3tched**, the system built in the
-`3tchedDbus` repository (historically `op-dbus` / `odbus-verified`).
+`Malkovich` repository (historically `op-dbus` / `odbus-verified`).
 
 It has four parts:
 

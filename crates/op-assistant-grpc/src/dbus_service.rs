@@ -1,6 +1,6 @@
-//! D-Bus side of the Assistant gateway. Exposes a generic `call(method,
+//! D-Bus side of the Malkovich gateway. Exposes a generic `call(method,
 //! payload_json) -> response_json` surface so the gRPC side can dispatch
-//! Assistant operations through D-Bus when available. The standalone server
+//! Malkovich operations through D-Bus when available. The standalone server
 //! no longer mounts this generic passthrough: a session-bus peer has no
 //! verified principal or per-operation grant at this interface.
 
@@ -20,14 +20,14 @@ impl AssistantDbusService {
 #[zbus::interface(name = "ai.assistant.v1")]
 impl AssistantDbusService {
     /// Generic JSON-RPC style passthrough. Returns the JSON-encoded response
-    /// from the Assistant gateway.
+    /// from the Malkovich gateway.
     async fn call(&self, _method: String, _payload_json: String) -> zbus::fdo::Result<String> {
         Err(zbus::fdo::Error::AccessDenied(
-            "standalone Assistant D-Bus passthrough is disabled".into(),
+            "standalone Malkovich D-Bus passthrough is disabled".into(),
         ))
     }
 
-    /// Signal fired whenever an Assistant run emits an event. The gRPC side
+    /// Signal fired whenever a Malkovich run emits an event. The gRPC side
     /// can subscribe to this signal to relay events to gRPC streaming clients.
     #[zbus(signal)]
     pub async fn run_event(

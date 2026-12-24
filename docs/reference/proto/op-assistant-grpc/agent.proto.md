@@ -5,7 +5,7 @@
 - **Package:** `assistant.v1`
 - **Imports:** `google/protobuf/{timestamp,struct}.proto`, `assistant/common.proto`
 
-Assistant agent management and run execution.
+Malkovich agent management and run execution.
 
 ## Services
 

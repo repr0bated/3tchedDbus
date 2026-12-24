@@ -749,7 +749,7 @@ Cozo owner from generic query tools; the graph shows both `op-cozo-store` (2 ref
 episode store. Retired `op-cognitive-mcp` runit service is correctly absent.
 
 #### op-assistant-grpc  `crate:op-assistant-grpc`
-gRPC gateway to the Assistant (agents/sessions/tasks/models/cron/soul/namespace/memory)
+gRPC gateway to Malkovich (agents/sessions/tasks/models/cron/soul/namespace/memory)
 over D-Bus or HTTP-RPC. → op-cognitive-mcp (9), op-identity, op-core · ← nothing · bin
 `op-assistant-grpc` · 21 files / 3,214 LOC / 21 tests (+1 integration).
 Findings: AGENTS.md: "Never … point external clients at op-assistant-grpc"; no runit

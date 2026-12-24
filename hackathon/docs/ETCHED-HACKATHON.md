@@ -40,7 +40,7 @@ Checked on the host 2026-10-30. **Proven** means a command showed it that day.
    enforcement refuses a flow on any bridge other than `etched0`. Do not put
    the old `hackbr0` NIC back on the root chatbot.
 
-Leave the root chatbot as `3tchedCtlChatbot`, session
+Leave the root chatbot as `Malkovich`, session
 `b0c777e3-0955-cd8b-3d01-ca12998cae28`. It is the root, not the subsidiary.
 
 ## New
@@ -60,7 +60,7 @@ New on 2026-10-30, because the sealed identity path cannot assign the key:
 | NIC | `eth0`, bridged, parent `etched0` only. Not `ovsbr0`, not `hackbr0`. |
 | Sled | Not registered. This container is not yet an identity. |
 
-The container is a wholesale copy of `3tchedCtlChatbot` with the name and
+The container is a wholesale copy of `Malkovich` with the name and
 keys changed. It is not a seed provision and it is not a second root.
 Super-admin is a role above root, and it belongs to this second chatbot.
 The core chatbot remains root. It keeps the WireGuard server key, so it
@@ -86,14 +86,14 @@ These were already on the host. They were not replaced.
 
 | Item | What it still is |
 |---|---|
-| Root chatbot | `3tchedCtlChatbot`, running, display name `control-plane-chatbot`, session `b0c777e3-0955-cd8b-3d01-ca12998cae28`, public key `Env5zPMmM1Zhypu5/DY/yU4PRYW/4AOEq2KZ4OSc+18=`, persist volume `3tchedCtlChatbot-persist`. **Proven** still running after the copy. |
+| Root chatbot | `Malkovich`, running, display name `control-plane-chatbot`, session `b0c777e3-0955-cd8b-3d01-ca12998cae28`, public key `Env5zPMmM1Zhypu5/DY/yU4PRYW/4AOEq2KZ4OSc+18=`, persist volume `Malkovich-persist`. **Proven** still running after the copy. |
 | Hackathon mount | `/home/3tched/Hackathon/3tchedfs`, runit `subsidiary-hackathon-3tchedfs`, Linux user `3tched` (uid 1001). **Proven** mounted. `SESSION=` is still the root session. |
 | `etched0` | OVS bridge, fail-mode `secure`, no address, no uplink, no extra ports. Created 2026-10-28 with `ovs-vsctl`, so it has no identity and no receipt. |
 | `hackbr0` | The 2026-10-28 internet-only Incus bridge. It is down. Its NIC is not on the root container and not on the clone. |
 | Other instances | `3tched-container` and `chatbot-template-sysprep` are stopped. `qdrant-recovered` is running. None of them is the subsidiary. |
 | Identity rule | The sled is the identity. Session id is derived from the public key. The bridge verifies storage; it does not compose a root. |
 
-The 2026-10-28 docs said the hackathon subsidiary *was* `3tchedCtlChatbot`.
+The 2026-10-28 docs said the hackathon subsidiary *was* `Malkovich`.
 That sentence described the mount that is still live. It is not the owner
 model as of 2026-10-30.
 
@@ -104,9 +104,9 @@ Nothing below re-keyed the root or moved the live mount.
 
 | Old thing | Change on 2026-10-30 |
 |---|---|
-| `3tchedCtlChatbot` | Copied to `etched-hackathon` with `incus copy --instance-only`. The source was left running, on the same session, with the same public key and the same persist volume. |
+| `Malkovich` | Copied to `etched-hackathon` with `incus copy --instance-only`. The source was left running, on the same session, with the same public key and the same persist volume. |
 | Copy's inherited identity labels | Display name, public key, session id, and `lxc.uts.name` set to the clone. `user.opdbus.creation_digest` and `user.opdbus.creation_operation` unset so the copy does not claim the root's creation receipt. |
-| Copy's `persist` device | Removed, so the clone does not mount `3tchedCtlChatbot-persist`. |
+| Copy's `persist` device | Removed, so the clone does not mount `Malkovich-persist`. |
 | `etched0` | The bridge was not edited. The clone's Incus NIC names it as parent. While the clone is stopped, `etched0` still has no extra ports. |
 | Hackathon run script and mount | Unchanged. Calls as `3tched` are still the root chatbot. |
 | `docs/SUBSIDIARY-SLED.md`, `docs/RUNTIME.md`, `docs/DEV-CYCLE.md` | The old "the subsidiary is the root container" lines now point here. |

@@ -25,7 +25,7 @@ gap blocking Web3 adoption.
 
 ## Proven today
 
-- **Identity container**: `3tchedCtlChatbot` (Incus, pool `3tched`),
+- **Identity container**: `Malkovich` (Incus, pool `3tched`),
   identity session `<subsidiary-session>`,
   service principal, persist volume, kept running by runit `chatbot-identity`.
 - **First-person operation call**: inside the container, write the plain JSON

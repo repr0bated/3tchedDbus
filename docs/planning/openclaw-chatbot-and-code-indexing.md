@@ -56,7 +56,7 @@ if std::env::var("OPENCLAW_BASE_URL").is_ok() || matches!(env_provider.as_deref(
 ### Step 3: Verify
 
 - Set `OPENCLAW_BASE_URL` + `LLM_PROVIDER=openclaw`
-- Start op-web, send chat messages through the Assistant UI
+- Start op-web, send chat messages through the Malkovich UI
 - Verify tool calling works (ask chatbot to list bridges, etc.)
 - Verify multi-turn conversation works
 

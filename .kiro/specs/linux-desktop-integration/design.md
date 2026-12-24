@@ -55,7 +55,7 @@ Proposed source homes in this repository, not existing installations:
 
 | Owner | Artifact and responsibility |
 |---|---|
-| Separate pinned `3tched.com` repository, `src/container-chat/` | Confirmation UI tasks: trusted shell, Svelte registry, catalog, private proposal subscription and decision handler. The sealed method and door admission stay in `3tchedDbus`. |
+| Separate pinned `3tched.com` repository, `src/container-chat/` | Confirmation UI tasks: trusted shell, Svelte registry, catalog, private proposal subscription and decision handler. The sealed method and door admission stay in `Malkovich`. |
 | `crates/op-linux-desktop/src/bin/op-desktop-agent.rs` | XFCE session process: local consent, session ownership, MPRIS and activation |
 | `crates/op-linux-desktop/src/bin/op-desktop-connector.rs` | Confined app transport, local peer checks, session proof and durable disablement |
 | `crates/op-linux-desktop/src/bin/op-linux-executor.rs` | Independent system service: OS guard, protected channel and fixed-unit operations; no session agent dependency |

@@ -3,7 +3,7 @@ use tonic::Status;
 
 #[derive(Debug, Error)]
 pub enum AssistantError {
-    #[error("Assistant resource not found: {0}")]
+    #[error("Malkovich resource not found: {0}")]
     NotFound(String),
 
     #[error("Unauthenticated: {0}")]
@@ -15,7 +15,7 @@ pub enum AssistantError {
     #[error("Invalid request: {0}")]
     InvalidRequest(String),
 
-    #[error("Assistant returned internal error: {0}")]
+    #[error("Malkovich returned internal error: {0}")]
     Internal(String),
 
     #[error("Transport error: {0}")]

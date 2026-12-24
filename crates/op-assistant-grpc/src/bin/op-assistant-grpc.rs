@@ -1,7 +1,7 @@
-//! op-assistant-grpc — gRPC gateway for the self-hosted Assistant.
+//! op-assistant-grpc — gRPC gateway for the self-hosted Malkovich.
 //!
 //! Routes gRPC calls through the on-host operation.v1 gRPC server served by
-//! `op-dbus`. The Assistant listener itself defaults to loopback. Tonic is
+//! `op-dbus`. The Malkovich listener itself defaults to loopback. Tonic is
 //! `10.0.0.2` on `rtly-lungs`. There is no `svc0` port and no `10.200.0.0/24`
 //! fabric.
 

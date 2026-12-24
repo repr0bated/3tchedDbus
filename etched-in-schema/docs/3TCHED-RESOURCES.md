@@ -5,7 +5,7 @@ and are used through their interfaces. Status as of 2026-10-28.
 
 ## The identity and its mount
 
-- **Identity container** `3tchedCtlChatbot` — session
+- **Identity container** `Malkovich` — session
   `<subsidiary-session>`, Incus pool `3tched`, persist volume, kept up by
   runit `chatbot-identity`. **Proven.**
 - **3tchedFS mount**: the demonstration used `/run/mount/3tchedfs` and

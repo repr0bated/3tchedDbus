@@ -26,7 +26,7 @@ Use the configured host and trusted CA, and forward the existing OIA1 or SID1
 credential through the supported client transport. A client label, environment
 variable, WireGuard address or toolset selection does not mint an identity or
 grant a capability. Do not start a standalone cognitive service or point
-clients at the assistant service. Compact chatbot mode is in process in
+clients at the Malkovich service. Compact chatbot mode is in process in
 op-web, not a second public listener.
 
 Configure the endpoint using the client's supported MCP configuration format;

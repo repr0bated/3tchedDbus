@@ -42,4 +42,4 @@ From `vectorize-compliance-corpus.md`:
 **Unconfirmed here:** project notes from 2026-12-13 say all 489 documents were
 on chunk format v3 and ready to embed, and that the Qdrant change `5ff2b72`
 was live. Those were not re-checked for this book, and `5ff2b72` is not a
-3tchedDbus commit.
+Malkovich commit.

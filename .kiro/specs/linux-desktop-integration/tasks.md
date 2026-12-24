@@ -71,7 +71,7 @@
   - _Requirements: 5.1–5.2a, 5.5–5.7, 7.4, 7.6–7.7, 8.4_
 
 - [x] 8. Complete the confirmation flow across both repositories.
-  - **After:** 6–7. **Files:** **`3tched.com`** `UI/` shell, Svelte catalog, registry and decision handler; **`3tchedDbus`** `B/{gateway_chat,runtime_chat_conversations,ui_workspace_dispatch,runtime}.rs`.
+  - **After:** 6–7. **Files:** **`3tched.com`** `UI/` shell, Svelte catalog, registry and decision handler; **`Malkovich`** `B/{gateway_chat,runtime_chat_conversations,ui_workspace_dispatch,runtime}.rs`.
   - **Accept:** Reserve the trusted confirmation component outside generated specs. Show scope, resource, action, effective arguments, expected impact and expiry. Send only the decision from an explicit gesture. Atomically consume once; re-admit the original action. Chat continuation requires original turn linkage and fresh JEV admission, otherwise require a fresh request. Never reissue an effect to resume chat.
   - **Verify:** Chat “yes”, generated event, missing shell, decline, expiry, logout, changed policy/arguments and two accepting tabs. One valid gesture permits at most one matching effect; a pending or accepted proposal is not success.
   - _Requirements: 2.3a, 4.5, 5.1a–5.1b, 5.6–5.7, 7.4, 7.6–7.7, 8.4_
@@ -101,7 +101,7 @@
   - _Requirements: 7.1a–7.1c, 7.4–7.9_
 
 - [x] 13. Deliver agent-free backend administration in chat and controls.
-  - **After:** 8–12. **Files:** **`3tched.com`** `UI/` session, catalog, registry and shell; **`3tchedDbus`** `B/{container_ui_door,gateway_chat,ui_workspace_dispatch}.rs`.
+  - **After:** 8–12. **Files:** **`3tched.com`** `UI/` session, catalog, registry and shell; **`Malkovich`** `B/{container_ui_door,gateway_chat,ui_workspace_dispatch}.rs`.
   - **Accept:** Use mounted discovery for permitted services, identity containers, plugins, configuration and diagnostics. Filter before matching and use the five R2.3a labels. Offer only authorized actions. Show receipt and fresh observation separately, including differing state, denial, invalid input, unknown service, failure, stale and uncertain outcomes. Supply a visible response even if the model returns none.
   - **Verify:** No agent installed, inspection-only and mutation-only profiles, hidden resources, missing observation, stale grants and reconnect after a lost response. Preserve receipt references without leaking secrets or claiming health. Both origins use the same admission path.
   - _Requirements: 1.3, 2.3a, 2.5, 3.2, 4.5, 6.3–6.4, 7.1–7.10_

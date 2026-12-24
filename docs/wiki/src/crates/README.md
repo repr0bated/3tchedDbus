@@ -10,7 +10,7 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 | [ai-sdk](ai-sdk.md) | yes | 1711 | Rust port of the Vercel AI SDK (`ai` v7) UI message stream: UIMessageChunk wire types, a stream writer, and the reader that folds chunks int |
 | [cozo-ublk](cozo-ublk.md) | yes | 947 | (no description in Cargo.toml) |
 | [op-agents](op-agents.md) | yes | 30369 | Secure agent registry and D-Bus agent implementations for op-dbus-v2 |
-| [op-assistant-grpc](op-assistant-grpc.md) | yes | 2962 | gRPC gateway for Assistant integration with D-Bus first transport and RPC fallback |
+| [op-assistant-grpc](op-assistant-grpc.md) | yes | 2962 | gRPC gateway for Malkovich integration with D-Bus first transport and RPC fallback |
 | [op-blob](op-blob.md) | yes | 4335 | Schema-driven plugin object blobs: schemars struct -> PluginSchema (single source of truth) -> sealed zero-copy blob (schema + D-Bus/gRPC id |
 | [op-cache](op-cache.md) | yes | 11833 | BTRFS-based caching with NUMA awareness and gRPC services |
 | [op-chat-interface](op-chat-interface.md) | yes | 1615 | Container chat Chat_Route (Rust). Headless chat-route binary woken by op-chat-responder; browser UI stays in 3tched.com. |

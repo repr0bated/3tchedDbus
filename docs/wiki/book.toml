@@ -1,6 +1,6 @@
 [book]
 title = "3tched: Book and Wiki"
-description = "Guide, architecture wiki, crate reference and operations for 3tched (3tchedDbus / op-dbus)."
+description = "Guide, architecture wiki, crate reference and operations for 3tched (Malkovich / op-dbus)."
 authors = ["Jeremy Hobson", "3tched LLC"]
 language = "en"
 src = "src"

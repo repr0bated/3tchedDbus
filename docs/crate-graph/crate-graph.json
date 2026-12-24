@@ -550,7 +550,7 @@
       "label": "crate",
       "props": {
         "path": "crates/op-assistant-grpc",
-        "description": "gRPC gateway for Assistant integration with D-Bus first transport and RPC fallback",
+        "description": "gRPC gateway for Malkovich integration with D-Bus first transport and RPC fallback",
         "bins": [
           "op-assistant-grpc"
         ],

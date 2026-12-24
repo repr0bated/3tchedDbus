@@ -1,14 +1,14 @@
-//! op-assistant-grpc — gRPC gateway for Assistant integration.
+//! op-assistant-grpc — gRPC gateway for Malkovich integration.
 //!
 //! Architecture:
 //! ```text
-//!  gRPC Client  →  AssistantGrpcServer  →  Transport (D-Bus | HTTP-RPC)  →  Assistant
+//!  gRPC Client  →  AssistantGrpcServer  →  Transport (D-Bus | HTTP-RPC)  →  Malkovich
 //! ```
 //!
 //! - Authentication verifies session genesis against the identity projection
 //!   (same gate as op-cognitive).
 //! - Primary transport is D-Bus; falls back to JSON-RPC over HTTP when D-Bus is unavailable.
-//! - Each Assistant API surface (agents, sessions, tasks, models, cron, soul, namespace,
+//! - Each Malkovich API surface (agents, sessions, tasks, models, cron, soul, namespace,
 //!   memory) is exposed as its own gRPC service.
 
 pub mod agents;

@@ -67,6 +67,6 @@ A listed operation is published, not proven to work.
 
 ## Not in this repository
 
-The other thread's port commit `aa96a972` was not found in 3tchedDbus on
+The other thread's port commit `aa96a972` was not found in Malkovich on
 2026-12-14 (`git cat-file` reported it as not a valid object). Recent cognitive
 commits that are present include `879e7d7f` (cognitive hot-10 on the MCP door).

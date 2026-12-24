@@ -3,7 +3,6 @@
 | Term | Meaning | See |
 | --- | --- | --- |
 | 3tched | The product and company (3tched LLC). | [What 3tched is](guide/what-is-3tched.md) |
-| 3tchedDbus | The authoritative repository since 2026-12-13, at `/srv/git/3tchedDbus`. | [Repository](guide/repository.md) |
 | 3tchedFS | The schema filesystem (FUSE), package `_3tched-fs`, binary `3tched-fs`. | [3tchedFS](architecture/3tchedfs.md) |
 | `activate-golden.sh` | The one command that deploys a new version. | [Golden](operations/golden.md) |
 | ai-sdk | Rust port of the Vercel AI SDK v7 UI message stream. | [Chat and UI](architecture/chat-and-ui.md) |
@@ -19,6 +18,7 @@
 | identity sled | Per-identity durable store; pool volume `identity-<session>`. | [Identity](architecture/identity.md) |
 | IID1 | A decoy-issued identity. | [Identity](architecture/identity.md) |
 | JEV | The in-process judge that admits or refuses each call. | [Chat and UI](architecture/chat-and-ui.md) |
+| Malkovich | The control-plane identity, its container and the authoritative repository, at `/srv/git/3tchedDbus`. | [Repository](guide/repository.md) |
 | plugins bus | `op-session-bus` runs the shared D-Bus at `unix:path=/run/opdbus/bus/plugins.sock`. The bridge owns `org.opdbus.v1.plugins`. | [3tchedFS](architecture/3tchedfs.md) |
 | MutationEngine | Owns state; commits to SHM before notifying. | [Overview](architecture/overview.md) |
 | OIA1 | The decoy's Ed25519-signed oracle assertion. | [Identity](architecture/identity.md) |

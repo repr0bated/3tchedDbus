@@ -34,7 +34,7 @@ The host bridge signs each Snowball seal with the sealing identity's key, and
 `snowball.list_seals` reports each entry as verified, unsigned or invalid. The
 key sits in the identity volume on antix1, so host root can read it.
 
-## 2. Perspective TLS in 3tchedDbus
+## 2. Perspective TLS in Malkovich
 
 In the code, Perspective is the host's wildcard TLS identity and the UI domain.
 

@@ -1,4 +1,4 @@
-//! D-Bus first transport layer for the Assistant compatibility client.
+//! D-Bus first transport layer for the Malkovich compatibility client.
 //!
 //! A failed D-Bus control call must not fall back to direct HTTP JSON-RPC,
 //! where the legacy schema-tag headers are not an identity credential.
@@ -110,13 +110,13 @@ impl Transport {
         self.dbus.as_ref()
     }
 
-    /// Dispatch a high-level Assistant call only through its configured D-Bus
+    /// Dispatch a high-level Malkovich call only through its configured D-Bus
     /// target. The retired direct RPC path cannot carry canonical admission.
     pub async fn call(&self, method: &str, body: Value) -> Result<Value> {
         match self.primary {
             TransportKind::DBus => self.dbus_call(method, &body).await,
             TransportKind::Rpc => Err(AssistantError::Transport(
-                "direct Assistant HTTP RPC transport is disabled".into(),
+                "direct Malkovich HTTP RPC transport is disabled".into(),
             )),
         }
     }

@@ -17,7 +17,7 @@ Single source rule: sealed SHM blobs are the registry. FUSE is the live byte-for
 | `chat_response` (ledger) | Existing, kept | Principal-scoped turns + hash chain; no change, distinct from router. |
 | `chat_router` (router+generation) | Changed | Native threetched capture per seal; `llm_plugin` default for Antigravity; owns `Chat/ResolveRoute/ListModels/PatchConfig`. |
 | `ctl_plane_chatbot` (episodes) | Existing, kept | Reasoning episodes + `query_context/vectorize`; control-plane only, not the subsidiary product. |
-| Subsidiary chatbot (`3tchedCtlChatbot`) | Existing, unproven live | Sled model + container + lungs mount exist; needs one admitted `get_own_identity` + `Chat` receipt to prove anchored/active/bound. |
+| Subsidiary chatbot (`Malkovich`) | Existing, unproven live | Sled model + container + lungs mount exist; needs one admitted `get_own_identity` + `Chat` receipt to prove anchored/active/bound. |
 | Purpose projection (`hackathon/catalog-routing/.../projection.rs`) | New (first round, wins) | `Vectorize/Display/Overlay` closed set + PII gate; twin of `ProjectionPolicy` OD-64 in `chain_vectors.rs`. `Css` to be added same pattern. |
 | Memory live (`memory_store` Cozo + `memory_loop` + `context_awareness` + `qdrant_shuttle`) | Existing, kept | Cozo = truth, Qdrant = reorder only; `activity_filter` drops noise/PII before Qdrant. |
 | Snowball + Qdrant (`snowball_footprints`, `blob_vectors`, `user_memory`, Voyage-4) | Existing, kept | Origin embeds → `vectors/` subvolume → replica `ingest` after `btrfs receive`; `--upsert-qdrant` manual only. |

@@ -1,6 +1,6 @@
 # The repository
 
-The authoritative repository is **3tchedDbus**, checked out at
+The authoritative repository is **Malkovich**, checked out at
 `/srv/git/3tchedDbus` on antix1 (owner, 2026-12-13). It replaces
 `odbus-verified`. At the time of writing it had no git remote: work happens in
 the local repository.

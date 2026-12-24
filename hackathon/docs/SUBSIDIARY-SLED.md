@@ -38,7 +38,7 @@ How an identity works as the embodiment of a subsidiary. Marked **existing**
   and is stopped. It is not a sled identity yet, and the host mount still
   uses the root session. What to do, and the new / old / changed split:
   [ETCHED-HACKATHON.md](ETCHED-HACKATHON.md). The 2026-10-28 line that the
-  subsidiary *is* `3tchedCtlChatbot` described that mount. It is not the
+  subsidiary *is* `Malkovich` described that mount. It is not the
   current owner model.
 
 ## What the sled is (existing)

@@ -5,7 +5,7 @@
 - **Package:** `assistant.v1`
 - **Imports:** `google/protobuf/{timestamp,struct}.proto`, `assistant/common.proto`
 
-Assistant memory read/write/search with stats.
+Malkovich memory read/write/search with stats.
 
 ## Services
 

@@ -1,4 +1,4 @@
-//! AgentService implementation. Proxies all calls into the Assistant via the
+//! AgentService implementation. Proxies all calls into Malkovich via the
 //! [`AssistantClient`] and converts JSON responses into proto messages.
 
 use crate::client::AssistantClient;

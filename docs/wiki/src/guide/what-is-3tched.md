@@ -31,9 +31,9 @@ repository states them in `AGENTS.md`, `docs/FUSEFS.md` and the crate docs:
 | Name | Meaning |
 | --- | --- |
 | 3tched | The product and company (3tched LLC). |
-| 3tchedDbus | The authoritative repository (owner, 2026-12-13). |
+| Malkovich | The control-plane identity, its container and the authoritative repository (owner, 2026-12-13). |
 | op-dbus | The historical project and crate prefix (`op-*`). |
-| odbus-verified | The previous repository, replaced by 3tchedDbus. |
+| odbus-verified | The previous repository, replaced by Malkovich. |
 | 3tchedFS | The schema filesystem (FUSE), package `_3tched-fs`, binary `3tched-fs`. |
 | GhostBridge | The networking and identity-routing design (decoy, OpenFlow, WireGuard). |
 | JEV | The in-process judge that admits or refuses a call. |

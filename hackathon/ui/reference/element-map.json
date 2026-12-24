@@ -827,12 +827,12 @@
   },
   {
     "id": "assistant",
-    "label": "Assistant",
+    "label": "Malkovich",
     "placeholder": false,
     "screens": [
       {
         "headings": [
-          "Assistant Gateway",
+          "Malkovich Gateway",
           "Antigravity Chat Schema",
           "antigravity-chat blob schema",
           "Soul Memories",

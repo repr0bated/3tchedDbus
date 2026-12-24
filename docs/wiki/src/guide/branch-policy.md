@@ -1,6 +1,6 @@
 # Branches and commits
 
-Source: `AGENTS.md`, "3tchedDbus branch policy (owner, 2026-12-14)" and
+Source: `AGENTS.md`, "Malkovich branch policy (owner, 2026-12-14)" and
 "Conventional commits".
 
 ## Four branches, no others

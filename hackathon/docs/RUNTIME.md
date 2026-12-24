@@ -66,7 +66,7 @@ controlled with `sudo sv start|stop|status <name>`. Model new units on
   must not open new listening ports to the outside.
 - The team-chat adapter connects **outbound** to its homeserver (no inbound
   webhook). A local homeserver for the demo binds to loopback only.
-- The identity container (`3tchedCtlChatbot`) has internet-only egress
+- The identity container (`Malkovich`) has internet-only egress
   (bridge `hackbr0`, ACL `internet-only`) and no network path to 3tched; it
   reaches 3tched only through its mount (**proven**).
 - Any network change must be recorded in
