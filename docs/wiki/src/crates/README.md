@@ -6,7 +6,7 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 
 | Crate | Member | Lines | Description |
 |---|---|---:|---|
-| [_3tched-fs](_3tched-fs.md) | yes | 23267 | Schema-driven FUSE projection over authoritative typed OP-DBUS blobs |
+| [_3tched-fs](_3tched-fs.md) | yes | 23145 | Schema-driven FUSE projection over authoritative typed OP-DBUS blobs |
 | [ai-sdk](ai-sdk.md) | yes | 1711 | Rust port of the Vercel AI SDK (`ai` v7) UI message stream: UIMessageChunk wire types, a stream writer, and the reader that folds chunks int |
 | [cozo-ublk](cozo-ublk.md) | yes | 947 | (no description in Cargo.toml) |
 | [op-agents](op-agents.md) | yes | 30369 | Secure agent registry and D-Bus agent implementations for op-dbus-v2 |
