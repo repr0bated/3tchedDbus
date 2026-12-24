@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Stand-in Decoy browser entry: TLS for the Perspective name, BRC1 carrier, splice.
+
+The Decoy host is absent, so nothing mints the signed carrier the host adapter
+verifies. This terminates TLS for `*.perspective.3tched.com` on the name's own
+address, mints one Bind and one Open frame per browser connection exactly as
+`op-identity/src/browser_route_carrier.rs` lays them out, and then forwards the
+untouched browser bytes. No new framing: the carrier *is* the framing.
+
+Frames are signed with /etc/op-dbus/secrets/interface-carrier.key, whose public
+key is trusted in /etc/op-dbus/decoy-trust.json as `interface-host-20261224`.
+"""
+import os
+import socket
+import ssl
+import struct
+import subprocess
+import tempfile
+import threading
+import uuid
+from datetime import datetime, timezone
+
+LISTEN = ("10.0.0.1", 443)
+ADAPTER = ("100.96.0.9", 18443)
+# The adapter admits carriers only from the Decoy peer address.
+SOURCE = ("100.96.0.9", 0)
+KEY = "/etc/op-dbus/secrets/interface-carrier.key"
+KEY_ID = "interface-host-20261224"
+CERT = "/etc/op-dbus/secrets/perspective/certificates/_.perspective.3tched.com.crt"
+CERT_KEY = "/etc/op-dbus/secrets/perspective/certificates/_.perspective.3tched.com.key"
+MAGIC = b"BRC1"
+RESERVED = b"\0\0\0"
+SIGNED_LEN = 4 + 1 + 3 + 16 + 16 + 8 + 8 + 16 + 1 + 64
+
+SESSION = uuid.uuid4()
+GENERATION = uuid.uuid4()
+
+
+def sign(payload: bytes) -> bytes:
+    with tempfile.NamedTemporaryFile() as msg, tempfile.NamedTemporaryFile() as out:
+        msg.write(payload)
+        msg.flush()
+        subprocess.run(
+            ["openssl", "pkeyutl", "-sign", "-inkey", KEY, "-rawin",
+             "-in", msg.name, "-out", out.name],
+            check=True,
+        )
+        return out.read()
+
+
+def frame(kind: int) -> bytes:
+    now = int(datetime.now(timezone.utc).timestamp())
+    expires = now + 120
+    key_id = KEY_ID.encode()
+    signed = (
+        MAGIC + bytes([kind]) + RESERVED + SESSION.bytes + GENERATION.bytes
+        + struct.pack("<q", now) + struct.pack("<q", expires)
+        + os.urandom(16) + bytes([len(key_id)]) + key_id.ljust(64, b"\0")
+    )
+    assert len(signed) == SIGNED_LEN, len(signed)
+    return signed + sign(signed)
+
+
+def read_ack(conn: socket.socket) -> None:
+    ack = conn.recv(1)
+    if ack != b"\x06":
+        raise RuntimeError(f"carrier refused: {ack!r}")
+
+
+def splice(a: socket.socket, b: socket.socket) -> None:
+    def pump(src, dst):
+        try:
+            while True:
+                data = src.recv(65536)
+                if not data:
+                    break
+                dst.sendall(data)
+        except OSError:
+            pass
+        finally:
+            try:
+                dst.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+
+    t = threading.Thread(target=pump, args=(b, a), daemon=True)
+    t.start()
+    pump(a, b)
+    t.join(timeout=5)
+
+
+def carrier(kind: int) -> socket.socket:
+    """One frame per connection: the adapter answers the frame and closes."""
+    conn = socket.create_connection(ADAPTER, timeout=5, source_address=SOURCE)
+    conn.settimeout(5)
+    conn.sendall(frame(kind))
+    read_ack(conn)
+    conn.settimeout(None)
+    return conn
+
+
+def handle(client: ssl.SSLSocket) -> None:
+    carrier_conn = None
+    try:
+        carrier(1).close()  # Bind, its own connection
+        carrier_conn = carrier(2)  # Open splices this one
+        client.settimeout(None)
+        splice(client, carrier_conn)
+    except Exception as error:
+        print(f"browser-entry: {error}", flush=True)
+    finally:
+        for sock in (carrier_conn, client):
+            try:
+                sock.close()
+            except Exception:
+                pass
+
+
+def main() -> None:
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(CERT, CERT_KEY)
+    listener = socket.socket()
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(LISTEN)
+    listener.listen(64)
+    print(f"browser-entry: https://{LISTEN[0]}:{LISTEN[1]} -> {ADAPTER[0]}:{ADAPTER[1]} "
+          f"session={SESSION}", flush=True)
+    while True:
+        client, _ = listener.accept()
+        try:
+            tls = context.wrap_socket(client, server_side=True)
+        except Exception as error:
+            print(f"browser-entry: tls {error}", flush=True)
+            client.close()
+            continue
+        threading.Thread(target=handle, args=(tls,), daemon=True).start()
+
+
+if __name__ == "__main__":
+    main()
