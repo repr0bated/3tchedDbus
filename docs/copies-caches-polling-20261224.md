@@ -28,11 +28,11 @@ Not schema, for contrast: `sealed-catalog.ts:12-26` is the derive path that alre
 `z.fromJSONSchema`. `ChatCanvas.svelte:21` `hostCatalog` is the *only* declaration of its
 host-only components (`host_restated` **0.21**), so it stays inline (0.79); it is not a second copy.
 
-## Tier 2 — state, kept
+## Tier 2 — state (the file row is deprecated; the reads stay)
 
 | path:line | thing | `is_a_copy_or_cache` | keep because | note |
 | --- | --- | --- | --- | --- |
-| `/var/lib/zeroclaw/config.toml` `[agents.<name>].model_provider`; read per call via `/api/config` (`gateway_chat.rs:70`) and returned by `PickerSelection` | bindings and the picker | picker state **0.06** — a method result type, `threetched.rs:94`, no store written | config is authoritative (choice **1.00** vs `picker_selection_state` 0.00); nothing to reconcile | the UI keeps no copy either: `router-committed-route.ts:76-97` re-reads per load |
+| **DEPRECATED** — `/var/lib/zeroclaw/config.toml` `[agents.<name>].model_provider`, read per call via `/api/config` (`gateway_chat.rs:70`) and returned by `PickerSelection` | bindings and the picker | picker state **0.06** — a method result, `threetched.rs:94`, no store written | config is authoritative over the picker (choice **1.00** vs `picker_selection_state` 0.00) | **the file is deprecated (0.92), the binary's artifact (`file_artifact` 0.92): read via `config.get` on the pass-through.** The method exists (`method_exists` 0.97; the obvious choice is `config.get` 0.74) and nothing under `crates/` calls it yet (`no_caller` 0.74) — the gap is wiring. Switching costs **0.82** because the picker wants a whole document (providers.models profiles), so it needs `config.list` or several path reads, not one `config.get` |
 | `gateway_picker.rs:301` `selection_target` | resolves a model to a profile inside that same live document | validation against a copy: **0.14** | validates against the source doc (0.94), not a copy | gates what `PickerModels` advertises and what `PickerSelect` can commit (**0.91**) |
 | `op-plugins/src/state_plugins/model_registry.rs:1-15` | Cozo catalog of providers/models | copy **0.90**, but the sealed record code reads | it *is* the home the cache row points at | refreshed on demand; an unreachable provider keeps its last list |
 | `op-chat-interface/src/responder.rs:48-63` `chat_canvas_profile` | reads `/fields/chat_canvas_profile/default` out of the sealed `json_render` schema, requires `3tched-chat-canvas-v1`, serialises it into the prompt | **0.49** (band) | `keep_reading_sealed_schema` 0.78 vs compiling a second profile 0.22 | **yes** — band; still the right side of the line because the sealed schema is the only copy |
@@ -61,7 +61,13 @@ hand-built Rust blob: the desktop catalog and the chunk field remap. Everything 
 emits is the stringly-typed stand-in for a schema that no side derives from a sealed declaration — that
 is the upstream fix, and the two tier-1 rows inherit it.
 
-The config pair is already on the right side: nothing stores a `PickerSelection`, and `selection_target`
-reads the live document. The one cache that would matter (`models_cache.json`) is forced by the gateway
-library itself, so it is a "make the library read `model_registry`" job, not a deletion; and the doc
-mirrors are unfollowed by any build, with proven drift in the big one.
+The picker invariant survives — nothing stores a `PickerSelection`, and `selection_target` resolves
+inside the document it is handed. But **the document's source is deprecated**: `config.toml` is the
+gateway's artifact and the read belongs on the pass-through (`config.get` / `config.list`; 0.92
+deprecated, 0.82 switch cost, no caller yet). The one cache that would matter (`models_cache.json`) is
+forced by the gateway library itself — "make the library read `model_registry`", not a deletion — and
+the doc mirrors are unfollowed by any build, with proven drift in the big one.
+
+The picker matters downstream: the pair it commits is the provider/model the browser's chat stream
+runs on, so a pair validated against the file is how a dead `PROVIDER_ERROR` turn ships (see
+`docs/browser-entry-map-20261224.md` §3).
