@@ -29,7 +29,7 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 | [op-gateway](op-gateway.md) | yes | 1877 | MCP Gateway with WireGuard authentication and smart routing |
 | [op-grpc-bridge](op-grpc-bridge.md) | yes | 184317 | Bidirectional D-Bus <-> gRPC bridge with event chain integration |
 | [op-http](op-http.md) | yes | 1040 | Central HTTP/TLS server for all op-dbus modules |
-| [op-identity](op-identity.md) | yes | 7112 | (no description in Cargo.toml) |
+| [op-identity](op-identity.md) | yes | 7593 | (no description in Cargo.toml) |
 | [op-inspector](op-inspector.md) | yes | 2342 | Inspector Gadget - Universal object inspector with AI gap-filling and Proxmox introspection |
 | [op-introspection](op-introspection.md) | yes | 1476 | DBus introspection capabilities for op-dbus-v2 |
 | [op-jsonrpc](op-jsonrpc.md) | yes | 1225 | JSON-RPC server with OVSDB and NonNet database support for op-dbus-v2 |

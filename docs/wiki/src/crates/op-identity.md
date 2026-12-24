@@ -7,7 +7,7 @@
 | Path | `crates/op-identity` |
 | Package | `op-identity` |
 | Workspace member | yes |
-| Source lines | 7112 |
+| Source lines | 7593 |
 | Entry | `crates/op-identity/src/lib.rs` |
 
 ## Crate documentation
@@ -34,6 +34,7 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 
 - `crates/op-identity/src/bin/op-decoy-browser-carrier.rs`: Separate Decoy browser carrier.
 - `crates/op-identity/src/bin/op-decoy-issuer.rs`: Oracle decoy assertion issuer.
+- `crates/op-identity/src/bin/op-decoy-issuer/private_registration_cli.rs`: Restricted preparation in the existing Decoy issuer. It initializes the
 - `crates/op-identity/src/bin/op-identity-accept.rs`: op-identity-accept — install a decoy-issued identity as `sealed_id`.
 - `crates/op-identity/src/bin/op-identity-headers.rs`: Emit the selected sled's MutationEngine-authored identity as direct MCP
 - `crates/op-identity/src/browser_route_carrier.rs`: Signed Decoy-to-host frames for browser route admission. Public: FRAME_LEN `usize`, ACK `u8`, NACK `u8`, MAX_FRAME_LIFETIME_SECS `i64`, MAX_CLOCK_SKEW_SECS `i64`, fn `rolling_frame_expiry`, enum `CarrierFrameKind`, enum `CarrierFrameError`, struct `SignedCarrierFrame`, fn `connect_and_wait_ack`.
@@ -47,7 +48,8 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-identity/src/oracle_assertion.rs`: Oracle identity assertions (OIA1). Public: MAX_LIFETIME_SECS `u64`, enum `AssertionError`, struct `OracleIdentityAssertion`, struct `SignedAssertion`, struct `DecoyIssuer`, fn `verify_signature`.
 - `crates/op-identity/src/perspective.rs`: Perspective key: the container's signing key (owner, 2026-12-18). Public: KDF_CONTEXT `&str`, KEY_FILE `&str`, BINDING_FILE `&str`, PROVIDER_MAGIC `&[u8`, fn `derive`, fn `wireguard_public`, struct `PerspectiveBinding`, struct `Perspective`, fn `verify_seal`, fn `load`, fn `load_binding`.
 - `crates/op-identity/src/recovery.rs`: Seed-derived WireGuard identity + local, non-custodial recovery. Public: fn `generate_seed`, fn `seed_to_mnemonic`, fn `mnemonic_to_seed`, fn `derive_keypair`, fn `recover_keypair`, fn `store_mnemonic_local`, fn `load_mnemonic_local`, fn `provision_local_identity`.
-- `crates/op-identity/src/registration.rs`: Registration helpers for signup flows. Public: struct `WireGuardKeyPair`, fn `generate_wireguard_keypair`, fn `generate_magic_link_token`.
+- `crates/op-identity/src/registration.rs`: Registration helpers for signup flows. Public: mod `private`, struct `WireGuardKeyPair`, fn `generate_wireguard_keypair`, fn `generate_magic_link_token`.
+- `crates/op-identity/src/registration/private.rs`: Fresh-registration cryptography. The WG root is never serialized except Public: enum `Purpose`, struct `KeyRevision`, struct `PublicBinding`, enum `PurposeCode`, struct `PrivateRegistration`, struct `WireGuardLogin`.
 - `crates/op-identity/src/schema_bridge.rs`: Session-genesis verification and sealed schema-catalog identity. Public: enum `SubidCategory`, struct `SubidTaxonomy`, enum `SessionGenesisVerifyError`, fn `resolve_verified_session`, fn `verify_session_genesis`, fn `schema_catalog_hash_previous`, fn `schema_catalog_hash`.
 - `crates/op-identity/src/sealed_id.rs`: SID1 — the sealed, server-authored session identity carried by local clients. Public: INLINE_PREFIX `&str`, HTTP_HEADER_NAME `&str`, struct `NextDnsContext`, struct `SealedId`, enum `SealedIdError`.
 - `crates/op-identity/src/session.rs`: Session management using WireGuard pubkey as identity. Public: fn `session_proof`, fn `verify_session_proof`, fn `derive_session_id`, fn `derive_principal_id`, struct `Session`, struct `SessionManager`.
