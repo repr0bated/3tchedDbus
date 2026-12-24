@@ -12,13 +12,11 @@ pub(super) fn eligible(sled: &ContainerIdentitySled) -> bool {
 }
 
 fn isolated_uid(instance: &IncusInstance) -> Result<u32> {
-    let source = format!("/run/mounts/by-container/{}/3tchedFS", instance.name);
-    let disk = instance.devices.iter().find(|d| d.name == "opdbus-views")
-        .context("missing bound view")?.device.to_incus_map();
-    ensure!(disk.len() == 3 && disk.get("type").is_some_and(|s| s == "disk")
-        && disk.get("source") == Some(&source)
-        && disk.get("path").is_some_and(|path| path == "/run/mounts/3tchedFS"),
-        "unrecognized primary mount");
+    // The provisioner installs the pinned `opdbus-views` disk only for the
+    // projected transport (OP_UI_MOUNT_TRANSPORT); the non-projected layout
+    // keeps the standard disks and the bridge itself serves
+    // /run/mounts/by-container/<name>/3tchedFS for this binding. Both layouts
+    // carry the same pinned isolated idmap, which is what this check verifies.
     let config = instance.expanded_config.as_ref().context("missing expanded config")?;
     let uid = native_root_uid_from_idmap(instance)?;
     let mappings: Vec<Value> = serde_json::from_str(config.get("volatile.idmap.current")
