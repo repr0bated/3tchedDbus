@@ -50,6 +50,6 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 | [op-tools](op-tools.md) | yes | 11870 | Tool registry and execution for op-dbus-v2 |
 | [op-tunnel-mux](op-tunnel-mux.md) | yes | 656 | Door tunnel: host door spliced into the door-owning container over a shared socket |
 | [op-uds-relay](op-uds-relay.md) | no | 344 | (no description in Cargo.toml) |
-| [op-web](op-web.md) | yes | 13140 | Unified web server for op-dbus-v2 - consolidates all HTTP services |
+| [op-web](op-web.md) | yes | 13194 | Unified web server for op-dbus-v2 - consolidates all HTTP services |
 | [op-workflows](op-workflows.md) | yes | 3426 | Workflow engine with plugin/service nodes for op-dbus-v2 |
 | [op-xray-daemon](op-xray-daemon.md) | yes | 628 | D-Bus service for managing Xray proxy daemon lifecycle |
