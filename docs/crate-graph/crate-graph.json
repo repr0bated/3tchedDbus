@@ -880,7 +880,7 @@
         ],
         "has_lib": true,
         "rs_files": 316,
-        "loc": 194172,
+        "loc": 194169,
         "tests": 1139,
         "unsafe_refs": 327,
         "todo": 144,
@@ -1126,7 +1126,7 @@
         ],
         "has_lib": true,
         "rs_files": 192,
-        "loc": 216345,
+        "loc": 216365,
         "tests": 661,
         "unsafe_refs": 23,
         "todo": 1,
@@ -1268,10 +1268,10 @@
         ],
         "has_lib": true,
         "rs_files": 58,
-        "loc": 13147,
+        "loc": 13244,
         "tests": 70,
         "unsafe_refs": 1,
-        "todo": 6,
+        "todo": 5,
         "unwrap_expect": 114
       }
     },
@@ -2489,8 +2489,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-24T05:52:27Z",
-        "commit": "ff339759b6c8e774e34cede3e87038631222fd26",
+        "generated_at": "2026-12-24T06:22:51Z",
+        "commit": "a38c02c0e3b353ce8093155a15fe1eb906ce6525",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -7662,7 +7662,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 6343
+        "loc": 6340
       }
     },
     {
@@ -12675,7 +12675,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 7875
+        "loc": 7895
       }
     },
     {
@@ -13656,7 +13656,7 @@
       "props": {
         "crate": "op-web",
         "kind": "src",
-        "loc": 157
+        "loc": 212
       }
     },
     {
@@ -13800,7 +13800,7 @@
       "props": {
         "crate": "op-web",
         "kind": "src",
-        "loc": 1110
+        "loc": 1147
       }
     },
     {
@@ -13989,7 +13989,7 @@
       "props": {
         "crate": "op-web",
         "kind": "src",
-        "loc": 8
+        "loc": 13
       }
     },
     {
@@ -15063,7 +15063,7 @@
       "label": "plugin",
       "props": {
         "file": "crates/op-plugins/src/state_plugins/threetched.rs",
-        "line": 1245,
+        "line": 1265,
         "declared": true,
         "dbus_path": "/org/opdbus/v1/plugins/threetched"
       }
