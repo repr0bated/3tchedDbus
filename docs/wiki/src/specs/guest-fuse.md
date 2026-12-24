@@ -1,4 +1,4 @@
 # guest-fuse
 
-Spec `guest-fuse`, source `.kiro/specs/guest-fuse/` (HANDOFF.md, design.md).
+Spec `guest-fuse`, source `.kiro/specs/guest-fuse/` (design.md, HANDOFF.md).
 
