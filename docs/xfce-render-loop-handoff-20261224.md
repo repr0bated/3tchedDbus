@@ -1,0 +1,688 @@
+# XFCE render loop — root cause and handoff, 2026-12-24
+
+Scope: conceptual root cause of "first pass renders, then the pipeline stops; later
+nothing renders at all" in the rewrite of the continuous rw render loop for the
+Gnoppix XFCE desktop inside the Incus container. Source trace only; no build, no
+test run, no code change. Repo paths are relative to `/srv/git/3tchedDbus`;
+UI paths are prefixed `3tched.com/` (`/srv/git/3tched.com`).
+
+Invariants taken as fixed: the mount is 72 distinct sealed blobs, each with its
+own schema; SHM and the rendered UI state are the same 72-blob rw data; XFCE
+state renders into the reactive background through json-render patches over
+that state; TLS is the login, the container is the identity, the door is the
+only ingress, every call is admitted and receipted.
+
+Because the container is the identity looking out through its own mount, a
+render loop must be **read/write of my own mount**. Every `search`, `poll` or
+`wait` in the current pipeline is the defect. Section A is that surface; the
+same surface is why the write direction (C) dies with it.
+
+---
+
+## A. Where the first pass terminates, and why nothing re-arms
+
+The first pass is not a first iteration of a loop. It is emitted once, before
+the loop exists:
+
+```
+desktop_stream.rs:804   emit_diff(channel, &mut prev_spec, build_spec(...)).await?;
+desktop_stream.rs:811   loop { tokio::select! { biased; incoming = read_frame(channel) => ... } }
+```
+
+### A.1 Termination points, in the order they can fire
+
+| # | Site | Result | Re-armed today |
+|---|---|---|---|
+| 1 | `desktop_stream.rs:804` → `782` → `43-54`: `write_all_shared` `bail!("ipc peer closed during write")` (`:47`) or any io error | `run_agent` → `Err`, process exits | no |
+| 2 | `desktop_stream.rs:804` stall: `stream.writable()` (`:45`) has no timeout | hang, not death | never — no deadline anywhere on this write |
+| 3 | `desktop_stream.rs:815` `match incoming?` — `read_frame` errors: `ensure!(len <= MAX_IPC_PAYLOAD)` (`:65`), `bail!("ipc truncated frame")` (`:68`), `bail!("ipc unexpected eof after …")` (`:83`) | `Err`; the *frame* is lost and the byte stream is desynced, so the whole loop must die | no |
+| 4 | `desktop_stream.rs:816` `None => return Ok(())` — a clean-looking EOF | `Ok(())`, indistinguishable from done | no |
+| 5 | `desktop_stream.rs:828`, `:850` `emit_diff(..).await?` (same as 1) | `Err` | no |
+| 6 | outer select drops the future: `desktop_agent.rs:506` (guard closed), `:512-523` (native stream, workspace, and the four process-exit arms) | `retain` returns | no |
+
+Case 4 is what makes the symptom look like a clean stop rather than a crash:
+`hold` returns `Ok(())` on the same `None` (`desktop_socket.rs:156`), so `serve`
+reports `State::Disconnected` (`:111`), i.e. a *successful* end.
+
+### A.2 Nothing re-arms — three independent one-shots
+
+| Side | Proof | Consequence |
+|---|---|---|
+| guest process | `desktop_agent.rs:595` `MessageStream::for_match_rule(rule, connection, Some(1))`, `:598` one `calls.next()`, `:627-640` one `session()`, `:762` `session().await` is the whole of `run()` | one Attach per **process**. `run_agent` returning ends the process. There is no `loop {}` around `session()`. |
+| bridge session | `desktop_socket.rs:104-109` one `agent::handoff`, `:124-161` one `select!`; `None` → `return Ok(())` (`:156`), error → `return Err` (`:150`) | one `open` per WebSocket. `serve` has no retry. |
+| browser | `desktop-link.ts:48-70` constructs exactly one `WebSocket`; `#fail` (`:161-168`) closes it; `session.ts:307-313` consumes `pending` once and is the only caller of `openDesktop` (`:427-441`) | after `ended` (`:432-436`) `desktopLinkBox` is null and no code path calls `openDesktop` again; the frame only comes back on a full canvas remount. |
+
+`read_frame` is also the *only* reader on the door side of that socket, so once
+it returns, nothing else can salvage the stream.
+
+### A.3 State that dies with the pass
+
+`prev_spec` (`desktop_stream.rs:794`) and `viewports` (`:793`) live in guest
+memory and are lost with the process. On the UI side `#spec` is nulled on close
+(`desktop-link.ts:62`) and on any non-live state (`:186-193`). So after any
+line in A.1 there is **no source from which the last spec could be re-derived** —
+the mount holds no desktop composition at all (section B).
+
+### A.4 Protocol details that make the death silent or unrecoverable
+
+- Tag handling: `Some(_) => {}` (`desktop_stream.rs:831`) discards every tag but
+  `TAG_ACTION`. The door never sends `TAG_PATCH`, so door→guest is action-only;
+  a mis-tagged or unknown frame is a silent no-op, never an error.
+- `pack_patch_frames` **silently drops** any single patch that alone exceeds
+  `MAX_IPC_PAYLOAD` (`desktop_stream.rs:313-315`, `continue`). A `PixelViewport`
+  carries a base64 JPEG up to `MAX_SNAPSHOT_BYTES` 40 KiB (`:28`, `:496`), i.e.
+  ~54.6 KiB before the JSON envelope, so the viewport patch is exactly the
+  patch that can vanish — and because `*prev = Some(next)` (`:784`) still runs,
+  the dropped patch is never re-derived.
+- `biased;` (`:813`) polls the action arm first: a steady action stream starves
+  the 650 ms ticker outright.
+- `POLL_INTERVAL` 650 ms (`:29`) plus one `inspect_desktop` per tick (`:835`) —
+  four subprocesses joined (`:458-463`) plus one `xprop` per window (`:475`) and
+  up to one `import` per window (`:842`) — awaited inside the `select!` arm, so
+  the arm only completes after all of them. While it runs, patches and actions
+  are not serviced at all.
+- Waits stacked on the same path: `PROBE_TIMEOUT` 3 s (`:31`), `CMD_TIMEOUT`
+  10 s (`:30`), and on the bridge `prepare_deadline` 2 s (`desktop_agent.rs:44`),
+  the 30 s `opening_deadline` (`:50-52`), `PROGRESS_START` 5 s / `PROGRESS_POLL`
+  60 ms (`mount_door.rs:40-42`, `:343`, `:367`), `PROGRESS_POLL` 60 ms again
+  (`mounted.rs:928`), `PROGRESS_POLL` 50 ms (`dispatch.rs:240`).
+
+### A.5 The dead-end state the operator sees
+
+Observed: the settings surface renders, both primary controls dimmed, no console
+error at all, and the background never gets a frame. That combination is not a
+failed call. It is the UI's own gating arithmetic landing on a state with no exit.
+
+`DesktopSettings.svelte:132` disables Open on four disjuncts:
+
+```
+disabled={held || busy || committed.mode !== 'on_demand'
+          || (committed.phase !== 'inactive' && committed.phase !== 'running')}
+```
+
+- `held` is `link !== null` (`:51`, from the `link` subscription) — the local
+  socket object, not any proof of a live stream.
+- `Allow desktop on demand` at `:125` is disabled by `!$configure || busy ||
+  (selected === committed.mode && !pendingStop)`. The third term is the normal
+  post-init state (`session.ts:359-369` auto-commits `on_demand` at revision 0),
+  so that button being dim *is* the proof that `on_demand` is already committed —
+  and it stays dim, correctly, while nothing is attached.
+
+So the only live question is which of `held` / `phase` holds. Both can, and both
+paths are terminal:
+
+| Condition | How it gets stuck | Recovery |
+|---|---|---|
+| `held` true with a dead-silent stream | `#resolveEnded` only runs from `onclose` (`desktop-link.ts:61-69`), which only fires if the socket actually closes. A guest that stalls mid-write (`desktop_stream.rs:43-54`, no timeout) or stops reading (`:73-93` `read_exact_shared` waits on `readable()` forever) leaves the socket open and `hold` awaiting a frame that never comes. | none — `session.openDesktop` refuses a second socket while one is held (`session.ts:428`) |
+| `phase === 'attached'` | `attached` is projected from *in-memory* capacity (`desktop_capacity.rs:291-296`, set at `:435-444`), not from the mount; it is written back only by `set_mode`, `publish_attachment` (`runtime_desktop.rs:537-551`) or a release (`:633-646`). | none from the surface — the repair is the same-mode `set_mode` behind the disabled button; the auto gate also accepts only `inactive`/`running` (`session.ts:308-313`) |
+
+Three things make it silent rather than failing:
+
+1. The release back to `running` exists (`runtime_desktop.rs:633`,
+   `Release::into_update` `:246-253`, `state_of` `:175-189`) but it runs only
+   after `binding.closed()` (`:621`) — which is exchange-closed / lease-ended /
+   detached (`runtime_fuse/desktop.rs:255-265`), i.e. after the **guard** closes.
+   Socket death alone does not reach it. A silent-but-live socket keeps the guard
+   open, so `phase` can stay `attached`. **[INFERENCE: the control flow is
+   source-verified; that no other writer exists is a whole-tree grep, and the
+   survival itself is unobserved — F.]**
+2. Even when the guard does close, the release can be skipped: it requires
+   `mark_attached(false) || self.ready.is_some()` (`:633`) and then a successful
+   readback equal to the in-memory policy (`:642-645`). `mark_attached` already
+   mutated memory (`desktop_capacity.rs:435-444`), so a skipped publication
+   leaves the committed phase at `attached` with nothing to retry it.
+   **[INFERENCE: both skip conditions are visible; neither is observed taken.]**
+3. Nothing beats. `Display::Ping` exists as a decoded record
+   (`desktop_wire.rs:121`, `:391-398`) with a client reply
+   (`desktop-link.ts:179-181`, guarded at `wire.ts:365-366`) but **no production
+   producer** — the only other sites are the encode kind (`:427`), its encode
+   arm (`:563`) and two unit tests (`:719`, `:831`). There is also no read
+   timeout anywhere on the channel (`desktop_stream.rs:73-93`,
+  `desktop_socket.rs:149-158`). **[VERIFIED: `grep -rn "Display::Ping" crates/`
+   returns exactly those four sites — two match arms, two tests — so no
+   production `Display::Ping` is ever constructed.]**
+
+Two writes can still correct `attached`: the guard-close release (below) and any
+same-mode `browser_desktop.set_mode`. The second exists already — `decision`
+returns `Unchanged` whenever the requested mode equals the committed one
+(`desktop_policy.rs:93-94`), and that branch re-reads `attached` from capacity
+(`:177`) and publishes the corrected projection (`:236`, `:241`) — so a
+same-mode `set_mode` is the manual repair, and it is the call sitting behind the
+disabled "Allow desktop on demand" button (`DesktopSettings.svelte:125`).
+
+The surface then actively hides the fault: while `held` is true the "connection
+ended" alert is suppressed (`DesktopSettings.svelte:133`), and the status line
+prints `Committed desktop is On demand (Attached).` (`:38`), which reads as
+healthy. Every remaining escape is blocked:
+
+- automatic: `pending` was consumed at the first successful open
+  (`session.ts:309-313`) and the gate never re-fires;
+- manual: the button is disabled by both terms above, and the same-mode
+  `set_mode` that would republish the phase is the button's own action, so the
+  correction is unreachable from the surface;
+- programmatic: `openDesktop` returns early because `desktopLinkBox` is non-null
+  (`session.ts:428`).
+
+Result: a permanent, error-free dead end. `phase` is one of the only three fields
+in the blob (`browser_desktop.rs:38-48`) and nothing carries the attachment
+generation, so the UI cannot distinguish "attached and streaming" from "attached
+and silent" — and the mount, which holds the state, is never asked.
+
+**`$configure` is also compiled shut.** `hydrateDesktop` gates on a build-time
+variable and three grants (`session.ts:345-350`), then feeds the same boolean to
+the revision-0 auto-init (`session.ts:324`). The variable is in no env file —
+
+```
+.env.production:3-4          only VITE_OPDBUS_DOOR and VITE_OPDBUS_ISSUER
+.env.example:2-5             same two
+scripts/publish-op-web.sh:62 loadEnv(..., "VITE_OPDBUS_") — desktop var not even loaded
+scripts/publish-op-web.sh:67 validates only the two DOOR/ISSUER keys
+```
+
+— so Vite inlines it as absent and its dead-code pass removes the whole
+expression. The built artifact proves it: `dist/assets/immutable/nodes/2.C1G8fVss.js`
+contains no `VITE_DESKTOP_ON_DEMAND_PRINCIPAL`, and the compiled `hydrateDesktop`
+is
+
+```js
+let{principal_id:n,held_capabilities:r}=jE(t),i=Array.isArray(r)&&r.includes(`cap.desktop.configure@v1`);
+return this.desktopConfigureBox.set(i),!1
+```
+
+i.e. it returns literal `false` unconditionally. Two consequences: `$configure`
+reduces to the configure grant alone — the principal match and the `view`/`start`
+checks are dead code in the deployed bundle — and `initialize.set(allowed)` is
+always false, so `initializeDesktop` never runs and a fresh identity stays at
+`revision 0` / `mode: off` with nothing auto-opening. `configure` still arrives, so
+in the observed state `$configure` is *true* and the settings fieldset is enabled;
+the button dimming reported live is therefore the A.5/A.6 gating, not this.
+
+### A.6 What the background waits for that it does not need
+
+The desktop surface member is not taken from `browser_desktop` at all. It is
+taken from the *picker* blob's schema frame:
+
+```
+container_ui_door.rs:813-817   PICKER_PLUGIN = "threetched"; its ui_surfaces goes first
+container_ui_door.rs:1020-1026 one sort, first frame of the initial pass only
+container_ui_door.rs:1040-1056 schema frames are sent per plugin in that pass
+session.ts:191-193             desktopSurface null "until that blob declares it"
+session.ts:549-558             all four surfaces set only inside the threetched schema frame
+desktop-surface.ts:27-35       parseDesktopMember requires path '/canvas', name 'browser.desktop'
+ChatCanvas.svelte:110          showingDesktop = !!desktopMember && !!ownedLink
+ChatCanvas.svelte:230-237      DesktopFrame renders only when showingDesktop
+```
+
+So a blank background during a slow picker load is a *gating* defect, not a
+failure: the desktop's own projection is independent of the picker blob on both
+sides —
+
+- private state arrives on its own subscription (`session.ts:300-324`), and
+- `set_mode` is a direct mounted write (`fuse_fs.rs:1314-1318`).
+
+The desktop therefore waits on an unrelated blob to arrive, and loses its surface
+entirely whenever the picker is re-read (A.7).
+
+### A.7 The picker must be indexed from SHM, not reloaded
+
+The only index on this system is the state in SHM, which is the blob schema. The
+picker and every surface declaration must be indexed from that state once, not
+loaded per turn or per reconnect. Every place that reloads:
+
+| Reload point | Site | Effect |
+|---|---|---|
+| surfaces nulled on every reconnect | `session.ts:176-179` (`replacePicker`) | all four surfaces vanish, then must be re-fetched from a fresh first frame |
+| member set only from a catalog-wide pass | `session.ts:549-558` | a surface cannot exist outside that pass |
+| schema re-shipped every subscription | `container_ui_door.rs:1020-1026`, `:1040-1056` | the picker blob's whole schema crosses the wire per connection |
+| reseal forces a full re-read | `session.ts:539-545` (`resealed = true` → break → reconnect) | the index dies with the catalog hash |
+| per-request schema HTTP | `container_ui_door.rs:1704-1724`, `:1762-1813` (`/api/schema`, `/api/plugin-schema/:id`) | a fresh mount read per request, no local index |
+| catalog per admission | `3tched.com/src/chat/mounted-catalog.ts:12-16` → `fuse get_catalog` | full catalog through a call file to admit one application |
+
+`render_turn` is the contrast and the model: it re-subscribes and re-reads
+committed state every turn (`container_ui_door.rs:1425`, `:1003-1013`) because
+SHM is the authority, and it never re-fetches a schema to do it.
+
+Correct shape, in this codebase's own terms: **one index keyed by `plugin_id`,
+each entry holding that blob's own schema and `schema_hash` plus its declared
+purposes, taken from SHM through the mount once**, invalidated only by a
+`schema_hash`/`catalog_hash` change.
+
+No new structure is needed for it: `FeedState.plugins` already *is* a
+`plugin_id → PluginFeed` map whose entry already carries `schema` and `schemaHash`
+(`state/reducer.ts:31-37`), and the frame already carries the invalidation signal
+(`render-stream.ts:56-72` keeps `schema_hash` and `catalog_hash`). The change is
+to populate purposes into that entry and to read surfaces from it instead of from
+the frame — not to add an index type. A turn, a rerender or a reconnect then
+consults the index; none of them loads a schema.
+
+### A.8 Surface membership is a purpose, and a purpose belongs to its blob
+
+A purpose is how a schema extends its own functionality into a surface, and there
+are only four. Today all four purpose documents are authored inside the
+**threetched** schema (`threetched.rs:195-215`, `:273-296`, `:219-231`, `:237-…`)
+and consumed from that one frame (`session.ts:554-557`), while the plugin they
+belong to declares only its own capabilities
+(`browser_desktop.rs:17-20`: `cap.desktop.view@v1`, `…start@v1`, `…control@v1`,
+`…configure@v1`).
+
+| Purpose | Belongs to | Authored in | Read from |
+|---|---|---|---|
+| `desktop` (`/canvas`, `browser.desktop`, `browser_desktop.frame`) | `browser_desktop` | `threetched.rs:273-296` | `threetched` frame |
+| `seals` | `snowball` | `threetched.rs:219-231` | `threetched` frame |
+| `livelog` | `livelog` | `threetched.rs:237-249` | `threetched` frame |
+| `routing` | `routing` | `threetched.rs:254-265` | `threetched` frame |
+
+The index of A.7 therefore carries `plugin_id → {schema, schema_hash, purposes}`,
+and a surface exists iff its purpose is in the index **and** the caller holds that
+surface's capability. Consequence, stated plainly: the desktop surface today is a
+member of the picker's delivery, so it waits on an unrelated blob's frame and dies
+when the picker is re-fetched; under the purpose index it exists exactly as long
+as the `browser_desktop` purpose is present and its capability is held,
+independent of picker timing.
+
+---
+
+## B. The 72-blob floor (86 live): what carries the composition, what is still X11-shaped
+
+### B.1 Neither side carries the composition: no blob holds it, and the pipeline reads none
+
+Two separate gaps. Both are now proven.
+
+**Gap 1 — the pipeline reads no blob.** `build_spec`
+(`desktop_stream.rs:513-651`) composes the whole spec from three in-process
+structs — `DesktopSnapshot` (`:118-125`), `TerminalState` (`:136-144`),
+`ViewportSnapshot` (`:127-133`) — filled by subprocesses, not reads. The guest
+mount is opened exactly once, for admission, and never read for content:
+
+```
+desktop_workspace.rs:614   MountedNamespace::open_desktop_agent()
+desktop_agent.rs:507       run_agent(channel, display)   // display is a string ":0"
+```
+
+**Gap 2 — no blob carries it either.** The invariant count of 72 is a floor; the
+live catalog is **86 blobs** under `/dev/shm/opdbus/plugin-blobs/`. A quoted-key
+scan of all 86 for
+`window|windows|window_id|workspace|geometry|viewport|panel|launcher|focused|minimized|screen|resolution|tile|frame`
+returns 7 blobs, and none of them for a composition reason:
+
+| Blob | Why it matched | Carries composition? |
+|---|---|---|
+| `json_render`, `chat_sdk` | component prop names | no |
+| `oscal_subid_registry`, `ai_sdk` | the word "resolution" | no |
+| `cms`, `gemma_brain`, `project` | "workspace" as a category/module name | no |
+
+The near-misses all stop short:
+
+| Site | What is actually there |
+|---|---|
+| `threetched.rs:258` | `routing.panel` — the *routing* panel, not the desktop |
+| `threetched.rs:271-296` | `browser_desktop.frame` declared with `"properties": {}` (`:283`) and `"slots": []` (`:285`) — a slot with a name, no data |
+| `identity_sled.rs:621`, `:706` | `desktop_mode` only |
+| `login1.rs:168` | a session display string (`pub display: String`) |
+| `linux_desktop.rs:207` | `pub struct LinuxDesktopState {}` — the systemd guard |
+| `freedesktop.rs` | no state struct at all (zero `pub struct …State`) |
+
+Every composition concept therefore lives only in process, in the producer:
+`X11Window` (`desktop_stream.rs:104-115`), `WorkspaceInfo` (`:97-101`),
+`ViewportSnapshot` (`:127-133`), assembled at `:517-651` with the launcher list
+hardcoded at `:623-629`. Nothing survives the process.
+
+Blob reads already exist, per blob, elsewhere in the same mount — the pattern Gap
+1 should adopt:
+
+| Purpose | Site | Per-blob schema used |
+|---|---|---|
+| live object read | `namespace.rs:687-701` — `object_for_view(...)?.schema`, then `read_public_for_view`, then `pointer` into that blob's value | yes, the blob's own |
+| pinned-catalog recheck on read | `source.rs:42-75` | yes (schema hash per plugin) |
+| call bind | `fuse_fs.rs:1614-1628` — `source_schema_hashes.get(plugin_id)` → `bind_call(..., schema_hash, &declaration)` | yes |
+| authority | `fuse_fs.rs:1250-1295` `authorize_node` on the sealed `required_capability` | yes |
+| progress read during a call | `fuse_fs.rs:1861-1870` | — (bus calls only) |
+
+### B.2 What is still X11-pixel / subprocess shaped
+
+| Concern | Site | Shape |
+|---|---|---|
+| geometry, workspaces, active window, stacked windows, minimize | `desktop_stream.rs:458-463`, `:475` (`xrandr`, `wmctrl -d`, `wmctrl -lGx`, `xprop`) | 4–N subprocesses per tick |
+| window pixels | `:493-494` `import … jpg:-` → base64 data URL | subprocess + 53 KiB payload per window |
+| actions | `:677`, `:685`, `:696`, `:701`, `:712` `wmctrl` / `spawn` | subprocess, result discarded with `let _` |
+| terminal | `:731-763` `/bin/bash -lc` with a `__3TCHED_PWD__` sentinel | subprocess, captured into a string |
+| the spec itself | `:513-651` one `Spec` (`:160-164`, `root` + flat `BTreeMap<String, Value>`) | one flat document, no schema/catalog identity |
+
+### B.3 One flat `Spec` is assumed at every hop
+
+| Hop | Site | Missing per-blob identity |
+|---|---|---|
+| element construction | `desktop_stream.rs:513-651`; keys `win-0x…` (`:568`), `vp-0x…` (`:569`) | no `plugin_id`, `schema_hash`, `object_path` |
+| `Spec` type | `:160-164` | no hash fields |
+| patch paths | `/elements/<key>` (`:253`, `:264`, `:281`, `:290`, `:295`) | no per-blob namespace, no blob-qualified pointer |
+| IPC | `desktop_wire.rs:122-123`, `:428` — `Patch(&[u8])`, raw JSON bytes | frame carries no hash/generation |
+| outbound limits | `desktop_wire.rs:40-50`, `:430-433` | cap is size-only |
+| committed state | `browser_desktop.rs:38-48` — `mode`/`revision`/`phase` only | nothing names the composition |
+| UI apply | `xfce-catalog.ts:118-126` `applyDesktopPatches`, one `Spec` | no hash, no blob key |
+| UI registry / catalog | `xfce-registry.ts:9-17`, `xfce-catalog.ts:24` | one catalog, no schema hash |
+| UI record | `wire.ts:286-303` `check(this.#phase === "ready" && size > 0)` | patch accepted on phase only |
+
+The one per-blob binding form that already exists is
+`{"$state": "/plugins/<plugin_id>/<object_path>"}`
+(`json_render_chat_canvas.rs:8-13`), and it is used only by chat canvases, never
+by the desktop.
+
+### B.4 Concrete places a per-blob schema kind must be dispatched
+
+1. `desktop_stream.rs:513` — spec builder must take `(plugin_id, schema_hash,
+   object_path)` per element instead of a `json!` literal, which first needs
+   those fields to exist in the owning blob's schema (B.1, step 1).
+2. `desktop_stream.rs:160-164` / `568-569` — element keying and `Spec` fields.
+3. `desktop_stream.rs:239-304` — `diff_spec` paths qualified per blob.
+4. `desktop_wire.rs:428` (`Display::Patch`) — carry the blob revision/hash with
+   the bytes, or add a `Display::PatchBegin { plugin_id, schema_hash, generation }`.
+5. `desktop_socket.rs:140-143` — admission gate keyed by blob, not only by phase.
+6. `xfce-catalog.ts:118-126` + `wire.ts:286-303` — apply against a per-blob
+   subtree with the schema check the reducer already keeps for `data-state`
+   (`render-stream.ts:56-72` carries `schema_hash`, `catalog_hash`,
+   `state_generation`).
+7. `browser_desktop.rs:38-48` — a field that names the composition (or the
+   composition is derived, which needs no new field).
+8. `namespace.rs:687-701` — already correct; becomes the *only* read the loop
+   performs, which is the point.
+
+---
+
+## C. The write direction: where it dies
+
+### C.1 What the mount already supports
+
+A call is ordinary local I/O: `open(operations/<plugin>/<method>/call)`,
+`write(arguments)`, `fsync`, read the receipt —
+
+```
+fuse_fs.rs:1297-1313   run_call; desktop `open` refused unless carrier-bound
+fuse_fs.rs:1614-1634   bind_call with the blob's own schema_hash + declaration
+fuse_fs.rs:1599-1609   authorize_node against the sealed required_capability
+mounted.rs:907-925     execute_descriptor / read_descriptor (write, sync_all, bounded read)
+mounted.rs:200-213     DesktopReceipt carries the terminal D-Bus receipt
+```
+
+`set_mode` is already exactly this (`fuse_fs.rs:1314-1318` refuses it on any
+non-local route; `:1391-1405` `settings_file` gates the ioctl surface).
+Refusals are typed (`CallError::Refused`, `:1265`, `:1290`), so a denied write
+is a read-able diagnostic, not a silent drop.
+
+### C.2 Where each browser action actually goes
+
+| Action (`xfce-catalog.ts`) | Path today | Dies at |
+|---|---|---|
+| `focusWindow`, `closeWindow`, `minimizeWindow`, `switchWorkspace`, `launchApp`, `runCommand` | `action-context.ts:3`, `DesktopFrame.svelte:14-16` → `desktop-link.ts:105-111` → `wire.ts:336-375` → `desktop_socket.rs:136-143` → `desktop_stream.rs:662-773` | 5 silent gates, in order: (1) `readyState !== OPEN` or `#failed` → `return` (`desktop-link.ts:106`); (2) `encode` throws over 4096 bytes (`wire.ts:377`) and the `catch` swallows it (`:107-111`); (3) `wire.decode` demands `state === "ready"` (`desktop_wire.rs:405`) with no retry, else the payload is dropped; (4) `desktop_socket.rs:138-139` allows it only in `ActiveControl` (or `ActiveView` for `refreshPixelViewport` alone) — otherwise **silently dropped**; (5) `payload.len() > MAX_IPC_PAYLOAD` → silently dropped (`:140`). Then inside the guest every subprocess result is discarded with `let _` (`desktop_stream.rs:677`, `685`, `696`, `701`, `714`). |
+| `refreshPixelViewport` | same, read-only path | same gates (1)–(5) |
+
+No action produces a receipt. The only receipt in the system is `open`'s
+terminal D-Bus receipt (`mounted.rs:200-213`, confirmed at
+`mounted/desktop.rs:293-303`), which proves the *transfer* — the doc comment at
+`desktop_agent.rs:1-2` states that plainly. So a lost action is unobservable to the caller and unrecoverable
+from the mount.
+
+### C.3 Why loop death also kills writes
+
+1. The post-activation write channel is the socketpair and nothing else: after
+   activation `DesktopCommand::Report` can no longer be admitted at two
+   independent places — `allows` requires `preparing`
+   (`fuse_desktop.rs:301-308`) and `command()` `ensure_prepare`s first
+   (`desktop_agent.rs:428-433`, `:93-97`).
+2. The `open` call file itself stops being writable the moment the exchange
+   leaves `Pending` (`DesktopExchange::writable`, `fuse_desktop.rs:394-398`;
+   enforced at `fuse_fs.rs:132-136` and `:825-830`, both `EACCES`). The one
+   mount-shaped handle into the desktop is therefore write-dead for the whole
+   session.
+3. When `hold` returns, the guard is dropped and closed
+   (`desktop_socket.rs:110-116`; `DesktopGuard::drop` → `close`,
+   `mounted/desktop.rs:361-366`), phase goes `Closed`, and every later
+   `status()` read fails.
+4. Nothing queues. A write attempted after death is refused locally
+   (`EACCES`/`EAGAIN`) with no pending record, so it cannot be replayed when
+   the surface returns.
+
+Because the composition lives only in the socket, the mount cannot answer "what
+should be on screen" while the socket is down — so the write side has nothing to
+re-derive against either.
+
+---
+
+## D. Streaming transport: `render_turn` versus the patch pump
+
+### D.1 `render_turn`'s order, and its single source
+
+One ordered AI SDK UI message stream, gated by the mount:
+
+```
+container_ui_door.rs:1444   start
+container_ui_door.rs:1544-1547, 1591-1608   text-delta, through the fenced-spec compiler
+container_ui_door.rs:1003-1013, 1483-1498   data-state, per committed frame, generation-deduped (:1007)
+container_ui_door.rs:1490-1497, 1525-1560   data-spec, from the receipt's tracked view
+container_ui_door.rs:1497, 1358-1406        finish + turn_ending metadata
+```
+
+Every `data-state` frame is re-read from the mount under a permit and re-verified
+per publication (`:994-1001`, `:999`), carries `schema_hash`, `catalog_hash`,
+`state_generation` (`:105-117`), and is deduped by generation (`:1007`). The
+UI reducer keeps exactly those three fields (`render-stream.ts:56-72`). A
+publication is the unit of truth, the queue is only a delivery.
+
+### D.2 The patch pump is a second control plane over the same renderer
+
+It reuses the *body* of the same format — RFC 6902 over one `Spec`
+(`wire.ts:286-303`, `xfce-catalog.ts:118-126`) rendered by the same
+`@json-render/svelte` `Renderer` (`DesktopFrame.svelte:29-32`) — but none of the
+derivation. It brings its own ordering (`received.checked_add(1)`,
+`desktop_wire.rs:337-340`; `sequence === #received + 1`, `wire.ts:149`), its own
+credit window (`:440-448`; `wire.ts:152-154`), its own epoch rules and its own
+terminal failure. Concretely:
+
+- **No re-baseline exists.** No code path emits `Display::Begin`
+  (`desktop_wire.rs:108-114` has the variant; the door only ever encodes
+  `State` and `Patch`, `desktop_socket.rs:120`, `:152`). Patches are also not
+  credit-counted (only kinds 2–5 are, `desktop_wire.rs:440`). One dropped patch
+  is therefore permanent skew with nothing to resync against — the one
+  reconnect primitive the format has (`Tab::Resync`, `:361-364`) is never sent
+  either.
+- **Epoch is a constant.** Every outbound patch is encoded with epoch 0
+  (`desktop_socket.rs:152`) and the client demands `epoch === #epoch` for an
+  action (`wire.ts:338-339`). That only holds while `#epoch` stays 0, which is
+  only true because `Begin full` (`wire.ts:197-203`) never arrives. Adding
+  frames without changing the carrier is what breaks actions.
+- **Two hashes, one absent.** `data-state` carries the blob's hashes; a patch
+  frame carries none (`desktop_wire.rs:428`), so the browser cannot tell which
+  schema an element belongs to or whether it is stale.
+
+### D.3 Why the patches must ride the committed derivation
+
+1. The committed derivation is the only thing already re-read and re-authorized
+   per publication (`container_ui_door.rs:994-1001`, `:999`), so re-deriving
+   after any failed wait in A.1 is a **read**, not a reconnect.
+2. The mount already keys truth by generation and hash, so a re-derivation is
+   idempotent and dedupable; a byte pump has no way to express "same state".
+3. Two planes means two orderings of one screen. Whichever wins is arbitrary,
+   and only one of them (the committed one) can prove what it showed.
+4. The identity requirement is already satisfied there: the frame is the blob's
+   own projection under the pin checked at `source.rs:42-75`, and it never
+   leaves the mount. A patch built from `wmctrl` text has no blob behind it at
+   all, so nothing ties a rendered element to a sealed schema.
+
+Consequently the socket's legitimate remainder is what is genuinely not state:
+pixel tiles, cursor bitmap, credit, focus request/release, input events.
+
+### D.4 The pixel plane is dead code in both trees
+
+`DesktopFrame.svelte` renders no canvas. The whole component body is a
+`<Renderer>` (`:28-36`) and its `onMount` returns only `link.attachSpec(...)`
+(`:18-25`); `DesktopLink.attach` (`desktop-link.ts:77-90`) has **zero callers** —
+`grep -rn "\.attach(" src/` over the UI repo returns nothing.
+
+So this runs with no target: `#blit`, `#publishIfReady`, `#stage`, `#published`,
+`#presented` (`desktop-link.ts:136-159`), all of `#credit`'s bookkeeping
+(`:130-134`), and on the server every `Begin`/`Tile`/`End`/`Cursor` encode plus the
+`presented` ack path (`desktop_wire.rs:456-535`, `:351-359` for `0x102`). The only
+pixels a user ever sees are the per-window JPEG `PixelViewport` data URLs, produced
+on demand by the `refreshPixelViewport` action (`desktop_stream.rs:766-772`).
+
+The two halves of the old design are each half-connected: the composition plane is
+json-render and blob-less (B.1), the pixel plane is blob-independent but
+unrendered. It is not free — tile records are still credit-counted and still
+enforce the 512 KiB uncredited window (`wire.ts:152-154`, `desktop_wire.rs:440-448`),
+so tile traffic nobody draws can exhaust credit, and because no `presented` frame
+is ever sent — both send sites are `#publishIfReady` (`desktop-link.ts:155-158`)
+and `attach` (`:81-85`), and both need a canvas — the client's
+`#painting`/`#complete` never advance, so any later non-full `Begin` would be
+rejected on both sides (`wire.ts:205-207`, `desktop_wire.rs:478-483`).
+
+Repair order: do not delete the tile path — it is the only real pixels and
+`PixelViewport` depends on an action that step 7 turns into a call. **Chosen:**
+keep tiles dormant and re-attach `attach()` only as a `PixelViewport` fallback if
+step 14's `$state` composition cannot resolve a window's content from state alone
+(it cannot today, because no window-content blob exists — B.1 Gap 2), so
+re-attachment is conditional on step 1 having actually landed.
+
+Neither test file exercises this path, and no tests are added. `wire.test.ts` has
+no patch or action case at all (its constants are only the pre-patch plane:
+`begin`, `tile`, `cursor`, `presented`, `ping`, `pong`, …), so it predates them;
+`xfce-catalog.test.ts` does cover `Display::Patch` decode and `Tab::Action` encode
+(`:8-12`) but nothing above `DesktopLink` and never a canvas.
+
+---
+
+## E. Repair sequence
+
+Ordered; each step ends at a real surface, none is a stub. `G` guest,
+`B` bridge, `U` UI.
+
+What each step costs to take effect, so no step assumes one silently:
+
+| Class | Meaning |
+|---|---|
+| `restart` | `sv restart op-grpc-bridge` — the guest agent is the same binary (`desktop_agent.rs:39`), so guest and door move together |
+| `rebuild` | that binary rebuild, then the release path; not a container restart |
+| `reseal` | a schema-changing step: `opblob seal-shm` and a new catalog hash (`source.rs:18`) |
+| `build+publish` | UI bundle and `npm run publish:op-web` |
+| `reprovision` | only where an attachment must be re-established; no step needs one |
+
+| Step | Cost |
+|---|---|
+| 1 | rebuild + restart + reseal (`browser_desktop` gains fields) |
+| 2–4 | rebuild + restart |
+| 5–10 | rebuild + restart |
+| 11 | rebuild + restart + reseal (purposes must ship in each blob's own schema) |
+| 12–15 | build+publish |
+| 16 | build+publish (and the env var must exist at build time or it is inlined absent again) |
+
+| # | Side | Change | Evidence it closes |
+|---|---|---|---|
+| 1 | G | No blob carries the composition (B.1), so extend `browser_desktop`'s own schema (`browser_desktop.rs:38-48`) with what the producer already computes — workspace list/active, window geometry and state, launcher list (`desktop_stream.rs:97-133`, `:517-651`, `:623-629`) — then open the guest mount once at session start and read them back as LiveFiles (`namespace.rs:687-701`), keeping `import` for pixels only; delete `inspect_desktop`'s role as the composition source | B.1 (Gap 1 and Gap 2), A.4 (four subprocesses per tick) |
+| 2 | G | Make the loop IO-driven: drop `POLL_INTERVAL`/ticker (`desktop_stream.rs:29`, `:834-851`) and let new committed state wake the emit | A.4 starvation and stall |
+| 3 | G | Put origin into the spec: `plugin_id` + `schema_hash` + `object_path` per element and in `Spec` (`:160-164`), keys by that origin (`:568-569`), paths qualified in `diff_spec` (`:239-304`) | B.3, B.4 |
+| 4 | G | Make oversized patches survivable: split by pointer across frames instead of `continue` (`:313-315`); bound `MAX_SNAPSHOT_BYTES` so a viewport always fits one frame (`:28`) | A.4 viewport loss |
+| 5 | B | Stop treating transport EOF as verdict: `hold` re-reads on `Err` and re-arms on `None` (`desktop_socket.rs:149-158`) rather than returning into `Disconnected`/`OutcomeUnknown` (`:110-114`) | A.1(3)(4), A.2 |
+| 6 | B | Make the agent multi-attach: `loop {}` in `session()` around `receive()`/`serve()` (`desktop_agent.rs:595-640`, `:762`) so a lost attach is re-openable in one process; drop the one-shot `select` at `:507` | A.2 guest one-shot |
+| 7 | B | Expose the catalog actions as sealed methods on the owning blob so each action is a `call` write through `bind_call` + `schema_hash` + `authorize_node` + receipt (`fuse_fs.rs:1595-1634`, `1250-1295`, `mounted.rs:907-925`); guest executes them from the operation files it now reads | C.2, C.3(1)(4) |
+| 8 | B | Admit `DesktopCommand::Report` in `ActiveView`/`ActiveControl` (`fuse_desktop.rs:301-308`; `desktop_agent.rs:428-433`) so committed state can change between emits and a write stays legal for the whole session | C.3(1) |
+| 9 | B | Carry blob identity on the wire — extending `Display` (a new kind or a preface reusing `Begin`'s 16-byte fields is a `3tched.desktop.v1` change) — and derive `epoch` instead of hard-coding 0 (`desktop_socket.rs:152`, `desktop_wire.rs:428`) | D.2 epoch/hash gap |
+| 10 | B | Give the wire a beat and release on it: encode `Display::Ping` per tick from the door and answer/park it in `hold`, and publish the `running` release when the *stream* ends rather than only when the guard closes (`desktop_wire.rs:427`, `desktop_socket.rs:149-158`, `runtime_desktop.rs:633-646`) | A.5(1)(3) |
+| 11 | B | De-gate the surface: serve each blob's declared purposes from the same SHM index as its schema, keyed by `plugin_id` with that blob's `schema_hash`, so `showingDesktop` no longer depends on the `threetched` frame (`container_ui_door.rs:1020-1026`, `threetched.rs:210-213`, `desktop-surface.ts:22-35`, `ChatCanvas.svelte:110`) | A.6, A.8 |
+| 12 | U | Populate purposes into the existing `FeedState.plugins` entries and read surfaces from them, invalidating only on `schema_hash`/`catalog_hash` change (fields and map already there, `state/reducer.ts:31-37`), removing the null-on-reconnect (`session.ts:176-179`), the frame-only assignment (`:549-558`) and `get_catalog` per admission (`mounted-catalog.ts:12-16`) | A.7 |
+| 13 | U | Replace `#fail`'s terminal close with re-open, drive `openDesktop` from the committed `browser_desktop.phase` rather than the single-use `pending` flag, and enable "Allow desktop on demand" whenever the phase is not `inactive`/`running` so its existing same-mode `set_mode` republishes the phase (`desktop_policy.rs:93-94`) — no new method (`desktop-link.ts:161-168`, `session.ts:307-313`, `:427-441`, `DesktopSettings.svelte:125`, `:132`) | A.2 browser one-shot, A.5 |
+| 14 | U | Render the composition as the per-blob `$state` spec the chat path already supports (`json_render_chat_canvas.rs:8-13`; reducer fields at `render-stream.ts:56-72`) so a rerender re-derives from state and `DesktopLink` stops being the holder of `#spec` (`desktop-link.ts:41`, `:195-199`); re-attach `attach()` as the `PixelViewport` fallback only if `$state` cannot carry window content (D.4) | B.3, D.3, C.3(4), D.4 |
+| 15 | U | Surface action failure instead of swallowing the encode throw (`desktop-link.ts:107-111`, `wire.ts:377`), and keep action payloads small enough to stay under 4096 until step 7 removes the socket from that path | C.2(2) |
+| 16 | U | Set `VITE_DESKTOP_ON_DEMAND_PRINCIPAL` for the container build, add it to the publish-time validation (`publish-op-web.sh:62`, `:67`) and to `.env.example`, restoring the principal/`view`/`start` gate and the revision-0 auto-init that the compiled bundle has lost (`session.ts:345-350`, `:324`) | A.5 |
+
+After 1–16 the desktop socket carries pixels, cursor, credit and input only;
+reads derive from committed per-blob state and writes are ordinary call files.
+
+---
+
+## F. UNVERIFIED
+
+- Which of A.1 fired for either observed symptom: the code makes 1, 3, 4 and 5
+  all possible and none distinguishable from the outside — no receipt, no
+  log on this path. **[UNVERIFIED: needs the guest journal and
+  `sv status` of `desktop-agent` at the failure moment.]**
+- "Later it stopped rendering at all" — whether that is the same death or a
+  distinct one before the first pass (case 1/2 at `desktop_stream.rs:804`).
+  **[UNVERIFIED]**
+- Whether the live instance is in the `held` branch or the `attached` branch of
+  A.5 (or both, which is the silent-stream case). The dimming is observed; the
+  branch is not. Distinguishing them needs one read of the private
+  `browser_desktop` state and one look at whether a desktop WebSocket is open in
+  the tab. **[UNVERIFIED]** A same-mode `set_mode` call would settle it and also
+  clear an `attached` that is merely stale (`desktop_policy.rs:93-94`), provided
+  the settings surface is still trusted to issue it.
+- `browser_desktop` state surviving `Attached` after the frame stops (A.5(1)(2)):
+  derived from the release conditions (`runtime_desktop.rs:633-646`) and the
+  absence of a ping producer, not observed. **[UNVERIFIED]**
+- That the served bundle is this `dist/` build. The local artifact proves the
+  env expression is compiled out (`dist/assets/immutable/nodes/2.C1G8fVss.js`),
+  but `publish-op-web.sh:85-131` can redirect output to an overlay or a bind, so
+  which asset is actually served was not checked. **[UNVERIFIED]**
+- Whether `cap.desktop.configure@v1` is actually held by the observed principal
+  (assumed true, because the settings fieldset and radios rendered enabled).
+  **[UNVERIFIED]**
+- How the 86-blob inventory (B.1) was produced: a quoted-key scan, so a blob that
+  carries geometry under an unlisted key would be missed. **[UNVERIFIED]**
+- Client-side reconnect budget after a failed frame: no code exists at all
+  (A.2), so there is nothing to measure. **[VERIFIED by absence]**
+
+---
+
+## Load-bearing findings
+
+1. **The state the operator is in has no exit and prints no error.** `held`
+   (the local socket object) and `phase === 'attached'` each disable Open
+   (`DesktopSettings.svelte:132`, `:51`), the ended-connection alert is
+   suppressed while held (`:133`), the status line reads "Attached" (`:38`), and
+   all three escapes are closed — auto gate consumed once (`session.ts:309-313`),
+   button disabled, second socket refused (`:428`). The only write that would
+   release `attached` follows guard close (`runtime_desktop.rs:621`, `:633-646`)
+   and can be skipped, and nothing beats: `Display::Ping` is decoded
+  (`desktop_wire.rs:391-398`) but never produced —
+  `grep -rn "Display::Ping" crates/` returns only two match arms and two tests.
+2. **`run_agent` is one-shot on a one-shot process.** The guest accepts exactly
+   one Attach per process (`desktop_agent.rs:595-640`, `:762`) and the first
+   pass is emitted before the loop (`desktop_stream.rs:804`). Every exit path —
+   `write_frame` `?` (`:804`, `:782`), `read_frame` `?` (`:815`), and the
+   clean-looking `None` (`:816`) — ends the process, and the bridge turns the
+   same EOF into a successful `Disconnected` (`desktop_socket.rs:156`, `:111`).
+3. **No side can re-arm, and nothing holds the composition.** Bridge: one
+   `handoff`, one `select!` (`desktop_socket.rs:104-161`). Browser: one socket,
+   `pending` consumed once (`desktop-link.ts:48-70`, `session.ts:307-313`,
+   `:427-441`). `prev_spec` dies in guest memory (`desktop_stream.rs:794`) and
+   the mount records no composition at all. The one correction that does exist —
+   a same-mode `set_mode` republishing the phase (`desktop_policy.rs:93-94`,
+   `:177`, `:236-241`) — is the disabled button's own call.
+4. **The background waits on a blob it does not need, and loses it on every
+   picker re-read.** `showingDesktop` needs the `threetched` schema frame
+   (`ChatCanvas.svelte:110`, `session.ts:549-558`) and `replacePicker` nulls all
+   surfaces per reconnect (`:176-179`), although the desktop's own state arrives
+   on a private subscription and `set_mode` is a direct mounted write
+   (`fuse_fs.rs:1314-1318`).
+5. **No blob carries the composition, and the pipeline reads none of the 86
+   live blobs.** `build_spec` (`desktop_stream.rs:513-651`) is fed by
+   `xrandr`/`wmctrl`/`xprop`/`import`, the concepts live only in
+   `X11Window`/`WorkspaceInfo`/`ViewportSnapshot` (`:104-133`), and no sealed blob
+   holds them (B.1, Gap 2); the spec is one flat `Spec` (`:160-164`) with no
+   `schema_hash`/`catalog_hash`/`object_path`, while per-blob reads and pins
+   already exist two files over (`namespace.rs:687-701`, `fuse_fs.rs:1614-1628`,
+   `source.rs:42-75`).
+6. **Writes die with the loop and were never admitted.** Actions are socket JSON
+   through five silent drops (`desktop-link.ts:105-111`, `wire.ts:377`,
+   `desktop_wire.rs:405`, `desktop_socket.rs:138-140`); after activation
+   `Report` is refused (`fuse_desktop.rs:301-308`, `desktop_agent.rs:428-433`)
+   and the `open` call file is write-dead (`fuse_desktop.rs:394-398`,
+   `fuse_fs.rs:132-136`, `:825-830`).
+7. **Patches ride the second, unrecoverable plane.** No `Begin` is ever emitted
+   and patches are not credit-counted (`desktop_wire.rs:108-114`, `:440-448`), so
+   one lost patch is permanent skew; epoch is hard-coded 0 on every patch
+   (`desktop_socket.rs:152`) while the client requires `epoch === #epoch` for an
+   action (`wire.ts:338-339`), and an oversized single patch is dropped without
+   trace (`desktop_stream.rs:313-315`) — the viewport case.
+8. **The build drops the desktop's own admission test.** The env var is in no
+   env file (`publish-op-web.sh:62`, `:67` validate only the door keys), so the
+   deployed bundle's `hydrateDesktop` returns literal `false`: the
+   principal/`view`/`start` gate and the revision-0 auto-init are compiled away
+   (`session.ts:345-350`, `:324`).
