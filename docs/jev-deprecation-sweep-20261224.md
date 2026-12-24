@@ -72,6 +72,29 @@ local TypeSafe/System One binary. Model on every answer: **`jev-1.14.0`**.
 | `PixelViewport` (spec element + catalog + component) | the only window-image path once `DesktopFrame` renders a spec without canvas |
 | `render-stream.ts` `stateFrame()` | matches the door's live `data-state` chunk |
 | `door-chat-adapter.ts:8-9` comment | still accurate; `/api/chat` is the only chat route |
+| `crates/op-plugins/src/state_plugins/openflow.rs`, `openflow_methods.rs`, `openflow_permit.rs`, `openflow_canonical_tests.rs` | **0.94 current** — the schema-tag routing mechanism: a routing decision enacts itself as flow writes |
+| `crates/op-plugins/src/state_plugins/routing_decision*.rs`, `schema_tag_registry*.rs` | **0.88 current** — the decision record carries `openflow_binding` (`routing_decision_methods.rs:348,422`) and the compliance trail is the point, not a side effect |
+
+## OpenFlow is routing, not legacy network plumbing
+
+**OpenFlow is how a schema-tag routing decision is enacted.** A `routing_decision` record carries
+`openflow_binding: Option<OpenFlowBindingRef>` (`routing_decision_methods.rs:348`) and validates it
+(`:422`); the tags and policies behind the decision are `schema_tag_registry` state, and the `/routing`
+surface lists both (`threetched.rs` `routing_surface`). Flows are written only through the sealed
+plugin — `AGENTS.md:199`: *"Flow writes only through sealed plugins (`openflow`, `ovsdb_bridge`,
+`rovs_commands`, `rtnetlink`) via zcall. Never `ovs-*` writes."* So `openflow`,
+`openflow_obfuscation`, `rovs_commands`, `ovsdb_bridge`, `schema_tag_registry` and `routing_decision`
+are **current — do not delete** (`not_legacy` **0.90**).
+
+The compliance coupling is in the schema itself: every `FlowEntry` field carries
+`x-oscal-subid = obs.network.openflow.flow.<field>@v1` and the entry carries `x-oscal-category =
+network` (`openflow.rs:45,96-106`), with sealed field-context evidence citing NIST SP 800-53 rev4 and
+the FedRAMP rev4 HIGH baseline (`oscal-compass/fedramp-automation`, `usnistgov/oscal-content`) —
+`of_oscar` **0.95**. `openflow_canonical_tests.rs` exercises the plugin through the engine.
+
+**The `runtime_tunnel`/mux deprecation does not touch this** (`same_layer` choice 1.00, `of_survives`
+0.89): the mux splices one door socket over `tunnel.sock`; OpenFlow writes flow entries by
+match/action. Different layers.
 
 ## Five highest deletion risks
 
