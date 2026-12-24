@@ -417,7 +417,7 @@ impl Open {
                 DesktopCommand::Report(DesktopReport::Existing(generation)) if !self.submitted => {
                     let running = DesktopGeneration::Running(generation.to_string());
                     match session.policy.generation.as_ref() {
-                        None => session.observe(running).await?,
+                        None | Some(DesktopGeneration::Starting(_)) => session.observe(running).await?,
                         Some(current) if current == &running => {}
                         _ => return Err(DesktopRefusal::Unavailable),
                     }
