@@ -313,17 +313,17 @@ pub fn media_player_schema() -> PluginSchema {
     let read = |name: &str, decl: op_state_store::MethodDecl| (name.to_string(), decl);
     for (name, decl) in [
         read("list", method_decl_from_schemars_with_output::<ListInput, ListOutput>(
-            "list", SideEffect::Read, true, READ, "obs.desktop.native.player.list@v1")),
+            "list", SideEffect::Read, true, READ, "obs.software.native.player.list@v1")),
         read("status", method_decl_from_schemars_with_output::<InstanceInput, PlayerState>(
-            "status", SideEffect::Read, true, READ, "obs.desktop.native.player.status@v1")),
+            "status", SideEffect::Read, true, READ, "obs.software.native.player.status@v1")),
         read("pause", method_decl_from_schemars_with_output::<InstanceInput, PlaybackOutput>(
-            "pause", SideEffect::Mutation, true, CONTROL, "mut.desktop.native.player.pause@v1")),
+            "pause", SideEffect::Mutation, true, CONTROL, "mut.software.native.player.pause@v1")),
         read("play", method_decl_from_schemars_with_output::<InstanceInput, PlaybackOutput>(
-            "play", SideEffect::Mutation, true, CONTROL, "mut.desktop.native.player.play@v1")),
+            "play", SideEffect::Mutation, true, CONTROL, "mut.software.native.player.play@v1")),
         read("raise", method_decl_from_schemars_with_output::<InstanceInput, RaiseOutput>(
-            "raise", SideEffect::Mutation, false, CONTROL, "mut.desktop.native.player.raise@v1")),
+            "raise", SideEffect::Mutation, false, CONTROL, "mut.software.native.player.raise@v1")),
         read("launch", method_decl_from_schemars_with_output::<LaunchInput, LaunchOutput>(
-            "launch", SideEffect::Mutation, false, CONTROL, "mut.desktop.native.player.launch@v1")),
+            "launch", SideEffect::Mutation, false, CONTROL, "mut.software.native.player.launch@v1")),
     ] {
         schema.methods.insert(name, decl);
     }
@@ -480,7 +480,7 @@ mod tests {
 inventory::submit! {
     op_blob::field_context::PluginFieldContexts {
         plugin_id: "media_player",
-        contract_sha256: "b1a14d38bc36f480c5be34c41c357509f816658f194acc66218f4bfee87ebf30",
+        contract_sha256: "a637231b18bb108a6d0b2d91c2fd0ea370b2c69628e7284318586062e5646c39",
         annotations_json: r####"{
 "group#9525c99b9a84529e836b379bbff3ade6be336c0eca42082f5cc71b92e96143db":{"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":380,"context":"structural_metadata","ip":[10,990],"pii":[40,960]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"9525c99b9a84529e836b379bbff3ade6be336c0eca42082f5cc71b92e96143db","st":[19,490,3],"unstructured":"unresolved","targets":["method_input:launch#/methods/launch/args/$defs/LaunchRef/properties/kind","method_result:list#/methods/list/returns/$defs/LaunchRef/properties/kind"]},
 "group#2fb166e744406f1b7e86b5a21c8f29230d46e18792e0cc89907e70c4304b852a":{"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":520,"context":"structural_metadata","ip":[20,980],"pii":[100,910]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"2fb166e744406f1b7e86b5a21c8f29230d46e18792e0cc89907e70c4304b852a","st":[57,690,3],"unstructured":"yes","targets":["method_input:launch#/methods/launch/args/$defs/LaunchRef/properties/id","method_result:list#/methods/list/returns/$defs/LaunchRef/properties/id"]},
