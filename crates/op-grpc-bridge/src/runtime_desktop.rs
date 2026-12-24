@@ -389,11 +389,21 @@ impl Open {
             };
             let disposition = match request.command {
                 DesktopCommand::NeedStart(job) => {
-                    if self.submitted || session.policy.generation.is_some() {
+                    if self.submitted {
                         return Err(DesktopRefusal::Unavailable);
                     }
                     session.refresh().await?;
                     if !session.rights.start { return Err(DesktopRefusal::Denied); }
+                    // A guest that asks to start has no live desktop. The only
+                    // generation that can still be recorded here is a Starting
+                    // left by a previous open whose caller vanished (the single
+                    // claim proves no other open is in flight). Release that
+                    // stale charge before observing the new job.
+                    if matches!(session.policy.generation, Some(DesktopGeneration::Starting(_))) {
+                        session.release_stale_start().await?;
+                    } else if session.policy.generation.is_some() {
+                        return Err(DesktopRefusal::Unavailable);
+                    }
                     session.observe(DesktopGeneration::Starting(job.to_string())).await?;
                     // Commit the charge before the guest can submit this one
                     // job. A lost reply never justifies a second start.
@@ -468,6 +478,23 @@ impl Session {
         self.policy = self.capacity.observe_generation(
             publication, self.runtime.identity_store().clone(), &self.owner, self.policy.revision,
             self.policy.generation.clone(), Some(next),
+        ).await?;
+        Ok(())
+    }
+
+    async fn release_stale_start(&mut self) -> Admission<()> {
+        let Some(generation) = self.policy.generation.clone() else { return Ok(()); };
+        if !matches!(generation, DesktopGeneration::Starting(_)) {
+            return Err(DesktopRefusal::Denied);
+        }
+        let publication = self.claim.publication().await;
+        self.policy = self.capacity.observe_generation(
+            publication,
+            self.runtime.identity_store().clone(),
+            &self.owner,
+            self.policy.revision,
+            Some(generation),
+            None,
         ).await?;
         Ok(())
     }
