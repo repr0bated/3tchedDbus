@@ -31,7 +31,10 @@ impl Pairing {
             return Err(EACCES);
         }
         let challenge = Uuid::new_v4();
-        *self = Self::Issued { challenge, deadline: now + Duration::from_secs(5) };
+        // Pairing precedes the host call's admission (JEV and grant checks),
+        // which regularly takes longer than five seconds on a cold open. The
+        // guest door's own pending budget is 30 seconds.
+        *self = Self::Issued { challenge, deadline: now + Duration::from_secs(30) };
         Ok(challenge)
     }
 
