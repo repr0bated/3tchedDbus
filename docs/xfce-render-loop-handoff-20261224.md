@@ -20,9 +20,13 @@ or recovering the past.**
 
 The plugins are sealed into the blobs in SHM, and that is the one source of truth
 for everything: the blob *is* the plugin, schema and present state together.
-`/dev/shm/opdbus/plugin-blobs/<plugin>.<schema_hash>.blob` is the authority; the
-mount is the only way it is read or written; every copy elsewhere is at best a
-preview of it. A read is a read of SHM through the mount.
+`/dev/shm/opdbus/plugin-blobs/<plugin>.<schema_hash>.blob` is the authority, and
+the FUSE filesystem is its **runtime mirror** — not a copy: the same objects, live.
+A read through the mount *is* a read of SHM and a write is a write to it. That is
+why no client-side copy is ever needed, and why a cell of the GUI can hold a
+pointer into a blob — a `$state` path — instead of a value: a rerender re-reads.
+No snapshot, no warm copy, no local mirror of our own; a local mirror would be a
+copy of a mirror.
 
 Everything else is derived the same way and declared once: an element exists
 because a schema derives it, a receipt exists because the call derives it, nothing
@@ -32,13 +36,39 @@ its own mount, a render loop must be **read/write of my own mount** — so every
 choice. Section A is that surface; the same surface is why the write direction (C)
 dies with it.
 
-### 0.1 Three kinds of drift, and where each is named
+### 0.1 The rule, in three tiers
 
-| Kind | Live instances | Verdict |
+Every row of this document is decided by which tier it sits in.
+
+| Tier | Rule | What it means |
 |---|---|---|
-| **Copy** (a second holder of blob content) | ZeroClaw's `config.toml` mirror, which the picker both lists and selects against — `catalog_models` for discovery (`gateway_picker.rs:47`), then `read_config_document` (`:52`) feeding `selection_target` (`:54`, `:301-333`) and the write path (`:103`) — instead of the blob; `models_cache.json` (Dec 9) and the registry's `refreshed_at` (`2026-11-28T12:25:00Z`) standing in for live model state | a preview at best; staleness reads as fact |
-| **Waiting** | `POLL_INTERVAL` 650 ms (`desktop_stream.rs:29`); credit windows (`wire.ts:152-154`, `desktop_wire.rs:440`); `PROGRESS_POLL`/`PROGRESS_START` (`dispatch.rs:240`, `mount_door.rs:40-42`); `mounted.rs:928`; the 2 s prepare and 30 s opening budgets (`desktop_agent.rs:44`, `:50-52`); the reconnect backoff (`session.ts:83`, `:399`); the `pending`-once gate (`session.ts:307-313`) | none of it observes a state that could just be read now |
-| **Recovering the past** | re-deriving a spec from in-memory `prev_spec` (`desktop_stream.rs:794`, `:784`); reconnecting to regain a socket that died (A.2, A.5); replay-shaped `pending` | the target keeps no past: current committed state is the whole input |
+| **1. Schema — no exceptions** | The schema in the sealed blobs is the one source of truth | any second schema declaration, any place a shape is restated, is drift and must derive from the blob |
+| **2. State — an index is allowed** | reads have to be findable | the index runs over the SHM blobs and holds no derived value of its own; it is not a copy of content |
+| **3. Caches — drift until proven forced** | tolerated only where a client library forces one, and always rebuilt from 1/2, never consulted first |
+
+Nothing in this library forces a cache of blob content: the AI SDK is used only as
+a transport and a message list (`door-chat-http.ts:62-77` sends one turn, the
+`useChat` message array at `ChatPanel.svelte:128-163` is turn state, not a mirror
+of a blob). So tier 3 items are all candidates for deletion.
+
+### 0.2 Where the drift already is, by tier
+
+| Tier | Instances | Verdict |
+|---|---|---|
+| **1 — second schema** | `hostCatalog` + its eleven prop schemas authored in the shell (`ChatCanvas.svelte:21-71`); `xfceCatalog` as a second catalog and `xfce-registry.ts:9-17` as a second registry, with `xfce-catalog.ts:6-22` restating the desktop shapes that `build_spec` emits (`desktop_stream.rs:519-631`); `PROFILE_JSON` (`json_render_chat_canvas_contract.rs:9`) naming 23 components no registry implements (B.5); `SCHEMA-TAG-ROUTING-CODE.md` restating routing shape as prose, and duplicated verbatim under `docs/wiki/src/library/repo/` | must derive: from a purpose document, or from the owning blob once step 1 lands |
+| **2 — allowed** | the reducer's `FeedState.plugins` index (A.7) | keep; it holds the delivered schema, not a derivative |
+| **3 — cache** | ZeroClaw's `config.toml` mirror, which the picker both lists and selects against (`catalog_models` `gateway_picker.rs:47`, `read_config_document` `:52` → `selection_target` `:54`, `:301-333`, and the write path `:103`); `models_cache.json` (Dec 9) and the registry's `refreshed_at` (`2026-11-28T12:25:00Z`) | nothing forces them — the AI SDK caches no blob content (§0.1). `selection_target` validates against the config document when the blob would do; the cache and `refreshed_at` are how a dead id passed every check |
+
+Outside the tiers, still defects for other reasons: **waiting** — `POLL_INTERVAL`
+650 ms (`desktop_stream.rs:29`), credit windows (`wire.ts:152-154`,
+`desktop_wire.rs:440`), `PROGRESS_POLL`/`PROGRESS_START` (`dispatch.rs:240`,
+`mount_door.rs:40-42`), `mounted.rs:928`, the 2 s prepare and 30 s opening budgets
+(`desktop_agent.rs:44`, `:50-52`), the reconnect backoff (`session.ts:83`, `:399`),
+the `pending`-once gate (`session.ts:307-313`) — none of it observes a state that
+could just be read now; and **recovering the past** — re-deriving a spec from
+in-memory `prev_spec` (`desktop_stream.rs:794`, `:784`), reconnecting to regain a
+dead socket (A.2, A.5), replay-shaped `pending` — the target keeps no past: current
+committed state is the whole input.
 
 Nothing in this document repairs drift by remembering harder. Every E step is
 either **read now** or **write now**; where a step is about a wait, it removes the
@@ -296,12 +326,12 @@ to populate purposes into that entry and to read surfaces from it instead of fro
 the frame — not to add an index type. A turn, a rerender or a reconnect then
 consults the index; none of them loads a schema.
 
-**The index is not a copy** (§0). It holds no derived value — the entry *is* the
-delivered frame's own schema and hash, and the moment the same blob is read again
-the entry is replaced rather than reconciled. It caches no lookup result, computes
-no projection, and survives only because the reducer is where the bytes already
-are. Anything an index entry added beyond the frame's own content would be a copy
-and would have to be justified.
+**The index is tier 2** (§0.1): allowed, and only because it does not copy. It
+holds no derived value — the entry *is* the delivered frame's own schema and hash,
+and the moment the same blob is read again the entry is replaced rather than
+reconciled. It caches no lookup result, computes no projection, and survives only
+because the reducer is where the bytes already are. Anything an entry added beyond
+the frame's own content would be tier 3 and would have to be justified.
 
 ### A.8 Surface membership is a purpose, and a purpose belongs to its blob
 
@@ -614,8 +644,8 @@ and is called at `runtime_chat.rs:1007`) — and the refusal must carry the name
 into the receipt instead of collapsing to `not_in_catalog`. Concretely: refuse with
 the offending `type`, in the notice and in `CanvasCheck`, so `:340` can report it.
 
-Two shapes are also declared twice in the UI, which is the same defect one layer
-over (§0: nothing is declared twice):
+Two shapes are also declared twice in the UI — tier 1 violations, the same rule one
+layer over (§0, "nothing is declared twice"):
 
 - `hostCatalog` (`ChatCanvas.svelte:21-71`) declares eleven host components and
   their prop schemas locally. Every one of them already has a sealed purpose
@@ -820,6 +850,8 @@ What each step costs to take effect, so no step assumes one silently:
 | 16 | build+publish (and the env var must exist at build time or it is inlined absent again) |
 | 17 | build+publish, and the published build must be the container one (`VITE_CONTAINER_CHAT=1`, gate 5) |
 | 18 | rebuild + restart + reseal (the `json_render` profile is sealed) |
+| 19–20 | rebuild + restart |
+| 21 | wiki regenerate |
 
 | # | Side | Change | Evidence it closes |
 |---|---|---|---|
@@ -841,10 +873,14 @@ What each step costs to take effect, so no step assumes one silently:
 | 16 | U | Set `VITE_DESKTOP_ON_DEMAND_PRINCIPAL` for the container build, add it to the publish-time validation (`publish-op-web.sh:62`, `:67`) and to `.env.example`, restoring the principal/`view`/`start` gate and the revision-0 auto-init that the compiled bundle has lost (`session.ts:345-350`, `:324`) | A.5 |
 | 17 | U | Make the desktop the homepage (**read now**: no once-only flag decides, the phase is consulted) — drop the `pending` one-shot so attach follows the committed phase whenever it is openable again (`session.ts:307-313`); render the canvas full bleed with `showingDesktop` as its content rather than as a branch against a landing panel (`ChatCanvas.svelte:110`, `:230-246`, `.page`/`.canvas` at `:380-386`), keeping only `ChatDock` floating (`:416-434` become the drawer alone); let the drawer open closed — it already defaults to `min` (`:214`), so remove the `openChat || chat.open` promotion at `:220`; and give the container nav a path→canvas handoff so a menu name re-renders instead of doing nothing (`:202-211`, `ContainerChat.svelte:33`). Only after 1–16, since each of them is a gate on this (A.9) | A.9 |
 | 18 | B | Make profile and registry one set: shrink `PROFILE_JSON` to the registry's components plus the two the canvas withholds on purpose, and carry the offending `type` through the refusal — `CanvasCheck::NotInCatalog` gains the name, `rejected` prints it (`runtime_chat.rs:947-948`, `:1011-1013`, `:340`), and `turn_view::build` reports the dropped drawing instead of filtering it silently (`turn_view.rs:38-40`) — so an out-of-catalog element is refused by name, never blank (B.5) | B.5 |
+| 19 | U | **read now, tier 1**: build the host registry from the purposes in the index instead of `hostCatalog` (`ChatCanvas.svelte:21-71`), taking each member and `props_schema` from its purpose (`threetched.rs:219-296` is the shape); the eleven local declarations then disappear | §0.2 tier 1, A.8 |
+| 20 | B | **read now, tier 3**: have `selection_target` run against the model blob rather than the config document (`gateway_picker.rs:52-60`, `:103`), and drop `models_cache.json` plus `refreshed_at` out of the select decision, so a stale cache cannot pass a dead id | §0.2 tier 3 |
+| 21 | — | Delete the duplicate `SCHEMA-TAG-ROUTING-CODE.md` copy under `docs/wiki/src/library/repo/` and generate it from its source, so a routing shape is stated once | §0.2 tier 1 |
 
-After 1–18 the desktop socket carries pixels, cursor, credit and input only;
-reads derive from committed per-blob state and writes are ordinary call files, the
-page opens on the desktop, and every unrenderable component is refused by name.
+After 1–21 the desktop socket carries pixels, cursor, credit and input only; reads
+derive from committed per-blob state and writes are ordinary call files, the page
+opens on the desktop, every unrenderable component is refused by name, and neither a
+shape nor a lookup is declared twice.
 
 ---
 
