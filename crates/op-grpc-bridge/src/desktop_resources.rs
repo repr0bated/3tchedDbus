@@ -402,6 +402,68 @@ fn admit_for_both(
     }
 }
 
+/// Native desktop methods are applicable only to an enabled standalone
+/// installation and executor, not to the container which holds the identity.
+/// The identity's shared sealed schema is retained for remote desktop clients.
+fn installation_target(
+    resources: &DesktopResources,
+    method: &str,
+) -> Option<(String, u64, GrantedResource)> {
+    use op_plugins::state_plugins::linux_desktop::{PILOT_UNIT, required_capability, targets_unit};
+    required_capability(method)?;
+    let (installation, executor) = resources.role(DesktopRole::Executor)?;
+    if executor.unit.as_deref() != Some(PILOT_UNIT) {
+        return None;
+    }
+    let installation_id = installation.installation_id.clone();
+    let resource = if targets_unit(method) {
+        GrantedResource::InstallationUnit {
+            installation_id: installation_id.clone(),
+            unit: PILOT_UNIT.to_owned(),
+        }
+    } else {
+        GrantedResource::InstallationGuard { installation_id: installation_id.clone() }
+    };
+    Some((installation_id, executor.binding_revision, resource))
+}
+
+/// Discovery is optional for ordinary containers. Failure to resolve an owned
+/// standalone installation with its enabled executor hides only this plugin;
+/// it cannot make the rest of the container catalog fail.
+pub(crate) async fn standalone_installation_available(
+    runtime: &crate::runtime::Runtime,
+    caller: &VerifiedCaller,
+) -> bool {
+    read_own(runtime.identity_store().clone(), caller)
+        .await
+        .ok()
+        .is_some_and(|resources| installation_target(&resources, "get_enforcement_state").is_some())
+}
+
+/// Direct mounted operation authorization has the same installation/resource
+/// condition as execution. A native desktop reaches this through its existing
+/// container identity; no separate principal is introduced.
+pub(crate) async fn authorize_mounted_installation(
+    runtime: &crate::runtime::Runtime,
+    caller: &VerifiedCaller,
+    method: &str,
+) -> Result<(), crate::runtime::RuntimeError> {
+    use op_plugins::state_plugins::linux_desktop::required_capability;
+    let refused = || crate::runtime::RuntimeError::denied("the managed installation is not available to this caller");
+    if crate::runtime::subsidiary::caller_scope(runtime, caller).await?.is_some() {
+        return Err(refused());
+    }
+    let capability = required_capability(method).ok_or_else(refused)?;
+    let resources = read_own(runtime.identity_store().clone(), caller)
+        .await
+        .map_err(|_| refused())?;
+    let (_, _, resource) = installation_target(&resources, method).ok_or_else(refused)?;
+    let (grants, _) = runtime.current_effective_grants(caller).await?;
+    admit(&grants, &resources, capability, &resource, chrono::Utc::now().timestamp())
+        .ok_or_else(refused)?;
+    Ok(())
+}
+
 /// A `linux_desktop` operation acts on the owner's one enabled installation:
 /// the guard for the enforcement read, the approved unit for the other
 /// three. It needs the exact method grant on that resource at its current
@@ -413,7 +475,7 @@ async fn resolve_installation(
     target: &crate::runtime::CheckpointTarget,
     mut action: ResolvedAction,
 ) -> Result<ResolvedAction, crate::runtime::RuntimeError> {
-    use op_plugins::state_plugins::linux_desktop::{PILOT_UNIT, required_capability, targets_unit};
+    use op_plugins::state_plugins::linux_desktop::required_capability;
     let refused = || crate::runtime::RuntimeError::denied("the managed installation is not available to this caller");
     let capability = required_capability(&action.method).ok_or_else(refused)?;
     // A subsidiary has no installation of its own and never reaches its owner's.
@@ -423,17 +485,8 @@ async fn resolve_installation(
     let (grants, _) = runtime.current_effective_grants(caller).await?;
     let now = chrono::Utc::now().timestamp();
     let (resources, requester_grants) = owner_resources(runtime, caller, target).await.ok_or_else(refused)?;
-    let (installation, executor) = resources.role(DesktopRole::Executor).ok_or_else(refused)?;
-    if executor.unit.as_deref() != Some(PILOT_UNIT) {
-        return Err(refused());
-    }
-    let installation_id = installation.installation_id.clone();
-    let executor_revision = executor.binding_revision;
-    let resource = if targets_unit(&action.method) {
-        GrantedResource::InstallationUnit { installation_id: installation_id.clone(), unit: PILOT_UNIT.to_owned() }
-    } else {
-        GrantedResource::InstallationGuard { installation_id: installation_id.clone() }
-    };
+    let (installation_id, executor_revision, resource) =
+        installation_target(&resources, &action.method).ok_or_else(refused)?;
     let revision = admit_for_both(&grants, requester_grants.as_ref(), &resources, capability, &resource, now)
         .ok_or_else(refused)?;
     action.scope = ActionScope::Installation { installation_id, executor_revision };
@@ -610,6 +663,19 @@ mod tests {
             "not_before": 0,
             "expires_at": 4_000_000_000_i64,
         })
+    }
+
+    #[test]
+    fn standalone_desktop_is_conditional_on_the_resource_not_the_identity_container() {
+        for method in ["get_enforcement_state", "inspect_service", "start_service", "stop_service"] {
+            assert!(installation_target(&DesktopResources::default(), method).is_none());
+            assert!(installation_target(&resources(3, BindingState::Revoked), method).is_none());
+            let bound = resources(3, BindingState::Enabled);
+            let (installation, executor_revision, _) = installation_target(&bound, method).unwrap();
+            assert_eq!(installation, INSTALLATION);
+            assert_eq!(executor_revision, 3);
+        }
+        assert!(installation_target(&resources(3, BindingState::Enabled), "restart_service").is_none());
     }
 
     #[test]

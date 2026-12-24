@@ -2464,7 +2464,7 @@ impl LocalExecutor for FuseExecutor {
                 ));
             }
             self.runtime
-                .authorize_nested(&self.caller, plugin, method)
+                .authorize_mounted_method(&self.caller, plugin, method)
                 .await
                 .map_err(|_| CallError::Refused("current exact mounted grant denied".into()))
         })

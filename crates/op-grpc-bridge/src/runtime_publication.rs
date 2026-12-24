@@ -313,7 +313,18 @@ impl Readiness for Ready {
 
 async fn read_authority(runtime: &Runtime, caller: &VerifiedCaller, renderer: &VerifiedCaller, generation: u64) -> Result<HashSet<String>, i32> {
     caller.authority.revalidate().await.map_err(|_| libc::EACCES)?;
-    let grants = runtime.current_grants(renderer).await.map_err(|_| libc::EACCES)?;
+    let mut grants = runtime.current_grants(renderer).await.map_err(|_| libc::EACCES)?;
+    // The renderer's capability is not a desktop installation. The identity
+    // container is also used by native clients; consult the requesting owner,
+    // not a container/host label, before publishing the desktop-only schema.
+    use op_plugins::state_plugins::linux_desktop::{GOVERNANCE_READ, SERVICE_INSPECT, SERVICE_START, SERVICE_STOP};
+    if (grants.contains(GOVERNANCE_READ) || grants.contains(SERVICE_INSPECT))
+        && !crate::desktop_resources::standalone_installation_available(runtime, caller).await
+    {
+        for capability in [GOVERNANCE_READ, SERVICE_INSPECT, SERVICE_START, SERVICE_STOP] {
+            grants.remove(capability);
+        }
+    }
     pin(runtime, generation)?;
     Ok(grants)
 }

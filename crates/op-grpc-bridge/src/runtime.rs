@@ -1274,6 +1274,22 @@ impl Runtime {
         Ok(())
     }
 
+    /// A direct mount can advertise a native installation method only for
+    /// an owner with the matching standalone resource. Do not change nested
+    /// delegated admission: it resolves the original requester's binding.
+    pub(crate) async fn authorize_mounted_method(
+        &self,
+        caller: &VerifiedCaller,
+        plugin: &str,
+        method: &str,
+    ) -> Result<(), RuntimeError> {
+        self.authorize_nested(caller, plugin, method).await?;
+        if plugin == op_plugins::state_plugins::linux_desktop::PLUGIN {
+            crate::desktop_resources::authorize_mounted_installation(self, caller, method).await?;
+        }
+        Ok(())
+    }
+
     async fn authorize_chatbot(
         &self,
         caller: &VerifiedCaller,

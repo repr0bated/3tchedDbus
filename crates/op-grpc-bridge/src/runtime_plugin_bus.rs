@@ -711,7 +711,7 @@ impl BusPlugin {
         }
         Ok(self
             .runtime
-            .authorize_nested(&caller, &self.plugin_id, method)
+            .authorize_mounted_method(&caller, &self.plugin_id, method)
             .await
             .is_ok())
     }
