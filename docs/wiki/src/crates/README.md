@@ -41,7 +41,7 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 | [op-network](op-network.md) | yes | 20927 | Native networking: OpenFlow (all versions, pure Rust), OVSDB JSON-RPC, rtnetlink, Proxmox API, container networking |
 | [op-oscal-subid](op-oscal-subid.md) | yes | 426 | OSCAL subid registry taxonomy: the single source of truth for subid categories, component types and subid validation |
 | [op-plugin-lint](op-plugin-lint.md) | yes | 5039 | Static audit of plugin .rs files against PLUGIN-RENDER-CONTRACT.md |
-| [op-plugins](op-plugins.md) | yes | 215699 | Plugin system with state management, domain plugins, and snowball footprints |
+| [op-plugins](op-plugins.md) | yes | 215719 | Plugin system with state management, domain plugins, and snowball footprints |
 | [op-runit-systemctl](op-runit-systemctl.md) | yes | 1186 | D-Bus service for systemctl-to-runit command mapping on Artix Linux |
 | [op-services](op-services.md) | yes | 1429 | System-wide runit service manager |
 | [op-snowball](op-snowball.md) | yes | 5241 | Streaming snowball ledger; timing, vectors, and state are ordinary directories |

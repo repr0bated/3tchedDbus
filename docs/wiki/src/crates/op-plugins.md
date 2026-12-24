@@ -7,7 +7,7 @@
 | Path | `crates/op-plugins` |
 | Package | `op-plugins` |
 | Workspace member | yes |
-| Source lines | 215699 |
+| Source lines | 215719 |
 | Entry | `crates/op-plugins/src/lib.rs` |
 
 ## Crate documentation
