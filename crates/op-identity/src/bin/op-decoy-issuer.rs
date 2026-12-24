@@ -627,10 +627,23 @@ fn issue_identity() -> Result<()> {
     let pubkey = arg("--pubkey").context("--pubkey is required")?;
     let catalog_hash = arg("--catalog-hash").context("--catalog-hash is required")?;
     let iface = arg("--iface").unwrap_or_else(|| DEFAULT_IFACE.to_string());
-    anyhow::ensure!(
-        wireguard_keys(&iface)?.contains(&pubkey),
-        "{pubkey} is not a WireGuard key on {iface}"
-    );
+    if let Some(login_peer) = arg("--login-peer") {
+        let inner_ip = arg("--inner-ip").context("--inner-ip required for derived login peer")?.parse()?;
+        let store = std::env::var_os(op_identity::registration::peers::STORE_ENV)
+            .context("private registration store unavailable")?;
+        anyhow::ensure!(wireguard_keys(&iface)?.contains(&login_peer), "derived login peer is not configured");
+        let mapped = op_identity::registration::peers::resolve_at(
+            &PathBuf::from(store), &login_peer, inner_ip, chrono::Utc::now().timestamp(),
+        )?;
+        anyhow::ensure!(mapped == pubkey && mapped != login_peer, "login peer is not bound to requested stable identity");
+    } else {
+        if let Some(store) = std::env::var_os(op_identity::registration::peers::STORE_ENV) {
+            anyhow::ensure!(op_identity::registration::peers::LoginPeerBinding::read(
+                &PathBuf::from(store), &pubkey,
+            )?.is_none(), "derived login peer cannot be minted as an identity");
+        }
+        anyhow::ensure!(wireguard_keys(&iface)?.contains(&pubkey), "public identity is not a WireGuard key on the interface");
+    }
     // NextDNS is always sealed: the container's DNS is configured from it.
     // Profile: --nextdns-profile, else NEXTDNS_PROFILE. Device:
     // --nextdns-device, else the session id (the container's lifetime id).
@@ -754,6 +767,21 @@ fn issue_perspective() -> Result<()> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("complete-private-registration") {
+        let request = arg("--request-id").context("--request-id required")?.parse::<uuid::Uuid>()?;
+        let store = PathBuf::from(arg("--store").context("--store required")?);
+        let kek = PathBuf::from(arg("--kek-file").context("--kek-file required")?);
+        let mount = PathBuf::from(arg("--control-mount").context("--control-mount required")?);
+        let iface = arg("--iface").unwrap_or_else(|| DEFAULT_IFACE.to_string());
+        let address = arg("--address").context("--address required")?.parse::<std::net::IpAddr>()?;
+        let endpoint = arg("--endpoint").context("--endpoint required")?;
+        let allowed_ips = arg("--allowed-ips").context("--allowed-ips required")?;
+        let downloads = PathBuf::from(arg("--download-dir").context("--download-dir required")?);
+        let origin = arg("--download-origin").context("--download-origin required")?;
+        return tokio::task::spawn_blocking(move || private_registration_cli::complete(
+            request, &store, &kek, &mount, &iface, address, &endpoint, &allowed_ips, &downloads, &origin,
+        )).await.context("registration completion worker failed")?;
+    }
     if std::env::args().nth(1).as_deref() == Some("prepare-private-registration") {
         let request = arg("--request-id").context("--request-id required")?.parse::<uuid::Uuid>()?;
         let store = PathBuf::from(arg("--store").context("--store required")?);

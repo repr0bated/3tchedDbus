@@ -44,6 +44,15 @@ pub async fn pubkey_for_ip(
     peer_ip: IpAddr,
     deadline: Duration,
 ) -> Result<String> {
+    let peer = kernel_pubkey_for_ip(iface, peer_ip, deadline).await?;
+    crate::registration::peers::resolve_kernel_peer(&peer, peer_ip, chrono::Utc::now().timestamp())
+}
+
+pub async fn kernel_pubkey_for_ip(
+    iface: &str,
+    peer_ip: IpAddr,
+    deadline: Duration,
+) -> Result<String> {
     anyhow::ensure!(!deadline.is_zero(), "WireGuard lookup deadline must be positive");
     let mut command = tokio::process::Command::new("wg");
     command

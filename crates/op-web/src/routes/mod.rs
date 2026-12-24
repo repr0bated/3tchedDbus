@@ -66,9 +66,8 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             "/dashboard/projections",
             get(handlers::dashboard::dashboard_projections_handler),
         )
-        // Users
-        .route("/users", get(handlers::users::list_users_handler))
-        .route("/users/:id", get(handlers::users::get_user_handler))
+        // Legacy email-linked user enumeration is retired. The canonical
+        // human principal registry is reached through the sealed bridge.
         // VPN
         .route("/vpn/status", get(handlers::vpn::vpn_status_handler))
         .route(
@@ -229,29 +228,10 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         )
         // SSE events
         .route("/events", get(sse::sse_handler))
-        // Privacy router endpoints
-        .route("/privacy/signup", post(handlers::privacy::signup))
-        .route(
-            "/privacy/verify",
-            get(handlers::privacy::verify)
-                .route_layer(axum::middleware::from_fn(security::no_store)),
-        )
-        .route(
-            "/privacy/config/:user_id",
-            get(handlers::privacy::get_config)
-                .route_layer(axum::middleware::from_fn(security::no_store)),
-        )
-        .route("/privacy/status", get(handlers::privacy::status))
-        .route(
-            "/privacy/credentials",
-            post(handlers::privacy::set_credentials),
-        )
-        // Google OAuth endpoints
-        .route("/privacy/google/auth", get(handlers::privacy::google_auth))
-        .route(
-            "/privacy/google/callback",
-            get(handlers::privacy::google_callback),
-        );
+        // Email/magic-link/Google registration is retired. Fresh WG
+        // enrollment and one-use configuration delivery belong to the
+        // authorized identity issuer and existing production TLS door.
+        ;
 
     // WebSocket route
     let ws_route = Router::new().route("/ws", get(websocket::websocket_handler));
@@ -271,17 +251,7 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .nest("/api", api_routes)
         // Ordinary HTTP compatibility lives on op-web :8080. Each handler is
         // an adapter to a schema-declared bridge method on gRPC :8090.
-        // Human-facing privacy verification flow (magic-link target)
-        .route(
-            "/privacy/verify",
-            get(handlers::privacy::verify_redirect)
-                .route_layer(axum::middleware::from_fn(security::no_store)),
-        )
-        .route(
-            "/privacy/access",
-            get(handlers::privacy::privacy_access_message)
-                .route_layer(axum::middleware::from_fn(security::no_store)),
-        )
+        // No legacy magic-link target or unscoped config-download route.
         .merge(ws_route)
         .merge(mqtt_route)
         .nest("/groups-admin", groups_admin::create_groups_admin_router())

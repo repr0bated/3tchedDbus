@@ -115,6 +115,12 @@ pub async fn bind_production(
     // The machine door never serves the private container UI, even when both
     // listeners live in this process. Only compliance owns HTTP assets here.
     let app = axum::Router::new()
+        .route(
+            "/registration/wg-download",
+            axum::routing::get(crate::registration_download::page)
+                .post(crate::registration_download::redeem)
+                .layer(axum::extract::DefaultBodyLimit::max(128)),
+        )
         .nest_service("/compliance/api", compliance_api)
         .nest_service("/compliance", compliance_static)
         .route(

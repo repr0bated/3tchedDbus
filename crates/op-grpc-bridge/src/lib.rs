@@ -150,6 +150,7 @@ pub(crate) mod schema_integer_arguments;
 #[path = "sealed_schema_reader.rs"]
 pub(crate) mod sealed_schema_reader;
 pub mod server;
+mod registration_download;
 pub mod service;
 pub mod sid1_checks;
 #[allow(dead_code)] // The reader is not mounted until request admission is wired.
