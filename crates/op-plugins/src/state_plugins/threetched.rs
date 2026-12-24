@@ -210,6 +210,7 @@ fn picker_surfaces(config: &Value) -> Result<Vec<UiSurface>> {
         desktop_surface(),
         seals_surface(),
         livelog_surface(),
+        routing_surface(),
     ])
 }
 
@@ -242,6 +243,25 @@ fn livelog_surface() -> UiSurface {
             "livelog": 1,
             "follow": "livelog.follow",
             "tabs": ["live", "handoffs", "ledger"]
+        })
+        .to_string(),
+    }
+}
+
+/// Recorded routing decisions with the schema tags and policies behind them.
+/// The surface has its own schema name; the purpose names only the read
+/// methods it takes data from and carries no layout or design.
+fn routing_surface() -> UiSurface {
+    UiSurface {
+        path: "/routing".into(),
+        name: "routing".into(),
+        schema: "routing.panel".into(),
+        purpose: serde_json::json!({
+            "routing": 1,
+            "decisions": "routing_decision.list_decisions",
+            "tags": "schema_tag_registry.list_tags",
+            "policies": "schema_tag_registry.list_policies",
+            "entries": ["decision", "tag", "policy"]
         })
         .to_string(),
     }
@@ -1662,7 +1682,7 @@ esac
 inventory::submit! {
     op_blob::field_context::PluginFieldContexts {
         plugin_id: "threetched",
-        contract_sha256: "7bc2ebce17619313fce4ef8e87a508fdc2ee00154a52c7f3ec7cf0660b2a7864",
+        contract_sha256: "c0dbb94035ecd464eb74682fc04e196eca33d97a9cea13accc55eb5077236a50",
         annotations_json: r####"{
 "group#6af2e3499a927dede47070a503b553c91259ffc4cafe77fdfad43be549144912":{"direct_pii":"no","domain":"software","evidence":[{"chunk_id":"chk_ver_f6780474c73e60d4cb3c9aa6_structured-v3_54","chunk_sha256":"bbe4a7bb9b405dc466cb0ac8d3a7ed8f81a093fa42b862d6b9b7be754b29083b","source_sha256":"6bc872788f9237e3687e3434353a233b71ed54d7092ab4502f2dab56d1855ad6","source_uri":"https://pages.nist.gov/OSCAL-Reference/models/v1.2.3/mapping/json-reference/","version_id":"ver_f6780474c73e60d4cb3c9aa6"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"jev-1.16.0","proprietary_ip":"no","restricted":"no","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"identifier","source_fingerprint":"6af2e3499a927dede47070a503b553c91259ffc4cafe77fdfad43be549144912","st":[24,540,3],"unstructured":"yes","targets":["method_result:PickerOptions#/methods/PickerOptions/returns/$defs/PickerMode/properties/id"]},
 "group#d5f168df3ce81fe77cb9d241aec0c830748bbc81babac81769add0ccfb29430e":{"direct_pii":"no","domain":"software","evidence":[{"chunk_id":"chk_ver_f6780474c73e60d4cb3c9aa6_structured-v3_53","chunk_sha256":"1299269ea94776efcdfb12941fbc444a687e582262e03760569ec1d192d19217","source_sha256":"6bc872788f9237e3687e3434353a233b71ed54d7092ab4502f2dab56d1855ad6","source_uri":"https://pages.nist.gov/OSCAL-Reference/models/v1.2.3/mapping/json-reference/","version_id":"ver_f6780474c73e60d4cb3c9aa6"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"jev-1.16.0","proprietary_ip":"no","restricted":"no","review_required":true,"routing":{"confidence":390,"context":"structural_metadata"},"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"unresolved","source_fingerprint":"d5f168df3ce81fe77cb9d241aec0c830748bbc81babac81769add0ccfb29430e","st":[66,780,3],"unstructured":"yes","targets":["method_result:PickerOptions#/methods/PickerOptions/returns/$defs/PickerMode/properties/label"]},
