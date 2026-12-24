@@ -1,6 +1,6 @@
 # Requirements Document — Private Registration and WireGuard Identity Issuance V1
 
-**Status: proposed, requirements-first Kiro review.** No implementation, schema reseal, migration, build, deployment or live identity mutation is authorized by this document. Baseline: antix1 `/srv/git/3tchedDbus`, dev revision `246965d83b239bcb9d46569d4393866bd20c3570`, reviewed 2026-12-24.
+**Status: owner approved the independent-entropy direction on 2026-12-24; design review pending.** No implementation, schema reseal, migration, build, deployment or live identity mutation is authorized by this document. Baseline: antix1 `/srv/git/3tchedDbus`, dev revision `246965d83b239bcb9d46569d4393866bd20c3570`, reviewed 2026-12-24.
 
 ## Introduction
 
@@ -129,7 +129,7 @@ The new secret state and authorization decision precede the minting boundary; th
 #### Acceptance Criteria
 
 1. IF the exclusive WG private root is the only secret THEN the design SHALL explicitly document that recovery of the WG scalar permits reproduction of all solely derived keys even if ML-DSA is used. Do not equate stronger downstream primitives with PQ protection of an exposed trust root.
-2. IF the owner approves augmenting the exclusive-root design THEN use an independent protected random secret or pre-established PQ trust anchor to protect the two derived purposes while retaining the same WG public identity. The new secret is not a user identifier and shall not be silently introduced as an additional mandatory user credential. Use a reviewed deterministic derivation, standardized ML-DSA (FIPS 204) or other explicitly approved standardized signature suite, authenticated pre-compromise binding and enforceable no-downgrade policy.
+2. WHEN issuing new identities THEN use the owner-approved independent protected random secret and pre-established PQ trust anchor to protect the two derived purposes while retaining the same WG public identity. The new secret is not a user identifier or additional mandatory user credential. Use a reviewed deterministic derivation, standardized ML-DSA (FIPS 204) or other explicitly approved standardized signature suite, authenticated pre-compromise binding and enforceable no-downgrade policy.
 3. WHEN supporting a hybrid proof THEN require every mandated component rather than accepting classical-only fallback; algorithm/version, purpose and generation must be authenticated. A compromised classical enrollment key must not alone authorize a PQ rebind. No existing fixed-format SID1 bytes are changed to carry these proofs.
 4. WHEN network confidentiality or authenticated key establishment is assessed THEN distinguish the native WG X25519 protocol from an independently authenticated ML-KEM (FIPS 203) PSK augmentation. The cited WG integration draft is not a finalized transport standard. Any transport upgrade is separately scoped and shall not be implied by the signing/identity change.
 5. WHEN considering the December 2026 cryptographic announcements THEN use them to justify crypto-agility and migration, not assert a demonstrated practical break of Curve25519. No novel cryptography, unaudited custom algorithms, or unsupported security claims.
@@ -149,7 +149,7 @@ The new secret state and authorization decision precede the minting boundary; th
 
 ## Design approval questions
 
-1. **PQ trust root:** Approve the independent 256-bit server-side secret as part of the new algorithm (same public WG identity, independent protected entropy), or retain exclusive WG-only secret derivation with the documented security limitation? Do not silently choose the former.
+1. **PQ trust root (approved 2026-12-24):** Mix an independent 256-bit server-side random secret into the derivation; WG stays the sole public identity. Retain exclusive-WG security limitation in the threat model.
 2. **Signing compatibility:** Can the rotated signing derivative continue using the existing perspective Ed25519/PKB1 path, retaining historical bindings, with versioned PQ proofs only at the authorization/signing boundary? A wider signature-format migration requires explicit approval; SID1/genesis/principal are not to change.
 3. **Registration bootstrap and directory recovery:** Confirm the existing authorized issuance/transport boundary and the separately verified opt-in recovery policy for the proposed flow. Neither an additional personal identity nor email is required; no recovery workflow is guaranteed.
 
