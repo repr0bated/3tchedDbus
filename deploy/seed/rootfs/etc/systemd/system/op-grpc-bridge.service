@@ -2,6 +2,7 @@
 Description=Guest UI over this identity's mounted browser carrier
 After=3tchedfs.service threetchedfs.service door-tls-init.service
 Requires=3tchedfs.service threetchedfs.service door-tls-init.service
+Wants=native-3tchedfs.service
 
 [Service]
 Type=simple

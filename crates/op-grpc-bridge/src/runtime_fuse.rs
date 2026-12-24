@@ -2945,8 +2945,12 @@ async fn start_identity_mounts(runtime: Arc<Runtime>, spec: &FuseMountSpec) -> R
         let filesystem = tokio::task::spawn_blocking(move || -> Result<TypedFuse> {
             let store =
                 ObjectStore::open(&store_root.join(format!("{}-{}", container, surface.as_str())))?;
-            let snapshot =
+            let mut snapshot =
                 SourceCatalog::new(catalog.clone(), state.clone()).capture_schema_only()?;
+            snapshot.objects.retain(|plugin, _| match surface {
+                Surface::Our => !matches!(plugin.as_str(), "threetched" | "linux_desktop" | "media_player"),
+                Surface::Binary => plugin == "threetched",
+            });
             let view = store.capture_snapshot(snapshot, true)?;
             let mut filesystem = TypedFuse::local(
                 store,

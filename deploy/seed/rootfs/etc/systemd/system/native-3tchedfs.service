@@ -1,0 +1,18 @@
+[Unit]
+Description=Private native-desktop projection for the authenticated remote mount door
+After=local-fs.target systemd-tmpfiles-setup.service dbus.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+RuntimeDirectory=3tchedfs-native
+RuntimeDirectoryMode=0700
+ExecStartPre=/usr/bin/test -c /dev/fuse
+ExecStartPre=/usr/bin/test -r /var/lib/opdbus/plugin-blobs/.manifest.json
+ExecStartPre=/usr/bin/test -S /run/opdbus/bus/plugins.sock
+ExecStartPre=/usr/bin/install -d -m 0700 /run/3tchedfs-native/3tchedFS
+ExecStartPre=/usr/local/libexec/op-dbus/bin/3tched-fs capture --store /run/3tchedfs-native/store --schema-only --exclude-plugin threetched,browser_desktop --catalog /var/lib/opdbus/plugin-blobs --state /dev/shm/opdbus/state
+ExecStart=/usr/local/libexec/op-dbus/bin/3tched-fs mount --store /run/3tchedfs-native/store --fs-name 3tchedFS --surface 3tched --catalog /var/lib/opdbus/plugin-blobs --state /dev/shm/opdbus/state --call-owner-uid 0 --auto-unmount --bus /run/3tchedfs-native/3tchedFS
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=20s

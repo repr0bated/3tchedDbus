@@ -8,7 +8,7 @@
 //! container under its current grants and is written to its ledger. The door
 //! decides nothing itself and keeps nothing past the connection.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -35,6 +35,7 @@ use crate::tls_door::MountedBrowser;
 const PLUGIN_BUS: &str = "unix:path=/run/opdbus/bus/plugins.sock";
 /// The binary surface keeps its managed name across releases; exactly one of
 /// these is mounted.
+const NATIVE_MOUNT: &str = "/run/3tchedfs-native/3tchedFS";
 const BINARY_MOUNTS: [&str; 2] = ["/run/mounts/threetched", "/run/mounts/threetchedFS"];
 const PROGRESS_POLL: Duration = Duration::from_millis(60);
 /// How long a progress reader waits for the operation it names to begin.
@@ -57,7 +58,7 @@ struct Connection {
     /// Per surface: the container's view the mount replicated, and the id of
     /// the view the mount was sent.
     views: HashMap<i32, (String, String)>,
-    publications: HashMap<String, Arc<tokio::sync::Mutex<Box<dyn Source>>>>,
+    publications: HashMap<String, (Arc<tokio::sync::Mutex<Box<dyn Source>>>, Arc<BTreeSet<String>>)>,
     progress: HashMap<Uuid, Arc<LiveProgress>>,
 }
 
@@ -88,17 +89,32 @@ fn carried<T>(request: &Request<T>) -> Result<(MountedBrowser, Exporter), Status
 /// One surface of this container's own mount.
 fn open(surface: Surface) -> anyhow::Result<MountedNamespace> {
     match surface {
-        Surface::Our => crate::container_ui::open_own_mount(Path::new(crate::container_ui::UI_MOUNT)),
+        Surface::Our => {
+            let mount = crate::container_ui::open_own_mount(Path::new(NATIVE_MOUNT))?;
+            let plugins = mount.plugins()?;
+            anyhow::ensure!(plugins.iter().all(|p| native_plugin(Surface::Our, p)), "native projection contains another surface or client context");
+            Ok(mount)
+        },
         Surface::Binary => {
             let mut refused = Vec::new();
             for path in BINARY_MOUNTS {
                 match MountedNamespace::open_for_identity_mode(Path::new(path), IdentityMode::GuestKernel, None) {
-                    Ok(mount) => return Ok(mount),
+                    Ok(mount) => {
+                        anyhow::ensure!(mount.plugins()?.iter().all(|p| native_plugin(Surface::Binary, p)), "invalid binary projection");
+                        return Ok(mount);
+                    },
                     Err(error) => refused.push(format!("{path}: {error:#}")),
                 }
             }
             anyhow::bail!("no binary surface is mounted ({})", refused.join("; "))
         }
+    }
+}
+
+fn native_plugin(surface: Surface, plugin: &str) -> bool {
+    match surface {
+        Surface::Our => !matches!(plugin, "threetched" | "browser_desktop"),
+        Surface::Binary => plugin == "threetched",
     }
 }
 
@@ -133,6 +149,19 @@ fn bundle(mount: &MountedNamespace) -> anyhow::Result<proto::ViewBundle> {
         objects: names,
     })?;
     Ok(proto::ViewBundle { view_id: blake3::hash(&view_body).to_hex().to_string(), view_body, objects })
+}
+
+fn open_native_publication_view(id: &str, catalog: &str, generation: u64) -> anyhow::Result<MountedNamespace> {
+    let mount = open(Surface::Our)?;
+    let view = mount.catalog_view()?;
+    anyhow::ensure!(mount.view_id()? == id && view["source_catalog_hash"].as_str() == Some(catalog) && view["source_catalog_generation"].as_u64() == Some(generation), "native projection changed");
+    Ok(mount)
+}
+
+fn filter_native_pins(document: &[u8], plugins: &BTreeSet<String>) -> anyhow::Result<Vec<u8>> {
+    let mut pins: _3tched_fs::publication::PluginPins = serde_json::from_slice(document)?;
+    pins.retain(|p, _| plugins.contains(p));
+    Ok(serde_json::to_vec(&pins)?)
 }
 
 fn surface(code: i32) -> Result<Surface, Status> {
@@ -177,6 +206,9 @@ impl Door {
             return Err(Status::aborted("the mount projects another view; replicate again"));
         }
         let (plugin, name) = (method.plugin_id.clone(), method.method.clone());
+        if !native_plugin(surface, &plugin) {
+            return Err(Status::permission_denied("method is not on this native surface"));
+        }
         tokio::task::spawn_blocking(move || -> Result<MethodDecl, Status> {
             let mount = open(surface).map_err(|error| Status::unavailable(format!("{error:#}")))?;
             if mount.view_id().map_err(internal)? != container_view {
@@ -188,7 +220,7 @@ impl Door {
         .map_err(internal)?
     }
 
-    fn source(&self, exporter: &Exporter, handle: &str) -> Result<Option<Arc<tokio::sync::Mutex<Box<dyn Source>>>>, Status> {
+    fn source(&self, exporter: &Exporter, handle: &str) -> Result<Option<(Arc<tokio::sync::Mutex<Box<dyn Source>>>, Arc<BTreeSet<String>>)>, Status> {
         self.with(exporter, |connection| connection.publications.get(handle).cloned())
     }
 }
@@ -342,12 +374,22 @@ impl proto::remote_mount_server::RemoteMount for Door {
     async fn open_publication(&self, request: Request<proto::PublicationOpen>) -> Result<Response<proto::PublicationReply>, Status> {
         let exporter = self.admit(&request)?;
         let open = request.into_inner();
-        surface(open.surface)?;
+        if surface(open.surface)? != Surface::Our {
+            return publication(Reply::Errno(libc::EACCES));
+        }
+        let pinned = self.with(&exporter, |connection| connection.views.get(&open.surface).cloned())?
+            .ok_or_else(|| Status::aborted("replicate the native projection before opening publications"))?;
+        let (catalog, generation) = (open.catalog.clone(), open.generation);
+        let plugins = tokio::task::spawn_blocking(move || -> anyhow::Result<BTreeSet<String>> {
+            let mount = open_native_publication_view(&pinned.0, &catalog, generation)?;
+            Ok(mount.plugins()?.into_iter().collect())
+        }).await.map_err(internal)?.map_err(|error| Status::aborted(format!("{error:#}")))?;
+        let plugins = Arc::new(plugins);
         match dispatch::publication(PLUGIN_BUS, "", &open.catalog, open.generation).await {
             Ok(source) => {
                 let handle = Uuid::new_v4().to_string();
                 let source = Arc::new(tokio::sync::Mutex::new(source));
-                self.with(&exporter, |connection| connection.publications.insert(handle.clone(), source))?;
+                self.with(&exporter, |connection| connection.publications.insert(handle.clone(), (source, plugins)))?;
                 publication(Reply::Handle(handle))
             }
             Err(errno) => publication(Reply::Errno(errno)),
@@ -357,14 +399,21 @@ impl proto::remote_mount_server::RemoteMount for Door {
     async fn query_publication(&self, request: Request<proto::PublicationQuery>) -> Result<Response<proto::PublicationReply>, Status> {
         let exporter = self.admit(&request)?;
         let query = request.into_inner();
-        let Some(source) = self.source(&exporter, &query.handle)? else {
+        let Some((source, plugins)) = self.source(&exporter, &query.handle)? else {
             return publication(Reply::Errno(libc::EBADF));
         };
         let Ok(selection) = serde_json::from_slice::<Selection>(&query.request) else {
             return publication(Reply::Errno(libc::EINVAL));
         };
+        if selection.plugin().is_some_and(|p| !plugins.contains(p)) {
+            return publication(Reply::Errno(libc::EACCES));
+        }
+        let list = matches!(&selection, Selection::Catalog | Selection::Next | Selection::SubscribeConfirmations(_));
         let mut source = source.lock().await;
         publication(match source.query(selection, query.schema_pin).await {
+            Ok(document) if list => match filter_native_pins(&document, &plugins) {
+                Ok(filtered) => Reply::Document(filtered), Err(_) => Reply::Errno(libc::EIO),
+            },
             Ok(document) => Reply::Document(document),
             Err(errno) => Reply::Errno(errno),
         })
@@ -372,7 +421,7 @@ impl proto::remote_mount_server::RemoteMount for Door {
 
     async fn wait_publication(&self, request: Request<proto::PublicationHandle>) -> Result<Response<proto::PublicationReply>, Status> {
         let exporter = self.admit(&request)?;
-        let Some(source) = self.source(&exporter, &request.get_ref().handle)? else {
+        let Some((source, _)) = self.source(&exporter, &request.get_ref().handle)? else {
             return publication(Reply::Errno(libc::EBADF));
         };
         let readiness = source.lock().await.readiness();
@@ -390,5 +439,23 @@ impl proto::remote_mount_server::RemoteMount for Door {
         let handle = request.into_inner().handle;
         let closed = self.with(&exporter, |connection| connection.publications.remove(&handle).is_some())?;
         publication(Reply::Closed(closed))
+    }
+}
+
+#[cfg(test)]
+mod context_tests {
+    use super::*;
+    #[test]
+    fn remote_native_view_does_not_expose_browser_desktop_or_cross_the_binary_surface() {
+        assert!(native_plugin(Surface::Our, "linux_desktop"));
+        assert!(native_plugin(Surface::Our, "media_player"));
+        assert!(native_plugin(Surface::Our, "identity_sled"));
+        assert!(!native_plugin(Surface::Our, "browser_desktop"));
+        assert!(!native_plugin(Surface::Our, "threetched"));
+        assert!(native_plugin(Surface::Binary, "threetched"));
+        assert!(!native_plugin(Surface::Binary, "linux_desktop"));
+        let plugins = BTreeSet::from(["linux_desktop".to_owned(), "identity_sled".to_owned()]);
+        let filtered = filter_native_pins(br#"{"browser_desktop":"p1","identity_sled":"p2","linux_desktop":"p3"}"#, &plugins).unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&filtered).unwrap(), json!({"identity_sled":"p2","linux_desktop":"p3"}));
     }
 }
