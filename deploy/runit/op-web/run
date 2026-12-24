@@ -26,6 +26,13 @@ set -a
 [ -r /etc/op-dbus/environment ] && . /etc/op-dbus/environment
 set +a
 
+# Sign-up mail settings, one file per setting (deploy/mail-signup).
+for name in BASE_URL SMTP_HOST SMTP_PORT SMTP_FROM_EMAIL SMTP_FROM_NAME \
+    SMTP_DKIM_SELECTOR SMTP_DKIM_KEY_FILE; do
+    file=/etc/op-dbus/env/$name
+    [ ! -r "$file" ] || export "$name=$(cat "$file")"
+done
+
 # Loopback-only HTTP. RETIRED as a browser serving path (owner 2026-11-29):
 # op-web-entry on 10.0.0.2:8080 sends every browser request to the door, which
 # hands it to the container UI door Axum app (127.0.0.1:8443's). Nothing routes

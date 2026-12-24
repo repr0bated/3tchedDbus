@@ -1,0 +1,8 @@
+#!/bin/sh
+# Send-only Postfix for the 3tched sign-up link (deploy/mail-signup). The queue
+# is created in memory on every start, so nothing survives a reboot.
+exec 2>&1
+set -eu
+install -d -m 0755 -o root -g root /run/signup-mail /run/signup-mail/queue
+install -d -m 0700 -o postfix -g postfix /run/signup-mail/data
+exec /usr/sbin/postfix -c /etc/postfix-signup start-fg

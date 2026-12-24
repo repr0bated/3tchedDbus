@@ -1,11 +1,15 @@
 //! Email Sending for Magic Link Authentication
 //!
-//! Uses SMTP via lettre to send magic link emails.
+//! Uses SMTP via lettre to send magic link emails, normally through the host's
+//! own send-only Postfix (`deploy/mail-signup`), which keeps no address.
 
 use anyhow::{Context, Result};
 use lettre::{
     AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
-    message::header::ContentType,
+    message::{
+        dkim::{DkimConfig, DkimSigningAlgorithm, DkimSigningKey},
+        header::ContentType,
+    },
     transport::smtp::{
         authentication::Credentials,
         client::{Tls, TlsParameters},
@@ -25,31 +29,73 @@ pub struct EmailConfig {
     pub from_email: String,
     pub from_name: String,
     pub base_url: String,
+    /// DKIM selector and PKCS#1 key file. Mail is signed when both are set.
+    pub dkim_selector: String,
+    pub dkim_key_file: String,
 }
 
 impl EmailConfig {
     /// Load from environment variables
     pub fn from_env() -> Result<Self> {
         Ok(Self {
-            smtp_host: std::env::var("SMTP_HOST").unwrap_or_else(|_| "localhost".to_string()),
+            smtp_host: std::env::var("SMTP_HOST").unwrap_or_default(),
             smtp_port: std::env::var("SMTP_PORT")
                 .ok()
                 .and_then(|p| p.parse().ok())
                 .unwrap_or(587),
             smtp_user: std::env::var("SMTP_USER").unwrap_or_default(),
             smtp_pass: std::env::var("SMTP_PASS").unwrap_or_default(),
-            from_email: std::env::var("SMTP_FROM_EMAIL")
-                .unwrap_or_else(|_| "noreply@example.com".to_string()),
+            from_email: std::env::var("SMTP_FROM_EMAIL").unwrap_or_default(),
             from_name: std::env::var("SMTP_FROM_NAME")
-                .unwrap_or_else(|_| "Privacy Router".to_string()),
-            base_url: std::env::var("BASE_URL")
-                .unwrap_or_else(|_| "http://localhost:8080".to_string()),
+                .unwrap_or_else(|_| "3tched".to_string()),
+            base_url: std::env::var("BASE_URL").unwrap_or_default(),
+            dkim_selector: std::env::var("SMTP_DKIM_SELECTOR").unwrap_or_default(),
+            dkim_key_file: std::env::var("SMTP_DKIM_KEY_FILE").unwrap_or_default(),
         })
     }
 
-    /// Check if email is configured
+    /// Mail can be sent when there is a sender, a link target and a mail
+    /// server: one on this host's loopback, or a remote one with credentials.
     pub fn is_configured(&self) -> bool {
+        !self.smtp_host.is_empty()
+            && !self.from_email.is_empty()
+            && !self.base_url.is_empty()
+            && (self.is_local_relay() || self.has_credentials())
+    }
+
+    fn has_credentials(&self) -> bool {
         !self.smtp_user.is_empty() && !self.smtp_pass.is_empty()
+    }
+
+    /// The host's own Postfix: loopback only, so it takes no login and no TLS.
+    fn is_local_relay(&self) -> bool {
+        self.smtp_host == "localhost"
+            || self
+                .smtp_host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    }
+
+    /// Sign the message for the sender's own domain, so receiving servers can
+    /// tell it is ours.
+    fn sign(&self, email: &mut Message) -> Result<()> {
+        if self.dkim_selector.is_empty() || self.dkim_key_file.is_empty() {
+            return Ok(());
+        }
+        let (_, domain) = self
+            .from_email
+            .rsplit_once('@')
+            .context("SMTP_FROM_EMAIL has no domain")?;
+        let pem = std::fs::read_to_string(&self.dkim_key_file)
+            .with_context(|| format!("cannot read DKIM key {}", self.dkim_key_file))?;
+        let key = DkimSigningKey::new(&pem, DkimSigningAlgorithm::Rsa)
+            .context("DKIM key is not a PKCS#1 RSA key")?;
+        email.sign(&DkimConfig::default_config(
+            self.dkim_selector.clone(),
+            domain.to_owned(),
+            key,
+        ));
+        Ok(())
     }
 }
 
@@ -63,7 +109,7 @@ impl EmailSender {
         Self { config }
     }
 
-    /// Whether this instance has mail credentials to send with.
+    /// Whether this instance has a mail server to send with.
     pub fn is_configured(&self) -> bool {
         self.config.is_configured()
     }
@@ -81,10 +127,15 @@ impl EmailSender {
             "We used your email address once, to send this message. We did not store it."
         };
 
-        let email = Message::builder()
+        let mut email = Message::builder()
             .from(format!("{} <{}>", self.config.from_name, self.config.from_email).parse()?)
             .to(to_email.parse()?)
             .subject("Your 3tched sign-up link")
+            .message_id(Some(format!(
+                "<{}@{}>",
+                uuid::Uuid::new_v4(),
+                self.config.from_email.rsplit('@').next().unwrap_or_default()
+            )))
             .header(ContentType::TEXT_HTML)
             .body(format!(
                 r#"<!DOCTYPE html>
@@ -122,30 +173,33 @@ impl EmailSender {
                 magic_url, magic_url, kept_note
             ))?;
 
-        let creds = Credentials::new(self.config.smtp_user.clone(), self.config.smtp_pass.clone());
+        self.config.sign(&mut email)?;
 
-        // Host mail-3tched (Postfix submission). Use STARTTLS on 587; allow the
-        // container's self-signed cert so local delivery does not fail TLS verify.
-        let tls = TlsParameters::builder(self.config.smtp_host.clone())
-            .dangerous_accept_invalid_certs(true)
-            .build()
-            .context("smtp tls parameters")?;
-
-        let mailer: AsyncSmtpTransport<Tokio1Executor> =
+        let builder =
             AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&self.config.smtp_host)
-                .port(self.config.smtp_port)
+                .port(self.config.smtp_port);
+        let builder = if self.config.is_local_relay() {
+            builder
+        } else {
+            let tls = TlsParameters::new(self.config.smtp_host.clone())
+                .context("smtp tls parameters")?;
+            builder
                 .tls(if self.config.smtp_port == 465 {
                     Tls::Wrapper(tls)
                 } else {
                     Tls::Required(tls) // STARTTLS
                 })
-                .credentials(creds)
-                .build();
+                .credentials(Credentials::new(
+                    self.config.smtp_user.clone(),
+                    self.config.smtp_pass.clone(),
+                ))
+        };
+        let mailer: AsyncSmtpTransport<Tokio1Executor> = builder.build();
 
         mailer.send(email).await.with_context(|| {
             format!(
-                "Failed to send email via {}:{} as {}",
-                self.config.smtp_host, self.config.smtp_port, self.config.smtp_user
+                "Failed to send email via {}:{}",
+                self.config.smtp_host, self.config.smtp_port
             )
         })?;
 

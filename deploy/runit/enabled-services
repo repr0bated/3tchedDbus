@@ -11,6 +11,8 @@ op-perspective-tls-projector
 # Signed Decoy carrier -> login-owned browser route; separate from the bridge.
 op-browser-route-adapter
 op-web
+# Send-only Postfix for the sign-up link; keeps no queue or address.
+signup-mail
 op-compliance-static
 op-compliance-wireguard
 compliance-cozo
