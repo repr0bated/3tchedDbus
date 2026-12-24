@@ -158,6 +158,14 @@ impl PersistentCore {
             tree.object_path = update.object_path;
         }
         let token = format!("bridge-{}", uuid::Uuid::new_v4());
+        // A publication belongs to the operation that produced it: a seal signs
+        // its operation id and the ledger readers bind publication to terminal by
+        // it. Only a fold with no terminal yet falls back to the bridge token the
+        // projection commit itself is keyed by.
+        let published_by = match &terminal {
+            Some((operation_id, ..)) => operation_id.clone(),
+            None => token.clone(),
+        };
         let mut publications = Vec::with_capacity(trees.len());
         let mut namespaces =
             BTreeMap::<StateScope, (ProjectionDocuments, ProjectionDocuments)>::new();
@@ -179,7 +187,7 @@ impl PersistentCore {
                 plugin_id: plugin_id.clone(),
                 schema_hash: self.contract_hash(catalog, &plugin_id)?,
                 object_path: tree.object_path,
-                operation_id: token.clone(),
+                operation_id: published_by.clone(),
                 state: tree.state,
             });
         }
