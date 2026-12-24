@@ -82,3 +82,9 @@ curl: http://10.0.0.2:8080/ 404 | https://127.0.0.1:8090/ 404 | /compliance/ 200
 
 No `op-tunnel-door` process exists in the container (only `op-grpc-bridge guest-ui`), which is why
 row 3 refuses rather than forwards.
+
+## Copies, caches and polling
+
+The copies/caches/polling sweep that touches this map's surfaces is in
+`docs/copies-caches-polling-20261224.md` (the `models_cache.json` duplicate, the 60 ms progress
+polls, the 650 ms desktop ticker, the UI pending/reconnect bookkeeping, and the stale doc mirrors).
