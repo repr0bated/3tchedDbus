@@ -12,6 +12,32 @@ state renders into the reactive background through json-render patches over
 that state; TLS is the login, the container is the identity, the door is the
 only ingress, every call is admitted and receipted.
 
+### What is new here, so the gaps read as young rather than as regressions
+
+The desktop is days old and deliberately new — it is the pitch for going beyond
+Knoppix, and normally this stack is only the user interface. So the missing halves
+named below are gaps in a new surface, and the interface remains the normal
+product: the interface must work with the desktop absent, and the desktop must
+become the first canvas rather than a prerequisite.
+
+The other new thing in the tree is a Linux distribution, built as a real install:
+`deploy/seed/make-systemd-seed.sh` with the `deploy/seed/rootfs/` overlay, driven
+by the `deploy/provisioning/` `10`/`18`/`25` steps, assembles a cold btrfs subvolume
+seed under the Incus pool's `images/`/`guest-staging/` from an approved base and
+publishes it as a new named image; a receipt records the seed location
+(`deploy/provisioning/18-stage-running-root-seed.sh:129`) and nothing is restarted.
+It and the desktop touch at the one point that matters: **the desktop is what an
+installed system boots into**, so this document's purpose declaration and
+composition schema are part of that image's contract, not only of the browser's.
+
+**Two versions exist, and this document repairs one of them.** The token-streaming
+desktop is the impressive demo: it fits Knoppix's privacy base and the
+governance/sovereignty story, and it is the funding stepping stone. It is also not
+scalable — that is accepted. The durable path is the same views derived from blob
+state, which is what the repair steps build. So no step may optimise the token path
+at the expense of the derived one. The other version avoids per-frame tokens
+entirely; it is named here only by that, not designed.
+
 ## 0. The rule this document holds every part to
 
 **The plugin is the one source of truth. No copies, no caches, no indexes, no
@@ -805,7 +831,12 @@ stream runs on — it chooses no route and no page. The desktop being "homepage"
 therefore means the shell's first canvas (A.9), not a URL.
 
 Given that, the question is only whether the desktop's patches ride the same stream
-as chat:
+as chat. Two names, kept apart on purpose: the **token path** is this stream, the
+demo — impressive, not scalable, and not to be optimised into; the **derived path**
+is the same views read from blob state, durable and what the repair steps build.
+`socket` below is a third thing and belongs to neither.
+
+The four reasons:
 
 1. The committed derivation is the only thing already re-read and re-authorized
    per publication (`container_ui_door.rs:994-1001`, `:999`), so re-deriving
