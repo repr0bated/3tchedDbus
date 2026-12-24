@@ -839,11 +839,14 @@ impl PersistentCore {
     }
 
     /// Verify and visit every record after `after`, whose predecessor hash is
-    /// `previous` (genesis for 0). Linear in the records visited.
+    /// `previous` (genesis for 0). `None` anchors the walk on the first visited
+    /// record's own predecessor hash, which is the only anchor available when
+    /// the walk starts inside the retained history. Linear in the records
+    /// visited.
     fn walk_records(
         ledger: &SnowballLedger,
         after: u64,
-        previous: String,
+        previous: Option<String>,
         mut visit: impl FnMut(SnowballLine) -> Result<()>,
     ) -> Result<u64> {
         let mut sequence = after;
@@ -861,8 +864,13 @@ impl PersistentCore {
             // change links to the legacy (MD5) genesis hash, and legacy
             // records verify under MD5 by their stored hash length (see
             // ChainEvent::verify). Every later link must match exactly.
+            let linked = match &previous {
+                Some(previous) => record.event.prev_hash == *previous,
+                // Anchored here: the predecessor is not on the sled.
+                None => true,
+            };
             ensure!(record.version == 1 && record.event.event_id == sequence + 1
-                && (record.event.prev_hash == previous
+                && (linked
                     || (sequence == 0
                         && record.event.prev_hash == op_state_store::legacy_genesis_hash()))
                 && record.event.verify(),
@@ -908,7 +916,7 @@ impl PersistentCore {
     /// identity rows follow the stored lines exactly as they were appended.
     fn fold_tail(&mut self, after: u64, head: String) -> Result<u64> {
         let mut lines = Vec::new();
-        Self::walk_records(&self.ledger, after, head, |line| {
+        Self::walk_records(&self.ledger, after, Some(head), |line| {
             lines.push(line);
             Ok(())
         })?;
@@ -929,16 +937,39 @@ impl PersistentCore {
     }
 
     /// Walk the retained history: from genesis when the whole chain is on the
-    /// sled, otherwise from the newest checkpoint (tail only).
+    /// sled, otherwise from the oldest record still on the sled. The newest
+    /// checkpoint anchors the walk when it *is* the pruning boundary; a
+    /// checkpoint that came from ordinary folding must not hide the records
+    /// retained before it.
     fn walk_available(&self, visit: impl FnMut(SnowballLine) -> Result<()>) -> Result<u64> {
         if self.ledger.has_full_history()? {
-            return Self::walk_records(&self.ledger, 0, genesis_hash(), visit);
+            return Self::walk_records(&self.ledger, 0, Some(genesis_hash()), visit);
         }
-        let header = self
-            .ledger
-            .checkpoint_header()?
-            .context("bridge ledger history pruned without a checkpoint")?;
-        Self::walk_records(&self.ledger, header.last_event_id, header.head_hash, visit)
+        let header = self.ledger.checkpoint_header()?;
+        match (self.ledger.oldest_available()?, header) {
+            // Nothing sealed yet and nothing folded: the open segment is the chain.
+            (None, None) => Self::walk_records(&self.ledger, 0, Some(genesis_hash()), visit),
+            (None, Some(header)) => Self::walk_records(
+                &self.ledger,
+                header.last_event_id,
+                Some(header.head_hash),
+                visit,
+            ),
+            // Retained records reach back past the checkpoint: read them all,
+            // anchored on the oldest one.
+            (Some(first), Some(header)) if first <= header.last_event_id => {
+                Self::walk_records(&self.ledger, first - 1, None, visit)
+            }
+            (Some(_), Some(header)) => Self::walk_records(
+                &self.ledger,
+                header.last_event_id,
+                Some(header.head_hash),
+                visit,
+            ),
+            (Some(1), None) => Self::walk_records(&self.ledger, 0, Some(genesis_hash()), visit),
+            // Pruned without a checkpoint: read what is left, anchored on it.
+            (Some(first), None) => Self::walk_records(&self.ledger, first - 1, None, visit),
+        }
     }
 
     fn scope_class(owner: &StateScope) -> &'static str {
@@ -2526,7 +2557,7 @@ mod snowball_checkpoint_contracts {
         assert_eq!(rows.rows, vec![vec![DataValue::Num(Num::Int(1))]]);
         // Nothing after the checkpoint: the tail replay visits zero records.
         assert_eq!(
-            PersistentCore::walk_records(&reader.ledger, after, previous, |_| Ok(())).unwrap(),
+            PersistentCore::walk_records(&reader.ledger, after, Some(previous), |_| Ok(())).unwrap(),
             0
         );
     }

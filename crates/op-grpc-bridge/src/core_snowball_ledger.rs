@@ -305,6 +305,15 @@ impl SnowballLedger {
         Ok(self.lock()?.checkpoint.clone())
     }
 
+    /// The oldest event still on the sled, or `None` when no sealed segment is
+    /// retained. The open segment always starts just after the newest
+    /// checkpoint, so it holds nothing older than that.
+    pub(crate) fn oldest_available(&self) -> Result<Option<u64>> {
+        Ok(Self::sealed(&self.lock()?.root)?
+            .first()
+            .map(|segment| segment.first))
+    }
+
     pub(crate) fn since_checkpoint(&self) -> Result<u64> {
         Ok(self.lock()?.since_checkpoint)
     }
