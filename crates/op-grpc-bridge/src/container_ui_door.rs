@@ -36,6 +36,8 @@ use crate::proto::{
     SubscribeRequest, SubscribeSignalsRequest,
 };
 
+#[path = "desktop_turn.rs"]
+mod desktop_turn;
 #[path = "desktop_socket.rs"]
 mod desktop_socket;
 #[path = "provider_socket.rs"]
@@ -1221,13 +1223,17 @@ async fn chat_turn(
     use axum::response::IntoResponse;
     use tokio_stream::StreamExt;
     let mut request = Request::new(());
-    *request.metadata_mut() = tonic::metadata::MetadataMap::from_headers(headers);
+    *request.metadata_mut() = tonic::metadata::MetadataMap::from_headers(headers.clone());
     if let Err(status) = refuse_identity(request) {
         return (
             StatusCode::UNAUTHORIZED,
             axum::Json(json!({ "error": status.message() })),
         )
             .into_response();
+    }
+    // An action tab from a live desktop turn answers on the same URL.
+    if body.get("action").is_some() {
+        return desktop_turn::action_turn(headers, body).await;
     }
     let arguments = match turn_arguments(&body) {
         Ok(arguments) => arguments,
@@ -1244,8 +1250,15 @@ async fn chat_turn(
         Err(status) => return http_json(Err(status)),
     };
     let (chunks, receiver) = mpsc::channel::<Value>(64);
+    let browser = request
+        .extensions()
+        .get::<crate::tls_door::MountedBrowser>()
+        .cloned();
+    let desktop = body["desktop"].as_bool().unwrap_or(false)
+        && arguments["message"].as_str().is_some();
+    let turn = body["id"].as_str().unwrap_or_default().to_owned();
     tokio::spawn(async move {
-        if let Err(status) = render_turn(pinned, arguments, chunks.clone()).await {
+        if let Err(status) = render_turn(pinned, arguments, chunks.clone(), turn, browser, desktop).await {
             let _ = chunks.send(json!({ "type": "error", "errorText": status.message() })).await;
         }
     });
@@ -1276,6 +1289,22 @@ async fn chat_turn(
 /// How often a silent chat stream carries a comment line, well inside the
 /// idle limits of the proxies in front of the door.
 const STREAM_KEEPALIVE: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Refuse caller identity metadata on a plain HTTP handler.
+pub(crate) fn refuse_identity_for(headers: &axum::http::HeaderMap) -> Result<(), Status> {
+    http_identity_refused(headers)
+}
+
+/// The empty SSE answer a closed desktop stream is acknowledged with.
+pub(crate) fn done_stream() -> axum::response::Response {
+    use axum::response::IntoResponse;
+    (
+        axum::http::StatusCode::OK,
+        [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+        "data: [DONE]\n\n",
+    )
+        .into_response()
+}
 
 /// `chat_sdk.Turn` arguments from an AI SDK chat request: the chat `id`, the
 /// selected `mode`, the turn `options` and the text of the last user message.
@@ -1417,6 +1446,9 @@ async fn render_turn(
     pinned: PinnedUi,
     arguments: Value,
     chunks: mpsc::Sender<Value>,
+    turn: String,
+    browser: Option<crate::tls_door::MountedBrowser>,
+    desktop: bool,
 ) -> Result<(), Status> {
     use op_plugins::state_plugins::chat_sdk;
     // The operation may outlive its caller. Do not let its reference to the
@@ -1424,6 +1456,12 @@ async fn render_turn(
     let _publication = EndPublication(pinned.root.clone());
     let view = Arc::new(pinned.subscribe_public().await?);
     pinned.send(&chunks, json!({ "type": "start" })).await?;
+    // The desktop travels in this body too: its tabs are data parts, and the
+    // body stays open until the attachment ends.
+    let desktop = match browser.filter(|_| desktop) {
+        Some(browser) => Some(desktop_turn::attach(turn, browser, chunks.clone())),
+        None => None,
+    };
     let ready = pinned.ready();
     tokio::pin!(ready);
     let (progress, mut updates) = mpsc::channel::<Vec<u8>>(1);
@@ -1475,6 +1513,11 @@ async fn render_turn(
     pinned.verify().await?;
     for chunk in live.finish(turn_ending(response)) {
         pinned.send(&chunks, chunk).await?;
+    }
+    // The turn's own answer ended; the desktop attachment may keep the body
+    // open past it, so await it instead of closing the stream over its tail.
+    if let Some(desktop) = desktop {
+        let _ = desktop.await;
     }
     Ok(())
 }

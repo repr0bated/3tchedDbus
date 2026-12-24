@@ -164,7 +164,9 @@ startup_phase private-door-address-ready
 FABRIC_BIND="127.0.0.1:8090"
 export OP_GRPC_BRIDGE_LISTEN="$FABRIC_BIND"
 export OP_TUNNEL_DOOR="10.0.0.2:8090"
-export OP_TUNNEL_SOCKET=/run/opdbus/tunnel/tunnel.sock
+# The door-owning guest sees this socket through its opdbus-run share, so it
+# must live in that container's own directory, not the host-only tunnel dir.
+export OP_TUNNEL_SOCKET=/run/opdbus/ct/Gnoppix/tunnel/tunnel.sock
 # The login owner routes the signed browser carrier to the guest UI's
 # mounted TLS stream. No host browser listener or alias selects an identity.
 unset OP_BROWSER_DOOR OP_BROWSER_SOCKET

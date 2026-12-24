@@ -95,8 +95,8 @@ def splice(a: socket.socket, b: socket.socket) -> None:
 
 def carrier(kind: int) -> socket.socket:
     """One frame per connection: the adapter answers the frame and closes."""
-    conn = socket.create_connection(ADAPTER, timeout=5, source_address=SOURCE)
-    conn.settimeout(5)
+    conn = socket.create_connection(ADAPTER, timeout=30, source_address=SOURCE)
+    conn.settimeout(30)
     conn.sendall(frame(kind))
     read_ack(conn)
     conn.settimeout(None)
@@ -109,8 +109,8 @@ BOUND = None
 def bind_once() -> None:
     """One Bind for the process; its control socket must stay open."""
     global BOUND
-    BOUND = socket.create_connection(ADAPTER, timeout=10, source_address=SOURCE)
-    BOUND.settimeout(10)
+    BOUND = socket.create_connection(ADAPTER, timeout=30, source_address=SOURCE)
+    BOUND.settimeout(30)
     global EXPIRES
     now = int(datetime.now(timezone.utc).timestamp())
     EXPIRES = now + 600
@@ -150,13 +150,9 @@ def main() -> None:
           f"session={SESSION}", flush=True)
     while True:
         client, _ = listener.accept()
-        try:
-            tls = context.wrap_socket(client, server_side=True)
-        except Exception as error:
-            print(f"browser-entry: tls {error}", flush=True)
-            client.close()
-            continue
-        threading.Thread(target=handle, args=(tls,), daemon=True).start()
+        # The door terminates TLS itself over the mounted carrier; the entry
+        # must pass the records through, not decrypt them.
+        threading.Thread(target=handle, args=(client,), daemon=True).start()
 
 
 if __name__ == "__main__":
