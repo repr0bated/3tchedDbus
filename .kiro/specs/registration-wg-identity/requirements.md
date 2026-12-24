@@ -6,6 +6,8 @@
 
 Replace email-linked registration and the upstream generation, custody and authorization of a WireGuard (WG) identity with a privacy-preserving, crypto-agile issuance flow. The container remains the identity; the WG public key remains its sole required public identity. Once minted, the existing SealedId/SID1, principal, session, genesis, signed issuer envelope, sled, grants, capability, transport and container provisioning workflows MUST continue to function using their existing contracts. This is an issuance-boundary delta, not a new identity system.
 
+**Owner clarification (2026-12-24): there are no existing registered users or registration data to migrate.** V1 is fresh registration only. There is no backfill, legacy-user data conversion, existing-user key transfer, or customer recovery migration. Preserve already working internal identities and sealed-identity consumers; source compatibility is not a data migration.
+
 The design separates **identity** (stable WG public key), **authentication** (one derived login key), **signing** (one derived signing/perspective key), and **authorization** (current grants and account state). Directory participation and identity recovery are opt-in. Being able to deterministically derive keys does not imply that a user can recover them, or that payment, suspension, or a temporary grant changes their identity.
 
 ### Source baseline and seam
@@ -89,7 +91,7 @@ The new secret state and authorization decision precede the minting boundary; th
 
 1. WHEN issuing an approved new identity THEN the existing `IssueRequest` boundary SHALL receive the canonical 32-byte X25519 public key encoded as before, catalog hash, NextDNS context, schema version and authorized time/arrival data. Use the current decoy issuer; do not create a new principal authority.
 2. WHEN minting or recovering the sealed identity THEN the existing `derive_principal_id`, `derive_session_id`, `mint_genesis`, `SealedId::seal/open`, and IID1 signature/verification contract SHALL retain their semantics. The stable principal remains the grant/audit anchor; genesis remains the immutable arrival anchor, not a grant key. Existing SID1 golden fixtures, including optional NextDNS, shall match byte-for-byte for identical claims.
-3. WHEN a previously registered identity is used after upgrade, key rotation, suspension, directory change or approved recovery THEN its canonical public key, principal, session, genesis, existing container/sled association and historical authored SID1 bytes SHALL remain intact. Legitimate subsequent issuance shall use existing expiry/arrival rules; never recompute an existing genesis.
+3. WHEN an enrolled identity is used after key rotation, suspension, directory change or approved recovery THEN its canonical public key, principal, session, genesis, existing container/sled association and historical authored SID1 bytes SHALL remain intact. Legitimate subsequent issuance shall use existing expiry/arrival rules; never recompute an existing genesis.
 4. WHEN an authorized identity reaches the existing receiver/interceptor, publication, FUSE or desktop/browser context THEN it SHALL be admitted and routed exactly through existing identity scope and capability enforcement. No application-visible change to SID1 encoding, `sid1:` inline format, identity metadata, identity sled schema, grants/ledger keys, or required container identifiers. Any unavoidable downstream change shall be explicitly isolated and approved; do not claim compatibility until the existing gates pass.
 5. WHEN an unauthorized, expired, mismatched or suspended identity presents an otherwise well-formed SID1/IID1/OIA1 THEN existing ingress and current authorization checks SHALL deny it. Do not allow missing or malformed sleds to cause automatic minting. Check both the decoy issuer and first-arrival fallback.
 6. WHEN rotating authentication or signing credentials THEN do not add new claims to SID1, reconstruct SID1 from headers, cache sealed state, make another catalog or weaken its committed exact-match verification.
@@ -133,15 +135,15 @@ The new secret state and authorization decision precede the minting boundary; th
 5. WHEN considering the December 2026 cryptographic announcements THEN use them to justify crypto-agility and migration, not assert a demonstrated practical break of Curve25519. No novel cryptography, unaudited custom algorithms, or unsupported security claims.
 6. WHEN storing encrypted identity state THEN distinguish protection against offline compromise of encrypted files from live-server or wrapping-key compromise. A secure PQ binding, migration, and encrypted backup/transfer policy are independent decisions.
 
-### Requirement 9 — Compatibility, failure isolation and migration
+### Requirement 9 — Compatibility and failure isolation (fresh registration)
 
 **User Story:** As the operator, I want a bounded upgrade that preserves existing identities and avoids another platform-wide rewrite.
 
 #### Acceptance Criteria
 
-1. WHEN migration is prepared THEN inventory existing root custody, old email-bearing registration/vault paths, legacy local recovery, current perspective key generation, decoy bindings and source/live issuer paths. Do not inspect or print real private keys, SID1, genesis, or personal record contents. Record actual versions and authority, not guessed behavior.
-2. IF legacy keys exist only on a user's device or inside an existing peer endpoint THEN do not claim server custody can be achieved without its authorized protected migration. Preserve identity until a secure, approved migration is available; no silent rekey or lost historical data.
-3. WHEN provisioning a new registration or migrating an existing one THEN stage all required private state, public bindings and entitlement status, persist/reconcile through the existing authorized path, and fail without minting duplicate or incomplete sealed identities. Roll back safely without resurrecting a revoked credential; preserve existing identity source and authoritative sled.
+1. WHEN preparing implementation THEN inspect the old registration/vault and local recovery code paths, current perspective issuance, decoy bindings and source/live issuer boundaries. Retire or deny incompatible legacy registration interfaces; no legacy user/data inventory, conversion or backfill is required. Do not inspect or print real private keys, SID1, genesis or personal record contents.
+2. WHEN implementing fresh user registration THEN generate the WG root directly within the authorized encrypted server key service; do not import or convert any legacy user credential. Existing internal identities and their authored seals SHALL NOT be recreated, silently rekeyed, deleted or migrated as part of this work.
+3. WHEN provisioning a new registration THEN stage all required private state, public bindings and entitlement status, persist/reconcile through the existing authorized path, and fail without minting duplicate or incomplete sealed identities. Roll back safely without resurrecting a revoked credential; preserve existing identity source and authoritative sled.
 4. WHEN a compatibility gate fails THEN stop before changing sealed formats, established grants, ledger, plugin catalog or client consumers. Produce an exact, minimal incompatibility proposal for the owner.
 5. WHEN implementation is later authorized THEN write focused unit/integration fixtures for deterministic derivation, generation isolation, replay/mismatch, privacy redaction, opt-in recovery, access lifecycle, rollback, existing SID1/IID1/PKB1 fixtures, and same desktop/browser principal. Owner's current test/Clippy policy applies: no automatic heavy Cargo checks; run only when expressly requested and idle. This spec is not evidence of passing tests.
 
@@ -150,10 +152,10 @@ The new secret state and authorization decision precede the minting boundary; th
 1. **PQ trust root:** Approve the independent 256-bit server-side secret as part of the new algorithm (same public WG identity, independent protected entropy), or retain exclusive WG-only secret derivation with the documented security limitation? Do not silently choose the former.
 2. **Signing compatibility:** Can the rotated signing derivative continue using the existing perspective Ed25519/PKB1 path, retaining historical bindings, with versioned PQ proofs only at the authorization/signing boundary? A wider signature-format migration requires explicit approval; SID1/genesis/principal are not to change.
 3. **Registration bootstrap and directory recovery:** Confirm the existing authorized issuance/transport boundary and the separately verified opt-in recovery policy for the proposed flow. Neither an additional personal identity nor email is required; no recovery workflow is guaranteed.
-4. **Legacy migration:** Determine which existing WG roots are already server-held, which are device-held, and which email-bearing records require authorized removal. No blanket deletion or in-place rekey.
 
 ## Out of Scope
 
+- Legacy customer/user records and data migration, backfill, old-key conversion, or modifying current internal identities. Owner confirmed no registered users or registration data exist.
 - Redesigning SID1, IID1, OIA1, principal/session derivation, genesis, identity sled, hash-chain or general grants/capability contracts.
 - Replacing container identities, mounts, Btrfs transport, UI rendering, desktop/browser separation, Cozo/Qdrant storage, plugin schema infrastructure or threetched.
 - Claims that PQ migration is achieved solely by an Ed25519, KDF or PQ algorithm swap; an unapproved change to WireGuard's actual protocol.
