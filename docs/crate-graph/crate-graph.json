@@ -880,11 +880,11 @@
         ],
         "has_lib": true,
         "rs_files": 315,
-        "loc": 192968,
-        "tests": 1133,
+        "loc": 193072,
+        "tests": 1134,
         "unsafe_refs": 327,
         "todo": 144,
-        "unwrap_expect": 2804
+        "unwrap_expect": 2805
       }
     },
     {
@@ -2489,8 +2489,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-24T01:14:27Z",
-        "commit": "ee494bc4bc88842294ed745eec2c4931c92c48fb",
+        "generated_at": "2026-12-24T01:55:42Z",
+        "commit": "b354bfab7a66a622b2a45e7aa5809cf2e86da8dc",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -7473,7 +7473,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 795
+        "loc": 861
       }
     },
     {
@@ -8400,7 +8400,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2591
+        "loc": 2607
       }
     },
     {
@@ -8427,7 +8427,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 119
+        "loc": 130
       }
     },
     {
@@ -8814,7 +8814,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 645
+        "loc": 656
       }
     },
     {
@@ -37003,7 +37003,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 14
+        "refs": 16
       }
     },
     {
@@ -38971,7 +38971,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 17
+        "refs": 18
       }
     },
     {
@@ -39019,7 +39019,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 1
+        "refs": 3
       }
     },
     {
@@ -40043,7 +40043,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 5
+        "refs": 6
       }
     },
     {
