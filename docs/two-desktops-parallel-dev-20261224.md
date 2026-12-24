@@ -6,6 +6,11 @@ token-streamed canvas, `docs/xfce-render-loop-handoff-20261224.md`). Both are da
 old and under active development. Goal: parallel development that cannot collide,
 with the identity shared.
 
+Sharing one identity between two desktops is unusual but intended — a normal shape
+of this system, not a temporary hack. So nothing here tries to eliminate the sharing
+to make the topology tidy; where a point is unresolved it is marked awaiting the
+owner (§7).
+
 Source and live-state only; no code changes. Source paths are relative to
 `/srv/git/3tchedDbus`; UI paths are prefixed `3tched.com/`. `[UNVERIFIED]` marks a
 claim only a runtime check can settle.
@@ -168,6 +173,8 @@ is what hurts.
 | Looks wrong | Is intentional, because |
 |---|---|
 | the filesystem is the API — a "call" is a file write | the mount is how the identity does its own I/O as itself; writes are admitted and receipted per blob (`docs/xfce-render-loop-handoff-20261224.md` §C) |
+| the same files are both the state and the transport | the FUSE FS is transport *and* runtime at once: it is neither a mount of something else nor a message bus beside a store. Rarely done, intended here |
+| two desktops on one identity | a normal shape of this system, not a temporary hack (§0); do not tidy the sharing away to make the topology look regular |
 | mounting the same FS repeatedly | a mount is a mirror, not an instance; both may hold one at once (§0) |
 | blobs in host `/dev/shm`, container `/dev/shm` nearly empty | the host blobs are the only truth; the container's shm is scratch (`store.rs:16`) |
 | no config file to trust | `config.toml` is the binary's artefact; the read belongs through the pass-through (§0 of the handoff doc) |
@@ -178,6 +185,12 @@ is what hurts.
 ---
 
 ## 7. Five collisions that need an owner decision
+
+Each item below is **awaiting the owner** where it is unresolved. Until it is
+decided, this document keeps the two runs sharing one identity rather than
+proposing a split to make the picture regular — the sharing is a shape of the
+system, not a defect (see §6). Where a decision is pending, the row says so and
+nothing in §3 or §4 may be read as already chosen.
 
 1. **Identity projection.** Does the identity gain a second workspace slot, or does
    the VPS carry its own keypair (making it a second identity, not a shared one)?
@@ -195,3 +208,7 @@ is what hurts.
    desktop allowed to consume a host build that a VPS image has not taken, or must
    each shape pin its own release id? Pin-per-shape is safer but adds bookkeeping
    the owner has so far avoided.
+
+**Status: awaiting decisions 1–5.** §1's single-instance list is evidence, not a
+verdict; §3's seams are the candidates that survive once 1 and 2 are answered, and
+§4 is written so either answer works.
