@@ -58,7 +58,9 @@ backend and it is the same backend in every shape; the canvas is one render of i
 So a repair lands in the backend, never in a per-shape fork — only this shape adds a
 canvas, and **every repair step must keep the other three working**: nothing may come
 to depend on the canvas to exist, and no repair may trade the **identity** for a
-canvas.
+canvas. The control-plane contract is identical in all four (§0.2): the chatbot reads
+and proposes, it never executes, and it has no internet — so no shape may assume it
+can.
 
 Two consequences set the direction:
 
@@ -115,6 +117,37 @@ already sentenced: **`config.toml` is deprecated outright.** It is ZeroClaw's ow
 binary artifact, and the read must come from ZeroClaw itself through the
 `threetched` pass-through.
 
+### 0.2 The control-plane contract
+
+The chatbot is the **DevOps and the orchestrator**: it sees everything, it gestures at
+everything, and it is **not allowed to execute** — and **it has no internet**.
+Execution and network are delegated, and a **root operation needs two humans**. That
+single shape explains every security rule here, so each part is a rule the code must
+show:
+
+- **Its surface is read plus intent.** It reads all state and proposes operations; it
+  never substitutes for the call. A proposal is not an effect — accepting one only
+  lets the original action be re-admitted once
+  (`ui_workspace_contract.rs:156-161`, `:163-170`).
+- **No outbound network from the chatbot process.** Anything fetched goes through
+  something delegated. What delegates today is ZeroClaw on loopback — the endpoint is
+  `http://127.0.0.1:844` (`deploy/runit/op-grpc-bridge/run:115`) and every config or
+  turn read is built from it (`gateway_chat.rs:76-80`). Whether the bridge process
+  ever dials out elsewhere is **[UNVERIFIED]**.
+- **A root or disruptive operation needs two human confirmations.** The seat exists
+  and is bound to the live mounted browser connection (`ui_decision.rs:1-5`, `:32-40`)
+  — but it records **one** decision (`ui_workspace_contract.rs:163`,
+  `UiProposalStatus` has only `Pending`/`Accepted`). Two humans is therefore a gap
+  the seat must grow into, not a property it has.
+- **The master identity descriptor and any secret are never carried by the chatbot
+  as something it mints.** Its caller identity comes from the container's own
+  binding through the mount (`CallerV1.BindCurrentContainer`), not from a credential
+  it holds.
+
+The contract is identical in all four shapes (see the table at the top), so **nothing
+in the render work may assume the chatbot can execute** — a canvas that needs an
+effect must go through a call and a receipt like everything else.
+
 ### Where memory lives, so the next agent looks instead of re-deriving
 
 - **authoritative and agent-writable**: these repo documents and their commits.
@@ -130,7 +163,7 @@ Try them in that order — repo first, ledger second, history third, vectors las
 and treat anything taken from history as a lead: re-verify it against source before
 building on it.
 
-### 0.2 Where the drift already is, by tier
+### 0.3 Where the drift already is, by tier
 
 | Tier | Instances | Verdict |
 |---|---|---|
@@ -1069,9 +1102,9 @@ What each step costs to take effect, so no step assumes one silently:
 | 18 | U | **Remove the gate, do not set it**: drop `VITE_DESKTOP_ON_DEMAND_PRINCIPAL` from `hydrateDesktop` so the principal/`view`/`start` match stops deciding whether the canvas exists (`session.ts:324`, `:345-350`); the configure grant stays for what the settings page may do. Then pin the resolution point to one constant pair — **`opencode` / `deepseek-v4.1-flash`**, the pair proven live today, drawn from the Gnoppix open-weight bundle they ship — with the key supplied by membership, and default this shape's mode to `ui_render`. Publishing needs no new env key (`publish-op-web.sh:62`, `:67` unchanged) | A.5 |
 | 19 | U | Make the desktop the homepage (**read now**: no once-only flag decides, the phase is consulted) — drop the `pending` one-shot so attach follows the committed phase whenever it is openable again (`session.ts:307-313`); render the canvas full bleed with `showingDesktop` as its content rather than as a branch against a landing panel (`Desktop.svelte:110`, `:230-246`, `.page`/`.canvas` at `:380-386`), keeping only `ChatDock` floating (`:416-434` become the drawer alone); let the drawer open closed — it already defaults to `min` (`:214`), so remove the `openChat || chat.open` promotion at `:220`; and give the container nav a path→canvas handoff so a menu name re-renders instead of doing nothing (`:202-211`, `ContainerChat.svelte:33`). Only after 1–18, since each of them is a gate on this (A.9) | A.9 |
 | 20 | B | Make profile and registry one set: shrink `PROFILE_JSON` to the registry's components plus the two the canvas withholds on purpose, and carry the offending `type` through the refusal — `CanvasCheck::NotInCatalog` gains the name, `rejected` prints it (`runtime_chat.rs:947-948`, `:1011-1013`, `:340`), and `turn_view::build` reports the dropped drawing instead of filtering it silently (`turn_view.rs:38-40`) — so an out-of-catalog element is refused by name, never blank (B.5) | B.5 |
-| 21 | U | **read now, tier 1**: build the host registry from the purposes in the index instead of `hostCatalog` (`Desktop.svelte:21-71`), taking each member and `props_schema` from its purpose (`threetched.rs:219-296` is the shape); the eleven local declarations then disappear | §0.2 tier 1, A.8 |
-| 22 | B | **read now, tier 3a**: expose the config read on the pass-through — a typed `threetched` method answering what `/api/config` answers (`threetched.rs:298-330`, the four `picker_methods` decls are the pattern) — then move every picker call onto it: `catalog_providers` (`gateway_chat.rs:91-99`), `catalog_models` (`:101-121`), `read_config_document` (`:70-74`), so `selection_target` resolves against ZeroClaw's answer at `gateway_picker.rs:52-54` and `PickerSelection` reports what ZeroClaw says at `:103`. Then drop `models_cache.json` and `refreshed_at` out of the select decision (tier 3b) | §0.2 tier 3a/3b |
-| 23 | — | Delete the duplicate `SCHEMA-TAG-ROUTING-CODE.md` copy under `docs/wiki/src/library/repo/` and generate it from its source, so a routing shape is stated once | §0.2 tier 1 |
+| 21 | U | **read now, tier 1**: build the host registry from the purposes in the index instead of `hostCatalog` (`Desktop.svelte:21-71`), taking each member and `props_schema` from its purpose (`threetched.rs:219-296` is the shape); the eleven local declarations then disappear | §0.3 tier 1, A.8 |
+| 22 | B | **read now, tier 3a**: expose the config read on the pass-through — a typed `threetched` method answering what `/api/config` answers (`threetched.rs:298-330`, the four `picker_methods` decls are the pattern) — then move every picker call onto it: `catalog_providers` (`gateway_chat.rs:91-99`), `catalog_models` (`:101-121`), `read_config_document` (`:70-74`), so `selection_target` resolves against ZeroClaw's answer at `gateway_picker.rs:52-54` and `PickerSelection` reports what ZeroClaw says at `:103`. Then drop `models_cache.json` and `refreshed_at` out of the select decision (tier 3b) | §0.3 tier 3a/3b |
+| 23 | — | Delete the duplicate `SCHEMA-TAG-ROUTING-CODE.md` copy under `docs/wiki/src/library/repo/` and generate it from its source, so a routing shape is stated once | §0.3 tier 1 |
 
 After 1–23 the desktop socket carries pixels, cursor, credit and input only; reads
 derive from committed per-blob state and writes are ordinary call files, the page
