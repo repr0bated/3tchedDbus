@@ -1433,6 +1433,7 @@
       "$SUPERADMIN"
     ],
     "capabilities": [
+      "cap.network.browser-carrier.open@v1",
       "cap.service.execution-delegation.manage@v1",
       "cap.service.execution-delegation.read@v1",
       "cap.service.execution-delegation.resolve@v1",

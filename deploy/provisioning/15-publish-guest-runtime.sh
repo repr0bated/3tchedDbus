@@ -29,6 +29,7 @@ if [[ $1 == check || $1 == select ]]; then
   if [[ $1 == check ]]; then
     stage=$POOL_DIR/guest-staging
     seed_path "$stage"
+    [[ -e $stage ]] || mkdir -m 0700 -- "$stage"
     [[ -d $stage && $(stat -c %u:%g:%a "$stage") == 0:0:700 &&
        $(findmnt -rn -T "$stage" -o TARGET) == "$POOL_DIR" ]] || fail 'unsafe private staging area'
     tmp=$(mktemp "$stage/.candidate.XXXXXXXX")
@@ -98,6 +99,14 @@ for dir in "$send" "$receive"; do
   [[ $(stat -c %u:%g:%a "${dir%/*}") == 0:0:700 ]] || fail 'untrusted runtime parent'
   mkdir -m 0700 -- "$dir"
 done
+# A failed run leaves neither half behind, so the next attempt can reuse the
+# version; the received payload is read-only and cannot be removed by rm.
+cleanup() {
+  [[ $? == 0 ]] && return
+  btrfs subvolume delete "$receive/payload" >/dev/null 2>&1 || true
+  rm -rf -- "$send" "$receive"
+}
+trap cleanup EXIT
 stage=$send/staging
 btrfs subvolume create "$stage" >/dev/null
 R=$stage/rootfs
