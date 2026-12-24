@@ -463,14 +463,22 @@ impl TypedFuse {
         if cmd != BIND_DESKTOP || input.len() != 16 || out_size != 16 {
             return Err(EINVAL);
         }
-        let fh = u64::from_le_bytes(input[..8].try_into().map_err(|_| EINVAL)?);
-        let mut file = self.open_files.get(&fh).ok_or(EBADF)?.lock();
-        if !file.desktop_open() || file.uid != entry.uid
-            || file.dirty || file.bound_call.is_some() || file.completed.is_some()
-            || file.running || !file.bytes.bytes.is_empty()
-        {
-            return Err(EACCES);
+        let ino = u64::from_le_bytes(input[..8].try_into().map_err(|_| EINVAL)?);
+        let mut candidates = Vec::new();
+        for (fh, state) in &self.open_files {
+            let file = state.lock();
+            if file.node.ino == ino && file.desktop_open() && file.uid == entry.uid
+                && !file.dirty && file.bound_call.is_none() && file.completed.is_none()
+                && !file.running && file.bytes.bytes.is_empty()
+            {
+                candidates.push(*fh);
+            }
         }
+        if candidates.len() != 1 {
+            return Err(if candidates.is_empty() { EACCES } else { EBUSY });
+        }
+        let fh = candidates[0];
+        let mut file = self.open_files.get(&fh).ok_or(EBADF)?.lock();
         let deadline = Instant::now() + Duration::from_secs(30);
         let instance = Uuid::parse_str(self.mount_instance_uuid().ok_or(ESTALE)?)
             .map_err(|_| ESTALE)?;

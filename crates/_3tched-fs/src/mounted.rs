@@ -894,11 +894,11 @@ impl MountedNamespace {
         let stream = carrier.file.upgrade().context("browser carrier already closed")?;
         let stream = stream.get_ref();
         ensure!(fd_mount_id(stream)? == self.mount_id, "desktop carrier mount changed");
-        let handle = file.as_raw_fd();
-        // SAFETY: the command reads the call descriptor number from the
-        // first eight bytes of the mutable 16-byte buffer and writes the
-        // operation ID back into it.
-        let mut buffer = handle.to_le_bytes().to_vec();
+        let inode = file.metadata()?.ino();
+        // SAFETY: the command reads the call inode from the first eight
+        // bytes of the mutable 16-byte buffer and writes the operation ID
+        // back into it.
+        let mut buffer = inode.to_le_bytes().to_vec();
         buffer.resize(16, 0);
         if unsafe { libc::ioctl(stream.as_raw_fd(), BIND_DESKTOP as libc::c_ulong, buffer.as_mut_ptr()) } != 0 {
             return Err(std::io::Error::last_os_error().into());
