@@ -198,6 +198,11 @@ from `/srv/git/kiroween/.kiro/steering/network-topology.md`.
   non-`lo` interface unless `route_localnet` is set there (`all=1`, `ovsbr0=0`).
 - OpenFlow is not carrying this. `ovsbr0` ports are `eth0` and the internal
   port. One flow: cookie `0`, priority `0`, action `NORMAL`.
+- **Containers deliberately have no NIC (owner, 2026-12-24).** The only way in is
+  the identity carrier (Perspective TLS → `tls.login` → the `browser_carrier`
+  duplex) and the mount; nothing dials a container, so do not add a `nic` device
+  or a TCP hop into one to "fix" reachability. The guest's `127.0.0.1:8443` is
+  loopback *inside* it and is reached through the carrier, not by address.
 - Do not put `CloudflareWARP` on `ovsbr0`. Layer-3 tun, not a bridge port. Host
   egress uses the WARP table (`not from all fwmark 0x100cf lookup 65743`).
   Bridging it cuts every outbound path.
