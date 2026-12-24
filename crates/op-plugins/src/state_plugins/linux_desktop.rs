@@ -221,13 +221,13 @@ pub fn linux_desktop_schema() -> PluginSchema {
     );
     for (name, decl) in [
         ("get_enforcement_state", method_decl_from_schemars_with_output::<EmptyInput, EnforcementState>(
-            "get_enforcement_state", SideEffect::Read, true, GOVERNANCE_READ, "obs.linux.desktop.governance.enforcement@v1")),
+            "get_enforcement_state", SideEffect::Read, true, GOVERNANCE_READ, "obs.software.linux-desktop.governance.enforcement@v1")),
         ("inspect_service", method_decl_from_schemars_with_output::<EmptyInput, LocalServiceState>(
-            "inspect_service", SideEffect::Read, true, SERVICE_INSPECT, "obs.linux.desktop.service.inspect@v1")),
+            "inspect_service", SideEffect::Read, true, SERVICE_INSPECT, "obs.software.linux-desktop.service.inspect@v1")),
         ("start_service", method_decl_from_schemars_with_output::<EmptyInput, LocalServiceAction>(
-            "start_service", SideEffect::Mutation, false, SERVICE_START, "mut.linux.desktop.service.start@v1")),
+            "start_service", SideEffect::Mutation, false, SERVICE_START, "mut.software.linux-desktop.service.start@v1")),
         ("stop_service", method_decl_from_schemars_with_output::<EmptyInput, LocalServiceAction>(
-            "stop_service", SideEffect::Mutation, false, SERVICE_STOP, "mut.linux.desktop.service.stop@v1")),
+            "stop_service", SideEffect::Mutation, false, SERVICE_STOP, "mut.software.linux-desktop.service.stop@v1")),
     ] {
         schema.methods.insert(name.to_string(), decl);
     }
