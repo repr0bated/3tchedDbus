@@ -36,20 +36,33 @@ here with one clause each; none of the first three is designed here.
 | Shape | What it is |
 |---|---|
 | web | the same interface, no desktop at all |
-| full Linux VPS | the governance backend on its own machine |
+| full Linux VPS | the same remote shape with the governance backend on it |
 | subsidiary LXD container | a nested, subordinate workspace given its own identity and mount (`deploy/provisioning/31-provision-subsidiary.sh`, created admission-pending through the sealed `lxd` plugin) |
-| this one | the token-streamed desktop, the new pitch surface |
+| this one | the token-streamed desktop, the new pitch surface; the same thing again, with a canvas |
 
-What all four share is the whole rest of the stack: the interface, the chat stream,
-the mount, the identity. Only this shape adds a canvas, so **every repair step must
-keep the other three working** — nothing may come to depend on the canvas to exist.
+One property holds for every row: they are all **self-contained remote containers
+over the same backend**, each reached by the interface as the identity — Gnoppix, the
+browser GUI and the subsidiary alike, and this one is merely the same thing that also
+renders a canvas. "Remote" is why the identity and tunnel story matters at all, and
+web3 is its identity and economics layer (`web3/client.ts`, `terms.ts`,
+`hire-card.ts`), not a feature of any one shape.
+
+Concretely, what all four share is **the 3tched backend**: the sealed plugins, the
+mount, the identity, the chat stream, plus web3 for the identity. 3tched is the
+backend and it is the same backend in every shape; the canvas is one render of it.
+
+So a repair lands in the backend, never in a per-shape fork — only this shape adds a
+canvas, and **every repair step must keep the other three working**: nothing may come
+to depend on the canvas to exist, and no repair may trade the **identity** for a
+canvas.
 
 Two consequences set the direction:
 
 - the web shape is this same chat minus the canvas content, so nothing may depend on
-  the canvas to render at all;
-- the VPS shape is where the governance backend runs, which is why the desktop is a
-  **view of a real session** and not an emulation.
+  the canvas to render at all — the identity is what is left when the canvas is gone;
+- the VPS shape is the same backend running the governance plane, which is why the
+  desktop is a **view of a real session** and not an emulation — there is nothing to
+  emulate, the session is already there.
 
 Within this one, the demo/scalable split still holds and only applies here: the
 token-streaming desktop is the impressive demo, fitting Knoppix's privacy base and
