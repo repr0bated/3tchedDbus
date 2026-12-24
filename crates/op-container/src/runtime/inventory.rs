@@ -18,6 +18,15 @@ const DESKTOP_AGENT: &[&str] = &[
     "etc/systemd/system/desktop-agent.service",
     "usr/share/dbus-1/system.d/desktop-agent.conf",
 ];
+// The desktop workspace session joined the payload with `desktop-agent`: its
+// PAM stack entry, the session unit and its private native projection, all
+// shipped together. Older received trees carry none of them, so the set is
+// optional rather than all-or-none.
+const DESKTOP_WORKSPACE: &[&str] = &[
+    "etc/pam.d/desktop-workspace",
+    "etc/systemd/system/desktop-workspace.service",
+    "etc/systemd/system/native-3tchedfs.service",
+];
 const FILES: &[&str] = &[
     "etc/op-dbus/env/CHAT_UI_DIR",
     "etc/op-dbus/env/OP_UI_LISTEN",
@@ -31,7 +40,9 @@ const FILES: &[&str] = &[
     "etc/systemd/system/3tchedfs.service.d/10-fuse-first.conf",
     "etc/systemd/system/threetchedfs.service",
     "etc/systemd/system/threetchedfs.service.d/10-fuse-first.conf",
+    "etc/systemd/system/desktop-workspace.service",
     "etc/systemd/system/door-tls-init.service",
+    "etc/systemd/system/native-3tchedfs.service",
     "etc/systemd/system/nextdns.service",
     "etc/systemd/system/op-grpc-bridge.service",
     "etc/systemd/system/op-tunnel-door.service",
@@ -89,6 +100,12 @@ impl Inventory {
         for path in DESKTOP_AGENT.iter().filter(|path| members.contains_key(**path)) {
             let item = &members[*path];
             ensure!(item.digest.is_some() && item.mode == 0o644, "invalid guest desktop agent member {path}");
+        }
+        let session = DESKTOP_WORKSPACE.iter().filter(|path| members.contains_key(**path)).count();
+        ensure!(session == 0 || session == DESKTOP_WORKSPACE.len(), "partial guest desktop session");
+        for path in DESKTOP_WORKSPACE.iter().filter(|path| members.contains_key(**path)) {
+            let item = &members[*path];
+            ensure!(item.digest.is_some() && item.mode == 0o644, "invalid guest desktop session member {path}");
         }
         ensure!(members.keys().any(|path| beneath(path, "usr/local/share/op-browser-ui/assets"))
             && members.keys().any(|path| beneath(path, BLOBS) && path.ends_with(".blob")),
@@ -168,13 +185,13 @@ fn walk(dir: &File, prefix: &str, out: &mut BTreeMap<String, Member>) -> Result<
         ensure!(meta.gid() == 0 && mode & 0o7000 == 0, "unsafe mode or group: {path}");
         let dynamic = beneath(&path, UI) || beneath(&path, BLOBS);
         let digest = if meta.is_dir() {
-            ensure!(dynamic || FILES.iter().chain(DESKTOP_AGENT).any(|member| beneath(member, &path)),
-                "unexpected payload directory {path}");
+            ensure!(dynamic || FILES.iter().chain(DESKTOP_AGENT).chain(DESKTOP_WORKSPACE)
+                .any(|member| beneath(member, &path)), "unexpected payload directory {path}");
             walk(&directory(dir, name)?, &path, out)?;
             None
         } else {
             ensure!(dynamic || FILES.contains(&path.as_str()) || DESKTOP_AGENT.contains(&path.as_str())
-                || path == RETIRED_LOOPBACK,
+                || DESKTOP_WORKSPACE.contains(&path.as_str()) || path == RETIRED_LOOPBACK,
                 "unexpected payload file {path}");
             Some(digest(regular(&fd)?)?)
         };

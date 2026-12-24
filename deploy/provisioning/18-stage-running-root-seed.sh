@@ -24,7 +24,7 @@ uuid_re='^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
    $new_seed =~ ^@[A-Za-z0-9][A-Za-z0-9-]{0,100}$ && $new_seed != @golden-* &&
    $receipt_dir =~ ^/var/lib/opdbus-release/[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || fail 'invalid argument'
 
-pool_fsid=b6a13d79-ed2d-4057-8d0c-252fb7947f94
+pool_fsid=${POOL_FSID:-af3c13af-6a50-4b36-8651-f039772dd970}
 source_root=$POOL_DIR/containers/$instance
 stage=$POOL_DIR/guest-staging/$new_seed
 seed=$POOL_DIR/images/$new_seed

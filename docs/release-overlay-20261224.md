@@ -166,7 +166,7 @@ hand-copied per host (**the defect**), Spec = present / partial / missing.
 | # | Artifact class | A | B | C | Spec |
 |---|---|---|---|---|---|
 | 1 | Host binaries | yes, as `opt/op-build/target/…/release` inside the snapshot, no transfer | no | — | partial — `design.md:51-70` lists `bin` as a target; the delivered path is the target dir |
-| 1g | Guest binaries (six, `:112-120`) | yes, payload member; receive dir missing | no | received tree is then copied into each rootfs | partial — `subsidiary-container` Req 5-6 only |
+| 1g | Guest binaries (six, `:112-120`) | yes, payload member; received and selected 2026-12-24 | no | received tree is then copied into each rootfs | partial — `subsidiary-container` Req 5-6 only |
 | 2 | runit units `sv/<service>/run`, `/etc/sv`, activation table | partial — table drives the host swap; `sv/` absent from the 2026-12-24 snapshot | no | enabled-symlink set on host | absent — no spec for the enabled set |
 | 2g | Guest systemd units + drop-ins | yes (`deploy/seed/rootfs/etc/systemd/system/*`) | no | — | partial — `subsidiary-container` Req 8 is runit, not systemd |
 | 3 | `/etc/op-dbus/env/<setting>` | **no**; guest: 2 templates + 4 synthesized settings (`lib.sh:655-675`) | no | host 107 files, guest 7–8 | missing — one-file-per-setting rule is only in `AGENTS.md` |
@@ -179,7 +179,7 @@ hand-copied per host (**the defect**), Spec = present / partial / missing.
 | 10 | Control-plane inputs `/etc/op-dbus/{environment,decoy-network-client.env,tls/*,decoy-native/*,model-providers.toml,chatbot-system-prompt.md}`, `initialize-local-human` | **no** | no | yes, read by `deploy/runit/op-grpc-bridge/run:81,82,93,181,182,206,207`; `initialize-local-human` absent | missing — no spec names the control plane's own set |
 | 11 | Chat/DevOps inputs `secrets/{opencode-api-key,cheaper-inference-api-key,threetched-runtime-token,identity-mcp-*}`, gateway config, `op-chat-shell` | `op-chat-shell` host: yes, as a projection (`activate.sh:162-164`); rest **no** | no | yes (`identity-gateway-config.sh:32-37`, `identity-agent.sh:20,37`, `40-verify.sh:15`) | partial — Req 2.8 only |
 | 12 | `/var/lib/threetched` (ZeroClaw config dir) | no | no | yes, per guest | partial — `zeroclaw-gateway-chat` Req 2.1-2.5 |
-| 13 | Receipt + rollback for an addition member | host: journal/receipt code exists, idle; guest: receipt + `current.json`, receive side absent | — | previous selection overwritten, no rollback record | partial — R5 (`:517-605`) is host-only; Req 7 is subsidiaries |
+| 13 | Receipt + rollback for an addition member | host: journal/receipt code exists, idle; guest: receipt + `current.json`, no previous pointer | — | previous selection overwritten, no rollback record | partial — R5 (`:517-605`) is host-only; Req 7 is subsidiaries |
 | 14 | Base-purity verifier | guest: `layout.rs:48-82` (code); host: none | — | — | missing — nothing states "base stays stock" for the host |
 
 Non-empty C rows: 1g, 2, 3, 4, 5, 6, 8, 10, 11, 12, 13.
@@ -238,6 +238,42 @@ absent.* *Proposed:* re-publish from the current approved artifact root and
 `select`, keep the receipt, and make the receive directory part of pool
 provisioning so a pool recreate cannot lose it.
 
+**Closed 2026-12-24 (container half only; the host overlay half is untouched).**
+Published and selected runtime `b4c6ab8cdac8fdaa`, manifest
+`5865a99ebfee99a93dfc2a7cdb8beb3553385b34102342f55d05c71b714aca7a`, received
+subvolume id 286, source UUID `c759371b-809b-e14e-b0c4-d235fe83e6ab`, receipt
+`guest-payloads/b4c6ab8cdac8fdaa/receipt.json` (`phase: received`),
+`current.json` mode 0600, `op-container current-runtime` now resolves to that
+payload. The payload's `op-grpc-bridge` is byte-identical to the artefact the
+host runs (`39b4dd547bac3e380af8e7f44d4a8a6a6ce3493a07dd4538285bf7370ec0bcb1`),
+so the transport is the same build, not a second one. Three refusals had to be
+cleared first, all real defects:
+
+- the pool FSID pin (`b6a13d79…`) was stale and `findmnt -o UUID` prints nothing
+  for the pool at all, because it is mounted from `/dev/ublkb3` (ublk, no blkid
+  tag). The live FSID is `af3c13af-6a50-4b36-8651-f039772dd970`; the pin and the
+  read method are fixed in `deploy/provisioning/lib.sh:5-13`, the check now
+  reads the FSID from Btrfs, and `crates/op-container/src/runtime/mod.rs:19`
+  carries the same value;
+- `op-container`'s inventory did not know the three payload members added by the
+  desktop-agent work (`etc/pam.d/desktop-workspace`,
+  `etc/systemd/system/desktop-workspace.service`,
+  `etc/systemd/system/native-3tchedfs.service`); added, with the PAM entry
+  optional so older received trees still inspect
+  (`crates/op-container/src/runtime/inventory.rs:21-24,38,40,97-99,183-185`);
+- the rebuilt `op-container` was installed into the live release in place (ro
+  off, `install`, receipt `.artifacts["op-container"]` updated, ro on) because
+  `require_host_tool` pins the tool's hash to the live receipt
+  (`deploy/provisioning/lib.sh:544-553`). The live release is no longer
+  byte-identical to its build.
+
+`check` had to run against `@ubuntu-resolute-clean`, not against Gnoppix's own
+seed: see G6.
+
+**Remaining for G2:** the receive directory still relies on the pool being
+present, and `select` still overwrites `current.json` with no previous pointer
+(G7).
+
 **G3 — nothing automates the container half.** No reference to
 `15-publish-guest-runtime.sh` anywhere in `deploy/lib/golden/`; publish, `check`,
 `select` are manual (`deploy/provisioning/README.md:164-175`). *Status: absent.*
@@ -273,7 +309,13 @@ starts from stock.
 **G6 — the base is neither bare nor verified.** Live lower is the whole build
 OS; `@release-base` already holds `etc/op-dbus/env` and
 `threetched-manifests/`; nothing checks either. `overlay-base` is empty and
-declared, not used. *Status: partial.* *Proposed:* a `base-verify` step modelled
+declared, not used. *Status: partial.* Measured 2026-12-24: of the two pool
+seeds only `@ubuntu-resolute-clean` is stock (both identity files 0 bytes, no
+`etc/op-dbus`, no `agent/`); `@gnoppix-tls-563-r3` carries `etc/machine-id` 33
+bytes, `etc/hostname` 37 bytes, `agent/user` and `etc/op-dbus/`, so
+`op-container check-runtime` refuses it with `machine identity in OS source`
+and every Gnoppix-side approval has to borrow the clean seed as its ABI
+reference. *Proposed:* a `base-verify` step modelled
 on `runtime/layout.rs:48-82` (fail on `/etc/op-dbus`, `/usr/share/op-dbus`,
 `/etc/opdbus` in the base), a `base` record with subvol id, UUID and `ro=true`,
 and a release record whose lower is that base instead of the build OS.

@@ -16,7 +16,7 @@ use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use uuid::Uuid;
 
-pub const POOL_FSID: &str = "b6a13d79-ed2d-4057-8d0c-252fb7947f94";
+pub const POOL_FSID: &str = "af3c13af-6a50-4b36-8651-f039772dd970";
 const PAYLOADS: &str = "/var/lib/incus/storage-pools/3tched-pool/guest-payloads";
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

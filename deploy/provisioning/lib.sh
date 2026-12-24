@@ -4,6 +4,13 @@
 set -eu
 POOL=${OP_CONTAINER_POOL:-3tched-pool}
 POOL_DIR=/var/lib/incus/storage-pools/$POOL
+# Pool identity is the mounted filesystem's FSID. ublk devices carry no blkid
+# tag, so findmnt prints no UUID for the pool; read the FSID from Btrfs.
+POOL_FSID=${POOL_FSID:-af3c13af-6a50-4b36-8651-f039772dd970}
+pool_fsid() { btrfs filesystem show "$1" 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "uuid:") { print $(i + 1) }}'; }
+pool_fsid_ok() {
+  [ "$POOL" = 3tched-pool ] && [ "$(pool_fsid "$POOL_DIR")" = "$POOL_FSID" ]
+}
 SEED_NAME=${SEED_NAME:-@seed}          # images/<SEED_NAME>; antiX 26.1, systemd (never deleted)
 SEED_DIR=$POOL_DIR/images/$SEED_NAME
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -27,8 +34,7 @@ log() { echo "[$(date +%H:%M:%S)] $*"; }
 stopped_guest_root() {
   case $1 in ''|*[!A-Za-z0-9_-]*|-*) fail 'invalid container name';; esac
   : "${GUEST_NATIVE_UUID:?approved native UUID required}" "${GUEST_ROOT_UUID:?approved root subvolume UUID required}"
-  [ "$POOL" = 3tched-pool ] && [ "$(findmnt -rn -M "$POOL_DIR" -o UUID)" = b6a13d79-ed2d-4057-8d0c-252fb7947f94 ] ||
-    fail 'unexpected native pool'
+  pool_fsid_ok || fail 'unexpected native pool'
   guest_name=$1
   volume=$POOL_DIR/containers/$1
   R=$volume/rootfs
@@ -505,8 +511,7 @@ seed_path() {
 }
 
 require_guest_pool() {
-  [ "$POOL" = 3tched-pool ] &&
-    [ "$(findmnt -rn -M "$POOL_DIR" -o FSTYPE,UUID)" = 'btrfs b6a13d79-ed2d-4057-8d0c-252fb7947f94' ] ||
+  [ "$(findmnt -rn -M "$POOL_DIR" -o FSTYPE)" = btrfs ] && pool_fsid_ok ||
     fail 'expected the approved mounted native Btrfs pool'
 }
 
