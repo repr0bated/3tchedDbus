@@ -334,6 +334,17 @@ always false, so `initializeDesktop` never runs and a fresh identity stays at
 in the observed state `$configure` is *true* and the settings fieldset is enabled;
 the button dimming reported live is therefore the A.5/A.6 gating, not this.
 
+**Ruling: the variable goes away for now.** The desktop loads by default without
+it. Instead, the Gnoppix model is hardcoded — one constant, at the place provider
+and model are resolved — as soon as its API key arrives; that constant is the
+pending item, not an identity predicate.
+
+The consequence is what matters: **no identity predicate decides whether the canvas
+exists.** `hydrateDesktop` keeps the configure grant for what the settings page may
+do, and stops feeding a principal match into whether the desktop opens
+(`session.ts:324`, `:345-350`). Nothing else may reintroduce a verdict there
+without saying why the canvas should be withholdable.
+
 ### A.6 What the background waits for that it does not need
 
 The desktop surface member is not taken from `browser_desktop` at all. It is
@@ -394,6 +405,12 @@ selects among the other settings. **Mode** belongs to the chat. Four things foll
 - the desktop stays the **home canvas**: a settings visit does not destroy it, and
   returning from settings returns to the same mounted desktop (the catch-all route
   already keeps the shell, A.9).
+
+**Deferred — not on the critical path.** The split happens once things are stable,
+or for the NVIDIA hackathon. Nothing in the desktop-load work waits on it: the chat
+already answers without the settings fields, and the desktop already opens without
+them (A.9). The direction above is kept so the deferred work has a target, and the
+steps below are ordered so the load work (A.9, steps 13–19) never depends on it.
 
 ### A.7 The settings fields must be indexed from SHM, not reloaded
 
@@ -584,7 +601,7 @@ settings page shows**, in the order they bind:
 | 1 | the open request is consumed once and never re-arms | `session.ts:309-313` |
 | 2 | the surface member only arrives with the picker's schema frame | `session.ts:554-557` (A.6, A.8) |
 | 3 | `openDesktop` requires `phase ∈ {inactive, running}`, so `attached` blocks it | `session.ts:430` |
-| 4 | revision 0 is never initialized to `on_demand` because the env var is compiled out | `session.ts:324`, `:345-350` (A.5) |
+| 4 | revision 0 is never initialized to `on_demand` because the env var is compiled out — the variable is being **removed**, so this one closes by deletion | `session.ts:324`, `:345-350` (A.5) |
 | 5 | the container build itself is opt-in: `publish:op-web` runs plain `npm run build` with no `VITE_CONTAINER_CHAT`, so what is published depends on the caller's environment | `publish-op-web.sh:54`, `package.json:9`, `svelte-vite-options.ts:22` |
 
 Without 3 and 4 cleared, the settings page's "Allow desktop on demand" is the only
@@ -1013,12 +1030,12 @@ What each step costs to take effect, so no step assumes one silently:
 | 10 | B | Give the wire a beat and release on it: encode `Display::Ping` per tick from the door and answer/park it in `hold`, and publish the `running` release when the *stream* ends rather than only when the guard closes (`desktop_wire.rs:427`, `desktop_socket.rs:149-158`, `runtime_desktop.rs:633-646`) — **read now**: the beat only detects; the phase it fixes is re-read from capacity (`desktop_capacity.rs:291-296`), not remembered | A.5(1)(3) |
 | 11 | B | **read now**: de-gate the surface by serving each blob's declared purposes from the same SHM index as its schema, keyed by `plugin_id`, the **serving surface** and that blob's `schema_hash`, reading the pass-through surface for the purpose and our surface for our data, and keeping an unknown purpose tolerant rather than rejecting the turn (`container_ui_door.rs:1020-1026`, `threetched.rs:210-213`, `namespace.rs:40-61`, `desktop-surface.ts:22-35`, `Desktop.svelte:110`) | A.6, A.7, A.8 |
 | 12 | U | **read now**: populate purposes into the existing `FeedState.plugins` entries and read surfaces from them, invalidating only on `schema_hash`/`catalog_hash` change (fields and map already there, `state/reducer.ts:31-37`), removing the null-on-reconnect (`session.ts:176-179`), the frame-only assignment (`:549-558`) and `get_catalog` per admission (`mounted-catalog.ts:12-16`) | A.7 |
-| 13 | U | **read now**: open on a fact, not a precondition — an absent or unreadable `browser_desktop` state reads as `on_demand`/`running` and the canvas mounts. Drop the `desktop`-view and `desktopSurface`-member requirement from `showingDesktop` (`Desktop.svelte:110`), drop the `phase ∈ {inactive,running}` requirement from `openDesktop` (`session.ts:430`), and make settings its own page, reached from the desktop, instead of a branch that replaces the canvas (`Desktop.svelte:238-246`); `set_mode` stays persistence only. "Desktop settings unavailable" may not be the home page | A.9 |
-| 14 | U | **read now**: take the picker off the answering path — the transport keeps sending text + mode only and the provider/model stays server-resolved (`chat_sdk.rs:41-49`, `door-chat-http.ts:38-44`); model and provider become two ordinary fields on the settings page (a destination that can grow, reached from the desktop, which survives the visit, with no picker component of its own); mode moves onto the composer as per-turn context (`chat_sdk.rs:47`, `gateway_picker.rs:291-296`) | A.6 |
+| 13 | U | **read now**: open on a fact, not a precondition — an absent or unreadable `browser_desktop` state reads as `on_demand`/`running` and the canvas mounts. Drop the `desktop`-view and `desktopSurface`-member requirement from `showingDesktop` (`Desktop.svelte:110`), drop the `phase ∈ {inactive,running}` requirement from `openDesktop` (`session.ts:430`), and make settings its own page, reached from the desktop, instead of a branch that replaces the canvas (`Desktop.svelte:238-246`); `set_mode` stays persistence only, and no identity predicate decides whether the canvas exists (`session.ts:345-350`). "Desktop settings unavailable" may not be the home page | A.9 |
+| 14 | U | **deferred** (not on the critical path): take the picker off the answering path — the transport keeps sending text + mode only and the provider/model stays server-resolved (`chat_sdk.rs:41-49`, `door-chat-http.ts:38-44`); model and provider become two ordinary fields on the settings page (a destination that can grow, reached from the desktop, which survives the visit, with no picker component of its own); mode moves onto the composer as per-turn context (`chat_sdk.rs:47`, `gateway_picker.rs:291-296`) | A.6 |
 | 15 | U | Replace `#fail`'s terminal close with re-open, drive `openDesktop` from the committed `browser_desktop.phase` rather than the single-use `pending` flag, and enable "Allow desktop on demand" whenever the phase is not `inactive`/`running` so its existing same-mode `set_mode` republishes the phase (`desktop_policy.rs:93-94`) — no new method (`desktop-link.ts:161-168`, `session.ts:307-313`, `:427-441`, `DesktopSettings.svelte:125`, `:132`) — **read now**: whether to attach is a read of the phase, and a re-open re-reads the mount instead of resuming | A.2 browser one-shot, A.5 |
 | 16 | U | **read now**: render the composition as the per-blob `$state` spec the chat path already supports (`json_render_chat_canvas.rs:8-13`; reducer fields at `render-stream.ts:56-72`) so a rerender re-derives from state and `DesktopLink` stops being the holder of `#spec` (`desktop-link.ts:41`, `:195-199`); re-attach `attach()` as the `PixelViewport` fallback only if `$state` cannot carry window content (D.4) | B.3, D.3, C.3(4), D.4 |
 | 17 | U | Surface action failure instead of swallowing the encode throw (`desktop-link.ts:107-111`, `wire.ts:377`), and keep action payloads small enough to stay under 4096 until step 7 removes the socket from that path | C.2(2) |
-| 18 | U | Set `VITE_DESKTOP_ON_DEMAND_PRINCIPAL` for the container build, add it to the publish-time validation (`publish-op-web.sh:62`, `:67`) and to `.env.example`, restoring the principal/`view`/`start` gate and the revision-0 auto-init that the compiled bundle has lost (`session.ts:345-350`, `:324`) | A.5 |
+| 18 | U | **Remove the gate, do not set it**: drop `VITE_DESKTOP_ON_DEMAND_PRINCIPAL` from `hydrateDesktop` so the principal/`view`/`start` match stops deciding whether the canvas exists (`session.ts:324`, `:345-350`); the configure grant stays for what the settings page may do. Then hardcode the Gnoppix model as **one pending constant** at the provider/model resolution point once its API key arrives. Publishing needs no new env key (`publish-op-web.sh:62`, `:67` unchanged) | A.5 |
 | 19 | U | Make the desktop the homepage (**read now**: no once-only flag decides, the phase is consulted) — drop the `pending` one-shot so attach follows the committed phase whenever it is openable again (`session.ts:307-313`); render the canvas full bleed with `showingDesktop` as its content rather than as a branch against a landing panel (`Desktop.svelte:110`, `:230-246`, `.page`/`.canvas` at `:380-386`), keeping only `ChatDock` floating (`:416-434` become the drawer alone); let the drawer open closed — it already defaults to `min` (`:214`), so remove the `openChat || chat.open` promotion at `:220`; and give the container nav a path→canvas handoff so a menu name re-renders instead of doing nothing (`:202-211`, `ContainerChat.svelte:33`). Only after 1–18, since each of them is a gate on this (A.9) | A.9 |
 | 20 | B | Make profile and registry one set: shrink `PROFILE_JSON` to the registry's components plus the two the canvas withholds on purpose, and carry the offending `type` through the refusal — `CanvasCheck::NotInCatalog` gains the name, `rejected` prints it (`runtime_chat.rs:947-948`, `:1011-1013`, `:340`), and `turn_view::build` reports the dropped drawing instead of filtering it silently (`turn_view.rs:38-40`) — so an out-of-catalog element is refused by name, never blank (B.5) | B.5 |
 | 21 | U | **read now, tier 1**: build the host registry from the purposes in the index instead of `hostCatalog` (`Desktop.svelte:21-71`), taking each member and `props_schema` from its purpose (`threetched.rs:219-296` is the shape); the eleven local declarations then disappear | §0.2 tier 1, A.8 |
