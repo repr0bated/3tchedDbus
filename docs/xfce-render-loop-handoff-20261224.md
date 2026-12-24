@@ -582,7 +582,9 @@ the automatic attach and the removal of the second float, not either mechanism.
 
 Two separate gaps. Both are now proven. (The shell component is `Desktop.svelte` —
 renamed from `ChatCanvas.svelte`; the line numbers below are the pre-rename ones
-and may shift by the rename.)
+and may shift by the rename. **Provisional pending the SDK name check** — component
+names here are API, not arbitrary: AI SDK / chat SDK components and json-render
+exports, several of them previously guessed.)
 
 **Gap 1 — the pipeline reads no blob.** `build_spec`
 (`desktop_stream.rs:513-651`) composes the whole spec from three in-process
