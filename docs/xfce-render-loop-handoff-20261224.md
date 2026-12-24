@@ -30,15 +30,24 @@ It and the desktop touch at the one point that matters: **the desktop is what an
 installed system boots into**, so this document's purpose declaration and
 composition schema are part of that image's contract, not only of the browser's.
 
-**Two shapes exist besides this one, and neither is a desktop stream.** One is a
-plain web version, with no desktop at all. The other is a full Linux VPS running the
-3tched governance backend. Both are named here, neither is designed.
+**Four shapes exist, and only the last carries a desktop canvas.** All four are named
+here with one clause each; none of the first three is designed here.
 
-Two consequences follow, and they set the direction:
+| Shape | What it is |
+|---|---|
+| web | the same interface, no desktop at all |
+| full Linux VPS | the governance backend on its own machine |
+| subsidiary LXD container | a nested, subordinate workspace given its own identity and mount (`deploy/provisioning/31-provision-subsidiary.sh`, created admission-pending through the sealed `lxd` plugin) |
+| this one | the token-streamed desktop, the new pitch surface |
 
-- the interface must serve both with no desktop present — the web shape is this same
-  chat minus the canvas content, so nothing may come to depend on the canvas to
-  exist;
+What all four share is the whole rest of the stack: the interface, the chat stream,
+the mount, the identity. Only this shape adds a canvas, so **every repair step must
+keep the other three working** — nothing may come to depend on the canvas to exist.
+
+Two consequences set the direction:
+
+- the web shape is this same chat minus the canvas content, so nothing may depend on
+  the canvas to render at all;
 - the VPS shape is where the governance backend runs, which is why the desktop is a
   **view of a real session** and not an emulation.
 
@@ -845,8 +854,8 @@ Given that, the question is only whether the desktop's patches ride the same str
 as chat. Two names within this, kept apart on purpose: the **token path** is this
 stream, the demo — impressive, not scalable, and not to be optimised into; the
 **derived path** is the same views read from blob state, durable and what the repair
-steps build. `socket` below is a third thing and belongs to neither. (The web and VPS
-shapes are outside both names — scope, not transport.)
+steps build. `socket` below is a third thing and belongs to neither. (The web, VPS and
+subsidiary shapes are outside both names — scope, not transport.)
 
 The four reasons:
 
