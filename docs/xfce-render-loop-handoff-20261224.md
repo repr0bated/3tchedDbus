@@ -49,7 +49,10 @@ Every row of this document is decided by which tier it sits in.
 Nothing in this library forces a cache of blob content: the AI SDK is used only as
 a transport and a message list (`door-chat-http.ts:62-77` sends one turn, the
 `useChat` message array at `ChatPanel.svelte:128-163` is turn state, not a mirror
-of a blob). So tier 3 items are all candidates for deletion.
+of a blob). So tier 3 items are all candidates for deletion — except one that is
+already sentenced: **`config.toml` is deprecated outright.** It is ZeroClaw's own
+binary artifact, and the read must come from ZeroClaw itself through the
+`threetched` pass-through.
 
 ### 0.2 Where the drift already is, by tier
 
@@ -57,7 +60,25 @@ of a blob). So tier 3 items are all candidates for deletion.
 |---|---|---|
 | **1 — second schema** | `hostCatalog` + its eleven prop schemas authored in the shell (`ChatCanvas.svelte:21-71`); `xfceCatalog` as a second catalog and `xfce-registry.ts:9-17` as a second registry, with `xfce-catalog.ts:6-22` restating the desktop shapes that `build_spec` emits (`desktop_stream.rs:519-631`); `PROFILE_JSON` (`json_render_chat_canvas_contract.rs:9`) naming 23 components no registry implements (B.5); `SCHEMA-TAG-ROUTING-CODE.md` restating routing shape as prose, and duplicated verbatim under `docs/wiki/src/library/repo/` | must derive: from a purpose document, or from the owning blob once step 1 lands |
 | **2 — allowed** | the reducer's `FeedState.plugins` index (A.7) | keep; it holds the delivered schema, not a derivative |
-| **3 — cache** | ZeroClaw's `config.toml` mirror, which the picker both lists and selects against (`catalog_models` `gateway_picker.rs:47`, `read_config_document` `:52` → `selection_target` `:54`, `:301-333`, and the write path `:103`); `models_cache.json` (Dec 9) and the registry's `refreshed_at` (`2026-11-28T12:25:00Z`) | nothing forces them — the AI SDK caches no blob content (§0.1). `selection_target` validates against the config document when the blob would do; the cache and `refreshed_at` are how a dead id passed every check |
+| **3a — declared deprecated** | `config.toml`, ZeroClaw's own binary artifact. Nothing reads it in the picker today, but nothing reads the mount either: every picker call goes straight to the gateway over HTTP (`gateway_addr` → `config_request` → `GET /api/config…`, `gateway_chat.rs:70-80`) | must be read from ZeroClaw through the `threetched` pass-through, one typed method per call; the file is a copy by construction |
+| **3b — cache** | `models_cache.json` (Dec 9) and the registry's `refreshed_at` (`2026-11-28T12:25:00Z`) | nothing forces them (§0.1); they are how a dead id passed every check |
+
+Per picker call, exactly what reads a config document today — the reader to
+replace, method by method:
+
+| Call | Today | After |
+|---|---|---|
+| `PickerOptions` | `catalog_providers` → `GET /api/config/sections/providers.models` (`gateway_chat.rs:91-99`, called at `gateway_picker.rs:35`) | the pass-through answers |
+| `PickerModels` | `catalog_models` → `GET /api/config/catalog/models` (`gateway_chat.rs:101-121`, used at `gateway_picker.rs:47`) | the pass-through answers |
+| `PickerSelection` | reads the document to report what is stored (`read_config_document` `gateway_chat.rs:70-74`, used at `gateway_picker.rs:103`) | the pass-through answers — and it must say what ZeroClaw says, not a local record that happens to agree |
+| `PickerSelect` | `read_config_document` → `selection_target` (`gateway_picker.rs:52-54`, `:301-333`) | `selection_target` resolves against the pass-through's answer |
+
+No method returns the config document today: `PickerModelsOutput` carries only
+`provider`/`models`/`live` (`threetched.rs:78-84`) and `PickerOptionsOutput` only
+modes/providers/help/can_select (`:65-70`), while `selection_target` needs the
+per-alias `api_key`/`enabled`/`credential` fields (`:301-333`). So the read has to
+be exposed on the pass-through — a `PickerConfig`-shaped typed method answering
+what `/api/config` answers — and nothing below it may fall back to the file.
 
 Outside the tiers, still defects for other reasons: **waiting** — `POLL_INTERVAL`
 650 ms (`desktop_stream.rs:29`), credit windows (`wire.ts:152-154`,
@@ -874,7 +895,7 @@ What each step costs to take effect, so no step assumes one silently:
 | 17 | U | Make the desktop the homepage (**read now**: no once-only flag decides, the phase is consulted) — drop the `pending` one-shot so attach follows the committed phase whenever it is openable again (`session.ts:307-313`); render the canvas full bleed with `showingDesktop` as its content rather than as a branch against a landing panel (`ChatCanvas.svelte:110`, `:230-246`, `.page`/`.canvas` at `:380-386`), keeping only `ChatDock` floating (`:416-434` become the drawer alone); let the drawer open closed — it already defaults to `min` (`:214`), so remove the `openChat || chat.open` promotion at `:220`; and give the container nav a path→canvas handoff so a menu name re-renders instead of doing nothing (`:202-211`, `ContainerChat.svelte:33`). Only after 1–16, since each of them is a gate on this (A.9) | A.9 |
 | 18 | B | Make profile and registry one set: shrink `PROFILE_JSON` to the registry's components plus the two the canvas withholds on purpose, and carry the offending `type` through the refusal — `CanvasCheck::NotInCatalog` gains the name, `rejected` prints it (`runtime_chat.rs:947-948`, `:1011-1013`, `:340`), and `turn_view::build` reports the dropped drawing instead of filtering it silently (`turn_view.rs:38-40`) — so an out-of-catalog element is refused by name, never blank (B.5) | B.5 |
 | 19 | U | **read now, tier 1**: build the host registry from the purposes in the index instead of `hostCatalog` (`ChatCanvas.svelte:21-71`), taking each member and `props_schema` from its purpose (`threetched.rs:219-296` is the shape); the eleven local declarations then disappear | §0.2 tier 1, A.8 |
-| 20 | B | **read now, tier 3**: have `selection_target` run against the model blob rather than the config document (`gateway_picker.rs:52-60`, `:103`), and drop `models_cache.json` plus `refreshed_at` out of the select decision, so a stale cache cannot pass a dead id | §0.2 tier 3 |
+| 20 | B | **read now, tier 3a**: expose the config read on the pass-through — a typed `threetched` method answering what `/api/config` answers (`threetched.rs:298-330`, the four `picker_methods` decls are the pattern) — then move every picker call onto it: `catalog_providers` (`gateway_chat.rs:91-99`), `catalog_models` (`:101-121`), `read_config_document` (`:70-74`), so `selection_target` resolves against ZeroClaw's answer at `gateway_picker.rs:52-54` and `PickerSelection` reports what ZeroClaw says at `:103`. Then drop `models_cache.json` and `refreshed_at` out of the select decision (tier 3b) | §0.2 tier 3a/3b |
 | 21 | — | Delete the duplicate `SCHEMA-TAG-ROUTING-CODE.md` copy under `docs/wiki/src/library/repo/` and generate it from its source, so a routing shape is stated once | §0.2 tier 1 |
 
 After 1–21 the desktop socket carries pixels, cursor, credit and input only; reads
