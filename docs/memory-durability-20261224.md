@@ -153,3 +153,52 @@ corpus does not exist yet (G6), so the loop has no code material of its own.
 `--confirm-side-effects`. Non-root `sudo -n` inside the invoke script flaked once
 with the `no new privileges` sudo message; rerunning under `sudo -n` was
 deterministic.
+
+## The quadrant is not carried
+
+The defect from §5's G8, read in full. Read-only; nothing moved.
+
+**How Qdrant is supervised and where the path comes from.** Runit longrun
+`/etc/sv/qdrant/run` — `nft -f rest-block.nft` first, then
+`exec chpst -u qdrant:qdrant -o 65536 nice -n 5 /usr/local/bin/qdrant --config-path
+/etc/qdrant/config.yaml --disable-telemetry`, `cd /var/lib/qdrant` (pid 1447, `sv` since 97129 s).
+The path is config, not a unit argument: `/etc/qdrant/config.yaml:3-4`
+`storage_path: /var/lib/qdrant/storage`, `snapshots_path: /var/lib/qdrant/snapshots`. The same file
+ships as `deploy/qdrant-container-config.yaml:2` and `deploy/qdrant-repomix-local.yaml:2`;
+`enabled-services:42` carries the note. **The store is 4.8 GB, not 10.8 GB** (`du -sh`); the 10.8 GB
+in §5 is the whole 11-collection footprint. It sits on ext4 `/dev/mapper/3tched-3cz` — a plain
+directory, so no member of any send set, while the pool `3tched-pool` on `/dev/ublkb3` has 439.98 GiB
+unallocated.
+
+**What a move needs.** `btrfs subvolume create /var/lib/incus/storage-pools/3tched-pool/qdrant-vectors`
+(and `…/qdrant-snapshots`), `chown qdrant:qdrant`, mode 0755 — no idmap shift, Qdrant is a host user,
+not a guest. Then the two config lines change to the subvolume paths, and only then `sv restart qdrant`.
+For the send set the members must be named explicitly, for the same nested reason as every other
+member: a parent send omits a nested subvolume, so a set that names the root only backs up nothing —
+and each member needs its own `.complete`-style receipt so a partial copy is not mistaken for a set.
+
+**The migration, and its order.** Cross-filesystem, so no reflink: `rsync -aHAX --numeric-ids` while
+stopped, from the ext4 directory into the new subvolume. Safe order: (1) take a Qdrant snapshot over
+gRPC (`snapshots.create`; REST is blocked by `rest-block.nft`) as the rollback artifact; (2) `sv stop
+qdrant`; (3) copy; (4) `chown -R qdrant:qdrant` and verify file/point counts against the snapshot;
+(5) flip the two config lines; (6) `sv start qdrant` and verify the collection and point counts
+through gRPC; (7) only then delete the old directory. Do not copy a running Qdrant's files: RocksDB
+WAL and mmaps underneath a copy give a torn store.
+
+**Verdicts.** The plain directory is already a defect, not an accepted design (`is_current` for
+"plain directory is fine" — **0.92** against). (a) move the path now closes the gap fully **0.55**
+(band — a pool subvolume is sent, but only once it is in the set and receipted) and is risky **0.90**
+(service stop, cross-fs copy, ownership change on the live store). (b) leave it and add a copy to the
+set another way is low risk **0.23**, but a copy taken underneath the running service is not
+consistency-guaranteed unless it comes from a snapshot. (c) accept rebuild-from-Cozo alone covers
+**0.57** (band): Cozo holds the entries and their ids, so re-embedding is possible — but G9 shows
+nothing walks `memory_entries` to rebuild a lost point, and G7 shows the compliance corpus is not
+reproducible from the checkout, so (c) alone loses work today.
+
+**Recommendation. Before the 1st: (b) with a snapshot source — create a Qdrant snapshot over gRPC,
+`btrfs send`/rsync that snapshot file into a pool subvolume, and name that subvolume member in the
+send set. After the 1st: (a), in a window, following the seven steps above with the snapshot as
+rollback.** The model leaned (a) even before the 1st (0.55 vs 0.41) but split; the tiebreak is that
+(a) risks a service that must keep answering during a deploy while it only pays off once the member
+is in a receipted set, whereas (b) gets the vectors into the quadrant in minutes with the service up.
+Never (c) alone. `[UNVERIFIED]` steps 1 and 3-7 have not been run: no move performed.
