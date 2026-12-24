@@ -16,6 +16,10 @@ configured model id is stale for its provider, the gateway classifies the
 400 as non-retryable, and its fallback chain never runs. Any prompt fails
 identically, so the desktop never had a chance to be drawn.
 
+**Status (2026-12-24T13:29Z): the provider half is closed live; the render half
+is untouched.** A turn answers again on a live pair. No view can follow yet, for
+the two independent reasons below, so the symptom stands.
+
 Two independent breaks sit behind the symptom:
 
 1. **Deterministic, provider-level.** `[agents.dashboard]` is bound to
@@ -237,23 +241,46 @@ never carries the code, so a support ticket has to quote the wording.
 
 Live config, no source change, restores service:
 
-1. `GET /api/config/catalog/models?provider=custom` and repoint the stale bind.
-   `qwen3.6-35b-a3b` if salad lists it; otherwise the seed binding
-   `opencode.go_dashboard` / `glm-5.3-flash` (`threetched-runtime.toml:92-95`).
-   Apply through `PickerSelect` so `selection_target` (`gateway_picker.rs:301-336`)
-   and the confirm re-read (`:129-133`) hold.
-2. Drop `models_cache.json` and confirm a fresh `refreshed_at`; a Dec 9 cache
+1. **A select cannot fix a model on its own — understand the bind first.** A
+   `PickerSelect` names a *connection*, not a model: `selection_target`
+   (`gateway_picker.rs:301-336`) resolves `(family, model)` against
+   `providers.models.<family>.<alias>`, the sealed schema's `provider` enum
+   accepts only the bare family (`require_provider`, `:76-86`), and the
+   reference must be unique across that family. The live `/api/config` carries
+   exactly one `custom` connection, `salad_personal`, whose `model` is
+   `qwen3.5-35b-a3b`, which gives:
+
+   | attempt | result |
+   |---|---|
+   | `custom` + `qwen3.6-35b-a3b` | `BeforeEffect`: `no unique configured connection for this provider and model` |
+   | `opencode` + `glm-5.3-flash` | same — the id is shared by three `go_*` connections |
+   | `opencode` + `big-pickle` | select accepted, then provider `400`: `Model big-pickle isn't included in OpenCode Go` |
+
+   So pointing an agent at a *listed* id means editing the profile
+   (`providers.models.<family>.<alias>.model`), and a bare select only works for
+   a connection the profile already binds uniquely. Both a select and the
+   profile edit are consumed by the same confirm re-read (`:129-133`).
+2. The pair that actually resolved live: `opencode` + `deepseek-v4.1-flash`,
+   unique to `go_cp_route_deepseek_v41_flash`. Receipt and verification in
+   `## Outcome`.
+3. Drop `models_cache.json` and confirm a fresh `refreshed_at`; a Dec 9 cache
    plus a Nov 28 registry is what let a dead id pass every check.
-3. Restore `desktop-agent` and `op-web-entry` (`sv status` reports no service
-   directory on both). Without them `openDesktop` cannot link
-   (`app/session.ts:426-439`), `ownedLink` stays null, `showingDesktop` stays
-   false (`ChatCanvas.svelte:110`) and `DesktopFrame` never mounts.
-4. Add `[agents.ui_render]` to `deploy/config/threetched-runtime.toml` (26
+4. **`op-web-entry`: link it.** The definition exists both live
+   (`/etc/sv/op-web-entry`) and in the repo (`deploy/runit/op-web-entry/`); it
+   is simply unlinked and marked `down`. A symlink into
+   `/etc/runit/runsvdir/default` plus removing `down` is enough — no release.
+5. **`desktop-agent`: nothing to link.** No definition anywhere (`/etc/sv`,
+   `deploy/runit`, `deploy/seed`, installed release trees), so this needs a
+   release/appliance change. Until it lands, `open` has no producer to attach
+   at all: `openDesktop` cannot link (`app/session.ts:426-439`), `ownedLink`
+   stays null, `showingDesktop` stays false (`ChatCanvas.svelte:110`) and
+   `DesktopFrame` never mounts — even on a perfect turn.
+6. Add `[agents.ui_render]` to `deploy/config/threetched-runtime.toml` (26
    agents, none is `ui_render`) and bind it to a live profile.
 
 Source, in the order that reduces guessing fastest:
 
-5. **Legibility without a new abstraction.** In `gateway_chat.rs:1120-1128`
+7. **Legibility without a new abstraction.** In `gateway_chat.rs:1120-1128`
    read `frame["message"]` (or whatever bounded detail field the frame carries
    — `[UNVERIFIED]`; today only `code` is read) and keep it: add one
    `detail: Option<String>` to `TurnOutput` (`chat_sdk.rs:115-137`), copy it in
@@ -262,29 +289,70 @@ Source, in the order that reduces guessing fastest:
    prints it under the sentence. Keep `error_text` as the fallback and bound the
    detail so "no provider body" still holds (`.kiro/specs/zeroclaw-gateway-chat/design.md:263`,
    `:505`). Cost: one field, no new type.
-6. **Stop a dead id from reaching the wire.** In `binding()`
+8. **Stop a dead id from reaching the wire.** In `binding()`
    (`gateway_picker.rs:258-263`) or `target` (`gateway_chat.rs:539-570`), require
    the resolved model to appear in a live `catalog_models` answer (short TTL) and
    refuse with `picker agent unavailable`-style before the WS; make `select`
    (`:89-135`) use the live listing, not only `selection_target`.
-7. **Fallback.** Have the gateway retry the provider's other eligible models —
+9. **Fallback.** Have the gateway retry the provider's other eligible models —
    the bridge already computes that set (`eligible_models`,
    `gateway_picker.rs:144-161`) — instead of `attempt 1/3: non_retryable` dying
    the turn. Best paired with a distinct code.
-8. **Code refinement.** Send `MODEL_NOT_FOUND` (the trace already knows
+10. **Code refinement.** Send `MODEL_NOT_FOUND` (the trace already knows
    `model_not_found`) and add the arm in `error_text`
    (`gateway_chat.rs:1255-1267`) with its own sentence. Cheap, and it needs no
    detail field to be useful.
-9. **Render path.** Prepend `RENDER_REQUEST` for any mode asked to draw
+11. **Make a select persist to the runtime file (class: source).** The picker's
+    write is an in-memory write. `select` (`gateway_picker.rs:113-137`) calls
+    `put_agent_model_provider` (`threetched.rs:1022-1033`) → `put_config_prop`
+    (`:931-974`), a single `PUT /api/config/prop` that returns the body and
+    stops; the confirm at `:129-133` re-reads `/api/config`, which is the same
+    in-memory document. Nothing writes `config.toml` back and nothing reads the
+    digest. The file-write machinery exists but only on the other path:
+    `config_write_needs_reload` (`:866-869`) covers `config.set`/`config.patch`,
+    `identity_config_set` (`:905-921`) is the CLI form, and the persist check is
+    `config_toml_digest` (`:980-1002`) + `gateway_refresh_required`
+    (`:1006-1008`) + `reload_gateway_config` (`:1194-1200`). So the picker needs
+    to re-issue the write through the file path (or persist-then-reload) and
+    confirm by digest, not only by the in-memory re-read — a reload alone would
+    revert to the stale file. Live, until that lands: re-issue the same pair
+    through `config set`, then check `config.toml`.
+12. **Render path.** Prepend `RENDER_REQUEST` for any mode asked to draw
    (`gateway_chat.rs:196`), and stop suppressing `forma` guidance for `UiRender`
    (`forma.rs:28-31`). Make `list_components` return the chat profile's 62, not
    the whole sealed catalog (`json_render_methods.rs:155-161`), so the catalog
    and the validator agree.
-10. **Say when a view was dropped.** `turn_view::build` returns `None`/notice
+13. **Say when a view was dropped.** `turn_view::build` returns `None`/notice
     with no reason; carry "view rejected: <limit|component>" into the receipt
     text so a `Complete` turn is not silently canvas-less.
 
-## 7. Unverified
+## 7. Outcome (2026-12-24T13:29Z)
+
+The provider half is closed. Evidence, in order:
+
+- The live pair is now `opencode` / `deepseek-v4.1-flash` on the failing agent;
+  the `PickerSelect` receipt is `8f7f79e8-c6e1-4bf1-9c70-0c3273a4bbee`
+  (terminal `65c7f8df…`).
+- The `PickerSelection` re-read returns that same pair, so the write is
+  committed and visible to the next turn (`gateway_picker.rs:66-72`).
+- A real `chat_sdk.Turn` ("say ok") then completed: `status=complete`,
+  `model=deepseek-v4.1-flash`, 20 output tokens, no `PROVIDER_ERROR` and no
+  error chunk. The chat answers again.
+- **The repair is not durable.** After that successful select, `GET /api/config`
+  and `/var/lib/zeroclaw/config.toml:237` both still read
+  `model_provider = "custom.salad_personal"`; only the file mtime moved. The
+  picker state and the turn read `opencode`/`deepseek-v4.1-flash` because both
+  read the in-memory document, and the file is a mirror nothing re-derives
+  (§6.11). **A gateway restart reverts the workspace to the dead salad pair.**
+  Persistence of the file by the daemon on shutdown is `[UNVERIFIED]`.
+
+So §1–§5 hold as the account of the failure and §6.7–§6.13 as the remaining
+hardening. The render half is unchanged: no `desktop-agent` exists to attach
+(§6.5), and a render turn still cannot be reached or instructed (§3, §6.6,
+§6.12). None of this makes a frame appear yet, and §6.11 keeps today's fix from
+surviving a restart.
+
+## 8. Unverified
 
 - Which agent alias the two failed turns used (`dashboard` is the config
   evidence and the ordinary-mode route, `runtime_chat.rs:646-650`; not proven
@@ -292,5 +360,8 @@ Source, in the order that reduces guessing fastest:
 - Whether the live config has `[agents.ui_render]` (absent from the seed only).
 - Which field, if any, the `/ws/chat` error frame carries besides `code`.
 - The exact duplicate-render mechanism for the repeated sentence.
-- Whether salad currently lists `qwen3.6-35b-a3b`.
+- Whether salad currently lists `qwen3.6-35b-a3b` (the earlier `model_not_found`
+  makes a rename likely, not proven).
+- Whether `big-pickle` is meant to be reachable at all, or is a stale
+  `opencode` suggestion.
 - The daemon's cache-refresh trigger and interval.
