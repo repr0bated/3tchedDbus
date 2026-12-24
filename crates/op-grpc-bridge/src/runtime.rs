@@ -540,9 +540,10 @@ impl RuntimeError {
         self.guard = Some(guard);
         self
     }
-    fn proves_before_effect(&self, operation_id: Uuid, nested_dispatch: bool) -> bool {
-        self.kind == ErrorKind::BeforeEffect
-            && !nested_dispatch
+    /// Nothing the wrapper recorded can stand for an effect: no nested dispatch,
+    /// no observation, no additional projection, no second operation.
+    fn no_effect_evidence(&self, operation_id: Uuid, nested_dispatch: bool) -> bool {
+        !nested_dispatch
             && self.observed.is_none()
             && self.additional.is_empty()
             && self.related_operation_ids.is_empty()
@@ -550,6 +551,15 @@ impl RuntimeError {
                 .operation_id
                 .as_deref()
                 .is_none_or(|id| Uuid::parse_str(id).is_ok_and(|id| id == operation_id))
+    }
+    fn proves_before_effect(&self, operation_id: Uuid, nested_dispatch: bool) -> bool {
+        self.kind == ErrorKind::BeforeEffect && self.no_effect_evidence(operation_id, nested_dispatch)
+    }
+    /// A typed denial is a refusal, not an unknown outcome: it keeps its kind
+    /// and its own message, and reaches the caller instead of the disclosure
+    /// string. Safe only while nothing recorded can stand for an effect.
+    fn proves_refusal(&self, operation_id: Uuid, nested_dispatch: bool) -> bool {
+        self.is_denied() && self.no_effect_evidence(operation_id, nested_dispatch)
     }
     pub(crate) fn at_operation(mut self, operation_id: Uuid) -> Self {
         let id = operation_id.to_string();
@@ -1833,6 +1843,7 @@ impl Runtime {
                 );
                 let nested = execution.nested_after(dispatch_index);
                 let before_effect = error.proves_before_effect(operation_id, !nested.is_empty());
+                let refused = error.proves_refusal(operation_id, !nested.is_empty());
                 let mut updates = std::mem::take(&mut error.additional);
                 if let Some((state, scope)) = error.observed.take() {
                     updates.push(BackendProjection {
@@ -1845,7 +1856,7 @@ impl Runtime {
                 }
                 // Empty observations are not evidence of no effect: a wrapper
                 // may have already committed a nested operation.
-                let recorded = if before_effect {
+                let recorded = if before_effect || refused {
                     self.core().fail_operation_before_effect_with_updates(
                         &operation,
                         UnsupportedBeforeEffect::new(
@@ -1859,9 +1870,14 @@ impl Runtime {
                         .outcome_unknown_with_updates(&operation, updates)
                 };
                 drop(publication);
-                if before_effect && recorded.is_ok() {
-                    error.kind = ErrorKind::FailedBeforeEffect;
-                    error.message = "method_failed_before_effect".into();
+                if (before_effect || refused) && recorded.is_ok() {
+                    // The owner's own refusal before effect keeps its own kind
+                    // and message; a plain before-effect error takes the
+                    // canonical refused-before-effect name.
+                    if !refused {
+                        error.kind = ErrorKind::FailedBeforeEffect;
+                        error.message = "method_failed_before_effect".into();
+                    }
                 } else {
                     error.kind = ErrorKind::Unknown;
                     error.message = "method_outcome_unknown".into();

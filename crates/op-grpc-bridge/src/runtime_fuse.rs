@@ -2637,9 +2637,9 @@ fn runtime_error(error: &RuntimeError, operation: uuid::Uuid) -> CallError {
     } else if error.is_pending_confirmation() {
         CallError::Refused(format!("{error}; not executed; operation_id={operation}"))
     } else if error.is_denied() {
-        CallError::Refused(format!(
-            "method admission refused; operation_id={operation}"
-        ))
+        // A typed denial carries the owner's own words, which are static text:
+        // "wrong mode" must not read like "store down".
+        CallError::Refused(format!("{}; operation_id={operation}", error.message))
     } else if error.failed_before_effect() {
         CallError::Unsupported(format!(
             "method_failed_before_effect; operation_id={operation}"
