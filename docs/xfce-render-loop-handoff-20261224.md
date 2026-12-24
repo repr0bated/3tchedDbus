@@ -399,9 +399,11 @@ ours, the pass-through blob is not.
 ### A.9 The desktop is the homepage, not a page you navigate to
 
 The canvas **is** the interface, and the chatbot renders it. There is no
-gallery-first page: the canvas fills the browser, the chatbot is a drawer floating
-over it, and the desktop is simply the canvas's first content. Everything below is
-measured against that.
+gallery-first page and, after the one load, no document: the shell is fetched once
+from the door's `/` and every rendered view arrives as stream chunks (D.3). The
+canvas fills the browser, the chatbot is a drawer floating over it, and the desktop
+is simply the shell's first canvas — mounted with the drawer closed. Everything
+below is measured against that.
 
 The layers, as built: the canvas owns the viewport and the drawer is the only
 floating thing over it — `ChatDock` is `position: fixed; z-index: 6`
@@ -790,15 +792,29 @@ terminal failure. Concretely:
   frame carries none (`desktop_wire.rs:428`), so the browser cannot tell which
   schema an element belongs to or whether it is stale.
 
-### D.3 Why the patches must ride the committed derivation
+### D.3 The stream *is* the delivery, and why the patches must ride it
+
+There is one page load and then no documents. The browser gets the shell once from
+the door's `/`, and everything after that arrives as tokens on the AI SDK stream:
+`DefaultChatTransport` posts one turn (`door-chat-http.ts:62-77`) to `/api/chat`
+(`container_ui_door.rs:1697-1700` → `chat_turn`, `:1207-1275`), which is the SSE
+consumer of `render_turn`; the turn's progress is published by the turn itself
+through `chat_stream` (`gateway_chat.rs:172` `open_turn`, read back at
+`container_ui_door.rs:1516`). The picker chooses only which provider and model that
+stream runs on — it chooses no route and no page. The desktop being "homepage"
+therefore means the shell's first canvas (A.9), not a URL.
+
+Given that, the question is only whether the desktop's patches ride the same stream
+as chat:
 
 1. The committed derivation is the only thing already re-read and re-authorized
    per publication (`container_ui_door.rs:994-1001`, `:999`), so re-deriving
    after any failed wait in A.1 is a **read**, not a reconnect.
 2. The mount already keys truth by generation and hash, so a re-derivation is
    idempotent and dedupable; a byte pump has no way to express "same state".
-3. Two planes means two orderings of one screen. Whichever wins is arbitrary,
-   and only one of them (the committed one) can prove what it showed.
+3. Two planes means two orderings of one screen, and only one of them (the committed
+   one) can prove what it showed. It also means the desktop stops when the stream
+   stops, on a connection nothing else on the page needs.
 4. The identity requirement is already satisfied there: the frame is the blob's
    own projection under the pin checked at `source.rs:42-75`, and it never
    leaves the mount. A patch built from `wmctrl` text has no blob behind it at
@@ -822,9 +838,11 @@ pixels a user ever sees are the per-window JPEG `PixelViewport` data URLs, produ
 on demand by the `refreshPixelViewport` action (`desktop_stream.rs:766-772`).
 
 The two halves of the old design are each half-connected: the composition plane is
-json-render and blob-less (B.1), the pixel plane is blob-independent but
-unrendered. It is not free — tile records are still credit-counted and still
-enforce the 512 KiB uncredited window (`wire.ts:152-154`, `desktop_wire.rs:440-448`),
+json-render and blob-less (B.1), the pixel plane is blob-independent but unrendered —
+and both are fed by a socket separate from the stream that already delivers
+everything else (D.3). It is not free — tile records are still credit-counted and
+still enforce the 512 KiB uncredited window (`wire.ts:152-154`,
+`desktop_wire.rs:440-448`),
 so tile traffic nobody draws can exhaust credit, and because no `presented` frame
 is ever sent — both send sites are `#publishIfReady` (`desktop-link.ts:155-158`)
 and `attach` (`:81-85`), and both need a canvas — the client's
