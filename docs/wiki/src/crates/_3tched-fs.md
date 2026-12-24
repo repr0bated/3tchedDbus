@@ -7,7 +7,7 @@
 | Path | `crates/_3tched-fs` |
 | Package | `_3tched-fs` |
 | Workspace member | yes |
-| Source lines | 23145 |
+| Source lines | 23153 |
 | Entry | `crates/_3tched-fs/src/lib.rs` |
 
 ## Crate documentation
