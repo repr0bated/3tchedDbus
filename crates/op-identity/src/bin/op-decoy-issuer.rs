@@ -24,6 +24,9 @@
 //! `mkdrt` link is retired); the decoy's `10.0.0.1` VIP reaches the host over
 //! the WARP/Xray leg.
 
+#[path = "op-decoy-issuer/private_registration_cli.rs"]
+mod private_registration_cli;
+
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::Command;
@@ -751,6 +754,12 @@ fn issue_perspective() -> Result<()> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("prepare-private-registration") {
+        let request = arg("--request-id").context("--request-id required")?.parse::<uuid::Uuid>()?;
+        let store = PathBuf::from(arg("--store").context("--store required")?);
+        let kek = PathBuf::from(arg("--kek-file").context("--kek-file required")?);
+        return private_registration_cli::prepare(request, &store, &kek);
+    }
     if std::env::args().nth(1).as_deref() == Some("issue-identity") {
         return issue_identity();
     }

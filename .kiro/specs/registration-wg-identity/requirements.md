@@ -6,9 +6,11 @@
 
 Replace email-linked registration and the upstream generation, custody and authorization of a WireGuard (WG) identity with a privacy-preserving, crypto-agile issuance flow. The container remains the identity; the WG public key remains its sole required public identity. Once minted, the existing SealedId/SID1, principal, session, genesis, signed issuer envelope, sled, grants, capability, transport and container provisioning workflows MUST continue to function using their existing contracts. This is an issuance-boundary delta, not a new identity system.
 
+**Owner clarification (2026-12-24): ordinary WireGuard client remains the login method. Deliver its derived login configuration via a protected, expiring one-time download link instead of email.** The server-held identity root stays encrypted; the distinct derived X25519 peer key and PSK are login-purpose credentials mapped to the original WG public identity by the Decoy. No custom VPN client or separate personal identity.
+
 **Owner clarification (2026-12-24): there are no existing registered users or registration data to migrate.** V1 is fresh registration only. There is no backfill, legacy-user data conversion, existing-user key transfer, or customer recovery migration. Preserve already working internal identities and sealed-identity consumers; source compatibility is not a data migration.
 
-The design separates **identity** (stable WG public key), **authentication** (one derived login key), **signing** (one derived signing/perspective key), and **authorization** (current grants and account state). Directory participation and identity recovery are opt-in. Being able to deterministically derive keys does not imply that a user can recover them, or that payment, suspension, or a temporary grant changes their identity.
+The design separates **identity** (stable WG public key), **authentication** (one derived WireGuard login peer key and PSK), **signing** (one derived signing/perspective key), and **authorization** (current grants and account state). Directory participation and identity recovery are opt-in. Being able to deterministically derive keys does not imply that a user can recover them, or that payment, suspension, or a temporary grant changes their identity.
 
 ### Source baseline and seam
 
@@ -54,7 +56,7 @@ The new secret state and authorization decision precede the minting boundary; th
 
 1. WHEN a WG private root is generated THEN it SHALL be stored in an authenticated encrypted server-side store, bound to its canonical public key and version using approved AEAD, independent server-held wrapping-key protection and unique/authenticated nonce handling. Plaintext lifetime, memory handling and crash behavior SHALL be minimized without mandating RAM-only storage or an HSM.
 2. WHEN the identity service loads the root THEN it SHALL authenticate the envelope and rederive/verify the public key; wrong keys, malformed, truncated, copied-to-other-identity, or rolled-back records SHALL fail closed.
-3. WHEN performing operation, backup, logging, errors, config generation or credential issuance THEN the system SHALL NOT expose WG private material, KDF seeds, wrapping keys, login private material or unsealed secret records to external clients, ordinary schema state, receipts, Qdrant, SHM publications or diagnostics. Secret types SHALL not be printable through default debug formatting.
+3. WHEN performing operation, backup, logging, errors, config generation or credential issuance THEN the system SHALL NOT expose WG private material, KDF seeds, wrapping keys, unsealed secret records to external clients, ordinary schema state, receipts, Qdrant, SHM publications or diagnostics. Secret types SHALL not be printable through default debug formatting. The derived client login key and PSK may be delivered only in the authorized protected WireGuard configuration download.
 4. WHEN encrypted portability is later authorized THEN it SHALL move a versioned authenticated encrypted bundle to a trusted destination, never plaintext root export. Ordinary server-only custody remains the default.
 5. IF the secret store or key service is unavailable THEN admission and derivation that require it SHALL fail closed. No temporary unencrypted file, hard-coded key, emergency bypass or silent replacement.
 
@@ -78,10 +80,10 @@ The new secret state and authorization decision precede the minting boundary; th
 #### Acceptance Criteria
 
 1. WHEN a key is minted or rotated THEN the existing trusted issuer SHALL bind its public key, purpose, algorithm version, generation and stable WG identity in an authenticated, canonical record; derived public keys and free-form request parameters alone SHALL NOT establish identity authority.
-2. WHEN verifying login THEN require a fresh, expiring, one-use challenge bound to the correct verifier, protocol, session and generation; reject replay, substituted public keys, ambiguous serialization, wrong purpose and stale generation.
+2. WHEN verifying login THEN use the existing Decoy's kernel-verified WireGuard peer with the current derived login public key and configured PSK, resolve the active authenticated peer-to-root binding, and hand the stable root public key to existing issuer functions. Deny absent, mismatched, revoked or stale bindings. Preserve short-lived OIA1 and existing route lease/session checks. No custom signature challenge is required for ordinary WireGuard-client login.
 3. WHEN a server-held signing service acts for a requester THEN the service SHALL first validate caller/session authority and exact granted operation; no arbitrary signing oracle, trust in an unsigned identity header, implicit administrator permission or authorization by possession of the server's key.
 4. WHEN signing application/ledger data THEN the existing authoritative input framing/evidence semantics SHALL remain intact. Signing is bounded to approved purposes and canonical data; legacy receipts remain independently verifiable. No private root material belongs in a credential or receipt.
-5. WHEN a remote client connects THEN it SHALL authenticate through the approved login/transport proof, without obtaining the server-held root. A remote WG peer may need its own transport credential; it must not replace the container's sole public WG identity or require an extra personal identifier. Establish which endpoint owns the server-held WG key during design.
+5. WHEN a remote client connects THEN it SHALL authenticate through the approved login/transport proof, without obtaining the server-held root. The ordinary WireGuard peer uses the login-purpose X25519 private derivative and separate PSK subcomponent, supplied via a one-time config link, not the server-held WG identity root. It never becomes a separate principal.
 
 ### Requirement 5 — Unchanged downstream sealed identity contract
 
@@ -129,7 +131,7 @@ The new secret state and authorization decision precede the minting boundary; th
 #### Acceptance Criteria
 
 1. IF the exclusive WG private root is the only secret THEN the design SHALL explicitly document that recovery of the WG scalar permits reproduction of all solely derived keys even if ML-DSA is used. Do not equate stronger downstream primitives with PQ protection of an exposed trust root.
-2. WHEN issuing new identities THEN use the owner-approved independent protected random secret and pre-established PQ trust anchor to protect the two derived purposes while retaining the same WG public identity. The new secret is not a user identifier or additional mandatory user credential. Use a reviewed deterministic derivation, standardized ML-DSA (FIPS 204) or other explicitly approved standardized signature suite, authenticated pre-compromise binding and enforceable no-downgrade policy.
+2. WHEN issuing new identities THEN use the owner-approved independent protected random secret and pre-established PQ trust anchor to protect the two derived purposes while retaining the same WG public identity. The new secret is not a user identifier or additional mandatory user credential. Use a reviewed deterministic derivation, standardized ML-DSA (FIPS 204) for signing or other explicitly approved standardized signature suite, authenticated pre-compromise binding and enforceable no-downgrade policy.
 3. WHEN supporting a hybrid proof THEN require every mandated component rather than accepting classical-only fallback; algorithm/version, purpose and generation must be authenticated. A compromised classical enrollment key must not alone authorize a PQ rebind. No existing fixed-format SID1 bytes are changed to carry these proofs.
 4. WHEN network confidentiality or authenticated key establishment is assessed THEN distinguish the native WG X25519 protocol from an independently authenticated ML-KEM (FIPS 203) PSK augmentation. The cited WG integration draft is not a finalized transport standard. Any transport upgrade is separately scoped and shall not be implied by the signing/identity change.
 5. WHEN considering the December 2026 cryptographic announcements THEN use them to justify crypto-agility and migration, not assert a demonstrated practical break of Curve25519. No novel cryptography, unaudited custom algorithms, or unsupported security claims.
@@ -151,7 +153,7 @@ The new secret state and authorization decision precede the minting boundary; th
 
 1. **PQ trust root (approved 2026-12-24):** Mix an independent 256-bit server-side random secret into the derivation; WG stays the sole public identity. Retain exclusive-WG security limitation in the threat model.
 2. **Signing compatibility:** Can the rotated signing derivative continue using the existing perspective Ed25519/PKB1 path, retaining historical bindings, with versioned PQ proofs only at the authorization/signing boundary? A wider signature-format migration requires explicit approval; SID1/genesis/principal are not to change.
-3. **Registration bootstrap and directory recovery:** Confirm the existing authorized issuance/transport boundary and the separately verified opt-in recovery policy for the proposed flow. Neither an additional personal identity nor email is required; no recovery workflow is guaranteed.
+3. **Registration bootstrap and directory recovery:** Use the existing authorized issuer/transport boundary; deliver the login config by one-time download, not email. Separately verified opt-in recovery remains optional. Neither an additional personal identity nor email is required; no recovery workflow is guaranteed.
 
 ## Out of Scope
 

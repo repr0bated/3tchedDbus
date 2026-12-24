@@ -3,6 +3,8 @@
 //! Centralize WireGuard key generation and magic-link token creation so
 //! web/API layers can reuse a single identity implementation.
 
+pub mod private;
+
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use rand::Rng;
 use rand::distributions::Alphanumeric;
