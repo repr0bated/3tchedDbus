@@ -85,7 +85,6 @@ struct OpenFile {
     waiters: Vec<PendingReply>,
     _target_guard: Option<TargetGuard>,
     bound_call: Option<Box<dyn BoundLocalCall>>,
-    desktop_paired: bool,
     desktop: Option<DesktopExchange>,
     /// The operation this descriptor submitted, fixed before dispatch so a
     /// read while it runs can name it to the hosting executor.
@@ -100,17 +99,6 @@ impl OpenFile {
     fn desktop_open(&self) -> bool {
         matches!(&self.node.kind, NodeKind::CallFile { plugin_id, method }
             if dispatch::desktop_open(plugin_id, method))
-    }
-
-    fn desktop_pairable(&self) -> bool {
-        self.desktop_open()
-            && self.access == libc::O_RDWR
-            && !self.desktop_paired
-            && !self.running
-            && !self.dirty
-            && self.bytes.bytes.is_empty()
-            && self.completed.is_none()
-            && self.bound_call.is_none()
     }
 
     fn check(&self, ino: u64, uid: u32, write: bool) -> Result<(), i32> {
@@ -768,7 +756,6 @@ impl TypedFuse {
                 bytes,
                 dirty,
                 bound_call: None,
-                desktop_paired: false,
                 desktop: None,
                 operation: None,
                 progress_authorized: None,
@@ -1524,13 +1511,6 @@ impl Filesystem for TypedFuse {
         if cmd == crate::mounted::provider::BIND {
             match self.bind_provider(ino, fh, request.uid(), flags, in_data, out_size) {
                 Ok(()) => reply.ioctl(0, &[]),
-                Err(error) => reply.error(error),
-            }
-            return;
-        }
-        if cmd == crate::mounted::PAIR_DESKTOP {
-            match self.pair_desktop(ino, fh, request.uid(), flags, in_data, out_size) {
-                Ok(challenge) => reply.ioctl(0, challenge.as_bytes()),
                 Err(error) => reply.error(error),
             }
             return;
@@ -2410,18 +2390,10 @@ mod tests {
         let mut file = fs.open_files[&fh].lock();
         let ino = file.node.ino;
         assert!(file.check(ino, fs.uid, true).is_ok());
-        assert!(!file.desktop_pairable());
         file.node.kind = NodeKind::CallFile {
             plugin_id: "browser_desktop".into(),
             method: "open".into(),
         };
-        assert_eq!(file.check(ino, fs.uid, true), Err(EACCES));
-        assert!(file.desktop_pairable());
-        file.dirty = true;
-        assert!(!file.desktop_pairable());
-        file.dirty = false;
-        file.desktop_paired = true;
-        assert!(!file.desktop_pairable());
         assert_eq!(file.check(ino, fs.uid, true), Err(EACCES));
     }
 
@@ -2822,7 +2794,6 @@ mod tests {
         assert!(matches!(fs.desktop_call_ioctl(
             ino, fh, uid, crate::mounted::desktop::CONFIRM, &proof, 0,
         ), Err(EBADF)));
-        assert!(matches!(fs.pair_desktop(ino, fh, uid, 0, &[1; 16], 16), Err(EBADF)));
         let (reply, result) = reply();
         fs.submit(ino, fh, uid, reply, false);
         assert_eq!(result.recv().unwrap(), EBADF);

@@ -40,8 +40,6 @@ pub const CANCEL_CALL_IOCTL: u32 = ((b'3' as u32) << 8) | 0x42;
 // Linux _IOR and _IOWR with a single 16-byte challenge. These never enter
 // method arguments, progress, diagnostic text or the receipt.
 const ID_IOCTL: u32 = (16 << 16) | ((b'3' as u32) << 8);
-pub(super) const BEGIN_DESKTOP: u32 = (2 << 30) | ID_IOCTL | 0x50;
-pub(super) const PAIR_DESKTOP: u32 = (3 << 30) | ID_IOCTL | 0x51;
 pub(super) const BIND_DESKTOP: u32 = (3 << 30) | ID_IOCTL | 0x52;
 
 fn exchange_id(file: &File, command: u32, input: uuid::Uuid) -> std::io::Result<uuid::Uuid> {
@@ -896,9 +894,16 @@ impl MountedNamespace {
         let stream = carrier.file.upgrade().context("browser carrier already closed")?;
         let stream = stream.get_ref();
         ensure!(fd_mount_id(stream)? == self.mount_id, "desktop carrier mount changed");
-        let challenge = exchange_id(stream, BEGIN_DESKTOP, uuid::Uuid::nil())?;
-        let response = exchange_id(&file, PAIR_DESKTOP, challenge)?;
-        let operation = exchange_id(stream, BIND_DESKTOP, response)?;
+        let handle = file.as_raw_fd();
+        // SAFETY: the command reads the call descriptor number from the
+        // first eight bytes of the mutable 16-byte buffer and writes the
+        // operation ID back into it.
+        let mut buffer = handle.to_le_bytes().to_vec();
+        buffer.resize(16, 0);
+        if unsafe { libc::ioctl(stream.as_raw_fd(), BIND_DESKTOP as libc::c_ulong, buffer.as_mut_ptr()) } != 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        let operation = uuid::Uuid::from_bytes(buffer.try_into().map_err(|_| anyhow::anyhow!("desktop bind ioctl returned short operation id"))?);
         self.verify_binding()?;
         Ok(DesktopCall { namespace: self, file, operation, declaration })
     }
