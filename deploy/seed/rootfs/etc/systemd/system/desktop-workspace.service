@@ -1,0 +1,11 @@
+[Unit]
+Description=Managed guest desktop
+[Service]
+Type=exec
+User=gnoppix
+PAMName=desktop-workspace
+WorkingDirectory=/etc/X11
+NoNewPrivileges=no
+Restart=no
+Environment=XDG_SESSION_TYPE=x11 XDG_SESSION_CLASS=user XDG_SESSION_DESKTOP=xfce PATH=/usr/bin:/bin DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1000/bus
+ExecStart=/usr/bin/startx /usr/bin/startxfce4 -- /usr/lib/xorg/Xorg -nolisten tcp -config opdbus-desktop.conf

@@ -112,7 +112,7 @@ while read -r mode type oid path; do
     deploy/seed/rootfs/*)
       rel=${path#deploy/seed/rootfs/}
       case $rel in
-        etc/op-dbus/env/no-proxy|etc/op-dbus/env/ssl-cert-file|etc/profile.d/op-dbus-env.sh|etc/resolv.conf|etc/systemd/system/*.service|etc/systemd/system/*.service.d/10-fuse-first.conf|etc/sysusers.d/opdbus.conf|etc/tmpfiles.d/opdbus-*.conf|usr/share/dbus-1/system.d/desktop-agent.conf|usr/local/libexec/op-dbus/guest-env|usr/local/libexec/op-dbus/nextdns-run|usr/local/libexec/op-dbus/door-tls-init) ;;
+        etc/op-dbus/env/no-proxy|etc/op-dbus/env/ssl-cert-file|etc/profile.d/op-dbus-env.sh|etc/resolv.conf|etc/pam.d/desktop-workspace|etc/systemd/system/*.service|etc/systemd/system/*.service.d/10-fuse-first.conf|etc/sysusers.d/opdbus.conf|etc/tmpfiles.d/opdbus-*.conf|usr/share/dbus-1/system.d/desktop-agent.conf|usr/local/libexec/op-dbus/guest-env|usr/local/libexec/op-dbus/nextdns-run|usr/local/libexec/op-dbus/door-tls-init) ;;
         *) fail 'unexpected guest template path';;
       esac;;
     *) fail 'unrecognized template';;
@@ -150,6 +150,11 @@ grep -qxF 'ExecStart=/usr/local/libexec/op-dbus/nextdns-run' "$units/nextdns.ser
 # it after Prepare; it is never enabled at boot.
 grep -qxF 'ExecStart=/usr/local/libexec/op-dbus/bin/op-grpc-bridge desktop-agent' "$units/desktop-agent.service"
 grep -qxF 'BusName=org.opdbus.DesktopAgent1' "$units/desktop-agent.service"
+# The session the agent attaches to. Same on-demand rule: the door starts it
+# after Prepare, so it is never enabled at boot.
+grep -qxF 'ExecStart=/usr/bin/startx /usr/bin/startxfce4 -- /usr/lib/xorg/Xorg -nolisten tcp -config opdbus-desktop.conf' "$units/desktop-workspace.service"
+grep -qxF 'PAMName=desktop-workspace' "$units/desktop-workspace.service"
+grep -qxF 'session required pam_systemd.so' "$R/etc/pam.d/desktop-workspace"
 grep -qF '<allow own="org.opdbus.DesktopAgent1"/>' "$R/usr/share/dbus-1/system.d/desktop-agent.conf"
 grep -qxF 'nameserver 127.0.0.1' "$R/etc/resolv.conf"
 grep -qxF 'nameserver 127.0.0.2' "$R/etc/resolv.conf"
