@@ -7,6 +7,8 @@ mod adapter;
 pub(crate) mod agent;
 #[path = "desktop_launch.rs"]
 mod launch;
+#[path = "desktop_stream.rs"]
+pub(crate) mod stream;
 pub(crate) use adapter::{NativePeer, Protocol};
 use adapter::Process;
 

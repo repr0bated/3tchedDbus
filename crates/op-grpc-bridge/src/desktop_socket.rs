@@ -3,7 +3,6 @@
 
 use std::{
     future::Future,
-    io::ErrorKind,
     sync::{Arc, atomic::{AtomicBool, Ordering}},
     time::Duration,
 };
@@ -24,10 +23,11 @@ use tokio_tungstenite::{
     tungstenite::{Message, handshake::derive_accept_key, protocol::Role},
 };
 
+use _3tched_fs::mounted::DesktopPhase;
 use crate::{
     container_ui::WorkspaceOrigin,
     desktop_wire::{Display, Limits, PROTOCOL, State, Tab, Wire},
-    desktop_workspace::agent::{self, Attachment, OpenEnd},
+    desktop_workspace::{agent::{self, Attachment, OpenEnd}, stream},
     tls_door::{ConnectionShutdown, MountedBrowser},
 };
 
@@ -82,8 +82,8 @@ impl Drop for CancelOnDrop {
     }
 }
 
-/// Bind the upgraded carrier to `browser_desktop.open`, and hand the guard
-/// to the agent only after Prepare. No frame is encoded on this path.
+/// Bind the upgraded carrier to `browser_desktop.open`, hand the guard to the
+/// agent after Prepare, and bridge SpecStream JSON Patches and catalog actions.
 pub(super) async fn serve(mut socket: Socket, browser: MountedBrowser, limits: Limits) {
     let mut wire = Wire::new(limits);
     if report(&mut socket, &mut wire, State::Starting).await.is_err() {
@@ -103,7 +103,7 @@ pub(super) async fn serve(mut socket: Socket, browser: MountedBrowser, limits: L
     let worker = tokio::task::spawn_blocking(move || call.submit_until(&flag));
     let end = agent::handoff(
         guard,
-        agent::prepare_deadline(opened),
+        opened,
         async move { worker.await.context("desktop open worker lost")? },
         async |attachment| hold(&mut socket, &mut wire, attachment).await,
     ).await;
@@ -122,7 +122,10 @@ async fn report(socket: &mut Socket, wire: &mut Wire, state: State) -> Result<()
 }
 
 async fn hold(socket: &mut Socket, wire: &mut Wire, attachment: Attachment<'_>) -> anyhow::Result<()> {
-    let mut byte = [0u8; 1];
+    if report(socket, wire, State::Ready).await.is_err() {
+        return Ok(());
+    }
+    let mut out = Vec::new();
     loop {
         tokio::select! {
             biased;
@@ -130,16 +133,27 @@ async fn hold(socket: &mut Socket, wire: &mut Wire, attachment: Attachment<'_>) 
                 match incoming {
                     Some(Ok(message)) => match wire.decode(&message) {
                         Ok(Tab::Disconnect) | Err(_) => return Ok(()),
+                        Ok(Tab::Action(payload)) => {
+                            let phase = attachment.guard.status()?.phase;
+                            let allowed = phase == DesktopPhase::ActiveControl
+                                || (phase == DesktopPhase::ActiveView && stream::is_readonly_action(&payload));
+                            if allowed && payload.len() <= stream::MAX_IPC_PAYLOAD {
+                                stream::write_frame(attachment.channel, stream::TAG_ACTION, &payload).await?;
+                            }
+                        }
                         Ok(_) => {}
                     },
                     _ => return Ok(()),
                 }
             }
-            ready = attachment.channel.readable() => {
-                ready?;
-                match attachment.channel.try_read(&mut byte) {
-                    Err(error) if error.kind() == ErrorKind::WouldBlock => {}
-                    _ => return Ok(()),
+            frame = stream::read_frame(attachment.channel) => {
+                match frame? {
+                    Some((stream::TAG_PATCH, payload)) => {
+                        wire.encode(0, Display::Patch(&payload), &mut out)?;
+                        socket.send(Message::Binary(std::mem::take(&mut out))).await?;
+                    }
+                    Some(_) => {}
+                    None => return Ok(()),
                 }
             }
         }

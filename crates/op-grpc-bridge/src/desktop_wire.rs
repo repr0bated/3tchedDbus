@@ -119,6 +119,8 @@ pub(crate) enum Display<'a> {
     },
     Focus { accepted: bool, focus: u32 },
     Ping { challenge: u32, acknowledged: u32 },
+    /// RFC 6902 JSON Patch batch (UTF-8 JSON) updating the json-render desktop spec.
+    Patch(&'a [u8]),
 }
 
 #[derive(Clone, Copy)]
@@ -157,6 +159,8 @@ pub(crate) enum Tab {
     Input { focus: u32, frame: u32, events: Events },
     Pong(u32),
     Disconnect,
+    /// Structured json-render catalog action invocation (UTF-8 JSON).
+    Action(Vec<u8>),
 }
 
 #[derive(Default, Clone, Copy)]
@@ -397,6 +401,12 @@ impl Wire {
                 s.invalidate();
                 Tab::Disconnect
             }
+            (0x109, 1..) => {
+                if s.state != Some(State::Ready) || std::str::from_utf8(body).is_err() {
+                    return Err(Error::Invalid);
+                }
+                Tab::Action(body.to_vec())
+            }
             _ => return Err(Error::Invalid),
         };
         self.received = sequence;
@@ -415,6 +425,7 @@ impl Wire {
             Display::Cursor { rgba, .. } => (5, 12, rgba),
             Display::Focus { .. } => (6, 5, &[]),
             Display::Ping { .. } => (7, 8, &[]),
+            Display::Patch(bytes) => (8, 0, bytes),
         };
         let len = (HEADER + fixed).checked_add(payload.len()).ok_or(Error::Bounds)?;
         if len > self.limits.outbound {
@@ -556,6 +567,14 @@ impl Wire {
                 s.challenge = challenge;
                 fields[..4].copy_from_slice(&challenge.to_be_bytes());
                 fields[4..8].copy_from_slice(&acknowledged.to_be_bytes());
+            }
+            Display::Patch(bytes) => {
+                if s.state != Some(State::Ready) {
+                    return Err(Error::Order);
+                }
+                if bytes.is_empty() || std::str::from_utf8(bytes).is_err() {
+                    return Err(Error::Invalid);
+                }
             }
         }
         out.reserve_exact(len);
@@ -871,5 +890,27 @@ mod tests {
         assert!(matches!(small.encode(1, Display::End(1), &mut out), Err(Error::Credit)));
         small.decode(&packet(CREDIT)).unwrap();
         sent(&mut small, 1, Display::End(1), END);
+    }
+
+    #[test]
+    fn spec_stream_patches_and_catalog_actions_round_trip() {
+        let mut w = wire();
+        let mut out = Vec::new();
+        // Patch requires Ready state.
+        assert!(w.encode(0, Display::Patch(br#"[{"op":"add","path":"/root","value":"workspace"}]"#), &mut out).is_err());
+        sent(&mut w, 0, Display::State(State::Ready), READY);
+        let patch = br#"[{"op":"add","path":"/root","value":"workspace"}]"#;
+        w.encode(0, Display::Patch(patch), &mut out).unwrap();
+        assert_eq!(&out[..2], &[0x00, 0x08]);
+        assert_eq!(&out[HEADER..], patch);
+        // Action decodes when Ready and valid UTF-8.
+        let action = br#"{"action":"runCommand","params":{"cmd":"id"}}"#;
+        let mut frame = Vec::new();
+        frame.extend_from_slice(&0x0109u16.to_be_bytes());
+        frame.extend_from_slice(&0u32.to_be_bytes());
+        frame.extend_from_slice(&1u32.to_be_bytes());
+        frame.extend_from_slice(&(action.len() as u16).to_be_bytes());
+        frame.extend_from_slice(action);
+        assert!(matches!(w.decode(&Message::Binary(frame)), Ok(Tab::Action(bytes)) if bytes == action));
     }
 }

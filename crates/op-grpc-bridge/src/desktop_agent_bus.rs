@@ -177,13 +177,24 @@ pub(super) async fn workspace_changes(guest: &Guest, current: &super::Candidate)
 }
 
 pub(super) async fn workspace_lost(changes: &mut SelectAll<MessageStream>, guest: &Guest) {
-    // An idle-hint notification is not a lock or owner change. Treat every
-    // other signal (including a malformed/incomplete one) as terminal.
+    // An idle-hint notification or benign systemd property tick on an active
+    // unit is not a lock or owner change. Treat every other signal (including
+    // a malformed/incomplete one) as terminal.
     while let Some(Ok(message)) = changes.next().await {
         let header = message.header();
-        if header.sender().is_none_or(|s| s.as_str() != guest.login.unique)
-            || header.member().is_none_or(|m| m.as_str() != "PropertiesChanged")
-        {
+        if header.member().is_none_or(|m| m.as_str() != "PropertiesChanged") {
+            break;
+        }
+        if header.sender().is_some_and(|s| s.as_str() == guest.system.unique) {
+            let Some(path) = header.path() else { break; };
+            let Ok(owned) = OwnedObjectPath::try_from(path.as_str()) else { break; };
+            let Ok(unit) = guest.system.properties::<Unit>(&guest.bus, &owned).await else { break; };
+            if unit.active_state == "active" && unit.sub_state == "running" && unit.job.0 == 0 {
+                continue;
+            }
+            break;
+        }
+        if header.sender().is_none_or(|s| s.as_str() != guest.login.unique) {
             break;
         }
         let body = message.body();
@@ -242,9 +253,21 @@ impl Link {
         work: impl AsyncFnOnce(&Self) -> Result<T>) -> Result<T>
     {
         let mut changes = std::mem::take(&mut self.changes);
+        let lost = async {
+            while let Some(Ok(message)) = changes.next().await {
+                let header = message.header();
+                if header.sender().is_some_and(|s| s.as_str() == guest.system.unique)
+                    && header.member().is_some_and(|m| m.as_str() == "PropertiesChanged")
+                    && self.check(guest).await.is_ok()
+                {
+                    continue;
+                }
+                break;
+            }
+        };
         tokio::select! {
             biased;
-            _ = changes.next() => bail!("guest service changed"),
+            _ = lost => bail!("guest service changed"),
             _ = self.door.process.exited() => bail!("guest door exited"),
             _ = self.agent.process.exited() => bail!("guest agent exited"),
             _ = guest.bus.peer.exited() => bail!("guest bus exited"),

@@ -350,17 +350,23 @@ async fn activated(guard: &DesktopGuard) -> Result<()> {
 /// The post-activation consumer may sample `status()` but must not wait on events.
 pub(crate) async fn handoff(
     guard: DesktopGuard,
-    deadline: Instant,
+    opened: Instant,
     receipt: impl Future<Output = Result<DesktopReceipt>>,
     consume: impl for<'a> AsyncFnOnce(Attachment<'a>) -> Result<()>,
 ) -> Result<(), OpenEnd> {
     let guard = Arc::new(guard);
     let work = async {
+        // Wait for host admission into Prepare before starting the 2-second
+        // guest Prepare budget; the host starts its own 2-second Prepare
+        // timeout at binding.prepare(), after FUSE/Cozo admission completes.
+        let pending_limit = opened + Duration::from_secs(30);
+        if guard.status()?.phase == DesktopPhase::Pending {
+            let status = timeout_at(pending_limit, guard.changed()).await??;
+            ensure!(status.phase == DesktopPhase::Prepare, "guard not admitted");
+        }
+        let deadline = prepare_deadline(Instant::now());
         let (guest, link) = timeout_at(deadline, async {
             encode_deadline(deadline)?;
-            if guard.status()?.phase == DesktopPhase::Pending {
-                ensure!(guard.changed().await?.phase == DesktopPhase::Prepare, "guard not admitted");
-            }
             ensure_prepare(&guard, deadline)?;
             while_open(&guard, async {
                 let guest = bus::local(Role::Door).await?;
@@ -389,9 +395,12 @@ pub(crate) async fn handoff(
             while_open(&guard, consume(Attachment { guard: &guard, channel: &door })).await
         }).await
     };
-    work.await.map_err(|_| match guard.refusal() {
-        Ok(Some(reason)) => OpenEnd::Refused(reason),
-        _ => OpenEnd::Unknown,
+    work.await.map_err(|err| {
+        tracing::warn!(error = %err, "desktop door handoff failed");
+        match guard.refusal() {
+            Ok(Some(reason)) => OpenEnd::Refused(reason),
+            _ => OpenEnd::Unknown,
+        }
     })
 }
 
@@ -444,12 +453,12 @@ async fn native(candidate: &Candidate) -> Result<StdStream> {
     candidate.joined.during_admission(async { Ok(UnixStream::connect(path).await?.into_std()?) }).await
 }
 
-enum Admission<'a> {
+enum Admission {
     Warm(Message),
-    Started(&'a UnixStream),
+    Started,
 }
 
-async fn retain(workspace: Workspace<'_>, stream: &StdStream, admission: Admission<'_>,
+async fn retain(workspace: Workspace<'_>, stream: &StdStream, channel: &UnixStream, admission: Admission,
     guest: &Guest, link: &Link) -> Result<()>
 {
     let candidate = &workspace.candidate;
@@ -471,25 +480,32 @@ async fn retain(workspace: Workspace<'_>, stream: &StdStream, admission: Admissi
                 return Err(error);
             }
         };
-        match admission {
-            Admission::Warm(request) => {
-                ensure!(report(&candidate.joined.guard, deadline, DesktopReport::Existing(generation)).await?
-                    == DesktopDecision::Allowed, "workspace not accepted");
-                ensure_prepare(guard, deadline)?;
-                timeout_at(deadline, guest.bus.connection.reply(&request.header(), &())).await??;
-                drop(request);
-                activated(guard).await?;
+        with_channel(channel, async {
+            match admission {
+                Admission::Warm(request) => {
+                    ensure!(report(&candidate.joined.guard, deadline, DesktopReport::Existing(generation)).await?
+                        == DesktopDecision::Allowed, "workspace not accepted");
+                    ensure_prepare(guard, deadline)?;
+                    timeout_at(deadline, guest.bus.connection.reply(&request.header(), &())).await??;
+                    drop(request);
+                    activated(guard).await?;
+                }
+                Admission::Started => {
+                    let ready = DesktopCommand::Ready { job: guard.operation_id(), generation };
+                    ensure!(command(&candidate.joined.guard, deadline, ready).await?
+                        == DesktopDecision::Allowed, "workspace not accepted");
+                    timeout_at(deadline, channel.writable()).await??;
+                    ensure!(channel.try_write(&[READY])? == 1, "failed to signal workspace");
+                }
             }
-            Admission::Started(channel) => {
-                let ready = DesktopCommand::Ready { job: guard.operation_id(), generation };
-                ensure!(command(&candidate.joined.guard, deadline, ready).await?
-                    == DesktopDecision::Allowed, "workspace not accepted");
-                timeout_at(deadline, channel.writable()).await??;
-                ensure!(channel.try_write(&[READY])? == 1, "failed to signal workspace");
-            }
+            Ok::<_, anyhow::Error>(())
+        }).await?;
+        let display = candidate.x_display().unwrap_or(":0");
+        tokio::select! {
+            biased;
+            _ = closed(guard) => Ok(()),
+            result = super::stream::run_agent(channel, display) => result,
         }
-        closed(guard).await;
-        Ok(())
     };
     tokio::select! {
         biased;
@@ -509,24 +525,24 @@ async fn retain(workspace: Workspace<'_>, stream: &StdStream, admission: Admissi
     }
 }
 
-async fn bind(candidate: Candidate, admission: Admission<'_>, guest: &Guest, link: &Link) -> Result<()> {
+async fn bind(candidate: Candidate, channel: &UnixStream, admission: Admission, guest: &Guest, link: &Link) -> Result<()> {
     let guard = candidate.joined.guard.clone();
     let deadline = candidate.joined.deadline;
-    let stream = match native(&candidate).await {
+    let stream = match with_channel(channel, native(&candidate)).await {
         Ok(stream) => stream,
         Err(error) => {
             if matches!(admission, Admission::Warm(_)) { unavailable(&guard, deadline).await; }
             return Err(error);
         }
     };
-    let workspace = match candidate.bind(NativePeer::X11(&stream)).await {
+    let workspace = match with_channel(channel, candidate.bind(NativePeer::X11(&stream))).await {
         Ok(workspace) => workspace,
         Err(error) => {
             if matches!(admission, Admission::Warm(_)) { unavailable(&guard, deadline).await; }
             return Err(error);
         }
     };
-    retain(workspace, &stream, admission, guest, link).await
+    retain(workspace, &stream, channel, admission, guest, link).await
 }
 
 async fn serve(request: Message, guest: &Guest, link: &Link, channel: &mut UnixStream,
@@ -535,7 +551,7 @@ async fn serve(request: Message, guest: &Guest, link: &Link, channel: &mut UnixS
     let resolution = with_channel(channel, super::resolve(fd, deadline)).await?;
     let mut joined = match resolution {
         Resolution::Candidate(candidate) => {
-            return with_channel(channel, bind(candidate, Admission::Warm(request), guest, link)).await;
+            return bind(candidate, channel, Admission::Warm(request), guest, link).await;
         }
         Resolution::NoGraphicalLogin(joined) => joined,
     };
@@ -550,7 +566,7 @@ async fn serve(request: Message, guest: &Guest, link: &Link, channel: &mut UnixS
     ensure_prepare(&joined.guard, deadline)?;
     timeout_at(deadline, guest.bus.connection.reply(&request.header(), &())).await??;
     drop(request);
-    with_channel(channel, async {
+    let candidate = with_channel(channel, async {
         activated(&joined.guard).await?;
         joined.initial = joined.guard.status()?;
         ensure!(matches!(joined.initial.phase, DesktopPhase::ActiveView | DesktopPhase::ActiveControl),
@@ -563,10 +579,11 @@ async fn serve(request: Message, guest: &Guest, link: &Link, channel: &mut UnixS
             result = async {
                 let Resolution::Candidate(candidate) = super::resolve_joined(joined, UID, Some(expected)).await?
                     else { bail!("missing launched login") };
-                bind(candidate, Admission::Started(channel), guest, link).await
+                Ok::<_, anyhow::Error>(candidate)
             } => result,
         }
-    }).await
+    }).await?;
+    bind(candidate, channel, Admission::Started, guest, link).await
 }
 
 async fn receive() -> Result<(Guest, Message, Link, Transfer)> {
