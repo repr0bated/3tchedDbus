@@ -18,6 +18,7 @@ use tokio_rustls::rustls;
 use tokio_stream::wrappers::TcpListenerStream;
 use tower::Layer;
 use tower_http::cors::CorsLayer;
+use tower_http::services::{ServeDir, ServeFile};
 
 /// Serve an isolated in-memory fixture on an explicitly bound listener.
 /// Production binaries must use `run_from_env` and its TLS/bootstrap owners.
@@ -98,12 +99,14 @@ pub async fn bind_production(
         .into_axum_router()
         .layer(grpc_cors(origins))
         .fallback(|| async { StatusCode::NOT_FOUND });
+    // The staged browser UI this host serves itself. No socket into the
+    // container carries it: the plain-HTTP entry reaches this listener on
+    // loopback, and the SPA is read from the installed tree.
+    let dashboard_dir = std::env::var("OP_WEB_STATIC_DIR")
+        .unwrap_or_else(|_| "/usr/local/share/op-dbus/dashboard-release".to_string());
     // Compliance SPA + Cozo API proxy on the door (same paths as the former
     // op-web mount). Matched before the gRPC-Web fallback.
-    let compliance_dir = crate::compliance_http::compliance_static_dir(
-        &std::env::var("OP_WEB_STATIC_DIR")
-            .unwrap_or_else(|_| "/usr/local/share/op-dbus/dashboard-release".to_string()),
-    );
+    let compliance_dir = crate::compliance_http::compliance_static_dir(&dashboard_dir);
     let compliance_static = crate::compliance_http::compliance_static_service(&compliance_dir);
     let compliance_service = compliance_service.clone();
     let compliance_api = axum::Router::new().fallback(move |request: axum::extract::Request| {
@@ -112,9 +115,18 @@ pub async fn bind_production(
             request,
         )
     });
-    // The machine door never serves the private container UI, even when both
-    // listeners live in this process. Only compliance owns HTTP assets here.
+    // HTTP assets are the SPA this host is running and the compliance surface.
+    // The SPA owns `/` and `/assets`; every other path stays with the gRPC-Web
+    // router below, so neither can shadow the other.
+    let index = ServeFile::new(
+        std::path::Path::new(dashboard_dir.trim_end_matches('/')).join("index.html"),
+    );
+    let assets = ServeDir::new(
+        std::path::Path::new(dashboard_dir.trim_end_matches('/')).join("assets"),
+    );
     let app = axum::Router::new()
+        .route_service("/", index)
+        .nest_service("/assets", assets)
         .route(
             "/registration/wg-download",
             axum::routing::get(crate::registration_download::page)

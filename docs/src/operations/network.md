@@ -2,6 +2,23 @@
 
 This file is a dated log. The current map for agents is `AGENTS.md` section Network, and `/srv/git/kiroween/.kiro/steering/network-topology.md`. Do not treat the sections below as the live topology, and do not re-probe the host to rebuild that map.
 
+## Tunnel mux deprecated; the entry reaches the door on loopback (2026-12-24)
+`10.0.0.2:8090` on the host is the bridge's `op-tunnel-mux` socket
+(`crates/op-tunnel-mux`, bound by `runtime_tunnel::serve_from_env`), not the
+door. It splices each accepted TCP connection to the one container holding its
+`Accept` RPC, and it logs `refused inbound door splice` when no container does —
+so a TLS client dialling `10.0.0.2:8090` fails its handshake. The door answers
+TLS only on `127.0.0.1:8090`, presented with `CN=10.0.0.2` and SANs
+`10.0.0.2,127.0.0.1,localhost,dashboard.ghostbridge.tech`.
+
+The plain-HTTP entry (`op-web-entry`, `http-entry-relay.py`) now dials
+`127.0.0.1:8090` with `DOOR_SNI=10.0.0.2` and the served certificate
+(`/etc/op-dbus/tls/tonic-svc0.crt` instead of the stale export under
+`/run/opdbus/ct/<identity>/door.crt`). The browser's identity is still proven
+end to end against the D-Bus login method through that TLS; the relay adds no
+identity handling. `GET /` now returns the door's own 200 once the bridge
+serves the staged UI; `10.0.0.2:8090` is no longer on the browser path.
+
 ## Settled Design (2026-10-19)
 **Architecture:** One two-way WARP tunnel (`wgcf-ingress`) from the decoy to the host.
 - **Tunnel Characteristics:**

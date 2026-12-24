@@ -173,6 +173,18 @@ from `/srv/git/kiroween/.kiro/steering/network-topology.md`.
   `op-web-server` on `10.0.0.2:8080`; socat `100.96.0.5:8080` → `10.0.0.2:20000`;
   socat `100.96.0.5:8090` → `10.0.0.2:8090`; incusd on `100.96.0.5:8443`.
   `10.0.0.2:8090` inside a container is the identity door.
+- **The tunnel mux is deprecated (2026-12-24).** `10.0.0.2:8090` on the host is
+  `op-tunnel-mux`, which refuses every connect unless a container holds its
+  `Accept`. The local plain-HTTP entry bypasses it: it reaches the door on
+  `127.0.0.1:8090` and verifies/dials SNI `10.0.0.2`, which is the certificate
+  name. Nothing else should target `10.0.0.2:8090` until the mux is rebuilt.
+- **The plain-HTTP `:8080` entry is deprecated but still the only
+  browser-reachable surface (JEV 2026-12-24, 0.94; `enabled-services:13` marks
+  `op-web` deprecated as a backend, and `activate.sh:489-492` stopped installing
+  it on 2026-12-01).** `https://127.0.0.1:8443/` is the intended app but has no
+  host listener, and the door serves only `/compliance*` on `/`. The entry stays
+  linked and running until the door serves the staged UI and the browser can
+  dial TLS itself.
 - Running, not the design: `op-tunnel-door` splices to `127.0.0.1:8443` in
   kiroween and Jeremy. `3tchedChatbot` splices to `10.0.0.2:8090`. The splice
   delivers bytes. It does not find the container.

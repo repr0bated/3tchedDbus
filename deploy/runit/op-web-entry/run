@@ -41,10 +41,15 @@ fi
 
 export LISTEN_HOST="${LISTEN_HOST:-10.0.0.2}"
 export LISTEN_PORT="${LISTEN_PORT:-8080}"
-export DOOR_HOST="${DOOR_HOST:-10.0.0.2}"
+# The door is a loopback listener; the tunnel mux that owned 10.0.0.2:8090 is
+# deprecated (2026-12-24) and is no longer on this path. The certificate says
+# 10.0.0.2, so the verified name is pinned rather than the connect address.
+export DOOR_HOST="${DOOR_HOST:-127.0.0.1}"
 export DOOR_PORT="${DOOR_PORT:-8090}"
-# A deployment pins the committed disk source, never a guessed native label.
-export DOOR_CA_FILE="${DOOR_CA_FILE:-${OP_DBUS_GRPC_CA_FILE:-/run/opdbus/ct/Malkovich/door.crt}}"
+export DOOR_SNI="${DOOR_SNI:-10.0.0.2}"
+# Pinned to the certificate the door actually serves; the /run export under an
+# identity label is a copy and had gone stale.
+export DOOR_CA_FILE="${DOOR_CA_FILE:-${OP_DBUS_GRPC_CA_FILE:-/etc/op-dbus/tls/tonic-svc0.crt}}"
 
 case "$LISTEN_HOST" in
     0.0.0.0|::|\[::\]|\*)
