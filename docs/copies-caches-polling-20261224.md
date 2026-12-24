@@ -25,7 +25,7 @@ Read-only. Each row was read first, then asked two questions with the binary (`j
 
 Not schema, for contrast: `sealed-catalog.ts:12-26` is the derive path that already exists —
 `catalogFromSealed` builds the catalog from the `json_render.list_components` receipt with
-`z.fromJSONSchema`. `ChatCanvas.svelte:21` `hostCatalog` is the *only* declaration of its
+`z.fromJSONSchema`. `Desktop.svelte:21` `hostCatalog` is the *only* declaration of its
 host-only components (`host_restated` **0.21**), so it stays inline (0.79); it is not a second copy.
 
 ## Tier 2 — state (the file row is deprecated; the reads stay)

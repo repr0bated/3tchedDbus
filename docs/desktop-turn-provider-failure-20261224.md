@@ -167,7 +167,7 @@ therefore vanish.**
 Absent from the profile but known to the UI shell: `DesktopFrame`,
 `DesktopSettings`, `DesktopProvisioning`, `GalleryControls`, `SealsPanel`,
 `LiveLogPanel`, `RoutingPanel`, `ConfirmationShell`, `ServiceAdmin`,
-`NativeAccess`, `NativePlayers` (`ChatCanvas.svelte:21-66`) plus the three host
+`NativeAccess`, `NativePlayers` (`Desktop.svelte:21-66`) plus the three host
 controls excluded on purpose (`json_render_chat_canvas.rs:24-28`). Conversely
 the profile carries `dashboard*`, `notebook*`, `pageHeader`, `container`, `row`,
 `text`, `heading`, `stat`, `badge`, none of which `comicComponents` implements
@@ -273,7 +273,7 @@ Live config, no source change, restores service:
    `deploy/runit`, `deploy/seed`, installed release trees), so this needs a
    release/appliance change. Until it lands, `open` has no producer to attach
    at all: `openDesktop` cannot link (`app/session.ts:426-439`), `ownedLink`
-   stays null, `showingDesktop` stays false (`ChatCanvas.svelte:110`) and
+   stays null, `showingDesktop` stays false (`Desktop.svelte:110`) and
    `DesktopFrame` never mounts — even on a perfect turn.
 6. Add `[agents.ui_render]` to `deploy/config/threetched-runtime.toml` (26
    agents, none is `ui_render`) and bind it to a live profile.
