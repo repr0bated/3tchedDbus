@@ -7,7 +7,7 @@
 | Path | `crates/op-identity` |
 | Package | `op-identity` |
 | Workspace member | yes |
-| Source lines | 7593 |
+| Source lines | 8195 |
 | Entry | `crates/op-identity/src/lib.rs` |
 
 ## Crate documentation
@@ -39,7 +39,7 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-identity/src/bin/op-identity-headers.rs`: Emit the selected sled's MutationEngine-authored identity as direct MCP
 - `crates/op-identity/src/browser_route_carrier.rs`: Signed Decoy-to-host frames for browser route admission. Public: FRAME_LEN `usize`, ACK `u8`, NACK `u8`, MAX_FRAME_LIFETIME_SECS `i64`, MAX_CLOCK_SKEW_SECS `i64`, fn `rolling_frame_expiry`, enum `CarrierFrameKind`, enum `CarrierFrameError`, struct `SignedCarrierFrame`, fn `connect_and_wait_ack`.
 - `crates/op-identity/src/browser_route_lease.rs`: Root-owned, bounded browser-route leases shared by the Decoy login issuer Public: DEFAULT_LEASE_DIR `&str`, DEFAULT_MAX_ACTIVE_LEASES `usize`, LOGIN_ROUTE_UNTIL_REVOKED `i64`, enum `BrowserRouteLeaseState`, struct `BrowserRouteLease`, struct `BrowserRouteLeaseStore`.
-- `crates/op-identity/src/decoy_browser_route.rs`: Decoy-only helpers shared by the login issuer and browser carrier. Public: fn `load_signing_key`, fn `pubkey_for_ip`, fn `reusable_tcp_socket`, fn `bind_wireguard_socket`, fn `matches_interface_address`.
+- `crates/op-identity/src/decoy_browser_route.rs`: Decoy-only helpers shared by the login issuer and browser carrier. Public: fn `load_signing_key`, fn `pubkey_for_ip`, fn `kernel_pubkey_for_ip`, fn `reusable_tcp_socket`, fn `bind_wireguard_socket`, fn `matches_interface_address`.
 - `crates/op-identity/src/depreciated-wg.rs`: Public: struct `WireGuardIdentity`, struct `PeerInfo`, fn `get_peer_pubkey`, fn `get_local_pubkey`.
 - `crates/op-identity/src/gcloud_auth.rs`: Google Cloud authentication for cloudaicompanion.googleapis.com Public: OAUTH_SCOPES `&[&str]`, struct `GCloudAuth`.
 - `crates/op-identity/src/identity_vault.rs`: Local, non-custodial identity vault. Public: DEFAULT_VAULT_PATH `&str`, struct `UserRecord`, struct `IdentityVault`.
@@ -48,7 +48,9 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-identity/src/oracle_assertion.rs`: Oracle identity assertions (OIA1). Public: MAX_LIFETIME_SECS `u64`, enum `AssertionError`, struct `OracleIdentityAssertion`, struct `SignedAssertion`, struct `DecoyIssuer`, fn `verify_signature`.
 - `crates/op-identity/src/perspective.rs`: Perspective key: the container's signing key (owner, 2026-12-18). Public: KDF_CONTEXT `&str`, KEY_FILE `&str`, BINDING_FILE `&str`, PROVIDER_MAGIC `&[u8`, fn `derive`, fn `wireguard_public`, struct `PerspectiveBinding`, struct `Perspective`, fn `verify_seal`, fn `load`, fn `load_binding`.
 - `crates/op-identity/src/recovery.rs`: Seed-derived WireGuard identity + local, non-custodial recovery. Public: fn `generate_seed`, fn `seed_to_mnemonic`, fn `mnemonic_to_seed`, fn `derive_keypair`, fn `recover_keypair`, fn `store_mnemonic_local`, fn `load_mnemonic_local`, fn `provision_local_identity`.
-- `crates/op-identity/src/registration.rs`: Registration helpers for signup flows. Public: mod `private`, struct `WireGuardKeyPair`, fn `generate_wireguard_keypair`, fn `generate_magic_link_token`.
+- `crates/op-identity/src/registration.rs`: Registration helpers for signup flows. Public: mod `download`, mod `peers`, mod `private`, struct `WireGuardKeyPair`, fn `generate_wireguard_keypair`, fn `generate_magic_link_token`.
+- `crates/op-identity/src/registration/download.rs`: Encrypted, expiring, single-use delivery of ordinary WireGuard configuration. Public: struct `DownloadBinding`, struct `DownloadToken`, fn `issue`, fn `redeem`.
+- `crates/op-identity/src/registration/peers.rs`: Decoy transport credential binding. This is not a second identity registry: Public: STORE_ENV `&str`, enum `PeerState`, struct `LoginPeerBinding`, fn `resolve_kernel_peer`, fn `resolve_at`.
 - `crates/op-identity/src/registration/private.rs`: Fresh-registration cryptography. The WG root is never serialized except Public: enum `Purpose`, struct `KeyRevision`, struct `PublicBinding`, enum `PurposeCode`, struct `PrivateRegistration`, struct `WireGuardLogin`.
 - `crates/op-identity/src/schema_bridge.rs`: Session-genesis verification and sealed schema-catalog identity. Public: enum `SubidCategory`, struct `SubidTaxonomy`, enum `SessionGenesisVerifyError`, fn `resolve_verified_session`, fn `verify_session_genesis`, fn `schema_catalog_hash_previous`, fn `schema_catalog_hash`.
 - `crates/op-identity/src/sealed_id.rs`: SID1 — the sealed, server-authored session identity carried by local clients. Public: INLINE_PREFIX `&str`, HTTP_HEADER_NAME `&str`, struct `NextDnsContext`, struct `SealedId`, enum `SealedIdError`.
