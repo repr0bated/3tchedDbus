@@ -1965,10 +1965,19 @@ impl BridgeCore {
             else {
                 return Ok(());
             };
+            // Records appended before the writer stamped publications with
+            // their operation id carry one bridge commit token instead, so
+            // fall back to the operation's own plugin in that batch: a
+            // terminal publishes only what its operation folded.
             let Some(state) = publications
                 .iter()
                 .find(|publication| {
                     publication.plugin_id == plugin && &publication.operation_id == operation_id
+                })
+                .or_else(|| {
+                    publications
+                        .iter()
+                        .find(|publication| publication.plugin_id == plugin)
                 })
                 .and_then(|publication| publication.state.clone())
             else {
