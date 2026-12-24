@@ -964,38 +964,41 @@ The four reasons:
 Consequently the socket's legitimate remainder is what is genuinely not state:
 pixel tiles, cursor bitmap, credit, focus request/release, input events.
 
-### D.4 The pixel plane is dead code in both trees
+### D.4 The design is a hybrid, and the pixels belong to one component
 
-`DesktopFrame.svelte` renders no canvas. The whole component body is a
-`<Renderer>` (`:28-36`) and its `onMount` returns only `link.attachSpec(...)`
-(`:18-25`); `DesktopLink.attach` (`desktop-link.ts:77-90`) has **zero callers** —
-`grep -rn "\.attach(" src/` over the UI repo returns nothing.
+The desktop is deliberately hybrid: **UI windows are pure json-render**; only a
+window that needs real drawing (GIMP and the like) is a json-render *object* that
+carries **its own pixel stream**, rendered simultaneously with everything else.
+Pixels belong inside that component — `PixelViewport` — and never to the shell.
 
-So this runs with no target: `#blit`, `#publishIfReady`, `#stage`, `#published`,
-`#presented` (`desktop-link.ts:136-159`), all of `#credit`'s bookkeeping
-(`:130-134`), and on the server every `Begin`/`Tile`/`End`/`Cursor` encode plus the
-`presented` ack path (`desktop_wire.rs:456-535`, `:351-359` for `0x102`). The only
-pixels a user ever sees are the per-window JPEG `PixelViewport` data URLs, produced
-on demand by the `refreshPixelViewport` action (`desktop_stream.rs:766-772`).
+So the shell never has a canvas, and that is the design, not an omission:
+`DesktopFrame.svelte` is a `<Renderer>` and nothing else (`:28-36`), its `onMount`
+returns only `link.attachSpec(...)` (`:18-25`), and a window without a viewport is
+json-render only. `PixelViewport` is the object that owns the per-window canvas and
+is fed by that window's tiles; the tile/credit plane's consumer is exactly the
+set of live viewports — nothing wider.
 
-The two halves of the old design are each half-connected: the composition plane is
-json-render and blob-less (B.1), the pixel plane is blob-independent but unrendered —
-and both are fed by a socket separate from the stream that already delivers
-everything else (D.3). It is not free — tile records are still credit-counted and
-still enforce the 512 KiB uncredited window (`wire.ts:152-154`,
-`desktop_wire.rs:440-448`),
-so tile traffic nobody draws can exhaust credit, and because no `presented` frame
-is ever sent — both send sites are `#publishIfReady` (`desktop-link.ts:155-158`)
-and `attach` (`:81-85`), and both need a canvas — the client's
-`#painting`/`#complete` never advance, so any later non-full `Begin` would be
-rejected on both sides (`wire.ts:205-207`, `desktop_wire.rs:478-483`).
+Today that consumer does not exist yet. `DesktopLink.attach`
+(`desktop-link.ts:77-90`) has **zero callers** (`grep -rn "\.attach(" src/` returns
+nothing) and the viewport renders a JPEG data URL instead
+(`desktop_stream.rs:766-772`, the `refreshPixelViewport` action), so what runs with
+no target is: `#blit`, `#publishIfReady`, `#stage`, `#published`, `#presented`
+(`desktop-link.ts:136-159`), all of `#credit`'s bookkeeping (`:130-134`), and on the
+server every `Begin`/`Tile`/`End`/`Cursor` encode plus the `presented` ack
+(`desktop_wire.rs:456-535`, `:351-359` for `0x102`).
 
-Repair order: do not delete the tile path — it is the only real pixels and
-`PixelViewport` depends on an action that step 7 turns into a call. **Chosen:**
-keep tiles dormant and re-attach `attach()` only as a `PixelViewport` fallback if
-step 15's `$state` composition cannot resolve a window's content from state alone
-(it cannot today, because no window-content blob exists — B.1 Gap 2), so
-re-attachment is conditional on step 1 having actually landed.
+It is not free: tile records are still credit-counted under the 512 KiB uncredited
+window (`wire.ts:152-154`, `desktop_wire.rs:440-448`), so tile traffic nobody draws
+can exhaust credit; and because no `presented` frame is sent — both send sites need
+a canvas (`desktop-link.ts:155-158`, `:81-85`) — `#painting`/`#complete` never
+advance, so a later non-full `Begin` is rejected on both sides
+(`wire.ts:205-207`, `desktop_wire.rs:478-483`).
+
+Repair order: keep the tile path and **un-deaden it by giving it its owner** — a
+`PixelViewport` that attaches for its own window, so tiles and credit have a
+per-window target and the plane stops being base-of-everything. It stays
+conditional on step 1 in one respect only: which windows deserve a viewport comes
+from the composition (only windows that need drawing), not from the shell.
 
 Neither test file exercises this path, and no tests are added. `wire.test.ts` has
 no patch or action case at all (its constants are only the pre-patch plane:
@@ -1048,7 +1051,7 @@ What each step costs to take effect, so no step assumes one silently:
 | 13 | U | **read now**: open on a fact, not a precondition — an absent or unreadable `browser_desktop` state reads as `on_demand`/`running` and the canvas mounts. Drop the `desktop`-view and `desktopSurface`-member requirement from `showingDesktop` (`Desktop.svelte:110`), drop the `phase ∈ {inactive,running}` requirement from `openDesktop` (`session.ts:430`), and make settings its own page, reached from the desktop, instead of a branch that replaces the canvas (`Desktop.svelte:238-246`); `set_mode` stays persistence only, and no identity predicate decides whether the canvas exists (`session.ts:345-350`). "Desktop settings unavailable" may not be the home page | A.9 |
 | 14 | U | **deferred** (not on the critical path): take the picker off the answering path — the transport keeps sending text + mode only and the provider/model stays server-resolved (`chat_sdk.rs:41-49`, `door-chat-http.ts:38-44`); model and provider become two ordinary fields on the settings page (a destination that can grow, reached from the desktop, which survives the visit, with no picker component of its own); mode moves onto the composer as per-turn context (`chat_sdk.rs:47`, `gateway_picker.rs:291-296`) | A.6 |
 | 15 | U | Replace `#fail`'s terminal close with re-open, drive `openDesktop` from the committed `browser_desktop.phase` rather than the single-use `pending` flag, and enable "Allow desktop on demand" whenever the phase is not `inactive`/`running` so its existing same-mode `set_mode` republishes the phase (`desktop_policy.rs:93-94`) — no new method (`desktop-link.ts:161-168`, `session.ts:307-313`, `:427-441`, `DesktopSettings.svelte:125`, `:132`) — **read now**: whether to attach is a read of the phase, and a re-open re-reads the mount instead of resuming | A.2 browser one-shot, A.5 |
-| 16 | U | **read now**: render the composition as the per-blob `$state` spec the chat path already supports (`json_render_chat_canvas.rs:8-13`; reducer fields at `render-stream.ts:56-72`) so a rerender re-derives from state and `DesktopLink` stops being the holder of `#spec` (`desktop-link.ts:41`, `:195-199`); re-attach `attach()` as the `PixelViewport` fallback only if `$state` cannot carry window content (D.4) | B.3, D.3, C.3(4), D.4 |
+| 16 | U | **read now**: render the composition as the per-blob `$state` spec the chat path already supports (`json_render_chat_canvas.rs:8-13`; reducer fields at `render-stream.ts:56-72`) so a rerender re-derives from state and `DesktopLink` stops being the holder of `#spec` (`desktop-link.ts:41`, `:195-199`); give `PixelViewport` its own `attach()` so that window's tiles and credit have their owner (D.4) | B.3, D.3, C.3(4), D.4 |
 | 17 | U | Surface action failure instead of swallowing the encode throw (`desktop-link.ts:107-111`, `wire.ts:377`), and keep action payloads small enough to stay under 4096 until step 7 removes the socket from that path | C.2(2) |
 | 18 | U | **Remove the gate, do not set it**: drop `VITE_DESKTOP_ON_DEMAND_PRINCIPAL` from `hydrateDesktop` so the principal/`view`/`start` match stops deciding whether the canvas exists (`session.ts:324`, `:345-350`); the configure grant stays for what the settings page may do. Then pin the resolution point to one constant pair — **`opencode` / `deepseek-v4.1-flash`**, the pair proven live today, drawn from the Gnoppix open-weight bundle they ship — with the key supplied by membership, and default this shape's mode to `ui_render`. Publishing needs no new env key (`publish-op-web.sh:62`, `:67` unchanged) | A.5 |
 | 19 | U | Make the desktop the homepage (**read now**: no once-only flag decides, the phase is consulted) — drop the `pending` one-shot so attach follows the committed phase whenever it is openable again (`session.ts:307-313`); render the canvas full bleed with `showingDesktop` as its content rather than as a branch against a landing panel (`Desktop.svelte:110`, `:230-246`, `.page`/`.canvas` at `:380-386`), keeping only `ChatDock` floating (`:416-434` become the drawer alone); let the drawer open closed — it already defaults to `min` (`:214`), so remove the `openChat || chat.open` promotion at `:220`; and give the container nav a path→canvas handoff so a menu name re-renders instead of doing nothing (`:202-211`, `ContainerChat.svelte:33`). Only after 1–18, since each of them is a gate on this (A.9) | A.9 |
