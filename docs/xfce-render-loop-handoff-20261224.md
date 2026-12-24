@@ -6,6 +6,10 @@ Gnoppix XFCE desktop inside the Incus container. Source trace only; no build, no
 test run, no code change. Repo paths are relative to `/srv/git/3tchedDbus`;
 UI paths are prefixed `3tched.com/` (`/srv/git/3tched.com`).
 
+**Deadline: demo by the 1st.** The picker has been the blocker and the slow-downer,
+so provider and model are hardcoded for this push and the picker leaves the load
+path entirely; the settings page and its fields stay deferred.
+
 Invariants taken as fixed: the mount is 72 distinct sealed blobs, each with its
 own schema; SHM and the rendered UI state are the same 72-blob rw data; XFCE
 state renders into the reactive background through json-render patches over
@@ -338,10 +342,12 @@ the button dimming reported live is therefore the A.5/A.6 gating, not this.
 it. Instead the default is a model constant, at the place provider and model are
 resolved — and it is not a stopgap: Gnoppix provides a set of free open-weight base
 models through membership, and we are shipping their evaluation offer, so their
-models become our shipped defaults. The pending constant is therefore **a Gnoppix
+models become our shipped defaults. The constant is therefore **a Gnoppix
 open-weight base model, chosen from the bundle they ship with the product** (the
 bundle ships; nothing is fetched later for it), and the key arrives with
-membership.
+membership. For the deadline it is pinned concretely to the pair proven live today —
+provider `opencode`, model `deepseek-v4.1-flash` — and the picker leaves the load
+path for this push; the settings page and its fields stay deferred.
 
 Mode is needed with it: mode is chosen on the chat under the deferred split (A.6)
 and **defaults to the render mode** for this shape (`ui_render`), so a desktop turn
@@ -414,10 +420,11 @@ selects among the other settings. **Mode** belongs to the chat. Four things foll
   returning from settings returns to the same mounted desktop (the catch-all route
   already keeps the shell, A.9).
 
-**Deferred — not on the critical path.** The split happens once things are stable,
-or for the NVIDIA hackathon. Nothing in the desktop-load work waits on it: the chat
-already answers without the settings fields, and the desktop already opens without
-them (A.9). The direction above is kept so the deferred work has a target, and the
+**Deferred — not on the critical path, and out of this push.** Demo by the 1st: the
+hardcoded pair carries it, so the settings page and its picker fields wait — until
+things are stable, or for the NVIDIA hackathon. Nothing in the desktop-load work
+waits on them: the chat already answers without the settings fields, and the
+desktop already opens without them (A.9). The direction above is kept so the deferred work has a target, and the
 steps below are ordered so the load work (A.9, steps 13–19) never depends on it.
 
 ### A.7 The settings fields must be indexed from SHM, not reloaded
@@ -1043,7 +1050,7 @@ What each step costs to take effect, so no step assumes one silently:
 | 15 | U | Replace `#fail`'s terminal close with re-open, drive `openDesktop` from the committed `browser_desktop.phase` rather than the single-use `pending` flag, and enable "Allow desktop on demand" whenever the phase is not `inactive`/`running` so its existing same-mode `set_mode` republishes the phase (`desktop_policy.rs:93-94`) — no new method (`desktop-link.ts:161-168`, `session.ts:307-313`, `:427-441`, `DesktopSettings.svelte:125`, `:132`) — **read now**: whether to attach is a read of the phase, and a re-open re-reads the mount instead of resuming | A.2 browser one-shot, A.5 |
 | 16 | U | **read now**: render the composition as the per-blob `$state` spec the chat path already supports (`json_render_chat_canvas.rs:8-13`; reducer fields at `render-stream.ts:56-72`) so a rerender re-derives from state and `DesktopLink` stops being the holder of `#spec` (`desktop-link.ts:41`, `:195-199`); re-attach `attach()` as the `PixelViewport` fallback only if `$state` cannot carry window content (D.4) | B.3, D.3, C.3(4), D.4 |
 | 17 | U | Surface action failure instead of swallowing the encode throw (`desktop-link.ts:107-111`, `wire.ts:377`), and keep action payloads small enough to stay under 4096 until step 7 removes the socket from that path | C.2(2) |
-| 18 | U | **Remove the gate, do not set it**: drop `VITE_DESKTOP_ON_DEMAND_PRINCIPAL` from `hydrateDesktop` so the principal/`view`/`start` match stops deciding whether the canvas exists (`session.ts:324`, `:345-350`); the configure grant stays for what the settings page may do. Then set the default to **a Gnoppix open-weight base model from the bundle they ship**, as one constant at the provider/model resolution point, with the key supplied by membership, and default this shape's mode to `ui_render`. Publishing needs no new env key (`publish-op-web.sh:62`, `:67` unchanged) | A.5 |
+| 18 | U | **Remove the gate, do not set it**: drop `VITE_DESKTOP_ON_DEMAND_PRINCIPAL` from `hydrateDesktop` so the principal/`view`/`start` match stops deciding whether the canvas exists (`session.ts:324`, `:345-350`); the configure grant stays for what the settings page may do. Then pin the resolution point to one constant pair — **`opencode` / `deepseek-v4.1-flash`**, the pair proven live today, drawn from the Gnoppix open-weight bundle they ship — with the key supplied by membership, and default this shape's mode to `ui_render`. Publishing needs no new env key (`publish-op-web.sh:62`, `:67` unchanged) | A.5 |
 | 19 | U | Make the desktop the homepage (**read now**: no once-only flag decides, the phase is consulted) — drop the `pending` one-shot so attach follows the committed phase whenever it is openable again (`session.ts:307-313`); render the canvas full bleed with `showingDesktop` as its content rather than as a branch against a landing panel (`Desktop.svelte:110`, `:230-246`, `.page`/`.canvas` at `:380-386`), keeping only `ChatDock` floating (`:416-434` become the drawer alone); let the drawer open closed — it already defaults to `min` (`:214`), so remove the `openChat || chat.open` promotion at `:220`; and give the container nav a path→canvas handoff so a menu name re-renders instead of doing nothing (`:202-211`, `ContainerChat.svelte:33`). Only after 1–18, since each of them is a gate on this (A.9) | A.9 |
 | 20 | B | Make profile and registry one set: shrink `PROFILE_JSON` to the registry's components plus the two the canvas withholds on purpose, and carry the offending `type` through the refusal — `CanvasCheck::NotInCatalog` gains the name, `rejected` prints it (`runtime_chat.rs:947-948`, `:1011-1013`, `:340`), and `turn_view::build` reports the dropped drawing instead of filtering it silently (`turn_view.rs:38-40`) — so an out-of-catalog element is refused by name, never blank (B.5) | B.5 |
 | 21 | U | **read now, tier 1**: build the host registry from the purposes in the index instead of `hostCatalog` (`Desktop.svelte:21-71`), taking each member and `props_schema` from its purpose (`threetched.rs:219-296` is the shape); the eleven local declarations then disappear | §0.2 tier 1, A.8 |
