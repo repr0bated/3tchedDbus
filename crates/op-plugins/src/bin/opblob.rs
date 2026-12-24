@@ -773,6 +773,7 @@ fn seal_plugins(dir: &Path) -> Result<(), String> {
 
     let mut candidates = Vec::new();
     let mut missing_schema = Vec::new();
+    let mut refused = Vec::new();
     for plugin in plugins {
         let plugin_id = plugin.name().to_string();
         // Prefer a live-probed schema (real backend reachability folded in)
@@ -786,7 +787,14 @@ fn seal_plugins(dir: &Path) -> Result<(), String> {
                 continue;
             }
         };
-        candidates.push(try_blobify_plugin_schema(&plugin_id, schema)?);
+        match try_blobify_plugin_schema(&plugin_id, schema) {
+            Ok(blob) => candidates.push(blob),
+            Err(error) => refused.push(error),
+        }
+    }
+    // Report every plugin that cannot be sealed at once, not only the first.
+    if !refused.is_empty() {
+        return Err(refused.join("\n"));
     }
 
     // Validate every schema before opening or changing the active catalog.
