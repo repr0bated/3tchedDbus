@@ -28,7 +28,7 @@ Agents are domain-specific AI assistants that can be invoked via D-Bus or MCP.
 
 ## Top-level modules (16)
 
-`agent_catalog`, `agent_registry`, `agent_schema`, `agents`, `dbus_service`, `dynamic`, `execution_plan`, `generator`, `historical_sources`, `inference`, `judgment`, `object_graph`, `recipes`, `router`, `security`, `unified`
+`agent_catalog`, `agent_registry`, `agents`, `agent_schema`, `dbus_service`, `dynamic`, `execution_plan`, `generator`, `historical_sources`, `inference`, `judgment`, `object_graph`, `recipes`, `router`, `security`, `unified`
 
 ## Source files
 
@@ -37,7 +37,6 @@ The first 60 of 152 files, in path order.
 
 - `crates/op-agents/src/agent_catalog.rs`: Agent catalog for tool registration. Public: struct `AgentDescriptor`, fn `builtin_agent_descriptors`.
 - `crates/op-agents/src/agent_registry.rs`: Agent registry for dynamic agent management Public: struct `AgentSpec`, enum `RestartPolicy`, struct `HealthCheck`, struct `AgentInstance`, enum `AgentStatus`, trait `AgentFactory`, enum `AgentBackend`, struct `AgentHandle`, struct `InProcessAgentFactory`, struct `ProcessAgentFactory`, struct `AgentRegistry`, fn `load_default_specs`.
-- `crates/op-agents/src/agent_schema.rs`: Per-agent / per-operation JSON Schema builders. Public: struct `AgentOperationSchema`, fn `schema_for_operation`, fn `schemas_for_operations`, fn `infer_category`.
 - `crates/op-agents/src/agents/advise.rs`: Shared natural-language advise helpers for domain agents. Public: fn `is_advise_op`, fn `extract_query`, fn `route_advise_to_op`.
 - `crates/op-agents/src/agents/aiml/ai_engineer.rs`: AI Engineer Agent - LLM applications, RAG systems, AI integration Public: struct `AIEngineerAgent`.
 - `crates/op-agents/src/agents/aiml/data_engineer.rs`: Data Engineer Agent - ETL pipelines, data warehouses, data quality Public: struct `DataEngineerAgent`.
@@ -63,6 +62,7 @@ The first 60 of 152 files, in path order.
 - `crates/op-agents/src/agents/business/mod.rs`: Business & Operations Agents
 - `crates/op-agents/src/agents/business/payment_integration.rs`: Payment Integration Agent Public: struct `PaymentIntegrationAgent`.
 - `crates/op-agents/src/agents/business/sales_automator.rs`: Sales Automator Agent Public: struct `SalesAutomatorAgent`.
+- `crates/op-agents/src/agent_schema.rs`: Per-agent / per-operation JSON Schema builders. Public: struct `AgentOperationSchema`, fn `schema_for_operation`, fn `schemas_for_operations`, fn `infer_category`.
 - `crates/op-agents/src/agents/compliance/fedram_agent.rs`: FedRAMP Agent Public: struct `FedRampAgent`.
 - `crates/op-agents/src/agents/compliance/gdpr_counsel.rs`: GDPR Counsel Agent Public: struct `GdprCounselAgent`.
 - `crates/op-agents/src/agents/compliance/mod.rs`: Public: mod `fedram_agent`, mod `gdpr_counsel`, mod `opencontrol`, mod `oscal_auditor`, mod `policy_enforcer`, mod `schema_as_code`, mod `stig_auditor`, mod `trestle`.
@@ -88,8 +88,8 @@ The first 60 of 152 files, in path order.
 - `crates/op-agents/src/agents/infrastructure/network.rs`: Network Engineer Agent Public: struct `NetworkEngineerAgent`.
 - `crates/op-agents/src/agents/infrastructure/terraform.rs`: Terraform Specialist Agent Public: struct `TerraformAgent`.
 - `crates/op-agents/src/agents/language/bash_pro.rs`: Bash Pro Agent - Shell scripting environment Public: struct `BashProAgent`.
-- `crates/op-agents/src/agents/language/c_pro.rs`: C Pro Agent - C development environment Public: struct `CProAgent`.
 - `crates/op-agents/src/agents/language/cpp_pro.rs`: C++ Pro Agent - C++ development environment Public: struct `CppProAgent`.
+- `crates/op-agents/src/agents/language/c_pro.rs`: C Pro Agent - C development environment Public: struct `CProAgent`.
 - `crates/op-agents/src/agents/language/csharp_pro.rs`: C# Pro Agent - .NET development environment Public: struct `CSharpProAgent`.
 - `crates/op-agents/src/agents/language/elixir_pro.rs`: Elixir Pro Agent - Elixir development environment Public: struct `ElixirProAgent`.
 - `crates/op-agents/src/agents/language/golang_pro.rs`: Go Pro Agent - Go development environment Public: struct `GolangProAgent`.
