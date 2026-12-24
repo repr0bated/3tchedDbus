@@ -13,7 +13,10 @@ BusName=org.opdbus.DesktopAgent1
 User=1000
 ExecStart=/usr/local/libexec/op-dbus/bin/op-grpc-bridge desktop-agent
 Restart=no
-TimeoutStartSec=2s
+# The agent's own Prepare budget is 2 s (desktop_agent.rs PREPARE), so an equal
+# outer limit always fires first on a cold start. Restart=no is kept: the door
+# starts the unit again.
+TimeoutStartSec=5s
 TimeoutStopSec=2s
 LimitCORE=0
 StandardOutput=null

@@ -248,6 +248,9 @@ impl AppState {
                 from_email: "noreply@example.com".to_string(),
                 from_name: "Privacy Router".to_string(),
                 base_url: "http://localhost:8080".to_string(),
+                // Signing is off unless both are set, as in `from_env`.
+                dkim_selector: String::new(),
+                dkim_key_file: String::new(),
             }
         });
         let email_sender = Arc::new(EmailSender::new(email_config));
