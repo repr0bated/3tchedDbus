@@ -7,7 +7,7 @@
 | Path | `crates/op-web` |
 | Package | `op-web` |
 | Workspace member | yes |
-| Source lines | 13164 |
+| Source lines | 13167 |
 | Entry | `crates/op-web/src/lib.rs` |
 
 ## Crate documentation
