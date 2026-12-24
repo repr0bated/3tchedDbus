@@ -1,6 +1,6 @@
 # Requirements — Browser Desktop — V1
 
-Spec `browser-desktop`, source `.kiro/specs/browser-desktop/` (design.md, HANDOFF.md, requirements.md, tasks.md).
+Spec `browser-desktop`, source `.kiro/specs/browser-desktop/` (HANDOFF.md, design.md, requirements.md, tasks.md).
 
 ## Introduction
 
