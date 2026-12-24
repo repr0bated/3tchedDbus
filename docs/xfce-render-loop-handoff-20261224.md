@@ -213,6 +213,20 @@ ChatCanvas.svelte:110          showingDesktop = !!desktopMember && !!ownedLink
 ChatCanvas.svelte:230-237      DesktopFrame renders only when showingDesktop
 ```
 
+There is a second dimension that makes this worse than blob choice: **there are two
+3tchedFS surfaces**. `3tched` / `3tchedFS`, with the digit, is our code and our
+surface — mount name `3tched_fs`, parse string `3tched` (`namespace.rs:33-61`);
+`threetched`, spelled out, is the ZeroClaw-backed surface carrying `threetched`,
+`threetched_plugins` and `threetched_skills`, mounted at `/run/mounts/threetched`
+or `/run/mounts/threetchedFS` (`mount_door.rs:39`). Both run our engine over the
+same catalog. The guest agent pins **our** surface —
+`GUEST_UI_MOUNT = "/run/mounts/3tchedFS"`, and `guest_surface` requires
+`surface == 3tched` (`mounted.rs:60-70`, reached by `open_desktop_agent` at
+`:390-392` and the agent's own identity gate at `:368-376`) — while the purpose
+documents live in the `threetched` blob, on the **ZeroClaw** surface. The frame
+that tells the shell the desktop exists does not even come from the mount the
+desktop runs on.
+
 So a blank background during a slow picker load is a *gating* defect, not a
 failure: the desktop's own projection is independent of the picker blob on both
 sides —
@@ -242,10 +256,10 @@ loaded per turn or per reconnect. Every place that reloads:
 committed state every turn (`container_ui_door.rs:1425`, `:1003-1013`) because
 SHM is the authority, and it never re-fetches a schema to do it.
 
-Correct shape, in this codebase's own terms: **one index keyed by `plugin_id`,
-each entry holding that blob's own schema and `schema_hash` plus its declared
-purposes, taken from SHM through the mount once**, invalidated only by a
-`schema_hash`/`catalog_hash` change.
+Correct shape, in this codebase's own terms: **one index keyed by `plugin_id` and
+carrying the serving `surface`, each entry holding that blob's own schema and
+`schema_hash` plus its declared purposes, taken from SHM through the mount once**,
+invalidated only by a `schema_hash`/`catalog_hash` change.
 
 No new structure is needed for it: `FeedState.plugins` already *is* a
 `plugin_id → PluginFeed` map whose entry already carries `schema` and `schemaHash`
@@ -272,19 +286,65 @@ belong to declares only its own capabilities
 | `livelog` | `livelog` | `threetched.rs:237-249` | `threetched` frame |
 | `routing` | `routing` | `threetched.rs:254-265` | `threetched` frame |
 
-The index of A.7 therefore carries `plugin_id → {schema, schema_hash, purposes}`,
-and a surface exists iff its purpose is in the index **and** the caller holds that
-surface's capability. Consequence, stated plainly: the desktop surface today is a
-member of the picker's delivery, so it waits on an unrelated blob's frame and dies
-when the picker is re-fetched; under the purpose index it exists exactly as long
-as the `browser_desktop` purpose is present and its capability is held,
-independent of picker timing.
+The index of A.7 therefore carries `plugin_id → {surface, schema, schema_hash,
+purposes}`, an entry may name a purpose the shell does not know (`Unknown` member,
+rendered or skipped by its own rule, never an error), and a surface exists iff its
+purpose is in the index **and** the caller holds that surface's capability.
+Consequence, stated plainly: the desktop surface today is a member of the picker's
+delivery, from the other surface, so it waits on
+an unrelated blob's frame and dies when the picker is re-fetched; under the purpose
+index it exists exactly as long as the `browser_desktop` purpose is present and its
+capability is held, independent of picker timing.
+
+Is the cross-surface placement design or accident? **By design.** The `threetched`
+surface is a ZeroClaw binary-backed pass-through: the ZeroClaw schema, unmodified,
+sealed into blobs, where any ZeroClaw function is callable and each one is a typed
+D-Bus method that shells out to `zeroclaw <feature> --flag`. It is not ours to
+redesign, so the purpose documents live in a pass-through schema on purpose and
+stay there. Nothing about the purpose mechanism moves.
+
+What follows instead: every purpose read crosses surfaces and must name its
+surface, our data stays on our surface in our blob (the composition, in
+`browser_desktop`), and the reader must **tolerate an unknown purpose** — because a
+feature we sit on can change under us, the four purposes are not a closed set. And
+`native_plugin`'s split (`mount_door.rs:114-118`, `browser_desktop` asserted off
+the `our` projection at `:453`) is the same rule seen from the door: our blob is
+ours, the pass-through blob is not.
 
 ### A.9 The desktop is the homepage, not a page you navigate to
 
-The chatbox background **is** the desktop. Opening the identity's page opens its
-desktop — no click, no gallery first — and the desktop stays mounted across chat
-turns and rerenders. Everything below is measured against that.
+The canvas **is** the interface, and the chatbot renders it. There is no
+gallery-first page: the canvas fills the browser, the chatbot is a drawer floating
+over it, and the desktop is simply the canvas's first content. Everything below is
+measured against that.
+
+The layers, as built: the canvas owns the viewport and the drawer is the only
+floating thing over it — `ChatDock` is `position: fixed; z-index: 6`
+(`ChatDock.svelte:58-68`), its pull tab toggles size on click (`:41-43`) and Escape
+only minimizes (`:32-37`), and the drawer body is always mounted — `.window` carries
+`hidden={size === 'min'}` (`:44`), not an `{#if}` — so opening and closing never
+remounts what is underneath. What guarantees the thing underneath survives
+navigation is the single catch-all route
+(`src/container-chat/routes/[...path]/+page.svelte:7`); the canvas sits under the
+drawer at `z-index: 0` (`ChatCanvas.svelte:411-415`) and `ChatDock` is one step
+above the tools button (`:416-426`, `z-index: 5`).
+
+There is also no static hierarchy to navigate: the server serves the shell once and
+**every "page" is a canvas the chatbot renders into it**. Paths are names the chat
+renders, not documents. The catch-all is the whole router on purpose, `/` is only
+the first rendered canvas — the desktop — and a menu path must re-render the canvas
+rather than fetch a document. Two things still behave document-shaped and are
+defects of the same family: `path` reaches `ContainerChat` and the container
+`ChatCanvas` is route-blind (props are only `session` and `openChat`,
+`ChatCanvas.svelte:87`; `ContainerChat.svelte:33` passes nothing else), so a menu
+path changes nothing by itself; and the nav row renders a sealed `navSpec`
+(`ChatCanvas.svelte:202-211`, `:373-377`) with no route plumbing on the container
+route, against a stub that still says "What the menu lists is an open owner
+decision" (`NavMenu.svelte:2`). The one deliberate exception is `/compliance`:
+`ContainerChat.svelte:24-31` short-circuits to `ComplianceView` before `ChatCanvas`
+exists, because that view is not a canvas — it renders the sealed catalog's
+component list directly, so it needs the catalog and no session, drawer or route
+state.
 
 How a page is entered today, in the container build: `VITE_CONTAINER_CHAT=1`
 swaps the route root (`svelte-vite-options.ts:22`, set by `package.json:9`
@@ -307,15 +367,20 @@ ChatCanvas.svelte:230-237   {#if showingDesktop} <div class="desktop-frame"> <Re
 ChatCanvas.svelte:238-246   {:else if session} <section class="desktop-landing"> settings
 ```
 
-and the CSS settles the precedence: the frame is `position: fixed; inset: …;
-z-index: 0` (`:411-415`) so it *is* the background only while it exists; the
-landing settings panel is ordinary flow inside `.canvas` (`:404-410`); and the
-tools column is a fixed overlay above both (`:428-434`) whose visibility is
-`toolsOpen`, seeded `false` (`:111`) and driven by the button at `:248-251`; the
-column itself is `hidden` unless the tools are open (`:253`). So: **without an
-attachment the page is a settings page with a full-window gallery column, not a
-desktop.** The column wins whenever `showingDesktop` is false, and the desktop
-only ever appears as a backdrop that the column floats over.
+and the CSS is still a step behind that model: the frame is `position: fixed;
+inset: …; z-index: 0` (`:411-415`) so it occupies the viewport only while it
+exists; the landing settings panel is ordinary flow inside `.canvas` (`:404-410`),
+which itself keeps document padding (`:384-386`) under a `min-height: 100vh` page
+(`:380-383`); and the tools column stops being flow and becomes a second fixed
+overlay above the frame (`:428-434`) once attached, opened by the tools button
+(`:248-251`, shown whenever `session` is set) with the column `hidden` unless open
+(`:253`). So two floats end up over the canvas — the tools column and the dock —
+where the model allows only the dock.
+
+Without an attachment, then: **an empty full-bleed canvas plus the drawer** — not a
+settings page and not a gallery. The landing panel is merely what the canvas shows
+when it has no desktop to show, and the tools column is the second float that
+should not be one.
 
 `ea28069` ("land on desktop not gallery") moved in that direction and stopped at
 the boundary of the flag: it deleted the always-rendered `DesktopSettings` from
@@ -337,13 +402,14 @@ The gates that must fall, in the order they bind:
 | 5 | the container build itself is opt-in: `publish:op-web` runs plain `npm run build` with no `VITE_CONTAINER_CHAT`, so what is published depends on the caller's environment | `publish-op-web.sh:54`, `package.json:9`, `svelte-vite-options.ts:22` |
 
 Only after all five are gone does making the desktop the default mean anything;
-until then a default would just be a blank backdrop behind a settings page.
+until then "the canvas" is a blank full-bleed surface with the drawer over it.
 
-Target, in one line: **opening the identity's page opens its desktop — no click
-and no gallery first — and the desktop stays mounted across chat turns and
-rerenders** (the catch-all route already keeps the shell, and with it the
-attachment, mounted, so what is missing is the automatic attach, not the
-persistence).
+Target, in one line: **the canvas is mounted at full bleed on load with the desktop
+as its current content and the drawer closed or minimal until used, and it stays
+mounted across chat turns and rerenders while the drawer toggles over it** — no
+click, no gallery first. The catch-all route already supplies the persistence and
+`ChatDock`'s `hidden` body already supplies the cheap toggle, so what is missing is
+the automatic attach and the removal of the second float, not either mechanism.
 
 ---
 
@@ -450,6 +516,69 @@ by the desktop.
    composition is derived, which needs no new field).
 8. `namespace.rs:687-701` — already correct; becomes the *only* read the loop
    performs, which is the point.
+
+### B.5 Only catalogued components may render — and the refusal must name the one that did not
+
+Hard rule: only a component registered in the catalog may render, through
+json-render. Anything else must be **refused by name**, never rendered blank and
+never silently swapped.
+
+Today both halves of that rule are broken, in opposite directions.
+
+**A component the profile admits but no one can draw.** The two sets simply differ:
+the sealed profile names **62** components (`json_render_chat_canvas_contract.rs:9`,
+the `PROFILE_JSON` one-liner) and the client registry holds **41**
+(`canvas/registry/index.ts:44`). 23 are profile-only — lowercase survivors of an
+older dashboard UI, `badge container dashboardBarChart … dashboardTree heading
+notebookHeader notebookSourceList pageHeader row stat text`; 2 are registry-only,
+`CompliancePage` and `ContainerNavigation`, which the shell composes and which the
+chat canvas deliberately withholds from the model; 39 are shared. Every render path
+narrows the registry to what is both implemented and sealed:
+
+```
+Canvas.svelte:22        implemented = comicComponents ∩ sealedNames
+ChatCanvas.svelte:166   names.add(name) only if Object.hasOwn(comicComponents, name)
+```
+
+So a `pageHeader` or a `dashboardTable` passes the server validator — it is in the
+profile — and then simply never gets a registry entry. json-render renders an
+element whose type is absent from the registry as nothing, and nothing is reported.
+**The profile is the wrong side**: it still carries vocabulary the bundle cannot
+execute, and the registry is the deployment truth because it is what the browser can
+actually run. The profile must shrink to the registry's set — and the 2 registry
+names the canvas withholds stay withheld on purpose, not by omission.
+
+**A component outside everything.** The server does refuse, and it is even named
+internally — `json_render_chat_canvas.rs:296-303` yields
+`Invalid Canvas component: {name}`, and `runtime_chat.rs:1011-1013` routes it to
+`components::NOT_IN_CATALOG`. But the notice the user gets is generic:
+`"JEV rejected this answer (not_in_catalog)."` (`runtime_chat.rs:947-948`), and
+`CanvasCheck::NotInCatalog` then takes `unchanged(ctx, result)`
+(`runtime_chat.rs:340`) — the drawing is dropped and the reason names nothing.
+
+There is a second, quieter drop on the turn path: `turn_view::build` discards any
+model canvas that fails the sealed rules (`turn_view.rs:38-40`, `filter`) and
+falls back to a tracked-calls-only canvas (`:45-51`) without saying so — the same
+tolerance, one layer up.
+
+The three host components are excluded from *authorship* only, and that is a
+different rule from renderability: `HOST_COMPONENTS` is
+`antigravityChatContainer`, `chatRouterPicker`, `chatMessage`
+(`json_render_chat_canvas.rs:24-28`) — the shell's own chat container, router
+picker and message bubble, which it composes itself, so a model canvas must not
+nest a second one. `DesktopFrame` and `DesktopSettings` are host components too,
+yet they render because a **purpose created them** (A.8): the desktop frame comes
+from `desktop_surface()`'s purpose (`threetched.rs:273-296`), the settings panel
+from the same member as its `{:else}`. Being un-authorable by a model and being
+unrenderable are therefore orthogonal.
+
+Fix, at the one place both halves meet: the profile and the registry must be the
+same set, checked where the membership test already lives — `self.props.get(name)`
+(`json_render_chat_canvas.rs:296-303`) and `components::missing_types`
+(`chat_components.rs:72-87`, which compares against `validator.profile().components`
+and is called at `runtime_chat.rs:1007`) — and the refusal must carry the name
+into the receipt instead of collapsing to `not_in_catalog`. Concretely: refuse with
+the offending `type`, in the notice and in `CanvasCheck`, so `:340` can report it.
 
 ---
 
@@ -634,14 +763,15 @@ What each step costs to take effect, so no step assumes one silently:
 | 1 | rebuild + restart + reseal (`browser_desktop` gains fields) |
 | 2–4 | rebuild + restart |
 | 5–10 | rebuild + restart |
-| 11 | rebuild + restart + reseal (purposes must ship in each blob's own schema) |
+| 11 | rebuild + restart (no reseal — purposes stay in the pass-through blob) |
 | 12–15 | build+publish |
 | 16 | build+publish (and the env var must exist at build time or it is inlined absent again) |
 | 17 | build+publish, and the published build must be the container one (`VITE_CONTAINER_CHAT=1`, gate 5) |
+| 18 | rebuild + restart + reseal (the `json_render` profile is sealed) |
 
 | # | Side | Change | Evidence it closes |
 |---|---|---|---|
-| 1 | G | No blob carries the composition (B.1), so extend `browser_desktop`'s own schema (`browser_desktop.rs:38-48`) with what the producer already computes — workspace list/active, window geometry and state, launcher list (`desktop_stream.rs:97-133`, `:517-651`, `:623-629`) — then open the guest mount once at session start and read them back as LiveFiles (`namespace.rs:687-701`), keeping `import` for pixels only; delete `inspect_desktop`'s role as the composition source | B.1 (Gap 1 and Gap 2), A.4 (four subprocesses per tick) |
+| 1 | G | No blob carries the composition (B.1), so extend `browser_desktop`'s own schema (`browser_desktop.rs:38-48`) with what the producer already computes — workspace list/active, window geometry and state, launcher list (`desktop_stream.rs:97-133`, `:517-651`, `:623-629`) — on our own surface, where the agent already pins (`mounted.rs:60-70`); then open the guest mount once at session start and read them back as LiveFiles (`namespace.rs:687-701`), keeping `import` for pixels only; delete `inspect_desktop`'s role as the composition source | B.1 (Gap 1 and Gap 2), A.4 (four subprocesses per tick) |
 | 2 | G | Make the loop IO-driven: drop `POLL_INTERVAL`/ticker (`desktop_stream.rs:29`, `:834-851`) and let new committed state wake the emit | A.4 starvation and stall |
 | 3 | G | Put origin into the spec: `plugin_id` + `schema_hash` + `object_path` per element and in `Spec` (`:160-164`), keys by that origin (`:568-569`), paths qualified in `diff_spec` (`:239-304`) | B.3, B.4 |
 | 4 | G | Make oversized patches survivable: split by pointer across frames instead of `continue` (`:313-315`); bound `MAX_SNAPSHOT_BYTES` so a viewport always fits one frame (`:28`) | A.4 viewport loss |
@@ -651,17 +781,18 @@ What each step costs to take effect, so no step assumes one silently:
 | 8 | B | Admit `DesktopCommand::Report` in `ActiveView`/`ActiveControl` (`fuse_desktop.rs:301-308`; `desktop_agent.rs:428-433`) so committed state can change between emits and a write stays legal for the whole session | C.3(1) |
 | 9 | B | Carry blob identity on the wire — extending `Display` (a new kind or a preface reusing `Begin`'s 16-byte fields is a `3tched.desktop.v1` change) — and derive `epoch` instead of hard-coding 0 (`desktop_socket.rs:152`, `desktop_wire.rs:428`) | D.2 epoch/hash gap |
 | 10 | B | Give the wire a beat and release on it: encode `Display::Ping` per tick from the door and answer/park it in `hold`, and publish the `running` release when the *stream* ends rather than only when the guard closes (`desktop_wire.rs:427`, `desktop_socket.rs:149-158`, `runtime_desktop.rs:633-646`) | A.5(1)(3) |
-| 11 | B | De-gate the surface: serve each blob's declared purposes from the same SHM index as its schema, keyed by `plugin_id` with that blob's `schema_hash`, so `showingDesktop` no longer depends on the `threetched` frame (`container_ui_door.rs:1020-1026`, `threetched.rs:210-213`, `desktop-surface.ts:22-35`, `ChatCanvas.svelte:110`) | A.6, A.8 |
+| 11 | B | De-gate the surface: serve each blob's declared purposes from the same SHM index as its schema, keyed by `plugin_id`, the **serving surface** and that blob's `schema_hash`, reading the pass-through surface for the purpose and our surface for our data, and keeping an unknown purpose tolerant rather than rejecting the turn (`container_ui_door.rs:1020-1026`, `threetched.rs:210-213`, `namespace.rs:40-61`, `desktop-surface.ts:22-35`, `ChatCanvas.svelte:110`) | A.6, A.7, A.8 |
 | 12 | U | Populate purposes into the existing `FeedState.plugins` entries and read surfaces from them, invalidating only on `schema_hash`/`catalog_hash` change (fields and map already there, `state/reducer.ts:31-37`), removing the null-on-reconnect (`session.ts:176-179`), the frame-only assignment (`:549-558`) and `get_catalog` per admission (`mounted-catalog.ts:12-16`) | A.7 |
 | 13 | U | Replace `#fail`'s terminal close with re-open, drive `openDesktop` from the committed `browser_desktop.phase` rather than the single-use `pending` flag, and enable "Allow desktop on demand" whenever the phase is not `inactive`/`running` so its existing same-mode `set_mode` republishes the phase (`desktop_policy.rs:93-94`) — no new method (`desktop-link.ts:161-168`, `session.ts:307-313`, `:427-441`, `DesktopSettings.svelte:125`, `:132`) | A.2 browser one-shot, A.5 |
 | 14 | U | Render the composition as the per-blob `$state` spec the chat path already supports (`json_render_chat_canvas.rs:8-13`; reducer fields at `render-stream.ts:56-72`) so a rerender re-derives from state and `DesktopLink` stops being the holder of `#spec` (`desktop-link.ts:41`, `:195-199`); re-attach `attach()` as the `PixelViewport` fallback only if `$state` cannot carry window content (D.4) | B.3, D.3, C.3(4), D.4 |
 | 15 | U | Surface action failure instead of swallowing the encode throw (`desktop-link.ts:107-111`, `wire.ts:377`), and keep action payloads small enough to stay under 4096 until step 7 removes the socket from that path | C.2(2) |
 | 16 | U | Set `VITE_DESKTOP_ON_DEMAND_PRINCIPAL` for the container build, add it to the publish-time validation (`publish-op-web.sh:62`, `:67`) and to `.env.example`, restoring the principal/`view`/`start` gate and the revision-0 auto-init that the compiled bundle has lost (`session.ts:345-350`, `:324`) | A.5 |
-| 17 | U | Make the desktop the homepage: drop the `pending` one-shot so attach follows the committed phase whenever it is openable again (`session.ts:307-313`), and make `showingDesktop` depend on the attachment alone so the settings landing and the tools column stop being the default (`ChatCanvas.svelte:110`, `:230-246`); only after 1–16, since each of them is a gate on this (A.9) | A.9 |
+| 17 | U | Make the desktop the homepage: drop the `pending` one-shot so attach follows the committed phase whenever it is openable again (`session.ts:307-313`); render the canvas full bleed with `showingDesktop` as its content rather than as a branch against a landing panel (`ChatCanvas.svelte:110`, `:230-246`, `.page`/`.canvas` at `:380-386`), keeping only `ChatDock` floating (`:416-434` become the drawer alone); let the drawer open closed — it already defaults to `min` (`:214`), so remove the `openChat || chat.open` promotion at `:220`; and give the container nav a path→canvas handoff so a menu name re-renders instead of doing nothing (`:202-211`, `ContainerChat.svelte:33`). Only after 1–16, since each of them is a gate on this (A.9) | A.9 |
+| 18 | B | Make profile and registry one set: shrink `PROFILE_JSON` to the registry's components plus the two the canvas withholds on purpose, and carry the offending `type` through the refusal — `CanvasCheck::NotInCatalog` gains the name, `rejected` prints it (`runtime_chat.rs:947-948`, `:1011-1013`, `:340`), and `turn_view::build` reports the dropped drawing instead of filtering it silently (`turn_view.rs:38-40`) — so an out-of-catalog element is refused by name, never blank (B.5) | B.5 |
 
-After 1–17 the desktop socket carries pixels, cursor, credit and input only;
-reads derive from committed per-blob state and writes are ordinary call files, and
-the page opens on the desktop.
+After 1–18 the desktop socket carries pixels, cursor, credit and input only;
+reads derive from committed per-blob state and writes are ordinary call files, the
+page opens on the desktop, and every unrenderable component is refused by name.
 
 ---
 
@@ -756,3 +887,10 @@ the page opens on the desktop.
    deployed bundle's `hydrateDesktop` returns literal `false`: the
    principal/`view`/`start` gate and the revision-0 auto-init are compiled away
    (`session.ts:345-350`, `:324`).
+9. **The catalog rule is enforced on neither side.** The sealed profile names 23
+   components no bundle can draw and those render blank (`Canvas.svelte:22`); a
+   genuinely unknown one is refused internally but with no name
+   (`runtime_chat.rs:947-948`) and the drawing is dropped (`:340`), and
+   `turn_view::build` drops a rejected drawing without a word (`turn_view.rs:38-40`).
+   The profile must equal the registry and the refusal must carry the `type`
+   (B.5).
