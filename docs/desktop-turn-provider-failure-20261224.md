@@ -1,0 +1,296 @@
+# A chat view that never renders, reported as one provider sentence
+
+Date: 2026-12-24 · Scope: `3tchedDbus` (dev) + `3tched.com` · Source trace only, no builds, no tests.
+
+The chatbot is the whole user interface; a view is the ordinary case and the
+desktop is one view. The acceptance case here is `render a view of all catalog
+elements`, and both attempts (`render the gnoppix desktop`, `render gui`) ended
+on the same single sentence with no frame.
+
+## Verdict
+
+The sentence is **not** the shell's fallback and **not** a JSON-spec rejection.
+It is the bridge's constant text for one upstream error code
+(`PROVIDER_ERROR`), and the turn genuinely died at the provider call: the
+configured model id is stale for its provider, the gateway classifies the
+400 as non-retryable, and its fallback chain never runs. Any prompt fails
+identically, so the desktop never had a chance to be drawn.
+
+Two independent breaks sit behind the symptom:
+
+1. **Deterministic, provider-level.** `[agents.dashboard]` is bound to
+   `custom.salad_personal` → model `qwen3.5-35b-a3b`; salad answers `400`
+   `model_not_found`; `attempt 1/3: non_retryable`; no other model is tried.
+   JEV admitted the message first, so this is strictly downstream of admission.
+2. **Render-path gaps that would still bite after (1) is fixed.** The browser
+   carries no catalog, guide, or spec instruction; the instruction exists only
+   for `ui_render` mode and the default mode is not `ui_render`; the guide is
+   actively withheld in `ui_render`; the canvas is discarded unless the model
+   happens to make a tracked call; and `desktop-agent` / `op-web-entry` are
+   absent, so `DesktopFrame` could not attach an image even if drawn.
+
+## 1. Every producer of the sentence
+
+Exactly one producer exists, in the bridge. No UI file contains the string
+(`grep` over `src/`, `sdk/`, `proto/`, `static/`, `dist/` returns nothing).
+
+| # | Site | Layer | Condition |
+|---|---|---|---|
+| 1 | `crates/op-grpc-bridge/src/gateway_chat.rs:1258` | bridge, constant table | `error_text(Some("PROVIDER_ERROR"))` |
+
+Path from the upstream code to the pixels:
+
+- `gateway_chat.rs:1118-1128` — the `/ws/chat` `"error"` arm reads **only**
+  `frame["code"]`, logs it (`:1120-1127`), and returns
+  `End::Failed(error_text(code))` (`:1128`).
+- `:1150-1154` — `failed()` pushes a live part
+  `{"type":"error","errorText":reason}` and sets `output.text = reason`,
+  `status = Error`.
+- `:1184` — `End::Failed` → `failed()`.
+- `container_ui_door.rs:1369-1406` (`turn_ending`) copies `status` and `text`
+  into `Ending`; metadata carries model/provider/tokens/`status`/`tracked`
+  (`:1396-1403`) and **no code and no detail**.
+- `container_ui_door.rs:1655` — `TurnStatus::Error` becomes
+  `{"type":"error","errorText": ending.text}` and the metadata is dropped.
+  The live error part is skipped by the transform at `:1567`.
+- Browser: the chunk sets `chat.error` (`node_modules/ai/dist/index.js:3690-3692`),
+  `render-stream.ts:39` turns it into `failed`, `:47-51` prints `Failed`, and
+  `ChatPanel.svelte:182-184` prints the sentence.
+
+**Is the copy masking a different error?** Yes in effect, though not by
+fallback copy. The shell has no fallback sentence of its own for this state
+(`ChatPanel.svelte:183` falls back to `'The chat request failed.'`, a different
+string), so what was seen is the bridge's own text. But `PROVIDER_ERROR` is a
+one-word bucket: auth, dead model id, rate limit, quota, bad base URL, upstream
+5xx and context overflow all print it. The last hop collapses six
+distinguishable causes into one sentence, and the receipt carries no field that
+would separate them.
+
+**Shown twice.** The sentence is written to two carriers — the live error part
+(`:1151`) and the receipt `text` (`:1153`) — and surfaces that render receipt
+text as the answer (`ChatPanel.svelte:171-172` `prose`, `door-chat-http.ts:89`
+throws it) print it again next to the error line. Which of the two produced the
+observed duplicate on the live turn is `[UNVERIFIED]`; the message parts were not
+captured.
+
+## 2. The turn path, and the first stage that fails
+
+| Stage | Site | Result on this request |
+|---|---|---|
+| transport POST `/api/chat` | `3tched.com/src/chat/door-chat-http.ts:62-77`, body built `:38-59` | ok — `{id, messages, mode, options}` only, latest user message only |
+| window `/api/chat` | `container_ui_door.rs:1207-1275` (`chat_turn`) | ok |
+| `turn_arguments` | `:1283-1330` | ok — id, mode, last user text, options |
+| JEV admission of the user message | `gateway_chat.rs:185-193` | **admitted** — `jev judgment unsettled; admitting questions=appropriate`, then `revalidate()` at `:188-191` passes |
+| mode admission | `gateway_chat.rs:157-163` | ok |
+| agent + session (`target`) | `gateway_chat.rs:176`, `:539-570` → `runtime_chat.rs:604-651` → `gateway_picker.rs:247-256`, `:258-263` | ok — alias found, enabled, `model_provider` present |
+| prompt assembly | `gateway_chat.rs:196-203` | `RENDER_REQUEST` **only** when mode is `UiRender` (`:196`) |
+| WS handshake + `message` frame | `gateway_chat.rs:841-887`, `:894-945` | ok (trace frames 1551 / 1588) |
+| **provider generation** | inside `zeroclaw` | **fails** — HTTP 400 `model_not_found`, attempt 1/3 `non_retryable`, `All model_providers/models failed` |
+| error frame → receipt | `gateway_chat.rs:1118-1128` → `:1184` | `PROVIDER_ERROR`, status `Error` |
+| canvas build | `gateway_chat.rs:252-266` | skipped (`Complete` only), so `view` is null |
+
+First failing stage: **the provider generation inside the gateway, at the model
+the agent's `model_provider` resolves to.** Everything the bridge owns up to
+that point succeeds.
+
+`sessions 161/162` are consistent: `message_count 1`, `state error`, zero
+assistant rows.
+
+## 3. "Render the desktop" versus an ordinary prompt
+
+On this path nothing about the desktop is special *except* that it is a view,
+and a view needs a spec fence plus a tracked call. Facts:
+
+**Q1 — does the turn carry the catalog or the authoring guide? No.**
+- The browser sends text and mode only: `door-chat-http.ts:53-58`.
+  `readUiAuthoringGuide`, `readMountedCatalog`, `readCanvasResponse` and
+  `validateCanvasSpec` are imported only by `door-chat-adapter.ts:1-3` — the
+  **CLI** path (`src/cli/main.ts:40-43`), not the browser. `ChatPanel.svelte`
+  imports none of them.
+- Door side, the only instruction is `RENDER_REQUEST`
+  (`gateway_chat.rs:1217-1223`) and it is prepended **only** in `UiRender`
+  (`:196-202`). It points at an MCP tool, `json_render__list_components`, for
+  the catalog — the catalog is never in the prompt.
+- That tool is listed only for a non-owner alias (`identity_mcp.rs:373-378`)
+  and only if granted (`granted_tools`, `:399`+). If it is not granted, the
+  model is asked for a spec with no catalog at all.
+- The design guide (`gateway_chat/forma-chat.md`, 16 lines) is delivered as a
+  hint on the first tracked rendering call — but `forma::chat` sets
+  `pending = None` for `UiRender` (`forma.rs:28-31`), so `guidance`
+  (`identity_mcp.rs:645-652`) can never fire on a render turn. Render turns get
+  the weakest guidance of any mode.
+- `render_turn`/`turn_arguments` (`container_ui_door.rs:1416`, `:1283`) carry
+  nothing extra either; the surface is not a turn argument.
+
+**Q2 — is a canvas answer validated before it renders? Yes, and a good answer can
+therefore vanish.**
+- `turn_view::build` (`turn_view.rs:31-46`) returns a **notice** when the turn
+  made no tracked call (`:36-39`) and drops the model's drawing unless
+  `mergeable` and `validator.validate` both pass (`:44-47`).
+- Limits: `max_bytes 200000`, `max_elements 256`, `max_depth 20`
+  (`json_render_chat_canvas_contract.rs:9`, `PROFILE_JSON.limits`), enforced at
+  `json_render_chat_canvas.rs:267`, `:277`, `:319`.
+- A spec naming a component outside the profile fails the same way, silently:
+  the turn still ends `Complete` with prose and only tracked cards. `render the
+  desktop` is *not* an element (the profile has no host component), so a model
+  that writes `DesktopFrame` loses it with no message.
+- "All catalog elements" is exactly the shape that trips `max_elements`
+  (256) — and `list_components` returns the **whole sealed catalog**
+  (`json_render_methods.rs:155-161`), while the validator admits only the 62
+  profile components, so the model is invited to name elements the canvas will
+  refuse.
+
+**Q3 — which mode must a render turn use? `ui_render`, and nothing enforces it.**
+- `ui_render` is `ChatMode::UiRender` (`3tched.com/src/chat/chat-mode.ts:15`,
+  offered at `:37`; kernel side `chat_mode_policy.rs:46-53`).
+- Route: ordinary (`chat_mode_routing.rs:43`), so provider/model come from the
+  caller's own agent (`:56-63`), unlike ControlPlane/Accountability which pin a
+  role profile.
+- The default for an ordinary identity is Personal (`chat_mode_policy.rs:138-152`),
+  so a fresh thread — the one that got `message_count 1` — is **not** in
+  `ui_render`. A view ask there yields prose; `RENDER_REQUEST` is never prepended.
+- A desktop/view ask under the wrong mode is reported as ordinary success, never
+  as a provider failure — the mode is not even diagnosable after the fact.
+- Render is also refused outright for some sessions: `render_target`
+  (`gateway_picker.rs:213-221`) rejects `SessionKind::ControlPlaneChatbot`, and
+  the seed config has no `[agents.ui_render]` at all
+  (`deploy/config/threetched-runtime.toml`, 26 `[agents.*]` entries, none is
+  `ui_render`). Both refusals surface as `NO_AGENT`
+  (`gateway_chat.rs:554-561`), a different sentence.
+
+**Q4 — does the profile contain what the UI knows? No, in both directions.**
+`PROFILE_JSON` is 62 components (`json_render_chat_canvas_contract.rs:9`).
+Absent from the profile but known to the UI shell: `DesktopFrame`,
+`DesktopSettings`, `DesktopProvisioning`, `GalleryControls`, `SealsPanel`,
+`LiveLogPanel`, `RoutingPanel`, `ConfirmationShell`, `ServiceAdmin`,
+`NativeAccess`, `NativePlayers` (`ChatCanvas.svelte:21-66`) plus the three host
+controls excluded on purpose (`json_render_chat_canvas.rs:24-28`). Conversely
+the profile carries `dashboard*`, `notebook*`, `pageHeader`, `container`, `row`,
+`text`, `heading`, `stat`, `badge`, none of which `comicComponents` implements
+(`canvas/registry/index.ts:44-46`) — those render blank, not an error.
+
+**Q5 — which single link is shut?** Nothing on this chain is shut *upstream of
+the provider call*: every guard before it passes. The link that is shut is the
+provider itself (stale id), and the render link is not shut but **unreachable**,
+because the instruction, the guide, and any check that the mode is
+`ui_render` are all missing.
+
+## 4. Where the model/provider pair is chosen, and what checks it
+
+- Per turn: `target` → `chat_agent_alias` (`gateway_chat.rs:539-570`,
+  `runtime_chat.rs:604-651`). `ui_render` resolves through
+  `render_chat_alias` (`gateway_picker.rs:247-256`, owner check `:238`); every
+  other ordinary mode falls through to `"dashboard"` (`runtime_chat.rs:646-650`).
+- The pair itself is the gateway's own config, read only as a string:
+  `binding()` requires `enabled == true` and a `model_provider`
+  (`gateway_picker.rs:258-263`). For `UiRender` `render_chat_alias` re-reads it
+  and fails with `picker agent unavailable` (`:254`). **Nothing checks that the
+  model id exists.**
+- Commit path: `select` (`:89-135`) validates against the config document
+  (`selection_target`, `:301-336`) and confirms by re-reading the document
+  (`:129-133`). It never calls `catalog_models`.
+- Discovery exists but is only on the picker read path:
+  `PickerModels` → `catalog_models` → `GET /api/config/catalog/models`
+  (`gateway_picker.rs:41-64`, `gateway_chat.rs:101-121`, `live` flag).
+  `[UNVERIFIED]` whether the daemon's own cache refresh is stale-independent.
+- Staleness is real and demonstrable: `models_cache.json` is from Dec 9, the
+  registry's `refreshed_at` is `2026-11-28T12:25:00Z` (26 days), while
+  `model_registry.list_providers` still reports salad `ok` — a health check that
+  does not exercise one id.
+- `TurnInput` has no provider/model/fallback field
+  (`chat_sdk.rs:41-67`), so the bridge cannot pin, refresh, or offer an
+  alternative at dispatch. Provider config is not ours to write here by design
+  (`gateway_picker.rs:1-2`).
+
+Refresh trigger: the picker UI re-lists per provider
+(`3tched.com/src/chat/native-routing.ts:122-126`,
+`model-catalog.ts:87-93`) and even documents that it is "not a profile refresh"
+(`model-catalog.ts:61-64`). Nothing refreshes on turn dispatch.
+
+## 5. The collapsed conditions, and what each actually proves
+
+Every row ends in the same `<p class="err">` (`ChatPanel.svelte:182-184`) after
+`turnStatus` (`render-stream.ts:39-41`) says `failed` and `statusLabel`
+(`:51`) says `Failed`.
+
+| Emitted condition | Site | Text | What it would prove |
+|---|---|---|---|
+| upstream `error` frame, any code | `gateway_chat.rs:1118-1128` | per code | a provider/gateway fault **after** admission; only the code distinguishes which |
+| …`PROVIDER_ERROR` | `:1258` | *the sentence* | model id / auth / quota / rate / 5xx / overflow — **which one is not in the receipt** |
+| …`AUTH_ERROR` | `:1257` | credentials refused | key rejected, not a model problem |
+| `End::Failed(NO_AGENT)` | `:552-561` | no agent for this mode | `ui_render` alias missing/disabled, or the session kind cannot render (`gateway_picker.rs:213-221`) |
+| `End::Failed(UNAVAILABLE)` / `LOST` | `:709`, `:730`, `:804`, `:821` | gateway unavailable/lost | transport, not provider |
+| `INVALID_REPLY` | `:1044`, `:1051` | unreadable reply | protocol, not provider |
+| over-long answer/frame | `:1051`, `:786` | size limit | model answered too much |
+| empty answer, no view, no calls | `:261-265` | "neither text nor a canvas" | model returned nothing |
+| drawing without a tracked call | `turn_view.rs:36-39` | notice element | answer arrived but is untrustworthy |
+| spec beyond limits / unknown component | `:44-47`, `json_render_chat_canvas.rs:267`, `:277`, `:319` | *nothing* | view silently replaced by tracked cards |
+| JEV refusal | `gateway_chat.rs:233` | refusal reason | before the gateway; distinct via `finish` metadata `refused` (`container_ui_door.rs:1651-1655`, `render-stream.ts:40`) |
+| mount/gRPC error | `container_ui_door.rs:1249`, `:1374` | status message | mount, not provider |
+
+Distinguishable from a receipt today: only `refused` (`status` in finish
+metadata) and `Error` (error chunk). `PROVIDER_ERROR` vs `AUTH_ERROR` vs
+`NO_AGENT` are distinguishable **only by their chosen sentence** — the receipt
+never carries the code, so a support ticket has to quote the wording.
+
+## 6. Fixes, shortest first
+
+Live config, no source change, restores service:
+
+1. `GET /api/config/catalog/models?provider=custom` and repoint the stale bind.
+   `qwen3.6-35b-a3b` if salad lists it; otherwise the seed binding
+   `opencode.go_dashboard` / `glm-5.3-flash` (`threetched-runtime.toml:92-95`).
+   Apply through `PickerSelect` so `selection_target` (`gateway_picker.rs:301-336`)
+   and the confirm re-read (`:129-133`) hold.
+2. Drop `models_cache.json` and confirm a fresh `refreshed_at`; a Dec 9 cache
+   plus a Nov 28 registry is what let a dead id pass every check.
+3. Restore `desktop-agent` and `op-web-entry` (`sv status` reports no service
+   directory on both). Without them `openDesktop` cannot link
+   (`app/session.ts:426-439`), `ownedLink` stays null, `showingDesktop` stays
+   false (`ChatCanvas.svelte:110`) and `DesktopFrame` never mounts.
+4. Add `[agents.ui_render]` to `deploy/config/threetched-runtime.toml` (26
+   agents, none is `ui_render`) and bind it to a live profile.
+
+Source, in the order that reduces guessing fastest:
+
+5. **Legibility without a new abstraction.** In `gateway_chat.rs:1120-1128`
+   read `frame["message"]` (or whatever bounded detail field the frame carries
+   — `[UNVERIFIED]`; today only `code` is read) and keep it: add one
+   `detail: Option<String>` to `TurnOutput` (`chat_sdk.rs:115-137`), copy it in
+   `turn_ending` (`container_ui_door.rs:1393-1405`), and put it in the error
+   chunk as a `data` field next to `errorText`; `ChatPanel.svelte:182-184`
+   prints it under the sentence. Keep `error_text` as the fallback and bound the
+   detail so "no provider body" still holds (`.kiro/specs/zeroclaw-gateway-chat/design.md:263`,
+   `:505`). Cost: one field, no new type.
+6. **Stop a dead id from reaching the wire.** In `binding()`
+   (`gateway_picker.rs:258-263`) or `target` (`gateway_chat.rs:539-570`), require
+   the resolved model to appear in a live `catalog_models` answer (short TTL) and
+   refuse with `picker agent unavailable`-style before the WS; make `select`
+   (`:89-135`) use the live listing, not only `selection_target`.
+7. **Fallback.** Have the gateway retry the provider's other eligible models —
+   the bridge already computes that set (`eligible_models`,
+   `gateway_picker.rs:144-161`) — instead of `attempt 1/3: non_retryable` dying
+   the turn. Best paired with a distinct code.
+8. **Code refinement.** Send `MODEL_NOT_FOUND` (the trace already knows
+   `model_not_found`) and add the arm in `error_text`
+   (`gateway_chat.rs:1255-1267`) with its own sentence. Cheap, and it needs no
+   detail field to be useful.
+9. **Render path.** Prepend `RENDER_REQUEST` for any mode asked to draw
+   (`gateway_chat.rs:196`), and stop suppressing `forma` guidance for `UiRender`
+   (`forma.rs:28-31`). Make `list_components` return the chat profile's 62, not
+   the whole sealed catalog (`json_render_methods.rs:155-161`), so the catalog
+   and the validator agree.
+10. **Say when a view was dropped.** `turn_view::build` returns `None`/notice
+    with no reason; carry "view rejected: <limit|component>" into the receipt
+    text so a `Complete` turn is not silently canvas-less.
+
+## 7. Unverified
+
+- Which agent alias the two failed turns used (`dashboard` is the config
+  evidence and the ordinary-mode route, `runtime_chat.rs:646-650`; not proven
+  per turn).
+- Whether the live config has `[agents.ui_render]` (absent from the seed only).
+- Which field, if any, the `/ws/chat` error frame carries besides `code`.
+- The exact duplicate-render mechanism for the repeated sentence.
+- Whether salad currently lists `qwen3.6-35b-a3b`.
+- The daemon's cache-refresh trigger and interval.
