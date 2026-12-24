@@ -122,10 +122,9 @@ def handle(client: ssl.SSLSocket) -> None:
     carrier_conn = None
     try:
         carrier_conn = carrier(2)  # Open splices this one
-        # The door's carrier thread blocks on one notice byte (wait_push,
-        # _3tched-fs/src/duplex.rs:69-79) before it reads; the door consumes it,
-        # so it never reaches the browser.
-        carrier_conn.sendall(b"\0")
+        # The guest door's push notice is the separate browser_carrier notice
+        # stream from the mount; nothing is written on this TLS socket before
+        # the browser's ClientHello.
         client.settimeout(None)
         splice(client, carrier_conn)
     except Exception as error:

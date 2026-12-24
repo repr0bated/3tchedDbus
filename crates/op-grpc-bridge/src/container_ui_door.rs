@@ -1216,18 +1216,16 @@ impl Drop for CancelOnDrop {
 /// `error` chunk and is never retried here.
 async fn chat_turn(
     service: UiService,
+    mounted: Option<axum::extract::Extension<crate::tls_door::MountedBrowser>>,
     headers: axum::http::HeaderMap,
     axum::Json(body): axum::Json<Value>,
 ) -> axum::response::Response {
     use axum::http::{HeaderName, StatusCode, header};
     use axum::response::IntoResponse;
     use tokio_stream::StreamExt;
+    let browser = mounted.map(|axum::extract::Extension(browser)| browser);
     let mut request = Request::new(());
     *request.metadata_mut() = tonic::metadata::MetadataMap::from_headers(headers.clone());
-    let browser = request
-        .extensions()
-        .get::<crate::tls_door::MountedBrowser>()
-        .cloned();
     if let Err(status) = refuse_identity(request) {
         return (
             StatusCode::UNAUTHORIZED,
@@ -1739,7 +1737,9 @@ pub(crate) fn router(service: UiService) -> axum::Router {
         )
         .route(
             "/api/chat",
-            axum::routing::post(move |headers, body| chat_turn(chat.clone(), headers, body)),
+            axum::routing::post(move |mounted, headers, body| {
+                chat_turn(chat.clone(), mounted, headers, body)
+            }),
         )
         // Schema delivery for the browser, read from this container's mounted
         // sealed catalog (the same PluginSchema `GetSchema` returns). These
