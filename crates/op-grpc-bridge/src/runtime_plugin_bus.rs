@@ -915,7 +915,7 @@ fn runtime_error(error: RuntimeError, operation: uuid::Uuid) -> zbus::fdo::Error
     } else if error.is_denied() {
         // A typed denial carries the owner's own words, which are static text:
         // "wrong mode" must not read like "store down".
-        zbus::fdo::Error::AccessDenied(format!("{}; operation_id={operation}", error.message))
+        zbus::fdo::Error::AccessDenied(format!("{}; operation_id={operation}", error.message()))
     } else if error.failed_before_effect() {
         zbus::fdo::Error::NotSupported(format!(
             "method_failed_before_effect; operation_id={operation}"

@@ -415,6 +415,10 @@ impl RuntimeError {
             _cause: None,
         }
     }
+    /// The user-safe message, for callers that prefix it.
+    pub(crate) fn message(&self) -> &str {
+        &self.message
+    }
     pub(crate) fn denied(message: impl Into<String>) -> Self {
         Self::new(ErrorKind::Denied, message)
     }

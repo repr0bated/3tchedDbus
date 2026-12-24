@@ -133,20 +133,24 @@ fn hex_value(byte: u8) -> Option<u8> {
     }
 }
 
-/// `CC_COMPLIANCE_STATIC_DIR`, or `{dashboard_static_dir}/compliance`.
-pub fn compliance_static_dir(dashboard_static_dir: &str) -> PathBuf {
-    let configured = std::env::var("CC_COMPLIANCE_STATIC_DIR").ok();
-    resolve_compliance_static_dir(configured.as_deref(), dashboard_static_dir)
+/// The installed compliance surface. Nothing on this listener is a static UI:
+/// compliance is the only asset mount left, so it has its own source.
+const COMPLIANCE_STATIC_DEFAULT: &str = "/usr/local/share/op-dbus/dashboard/compliance";
+
+/// `OP_COMPLIANCE_STATIC_DIR` (one setting under `/etc/op-dbus/env/`), or the
+/// installed path. `CC_COMPLIANCE_STATIC_DIR` still wins for the offline builder.
+pub fn compliance_static_dir() -> PathBuf {
+    let configured = std::env::var("OP_COMPLIANCE_STATIC_DIR")
+        .ok()
+        .or_else(|| std::env::var("CC_COMPLIANCE_STATIC_DIR").ok());
+    resolve_compliance_static_dir(configured.as_deref(), COMPLIANCE_STATIC_DEFAULT)
 }
 
-pub(crate) fn resolve_compliance_static_dir(
-    configured: Option<&str>,
-    dashboard_static_dir: &str,
-) -> PathBuf {
+pub(crate) fn resolve_compliance_static_dir(configured: Option<&str>, default_dir: &str) -> PathBuf {
     if let Some(configured) = configured.map(str::trim).filter(|value| !value.is_empty()) {
         return PathBuf::from(configured);
     }
-    PathBuf::from(dashboard_static_dir.trim_end_matches('/')).join("compliance")
+    PathBuf::from(default_dir.trim_end_matches('/'))
 }
 
 /// Static compliance dist with `index.html` fallback for client routes.
@@ -415,22 +419,22 @@ mod tests {
     }
 
     #[test]
-    fn static_dir_defaults_under_dashboard_dir() {
+    fn static_dir_defaults_to_the_installed_compliance_root() {
         assert_eq!(
-            resolve_compliance_static_dir(None, "/var/www/dashboard"),
-            PathBuf::from("/var/www/dashboard/compliance")
+            resolve_compliance_static_dir(None, "/usr/local/share/op-dbus/dashboard/compliance"),
+            PathBuf::from("/usr/local/share/op-dbus/dashboard/compliance")
         );
         assert_eq!(
-            resolve_compliance_static_dir(None, "/var/www/dashboard/"),
-            PathBuf::from("/var/www/dashboard/compliance")
+            resolve_compliance_static_dir(None, "/usr/local/share/op-dbus/dashboard/compliance/"),
+            PathBuf::from("/usr/local/share/op-dbus/dashboard/compliance")
         );
         assert_eq!(
-            resolve_compliance_static_dir(Some("  /opt/cc  "), "/var/www/dashboard"),
+            resolve_compliance_static_dir(Some("  /opt/cc  "), "/usr/local/share/op-dbus/dashboard/compliance"),
             PathBuf::from("/opt/cc")
         );
         assert_eq!(
-            resolve_compliance_static_dir(Some("   "), "/var/www/dashboard"),
-            PathBuf::from("/var/www/dashboard/compliance")
+            resolve_compliance_static_dir(Some("   "), "/usr/local/share/op-dbus/dashboard/compliance"),
+            PathBuf::from("/usr/local/share/op-dbus/dashboard/compliance")
         );
     }
 

@@ -895,7 +895,7 @@ impl PersistentCore {
                 validate_scope(&publication.scope)?;
                 path_segments(&publication.plugin_id, &publication.object_path)?;
             }
-            previous = record.event.event_hash.clone();
+            previous = Some(record.event.event_hash.clone());
             sequence = sequence.checked_add(1).filter(|id| *id <= i64::MAX as u64)
                 .context("bridge ledger sequence exhausted")?;
             let event_id = record.event.event_id;

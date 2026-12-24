@@ -100,7 +100,7 @@ pub async fn bind_production(
         .fallback(|| async { StatusCode::NOT_FOUND });
     // Compliance SPA + Cozo API proxy on the door (same paths as the former
     // op-web mount). Matched before the gRPC-Web fallback.
-    let compliance_dir = crate::compliance_http::compliance_static_dir(&dashboard_dir);
+    let compliance_dir = crate::compliance_http::compliance_static_dir();
     let compliance_static = crate::compliance_http::compliance_static_service(&compliance_dir);
     let compliance_service = compliance_service.clone();
     let compliance_api = axum::Router::new().fallback(move |request: axum::extract::Request| {
@@ -109,13 +109,9 @@ pub async fn bind_production(
             request,
         )
     });
-    // HTTP assets here are the compliance surface only. The chat interface is
-    // staged inside the container (/usr/local/share/op-browser-ui) and reached
-    // through the browser carrier: a container has no NIC, so this listener
-    // cannot serve it and a shell loaded from here would 404 its own
-    // `/api/chat` and `/api/desktop`.
-    let dashboard_dir = std::env::var("OP_WEB_STATIC_DIR")
-        .unwrap_or_else(|_| "/usr/local/share/op-dbus/dashboard-release".to_string());
+    // The only HTTP assets here are compliance. The interface is one page the
+    // chatbot renders, staged inside the container and reached through the
+    // browser carrier: a container has no NIC, so this listener cannot serve it.
     let app = axum::Router::new()
         .route(
             "/registration/wg-download",
