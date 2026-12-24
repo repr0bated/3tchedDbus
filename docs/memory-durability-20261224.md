@@ -130,8 +130,8 @@ corpus does not exist yet (G6), so the loop has no code material of its own.
 
 | # | Gap | Smallest first step | Hours |
 |---|---|---|---|
-| G1 | `list_seals` returns `[]` for a sealed, on-disk entry | one test in `crates/op-grpc-bridge/src/core_snowball_ledger.rs` that seals a `Terminal{Completed}` record with a publication and asserts `completed_publications("snowball", …)` returns it; then fix `walk_available`/`completed_publications` in `core_persistence.rs` | ~0.5 |
-| G2 | `OPDBUS_SNOWBALL_PATH` (`/var/lib/opdbus/snowball`) does not exist, so snowball state reads `uninitialized` | create it in `deploy/runit/op-grpc-bridge/run`'s startup (one `install -d`), or repoint it at the identity sled | ~0.5 |
+| ~~G1~~ **closed** | `list_seals` returned `[]` for a sealed, on-disk entry. Two causes: `walk_available` started at the newest checkpoint instead of the oldest retained record, and the commit owner stamped every publication with a `bridge-<uuid>` token rather than the operation id, which `completed_publications` and the seal signature both bind to | fixed in `5f1e72d84e` / `b333f53b5c` (`b333f53b5c` stamps the publication, the others make the walk reach the record and tolerate older token-stamped publications) | done |
+| G2 | `OPDBUS_SNOWBALL_PATH` (`/var/lib/opdbus/snowball`) does not exist, so snowball state reads `uninitialized`. The reader does **not** need a fallback to the identity sled: `list_seals`/`completed_publications` read the bridge ledger through `bridge_ledger_dir()` (the sled path) and never consult this variable — only the plugin's decorative `SnowballState` (`read_live`) does | create it in `deploy/runit/op-grpc-bridge/run`'s startup (one `install -d`) | ~0.5 |
 | G3 | `qdrant.rs:31` HTTP default and `op-mcp-door`'s `qdrant_rest_url` advertise 6333 next to the gRPC path | rename the plugin constant to `DEFAULT_QDRANT_REST_ENDPOINT` so 6333 cannot be mistaken for the vector endpoint | ~0.5 |
 | G4 | `insert_entry` into a missing namespace surfaces as `outcome_unknown`, so callers retry a mutation that did not happen | map the `namespace not found` error in `memory_methods.rs::insert_entry` to a before-effect refusal | ~1 |
 | G5 | `seal_report` accepts only `done\|blocked\|partial`, but the documented live-progress flow wants `working` | either add `working` to `checked_report`'s match, or correct AGENTS.md | ~1 |
@@ -202,3 +202,20 @@ rollback.** The model leaned (a) even before the 1st (0.55 vs 0.41) but split; t
 (a) risks a service that must keep answering during a deploy while it only pays off once the member
 is in a receipted set, whereas (b) gets the vectors into the quadrant in minutes with the service up.
 Never (c) alone. `[UNVERIFIED]` steps 1 and 3-7 have not been run: no move performed.
+
+## 9. G1 fix verification (2026-12-24, release `a52aacdafaa8-601`)
+
+Two root causes, both fixed at the source (`b333f53b5c`, `5f1e72d84e`, `f8714cf8`):
+the walk started at the newest checkpoint instead of the oldest retained record,
+and the commit owner stamped publications with a `bridge-<uuid>` token instead of
+the operation id, which `completed_publications` and the seal signature bind on.
+
+| Probe | Result |
+|---|---|
+| `list_seals {"run_id":"memory-proof-20261224T145217Z"}` | `event_id 12298`, `operation_id 33f1de0b-…`, status `unsigned` |
+| `list_seals {"limit":5}` | 5 runs: `12298, 11624, 11488, 11460, 8683` — seals from before the fix are readable too, so the ledger was never broken, only unread |
+| fresh `seal_report` then `list_seals` for that run | sealed `13529`, listed immediately, `operation_id 2f880a80-…` matches the action |
+
+`signature.status: unsigned` on every entry: no perspective key is handed over on
+this host, which is the next gap after G2, not a sealing fault. Chain segments
+were not touched, nothing was re-sealed, and `OPDBUS_SNOWBALL_PATH` was left as is.
