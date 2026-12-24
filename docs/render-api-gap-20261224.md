@@ -30,7 +30,7 @@ something the library owns.
 
 | Concern | Theirs | Ours | Verdict |
 |---|---|---|---|
-| prompt / instruction | `catalog.prompt({mode:"inline"})` generates the catalog section, the inline JSONL rules and the no-code-fence rule (`index.d.ts:726-742`) | one free-hand string, `RENDER_REQUEST` (`gateway_chat.rs:1217-1221`), plus a second string `SPEC_RETRY` (`:1224-1225`) for the shell-fence case | **different** — a restatement of a library artefact, so drift; ours also carries three things the library cannot know (admitted tool names, the ```` ```spec ```` fence convention, "a drawing without a tracked call cannot be displayed") |
+| prompt / instruction | `catalog.prompt({mode:"inline"})` generates the catalog section, the inline JSONL rules and the no-code-fence rule (`index.d.ts:726-742`) | one free-hand string, now replaced by `LIBRARY_RENDER_PROMPT` + `RENDER_RULES` (`gateway_chat.rs:1217-1450`), plus a second string `SPEC_RETRY` (`:1224-1225`) for the shell-fence case | **different** — a restatement of a library artefact, so drift; ours also carries three things the library cannot know (admitted tool names, the ```` ```spec ```` fence convention, "a drawing without a tracked call cannot be displayed") |
 | patching | `pipeJsonRender` splits text vs JSONL client-side and emits `data-spec` patches | `ui_render_stream::RenderCompiler` + `parse_patch` (`ui_render_stream.rs:1-60`), emitting `data-spec` from Rust (`container_ui_door.rs:1661`) | **hand-rolled, equivalent in intent, different in locus** — the header even says it is "the same split `@json-render/core`'s `createJsonRenderTransform` makes, done here" (`ui_render_stream.rs:5-8`). Justified: the producer is axum/Rust and the browser must render patches as they land |
 | `data-spec` payload | `SpecDataPart` `{type:"patch", patch}` (`:766-769`) | `{"type":"data-spec","data":{"type":"patch","patch":…}}` (`container_ui_door.rs:1661`) | **same** — ours is byte-for-byte the documented patch variant, so the library's consumer would read our part unchanged |
 | transport + client state | `createChatUI({api})` — one `api` string, `send(text)` | `DefaultChatTransport` + `door-chat-http.ts:62-77` (`prepareSendMessagesRequest` sends `{id, messages, mode, options}`, `credentials:"omit"`) + `render-stream.ts` | **different** — their wrapper has no per-turn `mode`, no options passthrough and no permission to change headers; ours needs all three |
@@ -42,7 +42,7 @@ something the library owns.
 library's own `prompt({mode:"inline"})` output rather than restating them, and keep
 only the three local additions above as `customRules`. Concretely: generate the
 section from the sealed profile on the Rust side to the shape those options
-document, so `RENDER_REQUEST` shrinks to our additions plus their block.
+document, so the hand-written text shrinks to the three rules plus their block.
 `SPEC_RETRY` is ours and has no library equivalent — it stays, but it should not
 also restate rules.
 

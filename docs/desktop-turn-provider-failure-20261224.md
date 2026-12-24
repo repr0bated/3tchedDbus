@@ -87,7 +87,7 @@ captured.
 | JEV admission of the user message | `gateway_chat.rs:185-193` | **admitted** — `jev judgment unsettled; admitting questions=appropriate`, then `revalidate()` at `:188-191` passes |
 | mode admission | `gateway_chat.rs:157-163` | ok |
 | agent + session (`target`) | `gateway_chat.rs:176`, `:539-570` → `runtime_chat.rs:604-651` → `gateway_picker.rs:247-256`, `:258-263` | ok — alias found, enabled, `model_provider` present |
-| prompt assembly | `gateway_chat.rs:196-203` | `RENDER_REQUEST` **only** when mode is `UiRender` (`:196`) |
+| prompt assembly | `gateway_chat.rs:196-203` | `LIBRARY_RENDER_PROMPT` + `RENDER_RULES` **only** when mode is `UiRender` (`:197-198`) |
 | WS handshake + `message` frame | `gateway_chat.rs:841-887`, `:894-945` | ok (trace frames 1551 / 1588) |
 | **provider generation** | inside `zeroclaw` | **fails** — HTTP 400 `model_not_found`, attempt 1/3 `non_retryable`, `All model_providers/models failed` |
 | error frame → receipt | `gateway_chat.rs:1118-1128` → `:1184` | `PROVIDER_ERROR`, status `Error` |
@@ -111,7 +111,7 @@ and a view needs a spec fence plus a tracked call. Facts:
   `validateCanvasSpec` are imported only by `door-chat-adapter.ts:1-3` — the
   **CLI** path (`src/cli/main.ts:40-43`), not the browser. `ChatPanel.svelte`
   imports none of them.
-- Door side, the only instruction is `RENDER_REQUEST`
+- Door side, the only instruction is `LIBRARY_RENDER_PROMPT` + `RENDER_RULES`
   (`gateway_chat.rs:1217-1223`) and it is prepended **only** in `UiRender`
   (`:196-202`). It points at an MCP tool, `json_render__list_components`, for
   the catalog — the catalog is never in the prompt.
@@ -152,7 +152,7 @@ therefore vanish.**
   role profile.
 - The default for an ordinary identity is Personal (`chat_mode_policy.rs:138-152`),
   so a fresh thread — the one that got `message_count 1` — is **not** in
-  `ui_render`. A view ask there yields prose; `RENDER_REQUEST` is never prepended.
+  `ui_render`. A view ask there yields prose; neither prompt constant is prepended.
 - A desktop/view ask under the wrong mode is reported as ordinary success, never
   as a provider failure — the mode is not even diagnosable after the fact.
 - Render is also refused outright for some sessions: `render_target`
@@ -317,7 +317,7 @@ Source, in the order that reduces guessing fastest:
     confirm by digest, not only by the in-memory re-read — a reload alone would
     revert to the stale file. Live, until that lands: re-issue the same pair
     through `config set`, then check `config.toml`.
-12. **Render path.** Prepend `RENDER_REQUEST` for any mode asked to draw
+12. **Render path.** Prepend `LIBRARY_RENDER_PROMPT` + `RENDER_RULES` for any mode asked to draw
    (`gateway_chat.rs:196`), and stop suppressing `forma` guidance for `UiRender`
    (`forma.rs:28-31`). Make `list_components` return the chat profile's 62, not
    the whole sealed catalog (`json_render_methods.rs:155-161`), so the catalog
