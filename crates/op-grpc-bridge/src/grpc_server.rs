@@ -612,15 +612,15 @@ mod legacy_route_admission_tests {
             "operation.registration.v1.RegistrationService",
             "SendMagicLink",
         ));
-        assert!(compatibility_registration_gate(bootstrap, None).is_ok());
-        for private in ["none", "NONE ", "typo"] {
+        assert!(compatibility_registration_gate(bootstrap, Some("store")).is_ok());
+        for private in [None, Some(""), Some("none"), Some("NONE "), Some("typo")] {
             let mut req = Request::new(());
             req.extensions_mut().insert(tonic::GrpcMethod::new(
                 "operation.registration.v1.RegistrationService",
                 "SendMagicLink",
             ));
             assert_eq!(
-                compatibility_registration_gate(req, Some(private))
+                compatibility_registration_gate(req, private)
                     .unwrap_err()
                     .code(),
                 tonic::Code::FailedPrecondition,
@@ -663,13 +663,10 @@ fn compatibility_registration_interceptor(req: Request<()>) -> Result<Request<()
     )
 }
 
-/// Same scale as op-web's `EmailRetention`: unset, empty or `store` keeps the
-/// address; any other value is the private end and fails closed.
+/// Same scale as op-web's `EmailRetention`: only an explicit `store` keeps the
+/// address; unset, empty and unknown values are the private end.
 fn email_retention_keeps_address(value: Option<&str>) -> bool {
-    match value.map(|v| v.trim().to_ascii_lowercase()) {
-        None => true,
-        Some(v) => v.is_empty() || v == "store",
-    }
+    value.is_some_and(|v| v.trim().eq_ignore_ascii_case("store"))
 }
 
 // Tonic interceptors require this exact Status-bearing signature.

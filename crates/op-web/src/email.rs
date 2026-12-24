@@ -63,28 +63,28 @@ impl EmailSender {
         Self { config }
     }
 
-    /// Send a magic link email
+    /// Whether this instance has mail credentials to send with.
+    pub fn is_configured(&self) -> bool {
+        self.config.is_configured()
+    }
+
+    /// Send a magic link email. The link signs its holder in, so it is never
+    /// logged, including when sending is not configured.
     pub async fn send_magic_link(&self, to_email: &str, token: &str) -> Result<()> {
         let magic_url = format!("{}/privacy/verify?token={}", self.config.base_url, token);
-        let shown_to = EmailRetention::from_env().for_log(to_email);
-
-        if !self.config.is_configured() {
-            // For testing: show magic link in console when email is not configured
-            info!("🔗 MAGIC LINK (no SMTP configured):");
-            info!("   To: {}", shown_to);
-            info!("   URL: {}", magic_url);
-            info!("   Token: {}", token);
-            println!("\n=== MAGIC LINK FOR TESTING ===");
-            println!("Email: {}", shown_to);
-            println!("Link: {}", magic_url);
-            println!("==============================\n");
-            return Ok(());
-        }
+        let retention = EmailRetention::from_env();
+        let shown_to = retention.for_log(to_email);
+        anyhow::ensure!(self.is_configured(), "outgoing mail is not configured");
+        let kept_note = if retention.keeps_email() {
+            "This server keeps your email address on your account."
+        } else {
+            "We used your email address once, to send this message. We did not store it."
+        };
 
         let email = Message::builder()
             .from(format!("{} <{}>", self.config.from_name, self.config.from_email).parse()?)
             .to(to_email.parse()?)
-            .subject("Your Privacy Router Login Link")
+            .subject("Your 3tched sign-up link")
             .header(ContentType::TEXT_HTML)
             .body(format!(
                 r#"<!DOCTYPE html>
@@ -107,18 +107,19 @@ impl EmailSender {
 </head>
 <body>
     <div class="container">
-        <h1>Privacy Router Access</h1>
-        <p>Click the button below to access your VPN configuration:</p>
-        <p><a href="{}" class="button">Get My VPN Config</a></p>
+        <h1>Sign up for 3tched</h1>
+        <p>Use the button below to finish signing up:</p>
+        <p><a href="{}" class="button">Finish signing up</a></p>
         <p>Or copy this link: <code>{}</code></p>
+        <p><strong>{}</strong></p>
         <p class="footer">
-            This link expires in 15 minutes.<br>
+            This link works once and expires in 15 minutes.<br>
             If you didn't request this, you can ignore this email.
         </p>
     </div>
 </body>
 </html>"#,
-                magic_url, magic_url
+                magic_url, magic_url, kept_note
             ))?;
 
         let creds = Credentials::new(self.config.smtp_user.clone(), self.config.smtp_pass.clone());

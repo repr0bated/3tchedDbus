@@ -57,7 +57,11 @@ pub struct StatusResponse {
     pub available: bool,
     pub server_public_key: Option<String>,
     pub endpoint: Option<String>,
-    pub registered_users: usize,
+    /// A new user can finish signing up here: mail can be sent and a
+    /// container can be provisioned.
+    pub signup_open: bool,
+    /// This instance stores sign-up addresses (`OP_PRIVACY_EMAIL_RETENTION=store`).
+    pub email_kept: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -142,11 +146,39 @@ struct GoogleUserInfo {
     verified_email: bool,
 }
 
+/// Sign-up is offered only when it can be finished.
+fn signup_open(state: &AppState) -> bool {
+    state.email_sender.is_configured() && crate::privacy_network::PROVISIONING_AVAILABLE
+}
+
+/// The link never reached the mail server, so the person must not be told to
+/// check their inbox. The address stays out of the message and the log.
+fn link_not_sent(error: anyhow::Error) -> (StatusCode, Json<SignupResponse>) {
+    error!("Failed to send magic link email: {}", error);
+    (
+        StatusCode::BAD_GATEWAY,
+        Json(SignupResponse {
+            success: false,
+            message: "We could not send your link. Try again in a minute.".to_string(),
+        }),
+    )
+}
+
 /// POST /api/privacy/signup - Register with email and send magic link
 pub async fn signup(
     Extension(state): Extension<Arc<AppState>>,
     Json(request): Json<SignupRequest>,
 ) -> (StatusCode, Json<SignupResponse>) {
+    if !signup_open(&state) {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(SignupResponse {
+                success: false,
+                message: "Sign-up is not open on this server yet.".to_string(),
+            }),
+        );
+    }
+
     let email = request.email.trim().to_lowercase();
     let retention = state.user_store.retention();
     let rate_key = retention.rate_limit_key(&email);
@@ -210,7 +242,7 @@ pub async fn signup(
                     .send_magic_link(&email, &link.token)
                     .await
                 {
-                    error!("Failed to send magic link email: {}", e);
+                    return link_not_sent(e);
                 }
                 return (
                     StatusCode::OK,
@@ -251,7 +283,11 @@ pub async fn signup(
                         .send_magic_link(&email, &link.token)
                         .await
                     {
-                        error!("Failed to send magic link email: {}", e);
+                        // Nobody holds a link to this record; drop it and its key.
+                        if let Err(error) = state.user_store.delete_user(&user.id).await {
+                            error!(%error, "Failed to remove unsent sign-up {}", user.id);
+                        }
+                        return link_not_sent(e);
                     }
                     info!(
                         "New privacy user registered: {} ({})",
@@ -698,7 +734,8 @@ pub async fn status(Extension(state): Extension<Arc<AppState>>) -> Json<StatusRe
             None
         },
         endpoint: Some(state.server_config.endpoint.clone()),
-        registered_users: 0, // TODO: Add user count method
+        signup_open: signup_open(&state),
+        email_kept: state.user_store.retention().keeps_email(),
     })
 }
 
