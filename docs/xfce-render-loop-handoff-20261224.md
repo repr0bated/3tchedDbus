@@ -537,9 +537,25 @@ the column `hidden={!!session && !toolsOpen}`. Its whole diff is that one file
 `showingDesktop = !!$desktopMember && !!ownedLink` (`:110`) still gates everything,
 and every input to it is still a gate.
 
-The gates that must fall, in the order they bind:
+**The canvas must simply load.** An uncommitted `browser_desktop` — today
+`schema_only`, `value: null`, `value.json` returning `EIO` — is not "the desktop is
+off". It reads as **on demand and running, and it opens**. `set_mode` is
+persistence; it is not the precondition for a canvas existing, and "Desktop settings
+unavailable" must never be the home page.
 
-| # | Gate | Site |
+To get that, three things stop:
+
+- `showingDesktop` stops requiring a `desktop` view **and** a `desktopSurface`
+  member (`ChatCanvas.svelte:110`) — the canvas exists regardless of either;
+- `openDesktop` stops requiring `phase ∈ {inactive, running}`
+  (`session.ts:430`) — an absent, unknown or `attached` phase all open;
+- the settings surface stops owning the canvas (`ChatCanvas.svelte:238-246`) — it
+  falls into the drawer, which is where settings belong.
+
+Once the canvas no longer depends on them, the gates below decide only **what the
+drawer shows**, in the order they bind:
+
+| # | Gate (drawer contents now) | Site |
 |---|---|---|
 | 1 | the open request is consumed once and never re-arms | `session.ts:309-313` |
 | 2 | the surface member only arrives with the picker's schema frame | `session.ts:554-557` (A.6, A.8) |
@@ -547,8 +563,8 @@ The gates that must fall, in the order they bind:
 | 4 | revision 0 is never initialized to `on_demand` because the env var is compiled out | `session.ts:324`, `:345-350` (A.5) |
 | 5 | the container build itself is opt-in: `publish:op-web` runs plain `npm run build` with no `VITE_CONTAINER_CHAT`, so what is published depends on the caller's environment | `publish-op-web.sh:54`, `package.json:9`, `svelte-vite-options.ts:22` |
 
-Only after all five are gone does making the desktop the default mean anything;
-until then "the canvas" is a blank full-bleed surface with the drawer over it.
+Without 3 and 4 cleared, the drawer's "Allow desktop on demand" is the only route
+and it is disabled; with them cleared the drawer is merely where settings live.
 
 Target, in one line: **the canvas is mounted at full bleed on load with the desktop
 as its current content and the drawer closed or minimal until used, and it stays
@@ -740,7 +756,7 @@ layer over (§0, "nothing is declared twice"):
   (`workspaceItem`, `panelWindowItem`, `launcherItem`) that `build_spec` emits as
   bare `json!` (`desktop_stream.rs:519-631`). Derivable: yes, once step 1 puts
   workspace/window/launcher on `browser_desktop`'s own schema — then the desktop
-  needs no separate registry at all, only the host renderer plus `$state` (step 14).
+  needs no separate registry at all, only the host renderer plus `$state` (step 15).
   Until step 1 lands it cannot be derived from anything, which is exactly why the
   copy exists.
 
@@ -917,7 +933,7 @@ rejected on both sides (`wire.ts:205-207`, `desktop_wire.rs:478-483`).
 Repair order: do not delete the tile path — it is the only real pixels and
 `PixelViewport` depends on an action that step 7 turns into a call. **Chosen:**
 keep tiles dormant and re-attach `attach()` only as a `PixelViewport` fallback if
-step 14's `$state` composition cannot resolve a window's content from state alone
+step 15's `$state` composition cannot resolve a window's content from state alone
 (it cannot today, because no window-content blob exists — B.1 Gap 2), so
 re-attachment is conditional on step 1 having actually landed.
 
@@ -950,16 +966,14 @@ What each step costs to take effect, so no step assumes one silently:
 | 2–4 | rebuild + restart |
 | 5–10 | rebuild + restart |
 | 11 | rebuild + restart (no reseal — purposes stay in the pass-through blob) |
-| 12–15 | build+publish |
-| 16 | build+publish (and the env var must exist at build time or it is inlined absent again) |
-| 17 | build+publish, and the published build must be the container one (`VITE_CONTAINER_CHAT=1`, gate 5) |
-| 18 | rebuild + restart + reseal (the `json_render` profile is sealed) |
-| 19–20 | rebuild + restart |
-| 21 | wiki regenerate |
+| 12–18 | build+publish (17: the env var must exist at build time or it is inlined absent again; 18: the published build must be the container one, `VITE_CONTAINER_CHAT=1`, gate 5) |
+| 19 | rebuild + restart + reseal (the `json_render` profile is sealed) |
+| 20–21 | rebuild + restart |
+| 22 | wiki regenerate |
 
 | # | Side | Change | Evidence it closes |
 |---|---|---|---|
-| 1 | G | **write now**, then **read now**: no blob carries the composition (B.1), so extend `browser_desktop`'s own schema (`browser_desktop.rs:38-48`) with what the producer already computes — workspace list/active, window geometry and state, launcher list (`desktop_stream.rs:97-133`, `:517-651`, `:623-629`) — on our own surface, where the agent already pins (`mounted.rs:60-70`); then open the guest mount once at session start and read them back as LiveFiles (`namespace.rs:687-701`), keeping `import` for pixels only; delete `inspect_desktop`'s role as the composition source | B.1 (Gap 1 and Gap 2), A.4 (four subprocesses per tick) |
+| 1 | G | **write now**, then **read now**: no blob carries the composition (B.1), so extend `browser_desktop`'s own schema (`browser_desktop.rs:38-48`) with what the producer already computes — workspace list/active, window geometry and state, launcher list (`desktop_stream.rs:97-133`, `:517-651`, `:623-629`) — on our own surface, where the agent already pins (`mounted.rs:60-70`); then open the guest mount once at session start and read them back as LiveFiles (`namespace.rs:687-701`), keeping `import` for pixels only; delete `inspect_desktop`'s role as the composition source; and treat an absent or unreadable value as empty state rather than as off | B.1 (Gap 1 and Gap 2), A.4 (four subprocesses per tick), A.9 |
 | 2 | G | Make the loop IO-driven: drop `POLL_INTERVAL`/ticker (`desktop_stream.rs:29`, `:834-851`) and let new committed state wake the emit — **read now**: one emit per read, no timer subtracts from it | A.4 starvation and stall |
 | 3 | G | Put origin into the spec: `plugin_id` + `schema_hash` + `object_path` per element and in `Spec` (`:160-164`), keys by that origin (`:568-569`), paths qualified in `diff_spec` (`:239-304`) | B.3, B.4 |
 | 4 | G | Make oversized patches survivable: split by pointer across frames instead of `continue` (`:313-315`); bound `MAX_SNAPSHOT_BYTES` so a viewport always fits one frame (`:28`) | A.4 viewport loss |
@@ -971,17 +985,18 @@ What each step costs to take effect, so no step assumes one silently:
 | 10 | B | Give the wire a beat and release on it: encode `Display::Ping` per tick from the door and answer/park it in `hold`, and publish the `running` release when the *stream* ends rather than only when the guard closes (`desktop_wire.rs:427`, `desktop_socket.rs:149-158`, `runtime_desktop.rs:633-646`) — **read now**: the beat only detects; the phase it fixes is re-read from capacity (`desktop_capacity.rs:291-296`), not remembered | A.5(1)(3) |
 | 11 | B | **read now**: de-gate the surface by serving each blob's declared purposes from the same SHM index as its schema, keyed by `plugin_id`, the **serving surface** and that blob's `schema_hash`, reading the pass-through surface for the purpose and our surface for our data, and keeping an unknown purpose tolerant rather than rejecting the turn (`container_ui_door.rs:1020-1026`, `threetched.rs:210-213`, `namespace.rs:40-61`, `desktop-surface.ts:22-35`, `ChatCanvas.svelte:110`) | A.6, A.7, A.8 |
 | 12 | U | **read now**: populate purposes into the existing `FeedState.plugins` entries and read surfaces from them, invalidating only on `schema_hash`/`catalog_hash` change (fields and map already there, `state/reducer.ts:31-37`), removing the null-on-reconnect (`session.ts:176-179`), the frame-only assignment (`:549-558`) and `get_catalog` per admission (`mounted-catalog.ts:12-16`) | A.7 |
-| 13 | U | Replace `#fail`'s terminal close with re-open, drive `openDesktop` from the committed `browser_desktop.phase` rather than the single-use `pending` flag, and enable "Allow desktop on demand" whenever the phase is not `inactive`/`running` so its existing same-mode `set_mode` republishes the phase (`desktop_policy.rs:93-94`) — no new method (`desktop-link.ts:161-168`, `session.ts:307-313`, `:427-441`, `DesktopSettings.svelte:125`, `:132`) — **read now**: whether to attach is a read of the phase, and a re-open re-reads the mount instead of resuming | A.2 browser one-shot, A.5 |
-| 14 | U | **read now**: render the composition as the per-blob `$state` spec the chat path already supports (`json_render_chat_canvas.rs:8-13`; reducer fields at `render-stream.ts:56-72`) so a rerender re-derives from state and `DesktopLink` stops being the holder of `#spec` (`desktop-link.ts:41`, `:195-199`); re-attach `attach()` as the `PixelViewport` fallback only if `$state` cannot carry window content (D.4) | B.3, D.3, C.3(4), D.4 |
-| 15 | U | Surface action failure instead of swallowing the encode throw (`desktop-link.ts:107-111`, `wire.ts:377`), and keep action payloads small enough to stay under 4096 until step 7 removes the socket from that path | C.2(2) |
-| 16 | U | Set `VITE_DESKTOP_ON_DEMAND_PRINCIPAL` for the container build, add it to the publish-time validation (`publish-op-web.sh:62`, `:67`) and to `.env.example`, restoring the principal/`view`/`start` gate and the revision-0 auto-init that the compiled bundle has lost (`session.ts:345-350`, `:324`) | A.5 |
-| 17 | U | Make the desktop the homepage (**read now**: no once-only flag decides, the phase is consulted) — drop the `pending` one-shot so attach follows the committed phase whenever it is openable again (`session.ts:307-313`); render the canvas full bleed with `showingDesktop` as its content rather than as a branch against a landing panel (`ChatCanvas.svelte:110`, `:230-246`, `.page`/`.canvas` at `:380-386`), keeping only `ChatDock` floating (`:416-434` become the drawer alone); let the drawer open closed — it already defaults to `min` (`:214`), so remove the `openChat || chat.open` promotion at `:220`; and give the container nav a path→canvas handoff so a menu name re-renders instead of doing nothing (`:202-211`, `ContainerChat.svelte:33`). Only after 1–16, since each of them is a gate on this (A.9) | A.9 |
-| 18 | B | Make profile and registry one set: shrink `PROFILE_JSON` to the registry's components plus the two the canvas withholds on purpose, and carry the offending `type` through the refusal — `CanvasCheck::NotInCatalog` gains the name, `rejected` prints it (`runtime_chat.rs:947-948`, `:1011-1013`, `:340`), and `turn_view::build` reports the dropped drawing instead of filtering it silently (`turn_view.rs:38-40`) — so an out-of-catalog element is refused by name, never blank (B.5) | B.5 |
-| 19 | U | **read now, tier 1**: build the host registry from the purposes in the index instead of `hostCatalog` (`ChatCanvas.svelte:21-71`), taking each member and `props_schema` from its purpose (`threetched.rs:219-296` is the shape); the eleven local declarations then disappear | §0.2 tier 1, A.8 |
-| 20 | B | **read now, tier 3a**: expose the config read on the pass-through — a typed `threetched` method answering what `/api/config` answers (`threetched.rs:298-330`, the four `picker_methods` decls are the pattern) — then move every picker call onto it: `catalog_providers` (`gateway_chat.rs:91-99`), `catalog_models` (`:101-121`), `read_config_document` (`:70-74`), so `selection_target` resolves against ZeroClaw's answer at `gateway_picker.rs:52-54` and `PickerSelection` reports what ZeroClaw says at `:103`. Then drop `models_cache.json` and `refreshed_at` out of the select decision (tier 3b) | §0.2 tier 3a/3b |
-| 21 | — | Delete the duplicate `SCHEMA-TAG-ROUTING-CODE.md` copy under `docs/wiki/src/library/repo/` and generate it from its source, so a routing shape is stated once | §0.2 tier 1 |
+| 13 | U | **read now**: open on a fact, not a precondition — an absent or unreadable `browser_desktop` state reads as `on_demand`/`running` and the canvas mounts. Drop the `desktop`-view and `desktopSurface`-member requirement from `showingDesktop` (`ChatCanvas.svelte:110`), drop the `phase ∈ {inactive,running}` requirement from `openDesktop` (`session.ts:430`), and move the settings surface into the drawer instead of the canvas (`ChatCanvas.svelte:238-246`); `set_mode` stays persistence only. "Desktop settings unavailable" may not be the home page | A.9 |
+| 14 | U | Replace `#fail`'s terminal close with re-open, drive `openDesktop` from the committed `browser_desktop.phase` rather than the single-use `pending` flag, and enable "Allow desktop on demand" whenever the phase is not `inactive`/`running` so its existing same-mode `set_mode` republishes the phase (`desktop_policy.rs:93-94`) — no new method (`desktop-link.ts:161-168`, `session.ts:307-313`, `:427-441`, `DesktopSettings.svelte:125`, `:132`) — **read now**: whether to attach is a read of the phase, and a re-open re-reads the mount instead of resuming | A.2 browser one-shot, A.5 |
+| 15 | U | **read now**: render the composition as the per-blob `$state` spec the chat path already supports (`json_render_chat_canvas.rs:8-13`; reducer fields at `render-stream.ts:56-72`) so a rerender re-derives from state and `DesktopLink` stops being the holder of `#spec` (`desktop-link.ts:41`, `:195-199`); re-attach `attach()` as the `PixelViewport` fallback only if `$state` cannot carry window content (D.4) | B.3, D.3, C.3(4), D.4 |
+| 16 | U | Surface action failure instead of swallowing the encode throw (`desktop-link.ts:107-111`, `wire.ts:377`), and keep action payloads small enough to stay under 4096 until step 7 removes the socket from that path | C.2(2) |
+| 17 | U | Set `VITE_DESKTOP_ON_DEMAND_PRINCIPAL` for the container build, add it to the publish-time validation (`publish-op-web.sh:62`, `:67`) and to `.env.example`, restoring the principal/`view`/`start` gate and the revision-0 auto-init that the compiled bundle has lost (`session.ts:345-350`, `:324`) | A.5 |
+| 18 | U | Make the desktop the homepage (**read now**: no once-only flag decides, the phase is consulted) — drop the `pending` one-shot so attach follows the committed phase whenever it is openable again (`session.ts:307-313`); render the canvas full bleed with `showingDesktop` as its content rather than as a branch against a landing panel (`ChatCanvas.svelte:110`, `:230-246`, `.page`/`.canvas` at `:380-386`), keeping only `ChatDock` floating (`:416-434` become the drawer alone); let the drawer open closed — it already defaults to `min` (`:214`), so remove the `openChat || chat.open` promotion at `:220`; and give the container nav a path→canvas handoff so a menu name re-renders instead of doing nothing (`:202-211`, `ContainerChat.svelte:33`). Only after 1–17, since each of them is a gate on this (A.9) | A.9 |
+| 19 | B | Make profile and registry one set: shrink `PROFILE_JSON` to the registry's components plus the two the canvas withholds on purpose, and carry the offending `type` through the refusal — `CanvasCheck::NotInCatalog` gains the name, `rejected` prints it (`runtime_chat.rs:947-948`, `:1011-1013`, `:340`), and `turn_view::build` reports the dropped drawing instead of filtering it silently (`turn_view.rs:38-40`) — so an out-of-catalog element is refused by name, never blank (B.5) | B.5 |
+| 20 | U | **read now, tier 1**: build the host registry from the purposes in the index instead of `hostCatalog` (`ChatCanvas.svelte:21-71`), taking each member and `props_schema` from its purpose (`threetched.rs:219-296` is the shape); the eleven local declarations then disappear | §0.2 tier 1, A.8 |
+| 21 | B | **read now, tier 3a**: expose the config read on the pass-through — a typed `threetched` method answering what `/api/config` answers (`threetched.rs:298-330`, the four `picker_methods` decls are the pattern) — then move every picker call onto it: `catalog_providers` (`gateway_chat.rs:91-99`), `catalog_models` (`:101-121`), `read_config_document` (`:70-74`), so `selection_target` resolves against ZeroClaw's answer at `gateway_picker.rs:52-54` and `PickerSelection` reports what ZeroClaw says at `:103`. Then drop `models_cache.json` and `refreshed_at` out of the select decision (tier 3b) | §0.2 tier 3a/3b |
+| 22 | — | Delete the duplicate `SCHEMA-TAG-ROUTING-CODE.md` copy under `docs/wiki/src/library/repo/` and generate it from its source, so a routing shape is stated once | §0.2 tier 1 |
 
-After 1–21 the desktop socket carries pixels, cursor, credit and input only; reads
+After 1–22 the desktop socket carries pixels, cursor, credit and input only; reads
 derive from committed per-blob state and writes are ordinary call files, the page
 opens on the desktop, every unrenderable component is refused by name, and neither a
 shape nor a lookup is declared twice.
@@ -990,6 +1005,10 @@ shape nor a lookup is declared twice.
 
 ## F. UNVERIFIED
 
+- That the live desktop blob is really `schema_only` with `value: null` and that
+  reading `value.json` returns `EIO`. Reported from the running system; the code
+  path that would produce it is a bail when committed state is absent
+  (`namespace.rs:694-696`), and the errno mapping was not traced. **[UNVERIFIED]**
 - Which of A.1 fired for either observed symptom: the code makes 1, 3, 4 and 5
   all possible and none distinguishable from the outside — no receipt, no
   log on this path. **[UNVERIFIED: needs the guest journal and
