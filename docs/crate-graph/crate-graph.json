@@ -483,11 +483,11 @@
         ],
         "has_lib": true,
         "rs_files": 37,
-        "loc": 199353,
-        "tests": 161,
-        "unsafe_refs": 39,
+        "loc": 199242,
+        "tests": 160,
+        "unsafe_refs": 40,
         "todo": 6,
-        "unwrap_expect": 744
+        "unwrap_expect": 739
       }
     },
     {
@@ -697,7 +697,7 @@
         ],
         "has_lib": true,
         "rs_files": 9,
-        "loc": 2093,
+        "loc": 2110,
         "tests": 1,
         "unsafe_refs": 37,
         "todo": 0,
@@ -879,8 +879,8 @@
           "repair-adopt"
         ],
         "has_lib": true,
-        "rs_files": 317,
-        "loc": 194322,
+        "rs_files": 318,
+        "loc": 194818,
         "tests": 1139,
         "unsafe_refs": 327,
         "todo": 144,
@@ -2517,8 +2517,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-24T15:16:09Z",
-        "commit": "428b0cc18b2420137f4ec437a0ab6203f5ba8d8d",
+        "generated_at": "2026-12-24T22:50:17Z",
+        "commit": "c40061825cfddea29b084c9d62267de5ab1d5033",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -2650,7 +2650,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 795
+        "loc": 708
       }
     },
     {
@@ -2659,7 +2659,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 3481
+        "loc": 3452
       }
     },
     {
@@ -2767,7 +2767,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 1667
+        "loc": 1672
       }
     },
     {
@@ -5638,7 +5638,7 @@
       "props": {
         "crate": "op-container",
         "kind": "src",
-        "loc": 200
+        "loc": 217
       }
     },
     {
@@ -7168,7 +7168,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 553
+        "loc": 557
       }
     },
     {
@@ -7177,7 +7177,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1953
+        "loc": 1996
       }
     },
     {
@@ -7258,7 +7258,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2650
+        "loc": 2659
       }
     },
     {
@@ -7303,7 +7303,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 295
+        "loc": 303
       }
     },
     {
@@ -7465,7 +7465,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 693
+        "loc": 696
       }
     },
     {
@@ -7529,6 +7529,15 @@
         "crate": "op-grpc-bridge",
         "kind": "src",
         "loc": 932
+      }
+    },
+    {
+      "id": "mod:crates/op-grpc-bridge/src/desktop_turn.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-grpc-bridge",
+        "kind": "src",
+        "loc": 174
       }
     },
     {
@@ -7627,7 +7636,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1415
+        "loc": 1644
       }
     },
     {
@@ -8536,7 +8545,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 747
+        "loc": 775
       }
     },
     {
@@ -8581,7 +8590,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 109
+        "loc": 107
       }
     },
     {
@@ -8860,7 +8869,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2623
+        "loc": 2627
       }
     },
     {
@@ -9022,7 +9031,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 321
+        "loc": 317
       }
     },
     {
@@ -23302,6 +23311,12 @@
       "src": "crate:op-grpc-bridge",
       "rel": "contains",
       "dst": "mod:crates/op-grpc-bridge/src/desktop_stream.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-grpc-bridge",
+      "rel": "contains",
+      "dst": "mod:crates/op-grpc-bridge/src/desktop_turn.rs",
       "props": {}
     },
     {
