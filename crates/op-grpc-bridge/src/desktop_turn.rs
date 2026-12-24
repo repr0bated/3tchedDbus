@@ -162,7 +162,7 @@ fn part(tab: &str) -> Value {
 /// A closed stream answered by an action post.
 pub(super) async fn action_turn(headers: axum::http::HeaderMap, body: Value) -> axum::response::Response {
     use axum::response::IntoResponse;
-    if let Err(status) = crate::container_ui_door::refuse_identity_for(headers) {
+    if let Err(status) = crate::container_ui_door::refuse_identity_for(&headers) {
         return (StatusCode::UNAUTHORIZED, axum::Json(json!({ "error": status.message() }))).into_response();
     }
     let id = body["id"].as_str().unwrap_or_default();

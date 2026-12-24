@@ -1224,6 +1224,10 @@ async fn chat_turn(
     use tokio_stream::StreamExt;
     let mut request = Request::new(());
     *request.metadata_mut() = tonic::metadata::MetadataMap::from_headers(headers.clone());
+    let browser = request
+        .extensions()
+        .get::<crate::tls_door::MountedBrowser>()
+        .cloned();
     if let Err(status) = refuse_identity(request) {
         return (
             StatusCode::UNAUTHORIZED,
@@ -1250,10 +1254,6 @@ async fn chat_turn(
         Err(status) => return http_json(Err(status)),
     };
     let (chunks, receiver) = mpsc::channel::<Value>(64);
-    let browser = request
-        .extensions()
-        .get::<crate::tls_door::MountedBrowser>()
-        .cloned();
     let desktop = body["desktop"].as_bool().unwrap_or(false)
         && arguments["message"].as_str().is_some();
     let turn = body["id"].as_str().unwrap_or_default().to_owned();
