@@ -106,6 +106,16 @@ echo "packages: ${packages//$'\n'/ }"
 # through this script. The engine refuses dev-release without this marker, set
 # after sudo's env_reset so it reaches the engine.
 engine=$repo/deploy/lib/golden/golden.sh
+# An explicitly selected isolated checkout must also be the release engine's
+# source, not merely the input to dependency analysis. Pass its exact path
+# through sudo only when requested; the normal truth-clone path is unchanged.
+engine_env=(OP_DEV_RELEASE_ENTRY=dev-release.sh)
+if [[ -n ${GOLDEN_SOURCE_REPO:-} ]]; then
+    [[ ${GOLDEN_SOURCE_REPO} == "$repo" && ${GOLDEN_ALLOW_SOURCE_OVERRIDE:-0} == 1 ]] || {
+        echo "source override must name this checkout and be explicitly enabled" >&2; exit 1;
+    }
+    engine_env+=("GOLDEN_SOURCE_REPO=$repo" GOLDEN_ALLOW_SOURCE_OVERRIDE=1)
+fi
 
 # Pin only the existing native projection. Never discover new targets after
 # activation or reinterpret an arbitrary by-container disk as an identity.
@@ -197,7 +207,7 @@ if ((apply)); then
             { echo "$c: cannot pin existing container-bound view" >&2; exit 1; }
     done <<<"$bindings"
     rc=0
-    sudo env OP_DEV_RELEASE_ENTRY=dev-release.sh "$engine" dev-release "${args[@]}" --apply "${extra[@]}" || rc=$?
+    sudo env "${engine_env[@]}" "$engine" dev-release "${args[@]}" --apply "${extra[@]}" || rc=$?
     while IFS=$'\t' read -r c uuid uid; do
         [[ -n $c ]] || continue
         if ! reattach_view "$c" "$uuid" "$uid" "${generations[$c]}"; then
@@ -207,4 +217,4 @@ if ((apply)); then
     done <<<"$bindings"
     exit "$rc"
 fi
-exec sudo env OP_DEV_RELEASE_ENTRY=dev-release.sh "$engine" dev-release "${args[@]}" "${extra[@]}"
+exec sudo env "${engine_env[@]}" "$engine" dev-release "${args[@]}" "${extra[@]}"
