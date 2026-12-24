@@ -1,6 +1,6 @@
 advisors:
   - name: default
-    model: openai-codex/gpt-6.2-sol:high
+    model: openai-codex/gpt-6.3-astra:persistent
     tools:
       - read
       - security_scan
