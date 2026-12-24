@@ -7,7 +7,7 @@
 | Path | `crates/op-web` |
 | Package | `op-web` |
 | Workspace member | yes |
-| Source lines | 13097 |
+| Source lines | 13140 |
 | Entry | `crates/op-web/src/lib.rs` |
 
 ## Crate documentation
@@ -85,7 +85,7 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-web/src/orchestrator/mod.rs`: Public: mod `types`, struct `UnifiedOrchestrator`.
 - `crates/op-web/src/orchestrator/types.rs`: Public: MAX_TURNS `usize`, struct `OrchestratorConfig`, enum `OrchestratorEvent`, struct `ToolResult`, struct `OrchestratorResponse`.
 - `crates/op-web/src/privacy_container.rs`: Per-user privacy container publication. Public: struct `PrivacyContainerConfig`, fn `ensure_user_container`.
-- `crates/op-web/src/privacy_network.rs`: Host privacy fabric provisioning belongs to an admitted backend plugin. Public: fn `ensure_host_privacy_network`.
+- `crates/op-web/src/privacy_network.rs`: Host privacy fabric provisioning belongs to an admitted backend plugin. Public: PROVISIONING_AVAILABLE `bool`, fn `ensure_host_privacy_network`.
 - `crates/op-web/src/privacy_openflow.rs`: Public: struct `OpenFlowConfig`, struct `BridgeFlowConfig`, struct `FlowEntry`, enum `FlowAction`, struct `SocketPort`, enum `SocketPortType`, fn `publish_openflow_for_privacy_routes`.
 - `crates/op-web/src/privacy_routes.rs`: Public: struct `PrivacyRoutesState`, struct `PrivacyRoute`, fn `publish_user_privacy_route`, fn `derive_route_id`.
 - `crates/op-web/src/retention.rs`: Email retention: how much of a sign-up address an instance keeps. Public: ENV `&str`, enum `EmailRetention`.
