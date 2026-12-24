@@ -99,8 +99,6 @@ its own mount, a render loop must be **read/write of my own mount** — so every
 choice. Section A is that surface; the same surface is why the write direction (C)
 dies with it.
 
-### 0.1 The rule, in three tiers
-
 Every row of this document is decided by which tier it sits in.
 
 | Tier | Rule | What it means |
@@ -116,6 +114,21 @@ of a blob). So tier 3 items are all candidates for deletion — except one that 
 already sentenced: **`config.toml` is deprecated outright.** It is ZeroClaw's own
 binary artifact, and the read must come from ZeroClaw itself through the
 `threetched` pass-through.
+
+### Where memory lives, so the next agent looks instead of re-deriving
+
+- **authoritative and agent-writable**: these repo documents and their commits.
+- **durable and sealed**: the ledger (`snowball` seals) and the findings in
+  `docs/memory-durability-20261224.md`.
+- **human-indexed history**: `~/.notebooklm-sources` (with `~/.notebooklm-mcp-cli`),
+  the owner's home page and home directory — every CLI conversation, collected and
+  searchable through NotebookLM. It is not vectorised by design: a human searches it
+  and an agent reads it, and an agent never re-syncs it.
+- **derived**: project conversation vectors in Cozo/Qdrant.
+
+Try them in that order — repo first, ledger second, history third, vectors last —
+and treat anything taken from history as a lead: re-verify it against source before
+building on it.
 
 ### 0.2 Where the drift already is, by tier
 
