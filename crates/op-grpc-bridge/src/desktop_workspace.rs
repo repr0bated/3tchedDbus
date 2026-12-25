@@ -354,7 +354,11 @@ impl Bus {
     async fn connect(path: &Path, uid: u32, manager: Option<(&Guest, &str)>) -> Result<Self> {
         let socket = socket_identity(path, uid)?;
         let stream = UnixStream::connect(path).await?;
-        let peer = Process::socket(&stream, uid)?;
+        let peer = if manager.is_some() {
+            Process::socket_service(&stream, uid)?
+        } else {
+            Process::socket(&stream, uid)?
+        };
         if let Some((guest, service)) = manager {
             // Prove the existing socket activator from the system side
             // before sending even the authentication handshake to a user bus.
@@ -414,6 +418,13 @@ impl Owner {
     async fn pin(bus: &Bus, name: &'static str, uid: u32) -> Result<Self> {
         let (unique, pid) = Self::credentials(bus, name, uid).await?;
         let owner = Self { name, unique, process: Process::pin(pid, uid)? };
+        owner.check(bus, uid).await?;
+        Ok(owner)
+    }
+
+    async fn pin_service(bus: &Bus, name: &'static str, uid: u32) -> Result<Self> {
+        let (unique, pid) = Self::credentials(bus, name, uid).await?;
+        let owner = Self { name, unique, process: Process::pin_service(pid, uid)? };
         owner.check(bus, uid).await?;
         Ok(owner)
     }
@@ -676,9 +687,8 @@ pub(crate) struct Candidate {
 }
 
 /// Called only by trusted guest activation. The deadline is inherited from
-/// Prepare; neither discovery nor a later binding gets a new two-second budget.
+/// Prepare; neither discovery nor a later binding gets a fresh budget.
 pub(crate) async fn resolve(fd: OwnedFd, deadline: Instant) -> Result<Resolution> {
-    let deadline = deadline.min(Instant::now() + Duration::from_secs(2));
     ensure!(Instant::now() < deadline, "expired desktop preparation");
     let uid = adapter::agent_uid()?;
     let joined = timeout_at(deadline, Joined::join(fd, deadline)).await??;
@@ -690,8 +700,15 @@ pub(crate) async fn resolve(fd: OwnedFd, deadline: Instant) -> Result<Resolution
 async fn resolve_joined(joined: Joined, uid: u32, expected: Option<(Uuid, u32)>) -> Result<Resolution> {
     let deadline = joined.deadline;
     let evidence = joined.during_admission(async {
-        let guest = Guest::open(uid).await?;
-        let Some(login) = guest.snapshot().await? else {
+        let guest = match Guest::open(uid).await {
+            Ok(guest) => guest,
+            Err(error) => return Err(error),
+        };
+        let login = match guest.snapshot().await {
+            Ok(login) => login,
+            Err(error) => return Err(error),
+        };
+        let Some(login) = login else {
             guest.check().await?;
             return Ok(None);
         };
@@ -701,7 +718,10 @@ async fn resolve_joined(joined: Joined, uid: u32, expected: Option<(Uuid, u32)>)
                 matches_launch(invocation, pid, owner.invocation, owner.main)),
                 "workspace is not the accepted launch");
         }
-        let leader = Process::pin(login.session.leader, uid)?;
+        let leader = match Process::pin(login.session.leader, uid) {
+            Ok(leader) => leader,
+            Err(error) => return Err(error),
+        };
         let server = if login.external.is_some() && managed.is_none() {
             let rows = guest.services().await?.get_unit_processes(&login.session.scope).await?;
             let server = tokio::task::spawn_blocking(move || adapter::XServer::discover(uid, &rows.0)).await??;
@@ -712,14 +732,20 @@ async fn resolve_joined(joined: Joined, uid: u32, expected: Option<(Uuid, u32)>)
             None
         };
         let user_path = Path::new(&login.runtime).join("bus");
-        let user_bus = Bus::connect(&user_path, uid, Some((&guest, &login.user_service))).await?;
+        let user_bus = match Bus::connect(&user_path, uid, Some((&guest, &login.user_service))).await {
+            Ok(bus) => bus,
+            Err(error) => return Err(error),
+        };
         // Require the existing user manager's socket activation, not any
         // same-UID bus that happens to answer at the runtime pathname.
         let user_invocation = guest.invocation(user_bus.peer.pid, &login.user_service, true).await?;
-        let user_manager = Owner::pin(&user_bus, SYSTEMD, uid).await?;
+        let user_manager = Owner::pin_service(&user_bus, SYSTEMD, uid).await?;
         ensure!(user_manager.process.pid == user_bus.peer.pid, "foreign session bus");
         let managed = if managed.is_some() {
-            Some(launch::Manager::ready(&guest, &login, &user_bus).await?)
+            Some(match launch::Manager::ready(&guest, &login, &user_bus).await {
+                Ok(manager) => manager,
+                Err(error) => return Err(error),
+            })
         } else {
             None
         };

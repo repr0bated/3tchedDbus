@@ -55,7 +55,12 @@ pub(super) fn action(turn: &str, tab: &str) -> Result<(), StatusCode> {
 /// Attach the desktop for one turn and emit its tabs into the body until
 /// either side leaves. Awaited after the turn's own chunks so the body stays
 /// open exactly as long as the desktop does.
-pub(super) fn attach(turn: String, browser: MountedBrowser, chunks: Chunks) -> JoinHandle<()> {
+pub(super) fn attach(
+    turn: String,
+    browser: MountedBrowser,
+    chunks: Chunks,
+    admitted: Option<tokio::sync::oneshot::Sender<()>>,
+) -> JoinHandle<()> {
     tokio::spawn(async move {
         let Ok(limits) = Limits::from_sealed(browser.limits()) else { return };
         let mut wire = Wire::new(limits);
@@ -68,6 +73,7 @@ pub(super) fn attach(turn: String, browser: MountedBrowser, chunks: Chunks) -> J
             let _ = tab(&chunks, &mut wire, Display::State(State::Unavailable)).await;
             return;
         };
+        tracing::info!("desktop bind_desktop succeeded");
         let cancel = Arc::new(AtomicBool::new(false));
         let _stop = CancelOnDrop(cancel.clone());
         let flag = cancel.clone();
@@ -79,6 +85,7 @@ pub(super) fn attach(turn: String, browser: MountedBrowser, chunks: Chunks) -> J
             opened,
             async move { worker.await.context("desktop open worker lost")? },
             async |attachment| hold(attachment, &mut wire, &chunks, &mut inputs).await,
+            admitted,
         ).await;
         let end = match worked {
             Ok(()) => State::Disconnected,

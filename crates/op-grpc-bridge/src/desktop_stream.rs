@@ -5,7 +5,7 @@
 
 use std::{
     collections::BTreeMap,
-    io::ErrorKind,
+    io::{ErrorKind, Write},
     process::Stdio,
     time::Duration,
 };
@@ -26,6 +26,7 @@ pub(crate) const TAG_ACTION: u8 = 0x20;
 pub(crate) const MAX_IPC_PAYLOAD: usize = 60 * 1024;
 const MAX_TERMINAL_BYTES: usize = 12 * 1024;
 const MAX_SNAPSHOT_BYTES: usize = 40 * 1024;
+const MAX_CAPTURE_CONCURRENCY: usize = 4;
 const POLL_INTERVAL: Duration = Duration::from_millis(650);
 const CMD_TIMEOUT: Duration = Duration::from_secs(10);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -510,6 +511,43 @@ async fn capture_viewport(display: &str, window_id: &str, width: u32, height: u3
     })
 }
 
+/// Windows that render arbitrary native content and therefore need a pixel
+/// viewport. Everything else defaults to the Svelte/json-render surface and
+/// can still opt into pixels through `refreshPixelViewport`.
+fn needs_pixel_viewport(win: &X11Window) -> bool {
+    const PIXEL_WM_CLASSES: &[&str] = &[
+        "firefox", "librewolf", "chromium", "google-chrome", "chrome", "brave",
+        "gimp", "inkscape", "blender", "vlc", "mpv", "eog", "feh", "ristretto",
+        "libreoffice", "soffice",
+    ];
+    let class = win.wm_class.to_ascii_lowercase();
+    PIXEL_WM_CLASSES.iter().any(|needle| class.contains(needle))
+}
+
+async fn capture_viewports(
+    display: &str,
+    windows: Vec<X11Window>,
+) -> Vec<(String, ViewportSnapshot)> {
+    let permits = std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CAPTURE_CONCURRENCY));
+    let mut set = tokio::task::JoinSet::new();
+    for win in windows {
+        let display = display.to_owned();
+        let permits = permits.clone();
+        set.spawn(async move {
+            let _permit = permits.acquire_owned().await.ok()?;
+            let viewport = capture_viewport(&display, &win.id, win.width, win.height).await?;
+            Some((win.id, viewport))
+        });
+    }
+    let mut captured = Vec::new();
+    while let Some(result) = set.join_next().await {
+        if let Ok(Some(item)) = result {
+            captured.push(item);
+        }
+    }
+    captured
+}
+
 fn build_spec(
     snap: &DesktopSnapshot,
     terminal: &TerminalState,
@@ -566,7 +604,12 @@ fn build_spec(
 
     for win in &snap.windows {
         let win_key = format!("win-{}", win.id);
-        let vp_key = format!("vp-{}", win.id);
+        let pixel = needs_pixel_viewport(win) || viewports.contains_key(&win.id);
+        let child_key = if pixel {
+            format!("vp-{}", win.id)
+        } else {
+            format!("json-{}", win.id)
+        };
         panel_windows.push(json!({
             "id": win.id,
             "title": win.title,
@@ -591,23 +634,44 @@ fn build_spec(
                     "workspace": win.workspace,
                     "kind": "x11"
                 },
-                "children": [vp_key]
+                "children": [child_key.clone()]
             }),
         );
-        let vp = viewports.get(&win.id);
-        elements.insert(
-            vp_key,
-            json!({
-                "type": "PixelViewport",
-                "props": {
-                    "windowId": win.id,
-                    "width": vp.map(|v| v.width).unwrap_or(win.width),
-                    "height": vp.map(|v| v.height).unwrap_or(win.height),
-                    "imageUrl": vp.map(|v| v.image_url.as_str()),
-                    "capturedAt": vp.map(|v| v.captured_at.as_str())
-                }
-            }),
-        );
+        if pixel {
+            let vp = viewports.get(&win.id);
+            elements.insert(
+                child_key,
+                json!({
+                    "type": "PixelViewport",
+                    "props": {
+                        "windowId": win.id,
+                        "width": vp.map(|v| v.width).unwrap_or(win.width),
+                        "height": vp.map(|v| v.height).unwrap_or(win.height),
+                        "imageUrl": vp.map(|v| v.image_url.as_str()),
+                        "capturedAt": vp.map(|v| v.captured_at.as_str())
+                    }
+                }),
+            );
+        } else {
+            elements.insert(
+                child_key,
+                json!({
+                    "type": "JsonWindowSurface",
+                    "props": {
+                        "windowId": win.id,
+                        "title": win.title,
+                        "wmClass": win.wm_class,
+                        "x": win.x,
+                        "y": win.y,
+                        "width": win.width,
+                        "height": win.height,
+                        "focused": win.focused && !terminal.focused,
+                        "minimized": win.minimized,
+                        "workspace": win.workspace
+                    }
+                }),
+            );
+        }
     }
 
     elements.insert(
@@ -812,8 +876,9 @@ pub(crate) async fn standalone_probe(display: &str, seconds: u64) -> Result<()> 
             "transient": true,
             "data": { "tab": STANDARD.encode(&record) }
         });
-        print!("data: {part}\n\n");
-        std::io::Write::flush(&mut std::io::stdout())?;
+        let mut out = std::io::stdout().lock();
+        writeln!(out, "data: {part}\n")?;
+        out.flush()?;
         Ok(())
     };
     emit(crate::desktop_wire::Display::State(crate::desktop_wire::State::Ready))?;
@@ -860,12 +925,14 @@ pub(crate) async fn run_agent(channel: &UnixStream, display: &str) -> Result<()>
     let mut prev_spec: Option<Spec> = None;
 
     let mut snap = inspect_desktop(display).await;
-    for win in &snap.windows {
-        if !win.minimized {
-            if let Some(vp) = capture_viewport(display, &win.id, win.width, win.height).await {
-                viewports.insert(win.id.clone(), vp);
-            }
-        }
+    let initial: Vec<X11Window> = snap
+        .windows
+        .iter()
+        .filter(|win| !win.minimized && needs_pixel_viewport(win))
+        .cloned()
+        .collect();
+    for (id, viewport) in capture_viewports(display, initial).await {
+        viewports.insert(id, viewport);
     }
     emit_diff(channel, &mut prev_spec, build_spec(&snap, &terminal, &viewports)).await?;
 
@@ -884,12 +951,18 @@ pub(crate) async fn run_agent(channel: &UnixStream, display: &str) -> Result<()>
                         if let Ok(action) = serde_json::from_slice::<CatalogAction>(&payload) {
                             execute_action(action, display, &mut terminal, &mut viewports, &snap).await;
                             snap = inspect_desktop(display).await;
-                            for win in &snap.windows {
-                                if !win.minimized && !viewports.contains_key(&win.id) {
-                                    if let Some(vp) = capture_viewport(display, &win.id, win.width, win.height).await {
-                                        viewports.insert(win.id.clone(), vp);
-                                    }
-                                }
+                            let pending: Vec<X11Window> = snap
+                                .windows
+                                .iter()
+                                .filter(|win| {
+                                    !win.minimized
+                                        && !viewports.contains_key(&win.id)
+                                        && needs_pixel_viewport(win)
+                                })
+                                .cloned()
+                                .collect();
+                            for (id, viewport) in capture_viewports(display, pending).await {
+                                viewports.insert(id, viewport);
                             }
                             emit_diff(channel, &mut prev_spec, build_spec(&snap, &terminal, &viewports)).await?;
                         }
@@ -903,12 +976,20 @@ pub(crate) async fn run_agent(channel: &UnixStream, display: &str) -> Result<()>
                     snap.windows.iter().map(|w| w.id.as_str()).collect();
                 viewports.retain(|k, _| active_ids.contains(k.as_str()));
                 let refresh_due = last_auto_capture.elapsed() >= Duration::from_secs(3);
-                for win in &snap.windows {
-                    if !win.minimized && (!viewports.contains_key(&win.id) || (win.focused && refresh_due)) {
-                        if let Some(vp) = capture_viewport(display, &win.id, win.width, win.height).await {
-                            viewports.insert(win.id.clone(), vp);
+                let to_capture: Vec<X11Window> = snap
+                    .windows
+                    .iter()
+                    .filter(|win| {
+                        if win.minimized {
+                            return false;
                         }
-                    }
+                        let pixel = needs_pixel_viewport(win) || viewports.contains_key(&win.id);
+                        pixel && (!viewports.contains_key(&win.id) || (win.focused && refresh_due))
+                    })
+                    .cloned()
+                    .collect();
+                for (id, viewport) in capture_viewports(display, to_capture).await {
+                    viewports.insert(id, viewport);
                 }
                 if refresh_due {
                     last_auto_capture = Instant::now();

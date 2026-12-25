@@ -238,13 +238,14 @@ pub(super) struct Process {
     pub(super) pid: u32,
     uid: u32,
     lifetime: OwnedFd,
+    service: bool,
 }
 
 impl Process {
     /// For an owner PID obtained from the pinned guest manager. The caller
     /// repeats the authoritative mapping after acquiring this lifetime.
     pub(super) fn pin(pid: u32, uid: u32) -> Result<Self> {
-        let process = Self::open_pid(pid, uid)?;
+        let process = Self::open_pid(pid, uid, false)?;
         process.check()?;
         Ok(process)
     }
@@ -253,19 +254,19 @@ impl Process {
     /// ptrace-readable. Its PID must also match both the unique bus owner
     /// and PID 1's exact service invocation. Native peers still use pin().
     pub(super) fn pin_service(pid: u32, uid: u32) -> Result<Self> {
-        let process = Self::open_pid(pid, uid)?;
+        let process = Self::open_pid(pid, uid, true)?;
         process.check_service()?;
         Ok(process)
     }
 
-    fn open_pid(pid: u32, uid: u32) -> Result<Self> {
+    fn open_pid(pid: u32, uid: u32, service: bool) -> Result<Self> {
         ensure!(pid > 0 && pid <= i32::MAX as u32, "invalid guest process");
         // SAFETY: pidfd_open accepts scalar arguments and returns a fresh fd.
         let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
         if fd < 0 { return Err(std::io::Error::last_os_error().into()); }
         // SAFETY: successful pidfd_open transferred ownership of this fd.
         let lifetime = unsafe { OwnedFd::from_raw_fd(fd as i32) };
-        Ok(Self { pid, uid, lifetime })
+        Ok(Self { pid, uid, lifetime, service })
     }
 
     pub(super) async fn exited(&self) {
@@ -277,6 +278,17 @@ impl Process {
 
     /// The socket's original peer, never a new pidfd opened by a recycled PID.
     pub(super) fn socket(stream: &impl AsFd, uid: u32) -> Result<Self> {
+        Self::socket_with(stream, uid, false)
+    }
+
+    /// The user manager owns the socket-activated session bus listener. Its
+    /// PID/InvocationID and D-Bus owner are checked by the caller; native
+    /// display and session peers still use socket().
+    pub(super) fn socket_service(stream: &impl AsFd, uid: u32) -> Result<Self> {
+        Self::socket_with(stream, uid, true)
+    }
+
+    fn socket_with(stream: &impl AsFd, uid: u32, service: bool) -> Result<Self> {
         let credentials = getsockopt(stream, sockopt::PeerCredentials)?;
         ensure!(credentials.uid() == uid && credentials.pid() > 0, "foreign guest peer");
         let mut fd = -1i32;
@@ -291,7 +303,7 @@ impl Process {
         // SAFETY: SO_PEERPIDFD transferred a new owned fd.
         let lifetime = unsafe { OwnedFd::from_raw_fd(fd) };
         ensure!(length as usize == size_of_val(&fd), "invalid guest peer lifetime");
-        let process = Self { pid: credentials.pid() as u32, uid, lifetime };
+        let process = Self { pid: credentials.pid() as u32, uid, lifetime, service };
         process.check()?;
         Ok(process)
     }
@@ -316,7 +328,7 @@ impl Process {
         // The fixed root-owned guest system bus and PID 1 are separately
         // checked via SO_PEERCRED, NSpid and unique D-Bus credentials.
         // Every session-side process must share the agent's namespaces.
-        if self.uid != 0 {
+        if self.uid != 0 && !self.service {
             for ns in ["pid", "user", "mnt"] {
                 let ours = fs::metadata(format!("/proc/self/ns/{ns}"))?;
                 let theirs = fs::metadata(format!("/proc/{pid}/ns/{ns}"))?;

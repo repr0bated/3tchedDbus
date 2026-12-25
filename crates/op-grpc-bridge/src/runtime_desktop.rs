@@ -271,7 +271,7 @@ fn matches_job(generation: Option<&DesktopGeneration>, job: Uuid) -> bool {
 }
 
 type Admission<T> = Result<T, DesktopRefusal>;
-const PREPARE: Duration = Duration::from_secs(2);
+const PREPARE: Duration = Duration::from_secs(10);
 const CONFIRM: Duration = Duration::from_secs(5);
 
 /// A bounded place in the root queue, NOT permission to contact the guest.
@@ -419,6 +419,14 @@ impl Open {
                     match session.policy.generation.as_ref() {
                         None => session.observe(running).await?,
                         Some(current) if current == &running => {}
+                        // A recorded Running generation that no longer matches
+                        // the verified live workspace is stale; only the
+                        // start-bound caller may replace it after the verified
+                        // workspace proof above.
+                        Some(DesktopGeneration::Running(_)) if session.rights.start => {
+                            session.release_stale_running(generation).await?;
+                            session.observe(running).await?;
+                        }
                         _ => return Err(DesktopRefusal::Unavailable),
                     }
                     Some(OpenDisposition::Existing)
@@ -478,6 +486,26 @@ impl Session {
         self.policy = self.capacity.observe_generation(
             publication, self.runtime.identity_store().clone(), &self.owner, self.policy.revision,
             self.policy.generation.clone(), Some(next), true,
+        ).await?;
+        Ok(())
+    }
+
+    async fn release_stale_running(&mut self, live: Uuid) -> Admission<()> {
+        let Some(generation) = self.policy.generation.clone() else { return Ok(()); };
+        if !matches!(generation, DesktopGeneration::Running(_))
+            || generation == DesktopGeneration::Running(live.to_string())
+        {
+            return Err(DesktopRefusal::Denied);
+        }
+        let publication = self.claim.publication().await;
+        self.policy = self.capacity.observe_generation(
+            publication,
+            self.runtime.identity_store().clone(),
+            &self.owner,
+            self.policy.revision,
+            Some(generation),
+            None,
+            false,
         ).await?;
         Ok(())
     }

@@ -41,7 +41,7 @@ const AGENT_UNIT: &str = "desktop-agent.service";
 const DOOR_UNIT: &str = "op-grpc-bridge.service";
 const UID: u32 = 1000;
 const USER: &str = "gnoppix";
-const PREPARE: Duration = Duration::from_secs(2);
+const PREPARE: Duration = Duration::from_secs(10);
 const SOCKET_BYTES: usize = 64 * 1024;
 const COLD: u8 = 1;
 const READY: u8 = 2;
@@ -353,8 +353,10 @@ pub(crate) async fn handoff(
     opened: Instant,
     receipt: impl Future<Output = Result<DesktopReceipt>>,
     consume: impl for<'a> AsyncFnOnce(Attachment<'a>) -> Result<()>,
+    admitted: Option<tokio::sync::oneshot::Sender<()>>,
 ) -> Result<(), OpenEnd> {
     let guard = Arc::new(guard);
+    let mut admitted = admitted;
     let work = async {
         // Wait for host admission into Prepare before starting the 2-second
         // guest Prepare budget; the host starts its own 2-second Prepare
@@ -364,6 +366,8 @@ pub(crate) async fn handoff(
             let status = timeout_at(pending_limit, guard.changed()).await??;
             ensure!(status.phase == DesktopPhase::Prepare, "guard not admitted");
         }
+        tracing::info!("desktop handoff prepare admitted");
+        if let Some(signal) = admitted.take() { let _ = signal.send(()); }
         let deadline = prepare_deadline(Instant::now());
         let (guest, link) = timeout_at(deadline, async {
             encode_deadline(deadline)?;
@@ -378,6 +382,7 @@ pub(crate) async fn handoff(
             let (mut door, agent) = channel()?;
             let cold = timeout_at(deadline, while_open(&guard,
                 attach(&guest, link, &guard, &mut door, agent, deadline))).await??;
+            tracing::info!(cold, "desktop attach handshake returned");
             // The runtime's confirmation timeout starts after Prepare. Its
             // sticky closure also cancels a late or lost receipt here.
             let confirm = async {
@@ -385,17 +390,27 @@ pub(crate) async fn handoff(
                 ensure!(receipt.operation_id() == guard.operation_id(), "foreign desktop receipt");
                 tokio::task::spawn_blocking(move || receipt.confirm()).await?
             };
-            tokio::try_join!(activated(&guard), confirm)?;
+            let result = tokio::try_join!(activated(&guard), confirm);
+            result.map_err(|error| {
+                tracing::warn!(error = %error, "desktop activate or confirm failed");
+                error
+            })?;
+            tracing::info!("desktop activated and confirmed");
             if cold {
                 timeout_at(opening_deadline(deadline), while_open(&guard, async {
                     ensure!(door.read_u8().await? == READY, "workspace not ready");
                     Ok(())
                 })).await??;
+                tracing::info!("desktop workspace ready");
             }
             while_open(&guard, consume(Attachment { guard: &guard, channel: &door })).await
         }).await
     };
-    work.await.map_err(|err| {
+    let result = work.await;
+    // A terminal failure before Prepare still releases the caller that is
+    // sequencing the chat turn after this handoff.
+    if let Some(signal) = admitted.take() { let _ = signal.send(()); }
+    result.map_err(|err| {
         tracing::warn!(error = %err, "desktop door handoff failed");
         match guard.refusal() {
             Ok(Some(reason)) => OpenEnd::Refused(reason),
@@ -545,44 +560,92 @@ async fn bind(candidate: Candidate, channel: &UnixStream, admission: Admission, 
     retain(workspace, &stream, channel, admission, guest, link).await
 }
 
+fn stage(name: &str) {
+    use std::{
+        io::{Seek, SeekFrom, Write},
+        sync::{LazyLock, Mutex},
+    };
+    static STAGE: LazyLock<Option<Mutex<std::fs::File>>> = LazyLock::new(|| {
+        let path = format!("/tmp/desktop-agent-stage-{}", std::process::id());
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options.open(path).ok().map(Mutex::new)
+    });
+    if let Some(slot) = STAGE.as_ref()
+        && let Ok(mut file) = slot.lock()
+    {
+        let _ = file.set_len(0);
+        let _ = file.seek(SeekFrom::Start(0));
+        let _ = file.write_all(name.as_bytes());
+        let _ = file.flush();
+    }
+}
+
 async fn serve(request: Message, guest: &Guest, link: &Link, channel: &mut UnixStream,
     fd: OwnedFd, deadline: Instant) -> Result<()>
 {
+    stage("resolve");
     let resolution = with_channel(channel, super::resolve(fd, deadline)).await?;
+    stage("resolved");
     let mut joined = match resolution {
-        Resolution::Candidate(candidate) => {
+        Resolution::Candidate(mut candidate) => {
+            // `resolve` clamps its own discovery budget; warm binding and the
+            // Existing report are the rest of the original Prepare deadline.
+            candidate.joined.deadline = deadline;
             return bind(candidate, channel, Admission::Warm(request), guest, link).await;
         }
         Resolution::NoGraphicalLogin(joined) => joined,
     };
+    // `resolve` clamps its own discovery budget; the cold launch and consent
+    // path is the rest of the original handoff, not that two-second cap.
+    joined.deadline = deadline;
+    stage("cold_request");
     let (mut jobs, ticket) = joined.during_admission(async {
         let jobs = launch::Jobs::arm(guest).await?;
         link.check(guest).await?;
+        stage("cold_send");
         channel.write_u8(COLD).await?;
         let mut bytes = [0; 20];
         channel.read_exact(&mut bytes).await?;
         Ok((jobs, launch::Ticket::decode(bytes)?))
     }).await?;
+    stage("cold_ticket");
     ensure_prepare(&joined.guard, deadline)?;
     timeout_at(deadline, guest.bus.connection.reply(&request.header(), &())).await??;
+    stage("attach_replied");
     drop(request);
     let candidate = with_channel(channel, async {
+        stage("wait_activated");
         activated(&joined.guard).await?;
+        stage("activated");
         joined.initial = joined.guard.status()?;
         ensure!(matches!(joined.initial.phase, DesktopPhase::ActiveView | DesktopPhase::ActiveControl),
             "lost launch authority");
         joined.deadline = opening_deadline(deadline);
+        stage("wait_job");
         let expected = joined.during_admission(jobs.completed(ticket, guest)).await?;
+        stage("job_done");
         tokio::select! {
             biased;
             _ = jobs.replaced() => bail!("guest job replaced"),
             result = async {
-                let Resolution::Candidate(candidate) = super::resolve_joined(joined, UID, Some(expected)).await?
-                    else { bail!("missing launched login") };
-                Ok::<_, anyhow::Error>(candidate)
+                let resolved = super::resolve_joined(joined, UID, Some(expected)).await;
+                match resolved {
+                    Ok(Resolution::Candidate(candidate)) => Ok(candidate),
+                    Ok(Resolution::NoGraphicalLogin(_)) => {
+                        stage("missing_launched_login");
+                        bail!("missing launched login")
+                    }
+                    Err(error) => {
+                        stage("resolve_launch_error");
+                        Err(error)
+                    }
+                }
             } => result,
         }
     }).await?;
+    stage("resolved_launch");
     bind(candidate, channel, Admission::Started, guest, link).await
 }
 

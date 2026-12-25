@@ -162,6 +162,11 @@ name = "repair-adopt"
 path = "src/bin/repair-adopt.rs"
 test = false
 
+[[bin]]
+name = "desktop-probe-server"
+path = "src/bin/desktop-probe-server.rs"
+test = false
+
 [[test]]
 name = "fresh_bridge_contract"
 path = "tests/fresh_bridge_contract.rs"

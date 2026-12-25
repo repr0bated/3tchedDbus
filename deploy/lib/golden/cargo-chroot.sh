@@ -98,7 +98,7 @@ main_cargo() {
         build_mounts_enter
         shared_git_bind_enter
         chroot "$WORK" env CARGO_TARGET_DIR="${GOLDEN_CARGO_TARGET_DIR:-$target}" "${CARGO_ENV[@]}" \
-            sh -c 'cd "$1" && shift && exec /root/.cargo/bin/cargo "$@"' sh "$inside" "${CARGO_ARGS[@]}"
+            sh -c 'cd "$1" && shift && exec /root/.cargo/bin/cargo "$@"' sh "$inside" "${CARGO_ARGS[@]}" 9>&-
     ) || status=$?
     restore_lock_owner "$host_repo"
     return "$status"

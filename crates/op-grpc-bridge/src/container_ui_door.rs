@@ -38,8 +38,6 @@ use crate::proto::{
 
 #[path = "desktop_turn.rs"]
 mod desktop_turn;
-#[path = "desktop_socket.rs"]
-mod desktop_socket;
 #[path = "provider_socket.rs"]
 mod provider_socket;
 #[path = "mount_door.rs"]
@@ -1456,10 +1454,25 @@ async fn render_turn(
     pinned.send(&chunks, json!({ "type": "start" })).await?;
     // The desktop travels in this body too: its tabs are data parts, and the
     // body stays open until the attachment ends.
-    let desktop = match browser.filter(|_| desktop) {
-        Some(browser) => Some(desktop_turn::attach(turn, browser, chunks.clone())),
-        None => None,
+    let (mut admitted, desktop) = match browser.filter(|_| desktop) {
+        Some(browser) => {
+            let (signal, admitted) = tokio::sync::oneshot::channel();
+            (Some(admitted), Some(desktop_turn::attach(turn, browser, chunks.clone(), Some(signal))))
+        }
+        None => (None, None),
     };
+    // The desktop open and this chat turn both take the single root execution
+    // mutex. Dispatch the turn only after the desktop reaches Prepare (or
+    // fails terminally), so the desktop can never be cancelled behind a
+    // long-running chat turn. The body keeps both: the desktop tabs are parts
+    // of this same stream.
+    if let Some(admitted) = admitted.as_mut() {
+        tokio::select! {
+            biased;
+            _ = chunks.closed() => return Err(Status::cancelled("browser disconnected")),
+            _ = admitted => {}
+        }
+    }
     let ready = pinned.ready();
     tokio::pin!(ready);
     let (progress, mut updates) = mpsc::channel::<Vec<u8>>(1);
@@ -1767,10 +1780,7 @@ pub(crate) fn router(service: UiService) -> axum::Router {
         )
         .fallback_service(app);
     // Admission only. Capture and frame encoding are later tasks.
-    let routes = provider_socket::install(routes);
-    desktop_socket::install(routes, |socket, browser, limits| async move {
-        desktop_socket::serve(socket, browser, limits).await;
-    })
+    provider_socket::install(routes)
 }
 
 fn http_identity_refused(headers: &axum::http::HeaderMap) -> Result<(), Status> {
