@@ -10,6 +10,11 @@ mod launch;
 #[path = "desktop_stream.rs"]
 pub(crate) mod stream;
 pub(crate) use adapter::{NativePeer, Protocol};
+
+/// Output-only standalone probe for the live XFCE JSON Patch stream.
+pub async fn desktop_probe(display: String, seconds: u64) -> Result<()> {
+    stream::standalone_probe(&display, seconds).await
+}
 use adapter::Process;
 
 use std::{

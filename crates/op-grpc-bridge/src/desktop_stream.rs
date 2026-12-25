@@ -785,6 +785,37 @@ async fn emit_diff(channel: &UnixStream, prev: &mut Option<Spec>, next: Spec) ->
     Ok(())
 }
 
+/// Output-only probe: drive the real XFCE stream over a private socketpair
+/// and print Ready plus RFC 6902 patch records, never forwarding actions.
+pub(crate) async fn standalone_probe(display: &str, seconds: u64) -> Result<()> {
+    let display = display.to_owned();
+    let (here, agent) = UnixStream::pair()?;
+    let task = tokio::spawn(async move { run_agent(&agent, &display).await });
+    let mut wire = crate::desktop_wire::Wire::new(
+        crate::desktop_wire::Limits::from_sealed((65536, 512 * 1024))
+            .map_err(|error| anyhow::anyhow!(error))?,
+    );
+    let mut record = Vec::new();
+    wire.encode(0, crate::desktop_wire::Display::State(crate::desktop_wire::State::Ready), &mut record)?;
+    eprintln!("data-xfce {}", STANDARD.encode(&record));
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    loop {
+        match tokio::time::timeout_at(deadline, read_frame(&here)).await {
+            Ok(Ok(Some((TAG_PATCH, payload)))) => {
+                record.clear();
+                wire.encode(0, crate::desktop_wire::Display::Patch(&payload), &mut record)?;
+                eprintln!("data-xfce {}", STANDARD.encode(&record));
+            }
+            Ok(Ok(Some(_))) => {}
+            Ok(Ok(None)) => break,
+            Ok(Err(error)) => return Err(error),
+            Err(_) => break,
+        }
+    }
+    task.abort();
+    Ok(())
+}
+
 /// Active-session loop inside `desktop-agent`. Polls live XFCE/X11 state,
 /// captures hybrid `PixelViewport` snapshots for new X11 windows, emits minimal
 /// RFC 6902 JSON Patch frames, and executes incoming catalog actions.

@@ -14,6 +14,11 @@ async fn main() -> anyhow::Result<()> {
         // No host bootstrap, TLS, logging subscriber or ambient bus selection.
         return op_grpc_bridge::run_desktop_agent().await;
     }
+    if mode.as_deref() == Some("desktop-probe") {
+        let display = args.next().unwrap_or_else(|| ":0".into());
+        let seconds: u64 = args.next().and_then(|value| value.parse().ok()).unwrap_or(10);
+        return op_grpc_bridge::desktop_stream_probe(display, seconds).await;
+    }
     if mode.as_deref() == Some("acknowledge-omitted") {
         let path = args.next();
         if args.next().is_some() {
