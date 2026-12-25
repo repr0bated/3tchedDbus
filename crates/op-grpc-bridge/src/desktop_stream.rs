@@ -786,33 +786,68 @@ async fn emit_diff(channel: &UnixStream, prev: &mut Option<Spec>, next: Spec) ->
 }
 
 /// Output-only probe: drive the real XFCE stream over a private socketpair
-/// and print Ready plus RFC 6902 patch records, never forwarding actions.
+/// and emit AI SDK `data-xfce` SSE parts, never forwarding actions or exposing
+/// a route. With seconds == 0 it stays open until the process is stopped.
 pub(crate) async fn standalone_probe(display: &str, seconds: u64) -> Result<()> {
+    for (program, args) in [
+        ("xrandr", &["--current"][..]),
+        ("wmctrl", &["-d"][..]),
+        ("wmctrl", &["-lGx"][..]),
+    ] {
+        ensure!(run_probe(program, args, display).await.is_some(),
+            "X11 probe {program} failed on {display}");
+    }
     let display = display.to_owned();
     let (here, agent) = UnixStream::pair()?;
-    let task = tokio::spawn(async move { run_agent(&agent, &display).await });
+    let mut task = tokio::spawn(async move { run_agent(&agent, &display).await });
     let mut wire = crate::desktop_wire::Wire::new(
         crate::desktop_wire::Limits::from_sealed((65536, 512 * 1024))
             .map_err(|error| anyhow::anyhow!(error))?,
     );
-    let mut record = Vec::new();
-    wire.encode(0, crate::desktop_wire::Display::State(crate::desktop_wire::State::Ready), &mut record)?;
-    eprintln!("data-xfce {}", STANDARD.encode(&record));
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(seconds);
+    let mut emit = |display: crate::desktop_wire::Display<'_>| -> Result<()> {
+        let mut record = Vec::new();
+        wire.encode(0, display, &mut record)?;
+        let part = json!({
+            "type": "data-xfce",
+            "transient": true,
+            "data": { "tab": STANDARD.encode(&record) }
+        });
+        print!("data: {part}\n\n");
+        std::io::Write::flush(&mut std::io::stdout())?;
+        Ok(())
+    };
+    emit(crate::desktop_wire::Display::State(crate::desktop_wire::State::Ready))?;
+    let deadline = if seconds == 0 {
+        None
+    } else {
+        Some(tokio::time::Instant::now() + std::time::Duration::from_secs(seconds))
+    };
+    let mut patches = 0usize;
     loop {
-        match tokio::time::timeout_at(deadline, read_frame(&here)).await {
-            Ok(Ok(Some((TAG_PATCH, payload)))) => {
-                record.clear();
-                wire.encode(0, crate::desktop_wire::Display::Patch(&payload), &mut record)?;
-                eprintln!("data-xfce {}", STANDARD.encode(&record));
+        let frame = match deadline {
+            Some(deadline) => match tokio::time::timeout_at(deadline, read_frame(&here)).await {
+                Ok(result) => result,
+                Err(_) => break,
+            },
+            None => read_frame(&here).await,
+        };
+        match frame? {
+            Some((TAG_PATCH, payload)) => {
+                patches += 1;
+                emit(crate::desktop_wire::Display::Patch(&payload))?;
             }
-            Ok(Ok(Some(_))) => {}
-            Ok(Ok(None)) => break,
-            Ok(Err(error)) => return Err(error),
-            Err(_) => break,
+            Some(_) => {}
+            None => break,
         }
     }
+    if task.is_finished() {
+        return match task.await {
+            Ok(result) => result,
+            Err(error) => Err(anyhow::anyhow!("desktop stream task failed: {error}")),
+        };
+    }
     task.abort();
+    ensure!(patches > 0, "desktop stream emitted no RFC 6902 patch before the deadline");
     Ok(())
 }
 
