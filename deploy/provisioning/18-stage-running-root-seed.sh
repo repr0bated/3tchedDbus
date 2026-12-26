@@ -2,18 +2,27 @@
 # Prepare a crash-consistent successor for ONE approved native root. Never
 # edit the original, stop a guest or perform an exchange.
 # Usage as root:
-#   18-stage-running-root-seed.sh ROLE INSTANCE NATIVE_UUID ROOT_UUID NEW_SEED RECEIPT_DIR [--prepare-on-demand-desktop]
+#   18-stage-running-root-seed.sh ROLE INSTANCE NATIVE_UUID ROOT_UUID NEW_SEED RECEIPT_DIR [--prepare-on-demand-desktop] [--gnoppix-member-key]
 # ROLE is human or control-plane. These are operator pins, not proof: only
 # identity_sled.upgrade_own_native_root can authorize the bound self-upgrade.
 # NEW_SEED must be fresh; RECEIPT_DIR is /var/lib/opdbus-release/<fresh-name>.
 set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
 umask 077
-[[ $# == 6 || ( $# == 7 && $7 == --prepare-on-demand-desktop && $1 == human ) ]] ||
-  { echo 'usage: see header' >&2; exit 2; }
+(( $# >= 6 )) || { echo 'usage: see header' >&2; exit 2; }
 . "$(dirname -- "$0")/lib.sh"
 need_root
 role=$1 instance=$2 native_uuid=$3 root_uuid=$4 new_seed=$5 receipt_dir=$6
+shift 6
+prepare_desktop=false
+member_key=false
+for flag in "$@"; do
+  case "$role/$flag" in
+    human/--prepare-on-demand-desktop) prepare_desktop=true ;;
+    human/--gnoppix-member-key) member_key=true ;;
+    *) fail 'unsupported private successor option' ;;
+  esac
+done
 case $role in
   human) authority=human_self ;;
   control-plane) authority=control_plane_service_self ;;
@@ -113,7 +122,7 @@ if [[ -e $ui ]]; then
 fi
 installed=$("$BIN_OP_CONTAINER" install-runtime "$new_seed" "$stage_uuid" "$root_uuid" 0 "$GUEST_PAYLOAD_SHA256" "$role")
 jq -e --argjson selected "$GUEST_RUNTIME_PIN" '. == $selected' <<<"$installed" >/dev/null || fail 'runtime selection changed'
-if [[ ${7:-} == --prepare-on-demand-desktop ]]; then
+if [[ $prepare_desktop == true ]]; then
   # The packaged cold launcher owns its PAM session for gnoppix (uid 1000).
   # Linger at boot creates a competing user manager before the first open.
   unit=etc/systemd/system/desktop-workspace.service
@@ -133,6 +142,21 @@ if [[ ${7:-} == --prepare-on-demand-desktop ]]; then
     rm -- "$marker"
     printf 'Prepared on-demand desktop boot in the private successor\n'
   fi
+fi
+if [[ $member_key == true ]]; then
+  [[ $instance == Gnoppix && $(incus --force-local config get Gnoppix volatile.uuid) == "$native_uuid" ]] ||
+    fail 'member key requires the enrolled Gnoppix guest'
+  key=/etc/op-dbus/secrets/gnoppix-api-key
+  seed_path "$key"
+  [[ -f $key && -s $key && $(stat -c '%u:%a:%G' "$key") =~ ^0:(400:.*|600:.*|640:opdbus-secrets)$ ]] ||
+    fail 'protected Gnoppix member key missing'
+  private=$stage/rootfs/etc/op-dbus/secrets
+  seed_path "$private/gnoppix-api-key"
+  install -d -o root -g root -m 0700 -- "$private"
+  temp_key=$(mktemp "$private/.member.XXXXXXXX")
+  install -o root -g root -m 0600 -- "$key" "$temp_key"
+  mv -T -- "$temp_key" "$private/gnoppix-api-key"
+  cmp -s -- "$key" "$private/gnoppix-api-key" || fail 'private member key installation failed'
 fi
 phase=runtime-installed
 

@@ -311,11 +311,18 @@ fn selection_target(
     family: &str,
     model: &str,
 ) -> Option<String> {
+    // A privately provisioned member profile stays with its identity agent.
+    let pinned = format!("custom.gnoppix_{agent}");
+    if current == pinned {
+        return (family == "custom" && offered_model(document, current) == Some(model))
+            .then_some(pinned);
+    }
     let aliases = document["providers"]["models"].get(family)?.as_object()?;
     let mut target = None;
     let mut ambiguous = false;
     for (name, profile) in aliases {
-        if eligible_model(family, profile) != Some(model) {
+        if (family == "custom" && name.starts_with("gnoppix_identity_"))
+            || eligible_model(family, profile) != Some(model) {
             continue;
         }
         let reference = format!("{family}.{name}");

@@ -11,6 +11,7 @@
 #
 # Usage: identity-agent.sh <session uuid> [workspace dir]          (dry run)
 #        identity-agent.sh --apply <session uuid> [workspace dir]
+#        identity-agent.sh [--apply] --gnoppix-model <session uuid>
 #
 # --apply refuses while the gateway listens: it backs up config.toml, appends
 # the MCP bundle and server, creates the agent with `threetched config init`
@@ -24,6 +25,11 @@ set -eu
 APPLY=0
 if [ "${1:-}" = --apply ]; then
     APPLY=1
+    shift
+fi
+gnoppix_model=false
+if [ "${1:-}" = --gnoppix-model ]; then
+    gnoppix_model=true
     shift
 fi
 SESSION=${1:-}
@@ -63,6 +69,44 @@ threetched_config() {
     "$BIN" config "$@" --config-dir "$CONFIG_DIR"
 }
 
+if [ "$gnoppix_model" = true ]; then
+    [ "$#" -eq 1 ] && [ "$(incus --force-local config get Gnoppix user.opdbus.session_id)" = "$SESSION" ] ||
+        die "expected the enrolled Gnoppix identity"
+    threetched_config get "agents.$ALIAS.enabled" --json | jq -e '.value == true or .value == "true"' >/dev/null ||
+        die "the Gnoppix identity agent is not enabled"
+    profile="gnoppix_$ALIAS"
+    ref="custom.$profile"
+    model="google/gemma-4-26b-a4b-it:free"
+    key="$SECRET_DIR/gnoppix-api-key"
+    [ -f "$key" ] && [ ! -L "$key" ] || die "Gnoppix member key missing"
+    case "$(stat -c '%u:%a:%G' "$key")" in
+        0:400:*|0:600:*|0:640:opdbus-secrets) ;;
+        *) die "unprotected Gnoppix member key" ;;
+    esac
+    [ "$APPLY" -eq 1 ] || { echo "identity-agent: would bind $ALIAS to $model via Gnoppix"; exit 0; }
+    [ "$(id -u)" -eq 0 ] || die "--apply requires root"
+    listeners=$(ss -ltnH "sport = :$PORT") || die "gateway status unavailable"
+    [ -z "$listeners" ] || die "stop the gateway before binding the model"
+    threetched_config get "providers.models.$ref.model" --json >/dev/null 2>&1 ||
+        threetched_config init "providers.models.$ref" >/dev/null
+    jq -ne --rawfile key "$key" --arg profile "$profile" --arg agent "$ALIAS" --arg model "$model" '
+      ($key | rtrimstr("\n") | rtrimstr("\r")) as $k |
+      if ($k | test("^sk-[A-Za-z0-9._-]+$") | not) then error("invalid member key") else
+        ("/providers/models/custom/" + $profile) as $p | [
+          {op:"add",path:($p+"/model"),value:$model},
+          {op:"add",path:($p+"/uri"),value:"https://us.gnoppix.com/v1"},
+          {op:"add",path:($p+"/wire_api"),value:"chat_completions"},
+          {op:"add",path:($p+"/native_tools"),value:true},
+          {op:"add",path:($p+"/api_key"),value:$k},
+          {op:"add",path:("/agents/"+$agent+"/model_provider"),value:("custom."+$profile)}
+        ] end' | threetched_config patch - >/dev/null || die "member model patch failed"
+    setfacl -m m::rw "$CONFIG_DIR/config.toml"
+    threetched_config get "agents.$ALIAS.model_provider" --json | jq -e --arg ref "$ref" '.value == $ref' >/dev/null ||
+        die "member model binding not confirmed"
+    echo "identity-agent: bound $ALIAS to Gnoppix $model"
+    exit 0
+fi
+
 # The dashboard's current provider, so the new agent uses a configured model
 # and no provider profile or key is created or copied here.
 PROVIDER=$(threetched_config get agents.dashboard.model_provider --json | jq -er '.value | strings | select(test("^[A-Za-z0-9_-]+[.][A-Za-z0-9_-]+$"))') ||
@@ -72,6 +116,10 @@ threetched_config get risk_profiles.identity_mcp_only.allowed_tools --json |
     die "risk profile identity_mcp_only is missing or offers built-in tools; run identity-gateway-config.sh first"
 EXISTING_AGENT=false
 threetched_config get "agents.$ALIAS.enabled" --json >/dev/null 2>&1 && EXISTING_AGENT=true
+if [ "$EXISTING_AGENT" = true ]; then
+    existing=$(threetched_config get "agents.$ALIAS.model_provider" --json | jq -r '.value')
+    [ "$existing" != "custom.gnoppix_$ALIAS" ] || PROVIDER="$existing"
+fi
 
 echo "identity-agent: $ALIAS (provider $PROVIDER, risk identity_mcp_only, mcp $SERVER, existing=$EXISTING_AGENT)" >&2
 if [ "$APPLY" -ne 1 ]; then
