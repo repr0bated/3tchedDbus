@@ -16,6 +16,7 @@ export OP_UBLK_DEBUG=0 OP_UBLK_NO_COMPRESSION=0 OP_UBLK_QUEUES=4 OP_UBLK_CACHE_M
 [ "$(findmnt -rn -T "$OP_UBLK_COZO_DB_PATH" -o FSTYPE)" = ext4 ] || die 'backing database must be on ext4'
 sha256sum --strict --check --quiet "$bootstrap/manifest.sha256"
 [ ! -L "$mountpoint" ] && ! mountpoint -q "$mountpoint" || die 'mountpoint is occupied'
+[ -d "$mountpoint" ] || install -d -m 0711 "$mountpoint"
 if [ -c /dev/ublkc5 ] && fuser -s /dev/ublkc5; then die 'device 5 has a live owner'; fi
 if [ -b "$dev" ] && [ ! -s "$uuid_file" ]; then die 'device exists before provisioning'; fi
 modprobe ublk_drv
