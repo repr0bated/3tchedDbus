@@ -4,11 +4,19 @@
 set -euo pipefail
 common=$(git rev-parse --path-format=absolute --git-common-dir)
 lock=$common/feature-session.lock
+repo=$(dirname "$common")
 
 if [[ ${1:-} == --check ]]; then
-    # A PID alone isn't permission: require the live holder in our ancestry.
+    # Bash keeps the executing launcher open on fd 255. Linux reports locks
+    # owned by the open file description in /proc/PID/fdinfo for that fd.
     holder=${THREETCHED_FEATURE_OWNER:-}
-    if [[ $holder =~ ^[1-9][0-9]*$ && /proc/$holder/fd/9 -ef $lock ]]; then
+    if [[ $holder =~ ^[1-9][0-9]*$ &&
+          /proc/$holder/exe -ef /proc/$$/exe &&
+          /proc/$holder/fd/255 -ef $repo/scripts/feature-session.sh &&
+          /proc/$holder/fd/9 -ef $lock ]] &&
+       awk '$1 == "lock:" && $3 == "FLOCK" && $4 == "ADVISORY" &&
+            $5 == "WRITE" && $8 == "0" && $9 == "EOF" { held = 1 }
+            END { exit !held }' "/proc/$holder/fdinfo/9"; then
         parent=$PPID
         while (( parent > 1 )); do
             if [[ $parent == "$holder" ]]; then exit 0; fi
@@ -29,7 +37,6 @@ printf 'Owner: approve exclusive feature access for %q? Type approve: ' "$1" >/d
 IFS= read -r answer </dev/tty
 [[ $answer == approve ]] || { echo 'feature session not approved' >&2; exit 1; }
 export THREETCHED_FEATURE_OWNER=$$
-repo=$(dirname "$common")
 worktree=$repo-feature
 if [[ ! -e $worktree && ! -L $worktree ]]; then
     git -C "$repo" worktree add "$worktree" feature
