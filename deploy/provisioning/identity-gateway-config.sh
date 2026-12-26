@@ -53,10 +53,6 @@ gateway_listening() {
 
 # Every chat agent: its tools are the identity MCP only, so each tool call
 # goes through the execution tracker and the turn's canvas is drawn from it.
-# The control-plane chatbot is the exception: it keeps its root shell (owner,
-# 2026-12-18), so its risk profile stays `shell`; the bridge answers its
-# shell commands with own_shell and op-chat-shell runs them as root.
-OWN_SHELL_AGENT=control_plane
 is_identity_agent() {
     case "$1" in
         dashboard|accountability|control_plane|ui_render) return 0 ;;
@@ -100,6 +96,11 @@ has_model() {
     printf '%s' "$out" | jq -e '(.value | type) == "string" and (.value | length) > 0' >/dev/null 2>&1
 }
 
+opencode_uri() {
+    "$BIN" config get "providers.models.opencode.$1.uri" --json --config-dir "$CONFIG_DIR" |
+        jq -er '.value | strings | select(test("\\Ahttps://([A-Za-z0-9-]+[.])*opencode[.]ai(:443)?(/[A-Za-z0-9._~/-]*)?\\z"))'
+}
+
 [ "$(id -u)" -eq 0 ] || die "run as root"
 [ -x "$BIN" ] || die "threetched binary is missing"
 command -v jq >/dev/null 2>&1 || die "jq is required"
@@ -128,6 +129,7 @@ EOF
 profiles_nl=''
 while IFS= read -r alias; do
     if has_model "providers.models.opencode.$alias.model"; then
+        opencode_uri "$alias" >/dev/null || die "OpenCode profile $alias requires an approved HTTPS origin"
         profiles_nl="$profiles_nl$alias
 "
     fi
@@ -157,7 +159,7 @@ if [ -n "$profiles_nl" ]; then
 else
     echo "  (none with a model)" >&2
 fi
-echo "identity-gateway-config: identity agents (memory.backend=none, identity_mcp_only except $OWN_SHELL_AGENT on shell, skill_bundles=[]):" >&2
+echo "identity-gateway-config: identity agents (memory.backend=none, identity_mcp_only, skill_bundles=[]):" >&2
 if [ -n "$agents_nl" ]; then
     printf '%s' "$agents_nl" | while IFS= read -r alias; do
         [ -n "$alias" ] || continue
@@ -188,10 +190,11 @@ if [ -n "$profiles_nl" ]; then
     while IFS= read -r alias; do
         [ -n "$alias" ] || continue
         ensure_session "$alias"
-        jq -n --rawfile tag "$(session_path "$alias")" --arg alias "$alias" \
+        uri=$(opencode_uri "$alias") || die "OpenCode profile $alias no longer has an approved HTTPS origin"
+        jq -n --rawfile tag "$(session_path "$alias")" --arg alias "$alias" --arg uri "$uri" \
             '($tag | gsub("[\\r\\n]+$"; "")) as $t
              | if ($t | test("^[0-9a-f]{32}$") | not) then error("session tag file is not 32 lowercase hex")
-               else {alias:$alias, tag:$t} end' >"$T/one.json"
+               else {alias:$alias, tag:$t, uri:$uri} end' >"$T/one.json"
         jq -s '.[0] + [.[1]]' "$T/tags.json" "$T/one.json" >"$T/tags.next"
         mv "$T/tags.next" "$T/tags.json"
     done <"$T/profiles.list"
@@ -231,11 +234,11 @@ def checked_key(raw; key_name):
   ]
   + [ $agents[] |
       {op:"add", path:("/agents/" + . + "/memory/backend"), value:"none"},
-      {op:"add", path:("/agents/" + . + "/risk_profile"),
-       value:(if . == $own_shell then "shell" else "identity_mcp_only" end)},
+      {op:"add", path:("/agents/" + . + "/risk_profile"), value:"identity_mcp_only"},
       {op:"add", path:("/agents/" + . + "/skill_bundles"), value:[]}
     ]
   + [ $rows[] |
+      {op:"add", path:("/providers/models/opencode/" + .alias + "/uri"), value:.uri},
       {op:"add", path:("/providers/models/opencode/" + .alias + "/api_key"), value:$key},
       {op:"add", path:("/providers/models/opencode/" + .alias + "/extra_headers/x-opencode-session"), value:.tag}
     ]
@@ -252,7 +255,6 @@ jq -n \
     --argjson tools "$TOOLS_JSON" \
     --argjson cheaper_on "$cheaper_on" \
     --arg chat_shell "$CHAT_SHELL" \
-    --arg own_shell "$OWN_SHELL_AGENT" \
     -f "$T/build.jq" >"$T/patch.json"
 
 if [ -n "$agents_nl" ]; then

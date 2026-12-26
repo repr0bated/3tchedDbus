@@ -31,7 +31,7 @@ const SECRETS_DIR: &str = "/etc/op-dbus/secrets";
 const SYSTEM_PROMPT: &str = "/etc/op-dbus/chatbot-system-prompt.md";
 const CATALOG_URI: &str = "opdbus://ui/catalog";
 const PROMPT_URI: &str = "opdbus://chat/system-prompt";
-const OWNER_ALIASES: &[&str] = &["dashboard", "accountability", "control_plane"];
+const OWNER_ALIASES: &[&str] = &["dashboard", "accountability", "control_plane", "ui_render"];
 const MAX_BODY: usize = 1024 * 1024;
 
 /// Bind the loopback listener and serve until `stop` flips. A non-loopback
@@ -55,7 +55,7 @@ pub(crate) async fn serve(runtime: Runtime, mut stop: watch::Receiver<bool>) -> 
     Ok(())
 }
 
-fn listen_addr() -> Result<SocketAddr> {
+pub(crate) fn listen_addr() -> Result<SocketAddr> {
     let raw = crate::container_ui::setting("OP_IDENTITY_MCP_LISTEN")?
         .unwrap_or_else(|| "127.0.0.1:8445".to_owned());
     let addr: SocketAddr = raw
@@ -210,7 +210,7 @@ struct AliasScope {
 ///   The owner's developer-mode turn or the chatbot's own turn admits it.
 /// - `identity_<32 hex>` acts as that non-subsidiary identity (an evaluation
 ///   instance with its own agent), for its own turns.
-/// - `dashboard` and `accountability` act as the configured owner, else the
+/// - `dashboard`, `ui_render` and `accountability` act as the configured owner, else the
 ///   single non-subsidiary owner, the chatbot not counted, for its turns.
 ///
 /// Anything else, or an identity that does not resolve, is unknown.
@@ -246,6 +246,14 @@ async fn resolve_scope(runtime: &Runtime, alias: &str) -> Option<AliasScope> {
     Some(AliasScope {
         requesters: vec![actor.clone()],
         actor,
+    })
+}
+
+/// Use the same committed requester binding for chat admission and its MCP tools.
+pub(crate) async fn admits_requester(runtime: &Runtime, alias: &str, caller: &VerifiedCaller) -> bool {
+    resolve_scope(runtime, alias).await.is_some_and(|scope| {
+        scope.requesters.iter().any(|requester|
+            requester.session_id == caller.session_id && requester.principal_id == caller.principal_id)
     })
 }
 
@@ -670,9 +678,6 @@ const SHELL_PLUGIN: &str = "identity_sled";
 const SHELL_METHOD: &str = "execute_in_owned_container";
 /// Exec's per-argument bound (`runtime_identity_exec::validate`).
 const SHELL_COMMAND_BYTES: usize = 16 * 1024;
-/// The gateway agent whose shell is not redirected: the control-plane
-/// chatbot keeps its root shell (owner, 2026-12-18).
-const OWN_SHELL_AGENT: &str = "control_plane";
 
 /// One shell command from an agent's shell tool (`chat_shell`), on the tool
 /// path: the gateway session names the running turn and its agent, the
@@ -688,9 +693,6 @@ pub(crate) async fn shell_command(
     let Some((bound, alias)) = crate::chat_stream::turn_for_session(session) else {
         return ShellReply::refused("no running chat turn for this session");
     };
-    if alias == OWN_SHELL_AGENT {
-        return ShellReply::own_shell();
-    }
     let Some(scope) = resolve_scope(runtime, &alias).await else {
         return ShellReply::refused("this agent acts for no identity");
     };

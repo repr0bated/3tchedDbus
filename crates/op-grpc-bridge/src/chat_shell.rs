@@ -10,13 +10,8 @@
 //! identity's own guest under the turn's operation, and the result is drawn
 //! on the turn and returned as the command's output.
 //!
-//! The control-plane chatbot is the one exception: it keeps its own root
-//! shell (owner, 2026-12-18), so for its turns the reply says `own_shell`
-//! and `op-chat-shell` runs the command itself with `/bin/sh`.
-//!
 //! One JSON line each way: `{"session","command"}` in,
-//! `{"exit_code","stdout","stderr"}` (and `"own_shell": true` for the
-//! control plane) out. A command with no running turn, from a non-root
+//! `{"exit_code","stdout","stderr"}` out. A command with no running turn, from a non-root
 //! peer, or refused on the way is not run.
 
 use std::os::unix::fs::{FileTypeExt as _, PermissionsExt as _};
@@ -50,10 +45,6 @@ pub(crate) struct ShellReply {
     pub(crate) exit_code: i64,
     pub(crate) stdout: String,
     pub(crate) stderr: String,
-    /// The control-plane chatbot's turn: `op-chat-shell` runs the command
-    /// in its own root shell instead of printing this reply.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) own_shell: bool,
 }
 
 impl ShellReply {
@@ -63,18 +54,6 @@ impl ShellReply {
             exit_code: NOT_RUN,
             stdout: String::new(),
             stderr: format!("not run: {reason}\n"),
-            own_shell: false,
-        }
-    }
-
-    /// The control-plane chatbot keeps its root shell: nothing ran here,
-    /// and `op-chat-shell` runs the command itself.
-    pub(crate) fn own_shell() -> Self {
-        Self {
-            exit_code: 0,
-            stdout: String::new(),
-            stderr: String::new(),
-            own_shell: true,
         }
     }
 
@@ -93,7 +72,6 @@ impl ShellReply {
             exit_code: output.exit_code,
             stdout,
             stderr,
-            own_shell: false,
         }
     }
 }
@@ -211,12 +189,6 @@ mod tests {
         assert_eq!(reply.stderr, "not run: no running chat turn for this session\n");
         let encoded = serde_json::to_value(&reply).unwrap();
         assert!(encoded.get("own_shell").is_none());
-    }
-
-    #[test]
-    fn the_control_plane_keeps_its_own_shell() {
-        let encoded = serde_json::to_value(ShellReply::own_shell()).unwrap();
-        assert_eq!(encoded["own_shell"], true);
     }
 
     #[test]

@@ -153,6 +153,11 @@ for risk in control_plane accountability; do
       {op:"add",path:($p+"/block_high_risk_commands"),value:true}
     ]' | threetched_config patch - >/dev/null
 done
+# Older persisted configurations predate the restricted profile. Set its
+# literal built-in allowlist before assigning any chat agent to it.
+threetched_config init risk_profiles.identity_mcp_only >/dev/null
+jq -n '[{op:"add",path:"/risk_profiles/identity_mcp_only/allowed_tools",
+         value:["__opdbus_no_builtin__"]}]' | threetched_config patch - >/dev/null
 
 # The threetched config owner applies one compare-and-swap of this exact list.
 # An ownership receipt distinguishes our addition from a pre-existing root.
@@ -228,8 +233,7 @@ while IFS='|' read -r agent kind model wire risk; do
         created=false
     fi
     threetched_config init "providers.models.$kind.$profile" >/dev/null
-    # Dashboard is an existing Personal agent: preserve its selected provider,
-    # skills, memory, risk profile and A2A settings.
+    # Dashboard already has its memory and A2A settings.
     if [ "$agent" != dashboard ]; then
         for section in "agents.$agent" "agents.$agent.a2a" "agents.$agent.memory"; do
             threetched_config init "$section" >/dev/null
@@ -248,19 +252,20 @@ while IFS='|' read -r agent kind model wire risk; do
       ] else [
        {op:"add",path:($p+"/uri"),value:"https://opencode.ai/zen/go"}
       ] end) +
-      [{op:"add",path:($a+"/model_provider"),value:$provider}] +
+      [{op:"add",path:($a+"/model_provider"),value:$provider},
+       {op:"add",path:($a+"/risk_profile"),value:$risk},
+       {op:"add",path:($a+"/skill_bundles"),
+        value:(if $risk == "identity_mcp_only" then [] else ["default"] end)}] +
       (if $dashboard then [] else [
        {op:"add",path:($a+"/enabled"),value:true},
-       {op:"add",path:($a+"/risk_profile"),value:$risk},
-       {op:"add",path:($a+"/skill_bundles"),value:["default"]},
        {op:"add",path:($a+"/a2a/published"),value:true},
        {op:"add",path:($a+"/a2a/exposed_skills"),value:["plugin-schema"]},
        {op:"add",path:($a+"/memory/backend"),value:"none"}
       ] end)' | threetched_config patch - >/dev/null
 done <<'ROUTES'
-dashboard|opencode|glm-5.3-flash|chat_completions|dashboard
-accountability|opencode|glm-5.3-flash|chat_completions|accountability
-control_plane|opencode|glm-5.3-flash|chat_completions|control_plane
+dashboard|opencode|glm-5.3-flash|chat_completions|identity_mcp_only
+accountability|opencode|glm-5.3-flash|chat_completions|identity_mcp_only
+control_plane|opencode|glm-5.3-flash|chat_completions|identity_mcp_only
 cp_route_grok_47|opencode|grok-4.7|responses|control_plane
 cp_route_deepseek_v41_flash|opencode|deepseek-v4.1-flash|chat_completions|control_plane
 cp_route_glm_53_flash|opencode|glm-5.3-flash|chat_completions|control_plane

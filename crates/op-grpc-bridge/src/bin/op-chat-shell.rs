@@ -7,20 +7,14 @@
 //! execution tracker runs it in the identity's own guest under the chat
 //! turn's operation. What comes back is printed as the command's output, and
 //! its exit status is this program's. A command that is not run exits 126.
-//!
-//! The control-plane chatbot keeps its root shell (owner, 2026-12-18): for
-//! its turns the bridge answers `own_shell`, and this program replaces
-//! itself with `/bin/sh -c <command>`.
 
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt as _;
 use std::process::ExitCode;
 use std::time::Duration;
 
 const DEFAULT_SOCKET: &str = "/run/opdbus/chat-shell.sock";
 const SESSION_ENV: &str = "ZEROCLAW_SESSION_ID";
-const OWN_SHELL: &str = "/bin/sh";
 const NOT_RUN: u8 = 126;
 /// The tracked exec has its own bound; this only stops a reply that never comes.
 const REPLY_WAIT: Duration = Duration::from_secs(30 * 60);
@@ -38,10 +32,8 @@ fn main() -> ExitCode {
     };
     let socket = std::env::var("OP_CHAT_SHELL_SOCKET").unwrap_or_else(|_| DEFAULT_SOCKET.into());
     match ask(&socket, &session, &command) {
-        Ok(reply) if reply.get("own_shell").and_then(serde_json::Value::as_bool) == Some(true) => {
-            let error = std::process::Command::new(OWN_SHELL).arg("-c").arg(&command).exec();
-            not_run(&format!("{OWN_SHELL}: {error}"))
-        }
+        Ok(reply) if reply.get("own_shell").is_some() =>
+            not_run("the bridge returned an obsolete shell instruction"),
         Ok(reply) => print_reply(&reply),
         Err(reason) => not_run(&reason),
     }

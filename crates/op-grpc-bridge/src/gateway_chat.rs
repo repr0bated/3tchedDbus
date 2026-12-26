@@ -25,6 +25,9 @@ use op_plugins::state_plugins::chat_sdk::{
     self, ClearMemoryInput, ClearMemoryOutput, TurnInput, TurnOutput, TurnStatus,
 };
 use serde_json::{Value, json};
+use op_plugins::state_plugins::model_registry::{
+    MAX_MODEL_ID_BYTES, MAX_MODELS_PER_PROVIDER, MAX_MODELS_RESPONSE_BYTES, MAX_PROVIDERS,
+};
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::{
     self, Message, client::IntoClientRequest, http::HeaderValue, protocol::WebSocketConfig,
@@ -68,9 +71,26 @@ const NOT_CLEARED: &str = "The chat gateway did not remove the chat's memory.";
 /// The native gateway returns its masked configuration directly. Never log
 /// the document or pass it through to callers.
 pub(crate) async fn read_config_document() -> Result<Value> {
-    let response = config_request("")?.send().await.context("chat gateway is unreachable")?;
-    ensure!(response.status() == reqwest::StatusCode::OK, "gateway config read refused");
-    response.json().await.context("invalid gateway config")
+    bounded_gateway_json(config_request("")?).await
+}
+
+async fn bounded_gateway_json<T: serde::de::DeserializeOwned>(
+    request: reqwest::RequestBuilder,
+) -> Result<T> {
+    static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    let _permit = READS.try_acquire().context("gateway config reader busy")?;
+    let mut response = request.send().await.context("chat gateway is unreachable")?;
+    ensure!(response.status() == reqwest::StatusCode::OK, "gateway read refused");
+    ensure!(
+        response.content_length().unwrap_or(0) <= MAX_MODELS_RESPONSE_BYTES as u64,
+        "gateway response too large"
+    );
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        ensure!(chunk.len() <= MAX_MODELS_RESPONSE_BYTES - bytes.len(), "gateway response too large");
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes).context("invalid gateway response")
 }
 
 fn config_request(suffix: &str) -> Result<reqwest::RequestBuilder> {
@@ -89,12 +109,12 @@ pub(super) struct ProviderSection {
 /// The native configuration screen's provider picker, including its labels,
 /// help and setup badges. No local registry or profile enumeration.
 pub(super) async fn catalog_providers() -> Result<ProviderSection> {
-    let response = config_request("/sections/providers.models")?.send().await
-        .map_err(|_| anyhow!("ZeroClaw provider picker unavailable"))?;
-    ensure!(response.status() == reqwest::StatusCode::OK, "ZeroClaw provider picker refused");
-    let section = response.json::<ProviderSection>().await
+    let section: ProviderSection = bounded_gateway_json(config_request("/sections/providers.models")?).await
         .map_err(|_| anyhow!("invalid ZeroClaw provider picker"))?;
     ensure!(section.section == "providers.models", "unexpected ZeroClaw section");
+    ensure!(section.items.len() <= MAX_PROVIDERS, "too many gateway providers");
+    ensure!(section.items.iter().all(|p| p.key.len() <= MAX_LABEL_BYTES
+        && p.label.len() <= MAX_LABEL_BYTES), "invalid gateway provider label");
     Ok(section)
 }
 
@@ -108,11 +128,11 @@ pub(super) async fn catalog_models(provider: &str) -> Result<op_plugins::state_p
 
     // Just as in ZeroClaw's config editor, query by provider type, not an
     // agent alias. An empty non-live catalog still permits manual ID entry.
-    let response = config_request("/catalog/models")?.query(&[("provider", provider)])
-        .send().await.map_err(|_| anyhow!("ZeroClaw model catalog unavailable"))?;
-    ensure!(response.status() == reqwest::StatusCode::OK, "ZeroClaw model catalog refused");
-    let result = response.json::<Models>().await.map_err(|_| anyhow!("invalid ZeroClaw model catalog"))?;
+    let request = config_request("/catalog/models")?.query(&[("provider", provider)]);
+    let result: Models = bounded_gateway_json(request).await.context("invalid ZeroClaw model catalog")?;
     ensure!(result.model_provider == provider, "ZeroClaw returned a different provider");
+    ensure!(result.models.len() <= MAX_MODELS_PER_PROVIDER, "too many gateway models");
+    ensure!(result.models.iter().all(|id| id.len() <= MAX_MODEL_ID_BYTES), "gateway model ID too long");
     Ok(op_plugins::state_plugins::threetched::PickerModelsOutput {
         provider: result.model_provider,
         models: result.models,
@@ -176,9 +196,6 @@ pub(crate) async fn turn(
     let end = match target(ctx, &input, chat).await {
         Err(reason) => End::Failed(reason.into()),
         Ok((gateway, agent, session)) => {
-            // A shell command the agent runs in this session comes back to the
-            // bridge (`chat_shell`) and runs for this turn, under its tracker.
-            live.bind_gateway(&session, &agent);
             if !input.keep_memory {
                 fresh_session = Some((gateway, session.clone()));
             }
@@ -189,6 +206,7 @@ pub(crate) async fn turn(
                         .revalidate()
                         .await
                         .map_err(RuntimeError::before_effect)?;
+                    live.bind_gateway(&session, &agent);
                     let _exchange = forma::chat(&agent, input.mode, ctx.operation_id);
                     // The gateway receives text, not the browser's mode. Give the
                     // generator the receipt contract before it chooses its tools.
@@ -555,8 +573,10 @@ async fn target(
             tracing::warn!(error = %format!("{error:#}"), mode = ?input.mode, "chat turn has no agent");
             NO_AGENT
         })?;
-    if !is_alias(&agent) {
-        tracing::warn!(mode = ?input.mode, "chat agent alias is not a config key");
+    if !is_alias(&agent)
+        || !crate::identity_mcp::admits_requester(ctx.runtime, &agent, ctx.caller).await
+    {
+        tracing::warn!(mode = ?input.mode, "chat agent is not bound to this requester");
         return Err(NO_AGENT);
     }
     let session = if input.keep_memory {
@@ -565,6 +585,64 @@ async fn target(
         turn_session_id(&ctx.caller.principal_id, chat, ctx.operation_id)
     };
     Ok((gateway, agent, session))
+}
+
+/// Check the live agent policy and the gateway's registered tools before sending
+/// any message, including a render retry on a newly opened WebSocket.
+async fn verify_chat_tools(gateway: SocketAddr, alias: &str) -> Result<()> {
+    let document = read_config_document().await?;
+    let agent = &document["agents"][alias];
+    let profile = &document["risk_profiles"]["identity_mcp_only"];
+    let bundle = format!("id_{alias}");
+    ensure!(
+        agent["enabled"] == true
+            && agent["risk_profile"] == "identity_mcp_only"
+            && agent["skill_bundles"] == json!([])
+            && agent["mcp_bundles"] == json!([&bundle])
+            && profile["allowed_tools"] == json!(["__opdbus_no_builtin__"]),
+        "chat agent has an unsafe tool profile"
+    );
+    ensure!(
+        document["mcp"]["enabled"] == true
+            && document["mcp_bundles"][bundle.as_str()]["servers"] == json!([&bundle]),
+        "chat agent has a foreign MCP bundle"
+    );
+    let servers = document["mcp"]["servers"].as_array().context("missing MCP servers")?;
+    let mut matching = servers.iter().filter(|server| server["name"] == bundle.as_str());
+    let server = matching.next().context("missing identity MCP server")?;
+    let addr = crate::identity_mcp::listen_addr()?;
+    ensure!(
+        matching.next().is_none()
+            && server["transport"] == "http"
+            && server["url"] == format!("http://{addr}/identity-mcp/{alias}"),
+        "chat agent has a foreign MCP endpoint"
+    );
+    let http = HTTP.as_ref().map_err(|_| anyhow!("gateway HTTP client unavailable"))?;
+    // The pinned gateway filters native tools by the literal allowed_tools
+    // list, then registers skills separately. An empty bundle list still
+    // allows workspace and plugin skills. This endpoint uses the same skill
+    // resolver as the WebSocket agent.
+    let skills: Value = bounded_gateway_json(
+        http.get(format!("http://{gateway}/api/agents/{alias}/skills"))
+    ).await?;
+    ensure!(
+        skills["agent"] == alias && skills["skills"] == json!([]),
+        "chat agent loads skills outside its identity MCP bundle"
+    );
+    // /api/tools is a startup registry, with a default-registry fallback.
+    // It can reject an unsafe inventory but cannot prove the live policy.
+    let tools: Value = bounded_gateway_json(
+        http.get(format!("http://{gateway}/api/tools")).query(&[("agent", alias)])
+    ).await?;
+    let prefix = format!("{bundle}__");
+    let deferred = document["mcp"]["deferred_loading"] == true;
+    ensure!(
+        tools["tools"].as_array().context("missing gateway tool list")?.iter().all(|tool|
+            tool["name"].as_str().is_some_and(|name|
+                name.starts_with(&prefix) || (deferred && name == "tool_search"))),
+        "chat agent offers a tool outside its identity MCP bundle"
+    );
+    Ok(())
 }
 
 /// `chat_sdk.ClearMemory`: remove the chat's kept ZeroClaw session. A turn
@@ -882,7 +960,7 @@ async fn converse(
         .get("Sec-WebSocket-Protocol")
         .and_then(|value| value.to_str().ok());
     let end = if protocol == Some(WS_PROTOCOL) {
-        exchange(&mut socket, session, message, live, progress, deadline).await
+        exchange(&mut socket, gateway, agent, session, message, live, progress, deadline).await
     } else {
         End::Failed(INVALID_REPLY.into())
     };
@@ -893,6 +971,8 @@ async fn converse(
 
 async fn exchange(
     socket: &mut Socket,
+    gateway: SocketAddr,
+    agent: &str,
     session: &str,
     message: &str,
     live: &TurnGuard,
@@ -903,6 +983,10 @@ async fn exchange(
         Ok(frame) if frame["type"] == "session_start" && frame["session_id"] == session => {}
         Ok(_) => return End::Failed(INVALID_REPLY.into()),
         Err(end) => return end,
+    }
+    if let Err(error) = verify_chat_tools(gateway, agent).await {
+        tracing::warn!(%error, agent, "chat tool policy refused the message");
+        return End::Failed(NO_AGENT.into());
     }
     if let Err(end) = send(
         socket,

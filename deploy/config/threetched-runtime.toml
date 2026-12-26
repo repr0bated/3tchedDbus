@@ -93,15 +93,15 @@ native_tools = false
 runtime_profile = "chatbot_500"
 enabled = true
 model_provider = "opencode.go_dashboard"
-risk_profile = "dashboard"
-skill_bundles = ["default"]
+risk_profile = "identity_mcp_only"
+skill_bundles = []
 
 [agents.control_plane]
 runtime_profile = "chatbot_500"
 enabled = true
 model_provider = "opencode.go_control_plane"
-risk_profile = "control_plane"
-skill_bundles = ["default"]
+risk_profile = "identity_mcp_only"
+skill_bundles = []
 
 [agents.control_plane.a2a]
 published = true
@@ -114,8 +114,8 @@ backend = "none"
 runtime_profile = "chatbot_500"
 enabled = true
 model_provider = "opencode.go_accountability"
-risk_profile = "accountability"
-skill_bundles = ["default"]
+risk_profile = "identity_mcp_only"
+skill_bundles = []
 
 [agents.accountability.a2a]
 published = true
