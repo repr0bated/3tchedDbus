@@ -22,7 +22,6 @@ use op_tools::ToolRegistry;
 use op_tools::registry::ToolDefinition;
 use op_tools::tool::{BoxedTool, Tool};
 
-use crate::email::{EmailConfig, EmailSender};
 use crate::orchestrator::UnifiedOrchestrator;
 use crate::sse::SseEventBroadcaster;
 use crate::users::UserStore;
@@ -126,8 +125,6 @@ pub struct AppState {
     pub conversations: Arc<crate::chat_store::ChatSessionStore>,
     /// Privacy router user store
     pub user_store: Arc<UserStore>,
-    /// Email sender for magic links
-    pub email_sender: Arc<EmailSender>,
     /// WireGuard server configuration
     pub server_config: WgServerConfig,
     /// Persistent state store (audit log)
@@ -238,23 +235,6 @@ impl AppState {
                 .context("opening durable CozoDB user store")?,
         );
 
-        let email_config = EmailConfig::from_env().unwrap_or_else(|e| {
-            warn!("Failed to load email config: {}", e);
-            EmailConfig {
-                smtp_host: "localhost".to_string(),
-                smtp_port: 587,
-                smtp_user: String::new(),
-                smtp_pass: String::new(),
-                from_email: "noreply@example.com".to_string(),
-                from_name: "Privacy Router".to_string(),
-                base_url: "http://localhost:8080".to_string(),
-                // Signing is off unless both are set, as in `from_env`.
-                dkim_selector: String::new(),
-                dkim_key_file: String::new(),
-            }
-        });
-        let email_sender = Arc::new(EmailSender::new(email_config));
-
         // Load WireGuard server config (will need to be configured properly)
         let server_config = WgServerConfig::default();
 
@@ -299,7 +279,6 @@ impl AppState {
             start_time: std::time::Instant::now(),
             conversations: Arc::new(crate::chat_store::ChatSessionStore::default_store().await?),
             user_store,
-            email_sender,
             server_config,
             state_store,
             google_oauth_config,

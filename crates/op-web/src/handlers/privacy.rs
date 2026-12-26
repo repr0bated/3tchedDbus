@@ -20,17 +20,6 @@ use crate::users::PrivacyUser;
 use crate::wireguard::{generate_client_config, generate_keypair, generate_qr_code};
 
 #[derive(Debug, Deserialize)]
-pub struct SignupRequest {
-    pub email: String,
-}
-
-#[derive(Debug, Serialize)]
-pub struct SignupResponse {
-    pub success: bool,
-    pub message: String,
-}
-
-#[derive(Debug, Deserialize)]
 pub struct VerifyQuery {
     pub token: String,
 }
@@ -144,187 +133,6 @@ struct GoogleUserInfo {
     id: String,
     email: String,
     verified_email: bool,
-}
-
-/// Sign-up is offered only when it can be finished.
-fn signup_open(state: &AppState) -> bool {
-    state.email_sender.is_configured() && crate::privacy_network::PROVISIONING_AVAILABLE
-}
-
-/// The link never reached the mail server, so the person must not be told to
-/// check their inbox. The address stays out of the message and the log.
-fn link_not_sent(error: anyhow::Error) -> (StatusCode, Json<SignupResponse>) {
-    error!("Failed to send magic link email: {}", error);
-    (
-        StatusCode::BAD_GATEWAY,
-        Json(SignupResponse {
-            success: false,
-            message: "We could not send your link. Try again in a minute.".to_string(),
-        }),
-    )
-}
-
-/// POST /api/privacy/signup - Register with email and send magic link
-pub async fn signup(
-    Extension(state): Extension<Arc<AppState>>,
-    Json(request): Json<SignupRequest>,
-) -> (StatusCode, Json<SignupResponse>) {
-    if !signup_open(&state) {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(SignupResponse {
-                success: false,
-                message: "Sign-up is not open on this server yet.".to_string(),
-            }),
-        );
-    }
-
-    let email = request.email.trim().to_lowercase();
-    let retention = state.user_store.retention();
-    let rate_key = retention.rate_limit_key(&email);
-
-    // 1. Basic Rate Limiting: Prevent magic link spam
-    // In production, use Redis or a proper rate limiting crate.
-    {
-        // Add a simple in-memory signup rate tracker to AppState if needed,
-        // but for now, we'll check magic_links map for existing tokens
-        // or add a simple static rate limiter for this prototype.
-        static LAST_SIGNUP: tokio::sync::Mutex<
-            Option<std::collections::HashMap<String, std::time::Instant>>,
-        > = tokio::sync::Mutex::const_new(None);
-
-        let mut map_guard = LAST_SIGNUP.lock().await;
-        if map_guard.is_none() {
-            *map_guard = Some(std::collections::HashMap::new());
-        }
-
-        if let Some(ref mut map) = *map_guard {
-            if let Some(last_time) = map.get(&rate_key)
-                && last_time.elapsed().as_secs() < 60
-            {
-                return (
-                    StatusCode::TOO_MANY_REQUESTS,
-                    Json(SignupResponse {
-                        success: false,
-                        message: "Please wait 60 seconds before requesting another login link"
-                            .to_string(),
-                    }),
-                );
-            }
-            map.insert(rate_key.clone(), std::time::Instant::now());
-
-            // Periodically clean up old entries
-            if map.len() > 1000 {
-                map.retain(|_, v| v.elapsed().as_secs() < 3600);
-            }
-        }
-    }
-
-    // Basic email validation
-    if !email.contains('@') || !email.contains('.') {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(SignupResponse {
-                success: false,
-                message: "Invalid email address".to_string(),
-            }),
-        );
-    }
-
-    // Check if user already exists
-    if let Some(existing) = state.user_store.get_user_by_email(&email).await {
-        // User exists - create new magic link
-        match state.user_store.create_magic_link(&existing.id).await {
-            Ok(link) => {
-                // Send email
-                if let Err(e) = state
-                    .email_sender
-                    .send_magic_link(&email, &link.token)
-                    .await
-                {
-                    return link_not_sent(e);
-                }
-                return (
-                    StatusCode::OK,
-                    Json(SignupResponse {
-                        success: true,
-                        message: "Check your email for the login link".to_string(),
-                    }),
-                );
-            }
-            Err(e) => {
-                error!("Failed to create magic link: {}", e);
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(SignupResponse {
-                        success: false,
-                        message: "Failed to create login link".to_string(),
-                    }),
-                );
-            }
-        }
-    }
-
-    // New user - generate WireGuard keys
-    let keypair = generate_keypair();
-    // Create user (we'll encrypt the private key later, for now just store it)
-    match state
-        .user_store
-        .create_user(&email, keypair.public_key, keypair.private_key)
-        .await
-    {
-        Ok(user) => {
-            // Create magic link
-            match state.user_store.create_magic_link(&user.id).await {
-                Ok(link) => {
-                    // Send email
-                    if let Err(e) = state
-                        .email_sender
-                        .send_magic_link(&email, &link.token)
-                        .await
-                    {
-                        // Nobody holds a link to this record; drop it and its key.
-                        if let Err(error) = state.user_store.delete_user(&user.id).await {
-                            error!(%error, "Failed to remove unsent sign-up {}", user.id);
-                        }
-                        return link_not_sent(e);
-                    }
-                    info!(
-                        "New privacy user registered: {} ({})",
-                        user.id,
-                        retention.for_log(&email)
-                    );
-                    (
-                        StatusCode::OK,
-                        Json(SignupResponse {
-                            success: true,
-                            message: "Check your email for the login link".to_string(),
-                        }),
-                    )
-                }
-                Err(e) => {
-                    error!("Failed to create magic link: {}", e);
-                    (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        Json(SignupResponse {
-                            success: false,
-                            message: "Failed to create login link".to_string(),
-                        }),
-                    )
-                }
-            }
-        }
-        Err(e) => {
-            error!("Failed to create user: {}", e);
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(SignupResponse {
-                    success: false,
-                    message: format!("Registration failed: {}", e),
-                }),
-            )
-        }
-    }
 }
 
 /// GET /api/privacy/verify?token=xxx - Verify magic link and return config
@@ -734,7 +542,7 @@ pub async fn status(Extension(state): Extension<Arc<AppState>>) -> Json<StatusRe
             None
         },
         endpoint: Some(state.server_config.endpoint.clone()),
-        signup_open: signup_open(&state),
+        signup_open: false,
         email_kept: state.user_store.retention().keeps_email(),
     })
 }

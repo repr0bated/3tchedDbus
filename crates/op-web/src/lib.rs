@@ -32,7 +32,6 @@ pub fn install_tls_crypto_provider() {
 
 pub mod chat_store;
 pub mod door_proxy;
-pub mod email;
 pub mod groups_admin;
 pub mod handlers;
 pub mod middleware;

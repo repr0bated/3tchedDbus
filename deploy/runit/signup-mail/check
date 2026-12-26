@@ -1,6 +1,0 @@
-#!/bin/sh
-# Require a listening socket behind Postfix's owner-only queue directory.
-set -eu
-private=/run/signup-mail/queue/private
-[ ! -L "$private" ] && [ "$(stat -c '%U:%a' "$private")" = postfix:700 ] || exit 1
-ss -Hlx | awk -v path="$private/signup-submit" '$5 == path {found=1} END {exit !found}'

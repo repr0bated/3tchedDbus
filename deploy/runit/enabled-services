@@ -12,7 +12,6 @@ op-perspective-tls-projector
 op-browser-route-adapter
 op-web
 # Send-only Postfix for the sign-up link; keeps no queue or address.
-signup-mail
 op-compliance-static
 op-compliance-wireguard
 compliance-cozo
