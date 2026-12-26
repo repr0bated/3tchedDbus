@@ -753,9 +753,34 @@ impl PersistentCore {
             .plugin(plugin_id)
             .context("plugin absent from admitted catalog")?;
         let contract = self.contract_hash(catalog, plugin_id)?;
+        // The UI Render description changed in four method contracts. chat_sdk
+        // also changed its version and a method argument default. Their sealed
+        // state fields are identical, so existing projections keep their pins.
+        let prior_thread_pin = match (plugin_id, contract.as_str()) {
+            ("chat_response", "dcdf1a0bbae346e24f395fff9c654abb557fe6a993f116385b8ab08dd725ea21") => Some((
+                CHAT_RESPONSE_NO_ROUTER_CONTRACT,
+                "b6d4ffd747e7423d5650d14695da3eebaa671b7ef25bf9ce008967eb8e7b62c4",
+            )),
+            ("project", "e540a96dca051e2244ed03271ea9d13756e8c0c4d43dbb4a5538109aa8e80db0") => Some((
+                PROJECT_PICKER_CONTRACT,
+                "e7526afac563845a5ac7889d2b8bedc57984d57602114972f69b3c0bba0a5597",
+            )),
+            ("chat_sdk", "595332099eaf75d1f2f7d45f78c3e497403b188003d4f006d61d2fa43b1607ed") => Some((
+                "28454bad785692b5975ecb96bf83f0f27e74ad44605dca57e302af8656945474",
+                "7b045c3684f30965dadfc32bccc9fb9caf3afe4eaa5e5259c474497f09233893",
+            )),
+            ("threetched", "64dc70ad752f1d855212f21777fd8090c3ba51ff6f0c495b0d889ca2450549e6") => Some((
+                "26571ff0794886d439c6db3459796334265b812b02effaaff41ed6f60e968a07",
+                "929b098b45ca23bebb7352cd8a19e884096adccef643f605a42d84855448c12d",
+            )),
+            _ => None,
+        };
+        let projection_contract = prior_thread_pin.map_or(contract.as_str(), |(hash, _)| hash);
         ensure!(
             selected.schema_hash == expected
                 || contract == expected
+                || (persisted_projection
+                    && prior_thread_pin.is_some_and(|(hash, blob)| expected == hash || expected == blob))
                 || (persisted_projection
                     && plugin_id == "tunnel"
                     && contract == TUNNEL_V1_1_CONTRACT
@@ -769,7 +794,7 @@ impl PersistentCore {
                     ))
                 || (persisted_projection
                     && plugin_id == "chat_response"
-                    && contract == CHAT_RESPONSE_NO_ROUTER_CONTRACT
+                    && projection_contract == CHAT_RESPONSE_NO_ROUTER_CONTRACT
                     && matches!(
                         expected,
                         CHAT_RESPONSE_R391_BLOB
@@ -778,7 +803,7 @@ impl PersistentCore {
                     ))
                 || (persisted_projection
                     && plugin_id == "project"
-                    && contract == PROJECT_PICKER_CONTRACT
+                    && projection_contract == PROJECT_PICKER_CONTRACT
                     && matches!(expected, PROJECT_R395_BLOB | PROJECT_R395_CONTRACT))
                 || (persisted_projection
                     && plugin_id == "model_registry"
