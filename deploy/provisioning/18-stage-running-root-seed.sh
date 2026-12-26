@@ -96,6 +96,20 @@ seed_path "$stage/rootfs"; seed_path "$stage/metadata.yaml"
 [[ -f $stage/metadata.yaml && $(stat -c %u:%h "$stage/metadata.yaml") == 0:1 &&
    -d $stage/rootfs && $(stat -c %u:%g "$stage/rootfs") == 0:0 ]] || fail 'expected an unshifted idmapped root and private metadata'
 chown root:root "$stage"; chmod 0700 "$stage"
+# The SPA belongs entirely to the release. Older guests have a developer-owned
+# copy that the installer cannot trust. Drop it only from this private snapshot
+# so the installer recreates every asset from the selected received runtime.
+ui=$stage/rootfs/usr/local/share/op-browser-ui
+seed_path "$ui"
+if [[ -e $ui ]]; then
+  [[ -d $ui && $(stat -c %d "$ui") == "$(stat -c %d "$stage")" &&
+     $(findmnt -rn -T "$ui" -o TARGET) == "$POOL_DIR" ]] || fail 'unexpected staged UI tree'
+  findmnt -rn -o TARGET | awk -v tree="$ui" '
+    $0 == tree || index($0, tree "/") == 1 { mounted=1 }
+    END { exit mounted ? 1 : 0 }
+  ' || fail 'mount in staged UI tree'
+  rm -rf --one-file-system -- "$ui"
+fi
 installed=$("$BIN_OP_CONTAINER" install-runtime "$new_seed" "$stage_uuid" "$root_uuid" 0 "$GUEST_PAYLOAD_SHA256" "$role")
 jq -e --argjson selected "$GUEST_RUNTIME_PIN" '. == $selected' <<<"$installed" >/dev/null || fail 'runtime selection changed'
 phase=runtime-installed
