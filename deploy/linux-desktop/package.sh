@@ -41,24 +41,32 @@ sources=(Cargo.toml Cargo.lock crates/op-linux-desktop crates/_3tched-fs deploy/
 git diff --quiet HEAD -- "${sources[@]}" || fail "the packaged sources have uncommitted changes"
 [ -z "$(git ls-files --others --exclude-standard -- "${sources[@]}")" ] || fail "the packaged sources have untracked files"
 commit=$(git rev-parse HEAD)
-SOURCE_DATE_EPOCH=$(git log -1 --format=%ct HEAD)
+SOURCE_DATE_EPOCH=$(git log -1 --format=%ct "$commit")
 export SOURCE_DATE_EPOCH
+# Cargo reads configuration before it resolves the package, including for
+# pkgid. Run every Cargo command in an export of the recorded commit.
+out=$(realpath -m -- "$out")
+work=$(mktemp -d -- "${HOME:?}/.op-desktop-package.XXXXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+mkdir "$work/source"
+git archive "$commit" | tar -xf - -C "$work/source"
+cd "$work/source"
+here=$work/source/deploy/linux-desktop
+export CARGO_TARGET_DIR=$work/target
 version=$(cargo pkgid -p op-linux-desktop | sed 's/.*[#@]//')
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "unexpected crate version $version"
 maintainer=$(sed -n 's/^authors *= *\[ *"\([^"]*\)".*/\1/p' Cargo.toml | head -1)
 [ -n "$maintainer" ] || fail "the workspace names no author to use as maintainer"
 seal() {
-    git show "HEAD:crates/op-plugins/src/state_plugins/$1.rs" | grep -m1 -o '"[0-9]\+\.[0-9]\+\.[0-9]\+"' | tr -d '"'
+    grep -m1 -o '"[0-9]\+\.[0-9]\+\.[0-9]\+"' "crates/op-plugins/src/state_plugins/$1.rs" | tr -d '"'
 }
 carrier=$(seal browser_carrier)
 player=$(seal media_player)
 [ -n "$carrier" ] && [ -n "$player" ] || fail "seal versions not found"
 
 CXXFLAGS="-include cstdint" nice -n 15 cargo build --locked --release --target "$target" -p op-linux-desktop --bins -j 6
-bindir=${CARGO_TARGET_DIR:-$root/target}/$target/release
+bindir=$CARGO_TARGET_DIR/$target/release
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
 stage=$work/$pkg
 needed_glibc=2.0
 for bin in op-desktop-agent op-desktop-connector op-desktop-mount; do
