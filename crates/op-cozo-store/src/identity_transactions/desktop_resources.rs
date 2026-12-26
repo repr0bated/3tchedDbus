@@ -500,8 +500,9 @@ impl CozoGraphShuttle {
         }
         let next = current.apply(change)?;
         put(&tx, owner, &next)?;
-        commit_checked(&tx)?;
-        self.sync_identity_store()?;
+        commit_checked(&tx)
+            .and_then(|_| self.sync_identity_store())
+            .map_err(|error| CozoError::DesktopCommitUncertain(Box::new(error)))?;
         Ok(next)
     }
 

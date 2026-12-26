@@ -356,9 +356,11 @@ impl CozoGraphShuttle {
                 (None, None) if policy.stop_pending => {}
                 _ => return Err(err("invalid desktop generation transition")),
             }
-            if policy.stop_pending {
+            // Advance the revision on release even in on-demand mode. A late
+            // host observation cannot release a later reuse of a guest job ID.
+            if policy.stop_pending || next.is_none() {
                 policy.revision = next_revision(policy.revision)?;
-                policy.stop_pending = next.is_some();
+                policy.stop_pending &= next.is_some();
             }
             policy.generation = next;
             Ok(policy)

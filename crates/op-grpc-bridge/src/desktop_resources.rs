@@ -124,6 +124,7 @@ pub(crate) async fn owner_operation(
                 .context("desktop resource change requires the caller's SID1")?;
             // Fence first: a backend disable stops the live slot before it
             // commits, and stays fenced if the commit fails.
+            let _publication = crate::desktop_provider::BINDING_PUBLICATION.lock().await;
             let fenced = match input.change {
                 op_cozo_store::DesktopResourceChange::DisableConnector { .. } => {
                     crate::desktop_provider::fence_connector(caller)
@@ -140,7 +141,18 @@ pub(crate) async fn owner_operation(
                 )
             })
             .await
-            .context("desktop resource change task failed")??;
+            .map_err(|error| {
+                crate::desktop_provider::retire_obsolete(caller, None);
+                crate::runtime::RuntimeError::unknown(error.into())
+            })?
+            .map_err(|error| match error {
+                op_cozo_store::CozoError::DesktopCommitUncertain(_) => {
+                    crate::desktop_provider::retire_obsolete(caller, None);
+                    anyhow::Error::from(crate::runtime::RuntimeError::unknown(error.into()))
+                }
+                other => other.into(),
+            })?;
+            crate::desktop_provider::retire_obsolete(caller, Some(&resources));
             // Committed: the fenced connector learns the new pair and acknowledges it.
             if let Some(carrier) = fenced
                 && let Some((_, binding)) = resources.role(DesktopRole::Connector)

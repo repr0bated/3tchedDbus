@@ -214,6 +214,28 @@ impl Consent {
 /// its connection, its lease and its attachment do.
 type SlotKey = (String, String, &'static str);
 static SLOTS: LazyLock<Mutex<HashMap<SlotKey, Weak<DecisionCarrier>>>> = LazyLock::new(Default::default);
+// Serialize binding/floor decisions with publishing a verified attachment.
+// Never hold this lock while waiting for the provider's handshake or reply.
+pub(crate) static BINDING_PUBLICATION: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub(crate) fn retire_obsolete(caller: &VerifiedCaller, resources: Option<&op_cozo_store::DesktopResources>) {
+    let mut slots = SLOTS.lock().unwrap_or_else(|error| error.into_inner());
+    for (protocol, role) in [(Subprotocol::App, DesktopRole::Connector), (Subprotocol::Executor, DesktopRole::Executor)] {
+        let key = slot_key(caller, protocol);
+        let Some(carrier) = slots.get(&key).and_then(Weak::upgrade) else { continue };
+        let mut state = carrier.provider().lock().unwrap_or_else(|error| error.into_inner());
+        let current = resources.and_then(|resources| resources.role(role));
+        if matches!((&*state, current), (Some(Attachment::Attached(attached)), Some((installation, binding)))
+            if attached.binding.installation_id == installation.installation_id
+                && attached.binding.binding_revision == binding.binding_revision
+                && attached.binding.verifier == binding.verifier
+                && attached.floors.is_none_or(|pair| pair == (binding.revocation.local_floor, binding.revocation.remote_floor))) {
+            continue;
+        }
+        *state = Some(Attachment::Spent);
+        slots.remove(&key);
+    }
+}
 
 fn holds_slot(carrier: &DecisionCarrier) -> bool {
     carrier.live()
@@ -514,6 +536,7 @@ async fn complete(ctx: &BackendContext<'_>, carrier: &Arc<DecisionCarrier>, args
     {
         return Err(denied("the provider proof is bound to another connection or binding"));
     }
+    let _publication = BINDING_PUBLICATION.lock().await;
     // A revocation or replacement since the challenge wins.
     if trusted_binding(ctx, protocol).await? != binding {
         return Err(denied("the provider binding changed"));
@@ -546,8 +569,14 @@ async fn complete(ctx: &BackendContext<'_>, carrier: &Arc<DecisionCarrier>, args
         let mut slots = SLOTS.lock().map_err(|_| denied("provider slots unavailable"))?;
         slots.retain(|_, held| held.upgrade().is_some_and(|held| holds_slot(&held)));
         let key = (ctx.caller.principal_id.clone(), ctx.caller.session_id.clone(), protocol.provider().name());
-        if reserves && slots.get(&key).and_then(Weak::upgrade).is_some_and(|held| !Arc::ptr_eq(&held, carrier)) {
-            return Err(denied("another connection holds this provider role for the session"));
+        if reserves && let Some(held) = slots.get(&key).and_then(Weak::upgrade)
+            && !Arc::ptr_eq(&held, carrier)
+        {
+            let mut state = held.provider().lock().map_err(|_| denied("provider state unavailable"))?;
+            if matches!(&*state, Some(Attachment::Attached(old)) if old.binding == binding && old.floors == floors) {
+                return Err(denied("another connection holds this provider role for the session"));
+            }
+            *state = Some(Attachment::Spent);
         }
         let mut state = carrier.provider().lock().map_err(|_| denied("provider state unavailable"))?;
         if !carrier.live() || !matches!(*state, Some(Attachment::Spent)) {
@@ -1204,6 +1233,10 @@ pub(crate) async fn exchange(
         }
         let stream = attached.stream.clone().ok_or(ExchangeError::Unavailable)?;
         let mut body = correlated.clone();
+        if attached.protocol == Subprotocol::App && kind == Kind::Request {
+            body.insert("control".into(), Value::Bool(attached.consent == Some(Consent::Control)
+                && grants.contains(crate::desktop_resources::NATIVE_CONTROL_CAPABILITY)));
+        }
         body.insert("payload".into(), payload);
         let bytes = attached.channel.send(kind, body).map_err(|_| ExchangeError::Unavailable)?;
         if !stream.push(&bytes) {
@@ -1270,6 +1303,8 @@ pub(crate) async fn player(ctx: &BackendContext<'_>, method: &str, args: &Value)
         .map(|(_, binding)| binding.binding_revision)
         .ok_or_else(|| player_error("desktop_unavailable"))?;
     let grants = ctx.runtime.current_grants(ctx.caller).await?;
+    let control_at_dispatch = grants.contains(crate::desktop_resources::NATIVE_CONTROL_CAPABILITY)
+        && live_consent(ctx.caller) == Some(Consent::Control);
     let deadline_ms = u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or(0)
         .saturating_add(EXCHANGE_LIMIT.as_millis() as u64);
     let correlation = Correlation { binding_revision, deadline_ms, seal: ctx.resolved.schema_hash.clone() };
@@ -1283,10 +1318,34 @@ pub(crate) async fn player(ctx: &BackendContext<'_>, method: &str, args: &Value)
             // Nothing was sent, or a read: no effect to be uncertain about.
             ExchangeError::Unavailable | ExchangeError::OutcomeUnknown => player_error("desktop_unavailable"),
         })?;
-    let result = read_outcome(ctx.declaration, method, args, &reply).map_err(|code| match code {
+    let mut result = read_outcome(ctx.declaration, method, args, &reply).map_err(|code| match code {
         "outcome_unknown" => outcome_unknown(),
         code => player_error(code),
     })?;
+    // Older connectors do not understand the signed per-request ceiling.
+    // Enforce it at the disclosure boundary as well, using current grants.
+    if matches!(method, "list" | "status") {
+        let current = ctx.runtime.current_grants(ctx.caller).await?;
+        if !current.contains(crate::desktop_resources::NATIVE_READ_CAPABILITY) {
+            return Err(RuntimeError::denied("native read grant revoked"));
+        }
+        if !control_at_dispatch || !current.contains(crate::desktop_resources::NATIVE_CONTROL_CAPABILITY)
+            || live_consent(ctx.caller) != Some(Consent::Control)
+        {
+            if let Some(choices) = result.get_mut("choices").and_then(Value::as_array_mut) {
+                choices.retain_mut(|choice| {
+                    if choice["target"]["kind"] != "instance" { return false; }
+                    let Some(actions) = choice["actions"].as_array_mut() else { return false };
+                    actions.retain(|action| action == "status");
+                    !actions.is_empty()
+                });
+            } else if method == "status" {
+                for flag in ["can_control", "can_play", "can_pause", "can_raise"] {
+                    result[flag] = Value::Bool(false);
+                }
+            }
+        }
+    }
     Ok(BackendOutcome {
         result,
         state: BackendStateUpdate::Unchanged,

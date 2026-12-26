@@ -33,6 +33,55 @@ use crate::{
     runtime_fuse::DesktopBinding,
 };
 
+/// Reconcile a previously charged generation, or an untargeted stop, against
+/// the host daemon. Read the expected policy before observing native power.
+/// A guest callback, a missing instance, and a replacement UUID supply no proof.
+pub(crate) async fn reconcile_native_stop(runtime: &Runtime, session: &str, native_uuid: &str) -> Result<()> {
+    let Some(capacity) = runtime.desktop().cloned() else { return Ok(()) };
+    let store = runtime.identity_store().clone();
+    let (reader, sid, expected_uuid) = (store.clone(), session.to_owned(), native_uuid.to_owned());
+    let candidate = tokio::task::spawn_blocking(move || -> Result<_> {
+        let Some(record) = reader.read_identity_revision(&sid)?.record else { return Ok(None) };
+        if record.principal_kind.as_deref() != Some("human") || !record.org_relation_json.is_empty()
+            || !record.btrfs_device_json.is_empty() || record.instance_json.is_empty() {
+            return Ok(None);
+        }
+        let instance: op_plugins::state_plugins::incus::IncusInstance = serde_json::from_str(&record.instance_json)?;
+        let owner = Owner {
+            principal_id: op_identity::session::derive_principal_id(&record.wireguard_pubkey),
+            session_id: sid, session_genesis: record.session_genesis, native_uuid: expected_uuid,
+        };
+        let policy = reader.read_desktop_policy(&owner)?;
+        Ok(policy.filter(|policy| policy.generation.is_some() || policy.stop_pending)
+            .map(|policy| (owner, policy, instance.name, record.wireguard_pubkey)))
+    }).await??;
+    let Some((owner, policy, name, key)) = candidate else { return Ok(()) };
+    let workspace = Key::for_owner(&owner)?;
+    let publication = capacity.publication(workspace).await?;
+    let (native, _) = op_plugins::state_plugins::incus::IncusRootRepairBackend::local().instance(&name).await?;
+    if native["status"] != "Stopped" { return Ok(()) }
+    ensure!(native["status_code"] == 102 && native["type"] == "container" && native["name"] == name
+        && native["project"] == "default" && native["location"] == "none"
+        && ["config", "expanded_config"].into_iter().all(|field| {
+            let config = &native[field];
+            config["volatile.uuid"] == owner.native_uuid && config["user.opdbus.session_id"] == owner.session_id
+                && config["user.opdbus.wireguard_public_key"] == key && config.get("user.opdbus.parent_principal_id").is_none()
+        }), "stopped desktop container differs from the committed owner");
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let _publication = publication;
+        if store.read_desktop_policy(&owner)?.as_ref() != Some(&policy) { return Ok(()) }
+        let began = capacity.begin_release(workspace, policy.generation.as_ref())?;
+        let settled = store.reconcile_desktop_generation(&owner, policy.revision, policy.generation.as_ref(), None);
+        if began {
+            let cleared = settled.is_ok() || store.read_desktop_policy(&owner).ok().flatten().is_some_and(|p|
+                p.generation.is_none() && !p.stop_pending && p.revision > policy.revision);
+            capacity.finish_release(workspace, cleared);
+        }
+        settled?;
+        Ok(())
+    }).await?
+}
+
 pub(crate) fn human_workspace<'a>(
     sled: &'a ContainerIdentitySled,
     principal: &str,
@@ -394,14 +443,8 @@ impl Open {
                     }
                     session.refresh().await?;
                     if !session.rights.start { return Err(DesktopRefusal::Denied); }
-                    // A guest that asks to start has no live desktop. The only
-                    // generation that can still be recorded here is a Starting
-                    // left by a previous open whose caller vanished (the single
-                    // claim proves no other open is in flight). Release that
-                    // stale charge before observing the new job.
-                    if matches!(session.policy.generation, Some(DesktopGeneration::Starting(_))) {
-                        session.release_stale_start().await?;
-                    } else if session.policy.generation.is_some() {
+                    // A new guest job cannot discard a host-accounted generation.
+                    if session.policy.generation.is_some() {
                         return Err(DesktopRefusal::Unavailable);
                     }
                     session.observe(DesktopGeneration::Starting(job.to_string())).await?;
@@ -419,14 +462,6 @@ impl Open {
                     match session.policy.generation.as_ref() {
                         None => session.observe(running).await?,
                         Some(current) if current == &running => {}
-                        // A recorded Running generation that no longer matches
-                        // the verified live workspace is stale; only the
-                        // start-bound caller may replace it after the verified
-                        // workspace proof above.
-                        Some(DesktopGeneration::Running(_)) if session.rights.start => {
-                            session.release_stale_running(generation).await?;
-                            session.observe(running).await?;
-                        }
                         _ => return Err(DesktopRefusal::Unavailable),
                     }
                     Some(OpenDisposition::Existing)
@@ -485,45 +520,7 @@ impl Session {
         let publication = self.claim.publication().await;
         self.policy = self.capacity.observe_generation(
             publication, self.runtime.identity_store().clone(), &self.owner, self.policy.revision,
-            self.policy.generation.clone(), Some(next), true,
-        ).await?;
-        Ok(())
-    }
-
-    async fn release_stale_running(&mut self, live: Uuid) -> Admission<()> {
-        let Some(generation) = self.policy.generation.clone() else { return Ok(()); };
-        if !matches!(generation, DesktopGeneration::Running(_))
-            || generation == DesktopGeneration::Running(live.to_string())
-        {
-            return Err(DesktopRefusal::Denied);
-        }
-        let publication = self.claim.publication().await;
-        self.policy = self.capacity.observe_generation(
-            publication,
-            self.runtime.identity_store().clone(),
-            &self.owner,
-            self.policy.revision,
-            Some(generation),
-            None,
-            false,
-        ).await?;
-        Ok(())
-    }
-
-    async fn release_stale_start(&mut self) -> Admission<()> {
-        let Some(generation) = self.policy.generation.clone() else { return Ok(()); };
-        if !matches!(generation, DesktopGeneration::Starting(_)) {
-            return Err(DesktopRefusal::Denied);
-        }
-        let publication = self.claim.publication().await;
-        self.policy = self.capacity.observe_generation(
-            publication,
-            self.runtime.identity_store().clone(),
-            &self.owner,
-            self.policy.revision,
-            Some(generation),
-            None,
-            false,
+            self.policy.generation.clone(), next,
         ).await?;
         Ok(())
     }

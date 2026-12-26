@@ -51,12 +51,8 @@ fn namespace(pid: u32) -> Option<(u64, u64)> {
     Some((metadata.dev(), metadata.ino()))
 }
 
-/// The guest has its own copy of the bridge. Compare the caller with that
-/// file through the container init root, not the host's binary.
-pub(crate) fn door_confirmed(pid: u32, init_pid: u32, init_started: u64) -> Option<u64> {
-    door_thread(pid, init_pid, init_started)
-}
-
+/// Route a logout request to the guest door on this mount. The guest owns
+/// this binary and its response cannot certify absence to host accounting.
 fn door_thread(pid: u32, init_pid: u32, init_started: u64) -> Option<u64> {
     if pid == 0 || init_pid <= 1 || start_ticks(init_pid)? != init_started { return None; }
     let path = format!("/proc/{init_pid}/root{BRIDGE}");

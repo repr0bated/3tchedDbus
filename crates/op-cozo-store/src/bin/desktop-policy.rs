@@ -33,15 +33,19 @@ fn main() -> anyhow::Result<()> {
     println!("current: {}", serde_json::to_string(&current)?);
     if let Some(mode_str) = mode_arg {
         let mode: DesktopMode = serde_json::from_value(serde_json::json!(mode_str))?;
+        if current.as_ref().is_some_and(|policy| policy.mode == mode) {
+            return Ok(());
+        }
         let expected = current.as_ref().map_or(0, |p| p.revision);
         let generation = current.as_ref().and_then(|p| p.generation.clone());
+        let stop_pending = mode == DesktopMode::Off;
         let updated = store.set_desktop_mode(
             &binding,
             &record.sealed_id,
             expected,
             mode,
             generation,
-            false,
+            stop_pending,
         )?;
         println!("updated: {}", serde_json::to_string(&updated)?);
     }

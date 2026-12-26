@@ -235,7 +235,7 @@ impl Settings {
         } else {
             super::state_of(self.policy.as_ref(), attached)
         };
-        let state = self.prove_stop(store, &mut gate, state);
+        self.request_stop(store, &mut gate);
         let (result, projection) = encode(state, reply).map_err(RuntimeError::unknown)?;
         Ok(BackendOutcome {
             result, state: BackendStateUpdate::Replace(projection), scope, additional: Vec::new(),
@@ -243,47 +243,18 @@ impl Settings {
         })
     }
 
-    fn prove_stop(&mut self, store: &CozoGraphShuttle, gate: &mut StopGate,
-        state: BrowserDesktopState) -> BrowserDesktopState
-    {
-        let Ok(Some(policy)) = store.read_desktop_policy(&self.owner) else {
+    fn request_stop(&self, store: &CozoGraphShuttle, gate: &mut StopGate) {
+        let target = store.read_desktop_policy(&self.owner).ok().flatten().as_ref().and_then(stop_target);
+        if let Some(target) = target {
+            self.capacity.revoke(self.key);
+            // The guest can log out its session. Its acknowledgement says
+            // nothing about whether host-accounted resources have gone away.
+            gate.answer(&stop::request(self.operation, target));
+        } else {
             gate.idle();
-            return state;
-        };
-        let Some(target) = stop_target(&policy) else {
-            gate.idle();
-            return state;
-        };
-        self.capacity.revoke(self.key);
-        let request = stop::request(self.operation, target);
-        if gate.answer(&request) != StopResult::Gone { return state; }
-        self.clear_stop(store, &policy).map(|cleared| super::state_of(Some(&cleared), false)).unwrap_or(state)
-    }
-
-    fn clear_stop(&mut self, store: &CozoGraphShuttle, policy: &DesktopPolicy) -> Option<DesktopPolicy> {
-        let ended = policy.generation.as_ref().filter(|generation| {
-            crate::desktop_capacity::retain(Some(generation), crate::desktop_capacity::ChargeEvidence::Gone(generation)).is_none()
-        });
-        let began = match self.capacity.begin_release(self.key, policy.generation.as_ref()) {
-            Ok(began) => began,
-            Err(_) => return None,
-        };
-        match store.reconcile_desktop_generation(
-            &self.owner, policy.revision, policy.generation.as_ref(), None,
-        ) {
-            Ok(updated) => {
-                if let Some(generation) = ended {
-                    let _ = self.capacity.release_once(self.key, generation);
-                }
-                if began { self.capacity.finish_release(self.key, true); }
-                Some(updated)
-            }
-            Err(_) => {
-                if began { self.capacity.finish_release(self.key, false); }
-                None
-            }
         }
     }
+
 }
 
 fn stop_target(policy: &DesktopPolicy) -> Option<StopTarget> {

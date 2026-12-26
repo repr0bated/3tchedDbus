@@ -60,6 +60,33 @@ impl Level {
     }
 }
 
+/// One consumable consent record. Linux captures the agent's PID and
+/// effective UID/GID when it creates this unnamed socket pair after exec.
+pub fn consent_record(sender: &OwnedUniqueName, level: Level) -> Result<zbus::zvariant::OwnedFd> {
+    use std::io::Write;
+    let (reader, mut writer) = std::os::unix::net::UnixStream::pair()?;
+    write!(writer, "desktop-consent-v1 {} {}", sender.as_str(), level.name())?;
+    Ok(OwnedFd::from(reader).into())
+}
+
+fn verify_consent_record(fd: zbus::zvariant::OwnedFd, peer: &Peer, policy: &Policy, level: Level) -> Result<()> {
+    use std::io::Read;
+    let stream = std::os::unix::net::UnixStream::from(OwnedFd::from(fd));
+    ensure!(stream.local_addr()?.is_unnamed() && stream.peer_addr()?.is_unnamed(),
+            "consent must come from an unnamed socket pair");
+    stream.set_nonblocking(true)?;
+    let stream = tokio::net::UnixStream::from_std(stream)?;
+    let cred = stream.peer_cred()?;
+    ensure!(cred.pid().and_then(|pid| u32::try_from(pid).ok()) == Some(peer.pid)
+            && cred.uid() == policy.owner_uid && cred.gid() == policy.agent_gid,
+            "consent record was not produced by the installed agent");
+    let expected = format!("desktop-consent-v1 {} {}", peer.sender.as_str(), level.name());
+    let mut actual = Vec::new();
+    stream.into_std()?.take(expected.len() as u64 + 1).read_to_end(&mut actual)?;
+    ensure!(actual == expected.as_bytes() && peer.pidfd.alive(), "consent record differs");
+    Ok(())
+}
+
 /// The protected installation policy. Settings are root-owned, one per file.
 pub struct Policy {
     pub owner_uid: u32,
@@ -500,10 +527,11 @@ async fn answer(policy: &Policy, level: Level, agent: &AgentProxy<'_>, record: &
     if remaining.is_zero() || level == Level::Off {
         return refused(Code::DesktopUnavailable);
     }
-    let Some((request, effect)) = record.body.get("payload").and_then(forwarded) else {
+    let control = level == Level::Control && record.body.get("control") == Some(&Value::Bool(true));
+    let Some((request, effect)) = record.body.get("payload").and_then(|payload| forwarded(payload, control)) else {
         return refused(Code::InvalidInput);
     };
-    if effect && level != Level::Control {
+    if effect && !control {
         return refused(Code::Denied);
     }
     match tokio::time::timeout(remaining, agent.player(&request)).await {
@@ -583,6 +611,7 @@ impl Service {
     async fn set_consent(
         &self,
         level: String,
+        record: zbus::zvariant::OwnedFd,
         #[zbus(header)] header: zbus::message::Header<'_>,
         #[zbus(connection)] conn: &zbus::Connection,
     ) -> zbus::fdo::Result<()> {
@@ -599,6 +628,8 @@ impl Service {
             tracing::warn!(error = %format!("{error:#}"), "refused a desktop agent");
             denied("this caller is not the owner's verified desktop agent")
         })?;
+        verify_consent_record(record, &peer, &self.policy, level)
+            .map_err(|_| denied("the agent did not issue this consent for its connection"))?;
         if let Some(current) = live.take() {
             let _ = current.stop.send(true);
         }
@@ -702,7 +733,7 @@ async fn hold(
 pub trait Connector {
     #[zbus(property)]
     fn identity(&self) -> zbus::Result<String>;
-    fn set_consent(&self, level: &str) -> zbus::Result<()>;
+    fn set_consent(&self, level: &str, record: zbus::zvariant::OwnedFd) -> zbus::Result<()>;
     fn withdraw(&self) -> zbus::Result<()>;
     #[zbus(signal)]
     fn consent_ended(&self) -> zbus::Result<()>;

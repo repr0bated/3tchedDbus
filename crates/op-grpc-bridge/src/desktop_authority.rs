@@ -147,6 +147,14 @@ pub(crate) struct Authority {
     expires: i64,
 }
 
+pub(crate) fn pin_init(pid: u32) -> Result<AsyncFd<OwnedFd>> {
+    ensure!(pid > 1, "desktop container init is missing");
+    // SAFETY: pidfd_open accepts scalar arguments and returns a fresh fd.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    if fd < 0 { return Err(io::Error::last_os_error().into()); }
+    Ok(AsyncFd::new(unsafe { OwnedFd::from_raw_fd(fd as i32) })?)
+}
+
 impl Authority {
     pub(crate) fn arm(
         runtime: &Runtime,
@@ -182,11 +190,7 @@ impl Authority {
         files.watch(runtime.catalog_dir(), None)?;
         // Pin before the final namespace/UUID/start-tick check. PID reuse
         // cannot make this descriptor follow another instance.
-        ensure!(pid > 0, "desktop owner is missing");
-        // SAFETY: pidfd_open accepts scalar arguments and returns a fresh fd.
-        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-        if fd < 0 { return Err(io::Error::last_os_error().into()); }
-        let process = AsyncFd::new(unsafe { OwnedFd::from_raw_fd(fd as i32) })?;
+        let process = pin_init(pid)?;
         let expiry = caller.claims().expires_at;
         let expires = if expiry == 0 { expires_at } else { expires_at.min(expiry) };
         Ok(Self { files, process, scope: caller.private_scope(), notices, revoked, expires })

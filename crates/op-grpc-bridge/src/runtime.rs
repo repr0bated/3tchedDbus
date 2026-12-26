@@ -778,7 +778,7 @@ impl Runtime {
         let network = crate::runtime_network::NetworkRuntime::new(documents.clone());
         // Never start accepting viewers with empty accounting after a crash.
         // An unavailable optional desktop must not prevent chat from starting.
-        let desktop = if core
+        let (desktop, desktop_recovery) = if core
             .catalog()
             .plugin(op_plugins::state_plugins::browser_desktop::PLUGIN_NAME)
             .is_some()
@@ -789,7 +789,7 @@ impl Runtime {
             })
             .await
             {
-                Ok(Ok(capacity)) => {
+                Ok(Ok((capacity, outstanding))) => {
                     let counts = capacity.counters();
                     tracing::info!(
                         residents = counts.residents,
@@ -798,15 +798,15 @@ impl Runtime {
                         refused = ?counts.refused,
                         "desktop charges recovered"
                     );
-                    Some(capacity)
+                    (Some(capacity), outstanding)
                 }
                 _ => {
                     tracing::warn!("desktop admission disabled: policy or accounting unavailable");
-                    None
+                    (None, Vec::new())
                 }
             }
         } else {
-            None
+            (None, Vec::new())
         };
         let runtime = Self {
             inner: Arc::new(RuntimeInner {
@@ -830,6 +830,20 @@ impl Runtime {
                 fuse_calls: Arc::new(crate::runtime_fuse::FuseCalls::new()),
             }),
         };
+        // Charges were restored before admission. Reconcile positive stopped
+        // observations in the background so a native outage cannot delay chat.
+        if !desktop_recovery.is_empty() {
+            let runtime = runtime.clone();
+            tokio::spawn(async move {
+                for owner in desktop_recovery {
+                    if let Err(error) = crate::runtime_desktop::reconcile_native_stop(
+                        &runtime, &owner.session_id, &owner.native_uuid,
+                    ).await {
+                        tracing::warn!(%error, "desktop charge retained during startup reconciliation");
+                    }
+                }
+            });
+        }
         if crate::runtime_identity_owner::recover_native_root_upgrade_at_startup(&runtime)
             .await
             .context("recover configured self native-root upgrade")?

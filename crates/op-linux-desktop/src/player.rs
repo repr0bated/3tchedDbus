@@ -335,10 +335,12 @@ impl Players {
     /// One request from the connector: `{method, input}` to `{ok}` or `{error}`.
     pub async fn answer(&self, request: &str) -> Value {
         let outcome = match serde_json::from_str::<Value>(request) {
-            Ok(Value::Object(request)) if request.len() == 2 => {
+            Ok(Value::Object(request)) if request.len() == 2 || (request.len() == 3 && request.contains_key("control")) => {
+                let control = request.get("control").and_then(Value::as_bool).unwrap_or(false);
                 match (request.get("method").and_then(Value::as_str), request.get("input")) {
-                    (Some("list"), Some(input)) => self.list(input).await,
-                    (Some("status"), Some(input)) => self.status(input).await,
+                    (Some("pause" | "play" | "raise" | "launch"), _) if !control => Err(Code::Denied),
+                    (Some("list"), Some(input)) => self.list(input, control).await,
+                    (Some("status"), Some(input)) => self.status(input, control).await,
                     (Some("pause"), Some(input)) => self.playback(input, Want::Pause).await,
                     (Some("play"), Some(input)) => self.playback(input, Want::Play).await,
                     (Some("raise"), Some(input)) => self.raise(input).await,
@@ -392,8 +394,8 @@ impl Players {
 
     /// Control, play, pause and raise as the owner supports them and the
     /// consent allows. Missing evidence never enables an action.
-    async fn support(&self, owner: &Owner) -> (bool, bool, bool, bool) {
-        if self.access != Access::Control || !self.flag(owner, PLAYER_INTERFACE, "CanControl").await {
+    async fn support(&self, owner: &Owner, control: bool) -> (bool, bool, bool, bool) {
+        if !control || self.access != Access::Control || !self.flag(owner, PLAYER_INTERFACE, "CanControl").await {
             return (false, false, false, false);
         }
         (
@@ -404,7 +406,7 @@ impl Players {
         )
     }
 
-    async fn list(&self, input: &Value) -> std::result::Result<Value, Code> {
+    async fn list(&self, input: &Value, control: bool) -> std::result::Result<Value, Code> {
         if input.as_object().is_none_or(|input| !input.is_empty()) {
             return Err(Code::InvalidInput);
         }
@@ -415,7 +417,7 @@ impl Players {
             match self.owner(&dbus, approved).await? {
                 Some(owner) => {
                     supported = true;
-                    let (_, play, pause, raise) = self.support(&owner).await;
+                    let (_, play, pause, raise) = self.support(&owner, control).await;
                     let mut actions = vec!["status"];
                     actions.extend(
                         [(pause, "pause"), (play, "play"), (raise, "raise")].into_iter().filter(|(on, _)| *on).map(|(_, name)| name),
@@ -432,7 +434,7 @@ impl Players {
                         continue;
                     };
                     supported = true;
-                    if self.access == Access::Control {
+                    if control && self.access == Access::Control {
                         let id = self.bind(Bound::Launch { player: index, definition })?;
                         choices.push(json!({
                             "label": approved.label,
@@ -487,10 +489,10 @@ impl Players {
         Ok(owner)
     }
 
-    async fn status(&self, input: &Value) -> std::result::Result<Value, Code> {
+    async fn status(&self, input: &Value, control: bool) -> std::result::Result<Value, Code> {
         let id = reference(input, "instance", "instance")?.to_owned();
         let owner = self.pinned(&id).await?;
-        Ok(self.observe(&owner, &id).await)
+        Ok(self.observe(&owner, &id, control).await)
     }
 
     async fn playback_state(&self, owner: &Owner) -> &'static str {
@@ -505,9 +507,9 @@ impl Players {
     }
 
     /// What the five properties show now.
-    async fn observe(&self, owner: &Owner, id: &str) -> Value {
+    async fn observe(&self, owner: &Owner, id: &str, control: bool) -> Value {
         let playback = self.playback_state(owner).await;
-        let (control, play, pause, raise) = self.support(owner).await;
+        let (control, play, pause, raise) = self.support(owner, control).await;
         json!({
             "instance": { "kind": "instance", "id": id },
             "playback": playback,
@@ -539,7 +541,7 @@ impl Players {
         self.require_control()?;
         let id = reference(input, "instance", "instance")?.to_owned();
         let owner = self.pinned(&id).await?;
-        let (control, play, pause, _) = self.support(&owner).await;
+        let (control, play, pause, _) = self.support(&owner, true).await;
         let (supported, state, member) = match want {
             Want::Play => (play, "playing", "Play"),
             Want::Pause => (pause, "paused", "Pause"),
@@ -548,12 +550,12 @@ impl Players {
             return Err(Code::Unsupported);
         }
         if self.playback_state(&owner).await == state {
-            return Ok(json!({ "disposition": "already_requested_state", "observed": self.observe(&owner, &id).await }));
+            return Ok(json!({ "disposition": "already_requested_state", "observed": self.observe(&owner, &id, true).await }));
         }
         self.invoke(&owner, PLAYER_INTERFACE, member).await?;
         // Sent: from here only an observation can say what happened.
         let owner = self.pinned(&id).await.map_err(|_| Code::OutcomeUnknown)?;
-        Ok(json!({ "disposition": "accepted", "observed": self.observe(&owner, &id).await }))
+        Ok(json!({ "disposition": "accepted", "observed": self.observe(&owner, &id, true).await }))
     }
 
     /// Raise only where the player says it can. A return is not focus, and
@@ -562,7 +564,7 @@ impl Players {
         self.require_control()?;
         let id = reference(input, "instance", "instance")?.to_owned();
         let owner = self.pinned(&id).await?;
-        if !self.support(&owner).await.3 {
+        if !self.support(&owner, true).await.3 {
             return Err(Code::Unsupported);
         }
         self.invoke(&owner, ROOT_INTERFACE, "Raise").await?;
@@ -661,7 +663,7 @@ pub fn relayable(answer: &str) -> Value {
 
 /// The request the connector forwards from a verified bridge record, and
 /// whether it is an effect.
-pub fn forwarded(payload: &Value) -> Option<(String, bool)> {
+pub fn forwarded(payload: &Value, control: bool) -> Option<(String, bool)> {
     let payload: &Map<String, Value> = payload.as_object().filter(|payload| payload.len() == 2)?;
     let method = payload.get("method")?.as_str()?;
     let effect = match method {
@@ -669,7 +671,7 @@ pub fn forwarded(payload: &Value) -> Option<(String, bool)> {
         "pause" | "play" | "raise" | "launch" => true,
         _ => return None,
     };
-    Some((json!({ "method": method, "input": payload.get("input")? }).to_string(), effect))
+    Some((json!({ "method": method, "input": payload.get("input")?, "control": control }).to_string(), effect))
 }
 
 #[cfg(test)]
@@ -677,7 +679,7 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-    const LIST: &str = r#"{"method":"list","input":{}}"#;
+    const LIST: &str = r#"{"method":"list","input":{},"control":true}"#;
 
     #[test]
     fn the_policy_is_closed() {
@@ -718,10 +720,10 @@ mod tests {
         for bad in [r#"{"error":"org.freedesktop.DBus.Error.ServiceUnknown"}"#, r#"{"ok":1}"#, r#"{"ok":{},"error":"busy"}"#, "x"] {
             assert_eq!(relayable(bad), json!({"error": "provider_rejected"}));
         }
-        assert_eq!(forwarded(&json!({"method": "list", "input": {}})).map(|(_, effect)| effect), Some(false));
-        assert_eq!(forwarded(&json!({"method": "pause", "input": {}})).map(|(_, effect)| effect), Some(true));
-        assert!(forwarded(&json!({"method": "open_uri", "input": {}})).is_none());
-        assert!(forwarded(&json!({"method": "list", "input": {}, "bus": "x"})).is_none());
+        assert_eq!(forwarded(&json!({"method": "list", "input": {}}), false).map(|(_, effect)| effect), Some(false));
+        assert_eq!(forwarded(&json!({"method": "pause", "input": {}}), true).map(|(_, effect)| effect), Some(true));
+        assert!(forwarded(&json!({"method": "open_uri", "input": {}}), true).is_none());
+        assert!(forwarded(&json!({"method": "list", "input": {}, "bus": "x"}), false).is_none());
     }
 
     // A private session bus with fake MPRIS players.
@@ -865,15 +867,15 @@ mod tests {
             ("Alpha", "org.mpris.MediaPlayer2.alpha", None),
             ("Beta", "org.mpris.MediaPlayer2.beta", None),
         ]), Access::Control, activation_dirs()).await;
-        let listed = players.answer(r#"{"method":"list","input":{}}"#).await;
+        let listed = players.answer(LIST).await;
         let found = choices(&listed);
         assert_eq!(found.len(), 2);
         assert_eq!(found[0]["actions"], json!(["status", "pause", "play", "raise"]));
         assert_eq!(found[1]["actions"], json!(["status", "pause", "raise"]));
         assert_ne!(found[0]["target"]["id"], found[1]["target"]["id"]);
         // The same owner keeps its reference across lists.
-        assert_eq!(choices(&players.answer(r#"{"method":"list","input":{}}"#).await)[0]["target"], found[0]["target"]);
-        let request = json!({"method": "status", "input": {"instance": found[0]["target"]}}).to_string();
+        assert_eq!(choices(&players.answer(LIST).await)[0]["target"], found[0]["target"]);
+        let request = json!({"method": "status", "control": true, "input": {"instance": found[0]["target"]}}).to_string();
         let status = players.answer(&request).await;
         assert_eq!(status["ok"]["playback"], "paused");
         assert_eq!(status["ok"]["can_play"], true);
@@ -892,9 +894,9 @@ mod tests {
         let bus = bus().await;
         let _a = player(&bus, "org.mpris.MediaPlayer2.alpha", Arc::new(AtomicBool::new(true)), true).await;
         let players = players(&bus, approved(&[("Alpha", "org.mpris.MediaPlayer2.alpha", None)]), Access::Inspect, activation_dirs()).await;
-        let found = choices(&players.answer(r#"{"method":"list","input":{}}"#).await);
+        let found = choices(&players.answer(LIST).await);
         assert_eq!(found[0]["actions"], json!(["status"]));
-        let status = players.answer(&json!({"method": "status", "input": {"instance": found[0]["target"]}}).to_string()).await;
+        let status = players.answer(&json!({"method": "status", "control": true, "input": {"instance": found[0]["target"]}}).to_string()).await;
         assert_eq!(status["ok"]["can_control"], false);
         assert_eq!(status["ok"]["can_play"], false);
     }
@@ -905,14 +907,14 @@ mod tests {
         let first = player(&bus, "org.mpris.MediaPlayer2.alpha", Arc::new(AtomicBool::new(true)), true).await;
         let players = players(&bus, approved(&[("Alpha", "org.mpris.MediaPlayer2.alpha", None)]), Access::Control, activation_dirs()).await;
         tokio::spawn(players.clone().watch());
-        let old = choices(&players.answer(r#"{"method":"list","input":{}}"#).await)[0]["target"].clone();
+        let old = choices(&players.answer(LIST).await)[0]["target"].clone();
         drop(first);
         let _second = player(&bus, "org.mpris.MediaPlayer2.alpha", Arc::new(AtomicBool::new(true)), true).await;
-        let request = json!({"method": "status", "input": {"instance": old}}).to_string();
+        let request = json!({"method": "status", "control": true, "input": {"instance": old}}).to_string();
         assert_eq!(players.answer(&request).await, json!({"error": "stale_target"}));
-        let fresh = choices(&players.answer(r#"{"method":"list","input":{}}"#).await)[0]["target"].clone();
+        let fresh = choices(&players.answer(LIST).await)[0]["target"].clone();
         assert_ne!(fresh, old);
-        let foreign = json!({"method": "status", "input": {"instance": {"kind": "instance", "id": fresh_id().unwrap()}}});
+        let foreign = json!({"method": "status", "control": true, "input": {"instance": {"kind": "instance", "id": fresh_id().unwrap()}}});
         assert_eq!(players.answer(&foreign.to_string()).await, json!({"error": "denied"}));
         assert_eq!(players.answer(r#"{"method":"status","input":{}}"#).await, json!({"error": "invalid_input"}));
         assert_eq!(players.answer(r#"{"method":"list","input":{"filter":"x"}}"#).await, json!({"error": "invalid_input"}));
@@ -924,27 +926,27 @@ mod tests {
         let activation = activation_dirs();
         let rhythmbox = approved(&[("Rhythmbox", "org.mpris.MediaPlayer2.rhythmbox", Some("org.gnome.Rhythmbox3"))]);
         let control = players(&bus, rhythmbox.clone(), Access::Control, activation.clone()).await;
-        assert_eq!(control.answer(r#"{"method":"list","input":{}}"#).await, json!({"error": "unsupported"}));
+        assert_eq!(control.answer(LIST).await, json!({"error": "unsupported"}));
         let definition = activation.system.join("org.gnome.Rhythmbox3.service");
         std::fs::write(&definition, "[D-BUS Service]\nName=org.gnome.Rhythmbox3\nExec=/usr/bin/rhythmbox\n").unwrap();
         std::fs::set_permissions(&definition, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
         // Installed but inactive: a launch choice, never a playback target.
-        let found = choices(&control.answer(r#"{"method":"list","input":{}}"#).await);
+        let found = choices(&control.answer(LIST).await);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0]["actions"], json!(["launch"]));
-        let request = json!({"method": "status", "input": {"instance": {"kind": "instance", "id": found[0]["target"]["id"]}}});
+        let request = json!({"method": "status", "control": true, "input": {"instance": {"kind": "instance", "id": found[0]["target"]["id"]}}});
         assert_eq!(control.answer(&request.to_string()).await, json!({"error": "invalid_input"}));
         let inspecting = players(&bus, rhythmbox.clone(), Access::Inspect, activation.clone()).await;
-        assert_eq!(inspecting.answer(r#"{"method":"list","input":{}}"#).await, json!({"ok": {"choices": []}}));
+        assert_eq!(inspecting.answer(LIST).await, json!({"ok": {"choices": []}}));
         // A user's shadowing definition makes the launch path ineligible.
         std::fs::create_dir_all(&activation.shadows[0]).unwrap();
         std::fs::write(activation.shadows[0].join("org.gnome.Rhythmbox3.service"), "[D-BUS Service]\nName=org.gnome.Rhythmbox3\n").unwrap();
         let shadowed = players(&bus, rhythmbox, Access::Control, activation).await;
-        assert_eq!(shadowed.answer(r#"{"method":"list","input":{}}"#).await, json!({"error": "unsupported"}));
+        assert_eq!(shadowed.answer(LIST).await, json!({"error": "unsupported"}));
     }
 
     fn call(method: &str, field: &str, target: &Value) -> String {
-        json!({ "method": method, "input": { field: target } }).to_string()
+        json!({ "method": method, "control": true, "input": { field: target } }).to_string()
     }
 
     #[tokio::test]

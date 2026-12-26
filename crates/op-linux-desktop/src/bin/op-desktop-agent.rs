@@ -114,7 +114,9 @@ async fn run() -> Result<()> {
         if let Ok(mut players) = current_players.lock() {
             *players = association.as_ref().map(|(players, _)| players.clone());
         }
-        connector.set_consent(level.name()).await?;
+        let sender = system.unique_name().context("agent has no system bus name")?;
+        let record = op_linux_desktop::connector::consent_record(sender, level)?;
+        connector.set_consent(level.name(), record).await?;
         if level == Level::Off {
             return Ok(());
         }

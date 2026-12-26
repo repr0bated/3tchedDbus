@@ -90,6 +90,9 @@ pub use workflow_executions::WorkflowExecutionRecord;
 /// ergonomic `?` propagation inside the crate.
 #[derive(Debug, thiserror::Error)]
 pub enum CozoError {
+    #[error("desktop resource commit or durability confirmation failed")]
+    DesktopCommitUncertain(#[source] Box<CozoError>),
+
     #[error("{0}")]
     RuntimeDocument(#[from] RuntimeDocumentFailure),
 

@@ -125,35 +125,12 @@ impl State {
     }
 }
 
-/// What the guest lifecycle proved. `Unknown` is not absence.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum ChargeEvidence<'a> {
-    Unknown,
-    Gone(&'a DesktopGeneration),
-    Present(&'a DesktopGeneration),
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DesktopCounters {
     pub residents: usize,
     pub starts: usize,
     pub viewers: usize,
     pub refused: [u32; 5],
-}
-
-/// Keep a committed generation unless this exact lifecycle proof says it ended.
-/// A different live generation is not adopted and does not replace the charge.
-pub(crate) fn retain(stored: Option<&DesktopGeneration>, evidence: ChargeEvidence<'_>)
-    -> Option<DesktopGeneration>
-{
-    match evidence {
-        ChargeEvidence::Unknown => stored.cloned(),
-        ChargeEvidence::Gone(ended) => match stored {
-            Some(current) if current == ended => None,
-            kept => kept.cloned(),
-        },
-        ChargeEvidence::Present(_) => stored.cloned(),
-    }
 }
 
 pub(crate) struct Capacity {
@@ -175,29 +152,24 @@ impl Capacity {
         })
     }
 
-    pub(crate) fn recover(store: &CozoGraphShuttle) -> Result<Arc<Self>> {
+    pub(crate) fn recover(store: &CozoGraphShuttle) -> Result<(Arc<Self>, Vec<DesktopBinding>)> {
         let capacity = Self::new(Limits::configured()?);
+        let mut outstanding = Vec::new();
         let mut state = capacity.state.lock().map_err(|_| anyhow::anyhow!("desktop accounting unavailable"))?;
         for (owner, policy) in store.read_desktop_recovery()? {
             // Restart has no guest lifecycle proof yet. Unknown evidence keeps
             // the committed generation; it is not permission to drop it.
-            let Some(generation) = retain(policy.generation.as_ref(), ChargeEvidence::Unknown) else {
-                continue;
-            };
-            let key = Key::for_owner(&owner)?;
-            ensure!(!state.residents.contains_key(&key), "ambiguous resident desktop");
-            state.replace(key, Some(&generation));
+            if let Some(generation) = &policy.generation {
+                let key = Key::for_owner(&owner)?;
+                ensure!(!state.residents.contains_key(&key), "ambiguous resident desktop");
+                state.replace(key, Some(generation));
+            }
+            if policy.stop_pending || policy.generation.is_some() {
+                outstanding.push(owner);
+            }
         }
         drop(state);
-        Ok(capacity)
-    }
-
-    /// Release this generation once. A repeat or a different generation does nothing.
-    pub(crate) fn release_once(&self, key: Key, expected: &DesktopGeneration) -> bool {
-        let Ok(mut state) = self.state.lock() else { return false };
-        if state.residents.get(&key) != Some(expected) { return false; }
-        state.replace(key, None);
-        true
+        Ok((capacity, outstanding))
     }
 
     pub(crate) fn counters(&self) -> DesktopCounters {
@@ -228,16 +200,6 @@ impl Capacity {
             refused = ?counts.refused,
             "desktop capacity"
         );
-    }
-
-    pub(crate) fn viewer_attached(&self, key: Key) -> bool {
-        self.state.lock().ok().is_some_and(|state| {
-            state.views.get(&key).is_some_and(|view| view.attached && !*view.revoke.borrow())
-        })
-    }
-
-    pub(crate) fn holds(&self, key: Key, generation: &DesktopGeneration) -> bool {
-        self.state.lock().ok().is_some_and(|state| state.residents.get(&key) == Some(generation))
     }
 
     pub(crate) fn pending(&self) -> Result<OwnedSemaphorePermit, DesktopRefusal> {
@@ -374,8 +336,7 @@ impl Capacity {
         owner: &DesktopBinding,
         revision: u64,
         expected: Option<DesktopGeneration>,
-        next: Option<DesktopGeneration>,
-        revoke_if_empty: bool,
+        next: DesktopGeneration,
     ) -> Result<DesktopPolicy, DesktopRefusal> {
         let capacity = self.clone();
         let owner = owner.clone();
@@ -383,8 +344,8 @@ impl Capacity {
         tokio::task::spawn_blocking(move || {
             let _publication = publication;
             capacity.state.lock().map_err(|_| DesktopRefusal::Unavailable)?
-                .begin(&capacity.limits, key, expected.as_ref(), next.as_ref())?;
-            let result = store.reconcile_desktop_generation(&owner, revision, expected.as_ref(), next);
+                .begin(&capacity.limits, key, expected.as_ref(), Some(&next))?;
+            let result = store.reconcile_desktop_generation(&owner, revision, expected.as_ref(), Some(next));
             // A lost CAS acknowledgement is not proof of no effect. If even
             // authoritative readback fails, leave the charge fenced.
             let actual = match &result {
@@ -394,7 +355,7 @@ impl Capacity {
             if let Some(actual) = actual {
                 let mut state = capacity.state.lock().map_err(|_| DesktopRefusal::Unavailable)?;
                 state.finish(key, actual.as_ref());
-                if actual.is_none() && revoke_if_empty
+                if actual.is_none()
                     && let Some(view) = state.views.get(&key)
                 {
                     view.revoke.send_replace(true);
@@ -663,11 +624,6 @@ mod tests {
     fn missing_evidence_keeps_a_charge_and_a_repeat_release_does_not_free_another() {
         let job = DesktopGeneration::Starting(Uuid::new_v4().to_string());
         let other = DesktopGeneration::Running(Uuid::new_v4().to_string());
-        assert_eq!(retain(Some(&job), ChargeEvidence::Unknown).as_ref(), Some(&job));
-        assert_eq!(retain(Some(&job), ChargeEvidence::Present(&other)).as_ref(), Some(&job));
-        assert_eq!(retain(None, ChargeEvidence::Present(&job)), None);
-        assert_eq!(retain(Some(&job), ChargeEvidence::Gone(&other)).as_ref(), Some(&job));
-        assert_eq!(retain(Some(&job), ChargeEvidence::Gone(&job)), None);
         let capacity = Capacity::new(Limits { residents: 1, starts: 1, ..bounds() });
         let first = key();
         {
@@ -676,9 +632,13 @@ mod tests {
             state.finish(first, Some(&job));
             assert!(state.begin(&capacity.limits, key(), None, Some(&other)).is_err());
         }
-        assert!(!capacity.release_once(first, &other));
-        assert!(capacity.release_once(first, &job));
-        assert!(!capacity.release_once(first, &job));
+        assert!(capacity.begin_release(first, Some(&other)).is_err());
+        assert!(capacity.begin_release(first, Some(&job)).unwrap());
+        capacity.finish_release(first, false);
+        assert_eq!(capacity.counters().residents, 1);
+        assert!(capacity.begin_release(first, Some(&job)).unwrap());
+        capacity.finish_release(first, true);
+        assert!(!capacity.begin_release(first, Some(&job)).unwrap());
         assert_eq!(capacity.counters(), DesktopCounters { residents: 0, starts: 0, viewers: 0, refused: [0; 5] });
         let viewer = capacity.claim(key(), Uuid::new_v4()).unwrap();
         drop(viewer);
