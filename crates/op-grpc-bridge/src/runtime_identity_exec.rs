@@ -120,10 +120,16 @@ async fn prove_target(
         sled.active && sled.is_anchored(),
         "guest execution requires its anchored running identity"
     );
-    ensure!(
-        !is_configured_chatbot_sled(&sled),
-        "Malkovich cannot be targeted by direct identity execution"
-    );
+    if is_configured_chatbot_sled(&sled) {
+        engine.verify_own(&sled).await?;
+        ensure!(
+            is_configured_chatbot_principal(&engine.caller.principal_id)
+                && sled.instance.as_ref().is_some_and(|instance|
+                    crate::identity_binding::configured_chatbot_instance_matches(&sled, instance))
+                && engine.runtime.current_grants(&engine.caller).await?.contains(CAPABILITY),
+            "control-plane execution requires its own bound container and current execution grant"
+        );
+    }
     let guard = prepare_identity_root_start(
         store,
         &expected,
@@ -212,16 +218,16 @@ pub(super) async fn execute(
     let caller_is_chatbot = revision_sled(&caller_revision)?
         .as_ref()
         .is_some_and(is_configured_chatbot_sled);
-    ensure!(
-        !is_configured_chatbot_principal(&engine.caller.principal_id)
-            && !is_configured_chatbot(
+    if is_configured_chatbot_principal(&engine.caller.principal_id)
+            || is_configured_chatbot(
                 &engine.caller.session_id,
                 &engine.caller.claims().wireguard_pubkey,
             )
-            && !caller_is_chatbot
-            && !is_configured_chatbot(&input.session_id, ""),
-        "Malkovich cannot call or be targeted by direct identity execution"
-    );
+            || caller_is_chatbot
+    {
+        ensure!(caller_is_chatbot && input.session_id == engine.caller.session_id,
+            "control-plane execution is restricted to its own container");
+    }
     crate::method_contract_admission::admit_compiled_method(
         "identity_sled",
         "execute_in_owned_container",
@@ -236,10 +242,6 @@ pub(super) async fn execute(
             .await,
     );
     let (sled, root) = prove_target(engine, store, &input.session_id, None).await?;
-    ensure!(
-        !is_configured_chatbot_sled(&sled),
-        "Malkovich cannot be targeted by direct identity execution"
-    );
     let lxd = lxd_subsidiary::row(&store.cozo, &input.session_id).await?;
     let instance = sled
         .instance
