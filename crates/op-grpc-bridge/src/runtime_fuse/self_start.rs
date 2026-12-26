@@ -75,7 +75,7 @@ impl CallerAuthority for Startup {
                 "startup mount pair incomplete");
             let mount = mounts.iter().find(|m| m.binding == *initial && m.surface == Surface::Our)
                 .context("startup desktop mount missing")?;
-            watch_desktop_teardown(&self.runtime, &current, mount.detached.subscribe())?;
+            watch_desktop_teardown(&self.runtime, &current, &self.identity.claims().principal_id, mount.detached.subscribe())?;
             for mount in mounts.iter_mut().filter(|m| m.binding == *initial) {
                 mount.binding = current.clone();
             }
@@ -101,7 +101,6 @@ pub(super) async fn resolve(runtime: &Runtime, state_dir: &str, name: &str)
         "committed idmap changed");
     let identity = authored_identity(runtime.catalog_dir(), state_dir, &initial.session_id).await?;
     ensure!(initial.session_genesis == identity.claims().session_genesis, "startup anchor changed");
-    crate::runtime_desktop::reconcile_native_stop(runtime, &initial.session_id, &initial.native_uuid).await?;
     let startup = Arc::new(Startup {
         runtime: runtime.clone(), initial: initial.clone(), uid, identity: identity.clone(),
         live: OnceLock::new(),

@@ -42,7 +42,7 @@ pub use identity_transactions::{
     DesktopResources, DesktopRole, HostServiceResource, InstallationResource, RevocationFloors, RoleBinding,
     CONTROL_PLANE_NATIVE_NAME, CleanProvisionReceipt, ContainerExecJournal, ContainerExecRequest,
     HISTORICAL_CONTROL_PLANE_NATIVE_NAME,
-    ContainerRenameJournal, ContainerRenameRequest, DesktopBinding, DesktopGeneration, DesktopMode,
+    ContainerRenameJournal, ContainerRenameRequest, DesktopBinding, DesktopGeneration, DesktopInit, DesktopMode,
     DesktopPolicy, IDENTITY_STORAGE_SYSCALL_DENY, IdentityCleanProvision, IdentityCommit,
     IdentityCompareExchange, IdentityIntent,
     IdentityPhysicalRootMigration, IdentityRecoverySnapshot, IdentityRevision, LxdSubsidiary,

@@ -155,6 +155,26 @@ pub(crate) fn pin_init(pid: u32) -> Result<AsyncFd<OwnedFd>> {
     Ok(AsyncFd::new(unsafe { OwnedFd::from_raw_fd(fd as i32) })?)
 }
 
+pub(crate) fn boot_id() -> Result<uuid::Uuid> {
+    Ok(std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?.trim().parse()?)
+}
+
+pub(crate) fn init_ended(init: &op_cozo_store::DesktopInit) -> Result<bool> {
+    if boot_id()? != init.boot_id { return Ok(true); }
+    let process = match pin_init(init.pid) {
+        Ok(process) => process,
+        Err(error) if error.downcast_ref::<io::Error>().and_then(io::Error::raw_os_error) == Some(libc::ESRCH) => return Ok(true),
+        Err(error) => return Err(error),
+    };
+    let started = crate::runtime_fuse::read_start_ticks(init.pid);
+    let mut event = libc::pollfd { fd: process.as_raw_fd(), events: libc::POLLIN, revents: 0 };
+    // SAFETY: this is a single initialized pollfd holding the pinned init.
+    if unsafe { libc::poll(&mut event, 1, 0) } < 0 { return Err(io::Error::last_os_error().into()); }
+    if event.revents & libc::POLLIN != 0 { return Ok(true); }
+    ensure!(event.revents == 0, "invalid container init lifetime descriptor");
+    Ok(started? != init.start_ticks)
+}
+
 impl Authority {
     pub(crate) fn arm(
         runtime: &Runtime,

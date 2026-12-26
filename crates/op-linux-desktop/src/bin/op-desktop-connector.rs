@@ -30,7 +30,7 @@ async fn run() -> Result<()> {
     // Missing or mismatched state reads as off; an unusable directory stops here.
     let record = Revocation::load(std::path::Path::new(revocation::DIRECTORY), &policy.installation_id, policy.binding_revision)?;
     let _system = zbus::connection::Builder::address(SYSTEM_BUS)?
-        .serve_at(OBJECT_PATH, Service::new(policy, record))?
+        .serve_at(OBJECT_PATH, Service::new(policy, record)?)?
         .name(BUS_NAME)?
         .build()
         .await?;

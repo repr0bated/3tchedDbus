@@ -631,6 +631,15 @@ struct ContainerBinding {
     host_pid_namespace: NamespaceIdentity,
 }
 
+impl ContainerBinding {
+    fn desktop_init(&self) -> Result<op_cozo_store::DesktopInit> {
+        ensure!(self.init_pid > 1 && self.init_start_ticks != 0, "no mounted desktop init");
+        Ok(op_cozo_store::DesktopInit {
+            boot_id: crate::desktop_authority::boot_id()?, pid: self.init_pid, start_ticks: self.init_start_ticks,
+        })
+    }
+}
+
 fn binding_fingerprint(
     binding: &ContainerBinding,
 ) -> crate::browser_route_generation::ExactBindingFingerprint {
@@ -661,7 +670,7 @@ fn binding_fingerprint(
     crate::browser_route_generation::ExactBindingFingerprint::from_bytes(*digest.finalize().as_bytes())
 }
 
-fn read_start_ticks(pid: u32) -> Result<u64> {
+pub(crate) fn read_start_ticks(pid: u32) -> Result<u64> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"))?;
     // Names may contain spaces and ')'; the suffix begins at field 3.
     stat.rsplit_once(')')
@@ -2126,6 +2135,7 @@ impl SettingsMount {
 
     pub(crate) fn key(&self) -> uuid::Uuid { self.record.key }
     pub(crate) fn init_pid(&self) -> u32 { self.record.binding.init_pid }
+    pub(crate) fn host_init(&self) -> Result<op_cozo_store::DesktopInit> { self.record.binding.desktop_init() }
     pub(crate) fn detached(&self) -> tokio::sync::watch::Receiver<bool> {
         self.record.detached.subscribe()
     }
@@ -2797,7 +2807,11 @@ pub(crate) async fn runtime_directory(
     session: &str,
 ) -> Result<(String, String)> {
     let state = op_core::projection_shm::shm_state_dir();
-    let sled = committed_sled(runtime.catalog_dir(), &state, session).await?;
+    let catalog = runtime.catalog_dir().to_path_buf();
+    let sleds = tokio::task::spawn_blocking(move ||
+        crate::identity_receiver::committed_sessions_in(&catalog, &state)).await??;
+    let sled = sleds.iter().find(|sled| sled.session_id == session)
+        .context("identity container disappeared")?;
     let stored = sled.instance.as_ref().context("missing native runtime owner")?;
     let native = IncusRootRepairBackend::local();
     let (metadata, _) = native.instance(&stored.name).await?;
@@ -2807,7 +2821,7 @@ pub(crate) async fn runtime_directory(
             && current.name == stored.name
             && current.project.as_deref() == Some("default")
             && instance_uuid(&current)? == instance_uuid(stored)?
-            && crate::identity_binding::identity_instance_matches(&sled, &current),
+            && crate::identity_binding::identity_instance_matches(sled, &current),
         "runtime owner changed"
     );
     let disk = current.devices.iter().find(|d| d.name == "opdbus-run")
@@ -2826,7 +2840,7 @@ pub(crate) async fn runtime_directory(
         };
         ensure!(
             label == crate::identity_binding::ORIGINAL_CHATBOT_RUNTIME
-                && crate::identity_binding::configured_chatbot_instance_matches(&sled, &current)
+                && crate::identity_binding::configured_chatbot_instance_matches(sled, &current)
                 && same_disk(stored),
             "runtime source differs from the committed configured-service disk"
         );
@@ -2837,17 +2851,39 @@ pub(crate) async fn runtime_directory(
         let pinned: IncusInstance = serde_json::from_str(&journal.native_after_json)?;
         ensure!(
             journal.committed_revision != 0
+                && journal.request.old_name == label
                 && journal.request.new_name == current.name
                 && journal.request.native_uuid == instance_uuid(&current)?
                 && same_disk(&pinned),
             "runtime source differs from its completed native rename"
         );
-        let inventory = native.default_project_state().await?;
+        // A native observation in this service identity's private scope also
+        // covers legacy workloads that have no identity sled. Never inspect
+        // another principal's projection to resolve this mount.
+        let scope = crate::core::StateScope::Private {
+            principal_id: op_identity::session::derive_principal_id(&sled.wireguard_pubkey),
+            session_id: session.to_owned(),
+        };
+        let snapshot = runtime.core().committed_snapshot(
+            &scope, "incus", &op_plugins::canonical::plugin_path("incus"),
+        )?.context("service identity lacks a committed native inventory")?;
+        ensure!(snapshot.event_id != 0, "native inventory has no durable event");
+        let inventory: op_plugins::state_plugins::incus::IncusState =
+            serde_json::from_value(snapshot.state)?;
+        let mut owners = inventory.instances.iter().filter(|other| other.name == current.name);
+        let owner = owners.next().context("renamed runtime owner absent from inventory")?;
+        ensure!(owners.next().is_none() && instance_uuid(owner)? == journal.request.native_uuid
+            && same_disk(owner), "committed native runtime owner changed");
+        let competes = |other: &IncusInstance| {
+            other.name == label || other.devices.iter().chain(&other.expanded_devices)
+                .any(|d| d.device.to_incus_map().get("source") == disk.get("source"))
+        };
+        // Check both the native inventory and subsequent committed bindings.
         ensure!(
-            !inventory.instances.iter().any(|other| other.name != current.name
-                && (other.name == label || other.devices.iter().chain(&other.expanded_devices)
-                    .any(|d| d.device.to_incus_map().get("source") == disk.get("source")))),
-            "another native instance claims the retained runtime"
+            !inventory.instances.iter().filter(|other| other.name != current.name).any(competes)
+                && !sleds.iter().filter(|other| other.session_id != session)
+                    .filter_map(|other| other.instance.as_ref()).any(competes),
+            "another committed instance claims the retained runtime"
         );
     }
     Ok((current.name, label.to_owned()))
@@ -2989,27 +3025,35 @@ async fn start_identity_mounts(runtime: Arc<Runtime>, spec: &FuseMountSpec) -> R
             detached,
         })?;
         if surface == Surface::Our {
-            watch_desktop_teardown(&runtime, &binding, detached_rx)?;
+            watch_desktop_teardown(&runtime, &binding, &caller.principal_id, detached_rx)?;
         }
     }
     Ok(served)
 }
 
-// A pidfd transition wakes an independent native readback. A guest ioctl
-// cannot wake this descriptor or provide the readback.
-fn watch_desktop_teardown(runtime: &Runtime, binding: &ContainerBinding, mut detached: tokio::sync::watch::Receiver<bool>) -> Result<()> {
+// A pidfd transition wakes accounting for the authenticated mount's init.
+fn watch_desktop_teardown(runtime: &Runtime, binding: &ContainerBinding, principal: &str,
+    mut detached: tokio::sync::watch::Receiver<bool>) -> Result<()> {
     if runtime.desktop().is_none() || binding.init_pid == 0 { return Ok(()) }
     let init = crate::desktop_authority::pin_init(binding.init_pid)?;
     ensure!(read_start_ticks(binding.init_pid)? == binding.init_start_ticks
         && NamespaceIdentity::read(binding.init_pid, "pid")? == binding.init_pid_namespace,
         "container init changed before teardown watch");
-    let (runtime, session, uuid) = (runtime.clone(), binding.session_id.clone(), binding.native_uuid.clone());
+    let owner = op_cozo_store::DesktopBinding {
+        principal_id: principal.to_owned(), session_id: binding.session_id.clone(),
+        session_genesis: binding.session_genesis.clone(), native_uuid: binding.native_uuid.clone(),
+    };
+    let lifetime = binding.desktop_init()?;
+    let runtime = runtime.clone();
     tokio::spawn(async move {
+        if let Err(error) = crate::runtime_desktop::reconcile_init(&runtime, owner.clone(), Some(lifetime)).await {
+            tracing::debug!(%error, "mounted desktop reconciliation unavailable");
+        }
         tokio::select! {
             biased;
             Ok(_) = init.readable() => {
-                if let Err(error) = crate::runtime_desktop::reconcile_native_stop(&runtime, &session, &uuid).await {
-                    tracing::warn!(%error, "desktop charge retained for native reconciliation");
+                if let Err(error) = crate::runtime_desktop::reconcile_init(&runtime, owner, None).await {
+                    tracing::warn!(%error, "desktop charge retained for kernel reconciliation");
                 }
             }
             _ = detached.changed() => {}

@@ -830,15 +830,12 @@ impl Runtime {
                 fuse_calls: Arc::new(crate::runtime_fuse::FuseCalls::new()),
             }),
         };
-        // Charges were restored before admission. Reconcile positive stopped
-        // observations in the background so a native outage cannot delay chat.
+        // Recover the durable kernel lifetime for each outstanding charge.
         if !desktop_recovery.is_empty() {
             let runtime = runtime.clone();
             tokio::spawn(async move {
                 for owner in desktop_recovery {
-                    if let Err(error) = crate::runtime_desktop::reconcile_native_stop(
-                        &runtime, &owner.session_id, &owner.native_uuid,
-                    ).await {
+                    if let Err(error) = crate::runtime_desktop::reconcile_init(&runtime, owner, None).await {
                         tracing::warn!(%error, "desktop charge retained during startup reconciliation");
                     }
                 }

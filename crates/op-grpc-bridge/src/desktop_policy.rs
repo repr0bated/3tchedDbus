@@ -129,6 +129,7 @@ struct Settings {
     owner: Owner,
     credential: String,
     mount: Uuid,
+    host_init: op_cozo_store::DesktopInit,
     operation: Uuid,
     policy: Option<DesktopPolicy>,
     authority: Authority,
@@ -155,7 +156,7 @@ impl Settings {
         let credential = caller.sealed_identity.as_ref().context("missing authored SID1")?;
         Ok(Self {
             capacity, key, owner, credential: credential.clone(), mount: mount.key(),
-            operation: ctx.operation_id, policy, authority, publication,
+            host_init: mount.host_init()?, operation: ctx.operation_id, policy, authority, publication,
         })
     }
 
@@ -173,6 +174,17 @@ impl Settings {
     {
         let mut gate = StopGate { mount: self.mount, operation: self.operation, done: false };
         let refused = || RuntimeError::unsupported_before_effect("desktop settings refused");
+        if let Some(policy) = &self.policy
+            && policy.host_init.is_none() && (policy.stop_pending || policy.generation.is_some())
+        {
+            if !matches!(self.authority.dirty(), Ok(false))
+                || crate::desktop_authority::init_ended(&self.host_init).map_err(|_| refused())?
+            {
+                return Err(refused());
+            }
+            self.policy = Some(store.bind_desktop_init(&self.owner, policy, self.host_init.clone())
+                .map_err(|error| RuntimeError::unknown(error.into()))?);
+        }
         let generation = self.policy.as_ref().and_then(|policy| policy.generation.as_ref());
         let attached = self.capacity.mode_view(self.key, generation).map_err(|_| refused())? == Some(true);
         let action = decision(&input, self.policy.as_ref()).map_err(|_| refused())?;
@@ -205,8 +217,8 @@ impl Settings {
         };
         let state = if let Some(pending) = write {
             self.capacity.begin_mode(self.key, generation).map_err(|_| refused())?;
-            let result = store.set_desktop_mode(&self.owner, &self.credential, input.expected_revision,
-                input.mode, generation.cloned(), pending);
+            let result = store.set_desktop_mode_for_init(&self.owner, &self.credential, input.expected_revision,
+                input.mode, generation.cloned(), pending, Some(self.host_init.clone()));
             match result {
                 Ok(updated) => {
                     self.capacity.finish_mode(self.key, generation);
@@ -372,7 +384,7 @@ mod tests {
     fn no_retargeting_even_after_exit_and_no_implicit_enable_during_shutdown() {
         let mut policy = DesktopPolicy {
             mode: DesktopMode::OnDemand, revision: 3,
-            generation: Some(target().generation), stop_pending: false,
+            generation: Some(target().generation), stop_pending: false, host_init: None,
         };
         let mut request = SetModeInput { mode: DesktopMode::Off, expected_revision: 3, confirmation: None };
         assert!(matches!(decision(&request, Some(&policy)).unwrap(), Decision::Warn(_)));

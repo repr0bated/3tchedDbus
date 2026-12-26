@@ -33,45 +33,29 @@ use crate::{
     runtime_fuse::DesktopBinding,
 };
 
-/// Reconcile a previously charged generation, or an untargeted stop, against
-/// the host daemon. Read the expected policy before observing native power.
-/// A guest callback, a missing instance, and a replacement UUID supply no proof.
-pub(crate) async fn reconcile_native_stop(runtime: &Runtime, session: &str, native_uuid: &str) -> Result<()> {
+/// Recover accounting using only the kernel lifetime captured by the identity's
+/// authorized mount. Legacy rows may adopt a currently live mounted init as a
+/// conservative upper bound for a previously untracked reservation.
+pub(crate) async fn reconcile_init(runtime: &Runtime, owner: Owner, mounted: Option<op_cozo_store::DesktopInit>) -> Result<()> {
     let Some(capacity) = runtime.desktop().cloned() else { return Ok(()) };
     let store = runtime.identity_store().clone();
-    let (reader, sid, expected_uuid) = (store.clone(), session.to_owned(), native_uuid.to_owned());
-    let candidate = tokio::task::spawn_blocking(move || -> Result<_> {
-        let Some(record) = reader.read_identity_revision(&sid)?.record else { return Ok(None) };
-        if record.principal_kind.as_deref() != Some("human") || !record.org_relation_json.is_empty()
-            || !record.btrfs_device_json.is_empty() || record.instance_json.is_empty() {
-            return Ok(None);
-        }
-        let instance: op_plugins::state_plugins::incus::IncusInstance = serde_json::from_str(&record.instance_json)?;
-        let owner = Owner {
-            principal_id: op_identity::session::derive_principal_id(&record.wireguard_pubkey),
-            session_id: sid, session_genesis: record.session_genesis, native_uuid: expected_uuid,
-        };
-        let policy = reader.read_desktop_policy(&owner)?;
-        Ok(policy.filter(|policy| policy.generation.is_some() || policy.stop_pending)
-            .map(|policy| (owner, policy, instance.name, record.wireguard_pubkey)))
-    }).await??;
-    let Some((owner, policy, name, key)) = candidate else { return Ok(()) };
     let workspace = Key::for_owner(&owner)?;
     let publication = capacity.publication(workspace).await?;
-    let (native, _) = op_plugins::state_plugins::incus::IncusRootRepairBackend::local().instance(&name).await?;
-    if native["status"] != "Stopped" { return Ok(()) }
-    ensure!(native["status_code"] == 102 && native["type"] == "container" && native["name"] == name
-        && native["project"] == "default" && native["location"] == "none"
-        && ["config", "expanded_config"].into_iter().all(|field| {
-            let config = &native[field];
-            config["volatile.uuid"] == owner.native_uuid && config["user.opdbus.session_id"] == owner.session_id
-                && config["user.opdbus.wireguard_public_key"] == key && config.get("user.opdbus.parent_principal_id").is_none()
-        }), "stopped desktop container differs from the committed owner");
     tokio::task::spawn_blocking(move || -> Result<()> {
         let _publication = publication;
-        if store.read_desktop_policy(&owner)?.as_ref() != Some(&policy) { return Ok(()) }
+        let Some(policy) = store.read_desktop_policy(&owner)? else { return Ok(()) };
+        if policy.generation.is_none() && !policy.stop_pending { return Ok(()) }
+        let Some(init) = policy.host_init.as_ref() else {
+            if let Some(init) = mounted && !crate::desktop_authority::init_ended(&init)? {
+                store.bind_desktop_init(&owner, &policy, init)?;
+            }
+            return Ok(());
+        };
+        if !crate::desktop_authority::init_ended(init)? { return Ok(()) }
         let began = capacity.begin_release(workspace, policy.generation.as_ref())?;
-        let settled = store.reconcile_desktop_generation(&owner, policy.revision, policy.generation.as_ref(), None);
+        let settled = store.reconcile_desktop_generation_for_init(
+            &owner, policy.revision, policy.generation.as_ref(), None, Some(init.clone()),
+        );
         if began {
             let cleared = settled.is_ok() || store.read_desktop_policy(&owner).ok().flatten().is_some_and(|p|
                 p.generation.is_none() && !p.stop_pending && p.revision > policy.revision);
@@ -520,7 +504,7 @@ impl Session {
         let publication = self.claim.publication().await;
         self.policy = self.capacity.observe_generation(
             publication, self.runtime.identity_store().clone(), &self.owner, self.policy.revision,
-            self.policy.generation.clone(), next,
+            self.policy.generation.clone(), next, self.binding.host_init().map_err(|_| DesktopRefusal::Unavailable)?,
         ).await?;
         Ok(())
     }
@@ -731,7 +715,7 @@ mod tests {
     #[test]
     fn disclosing_policy_never_includes_a_guest_generation_or_authority() {
         let policy = DesktopPolicy {
-            mode: DesktopMode::OnDemand, revision: 12, stop_pending: false,
+            mode: DesktopMode::OnDemand, revision: 12, stop_pending: false, host_init: None,
             generation: Some(DesktopGeneration::Running(Uuid::new_v4().to_string())),
         };
         let value = serde_json::to_value(state_of(Some(&policy), false)).unwrap();
@@ -789,7 +773,7 @@ mod tests {
     #[test]
     fn disabled_or_unconfigured_policy_cannot_reach_preparation() {
         assert!(matches!(admit_policy(None), Err(DesktopRefusal::Unavailable)));
-        let mut policy = DesktopPolicy { mode: DesktopMode::Off, revision: 1, generation: None, stop_pending: false };
+        let mut policy = DesktopPolicy { mode: DesktopMode::Off, revision: 1, generation: None, stop_pending: false, host_init: None };
         assert!(matches!(admit_policy(Some(&policy)), Err(DesktopRefusal::Off)));
         policy.mode = DesktopMode::OnDemand;
         policy.stop_pending = true;

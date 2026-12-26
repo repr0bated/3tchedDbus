@@ -337,6 +337,7 @@ impl Capacity {
         revision: u64,
         expected: Option<DesktopGeneration>,
         next: DesktopGeneration,
+        init: op_cozo_store::DesktopInit,
     ) -> Result<DesktopPolicy, DesktopRefusal> {
         let capacity = self.clone();
         let owner = owner.clone();
@@ -345,7 +346,7 @@ impl Capacity {
             let _publication = publication;
             capacity.state.lock().map_err(|_| DesktopRefusal::Unavailable)?
                 .begin(&capacity.limits, key, expected.as_ref(), Some(&next))?;
-            let result = store.reconcile_desktop_generation(&owner, revision, expected.as_ref(), Some(next));
+            let result = store.reconcile_desktop_generation_for_init(&owner, revision, expected.as_ref(), Some(next), Some(init));
             // A lost CAS acknowledgement is not proof of no effect. If even
             // authoritative readback fails, leave the charge fenced.
             let actual = match &result {

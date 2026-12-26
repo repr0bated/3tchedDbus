@@ -60,30 +60,61 @@ impl Level {
     }
 }
 
-/// One consumable consent record. Linux captures the agent's PID and
-/// effective UID/GID when it creates this unnamed socket pair after exec.
-pub fn consent_record(sender: &OwnedUniqueName, level: Level) -> Result<zbus::zvariant::OwnedFd> {
-    use std::io::Write;
-    let (reader, mut writer) = std::os::unix::net::UnixStream::pair()?;
-    write!(writer, "desktop-consent-v1 {} {}", sender.as_str(), level.name())?;
-    Ok(OwnedFd::from(reader).into())
+// A sealed file is data carried on the existing authenticated request. The
+// kernel assigns the inode the issuing agent's filesystem UID and GID.
+const CONSENT_SEALS: libc::c_int =
+    libc::F_SEAL_WRITE | libc::F_SEAL_GROW | libc::F_SEAL_SHRINK | libc::F_SEAL_SEAL;
+
+fn consent_file() -> Result<std::fs::File> {
+    // SAFETY: the name is NUL terminated. Success transfers a fresh file.
+    let fd = unsafe { libc::memfd_create(c"desktop-consent".as_ptr(), libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING) };
+    if fd < 0 { return Err(std::io::Error::last_os_error().into()); }
+    Ok(unsafe { std::fs::File::from_raw_fd(fd) })
 }
 
-fn verify_consent_record(fd: zbus::zvariant::OwnedFd, peer: &Peer, policy: &Policy, level: Level) -> Result<()> {
-    use std::io::Read;
-    let stream = std::os::unix::net::UnixStream::from(OwnedFd::from(fd));
-    ensure!(stream.local_addr()?.is_unnamed() && stream.peer_addr()?.is_unnamed(),
-            "consent must come from an unnamed socket pair");
-    stream.set_nonblocking(true)?;
-    let stream = tokio::net::UnixStream::from_std(stream)?;
-    let cred = stream.peer_cred()?;
-    ensure!(cred.pid().and_then(|pid| u32::try_from(pid).ok()) == Some(peer.pid)
-            && cred.uid() == policy.owner_uid && cred.gid() == policy.agent_gid,
-            "consent record was not produced by the installed agent");
-    let expected = format!("desktop-consent-v1 {} {}", peer.sender.as_str(), level.name());
-    let mut actual = Vec::new();
-    stream.into_std()?.take(expected.len() as u64 + 1).read_to_end(&mut actual)?;
-    ensure!(actual == expected.as_bytes() && peer.pidfd.alive(), "consent record differs");
+fn boot_nanos() -> Result<u64> {
+    let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: time is writable and the kernel fills it on success.
+    if unsafe { libc::clock_gettime(libc::CLOCK_BOOTTIME, &mut time) } != 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    Ok(u64::try_from(time.tv_sec)?.checked_mul(1_000_000_000)
+        .and_then(|seconds| seconds.checked_add(time.tv_nsec as u64)).context("invalid boot clock")?)
+}
+
+pub fn consent_record(sender: &OwnedUniqueName, level: Level) -> Result<zbus::zvariant::OwnedFd> {
+    use std::io::Write;
+    let mut file = consent_file()?;
+    file.write_all(&boot_nanos()?.to_le_bytes())?;
+    write!(file, "desktop-consent-v2 {} {} {}", std::process::id(), sender.as_str(), level.name())?;
+    // SAFETY: this operation takes the integer mask and a live memfd.
+    if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_ADD_SEALS, CONSENT_SEALS) } != 0 {
+        return Err(std::io::Error::last_os_error().into());
+    }
+    Ok(OwnedFd::from(file).into())
+}
+
+fn verify_consent_record(fd: zbus::zvariant::OwnedFd, peer: &Peer, policy: &Policy, level: Level,
+    last: &AtomicU64) -> Result<()> {
+    use std::os::unix::fs::FileExt;
+    let file = std::fs::File::from(OwnedFd::from(fd));
+    let meta = file.metadata()?;
+    // A reference memfd identifies the kernel's anonymous shmem mount.
+    // A requester-controlled filesystem cannot supply these inode credentials.
+    ensure!(meta.is_file() && meta.nlink() == 0 && meta.dev() == consent_file()?.metadata()?.dev()
+        && meta.uid() == policy.owner_uid && meta.gid() == policy.agent_gid, "untrusted consent file");
+    // SAFETY: this query has no third argument and reads the kernel seal mask.
+    let seals = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GET_SEALS) };
+    ensure!(seals >= 0 && seals & CONSENT_SEALS == CONSENT_SEALS, "consent is mutable");
+    let expected = format!("desktop-consent-v2 {} {} {}", peer.pid, peer.sender.as_str(), level.name());
+    ensure!(meta.len() == 8 + expected.len() as u64, "invalid consent size");
+    let mut bytes = vec![0; 8 + expected.len()];
+    file.read_exact_at(&mut bytes, 0)?;
+    let issued = u64::from_le_bytes(bytes[..8].try_into()?);
+    ensure!(&bytes[8..] == expected.as_bytes() && peer.pidfd.alive() && issued <= boot_nanos()?,
+        "consent differs from the verified agent request");
+    ensure!(last.fetch_update(Ordering::AcqRel, Ordering::Acquire, |prior| (issued > prior).then_some(issued)).is_ok(),
+        "consent was already used or predates the connector");
     Ok(())
 }
 
@@ -563,10 +594,11 @@ pub struct Service {
     reconciling: Arc<AtomicBool>,
     live: Arc<Mutex<Option<Live>>>,
     next: AtomicU64,
+    last_consent: AtomicU64,
 }
 
 impl Service {
-    pub fn new(policy: Arc<Policy>, revocation: Revocation) -> Self {
+    pub fn new(policy: Arc<Policy>, revocation: Revocation) -> Result<Self> {
         let needs = !revocation.trusted || revocation.pending_ack;
         let service = Self {
             policy,
@@ -574,11 +606,12 @@ impl Service {
             reconciling: Arc::default(),
             live: Arc::default(),
             next: AtomicU64::new(1),
+            last_consent: AtomicU64::new(boot_nanos()?),
         };
         if needs {
             service.reconcile();
         }
-        service
+        Ok(service)
     }
 
     /// One reconciliation at a time, in the background.
@@ -628,7 +661,7 @@ impl Service {
             tracing::warn!(error = %format!("{error:#}"), "refused a desktop agent");
             denied("this caller is not the owner's verified desktop agent")
         })?;
-        verify_consent_record(record, &peer, &self.policy, level)
+        verify_consent_record(record, &peer, &self.policy, level, &self.last_consent)
             .map_err(|_| denied("the agent did not issue this consent for its connection"))?;
         if let Some(current) = live.take() {
             let _ = current.stop.send(true);

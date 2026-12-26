@@ -4,7 +4,7 @@
 use super::*;
 mod clean_provision;
 mod desktop_policy;
-pub use desktop_policy::{DesktopBinding, DesktopGeneration, DesktopMode, DesktopPolicy};
+pub use desktop_policy::{DesktopBinding, DesktopGeneration, DesktopInit, DesktopMode, DesktopPolicy};
 mod desktop_resources;
 pub use desktop_resources::{
     BindingState, DESKTOP_PILOT_UNIT, DesktopResourceChange, DesktopResourceOwner, DesktopResources,

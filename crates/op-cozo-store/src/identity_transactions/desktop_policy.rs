@@ -33,6 +33,15 @@ pub enum DesktopGeneration {
     Running(String),
 }
 
+/// Kernel lifetime of the identity mount's host-visible container init.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DesktopInit {
+    pub boot_id: uuid::Uuid,
+    pub pid: u32,
+    pub start_ticks: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DesktopPolicy {
@@ -43,11 +52,15 @@ pub struct DesktopPolicy {
     #[serde(deserialize_with = "Option::deserialize")]
     pub generation: Option<DesktopGeneration>,
     pub stop_pending: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host_init: Option<DesktopInit>,
 }
 
 impl DesktopPolicy {
     fn validate(&self) -> Result<(), CozoError> {
         if self.revision == 0
+            || self.host_init.as_ref().is_some_and(|init| init.boot_id.is_nil() || init.pid <= 1
+                || init.start_ticks == 0 || (self.generation.is_none() && !self.stop_pending))
             || (self.mode == DesktopMode::OnDemand && self.stop_pending)
             || (self.mode == DesktopMode::Off && self.generation.is_some() && !self.stop_pending)
         {
@@ -249,6 +262,7 @@ pub(super) fn initialize(
             revision: 1,
             generation: None,
             stop_pending: false,
+            host_init: None,
         };
         put(tx, binding, &policy)?;
     }
@@ -318,6 +332,13 @@ impl CozoGraphShuttle {
         generation: Option<DesktopGeneration>,
         stop_pending: bool,
     ) -> Result<DesktopPolicy, CozoError> {
+        self.set_desktop_mode_for_init(binding, credential, expected_revision, mode, generation, stop_pending, None)
+    }
+
+    pub fn set_desktop_mode_for_init(
+        &self, binding: &DesktopBinding, credential: &str, expected_revision: u64,
+        mode: DesktopMode, generation: Option<DesktopGeneration>, stop_pending: bool, init: Option<DesktopInit>,
+    ) -> Result<DesktopPolicy, CozoError> {
         self.update_desktop_policy(binding, Some(credential), expected_revision, |current| {
             if current.as_ref().is_some_and(|policy| policy.stop_pending)
                 || current.as_ref().and_then(|policy| policy.generation.as_ref())
@@ -325,11 +346,17 @@ impl CozoGraphShuttle {
             {
                 return Err(err("desktop generation changed or stop unresolved"));
             }
+            let prior = current.and_then(|policy| policy.host_init);
+            if prior.as_ref().zip(init.as_ref()).is_some_and(|(a, b)| a != b) {
+                return Err(err("desktop container lifetime changed"));
+            }
+            let host_init = if stop_pending || generation.is_some() { prior.or(init) } else { None };
             Ok(DesktopPolicy {
                 mode,
                 revision: next_revision(expected_revision)?,
                 generation,
                 stop_pending,
+                host_init,
             })
         })
     }
@@ -344,9 +371,17 @@ impl CozoGraphShuttle {
         expected: Option<&DesktopGeneration>,
         next: Option<DesktopGeneration>,
     ) -> Result<DesktopPolicy, CozoError> {
+        self.reconcile_desktop_generation_for_init(binding, expected_revision, expected, next, None)
+    }
+
+    pub fn reconcile_desktop_generation_for_init(
+        &self, binding: &DesktopBinding, expected_revision: u64, expected: Option<&DesktopGeneration>,
+        next: Option<DesktopGeneration>, init: Option<DesktopInit>,
+    ) -> Result<DesktopPolicy, CozoError> {
         self.update_desktop_policy(binding, None, expected_revision, |current| {
             let mut policy = current.ok_or_else(|| err("desktop policy absent"))?;
-            if policy.generation.as_ref() != expected {
+            if policy.generation.as_ref() != expected
+                || policy.host_init.as_ref().zip(init.as_ref()).is_some_and(|(a, b)| a != b) {
                 return Err(err("desktop generation conflict"));
             }
             match (expected, &next) {
@@ -363,6 +398,22 @@ impl CozoGraphShuttle {
                 policy.stop_pending &= next.is_some();
             }
             policy.generation = next;
+            policy.host_init = if policy.generation.is_some() { policy.host_init.or(init) } else { None };
+            Ok(policy)
+        })
+    }
+
+    /// Attach the kernel witness from the same authorized mount to the exact
+    /// outstanding policy. Older rows gain one conservatively on the next mount.
+    pub fn bind_desktop_init(&self, owner: &DesktopBinding, expected: &DesktopPolicy, init: DesktopInit)
+        -> Result<DesktopPolicy, CozoError> {
+        self.update_desktop_policy(owner, None, expected.revision, |current| {
+            let mut policy = current.ok_or_else(|| err("desktop policy absent"))?;
+            if policy != *expected || (policy.generation.is_none() && !policy.stop_pending)
+                || policy.host_init.as_ref().is_some_and(|prior| prior != &init) {
+                return Err(err("desktop generation or init changed"));
+            }
+            policy.host_init = Some(init);
             Ok(policy)
         })
     }

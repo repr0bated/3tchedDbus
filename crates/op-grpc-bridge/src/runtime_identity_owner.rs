@@ -2312,9 +2312,6 @@ async fn lifecycle(
                 "native lifecycle guard raced"
             );
             let effect = if start_required {
-                if let Some(uuid) = instance.config.as_ref().and_then(|config| config.get("volatile.uuid")) {
-                    crate::runtime_desktop::reconcile_native_stop(&engine.runtime, session, uuid).await?;
-                }
                 store.mark_effect();
                 IncusPlugin::set_bound_identity_session_power_state(
                     session,

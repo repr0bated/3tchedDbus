@@ -2789,6 +2789,7 @@ fn desktop_pending_stop_recovers_exact_job_and_never_targets_a_successor() {
     let store = reopen(&path);
     let b = &binding;
     let pending = DesktopPolicy {
+        host_init: None,
         mode: DesktopMode::Off,
         revision: 2,
         generation: Some(job.clone()),

@@ -196,6 +196,7 @@ impl DesktopBinding {
     pub(crate) fn native_uuid(&self) -> &str { &self.carrier.binding.native_uuid }
     pub(crate) fn native_name(&self) -> &str { &self.carrier.binding.native_name }
     pub(crate) fn init_pid(&self) -> u32 { self.carrier.binding.init_pid }
+    pub(crate) fn host_init(&self) -> anyhow::Result<op_cozo_store::DesktopInit> { self.carrier.binding.desktop_init() }
     pub(crate) fn generation(&self) -> u64 { self.carrier.lease.generation() }
     pub(crate) fn expires_at(&self) -> i64 { self.carrier.lease.expires_at() }
 
