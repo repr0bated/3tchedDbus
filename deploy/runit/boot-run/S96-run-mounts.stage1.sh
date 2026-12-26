@@ -4,6 +4,7 @@
 # op-grpc-bridge runs with umask 077 and its create_dir_all of
 # /run/mounts/by-container would otherwise make /run/mounts 0700, which the
 # 3tched-fs/threetched-fs mount helper rejects ("unsafe directory preserved").
+set -eu
 install -d -o root -g root -m 0755 /run/mounts
 chmod 0755 /run/mounts
 # Make /run/mounts a shared mount point. /run is private on this runit host,
@@ -22,20 +23,42 @@ mount --make-rshared /run/mounts
 install -d -o root -g root -m 0755 /run/opdbus /run/opdbus/bus
 # Each guest mounts only its runtime child. Keep sibling session sockets private on the host.
 install -d -o root -g root -m 0700 /run/opdbus/ct
+install -d -o root -g root -m 0755 /run/opdbus/shm /run/opdbus/tunnel /run/opdbus/tunnel-browser
+
+# Enter one child of the current directory. mkdir never follows an existing
+# final symlink. Pin the verified directory as cwd before creating any child:
+# a guest can rename a path between stat and cd inside its writable disk.
+in_directory() (
+	name=$1 mode=$2
+	shift 2
+	if [ ! -L "$name" ] && [ ! -e "$name" ]; then
+		case $mode in
+			# Only the host-owned SHM parent creates a sticky top-level directory.
+			1777) mkdir -m 1777 -- "$name" 2>/dev/null || [ -d "$name" ] ;;
+			755) (umask 022; mkdir -- "$name") 2>/dev/null || [ -d "$name" ] ;;
+		esac
+	fi
+	metadata=$(LC_ALL=C stat -c '%F:%u:%g:%a:%d:%i' -- "$name")
+	expected="directory:0:0:$mode:"
+	case $metadata in
+		"$expected"*) ;;
+		*) echo "stage1: unsafe directory preserved: $PWD/$name" >&2; exit 1 ;;
+	esac
+	CDPATH= cd -P -- "$name"
+	[ "$(stat -c '%d:%i' .)" = "${metadata#"$expected"}" ] || exit 1
+	"$@"
+)
+
+runtime_children() {
+	in_directory bus 755 :
+	in_directory tunnel 755 :
+	in_directory tunnel-browser 755 :
+}
 for c in /var/lib/incus/containers/*; do
 	[ -e "$c" ] || [ -L "$c" ] || continue
 	n=${c##*/}
-	install -d -o root -g root -m 0755 "/run/opdbus" \
-		"/run/opdbus/ct/$n" "/run/opdbus/ct/$n/bus" "/run/opdbus/ct/$n/tunnel"
-	install -d -o root -g root -m 0755 "/run/opdbus/ct/$n/tunnel-browser" /run/opdbus/tunnel-browser
-	# Host door tunnel dir (the chatbot's `tunnel` disk source; the host
-	# bridge's OP_TUNNEL_SOCKET lives here). Missing after the 2026-12-01
-	# reboot, 3tchedChatbot could not start.
-	install -d -o root -g root -m 0755 /run/opdbus/tunnel
-	# The container's /dev/shm disk (shm) with the catalog mount target inside it.
-	install -d -o root -g root -m 0755 "/run/opdbus/shm"
-	install -d -o root -g root -m 1777 "/run/opdbus/shm/$n"
-	install -d -o root -g root -m 0755 "/run/opdbus/shm/$n/opdbus" "/run/opdbus/shm/$n/opdbus/plugin-blobs"
+	(cd /run/opdbus/ct && in_directory "$n" 755 runtime_children)
+	(cd /run/opdbus/shm && in_directory "$n" 1777 in_directory opdbus 755 in_directory plugin-blobs 755 :)
 done
 # Per-container dirs above already use the current Incus names (Malkovich,
 # not its historical 3tchedChatbot label); no historical dirs are recreated.
