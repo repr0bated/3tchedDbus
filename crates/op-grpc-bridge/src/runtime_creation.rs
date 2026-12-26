@@ -557,7 +557,7 @@ pub(crate) async fn dispatch(
                     }
                 }
             }
-            let body = incus::native_creation_body(&input).await.map_err(RuntimeError::before_effect)?;
+            let body = incus::native_creation_body(&input).map_err(RuntimeError::before_effect)?;
             let request = request(
                 ctx.runtime,
                 ctx.caller,

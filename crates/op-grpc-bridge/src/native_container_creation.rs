@@ -152,7 +152,7 @@ pub(crate) async fn dispatch(engine: &MutationEngine, method: &str, args: &Value
         let _host = engine.lock_host_observation().await;
         let (record, replayed) = if method == "create_instance" {
             let input: incus::CreateInstanceInput = serde_json::from_value(args)?;
-            let body = incus::native_creation_body(&input).await?;
+            let body = incus::native_creation_body(&input)?;
             let request = request(&input.operation_id, &actor, &session, &genesis,
                 "incus", &input.operation_id, body)?;
             create_locked(&engine, request).await?

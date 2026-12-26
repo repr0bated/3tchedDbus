@@ -1458,10 +1458,9 @@ fn generic_root(pool: &str) -> serde_json::Value {
     serde_json::json!({"type":"disk","path":"/","pool":pool})
 }
 
-/// Only the durable allocation owner submits this body. The daemon's default
-/// profile identifies the native storage pool. Do not inherit its devices,
-/// networking, configuration or any caller-selected profile.
-pub async fn native_creation_body(input: &CreateInstanceInput) -> Result<serde_json::Value> {
+/// Prepare the body from the server's managed pool policy. The durable owner
+/// records the selected root before submitting the profile-free workload.
+pub fn native_creation_body(input: &CreateInstanceInput) -> Result<serde_json::Value> {
     anyhow::ensure!(input.name.is_empty(), "name is server assigned; omit name for ID-N creation");
     anyhow::ensure!(matches!(input.instance_type.as_str(), "container" | "virtual-machine"),
                     "invalid Incus instance type");
@@ -1480,13 +1479,9 @@ pub async fn native_creation_body(input: &CreateInstanceInput) -> Result<serde_j
         config.insert("security.idmap.isolated".into(), "true".into());
     }
     config.insert("boot.autostart".into(), "false".into());
-    let profile = IncusApi::local().call("GET", "/1.0/profiles/default", None, None).await?;
-    let disk = &profile["devices"]["root"];
-    let pool = disk["pool"].as_str().context("default Incus profile has no managed root pool")?;
-    validate_segment(pool, "storage pool name")?;
-    anyhow::ensure!(disk["type"] == "disk" && disk["path"] == "/" && disk.get("source").is_none(),
-                    "default Incus root is not a managed root disk");
-    let root = generic_root(pool);
+    let pool = std::env::var("OP_CONTAINER_POOL").unwrap_or_else(|_| "3tched-pool".to_owned());
+    validate_segment(&pool, "storage pool name")?;
+    let root = generic_root(&pool);
     let mut devices = BTreeMap::new();
     for named in &input.devices {
         let device = serde_json::to_value(named.device.to_incus_map())?;
