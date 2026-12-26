@@ -474,24 +474,8 @@ fn local_mounts_disabled() -> bool {
 /// mount is served. Mountpoints are by convention under
 /// `/run/mounts/by-container/<native-name>/`, never the standalone-owned
 /// `/run/mounts/3tchedFS` or `/run/mounts/threetchedFS`.
-async fn auto_specs(runtime: &Runtime) -> Vec<FuseMountSpec> {
-    let catalog_dir = runtime.catalog_dir().to_path_buf();
-    let state_dir = op_core::projection_shm::shm_state_dir();
-    let sessions = match tokio::task::spawn_blocking(move || {
-        crate::identity_receiver::committed_sessions_in(&catalog_dir, &state_dir)
-    })
-    .await
-    {
-        Ok(Ok(sessions)) => sessions,
-        Ok(Err(error)) => {
-            tracing::warn!(%error, "FUSE auto-mount: committed sled enumeration failed");
-            return Vec::new();
-        }
-        Err(error) => {
-            tracing::warn!(%error, "FUSE auto-mount: committed sled enumeration panicked");
-            return Vec::new();
-        }
-    };
+fn auto_specs(catalog_dir: &Path, state_dir: &str, served: &[String]) -> Result<Vec<FuseMountSpec>> {
+    let sessions = crate::identity_receiver::committed_sessions_in(catalog_dir, state_dir)?;
     let mut names: Vec<String> = Vec::new();
     for sled in sessions
         .iter()
@@ -518,13 +502,17 @@ async fn auto_specs(runtime: &Runtime) -> Vec<FuseMountSpec> {
         // A previous bridge process's FUSE session dies with it. Its mountpoint
         // then answers ENOTCONN, which create_dir_all reports as "File exists"
         // on every pass, so the container never mounts again.
-        detach_dead_mount(&mount_3tched);
-        detach_dead_mount(&mount_threetched);
-        if let Err(error) = std::fs::create_dir_all(&mount_3tched)
-            .and_then(|_| std::fs::create_dir_all(&mount_threetched))
-        {
-            tracing::warn!(%error, container = %name, "FUSE auto-mount: cannot create mountpoints; skipping identity");
-            continue;
+        // Opening a served root sends a request back to our own dispatcher,
+        // which may itself be waiting for this runtime to authorize a read.
+        if !served.contains(&name) {
+            detach_dead_mount(&mount_3tched);
+            detach_dead_mount(&mount_threetched);
+            if let Err(error) = std::fs::create_dir_all(&mount_3tched)
+                .and_then(|_| std::fs::create_dir_all(&mount_threetched))
+            {
+                tracing::warn!(%error, container = %name, "FUSE auto-mount: cannot create mountpoints; skipping identity");
+                continue;
+            }
         }
         specs.push(FuseMountSpec {
             container: name,
@@ -534,7 +522,7 @@ async fn auto_specs(runtime: &Runtime) -> Vec<FuseMountSpec> {
             store_root: PathBuf::from("/dev/shm/3tchedfs-bridge"),
         });
     }
-    specs
+    Ok(specs)
 }
 
 /// Host uid of the container's root, from its init's live uid map.
@@ -3121,7 +3109,7 @@ async fn mount_pending(
     }
 }
 
-async fn current_specs(runtime: &Runtime) -> Vec<FuseMountSpec> {
+async fn current_specs(runtime: &Runtime, served: &[String]) -> Vec<FuseMountSpec> {
     let mut specs = match specs_from_env() {
         Ok(specs) => specs,
         Err(error) => {
@@ -3129,7 +3117,22 @@ async fn current_specs(runtime: &Runtime) -> Vec<FuseMountSpec> {
             Vec::new()
         }
     };
-    for auto in auto_specs(runtime).await {
+    let catalog_dir = runtime.catalog_dir().to_path_buf();
+    let state_dir = op_core::projection_shm::shm_state_dir();
+    let served = served.to_owned();
+    let discovered = tokio::task::spawn_blocking(move || auto_specs(&catalog_dir, &state_dir, &served)).await;
+    let discovered = match discovered {
+        Ok(Ok(discovered)) => discovered,
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "FUSE auto-mount: committed sled enumeration failed");
+            Vec::new()
+        }
+        Err(error) => {
+            tracing::warn!(%error, "FUSE auto-mount: discovery worker failed");
+            Vec::new()
+        }
+    };
+    for auto in discovered {
         if !specs.iter().any(|spec| spec.container == auto.container) {
             specs.push(auto);
         }
@@ -3249,7 +3252,7 @@ pub(crate) async fn start_local_mounts(runtime: Arc<Runtime>) -> Result<LocalMou
     let mut points = Vec::<PathBuf>::new();
     let mut served = Vec::<String>::new();
     let mut last_error = HashMap::<String, String>::new();
-    let specs = current_specs(&runtime).await;
+    let specs = current_specs(&runtime, &served).await;
     mount_pending(
         &runtime,
         &specs,
@@ -3268,7 +3271,7 @@ pub(crate) async fn start_local_mounts(runtime: Arc<Runtime>) -> Result<LocalMou
         interval.tick().await;
         loop {
             interval.tick().await;
-            let specs = current_specs(&task_runtime).await;
+            let specs = current_specs(&task_runtime, &served).await;
             let rebound =
                 rebind_stale_chatbot_mounts(&task_runtime, &mut points, &mut served).await;
             if !rebound && specs.iter().all(|spec| served.contains(&spec.container)) {
