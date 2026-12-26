@@ -16,8 +16,8 @@
 #      docs/crate-graph/crate-graph.json already exists;
 #   3. records any changed generated files as one follow-up commit
 #      "docs(wiki): refresh generated pages for <sha>" on dev, built from a
-#      private index so nobody's staged work is touched, and moved onto dev
-#      only if dev still points at the commit it was built on;
+#      detached worktree and fast-forwarded onto dev when Git can preserve
+#      the developer's index and working files;
 #   4. rebuilds the HTML book (mdbook build) into docs/wiki/build/ (ignored).
 # Log: .git/docs-refresh.log. Off switch: DOCS_REFRESH=0 in the environment.
 #
@@ -46,6 +46,9 @@ fi
 
 sha=${1:?usage: docs-refresh.sh --spawn | COMMIT}
 cd "$REPO"
+# Hooks can receive a temporary GIT_INDEX_FILE (e.g. git commit --only).
+# Let every Git command resolve the index for its own working directory.
+unset $(git rev-parse --local-env-vars)
 # One worker at a time; a later commit waits for the earlier refresh.
 exec 9>"$GITDIR/docs-refresh.lock"
 flock 9
@@ -58,47 +61,38 @@ wiki_re='^(crates/|Cargo\.toml$|Cargo\.lock$|\.kiro/specs/|docs/wiki/(gen\.sh|SU
 graph_re='^(crates/|deploy/runit/|Cargo\.toml$|Cargo\.lock$|scripts/crate-graph\.sh$)'
 gen_paths='docs/wiki/src/crates docs/wiki/src/specs docs/wiki/src/SUMMARY.md docs/wiki/src/library/repo docs/crate-graph/crate-graph.cozo docs/crate-graph/crate-graph.json'
 
-if echo "$changed" | grep -Eq "$wiki_re"; then
-    sh docs/wiki/gen.sh && echo "$(ts) wiki pages regenerated"
-else
-    echo "$(ts) wiki pages: no source change"
-fi
-if [ ! -f docs/crate-graph/crate-graph.json ]; then
-    echo "$(ts) crate graph: none exists, not generated"
-elif echo "$changed" | grep -Eq "$graph_re"; then
-    CARGO_NET_OFFLINE=true bash scripts/crate-graph.sh docs/crate-graph && echo "$(ts) crate graph regenerated"
-else
-    echo "$(ts) crate graph: no relevant change"
-fi
-
-# shellcheck disable=SC2086
-if [ -n "$(git status --porcelain -- $gen_paths)" ]; then
+if echo "$changed" | grep -Eq "$wiki_re|$graph_re"; then
     base=$(git rev-parse refs/heads/dev)
-    tmpidx="$GITDIR/docs-refresh.index"
-    rm -f "$tmpidx"
-    GIT_INDEX_FILE="$tmpidx" git read-tree "$base"
+    git merge-base --is-ancestor "$sha" "$base" || exit 0
+    scratch=$(mktemp -d)
+    work="$scratch/checkout"
+    trap 'cd "$REPO"; git worktree remove --force "$work"; rmdir "$scratch"' EXIT
+    git worktree add --quiet --detach "$work" "$base"
+    cd "$work"
+    if echo "$changed" | grep -Eq "$wiki_re"; then
+        sh docs/wiki/gen.sh
+        echo "$(ts) wiki pages regenerated"
+    fi
+    if [ -f docs/crate-graph/crate-graph.json ] && echo "$changed" | grep -Eq "$graph_re"; then
+        CARGO_NET_OFFLINE=true bash scripts/crate-graph.sh docs/crate-graph
+        echo "$(ts) crate graph regenerated"
+    fi
+    # All staged bytes come from the committed snapshot or its generators.
     # shellcheck disable=SC2086
-    GIT_INDEX_FILE="$tmpidx" git add -A -- $gen_paths
-    tree=$(GIT_INDEX_FILE="$tmpidx" git write-tree)
-    if [ "$tree" = "$(git rev-parse "$base^{tree}")" ]; then
-        echo "$(ts) generated files already match dev"
-    else
-        msg="docs(wiki): refresh generated pages for $short
-
-Automatic refresh by scripts/docs-refresh.sh after $short."
-        new=$(printf '%s\n' "$msg" | git commit-tree "$tree" -p "$base")
-        if git update-ref -m "docs-refresh: $short" refs/heads/dev "$new" "$base"; then
-            # Bring the shared index in line for the generated paths only.
-            # shellcheck disable=SC2086
-            for i in 1 2 3 4 5; do git reset -q "$new" -- $gen_paths 2>/dev/null && break; sleep 2; done
-            echo "$(ts) committed $(git rev-parse --short "$new") on dev"
+    git add -A -- $gen_paths
+    if ! git diff --cached --quiet; then
+        sh scripts/secret-guard.sh --staged
+        new=$(git commit-tree "$(git write-tree)" -p "$base" \
+            -m "docs(wiki): refresh generated pages for $short")
+        cd "$REPO"
+        if [ "$(git symbolic-ref --quiet HEAD)" = refs/heads/dev ] &&
+           [ "$(git rev-parse HEAD)" = "$base" ]; then
+            git -c merge.autostash=false merge --ff-only --no-overwrite-ignore "$new"
         else
-            echo "$(ts) dev moved during refresh; the next commit refreshes again"
+            echo "$(ts) checkout moved during refresh; skipping $short"
         fi
     fi
-    rm -f "$tmpidx"
-else
-    echo "$(ts) generated files unchanged"
+    cd "$REPO"
 fi
 
 if command -v mdbook >/dev/null 2>&1 || [ -x "$HOME/.local/bin/mdbook" ]; then
