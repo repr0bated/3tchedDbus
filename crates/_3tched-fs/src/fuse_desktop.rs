@@ -130,6 +130,7 @@ mod tests {
         let proof = abi::proof(exchange.operation_id(), 2, &"a".repeat(64)).unwrap();
         assert!(exchange.activate(true).is_err());
         let receipt = op_state_store::method_receipt::MethodExecutionReceipt {
+            origin: None,
             success: true,
             plugin_id: dispatch::DESKTOP_PLUGIN.into(),
             method: dispatch::DESKTOP_OPEN.into(),

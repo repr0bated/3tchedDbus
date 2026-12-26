@@ -30,8 +30,6 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use simd_json::OwnedValue;
 
-const VERSION: &str = "1.0.0";
-
 /// Why `prepare_schema_capture` did not pin a script.
 #[derive(Debug)]
 pub enum PrepareError {
@@ -61,6 +59,7 @@ pub struct SdkCliState {
 
 pub struct SdkCliKind {
     pub plugin_name: &'static str,
+    pub version: &'static str,
     pub env_var: &'static str,
     /// The installed binary, like threetched's `/usr/bin/threetched`. `env_var`
     /// overrides it with another absolute path.
@@ -206,7 +205,7 @@ impl StatePlugin for SdkCliPlugin {
         self.kind.plugin_name
     }
     fn version(&self) -> &str {
-        VERSION
+        self.kind.version
     }
     fn schema(&self) -> Option<PluginSchema> {
         self.captured.schema(self.kind)
@@ -520,7 +519,7 @@ fn plugin_schema(kind: &SdkCliKind, pinned: &Pinned) -> Result<PluginSchema> {
     let root = serde_json::to_value(schemars::schema_for!(SdkCliState))?;
     let mut schema = super::schemars_adapter::plugin_schema_from_json(
         kind.plugin_name,
-        VERSION,
+        kind.version,
         "Commands of a pinned binary",
         &root,
     );

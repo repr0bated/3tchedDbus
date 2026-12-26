@@ -81,8 +81,25 @@ impl ExecutionTracker {
     /// Atomically reserve space before admission. Only proved terminal history
     /// can leave memory; active, interrupted, review and unknown references stay.
     pub async fn reserve(&self, context: ExecutionContext) -> Result<ExecutionRecord> {
+        self.reserve_under_parent(context, None).await
+    }
+
+    /// With a required parent tool, serialize child admission with terminal
+    /// updates to the named parent under the same tracker lock.
+    pub async fn reserve_under_parent(
+        &self,
+        context: ExecutionContext,
+        required_parent: Option<(&str, &str)>,
+    ) -> Result<ExecutionRecord> {
         let record = ExecutionRecord::new(context)?;
         let mut state = self.state.write().await;
+        if let Some((id, tool)) = required_parent {
+            let parent = state.records.get(id);
+            ensure!(
+                parent.is_some_and(|p| p.status == ExecutionStatus::Running && p.context.tool_name == tool),
+                "parent operation is no longer running"
+            );
+        }
         ensure!(
             !state.records.contains_key(&record.context.operation_id),
             "operation already tracked; recover instead of replay"
@@ -198,6 +215,15 @@ impl ExecutionTracker {
             .get(id)
             .filter(|record| same_scope(&record.context, scope))
             .cloned()
+    }
+
+    pub async fn running_as(&self, id: &str, tool: &str, principal: &str, session: &str) -> bool {
+        self.state.read().await.records.get(id).is_some_and(|record| {
+            record.status == ExecutionStatus::Running
+                && record.context.tool_name == tool
+                && record.context.executor_principal_id.as_deref() == Some(principal)
+                && record.context.executor_session_id.as_deref() == Some(session)
+        })
     }
 
     /// The newest non-terminal `Running` record for this executor and tool.

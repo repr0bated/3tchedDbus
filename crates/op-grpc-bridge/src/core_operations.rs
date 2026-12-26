@@ -14,6 +14,8 @@ use super::*;
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct OperationState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<op_state_store::method_receipt::MethodOrigin>,
     plugin_id: String,
     method: String,
     object_path: String,
@@ -101,6 +103,7 @@ impl PersistentCore {
     pub(super) fn accept_operation(&mut self, record: &LedgerRecord) -> Result<()> {
         match &record.action {
             LedgerAction::Attempt {
+                origin,
                 operation_id: id,
                 schema_hash,
                 arguments_digest,
@@ -130,6 +133,7 @@ impl PersistentCore {
                 self.operations.insert(
                     key,
                     OperationState {
+                        origin: *origin,
                         plugin_id: record.event.plugin_id.clone(),
                         method: method.clone(),
                         object_path: object_path.into(),
@@ -710,6 +714,7 @@ impl BridgeCore {
             schema_hash,
             None,
             None,
+            None,
         )
         .map_err(|_| {
             anyhow::anyhow!(
@@ -727,6 +732,7 @@ impl BridgeCore {
         schema_hash: &str,
         attribution: Option<&op_execution_tracker::DelegationAttribution>,
         request_digest: &str,
+        origin: Option<op_state_store::method_receipt::MethodOrigin>,
     ) -> Result<MethodOperation> {
         self.begin_operation_inner(
             operation_id,
@@ -736,6 +742,7 @@ impl BridgeCore {
             schema_hash,
             attribution,
             Some(request_digest),
+            origin,
         )
         .map_err(|_| {
             anyhow::anyhow!(
@@ -753,6 +760,7 @@ impl BridgeCore {
         schema_hash: &str,
         attribution: Option<&op_execution_tracker::DelegationAttribution>,
         request_digest: Option<&str>,
+        origin: Option<op_state_store::method_receipt::MethodOrigin>,
     ) -> Result<MethodOperation> {
         operation_id(id)?;
         if let Some(digest) = request_digest {
@@ -816,6 +824,7 @@ impl BridgeCore {
             mutation,
             &schema_hash,
             LedgerAction::Attempt {
+                origin,
                 operation_id: id.into(),
                 schema_hash: schema_hash.clone(),
                 arguments_digest: digest,
@@ -954,6 +963,7 @@ impl BridgeCore {
         )?;
         let receipt = result.and_then(|result| {
             let receipt = MethodExecutionReceipt {
+                origin: operation.state.origin,
                 success: true,
                 operation_id: operation.operation_id.clone(),
                 outcome: "completed".into(),

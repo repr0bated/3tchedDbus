@@ -36,6 +36,7 @@ pub struct ModelCallInput {
 
 static KIND: SdkCliKind = SdkCliKind {
     plugin_name: PLUGIN_NAME,
+    version: "1.0.0",
     env_var: "AI_SDK_BIN",
     installed: "/usr/local/libexec/op-dbus/sdk/ai-sdk",
     commands: Commands::Discovered,

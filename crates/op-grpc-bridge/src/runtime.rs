@@ -91,9 +91,28 @@ pub(crate) struct VerifiedCaller {
     /// Set by the identity MCP endpoint so a tool call is recorded under the
     /// running `chat_sdk.Turn`. Absent for every other caller.
     parent_operation_id: Option<String>,
+    /// Present only on mounted chat tools. Correlation fields on other calls
+    /// (for example proposal decisions) do not impose a live-turn condition.
+    chat_turn: Option<crate::gateway_chat::forma::ToolTurn>,
+    /// Assigned by the internal scheduler to one operation before mounting its call.
+    system_graph_refresh_operation: Option<Uuid>,
 }
 
 impl VerifiedCaller {
+    fn validate_chat_tool(&self, plugin: &str, method: &str, args: &Value) -> Result<(), RuntimeError> {
+        if let Some(turn) = &self.chat_turn {
+            if !turn.is_current() {
+                return Err(RuntimeError::denied("the originating chat turn is no longer active"));
+            }
+            if op_plugins::state_plugins::chat_sdk::requires_semantic_consent(plugin, method, args)
+                && crate::chat_stream::turn_consent(turn.operation) != Some(true)
+            {
+                return Err(RuntimeError::denied("semantic search is off for the originating turn"));
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn direct_cms_editorial_decision(&self) -> bool {
         !self.requires_checkpoint && self.checkpoint.is_none()
             && self.parent_operation_id.is_none() && self.call_path.len() == 1
@@ -127,10 +146,18 @@ impl VerifiedCaller {
             checkpoint: None,
             requires_checkpoint: false,
             parent_operation_id: None,
+            chat_turn: None,
+            system_graph_refresh_operation: None,
         }
     }
     pub(crate) fn claims(&self) -> &SealedId {
         self.identity.claims()
+    }
+
+    pub(crate) fn for_system_graph_refresh(&self, operation: Uuid) -> Self {
+        let mut caller = self.clone();
+        caller.system_graph_refresh_operation = Some(operation);
+        caller
     }
     fn desktop_binding(
         &self,
@@ -199,6 +226,7 @@ impl VerifiedCaller {
         caller.sealed_identity = self.sealed_identity.clone();
         caller.requires_checkpoint = self.requires_checkpoint;
         caller.parent_operation_id = self.parent_operation_id.clone();
+        caller.chat_turn = self.chat_turn.clone();
         caller
     }
 }
@@ -216,6 +244,27 @@ pub(crate) struct BackendContext<'a> {
     pub checkpoint_target: &'a CheckpointTarget,
     /// The admission decision every provider must consume as is.
     pub resolved: &'a crate::desktop_resources::ResolvedAction,
+}
+
+impl BackendContext<'_> {
+    /// Only a top-level observer can end its own exclusive interval. A nested
+    /// read returns the available page so its parent keeps the execution gate.
+    pub(crate) fn release_for_livelog_wait(&self) -> Result<bool, RuntimeError> {
+        if self.caller.call_path.len() != 1
+            || self.caller.call_path[0].0 != "livelog"
+            || self.caller.call_path[0].1 != "follow"
+        {
+            return Ok(false);
+        }
+        let execution = self.caller.execution.as_ref()
+            .ok_or_else(|| RuntimeError::denied("livelog follow lacks admitted execution"))?;
+        let mut gate = execution.guard.lock()
+            .map_err(|_| RuntimeError::unknown(anyhow::anyhow!("execution gate poisoned")))?;
+        drop(gate.take());
+        execution.release.released.store(true, Ordering::Release);
+        execution.release.changed.notify_waiters();
+        Ok(true)
+    }
 }
 
 pub(crate) struct BackendOutcome {
@@ -559,12 +608,6 @@ impl RuntimeError {
     fn proves_before_effect(&self, operation_id: Uuid, nested_dispatch: bool) -> bool {
         self.kind == ErrorKind::BeforeEffect && self.no_effect_evidence(operation_id, nested_dispatch)
     }
-    /// A typed denial is a refusal, not an unknown outcome: it keeps its kind
-    /// and its own message, and reaches the caller instead of the disclosure
-    /// string. Safe only while nothing recorded can stand for an effect.
-    fn proves_refusal(&self, operation_id: Uuid, nested_dispatch: bool) -> bool {
-        self.is_denied() && self.no_effect_evidence(operation_id, nested_dispatch)
-    }
     pub(crate) fn at_operation(mut self, operation_id: Uuid) -> Self {
         let id = operation_id.to_string();
         if let Some(previous) = self.operation_id.replace(id.clone()) {
@@ -906,9 +949,10 @@ impl Runtime {
         plugin: &str,
         method: &str,
         arguments: Value,
-        parent_operation_id: Uuid,
+        turn: crate::gateway_chat::forma::ToolTurn,
     ) -> Result<RuntimeResult, RuntimeError> {
-        caller.parent_operation_id = Some(parent_operation_id.to_string());
+        caller.parent_operation_id = Some(turn.operation.to_string());
+        caller.chat_turn = Some(turn);
         let operation_id = Uuid::new_v4();
         let arguments = self.declared_arguments(plugin, method, arguments);
         let arguments =
@@ -1546,9 +1590,11 @@ impl Runtime {
                 }
                 _ => None,
             };
+            caller.validate_chat_tool(plugin, method, &args)?;
+            let chat_parent = caller.chat_turn.as_ref().map(|turn| turn.operation.to_string());
             self.inner
                 .tracker
-                .reserve(context.clone())
+                .reserve_under_parent(context.clone(), chat_parent.as_deref().map(|id| (id, "chat_sdk.Turn")))
                 .await
                 .map_err(|_| {
                     RuntimeError::denied("execution checkpoint capacity or correlation refused")
@@ -1605,6 +1651,7 @@ impl Runtime {
                     {
                         resolved.confirmation = Some(released);
                     } else if crate::desktop_resources::requires_confirmation(&resolved, &document.1) {
+                        caller.validate_chat_tool(&plugin, &method, &args)?;
                         let proposal = crate::desktop_resources::proposal(
                             &resolved, &args, caller.parent_operation_id(), chrono::Utc::now().timestamp(),
                         ).map_err(RuntimeError::before_effect)?;
@@ -1779,6 +1826,7 @@ impl Runtime {
             capability_id: declaration.required_capability.clone().unwrap_or_default(),
             idempotency_key: operation_id.to_string(),
         };
+        caller.validate_chat_tool(&plugin, &method, &args)?;
         let operation = self
             .core()
             .begin_operation_attributed(
@@ -1792,6 +1840,8 @@ impl Runtime {
                     .as_ref()
                     .map(|checkpoint| &checkpoint.attribution),
                 &effect_target.arguments_digest,
+                (caller.system_graph_refresh_operation == Some(operation_id))
+                    .then_some(op_state_store::method_receipt::MethodOrigin::SystemGraphAutoRefresh),
             )
             .map_err(|error| RuntimeError::unknown(error).at_operation(operation_id))?;
         let control_context = self.execution_context(&caller, &plugin, &method, operation_id)?;
@@ -1827,7 +1877,11 @@ impl Runtime {
                 .with_nested_operations(execution.nested_after(dispatch_index))
                 .at_operation(operation_id)
         };
-        let outcome = match self.dispatch(&ctx, &plugin, &method, &args, desktop).await {
+        let dispatched = match caller.validate_chat_tool(&plugin, &method, &args) {
+            Ok(()) => self.dispatch(&ctx, &plugin, &method, &args, desktop).await,
+            Err(error) => Err(error),
+        };
+        let outcome = match dispatched {
             Ok(outcome) => outcome,
             Err(mut error) => {
                 // Keep native ordering through the failure commit only. A
@@ -1847,7 +1901,6 @@ impl Runtime {
                 );
                 let nested = execution.nested_after(dispatch_index);
                 let before_effect = error.proves_before_effect(operation_id, !nested.is_empty());
-                let refused = error.proves_refusal(operation_id, !nested.is_empty());
                 let mut updates = std::mem::take(&mut error.additional);
                 if let Some((state, scope)) = error.observed.take() {
                     updates.push(BackendProjection {
@@ -1860,7 +1913,7 @@ impl Runtime {
                 }
                 // Empty observations are not evidence of no effect: a wrapper
                 // may have already committed a nested operation.
-                let recorded = if before_effect || refused {
+                let recorded = if before_effect {
                     self.core().fail_operation_before_effect_with_updates(
                         &operation,
                         UnsupportedBeforeEffect::new(
@@ -1874,14 +1927,9 @@ impl Runtime {
                         .outcome_unknown_with_updates(&operation, updates)
                 };
                 drop(publication);
-                if (before_effect || refused) && recorded.is_ok() {
-                    // The owner's own refusal before effect keeps its own kind
-                    // and message; a plain before-effect error takes the
-                    // canonical refused-before-effect name.
-                    if !refused {
-                        error.kind = ErrorKind::FailedBeforeEffect;
-                        error.message = "method_failed_before_effect".into();
-                    }
+                if before_effect && recorded.is_ok() {
+                    error.kind = ErrorKind::FailedBeforeEffect;
+                    error.message = "method_failed_before_effect".into();
                 } else {
                     error.kind = ErrorKind::Unknown;
                     error.message = "method_outcome_unknown".into();
@@ -2182,7 +2230,7 @@ impl Runtime {
         let path = op_plugins::canonical::plugin_path("gemma_brain");
         let current = self
             .core()
-            .committed_snapshot(&scope, "gemma_brain", &path)
+            .backend_snapshot(&scope, "gemma_brain", &path)
             .map_err(|error| RuntimeError::before_effect(error.into()))?;
         let mut proposals: std::collections::BTreeMap<String, UiProposal> = match current
             .as_ref()
@@ -2222,7 +2270,7 @@ impl Runtime {
         let path = op_plugins::canonical::plugin_path("gemma_brain");
         let current = self
             .core()
-            .committed_snapshot(&scope, "gemma_brain", &path)
+            .backend_snapshot(&scope, "gemma_brain", &path)
             .map_err(|error| RuntimeError::before_effect(error.into()))?;
         let mut proposals: std::collections::BTreeMap<String, UiProposal> = match current
             .as_ref()

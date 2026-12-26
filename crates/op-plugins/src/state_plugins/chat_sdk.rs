@@ -30,6 +30,10 @@ pub const TURN_SECONDS_DEFAULT: u32 = 15 * 60;
 pub const TURN_SECONDS_MIN: u32 = 60;
 pub const TURN_SECONDS_MAX: u32 = 6 * 60 * 60;
 
+fn keep_thread_by_default() -> bool {
+    true
+}
+
 fn turn_seconds_default() -> u32 {
     TURN_SECONDS_DEFAULT
 }
@@ -53,12 +57,11 @@ pub struct TurnInput {
     /// (`semantic_search_method`) are refused.
     #[serde(default)]
     pub semantic_search: bool,
-    // Only explicit false in UI Render opts out. Keep the sealed wire schema stable.
-    /* x-3tched-field-context: {"direct_pii":"no","domain":"ai_agent","evidence":[{"chunk_id":"chk_ver_b31837cfa6a88670867edd5f_structured-v2_5359","chunk_sha256":"20026d8fcf634b68b903ad164b17a2543a8341b7b122e9917f02b24a1724be1d","source_sha256":"2669049c8022811243fab135cc9e807212655386d040219b6d24c501d1573da9","source_uri":"https://raw.githubusercontent.com/oscal-compass-lab/fedramp-automation/76d0473eafe60676d4acbd6cd76362092c389c46/dist/content/rev4/baselines/json/FedRAMP_rev4_HIGH-baseline-resolved-profile_catalog.json","version_id":"ver_b31837cfa6a88670867edd5f"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"jev-1.16.0","proprietary_ip":"no","restricted":"no","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"configuration","source_fingerprint":"3ec67e846670ecd1674da7df99c29b9f6d6bd4269f31822c868fde9bc202ac50","st":[1,1000,3],"unstructured":"no","semantic_type_hint":"boolean_flag"} */ /// Keep the chat's memory: the turn talks to the chat's own ZeroClaw
-    /// session, which holds every earlier turn sent with this on. Off, the
-    /// turn starts with no memory, in a session of its own that is removed
-    /// when the turn ends.
-    #[serde(default)]
+    /* x-3tched-field-context: {"direct_pii":"no","domain":"ai_agent","evidence":[{"chunk_id":"chk_ver_b31837cfa6a88670867edd5f_structured-v2_5359","chunk_sha256":"20026d8fcf634b68b903ad164b17a2543a8341b7b122e9917f02b24a1724be1d","source_sha256":"2669049c8022811243fab135cc9e807212655386d040219b6d24c501d1573da9","source_uri":"https://raw.githubusercontent.com/oscal-compass-lab/fedramp-automation/76d0473eafe60676d4acbd6cd76362092c389c46/dist/content/rev4/baselines/json/FedRAMP_rev4_HIGH-baseline-resolved-profile_catalog.json","version_id":"ver_b31837cfa6a88670867edd5f"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"jev-1.16.0","proprietary_ip":"no","restricted":"no","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"configuration","source_fingerprint":"3ec67e846670ecd1674da7df99c29b9f6d6bd4269f31822c868fde9bc202ac50","st":[1,1000,3],"unstructured":"no","semantic_type_hint":"boolean_flag"} */ /// All modes retain the thread by default. In UI Render, explicit false
+    /// starts an isolated session and deletes it when the turn ends. Every
+    /// other mode retains the thread even when this flag is false. Namespace
+    /// access and semantic search have separate controls.
+    #[serde(default = "keep_thread_by_default")]
     pub keep_memory: bool,
     /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":320,"context":"workflow_operation","ip":[0,1000],"pii":[20,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"48255161fdecfe281b8ce08dcc50c354caef9b150ea21984b429e2dd09eddcd1","st":[17,970,3],"unstructured":"no","semantic_type_hint":"duration"} */ /// The longest this turn may run, in seconds: 60 to 21600 (six hours).
     #[serde(default = "turn_seconds_default")]
@@ -96,6 +99,12 @@ pub fn semantic_search_method(plugin: &str, method: &str) -> bool {
             | ("qdrant", "search_points")
             | ("embedding_model", "embed")
     )
+}
+
+/// A normal memory write stays local unless the caller requests a vector copy.
+pub fn requires_semantic_consent(plugin: &str, method: &str, arguments: &serde_json::Value) -> bool {
+    semantic_search_method(plugin, method)
+        || (plugin == "cognitive" && method == "memory_store" && arguments["semantic"] == true)
 }
 
 #[derive(
@@ -152,6 +161,7 @@ pub struct TrackedCall {
 
 static KIND: SdkCliKind = SdkCliKind {
     plugin_name: PLUGIN_NAME,
+    version: "1.1.0",
     env_var: "CHAT_SDK_BIN",
     installed: "/usr/local/libexec/op-dbus/sdk/chat-sdk",
     commands: Commands::Discovered,

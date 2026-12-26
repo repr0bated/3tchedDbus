@@ -25,9 +25,8 @@ pub enum ChatMode {
     Accountability,
     /// The selected NotebookLM notebook is the partition.
     NotebookLm,
-    // The pinned description refers to namespace memory, not thread continuity.
-    /// Rendering surface only: no memory is read or written in this mode.
-    /// This is the UI generator / "render a view" surface.
+    /// Generates a canvas without a memory namespace. The chat thread is
+    /// retained unless this UI Render turn explicitly opts out.
     UiRender,
 }
 

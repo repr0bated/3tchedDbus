@@ -61,6 +61,8 @@ pub(super) enum LedgerAction {
         orchestration: Option<OrchestrationDelta>,
     },
     Attempt {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<op_state_store::method_receipt::MethodOrigin>,
         operation_id: String,
         schema_hash: String,
         arguments_digest: String,
@@ -1347,14 +1349,14 @@ impl PersistentCore {
         scope: &StateScope,
         plugin: &str,
         path: &str,
-        redact_public: bool,
+        project_for_reader: bool,
     ) -> Result<Option<CommittedStateSnapshot>> {
-        self.snapshot_at(catalog, scope, plugin, path, redact_public).map(|(_, value)| value)
+        self.snapshot_at(catalog, scope, plugin, path, project_for_reader).map(|(_, value)| value)
     }
 
     // Keep the manifest generation even for an absent object. A deletion
     // must not be joined to the generation of a later, separate SHM read.
-    fn snapshot_at(&self, catalog: &Catalog, scope: &StateScope, plugin: &str, path: &str, redact_public: bool)
+    fn snapshot_at(&self, catalog: &Catalog, scope: &StateScope, plugin: &str, path: &str, project_for_reader: bool)
         -> Result<(u64, Option<CommittedStateSnapshot>)> {
         self.require_available()?;
         validate_scope(scope)?;
@@ -1415,11 +1417,20 @@ impl PersistentCore {
             }
         }
         let value = match scope {
-            StateScope::Public if redact_public => {
+            StateScope::Public if project_for_reader => {
                 let Some(public) = public_state(plugin, &schema, raw)? else {
                     return Ok((snapshot.generation, None));
                 };
                 public
+            }
+            StateScope::Private { .. } if project_for_reader && plugin == crate::ui_decision::PLUGIN => {
+                // Strip the exclusive confirmations selection before resolving
+                // an object path, hashing the view, or building a stream frame.
+                let mut visible = raw;
+                if let Some(fields) = visible.as_object_mut() {
+                    fields.remove(op_plugins::state_plugins::gemma_brain::workspace::UI_PROPOSALS_FIELD);
+                }
+                visible
             }
             _ => raw,
         };

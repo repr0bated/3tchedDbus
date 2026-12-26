@@ -253,13 +253,16 @@ pub(crate) fn turn_for_session(session: &str) -> Option<(Uuid, String)> {
 }
 
 /// Whether a running turn's tool calls may search vectors and embed text.
-/// `false` when no turn with this operation id runs here.
-pub(crate) fn semantic_search(operation: Uuid) -> bool {
+/// Absent when the turn ended, expired, or received a cancellation.
+pub(crate) fn turn_consent(operation: Uuid) -> Option<bool> {
     TURNS
         .lock()
         .ok()
-        .and_then(|turns| turns.get(&operation).map(|turn| turn.semantic_search))
-        .unwrap_or(false)
+        .and_then(|turns| {
+            let turn = turns.get(&operation)?;
+            (!*turn.cancel.borrow() && turn.touched.elapsed() < turn.lifetime)
+                .then_some(turn.semantic_search)
+        })
 }
 
 /// Cancel a running turn. `false` when no turn with this operation id runs.
@@ -378,11 +381,11 @@ mod tests {
         let off = Uuid::new_v4();
         let on_turn = open_turn(on, Duration::from_secs(6 * 60 * 60), true);
         let off_turn = open(off);
-        assert!(semantic_search(on));
-        assert!(!semantic_search(off));
+        assert_eq!(turn_consent(on), Some(true));
+        assert_eq!(turn_consent(off), Some(false));
         drop(on_turn);
         drop(off_turn);
-        assert!(!semantic_search(on));
+        assert_eq!(turn_consent(on), None);
     }
 
     #[tokio::test]

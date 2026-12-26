@@ -27,6 +27,7 @@ use crate::runtime::{Runtime, VerifiedCaller};
 
 const PROTOCOL: &str = "2024-11-05";
 const HEADER: &str = "x-opdbus-identity-mcp";
+const MCP_SESSION: &str = "mcp-session-id";
 const SECRETS_DIR: &str = "/etc/op-dbus/secrets";
 const SYSTEM_PROMPT: &str = "/etc/op-dbus/chatbot-system-prompt.md";
 const CATALOG_URI: &str = "opdbus://ui/catalog";
@@ -84,9 +85,10 @@ async fn handle(
     if !alias_filename(&alias) || !header_matches(&presented, &secret_bytes(&alias)) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    // The tracker can select a newer turn while this request is in flight.
-    // Only the same unambiguous chat turn can receive a design reference.
-    let forma_turn = forma::candidate(&alias);
+    // Capture before resolving the requester. The pinned gateway's HTTP MCP
+    // transport echoes the session ID it received from initialize. A delayed
+    // call from an earlier connection may never borrow the new turn.
+    let tool_turn = forma::ToolTurn::capture(&alias);
     let Some(scope) = resolve_scope(&runtime, &alias).await else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
@@ -105,15 +107,30 @@ async fn handle(
     // A notification (no id) has an empty JSON body. `initialized` is one.
     let notification = !request.get("id").is_some();
     let result = match method {
-        "initialize" => Ok(json!({
-            "protocolVersion": PROTOCOL,
-            "capabilities": { "tools": {}, "resources": {} },
-            "serverInfo": { "name": "opdbus-identity-mcp", "version": "1" },
-        })),
+        "initialize" => {
+            let mut response = json_response(json!({
+                "jsonrpc": "2.0", "id": id, "result": {
+                    "protocolVersion": PROTOCOL,
+                    "capabilities": { "tools": {}, "resources": {} },
+                    "serverInfo": { "name": "opdbus-identity-mcp", "version": "1" },
+                }
+            }));
+            if let Some(turn) = tool_turn
+                && requester_turn(&runtime, &scope, &turn).await.is_ok()
+            {
+                response.headers_mut().insert(MCP_SESSION, turn.operation.to_string().parse().expect("UUID is ASCII"));
+            }
+            return response;
+        }
         "notifications/initialized" => Ok(json!({})),
         "ping" => Ok(json!({})),
         "tools/list" => tools_list(&runtime, &scope.actor, &alias).await,
-        "tools/call" => tools_call(&runtime, &scope, &alias, &params, forma_turn).await,
+        "tools/call" => {
+            let mut session = headers.get_all(MCP_SESSION).iter();
+            let operation = session.next().and_then(|v| v.to_str().ok()).and_then(|v| Uuid::parse_str(v).ok());
+            let bound = tool_turn.filter(|turn| Some(turn.operation) == operation && session.next().is_none());
+            tools_call(&runtime, &scope, &alias, &params, bound).await
+        }
         "resources/list" => Ok(resources_list()),
         "resources/read" => resources_read(&runtime, &params).await,
         _ => Err(Fail::NotFound),
@@ -358,24 +375,22 @@ async fn session_caller(runtime: &Runtime, session: &str) -> Option<VerifiedCall
         .ok()
 }
 
-/// The one running chat turn among the scope's requesters. The owner's
-/// developer turn and the chatbot's own turn share the `control_plane` agent,
-/// so two at once cannot be told apart and the call is refused.
+/// Verify the captured operation against its exact tracked requester scope.
 async fn requester_turn(
     runtime: &Runtime,
     scope: &AliasScope,
-) -> Result<op_execution_tracker::ExecutionRecord, &'static str> {
-    let mut turns = Vec::new();
+    turn: &forma::ToolTurn,
+) -> Result<(), &'static str> {
+    let id = turn.operation.to_string();
+    let tool = format!("chat_sdk.{}", op_plugins::state_plugins::chat_sdk::TURN_METHOD);
     for requester in &scope.requesters {
-        if let Some(turn) = running_turn(runtime, requester).await {
-            turns.push(turn);
+        if runtime.tracker().running_as(&id, &tool, &requester.principal_id, &requester.session_id).await
+            && turn.is_current()
+        {
+            return Ok(());
         }
     }
-    match turns.len() {
-        0 => Err("no running chat turn"),
-        1 => Ok(turns.swap_remove(0)),
-        _ => Err("more than one running chat turn"),
-    }
+    Err("no unambiguous running chat turn for this agent")
 }
 
 /// A user identity's chat agent (every alias but the owner's mode agents)
@@ -574,7 +589,7 @@ async fn tools_call(
     scope: &AliasScope,
     alias: &str,
     params: &Value,
-    forma_turn: Option<Uuid>,
+    turn: Option<forma::ToolTurn>,
 ) -> Result<Value, Fail> {
     let caller = &scope.actor;
     let name = params
@@ -584,7 +599,13 @@ async fn tools_call(
     // A user's agent reaches its unlisted methods through `find_methods` and
     // `call_method`; the inner call then takes the same path as a listed tool.
     let bare = name.strip_prefix(&format!("id_{alias}__")).unwrap_or(name);
+    let Some(turn) = turn else {
+        return Ok(tool_error("no unambiguous running chat turn for this agent"));
+    };
     let (name, arguments) = if short_listing(alias) && bare == FIND_TOOL {
+        if let Err(reason) = requester_turn(runtime, scope, &turn).await {
+            return Ok(tool_error(reason));
+        }
         return find_methods(runtime, caller, params.get("arguments")).await;
     } else if short_listing(alias) && bare == CALL_TOOL {
         let outer = params.get("arguments").filter(|value| value.is_object());
@@ -606,18 +627,15 @@ async fn tools_call(
         Some(value) if value.is_object() => value.clone(),
         Some(_) => return Ok(tool_error("invalid arguments")),
     };
-    let turn = match requester_turn(runtime, scope).await {
-        Ok(turn) => turn,
-        Err(reason) => {
-            record_refusal(runtime, caller, &plugin, &method).await;
-            return Ok(tool_error(reason));
-        }
-    };
-    let parent = Uuid::parse_str(&turn.context.operation_id).map_err(|_| Fail::Internal)?;
+    if let Err(reason) = requester_turn(runtime, scope, &turn).await {
+        record_refusal(runtime, caller, &plugin, &method).await;
+        return Ok(tool_error(reason));
+    }
+    let parent = turn.operation;
     // Vector search and Voyage embeddings run only in a turn sent with
     // semantic search on (`chat_sdk.Turn` `semantic_search`).
-    if op_plugins::state_plugins::chat_sdk::semantic_search_method(&plugin, &method)
-        && !crate::chat_stream::semantic_search(parent)
+    if op_plugins::state_plugins::chat_sdk::requires_semantic_consent(&plugin, &method, &arguments)
+        && crate::chat_stream::turn_consent(parent) != Some(true)
     {
         record_refusal(runtime, caller, &plugin, &method).await;
         return Ok(tool_error("semantic search is off for this turn"));
@@ -637,7 +655,7 @@ async fn tools_call(
         }
     }
     match runtime
-        .call_mounted(caller.clone(), &plugin, &method, arguments, parent)
+        .call_mounted(caller.clone(), &plugin, &method, arguments, turn)
         .await
     {
         Ok(completed) => {
@@ -662,7 +680,7 @@ async fn tools_call(
                     | ("json_render", "list_components" | "get_component_schema" | "build_prompt_surface")
             );
             if recorded && rendering
-                && let Some(hint) = forma::guidance(alias, forma_turn, parent)
+                && let Some(hint) = forma::guidance(alias, parent)
                 && let Some(parts) = result["content"].as_array_mut()
             {
                 parts.push(json!({ "type": "text", "text": hint }));
@@ -699,25 +717,18 @@ pub(crate) async fn shell_command(
     let Some((bound, alias)) = crate::chat_stream::turn_for_session(session) else {
         return ShellReply::refused("no running chat turn for this session");
     };
+    let Some(turn) = forma::ToolTurn::capture(&alias).filter(|turn| turn.operation == bound) else {
+        return ShellReply::refused("no unambiguous running chat turn for this session");
+    };
     let Some(scope) = resolve_scope(runtime, &alias).await else {
         return ShellReply::refused("this agent acts for no identity");
     };
     let caller = &scope.actor;
-    let turn = match requester_turn(runtime, &scope).await {
-        Ok(turn) => turn,
-        Err(reason) => {
-            record_refusal(runtime, caller, SHELL_PLUGIN, SHELL_METHOD).await;
-            return ShellReply::refused(reason);
-        }
-    };
-    // The tracker's running turn must be the one this session was bound to.
-    let Ok(parent) = Uuid::parse_str(&turn.context.operation_id) else {
-        return ShellReply::refused("the running turn has no operation id");
-    };
-    if parent != bound {
+    if let Err(reason) = requester_turn(runtime, &scope, &turn).await {
         record_refusal(runtime, caller, SHELL_PLUGIN, SHELL_METHOD).await;
-        return ShellReply::refused("the running turn is not this session's turn");
+        return ShellReply::refused(reason);
     }
+    let parent = turn.operation;
     if command.trim().is_empty()
         || command.len() > SHELL_COMMAND_BYTES
         || command.contains('\0')
@@ -743,7 +754,7 @@ pub(crate) async fn shell_command(
         "command": ["/bin/sh", "-c", command],
     });
     match runtime
-        .call_mounted(caller.clone(), SHELL_PLUGIN, SHELL_METHOD, arguments, parent)
+        .call_mounted(caller.clone(), SHELL_PLUGIN, SHELL_METHOD, arguments, turn)
         .await
     {
         Ok(completed) => {
@@ -800,23 +811,6 @@ async fn granted_method(
         .is_some_and(|capability| {
             op_plugins::state_plugins::media_player::grants_admit(capability, |held| grants.contains(held))
         })
-}
-
-async fn running_turn(
-    runtime: &Runtime,
-    caller: &VerifiedCaller,
-) -> Option<op_execution_tracker::ExecutionRecord> {
-    runtime
-        .tracker()
-        .newest_running(
-            &caller.principal_id,
-            &caller.session_id,
-            &format!(
-                "chat_sdk.{}",
-                op_plugins::state_plugins::chat_sdk::TURN_METHOD
-            ),
-        )
-        .await
 }
 
 async fn record_refusal(runtime: &Runtime, caller: &VerifiedCaller, plugin: &str, method: &str) {

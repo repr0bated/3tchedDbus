@@ -11,6 +11,7 @@ use uuid::Uuid;
 #[derive(Default)]
 struct Agent {
     active: usize,
+    turn: Option<Uuid>,
     pending: Option<Uuid>,
 }
 
@@ -28,21 +29,43 @@ pub(super) fn chat(alias: &str, mode: ChatMode, operation: Uuid) -> Exchange<'_>
         | ChatMode::Accountability
         | ChatMode::NotebookLm => Some(operation),
     };
-    begin(alias, pending)
+    begin(alias, Some(operation), pending)
 }
 
 pub(super) fn exclude(alias: &str) -> Exchange<'_> {
-    begin(alias, None)
+    begin(alias, None, None)
 }
 
-fn begin(alias: &str, pending: Option<Uuid>) -> Exchange<'_> {
+fn begin(alias: &str, turn: Option<Uuid>, pending: Option<Uuid>) -> Exchange<'_> {
     if let Ok(mut agents) = AGENTS.lock() {
         let agent = agents.entry(alias.to_owned()).or_default();
         agent.active += 1;
-        // On overlap, withhold advice for both turns, even after one ends.
+        // The MCP transport has only the agent alias. Once exchanges overlap,
+        // neither may admit tools, even after one ends.
+        agent.turn = if agent.active == 1 { turn } else { None };
         agent.pending = if agent.active == 1 { pending } else { None };
     }
     Exchange(alias)
+}
+
+/// Captured at ingress, before any async lookup can select a later turn.
+#[derive(Clone)]
+pub(crate) struct ToolTurn {
+    alias: String,
+    pub(crate) operation: Uuid,
+}
+
+impl ToolTurn {
+    pub(crate) fn capture(alias: &str) -> Option<Self> {
+        let operation = AGENTS.lock().ok()?.get(alias)?.turn?;
+        Some(Self { alias: alias.to_owned(), operation })
+    }
+
+    pub(crate) fn is_current(&self) -> bool {
+        AGENTS.lock().ok().and_then(|agents| agents.get(&self.alias)?.turn)
+            == Some(self.operation)
+            && crate::chat_stream::turn_consent(self.operation).is_some()
+    }
 }
 
 impl Drop for Exchange<'_> {
@@ -57,16 +80,13 @@ impl Drop for Exchange<'_> {
     }
 }
 
-/// Capture before resolving the caller. A later turn cannot inherit a call.
-pub(crate) fn candidate(alias: &str) -> Option<Uuid> {
+#[cfg(test)]
+fn candidate(alias: &str) -> Option<Uuid> {
     AGENTS.lock().ok()?.get(alias)?.pending
 }
 
 /// Claim at most once, after a successful tracked rendering tool call.
-pub(crate) fn guidance(alias: &str, candidate: Option<Uuid>, parent: Uuid) -> Option<&'static str> {
-    if candidate? != parent {
-        return None;
-    }
+pub(crate) fn guidance(alias: &str, parent: Uuid) -> Option<&'static str> {
     let mut agents = AGENTS.lock().ok()?;
     let agent = agents.get_mut(alias)?;
     if agent.pending != Some(parent) {
@@ -85,10 +105,9 @@ mod tests {
         let alias = "forma_ordinary";
         let id = Uuid::new_v4();
         let _turn = chat(alias, ChatMode::Personal, id);
-        let call = candidate(alias);
-        assert_eq!(guidance(alias, call, Uuid::new_v4()), None);
-        assert_eq!(guidance(alias, call, id), Some(include_str!("forma-chat.md")));
-        assert_eq!(guidance(alias, call, id), None);
+        assert_eq!(guidance(alias, Uuid::new_v4()), None);
+        assert_eq!(guidance(alias, id), Some(include_str!("forma-chat.md")));
+        assert_eq!(guidance(alias, id), None);
     }
 
     #[test]
@@ -108,6 +127,6 @@ mod tests {
         let application = exclude(alias);
         assert_eq!(candidate(alias), None);
         drop(application);
-        assert_eq!(guidance(alias, Some(call), call), None);
+        assert_eq!(guidance(alias, call), None);
     }
 }

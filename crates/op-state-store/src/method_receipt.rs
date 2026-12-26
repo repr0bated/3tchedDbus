@@ -91,9 +91,17 @@ pub struct MethodReceiptRecovery {
     pub result_digest: Option<String>,
 }
 
+#[derive(Debug, Copy, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MethodOrigin {
+    SystemGraphAutoRefresh,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct MethodExecutionReceipt {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<MethodOrigin>,
     pub success: bool,
     pub operation_id: String,
     pub outcome: String,
@@ -210,6 +218,7 @@ mod tests {
 
     fn receipt() -> MethodExecutionReceipt {
         MethodExecutionReceipt {
+            origin: None,
             success: true,
             operation_id: "00000000-0000-4000-8000-000000000001".into(),
             outcome: "completed".into(),

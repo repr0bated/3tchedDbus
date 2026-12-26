@@ -251,7 +251,7 @@ async fn follow(ctx: &BackendContext<'_>, input: FollowInput) -> Result<Value, R
         .await
         .map_err(|error| RuntimeError::backend(error.into()))?
         .map_err(RuntimeError::backend)?;
-    if page.0.is_empty() && !wait.is_zero() {
+    if page.0.is_empty() && !wait.is_zero() && ctx.release_for_livelog_wait()? {
         let deadline = tokio::time::Instant::now() + wait;
         while page.0.is_empty() {
             match tokio::time::timeout_at(deadline, commits.recv()).await {

@@ -31,9 +31,9 @@ verified caller. Never mint a credential. Admission checks the chatbot's grant
 `cap.data.cozo.system-graph.refresh@v1` and records the receipt. Namespace
 `runtime:public`; an absent snapshot is revision 0.
 
-Requirement 4.2 (origin in the receipt) is met only in the log line
-(`origin="system_graph_auto_refresh"`) in V1: the call path has no origin
-field, and adding one is a receipt-format change left for later.
+The scheduler marks each mounted status or refresh call with its operation ID.
+The bridge records `system_graph_auto_refresh` in the durable attempt and
+its completion receipt. External requests cannot supply this marker.
 
 ## D3. Status
 `cozo.system_graph_status` already returns the namespace revision; the

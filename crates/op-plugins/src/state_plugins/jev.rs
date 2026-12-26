@@ -15,6 +15,7 @@ pub const PLUGIN_NAME: &str = "jev";
 
 static KIND: SdkCliKind = SdkCliKind {
     plugin_name: PLUGIN_NAME,
+    version: "1.0.0",
     env_var: "JEV_BIN",
     installed: "/usr/local/libexec/op-dbus/sdk/jev",
     commands: Commands::Declared(methods),

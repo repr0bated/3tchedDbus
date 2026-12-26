@@ -105,24 +105,26 @@ async fn refresh_as_chatbot(runtime: &Runtime) -> Result<u64> {
         .context("Malkovich has no committed container identity")?;
     // One retry after a revision conflict (requirement 3.1); nothing else is retried.
     for attempt in 0..2 {
+        let status_operation = Uuid::new_v4();
         let status = runtime
-            .call(
-                caller.clone(),
+            .invoke_container_bound(
+                &caller.for_system_graph_refresh(status_operation),
                 "cozo",
                 "system_graph_status",
                 json!({ "namespace": NAMESPACE }),
-                Uuid::new_v4(),
+                status_operation,
             )
             .await
             .map_err(|error| anyhow::anyhow!("system_graph_status: {error}"))?;
         let expected = current_revision(&status.result);
+        let refresh_operation = Uuid::new_v4();
         match runtime
-            .call(
-                caller.clone(),
+            .invoke_container_bound(
+                &caller.for_system_graph_refresh(refresh_operation),
                 "cozo",
                 "refresh_system_graph",
                 json!({ "expected_revision": expected }),
-                Uuid::new_v4(),
+                refresh_operation,
             )
             .await
         {
