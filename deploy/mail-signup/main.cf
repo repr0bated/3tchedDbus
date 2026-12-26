@@ -28,11 +28,11 @@ alias_database =
 mailbox_size_limit = 0
 biff = no
 
-# Only op-web on this host may hand over mail, only from the sign-up address,
-# one recipient at a time.
+# Only the private signup-submit service may relay. Postfix represents
+# UNIX socket peers as localhost; filesystem permissions admit the caller.
 mynetworks_style = host
 mynetworks = 127.0.0.1/32
-smtpd_relay_restrictions = permit_mynetworks, reject
+smtpd_relay_restrictions = reject
 smtpd_sender_restrictions =
     check_sender_access inline:{ { noreply@mail.3tched.com = permit_mynetworks } }
     reject

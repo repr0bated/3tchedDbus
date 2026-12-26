@@ -12,12 +12,60 @@ use lettre::{
     },
     transport::smtp::{
         authentication::Credentials,
-        client::{Tls, TlsParameters},
+        client::{AsyncSmtpConnection, AsyncTokioStream, Tls, TlsParameters},
+        extension::ClientId,
     },
 };
+use std::io;
+use std::net::SocketAddr;
+use std::pin::Pin;
+use std::task::{Context as TaskContext, Poll};
+use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::net::UnixStream;
 use tracing::info;
 
 use crate::retention::EmailRetention;
+
+const SIGNUP_SOCKET: &str = "/run/signup-mail/queue/private/signup-submit";
+
+/// Lettre's existing-stream interface also covers TCP transports.
+#[derive(Debug)]
+struct SignupSocket(UnixStream);
+
+impl AsyncRead for SignupSocket {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for SignupSocket {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.0).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.0).poll_shutdown(cx)
+    }
+}
+
+impl AsyncTokioStream for SignupSocket {
+    fn peer_addr(&self) -> io::Result<SocketAddr> {
+        Err(io::Error::new(io::ErrorKind::Unsupported, "UNIX socket has no IP address"))
+    }
+}
 
 /// Email configuration from environment
 #[derive(Debug, Clone)]
@@ -54,8 +102,7 @@ impl EmailConfig {
         })
     }
 
-    /// Mail can be sent when there is a sender, a link target and a mail
-    /// server: one on this host's loopback, or a remote one with credentials.
+    /// Mail can be sent via the host's private submission socket or an authenticated relay.
     pub fn is_configured(&self) -> bool {
         !self.smtp_host.is_empty()
             && !self.from_email.is_empty()
@@ -67,13 +114,14 @@ impl EmailConfig {
         !self.smtp_user.is_empty() && !self.smtp_pass.is_empty()
     }
 
-    /// The host's own Postfix: loopback only, so it takes no login and no TLS.
+    /// The legacy loopback setting selects Postfix's protected UNIX socket.
     fn is_local_relay(&self) -> bool {
-        self.smtp_host == "localhost"
+        let loopback = self.smtp_host == "localhost"
             || self
                 .smtp_host
                 .parse::<std::net::IpAddr>()
-                .is_ok_and(|ip| ip.is_loopback())
+                .is_ok_and(|ip| ip.is_loopback());
+        self.smtp_port == 2525 && loopback
     }
 
     /// Sign the message for the sender's own domain, so receiving servers can
@@ -175,15 +223,24 @@ impl EmailSender {
 
         self.config.sign(&mut email)?;
 
-        let builder =
-            AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&self.config.smtp_host)
-                .port(self.config.smtp_port);
-        let builder = if self.config.is_local_relay() {
-            builder
+        if self.config.is_local_relay() {
+            tokio::time::timeout(Duration::from_secs(60), async {
+                let socket = UnixStream::connect(SIGNUP_SOCKET).await?;
+                let mut smtp = AsyncSmtpConnection::connect_with_transport(
+                    Box::new(SignupSocket(socket)),
+                    &ClientId::default(),
+                )
+                .await?;
+                smtp.send(email.envelope(), &email.formatted()).await?;
+                Ok::<_, anyhow::Error>(())
+            })
+            .await
+            .context("sign-up SMTP submission timed out")??;
         } else {
             let tls = TlsParameters::new(self.config.smtp_host.clone())
                 .context("smtp tls parameters")?;
-            builder
+            let mailer = AsyncSmtpTransport::<Tokio1Executor>::builder_dangerous(&self.config.smtp_host)
+                .port(self.config.smtp_port)
                 .tls(if self.config.smtp_port == 465 {
                     Tls::Wrapper(tls)
                 } else {
@@ -193,15 +250,11 @@ impl EmailSender {
                     self.config.smtp_user.clone(),
                     self.config.smtp_pass.clone(),
                 ))
-        };
-        let mailer: AsyncSmtpTransport<Tokio1Executor> = builder.build();
-
-        mailer.send(email).await.with_context(|| {
-            format!(
-                "Failed to send email via {}:{}",
-                self.config.smtp_host, self.config.smtp_port
-            )
-        })?;
+                .build();
+            mailer.send(email).await.with_context(|| {
+                format!("Failed to send email via {}:{}", self.config.smtp_host, self.config.smtp_port)
+            })?;
+        }
 
         info!(
             "Sent magic link email to {} via {}:{}",

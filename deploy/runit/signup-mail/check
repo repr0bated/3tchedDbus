@@ -1,3 +1,6 @@
 #!/bin/sh
-# Ready when the loopback listener that op-web hands mail to exists.
-ss -Hltn 'sport = :2525' | grep -q '127\.0\.0\.1:2525'
+# Require a listening socket behind Postfix's owner-only queue directory.
+set -eu
+private=/run/signup-mail/queue/private
+[ ! -L "$private" ] && [ "$(stat -c '%U:%a' "$private")" = postfix:700 ] || exit 1
+ss -Hlx | awk -v path="$private/signup-submit" '$5 == path {found=1} END {exit !found}'

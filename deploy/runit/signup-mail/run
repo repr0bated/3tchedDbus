@@ -3,6 +3,14 @@
 # is created in memory on every start, so nothing survives a reboot.
 exec 2>&1
 set -eu
-install -d -m 0755 -o root -g root /run/signup-mail /run/signup-mail/queue
+install -d -m 0750 -o root -g postfix /run/signup-mail
+install -d -m 0755 -o root -g root /run/signup-mail/queue
 install -d -m 0700 -o postfix -g postfix /run/signup-mail/data
+# Refuse a stale master.cf that still admits local TCP clients.
+services=$(/usr/sbin/postconf -c /etc/postfix-signup -M)
+printf '%s\n' "$services" | awk '
+    $2 == "inet" {exit 1}
+    $1 == "signup-submit" && $2 == "unix" && $3 == "y" && $8 == "smtpd" {private_submit = 1}
+    END {if (!private_submit) exit 1}
+' || { echo "signup-mail: private submission configuration required" >&2; exit 78; }
 exec /usr/sbin/postfix -c /etc/postfix-signup start-fg
