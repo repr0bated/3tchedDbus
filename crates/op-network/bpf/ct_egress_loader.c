@@ -20,9 +20,8 @@
 // With a SOCKS5 proxy (the host's Xray egress client, OD-129; owner,
 // 2026-12-07), every dial is a SOCKS5 CONNECT to the original IPv4
 // destination through it. An unreachable proxy fails the dial; it never
-// falls back to a direct connection. Point the DNS upstream at the proxy's
-// DNS forwarder so lookups leave the same way. Without a proxy the helper
-// dials directly.
+// falls back to a direct connection. DNS uses the authenticated SOCKS path
+// with TCP framing. Without a proxy the helper dials directly.
 //
 // The guest needs no NIC, no route, no proxy variables and no in-guest
 // relay service: only /etc/resolv.conf pointing at 127.0.0.2 (directly,
@@ -34,6 +33,11 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/inet_diag.h>
+#include <linux/netlink.h>
+#include <linux/sock_diag.h>
+#include <netinet/tcp.h>
+#include <pwd.h>
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
@@ -41,6 +45,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/uio.h>
 #include <sys/wait.h>
@@ -58,6 +63,7 @@ static int upstream_port = 53;
 /* SOCKS5 proxy for every dial, network byte order; port 0 dials directly. */
 static uint32_t socks_ip;
 static uint16_t socks_port;
+static uid_t proxy_uid;
 
 /* ---------- small io helpers ---------- */
 static int read_all(int fd, void *buf, size_t n) {
@@ -70,12 +76,72 @@ static int write_all(int fd, const void *buf, size_t n) {
     while (n) { ssize_t r = write(fd, p, n); if (r <= 0) return -1; p += r; n -= (size_t)r; }
     return 0;
 }
-/* SOCKS5 CONNECT without authentication to one IPv4 destination over a
- * connected socket. ip/port in network byte order; 0 on success. */
+/* Query the kernel for the reverse established TCP socket. An impostor on
+ * the configured port must not receive the password or any guest traffic. */
+static int is_xray_peer(int fd) {
+    struct sockaddr_in local, peer;
+    socklen_t len = sizeof local;
+    if (getsockname(fd, (void *)&local, &len) || getpeername(fd, (void *)&peer, &len))
+        return 0;
+    int diag = socket(AF_NETLINK, SOCK_RAW | SOCK_CLOEXEC, NETLINK_SOCK_DIAG);
+    if (diag < 0) return 0;
+    struct sockaddr_nl kernel = { .nl_family = AF_NETLINK };
+    struct {
+        struct nlmsghdr header;
+        struct inet_diag_req_v2 query;
+    } msg = {
+        .header = { .nlmsg_len = NLMSG_LENGTH(sizeof(struct inet_diag_req_v2)),
+                    .nlmsg_type = SOCK_DIAG_BY_FAMILY, .nlmsg_flags = NLM_F_REQUEST, .nlmsg_seq = 1 },
+        .query = { .sdiag_family = AF_INET, .sdiag_protocol = IPPROTO_TCP,
+                   .idiag_states = 1U << TCP_ESTABLISHED,
+                   .id = { .idiag_sport = peer.sin_port, .idiag_dport = local.sin_port,
+                           .idiag_src = { peer.sin_addr.s_addr }, .idiag_dst = { local.sin_addr.s_addr },
+                           .idiag_cookie = { INET_DIAG_NOCOOKIE, INET_DIAG_NOCOOKIE } } }
+    };
+    union { struct nlmsghdr header; unsigned char data[4096]; } reply;
+    struct timeval timeout = { .tv_sec = 2 };
+    int valid = 0;
+    if (!setsockopt(diag, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout) &&
+        sendto(diag, &msg, sizeof msg, 0, (void *)&kernel, sizeof kernel) == sizeof msg) {
+        struct sockaddr_nl source = {0};
+        socklen_t size = sizeof source;
+        ssize_t got = recvfrom(diag, &reply, sizeof reply, 0, (void *)&source, &size);
+        if (got >= (ssize_t)NLMSG_LENGTH(sizeof(struct inet_diag_msg)) && source.nl_pid == 0 &&
+            NLMSG_OK(&reply.header, got) && reply.header.nlmsg_type == SOCK_DIAG_BY_FAMILY &&
+            reply.header.nlmsg_seq == 1 && NLMSG_PAYLOAD(&reply.header, 0) >= sizeof(struct inet_diag_msg)) {
+            const struct inet_diag_msg *found = NLMSG_DATA(&reply.header);
+            valid = found->idiag_uid == proxy_uid && found->idiag_state == TCP_ESTABLISHED &&
+                    found->idiag_family == AF_INET && found->id.idiag_sport == peer.sin_port &&
+                    found->id.idiag_dport == local.sin_port &&
+                    found->id.idiag_src[0] == peer.sin_addr.s_addr &&
+                    found->id.idiag_dst[0] == local.sin_addr.s_addr;
+        }
+    }
+    close(diag);
+    return valid;
+}
+
+static int socks_login(int s) {
+    unsigned char greet[] = {5, 1, 2}, response[2];
+    if (!is_xray_peer(s) || write_all(s, greet, sizeof greet) || read_all(s, response, 2) ||
+        response[0] != 5 || response[1] != 2) return -1;
+    unsigned char login[9 + 64] = {1, 6, 'l','o','a','d','e','r', 64};
+    int key = open("/etc/op-dbus/secrets/xray-egress-socks-password",
+                   O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (key < 0) return -1;
+    struct stat st;
+    int ok = !fstat(key, &st) && S_ISREG(st.st_mode) && st.st_uid == 0 &&
+             (st.st_mode & 0777) == 0600 && (st.st_size == 64 || st.st_size == 65) &&
+             read_all(key, login + 9, 64) == 0;
+    close(key);
+    int sent = ok && write_all(s, login, sizeof login) == 0;
+    explicit_bzero(login, sizeof login);
+    return sent && !read_all(s, response, 2) && response[0] == 1 && response[1] == 0 ? 0 : -1;
+}
+
+/* SOCKS5 CONNECT to one IPv4 destination over the verified service socket. */
 static int socks5_connect(int s, uint32_t ip, uint16_t port) {
-    unsigned char greet[3] = { 5, 1, 0 }, choice[2];
-    if (write_all(s, greet, sizeof greet) || read_all(s, choice, sizeof choice) ||
-        choice[0] != 5 || choice[1] != 0) return -1;
+    if (socks_login(s)) return -1;
     unsigned char req[10] = { 5, 1, 0, 1 };
     memcpy(req + 4, &ip, 4); memcpy(req + 8, &port, 2);
     if (write_all(s, req, sizeof req)) return -1;
@@ -116,28 +182,64 @@ static int dns_chan = -1, egress_chan = -1;
 static pthread_mutex_t dns_chan_wr = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t egress_chan_wr = PTHREAD_MUTEX_INITIALIZER;
 
+/* SO_SNDTIMEO bounds the blocking connect. Clear handshake timeouts
+ * before passing an established data socket to the guest relay. */
+static int dial_target(uint32_t ip, uint16_t port) {
+    int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -1;
+    struct sockaddr_in to = { .sin_family = AF_INET, .sin_port = socks_port ? socks_port : port,
+                              .sin_addr.s_addr = socks_port ? socks_ip : ip };
+    struct timeval limit = { .tv_sec = 10 }, none = {0};
+    if (setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit) ||
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit) ||
+        connect(fd, (void *)&to, sizeof to) || (socks_port && socks5_connect(fd, ip, port)) ||
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &none, sizeof none) ||
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &none, sizeof none)) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
 struct dns_req { uint32_t id; uint16_t len; unsigned char payload[MAX_DNS]; };
+static ssize_t resolve_dns(const struct dns_req *req, unsigned char *response) {
+    struct sockaddr_in up = { .sin_family = AF_INET, .sin_port = htons((uint16_t)upstream_port) };
+    if (inet_pton(AF_INET, upstream_dns, &up.sin_addr) != 1 ||
+        (socks_port && ip_blocked(ntohl(up.sin_addr.s_addr)))) return -1;
+    int fd = socks_port ? dial_target(up.sin_addr.s_addr, up.sin_port) :
+                          socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return -1;
+    struct timeval timeout = { .tv_sec = 5 };
+    ssize_t count = -1;
+    if (!setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout) &&
+        !setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout)) {
+        if (socks_port) {
+            uint16_t length = htons(req->len);
+            if (!write_all(fd, &length, 2) && !write_all(fd, req->payload, req->len) &&
+                !read_all(fd, &length, 2) && ntohs(length) <= MAX_DNS &&
+                !read_all(fd, response, ntohs(length))) count = ntohs(length);
+        } else if (!connect(fd, (void *)&up, sizeof up) &&
+                   send(fd, req->payload, req->len, 0) == req->len) {
+            count = recv(fd, response, MAX_DNS, 0);
+        }
+    }
+    close(fd);
+    return count;
+}
+
 static void *dns_query_run(void *arg) {
     struct dns_req *req = arg;
-    int s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-    if (s >= 0) {
-        struct timeval tv = { .tv_sec = 5 };
-        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-        struct sockaddr_in up = { .sin_family = AF_INET, .sin_port = htons((uint16_t)upstream_port) };
-        if (inet_pton(AF_INET, upstream_dns, &up.sin_addr) == 1 &&
-            sendto(s, req->payload, req->len, 0, (void *)&up, sizeof up) >= 0) {
-            unsigned char resp[MAX_DNS];
-            ssize_t n = recv(s, resp, sizeof resp, 0);
-            if (n > 0) {
-                unsigned char hdr[6];
-                uint32_t nid = htonl(req->id); uint16_t nlen = htons((uint16_t)n);
-                memcpy(hdr, &nid, 4); memcpy(hdr + 4, &nlen, 2);
-                pthread_mutex_lock(&dns_chan_wr);
-                if (write_all(dns_chan, hdr, 6) == 0) write_all(dns_chan, resp, (size_t)n);
-                pthread_mutex_unlock(&dns_chan_wr);
-            }
-        }
-        close(s);
+    unsigned char response[MAX_DNS];
+    ssize_t count = resolve_dns(req, response);
+    if (count > 0) {
+        unsigned char hdr[6];
+        uint32_t id = htonl(req->id);
+        uint16_t len = htons((uint16_t)count);
+        memcpy(hdr, &id, 4);
+        memcpy(hdr + 4, &len, 2);
+        pthread_mutex_lock(&dns_chan_wr);
+        if (!write_all(dns_chan, hdr, sizeof hdr)) write_all(dns_chan, response, (size_t)count);
+        pthread_mutex_unlock(&dns_chan_wr);
     }
     free(req);
     return NULL;
@@ -164,36 +266,7 @@ static void *host_dns_loop(void *unused) {
 struct dial_req { uint32_t id; uint32_t ip; uint16_t port; }; /* ip/port network order */
 static void *dial_run(void *arg) {
     struct dial_req *req = arg;
-    int out = -1;
-    uint32_t ip = ntohl(req->ip);
-    if (!ip_blocked(ip)) {
-        out = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
-        if (out >= 0) {
-            int flags = fcntl(out, F_GETFL, 0);
-            fcntl(out, F_SETFL, flags | O_NONBLOCK);
-            /* the proxy when one is configured, else the destination itself */
-            struct sockaddr_in sa = { .sin_family = AF_INET,
-                                      .sin_port = socks_port ? socks_port : req->port,
-                                      .sin_addr.s_addr = socks_port ? socks_ip : req->ip };
-            int rc = connect(out, (void *)&sa, sizeof sa);
-            if (rc < 0 && errno == EINPROGRESS) {
-                fd_set wf; FD_ZERO(&wf); FD_SET(out, &wf);
-                struct timeval tv = { .tv_sec = 10 };
-                rc = select(out + 1, NULL, &wf, NULL, &tv) > 0 ? 0 : -1;
-                if (rc == 0) { int err = 0; socklen_t el = sizeof err; getsockopt(out, SOL_SOCKET, SO_ERROR, &err, &el); if (err) rc = -1; }
-            }
-            if (rc == 0) fcntl(out, F_SETFL, flags);
-            if (rc == 0 && socks_port) {
-                struct timeval tv = { .tv_sec = 10 }, none = { 0 };
-                setsockopt(out, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-                setsockopt(out, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-                rc = socks5_connect(out, req->ip, req->port);
-                setsockopt(out, SOL_SOCKET, SO_RCVTIMEO, &none, sizeof none);
-                setsockopt(out, SOL_SOCKET, SO_SNDTIMEO, &none, sizeof none);
-            }
-            if (rc < 0) { close(out); out = -1; }
-        }
-    }
+    int out = ip_blocked(ntohl(req->ip)) ? -1 : dial_target(req->ip, req->port);
     /* reply: one datagram [id][status], fd attached on success */
     unsigned char msg[5];
     uint32_t nid = htonl(req->id); memcpy(msg, &nid, 4); msg[4] = out >= 0 ? 0 : 1;
@@ -523,6 +596,12 @@ int main(int argc, char **argv) {
         }
         memcpy(host, argv[3], l); host[l] = 0;
         if (inet_pton(AF_INET, host, &a) != 1) { fprintf(stderr, "ct-egress-bpf: SOCKS5 proxy must be ipv4:port\n"); return 2; }
+        struct passwd *account = getpwnam("xray-egress");
+        if (!account || !account->pw_uid || (ntohl(a.s_addr) >> 24) != 127) {
+            fprintf(stderr, "ct-egress-bpf: proxy requires the local Xray account and a loopback address\n");
+            return 2;
+        }
+        proxy_uid = account->pw_uid;
         socks_ip = a.s_addr; socks_port = htons((uint16_t)p);
     }
     signal(SIGPIPE, SIG_IGN);

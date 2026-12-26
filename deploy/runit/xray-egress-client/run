@@ -2,12 +2,11 @@
 # xray-egress-client — VLESS/REALITY client to the production egress VPS
 # (OD-129; owner, 2026-12-07: container egress through Xray, the client runs
 # directly on the host). ct-egress-bpf dials container TCP through the SOCKS
-# inbound (CT_EGRESS_SOCKS) and sends container DNS through the forwarder
-# (CT_EGRESS_DNS). The host's own traffic keeps its routes.
+# inbound (CT_EGRESS_SOCKS), including TCP DNS to the production resolver.
 #
 # Settings are one file each under /etc/op-dbus/env, credentials one file
 # each under /etc/op-dbus/secrets. The config is rendered to Xray's stdin and
-# never written to disk; Xray runs as nobody. `run check` validates the
+# never written to disk; Xray runs as its dedicated service user. `run check` validates the
 # rendered config without starting the client.
 set -eu
 exec 2>&1
@@ -15,24 +14,24 @@ env_dir=/etc/op-dbus/env
 secret_dir=/etc/op-dbus/secrets
 
 setting() {
-    [ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %u:%a "$1")" = 0:600 ] || {
+    [ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %u:%g:%a "$1")" = 0:0:600 ] || {
         echo "xray-egress-client: missing or unsafe $1"
         exit 78
     }
     cat "$1"
 }
 listen_of() {
-    case $1 in
-        127.*:[0-9]*) ;;
-        *) echo "xray-egress-client: $2 must be a loopback host:port"; exit 78 ;;
-    esac
+    printf '%s\n' "$1" | awk -F '[.:]' '
+        NF == 5 && $1 == "127" {
+            for (i=1; i<=5; ++i) if ($i !~ /^(0|[1-9][0-9]*)$/ || $i > (i==5 ? 65535 : 255)) exit 1
+            if ($5 > 0) ok=1
+        } END { exit !ok }' || { echo "xray-egress-client: invalid $2 endpoint"; exit 78; }
 }
 
 server=$(setting "$env_dir/XRAY_EGRESS_SERVER")
 server_name=$(setting "$env_dir/XRAY_EGRESS_SERVER_NAME")
 public_key=$(setting "$env_dir/XRAY_EGRESS_PUBLIC_KEY")
 socks=$(setting "$env_dir/CT_EGRESS_SOCKS")
-dns=$(setting "$env_dir/CT_EGRESS_DNS")
 uuid=$(setting "$secret_dir/xray-egress-uuid")
 short_id=$(setting "$secret_dir/xray-egress-short-id")
 
@@ -45,10 +44,40 @@ case $uuid in ????????-????-????-????-????????????) ;; *) echo "xray-egress-clie
 case $uuid in *[!0-9a-f-]*) echo "xray-egress-client: client id is not a UUID"; exit 78 ;; esac
 case $short_id in *[!0-9a-f]*|'') echo "xray-egress-client: short id is not hex"; exit 78 ;; esac
 listen_of "$socks" CT_EGRESS_SOCKS
-listen_of "$dns" CT_EGRESS_DNS
 
 mode=run
 [ "${1:-}" = check ] && mode=check
+
+# Only the egress service may own the server socket that receives the
+# loader's password. The other Xray services run under a separate UID.
+if [ "$mode" = run ] && ! id -u xray-egress >/dev/null 2>&1; then
+    useradd --system --user-group --no-create-home --home-dir /nonexistent \
+        --shell /usr/bin/nologin xray-egress
+fi
+if [ "$mode" = run ]; then
+    service_uid=$(id -u xray-egress)
+    [ "$service_uid" != 0 ] && [ "$service_uid" != "$(id -u xray 2>/dev/null || true)" ] || exit 78
+fi
+
+# Install a host-local SOCKS credential exactly once, without replacing an
+# existing credential on restart or exposing it in process arguments.
+password_file=$secret_dir/xray-egress-socks-password
+if [ "$mode" = run ] && [ ! -e "$password_file" ]; then
+    umask 077
+    tmp=$(mktemp "$secret_dir/.xray-egress.XXXXXXXX")
+    trap 'rm -f -- "$tmp"' EXIT
+    openssl rand -hex 32 >"$tmp"
+    ln -T -- "$tmp" "$password_file" || [ -f "$password_file" ]
+    rm -f -- "$tmp"
+    trap - EXIT
+fi
+if [ "$mode" = check ] && [ ! -e "$password_file" ] && [ ! -L "$password_file" ]; then
+    password=$(openssl rand -hex 32)
+else
+    password=$(setting "$password_file")
+fi
+case $password in *[!0-9a-f]*|'') exit 78 ;; esac
+[ "${#password}" = 64 ] || exit 78
 
 render() {
     cat <<EOF
@@ -60,14 +89,7 @@ render() {
       "listen": "${socks%:*}",
       "port": ${socks##*:},
       "protocol": "socks",
-      "settings": { "auth": "noauth", "udp": false }
-    },
-    {
-      "tag": "ct-dns",
-      "listen": "${dns%:*}",
-      "port": ${dns##*:},
-      "protocol": "dokodemo-door",
-      "settings": { "address": "1.1.1.1", "port": 53, "network": "tcp,udp" }
+      "settings": { "auth": "password", "accounts": [{ "user": "loader", "pass": "$password" }], "udp": false }
     }
   ],
   "outbounds": [
@@ -109,7 +131,7 @@ render() {
         ],
         "outboundTag": "blocked"
       },
-      { "type": "field", "inboundTag": ["ct-socks", "ct-dns"], "outboundTag": "egress-vps" }
+      { "type": "field", "inboundTag": ["ct-socks"], "outboundTag": "egress-vps" }
     ]
   }
 }
@@ -120,11 +142,11 @@ EOF
 # config on a here-document rather than at the end of a pipeline.
 config=$(render)
 if [ "$mode" = check ]; then
-    exec chpst -u nobody /usr/local/bin/xray run -test -config stdin: <<EOF
+    exec /usr/local/bin/xray run -test -config stdin: <<EOF
 $config
 EOF
 fi
-echo "xray-egress-client: socks $socks, dns $dns -> $server:443 (REALITY, $server_name)"
-exec chpst -u nobody /usr/local/bin/xray run -config stdin: <<EOF
+echo "xray-egress-client: private SOCKS submission on $socks"
+exec chpst -u xray-egress:xray-egress /usr/local/bin/xray run -config stdin: <<EOF
 $config
 EOF
