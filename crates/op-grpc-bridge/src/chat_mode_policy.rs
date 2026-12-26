@@ -273,6 +273,14 @@ pub(crate) fn mode_label(mode: ChatMode, kind: SessionKind) -> &'static str {
     }
 }
 
+pub(crate) fn context_output(
+    context: ResolvedChatContext, grants: &BTreeSet<String>, kind: SessionKind,
+) -> op_plugins::state_plugins::project::GetContextOutput {
+    let allowed_modes = allowed_modes(grants, kind);
+    let mode_labels = allowed_modes.iter().map(|&mode| (mode, mode_label(mode, kind).into())).collect();
+    op_plugins::state_plugins::project::GetContextOutput { context, allowed_modes, mode_labels }
+}
+
 fn names_personal(value: Option<&Value>, personal_root: &str) -> bool {
     value.and_then(Value::as_str).is_some_and(|namespace| {
         namespace == personal_root

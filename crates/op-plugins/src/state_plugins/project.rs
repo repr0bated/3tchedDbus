@@ -6,12 +6,12 @@ use op_state::{ApplyResult, Checkpoint, PluginCapabilities, StateDiff, StatePlug
 use op_state_store::{CapabilityDecl, PluginSchema, SideEffect};
 use serde::{Deserialize, Serialize};
 use simd_json::OwnedValue;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::plugin_scaffold_helpers::method_decl_from_schemars_with_output;
 
 #[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
 )]
 #[serde(rename_all = "snake_case")]
 pub enum ChatMode {
@@ -406,6 +406,9 @@ pub struct GetContextOutput {
     pub context: ResolvedChatContext,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub allowed_modes: Vec<ChatMode>,
+    /// Labels from the same identity policy that admits each mode.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mode_labels: BTreeMap<ChatMode, String>,
 }
 
 pub struct ProjectPlugin;

@@ -263,12 +263,9 @@ async fn dispatch_owned(
     }
     if method == "get_context" {
         let _: GetContextInput = serde_json::from_value(args.clone())?;
-        // The Models surface (picker) offers exactly what admission allows.
         let kind = session_kind_for(engine, &session).await?;
-        let context = op_plugins::state_plugins::project::GetContextOutput {
-            allowed_modes: crate::chat_mode_policy::allowed_modes(&grants, kind),
-            context: current_chat_context(engine, &session, &grants).await?,
-        };
+        let context = current_chat_context(engine, &session, &grants).await?;
+        let context = crate::chat_mode_policy::context_output(context, &grants, kind);
         return Ok(serde_json::to_value(context)?);
     }
     if method == "list" {
