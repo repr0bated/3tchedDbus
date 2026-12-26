@@ -12,20 +12,28 @@
 mode=${1:-check}
 write_metadata() {
   [ -f "$SEED_DIR/metadata.yaml" ] && return 0
+  seed_path "$SEED_DIR/metadata.yaml"
+  guest_release "$SEED_DIR/rootfs"
+  os=$(guest_release_field ID)
+  version=$(guest_release_field VERSION_ID)
+  case $os in ''|*[!a-z0-9._-]*) fail 'invalid guest OS ID';; esac
+  case $version in *[!A-Za-z0-9._-]*) fail 'invalid guest release';; esac
   cat >"$SEED_DIR/metadata.yaml" <<M
 architecture: x86_64
 creation_date: $(date +%s)
 properties:
   description: op-dbus identity seed ($SEED_NAME)
-  os: $(. "$SEED_DIR/rootfs/etc/os-release"; echo "$ID")
-  release: $(. "$SEED_DIR/rootfs/etc/os-release"; echo "${VERSION_ID:-unknown}")
+  os: "$os"
+  release: "${version:-unknown}"
 M
 }
 case $mode in
 check)
   [ -d "$SEED_DIR/rootfs" ] || fail "no seed at $SEED_DIR; use receive|image|debootstrap"
   echo "seed $SEED_DIR ro=$(btrfs property get -ts "$SEED_DIR" ro | cut -d= -f2)"
-  . "$SEED_DIR/rootfs/etc/os-release"; echo "os: $PRETTY_NAME  init: $(readlink "$SEED_DIR/rootfs/sbin/init" || echo none)" ;;
+  guest_release "$SEED_DIR/rootfs"
+  pretty_name=$(guest_release_field PRETTY_NAME)
+  printf 'os: %s  init: %s\n' "$pretty_name" "$(readlink "$SEED_DIR/rootfs/sbin/init" || echo none)" ;;
 receive)
   [ -e "$SEED_DIR" ] && fail "$SEED_DIR exists; pick another SEED_NAME"
   f=${2:?send file}; tmp=$POOL_DIR/images/.recv-$STAMP; mkdir "$tmp"
