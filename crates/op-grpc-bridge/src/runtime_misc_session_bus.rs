@@ -1,5 +1,11 @@
 //! Observe only the bus belonging to the caller's verified runtime disk.
-use std::{path::Path, time::Duration};
+use std::{
+    fs::{File, OpenOptions},
+    io,
+    os::fd::AsRawFd,
+    os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt},
+    time::Duration,
+};
 use anyhow::{Context, Result, ensure};
 use op_plugins::state_plugins::session_bus::{
     GetBusStateInput, GetNameOwnerInput, IntrospectObjectInput, IntrospectObjectOutput,
@@ -24,6 +30,29 @@ pub(super) async fn dispatch(
     Ok(super::private_result(ctx, value, state))
 }
 
+async fn connect_private_bus(label: &str) -> io::Result<UnixStream> {
+    let mut parent = File::open("/run")?;
+    for component in ["opdbus", "ct", label] {
+        parent = OpenOptions::new().read(true)
+            .custom_flags(libc::O_PATH | libc::O_NOFOLLOW | libc::O_DIRECTORY)
+            .open(format!("/proc/self/fd/{}/{component}", parent.as_raw_fd()))?;
+        let metadata = parent.metadata()?;
+        if metadata.uid() != 0 || metadata.mode() & 0o022 != 0 {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "unsafe session bus directory"));
+        }
+    }
+    let socket = OpenOptions::new().read(true)
+        .custom_flags(libc::O_PATH | libc::O_NOFOLLOW)
+        .open(format!("/proc/self/fd/{}/session-bus.sock", parent.as_raw_fd()))?;
+    let metadata = socket.metadata()?;
+    if !metadata.file_type().is_socket() || metadata.uid() != 0 || metadata.nlink() != 1 {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "unsafe session bus socket"));
+    }
+    // Linux resolves this magic link to the held socket inode even if the
+    // container replaces the directory entry during connect.
+    UnixStream::connect(format!("/proc/self/fd/{}", socket.as_raw_fd())).await
+}
+
 async fn observe(ctx: &BackendContext<'_>, method: &str, args: &Value) -> Result<Value> {
     let address = op_plugins::state_plugins::session_bus::default_address();
     ensure!(args.get("address").is_none_or(|a| a.as_str() == Some(address.as_str())), "foreign bus address");
@@ -31,8 +60,7 @@ async fn observe(ctx: &BackendContext<'_>, method: &str, args: &Value) -> Result
         crate::runtime_fuse::runtime_directory(ctx.runtime, &ctx.caller.session_id).await?;
     ensure!(!label.is_empty() && label.bytes().all(|c| c.is_ascii_alphanumeric()
         || matches!(c, b'_' | b'-')), "invalid runtime component");
-    let path = Path::new("/run/opdbus/ct").join(label).join("session-bus.sock");
-    let stream = match UnixStream::connect(&path).await {
+    let stream = match connect_private_bus(&label).await {
         Ok(stream) => stream,
         Err(e) if method == "get_state" && matches!(e.kind(),
             std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused) => {

@@ -54,11 +54,22 @@ runtime_children() {
 	in_directory tunnel 755 :
 	in_directory tunnel-browser 755 :
 }
+prepare_runtime() {
+	(cd /run/opdbus/ct && in_directory "$1" 755 runtime_children)
+	(cd /run/opdbus/shm && in_directory "$1" 1777 in_directory opdbus 755 in_directory plugin-blobs 755 :)
+}
 for c in /var/lib/incus/containers/*; do
 	[ -e "$c" ] || [ -L "$c" ] || continue
 	n=${c##*/}
-	(cd /run/opdbus/ct && in_directory "$n" 755 runtime_children)
-	(cd /run/opdbus/shm && in_directory "$n" 1777 in_directory opdbus 755 in_directory plugin-blobs 755 :)
+	prepare_runtime "$n"
+	# Stage 1 precedes the Incus storage pool and Cozo. Prepare only the
+	# empty bind sources. The bridge checks the committed rename and native
+	# device owner before it projects anything into the retained directory.
+	case "$n" in
+		Malkovich|3tchedCockpitBot)
+			old=/var/lib/incus/containers/3tchedChatbot
+			if [ ! -e "$old" ] && [ ! -L "$old" ]; then
+				prepare_runtime 3tchedChatbot
+			fi ;;
+	esac
 done
-# Per-container dirs above already use the current Incus names (Malkovich,
-# not its historical 3tchedChatbot label); no historical dirs are recreated.

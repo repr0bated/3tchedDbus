@@ -260,7 +260,7 @@ pub(in crate::runtime_identity_owner) async fn execute(
     // The durable intent consumes permission even if the outer task is
     // interrupted during sync. There is no replay path, even for complete.
     let (journal, fresh) =
-        tokio::task::spawn_blocking(move || cozo.reserve_container_exec(request)).await??;
+        tokio::task::spawn_blocking(move || cozo.reserve_gnoppix_crd_retirement(request)).await??;
     ensure!(fresh, "retirement already consumed; inspect the original receipt");
     store.mark_effect();
     let recheck = async || {

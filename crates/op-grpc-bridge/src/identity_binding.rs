@@ -3,13 +3,14 @@ use op_plugins::state_plugins::identity_sled::ContainerIdentitySled;
 use op_plugins::state_plugins::incus::IncusInstance;
 
 pub(crate) const RESERVED_CHATBOT_CONTAINER: &str = op_cozo_store::CONTROL_PLANE_NATIVE_NAME;
+pub(crate) const ORIGINAL_CHATBOT_RUNTIME: &str = "3tchedChatbot";
 
 /// Protect installed bindings and validate historical provenance. Never use
 /// these labels for lookup, identity admission or new native reservations.
 pub(crate) fn retained_chatbot_name(name: &str) -> bool {
     matches!(
         name,
-        "3tchedChatbot" | op_cozo_store::HISTORICAL_CONTROL_PLANE_NATIVE_NAME | RESERVED_CHATBOT_CONTAINER
+        ORIGINAL_CHATBOT_RUNTIME | op_cozo_store::HISTORICAL_CONTROL_PLANE_NATIVE_NAME | RESERVED_CHATBOT_CONTAINER
     )
 }
 

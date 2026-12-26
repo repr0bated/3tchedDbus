@@ -24,6 +24,20 @@ pub struct ContainerExecJournal {
     pub request: ContainerExecRequest,
     pub phase: String,
     pub result_json: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scope: Option<ExecScope>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+enum ExecScope {
+    GnoppixCrdRetirement,
+}
+
+fn storage_key(operation: &str, scope: Option<ExecScope>) -> String {
+    match scope {
+        None => operation.to_owned(),
+        Some(ExecScope::GnoppixCrdRetirement) => format!("retire_gnoppix_crd:{operation}"),
+    }
 }
 
 fn validate(request: &ContainerExecRequest) -> std::result::Result<(), CozoError> {
@@ -66,18 +80,19 @@ fn validate(request: &ContainerExecRequest) -> std::result::Result<(), CozoError
 fn read(
     tx: &MultiTransaction,
     operation: &str,
+    scope: Option<ExecScope>,
 ) -> std::result::Result<Option<ContainerExecJournal>, CozoError> {
     let rows = query(
         tx,
         "?[document] := *identity_container_execs{operation_id,document}, operation_id = $op",
-        BTreeMap::from([("op".into(), DataValue::Str(operation.into()))]),
+        BTreeMap::from([("op".into(), DataValue::Str(storage_key(operation, scope).into()))]),
     )?;
     match rows.rows.as_slice() {
         [] => Ok(None),
         [row] => {
             let journal: ContainerExecJournal = serde_json::from_str(&string(row, 0)?)?;
             validate(&journal.request)?;
-            if journal.request.operation_id != operation
+            if journal.request.operation_id != operation || journal.scope != scope
                 || !matches!(journal.phase.as_str(), "intent" | "complete" | "unknown")
                 || (journal.phase == "intent") != journal.result_json.is_empty()
             {
@@ -99,7 +114,7 @@ fn put(
         BTreeMap::from([
             (
                 "op".into(),
-                DataValue::Str(journal.request.operation_id.as_str().into()),
+                DataValue::Str(storage_key(&journal.request.operation_id, journal.scope).into()),
             ),
             (
                 "doc".into(),
@@ -116,13 +131,28 @@ impl CozoGraphShuttle {
         &self,
         request: ContainerExecRequest,
     ) -> std::result::Result<(ContainerExecJournal, bool), CozoError> {
+        self.reserve_scoped_exec(request, None)
+    }
+
+    pub fn reserve_gnoppix_crd_retirement(
+        &self,
+        request: ContainerExecRequest,
+    ) -> std::result::Result<(ContainerExecJournal, bool), CozoError> {
+        self.reserve_scoped_exec(request, Some(ExecScope::GnoppixCrdRetirement))
+    }
+
+    fn reserve_scoped_exec(
+        &self,
+        request: ContainerExecRequest,
+        scope: Option<ExecScope>,
+    ) -> std::result::Result<(ContainerExecJournal, bool), CozoError> {
         validate(&request)?;
         let _guard = self
             .identity_transaction
             .lock()
             .map_err(|_| err("identity owner poisoned"))?;
         let tx = self.db.multi_transaction(true);
-        if let Some(journal) = read(&tx, &request.operation_id)? {
+        if let Some(journal) = read(&tx, &request.operation_id, scope)? {
             if journal.request != request {
                 return Err(err(
                     "guest operation reused with different caller, UUID, source or argv",
@@ -130,6 +160,20 @@ impl CozoGraphShuttle {
             }
             commit_checked(&tx)?;
             return Ok((journal, false));
+        }
+        let mut reserve_legacy_key = false;
+        if scope.is_some() {
+            if let Some(legacy) = read(&tx, &request.operation_id, None)? {
+                // Ordinary exec serialized the typed input with both IDs.
+                // Retirement serialized only its fixed command. A legacy
+                // maintenance intent remains spent, including unknown outcomes.
+                let args: Value = serde_json::from_str(&legacy.request.arguments_json)?;
+                if args["operation_id"] != request.operation_id || args["session_id"] != legacy.request.target_session {
+                    return Err(err("legacy retirement reservation already consumed"));
+                }
+            } else {
+                reserve_legacy_key = true;
+            }
         }
         let caller = read_one(&tx, &request.caller_session)?
             .0
@@ -164,8 +208,13 @@ impl CozoGraphShuttle {
             request,
             phase: "intent".into(),
             result_json: String::new(),
+            scope,
         };
         put(&tx, &journal)?;
+        if reserve_legacy_key {
+            // A previous binary must also see a consumed intent after rollback.
+            put(&tx, &ContainerExecJournal { scope: None, ..journal.clone() })?;
+        }
         commit_checked(&tx)?;
         self.sync_identity_store()?;
         Ok((journal, true))
@@ -187,7 +236,7 @@ impl CozoGraphShuttle {
             .map_err(|_| err("identity owner poisoned"))?;
         let tx = self.db.multi_transaction(true);
         let old =
-            read(&tx, &expected.request.operation_id)?.ok_or_else(|| err("exec intent absent"))?;
+            read(&tx, &expected.request.operation_id, expected.scope)?.ok_or_else(|| err("exec intent absent"))?;
         let mut next = expected.clone();
         next.phase = if unknown { "unknown" } else { "complete" }.into();
         next.result_json = result_json.into();
@@ -198,6 +247,12 @@ impl CozoGraphShuttle {
             return Err(err("guest execution result cannot be overwritten"));
         }
         put(&tx, &next)?;
+        if expected.scope.is_some()
+            && read(&tx, &expected.request.operation_id, None)?
+                .is_some_and(|legacy| legacy.request == expected.request)
+        {
+            put(&tx, &ContainerExecJournal { scope: None, ..next.clone() })?;
+        }
         commit_checked(&tx)?;
         self.sync_identity_store()?;
         Ok(next)

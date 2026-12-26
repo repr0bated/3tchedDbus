@@ -209,6 +209,12 @@ pub(super) fn validate_instance(
         uuid::Uuid::parse_str(uuid)?.to_string() == uuid,
         "noncanonical native UUID"
     );
+    // Rename changes only the native label. These two disks in historical
+    // native plans must still pass structural validation. Effect owners
+    // compare the observed devices with the committed native binding.
+    let original = crate::identity_binding::ORIGINAL_CHATBOT_RUNTIME;
+    let retained = configured_chatbot && retained_chatbot_name(instance_name)
+        && op_identity::session::derive_session_id(key) == sid;
     for field in ["devices", "expanded_devices"] {
         let devices = raw[field].as_object().context("native devices absent")?;
         let root = devices.get("root").context("native root absent")?;
@@ -276,7 +282,9 @@ pub(super) fn validate_instance(
                         || (device["shift"] == "true"
                             && (device["path"] == "/run/mounts/opdbus"
                                 || device["path"] == "/opt/run-mounts/opdbus")
-                            && (device["source"] == format!("/run/opdbus/ct/{instance_name}")))
+                            && (device["source"] == format!("/run/opdbus/ct/{instance_name}")
+                                || (retained && name == "opdbus-run"
+                                    && device["source"] == format!("/run/opdbus/ct/{original}"))))
                         // The container's own bridge-hosted container_bound
                         // view, shown at its standard path. Pinned to this
                         // instance's name so another identity's view is refused.
@@ -300,7 +308,8 @@ pub(super) fn validate_instance(
                             && device.get("readonly").is_none())
                         || (configured_chatbot
                             && name == "shm"
-                            && device["source"] == format!("/run/opdbus/shm/{instance_name}")
+                            && (device["source"] == format!("/run/opdbus/shm/{instance_name}")
+                                || (retained && device["source"] == format!("/run/opdbus/shm/{original}")))
                             && device["path"] == "/dev/shm"
                             && device["shift"] == "true"
                             && device.get("readonly").is_none())

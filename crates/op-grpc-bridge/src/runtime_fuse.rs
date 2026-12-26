@@ -924,15 +924,6 @@ pub(crate) async fn admit_stopped_chatbot_call(
                 || stopped_lifecycle_method(plugin, method),
             "stopped chatbot may only call identity_sled.rename_container or identity_sled.touch_session"
         );
-        return Ok(());
-    }
-    if stopped_lifecycle_method(plugin, method) {
-        if let Some(session) = chatbot_session.as_deref() {
-            ensure!(
-                !chatbot_is_stopped(session, catalog_dir, &state_dir).await?,
-                "stopped lifecycle calls require the configured chatbot session"
-            );
-        }
     }
     Ok(())
 }
@@ -2567,57 +2558,8 @@ impl LocalExecutor for FuseExecutor {
         )
     }
 
-    fn report_exit(&self, pid: u32, generation: &[u8]) -> bool {
-        let Ok(id) = uuid::Uuid::from_slice(generation) else { return false };
-        if id.is_nil() { return false; }
-        let Some(binding) = self.runtime.fuse_calls().binding_for_mount(self.mount) else { return false };
-        if crate::desktop_stop::door_confirmed(pid, binding.init_pid, binding.init_start_ticks).is_none() {
-            return false;
-        }
-        let Ok(key) = crate::desktop_capacity::Key::for_workspace(&self.caller.principal_id, &binding.native_uuid)
-        else { return false };
-        let Some(capacity) = self.runtime.desktop().cloned() else { return false };
-        if capacity.viewer_attached(key) { return false; }
-        let candidates = [
-            op_cozo_store::DesktopGeneration::Running(id.to_string()),
-            op_cozo_store::DesktopGeneration::Starting(id.to_string()),
-        ];
-        let Some(generation) = candidates.into_iter().find(|generation| capacity.holds(key, generation)) else {
-            return false;
-        };
-        if crate::desktop_capacity::retain(
-            Some(&generation),
-            crate::desktop_capacity::ChargeEvidence::Gone(&generation),
-        ).is_some() { return false; }
-        let owner = op_cozo_store::DesktopBinding {
-            session_id: binding.session_id.clone(),
-            principal_id: self.caller.principal_id.clone(),
-            session_genesis: binding.session_genesis.clone(),
-            native_uuid: binding.native_uuid.clone(),
-        };
-        let store = self.runtime.identity_store().clone();
-        let generation_for_store = generation.clone();
-        let settled = self.handle.block_on(async move {
-            tokio::task::spawn_blocking(move || {
-                let policy = store.read_desktop_policy(&owner).ok().flatten()?;
-                if policy.generation.as_ref() != Some(&generation_for_store) { return None; }
-                store.reconcile_desktop_generation(
-                    &owner, policy.revision, Some(&generation_for_store), None,
-                ).ok()
-            }).await.ok().flatten()
-        });
-        if settled.is_none() { return false; }
-        let released = capacity.release_once(key, &generation);
-        if released {
-            let counts = capacity.counters();
-            tracing::info!(
-                residents = counts.residents, starts = counts.starts, viewers = counts.viewers,
-                "detached desktop generation released"
-            );
-        }
-        released || !capacity.holds(key, &generation)
-    }
-
+    // A guest exit notification has no host teardown evidence. The default
+    // report_exit response keeps its generation charged.
     fn bind_settings(&self, fh: u64, operation: uuid::Uuid) {
         crate::desktop_stop::bind(self.mount, fh, operation)
     }
@@ -2849,7 +2791,7 @@ impl Drop for LocalMounts {
 }
 
 /// Resolve the runtime disk from the committed binding, never a request path.
-/// The runtime source must use the instance's current native name.
+/// A completed label-only rename retains its original disk source.
 pub(crate) async fn runtime_directory(
     runtime: &Runtime,
     session: &str,
@@ -2878,10 +2820,36 @@ pub(crate) async fn runtime_directory(
     );
     let label = key("source").and_then(|path| path.strip_prefix("/run/opdbus/ct/"))
         .context("unexpected runtime root")?;
-    ensure!(
-        label == current.name,
-        "runtime source is not owned by the current instance name"
-    );
+    if label != current.name {
+        let same_disk = |instance: &IncusInstance| {
+            instance.devices.iter().any(|d| d.name == "opdbus-run" && d.device.to_incus_map() == disk)
+        };
+        ensure!(
+            label == crate::identity_binding::ORIGINAL_CHATBOT_RUNTIME
+                && crate::identity_binding::configured_chatbot_instance_matches(&sled, &current)
+                && same_disk(stored),
+            "runtime source differs from the committed configured-service disk"
+        );
+        let cozo = runtime.identity_store().clone();
+        let sid = session.to_owned();
+        let journal = tokio::task::spawn_blocking(move || cozo.read_container_rename(&sid))
+            .await??.context("runtime source lacks its rename receipt")?;
+        let pinned: IncusInstance = serde_json::from_str(&journal.native_after_json)?;
+        ensure!(
+            journal.committed_revision != 0
+                && journal.request.new_name == current.name
+                && journal.request.native_uuid == instance_uuid(&current)?
+                && same_disk(&pinned),
+            "runtime source differs from its completed native rename"
+        );
+        let inventory = native.default_project_state().await?;
+        ensure!(
+            !inventory.instances.iter().any(|other| other.name != current.name
+                && (other.name == label || other.devices.iter().chain(&other.expanded_devices)
+                    .any(|d| d.device.to_incus_map().get("source") == disk.get("source")))),
+            "another native instance claims the retained runtime"
+        );
+    }
     Ok((current.name, label.to_owned()))
 }
 
@@ -3011,16 +2979,43 @@ async fn start_identity_mounts(runtime: Arc<Runtime>, spec: &FuseMountSpec) -> R
         served.mountpoints.push(mountpoint.clone());
         served.threads.push(thread);
         served.keys.push(mount_key);
+        let (detached, detached_rx) = tokio::sync::watch::channel(false);
         runtime.fuse_calls().register(MountRecord {
             key: mount_key,
             instance,
             path: std::fs::canonicalize(mountpoint)?,
             surface,
             binding: binding.clone(),
-            detached: tokio::sync::watch::channel(false).0,
+            detached,
         })?;
+        if surface == Surface::Our {
+            watch_desktop_teardown(&runtime, &binding, detached_rx)?;
+        }
     }
     Ok(served)
+}
+
+// A pidfd transition wakes an independent native readback. A guest ioctl
+// cannot wake this descriptor or provide the readback.
+fn watch_desktop_teardown(runtime: &Runtime, binding: &ContainerBinding, mut detached: tokio::sync::watch::Receiver<bool>) -> Result<()> {
+    if runtime.desktop().is_none() || binding.init_pid == 0 { return Ok(()) }
+    let init = crate::desktop_authority::pin_init(binding.init_pid)?;
+    ensure!(read_start_ticks(binding.init_pid)? == binding.init_start_ticks
+        && NamespaceIdentity::read(binding.init_pid, "pid")? == binding.init_pid_namespace,
+        "container init changed before teardown watch");
+    let (runtime, session, uuid) = (runtime.clone(), binding.session_id.clone(), binding.native_uuid.clone());
+    tokio::spawn(async move {
+        tokio::select! {
+            biased;
+            Ok(_) = init.readable() => {
+                if let Err(error) = crate::runtime_desktop::reconcile_native_stop(&runtime, &session, &uuid).await {
+                    tracing::warn!(%error, "desktop charge retained for native reconciliation");
+                }
+            }
+            _ = detached.changed() => {}
+        }
+    });
+    Ok(())
 }
 
 /// Mount every spec whose container is not yet served. Fault-isolating per
