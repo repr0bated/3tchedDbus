@@ -29,6 +29,22 @@ STAMP=$(date +%Y%m%d-%H%M%S)
 LOGDIR=${PROV_LOGDIR:-/home/jeremy/provisioning/runs}
 fail() { echo "provisioning: $*" >&2; exit 1; }
 need_root() { [ "$(id -u)" = 0 ] || fail "run as root (sudo)"; }
+require_gnoppix_member_binding() {
+  # Provision this operator pin from the completed human_self exchange.
+  # Session and native UUID are stable across an authorized root upgrade.
+  local pin=/etc/op-dbus/env/GNOPPIX_MEMBER_BINDING config
+  seed_path "$pin"
+  [ -f "$pin" ] && [ "$(stat -c '%u:%g:%a:%h' "$pin")" = 0:0:600:1 ] ||
+    fail 'protected Gnoppix member binding missing'
+  config=$(incus --force-local list Gnoppix --format=json) || fail 'cannot read enrolled guest identity'
+  printf '%s\n' "$config" | jq -e --arg session "$1" --arg native "$2" --slurpfile pin "$pin" '
+      [.[] | select(.name == "Gnoppix" and .type == "container")] | select(length == 1) |
+      .[0].config as $c | $pin[0] |
+      (.session_id | strings | length > 0) and (.native_uuid | strings | length > 0) and
+      .session_id == $c["user.opdbus.session_id"] and .native_uuid == $c["volatile.uuid"] and
+      ($session == "" or .session_id == $session) and ($native == "" or .native_uuid == $native)' >/dev/null ||
+    fail 'Gnoppix member binding differs from the approved human identity'
+}
 log() { echo "[$(date +%H:%M:%S)] $*"; }
 
 stopped_guest_root() {

@@ -144,8 +144,8 @@ if [[ $prepare_desktop == true ]]; then
   fi
 fi
 if [[ $member_key == true ]]; then
-  [[ $instance == Gnoppix && $(incus --force-local config get Gnoppix volatile.uuid) == "$native_uuid" ]] ||
-    fail 'member key requires the enrolled Gnoppix guest'
+  [[ $instance == Gnoppix ]] || fail 'member key requires the enrolled Gnoppix guest'
+  require_gnoppix_member_binding "" "$native_uuid"
   key=/etc/op-dbus/secrets/gnoppix-api-key
   seed_path "$key"
   [[ -f $key && -s $key && $(stat -c '%u:%a:%G' "$key") =~ ^0:(400:.*|600:.*|640:opdbus-secrets)$ ]] ||

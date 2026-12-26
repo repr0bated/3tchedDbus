@@ -70,8 +70,9 @@ threetched_config() {
 }
 
 if [ "$gnoppix_model" = true ]; then
-    [ "$#" -eq 1 ] && [ "$(incus --force-local config get Gnoppix user.opdbus.session_id)" = "$SESSION" ] ||
-        die "expected the enrolled Gnoppix identity"
+    [ "$#" -eq 1 ] || die "expected only the enrolled Gnoppix session"
+    . "$(dirname -- "$0")/lib.sh"
+    require_gnoppix_member_binding "$SESSION" ""
     threetched_config get "agents.$ALIAS.enabled" --json | jq -e '.value == true or .value == "true"' >/dev/null ||
         die "the Gnoppix identity agent is not enabled"
     profile="gnoppix_$ALIAS"
