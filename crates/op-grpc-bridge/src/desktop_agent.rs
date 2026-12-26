@@ -19,7 +19,7 @@ use futures::StreamExt;
 use nix::sys::socket::{MsgFlags, SockType, getsockopt, recv, setsockopt, sockopt};
 use uuid::Uuid;
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt, Interest, unix::AsyncFd}, net::UnixStream,
+    io::{AsyncReadExt, AsyncWriteExt}, net::UnixStream,
     time::{Instant, timeout_at},
 };
 use zbus::{
@@ -508,7 +508,8 @@ async fn retain(workspace: Workspace<'_>, stream: &StdStream, channel: &UnixStre
     let candidate = &workspace.candidate;
     let guard = workspace.guard();
     let deadline = candidate.joined.deadline;
-    let native = AsyncFd::with_interest(stream.as_fd(), Interest::READABLE)?;
+    let mut native = UnixStream::from_std(stream.try_clone()?)?;
+    let mut native_events = tokio::io::sink();
     let mut changes = timeout_at(deadline, bus::workspace_changes(guest, candidate)).await??;
     let lifetime = async {
         let proof = timeout_at(deadline, async {
@@ -553,7 +554,9 @@ async fn retain(workspace: Workspace<'_>, stream: &StdStream, channel: &UnixStre
     };
     tokio::select! {
         biased;
-        _ = native.readable() => bail!("native stream changed"),
+        // X11 sends unsolicited MappingNotify events even to a client that
+        // selected no events. Only EOF or an I/O failure ends this watch.
+        _ = tokio::io::copy(&mut native, &mut native_events) => bail!("native stream closed"),
         _ = bus::workspace_lost(&mut changes, guest) => bail!("workspace changed or locked"),
         _ = async {
             if let Some(manager) = &candidate.managed {
