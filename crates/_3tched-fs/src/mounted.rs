@@ -145,6 +145,28 @@ impl BrowserCarrier {
     pub fn limits(&self) -> (u64, u64) {
         (self.max_chunk_bytes, self.buffer_bytes)
     }
+
+    pub fn mount_instance(&self) -> uuid::Uuid {
+        self.instance
+    }
+
+    /// Validate a desktop return POST against its already-open viewer. A
+    /// mounted container serves one bound session, and replacement revokes
+    /// its previous login before a new route can accept a connection.
+    pub fn check_desktop_return(&self, returning: &Self) -> Result<()> {
+        ensure!(self.instance == returning.instance, "desktop attachment mount changed");
+        let response = returning.file.upgrade().context("return carrier ended")?;
+        // CARRIER fails for an inactive route, EOF, shutdown or a notices FD.
+        // The descriptor IDs are connection-local; their equality is not required.
+        exchange_id(response.get_ref(), tls::CARRIER, uuid::Uuid::nil())?;
+        if !self.file.ptr_eq(&returning.file) {
+            let viewer = self.file.upgrade().context("viewer carrier ended")?;
+            ensure!(fd_mount_id(viewer.get_ref())? == fd_mount_id(response.get_ref())?,
+                "desktop attachment mount replaced");
+            exchange_id(viewer.get_ref(), tls::CARRIER, uuid::Uuid::nil())?;
+        }
+        Ok(())
+    }
 }
 
 /// Single-use, already paired `browser_desktop.open` description.

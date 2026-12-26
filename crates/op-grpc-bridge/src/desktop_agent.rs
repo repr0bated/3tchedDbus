@@ -3,6 +3,8 @@
 
 #[path = "desktop_agent_bus.rs"]
 mod bus;
+#[path = "desktop_capture.rs"]
+pub(super) mod capture;
 
 use std::{
     os::{fd::{AsFd, AsRawFd, OwnedFd}, unix::net::UnixStream as StdStream},
@@ -32,6 +34,7 @@ use zbus::{
 use super::{Candidate, Guest, NativePeer, Process, Resolution, Workspace, launch};
 use bus::{Link, Role, unique};
 pub(super) use bus::owner_change;
+use capture::ScreenCapture;
 
 const NAME: &str = "org.opdbus.DesktopAgent1";
 const PATH: &str = "/org/opdbus/DesktopAgent1";
@@ -318,7 +321,7 @@ async fn attach(guest: &Guest, link: &Link, guard: &Arc<DesktopGuard>, door: &mu
 /// Only available after the runtime activates the matched receipt. These
 /// borrows cannot outlive the peer watches or the original door guard.
 pub(crate) struct Attachment<'a> {
-    pub(crate) guard: &'a DesktopGuard,
+    pub(crate) guard: &'a Arc<DesktopGuard>,
     pub(crate) channel: &'a UnixStream,
 }
 
@@ -429,12 +432,22 @@ pub(crate) async fn handoff(
 
 // A blocked ioctl needs an owned descriptor reference, but that worker must
 // never extend authority if its awaiting future is cancelled or times out.
-struct PendingReport<'a>(Option<&'a DesktopGuard>);
+struct PendingDecision<'a>(Option<&'a DesktopGuard>);
 
-impl Drop for PendingReport<'_> {
+impl Drop for PendingDecision<'_> {
     fn drop(&mut self) {
         if let Some(guard) = self.0 { let _ = guard.close(); }
     }
+}
+
+async fn guard_worker<T: Send + 'static>(guard: &Arc<DesktopGuard>,
+    decide: impl FnOnce(&DesktopGuard) -> Result<T> + Send + 'static) -> Result<T>
+{
+    let mut cancel = PendingDecision(Some(guard));
+    let worker = guard.clone();
+    let result = tokio::task::spawn_blocking(move || decide(&worker)).await??;
+    cancel.0 = None;
+    Ok(result)
 }
 
 async fn report(guard: &Arc<DesktopGuard>, deadline: Instant, value: DesktopReport) -> Result<DesktopDecision> {
@@ -444,19 +457,15 @@ async fn report(guard: &Arc<DesktopGuard>, deadline: Instant, value: DesktopRepo
 async fn command(guard: &Arc<DesktopGuard>, deadline: Instant, request: DesktopCommand)
     -> Result<DesktopDecision>
 {
-    let mut cancel = PendingReport(Some(guard));
-    let worker = guard.clone();
-    let decision = timeout_at(deadline, tokio::task::spawn_blocking(move || {
+    timeout_at(deadline, guard_worker(guard, move |worker| {
         if matches!(request, DesktopCommand::Ready { .. }) {
             ensure!(Instant::now() < deadline && matches!(worker.status()?.phase,
                 DesktopPhase::ActiveView | DesktopPhase::ActiveControl), "late readiness");
         } else {
-            ensure_prepare(&worker, deadline)?;
+            ensure_prepare(worker, deadline)?;
         }
         Ok::<_, anyhow::Error>(worker.request(request)?)
-    })).await???;
-    cancel.0 = None;
-    Ok(decision)
+    })).await?
 }
 
 pub(super) async fn unavailable(guard: &Arc<DesktopGuard>, deadline: Instant) {
@@ -478,7 +487,7 @@ async fn native(candidate: &Candidate) -> Result<StdStream> {
 
 /// Finish X11 setup on the already verified socket. Xorg expires clients that
 /// connect without a setup request even while the workspace is still running.
-async fn authenticate_display(stream: &StdStream, display: &str) -> Result<()> {
+async fn authenticate_display(stream: &StdStream, display: &str, guard: &Arc<DesktopGuard>) -> Result<ScreenCapture> {
     use x11rb_protocol::{connect::Connect, xauth::{Family, get_auth}};
     let number: u16 = display.strip_prefix(':').context("non-local display")?.parse()?;
     let (name, data) = tokio::task::spawn_blocking(move || {
@@ -493,8 +502,7 @@ async fn authenticate_display(stream: &StdStream, display: &str) -> Result<()> {
         if setup.advance(count) { break; }
     }
     let display = setup.into_setup().map_err(|_| anyhow::anyhow!("X server refused setup"))?;
-    ensure!(!display.roots.is_empty(), "verified display has no screen");
-    Ok(())
+    ScreenCapture::new(socket, display, guard.clone())
 }
 
 enum Admission {
@@ -502,14 +510,19 @@ enum Admission {
     Started,
 }
 
-async fn retain(workspace: Workspace<'_>, stream: &StdStream, channel: &UnixStream, admission: Admission,
-    guest: &Guest, link: &Link) -> Result<()>
+async fn retain(workspace: Workspace<'_>, stream: &StdStream, capture: ScreenCapture,
+    channel: &UnixStream, admission: Admission, guest: &Guest, link: &Link) -> Result<()>
 {
+    use nix::sys::epoll::{Epoll, EpollCreateFlags, EpollEvent, EpollFlags};
+    use tokio::io::{Interest, unix::AsyncFd};
     let candidate = &workspace.candidate;
     let guard = workspace.guard();
     let deadline = candidate.joined.deadline;
-    let mut native = UnixStream::from_std(stream.try_clone()?)?;
-    let mut native_events = tokio::io::sink();
+    // A close must revoke even while admission or browser delivery is blocked.
+    // The epoll descriptor watches only hangup/error, leaving every X11 byte to capture.
+    let end = Epoll::new(EpollCreateFlags::EPOLL_CLOEXEC)?;
+    end.add(stream, EpollEvent::new(EpollFlags::EPOLLRDHUP, 0))?;
+    let native_end = AsyncFd::with_interest(end.0, Interest::READABLE)?;
     let mut changes = timeout_at(deadline, bus::workspace_changes(guest, candidate)).await??;
     let lifetime = async {
         let proof = timeout_at(deadline, async {
@@ -545,18 +558,16 @@ async fn retain(workspace: Workspace<'_>, stream: &StdStream, channel: &UnixStre
             }
             Ok::<_, anyhow::Error>(())
         }).await?;
-        let display = candidate.x_display().unwrap_or(":0");
+        let display = candidate.x_display().context("missing verified display")?;
         tokio::select! {
             biased;
             _ = closed(guard) => Ok(()),
-            result = super::stream::run_agent(channel, display) => result,
+            result = super::stream::run_agent_with_capture(channel, display, Some(capture)) => result,
         }
     };
     tokio::select! {
         biased;
-        // X11 sends unsolicited MappingNotify events even to a client that
-        // selected no events. Only EOF or an I/O failure ends this watch.
-        _ = tokio::io::copy(&mut native, &mut native_events) => bail!("native stream closed"),
+        _ = native_end.readable() => bail!("native stream closed"),
         _ = bus::workspace_lost(&mut changes, guest) => bail!("workspace changed or locked"),
         _ = async {
             if let Some(manager) = &candidate.managed {
@@ -591,13 +602,16 @@ async fn bind(candidate: Candidate, channel: &UnixStream, admission: Admission, 
     };
     let setup = workspace.candidate.joined.during_admission(async {
         let display = workspace.candidate.x_display().context("missing verified display")?;
-        authenticate_display(&stream, display).await
+        authenticate_display(&stream, display, &guard).await
     });
-    if let Err(error) = with_channel(channel, setup).await {
-        if matches!(admission, Admission::Warm(_)) { unavailable(&guard, deadline).await; }
-        return Err(error);
-    }
-    retain(workspace, &stream, channel, admission, guest, link).await
+    let capture = match with_channel(channel, setup).await {
+        Ok(capture) => capture,
+        Err(error) => {
+            if matches!(admission, Admission::Warm(_)) { unavailable(&guard, deadline).await; }
+            return Err(error);
+        }
+    };
+    retain(workspace, &stream, capture, channel, admission, guest, link).await
 }
 
 fn stage(name: &str) {

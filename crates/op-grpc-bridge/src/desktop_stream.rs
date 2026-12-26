@@ -10,18 +10,31 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context as _, Result, bail, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::{
     net::UnixStream,
     process::Command,
+    sync::{Mutex, mpsc},
     time::{Instant, interval, timeout},
 };
 
 pub(crate) const TAG_PATCH: u8 = 0x10;
+pub(crate) const TAG_SCREEN_BEGIN: u8 = 0x11;
+pub(crate) const TAG_SCREEN_TILE: u8 = 0x12;
+pub(crate) const TAG_SCREEN_END: u8 = 0x13;
+pub(crate) const TAG_STREAM_READY: u8 = 0x14;
+pub(crate) const TAG_SCREEN_ERROR: u8 = 0x15;
+// Log only a known stage across the admitted channel. Pixel, identity and
+// session data are never part of a diagnostic record.
+pub(crate) const CAPTURE_STAGES: [&str; 7] = [
+    "native screen layout", "native capture admission", "native display extensions",
+    "native pointer query", "native root image", "native cursor image", "native frame assembly",
+];
 pub(crate) const TAG_ACTION: u8 = 0x20;
+pub(crate) const TAG_SCREEN_NEXT: u8 = 0x21;
 /// Fits comfortably inside a single `3tched.desktop.v1` 64 KiB binary record.
 pub(crate) const MAX_IPC_PAYLOAD: usize = 60 * 1024;
 const MAX_TERMINAL_BYTES: usize = 12 * 1024;
@@ -147,8 +160,8 @@ struct TerminalState {
 impl Default for TerminalState {
     fn default() -> Self {
         Self {
-            open: true,
-            focused: true,
+            open: false,
+            focused: false,
             minimized: false,
             cwd: "/home/gnoppix".to_owned(),
             output: "Gnoppix XFCE SpecStream session ready. Run commands below or launch apps from the panel.\n".to_owned(),
@@ -837,13 +850,13 @@ async fn execute_action(
     }
 }
 
-async fn emit_diff(channel: &UnixStream, prev: &mut Option<Spec>, next: Spec) -> Result<()> {
+async fn emit_diff(channel: &Mutex<&UnixStream>, prev: &mut Option<Spec>, next: Spec) -> Result<()> {
     let patches = diff_spec(prev.as_ref(), &next);
     if patches.is_empty() {
         return Ok(());
     }
     for frame in pack_patch_frames(&patches)? {
-        write_frame(channel, TAG_PATCH, &frame).await?;
+        write_frame(*channel.lock().await, TAG_PATCH, &frame).await?;
     }
     *prev = Some(next);
     Ok(())
@@ -920,6 +933,96 @@ pub(crate) async fn standalone_probe(display: &str, seconds: u64) -> Result<()> 
 /// captures hybrid `PixelViewport` snapshots for new X11 windows, emits minimal
 /// RFC 6902 JSON Patch frames, and executes incoming catalog actions.
 pub(crate) async fn run_agent(channel: &UnixStream, display: &str) -> Result<()> {
+    run_agent_with_capture(channel, display, None).await
+}
+
+async fn write_screen(channel: &Mutex<&UnixStream>, frame: super::agent::capture::ScreenFrame) -> Result<()> {
+    let count = u16::try_from(frame.tiles.len())?;
+    let mut begin = Vec::with_capacity(15);
+    begin.push(u8::from(frame.full));
+    for value in [frame.width, frame.height, count] {
+        begin.extend_from_slice(&value.to_be_bytes());
+    }
+    begin.extend_from_slice(&frame.revision.to_be_bytes());
+    write_frame(*channel.lock().await, TAG_SCREEN_BEGIN, &begin).await?;
+    let mut packet = Vec::new();
+    for tile in frame.tiles {
+        packet.clear();
+        for value in [tile.x, tile.y, tile.width, tile.height] {
+            packet.extend_from_slice(&value.to_be_bytes());
+        }
+        packet.push(if tile.png { 2 } else { 1 });
+        packet.extend_from_slice(&tile.pixels);
+        write_frame(*channel.lock().await, TAG_SCREEN_TILE, &packet).await?;
+    }
+    write_frame(*channel.lock().await, TAG_SCREEN_END, &[]).await
+}
+
+pub(crate) async fn run_agent_with_capture(
+    channel: &UnixStream,
+    display: &str,
+    mut capture: Option<super::agent::capture::ScreenCapture>,
+) -> Result<()> {
+    // Warm admission finishes independently at the door and agent. Until
+    // this point the agent treats incoming bytes as a negotiation failure.
+    write_frame(channel, TAG_STREAM_READY, &[]).await?;
+    // Each producer owns its timing. Slow window inspection or a command in
+    // the optional terminal must not interrupt native frame capture. Serialize
+    // each complete IPC record (header and body) on the admitted socket.
+    let writer = Mutex::new(channel);
+    let (actions, action_rx) = mpsc::channel(16);
+    let (requests, mut screen_rx) = mpsc::channel(1);
+    let receive = async {
+        while let Some((tag, payload)) = read_frame(channel).await? {
+            match tag {
+                TAG_SCREEN_NEXT if payload.is_empty() => requests.try_send(())?,
+                TAG_ACTION => {
+                    if let Ok(action) = serde_json::from_slice::<CatalogAction>(&payload) {
+                        actions.send(action).await?;
+                    }
+                }
+                _ => bail!("invalid desktop-agent command"),
+            }
+        }
+        Ok(())
+    };
+    let screen = async {
+        let mut tick = interval(Duration::from_millis(200));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        while screen_rx.recv().await.is_some() {
+            let capture = capture.as_mut().context("missing native screen capture")?;
+            // The first request comes from attachment negotiation, each later
+            // request acknowledges a frame presented by the browser.
+            loop {
+                tick.tick().await;
+                match capture.capture_frame().await {
+                    Ok(Some(frame)) => {
+                        write_screen(&writer, frame).await?;
+                        break;
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        let label = error.to_string();
+                        let stage = CAPTURE_STAGES.iter().position(|name| *name == label)
+                            .unwrap_or(CAPTURE_STAGES.len() - 1) as u8;
+                        write_frame(*writer.lock().await, TAG_SCREEN_ERROR, &[stage]).await?;
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        Ok(())
+    };
+    tokio::select! {
+        result = receive => result,
+        result = screen => result,
+        result = catalog_stream(&writer, display, action_rx) => result,
+    }
+}
+
+async fn catalog_stream(
+    channel: &Mutex<&UnixStream>, display: &str, mut actions: mpsc::Receiver<CatalogAction>,
+) -> Result<()> {
     let mut terminal = TerminalState::default();
     let mut viewports: BTreeMap<String, ViewportSnapshot> = BTreeMap::new();
     let mut prev_spec: Option<Spec> = None;
@@ -931,38 +1034,22 @@ pub(crate) async fn run_agent(channel: &UnixStream, display: &str) -> Result<()>
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     ticker.tick().await; // consume immediate first tick
     let mut last_auto_capture = Instant::now();
-    let input = read_frame(channel);
-    tokio::pin!(input);
 
     loop {
         tokio::select! {
             biased;
-            incoming = &mut input => {
-                input.set(read_frame(channel));
-                match incoming? {
-                    None => return Ok(()),
-                    Some((TAG_ACTION, payload)) => {
-                        if let Ok(action) = serde_json::from_slice::<CatalogAction>(&payload) {
-                            execute_action(action, display, &mut terminal, &mut viewports, &snap).await;
-                            snap = inspect_desktop(display).await;
-                            let pending: Vec<X11Window> = snap
-                                .windows
-                                .iter()
-                                .filter(|win| {
-                                    !win.minimized
-                                        && !viewports.contains_key(&win.id)
-                                        && needs_pixel_viewport(win)
-                                })
-                                .cloned()
-                                .collect();
-                            for (id, viewport) in capture_viewports(display, pending).await {
-                                viewports.insert(id, viewport);
-                            }
-                            emit_diff(channel, &mut prev_spec, build_spec(&snap, &terminal, &viewports)).await?;
-                        }
-                    }
-                    Some(_) => {}
+            action = actions.recv() => {
+                let Some(action) = action else { return Ok(()); };
+                execute_action(action, display, &mut terminal, &mut viewports, &snap).await;
+                snap = inspect_desktop(display).await;
+                let pending = snap.windows.iter()
+                    .filter(|win| !win.minimized && !viewports.contains_key(&win.id) && needs_pixel_viewport(win))
+                    .cloned()
+                    .collect();
+                for (id, viewport) in capture_viewports(display, pending).await {
+                    viewports.insert(id, viewport);
                 }
+                emit_diff(channel, &mut prev_spec, build_spec(&snap, &terminal, &viewports)).await?;
             }
             _ = ticker.tick() => {
                 snap = inspect_desktop(display).await;
@@ -1036,6 +1123,10 @@ mod tests {
         };
         let mut term = TerminalState::default();
         let vps = BTreeMap::new();
+        let desktop = build_spec(&snap1, &term, &vps);
+        assert!(!desktop.elements.contains_key("win-terminal"));
+        term.open = true;
+        term.focused = true;
         let s1 = build_spec(&snap1, &term, &vps);
         let init = diff_spec(None, &s1);
         assert_eq!(init[0].op, "add");

@@ -6446,6 +6446,7 @@ dependencies = [
  "op-state-store",
  "op-tunnel-mux",
  "op-xray-daemon",
+ "png",
  "prost",
  "prost-reflect",
  "prost-types",

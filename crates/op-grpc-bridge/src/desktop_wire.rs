@@ -9,8 +9,9 @@ use tokio_tungstenite::tungstenite::{Message, protocol::WebSocketConfig};
 
 pub(crate) const PROTOCOL: &str = "3tched.desktop.v1";
 const HEADER: usize = 12;
-const TILE_SIDE: u16 = 128;
-const MAX_SIDE: u16 = 3840;
+pub(crate) const TILE_SIDE: u16 = 128;
+pub(crate) const MAX_SIDE: u16 = 3840;
+pub(crate) const MAX_PIXELS: u32 = 8_294_400;
 const MAX_EVENTS: usize = 32;
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -309,6 +310,36 @@ pub(crate) struct Wire {
 }
 
 impl Wire {
+    /// Alternate terminal record when the response withholds the last encoded
+    /// record. A withheld full BEGIN has not advanced the browser's epoch.
+    pub(crate) fn disconnected_in_place(&self, previous_epoch: u32) -> Result<Vec<u8>> {
+        let mut terminal = Self::new(self.limits);
+        terminal.sent = self.sent.checked_sub(1).ok_or(Error::Order)?;
+        terminal.session.epoch = previous_epoch;
+        let mut bytes = Vec::new();
+        terminal.encode(previous_epoch, Display::State(State::Disconnected), &mut bytes)?;
+        Ok(bytes)
+    }
+
+    pub(crate) fn epoch(&self) -> u32 {
+        self.session.epoch
+    }
+
+    pub(crate) fn awaiting_presentation(&self) -> bool {
+        self.session.image.complete
+    }
+
+    pub(crate) fn next_ping(&self) -> Result<Display<'static>> {
+        // Four outstanding two-second challenges are the round-trip bound.
+        if self.session.challenge - self.session.pong >= 4 {
+            return Err(Error::Order);
+        }
+        Ok(Display::Ping {
+            challenge: self.session.challenge.checked_add(1).ok_or(Error::Order)?,
+            acknowledged: self.session.pong,
+        })
+    }
+
     pub(crate) fn new(limits: Limits) -> Self {
         Self {
             limits, sent: 0, received: 0, display_bytes: 0, credited: 0,
@@ -455,7 +486,7 @@ impl Wire {
             }
             Display::Begin { frame, base, width, height, full, cursor, tiles } => {
                 if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE
-                    || u32::from(width) * u32::from(height) > 8_294_400
+                    || u32::from(width) * u32::from(height) > MAX_PIXELS
                 {
                     return Err(Error::Bounds);
                 }

@@ -294,6 +294,12 @@ impl MountedBrowser {
         self.carrier.limits()
     }
 
+    pub(crate) fn desktop_action_carrier(&self) -> anyhow::Result<&_3tched_fs::mounted::BrowserCarrier> {
+        anyhow::ensure!(!*self.shutdown.0.borrow() && self.shutdown.0.has_changed().is_ok(),
+            "mounted connection shutting down");
+        Ok(&self.carrier)
+    }
+
     /// The exclusive confirmations selection, delivered to this connection.
     pub(crate) fn confirmations(
         &self, mount: &_3tched_fs::mounted::MountedNamespace,

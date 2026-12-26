@@ -10,11 +10,11 @@
 //! atomic public observations; the application has no connection to the host.
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use _3tched_fs::model::{MethodDecl, PluginSchema};
-use _3tched_fs::mounted::{MountedDiagnostic, MountedNamespace};
+use _3tched_fs::mounted::{DesktopGuard, DesktopPhase, MountedDiagnostic, MountedNamespace};
 use _3tched_fs::publication::{HEARTBEAT, PluginPins, Reader, Request as Select};
 use prost::Message;
 use anyhow::{Context, Result, ensure};
@@ -1000,13 +1000,13 @@ impl PinnedUi {
         }
     }
 
-    async fn send_changes(&self, view: &Arc<Value>, chunks: &mpsc::Sender<Value>, seen: &mut std::collections::HashMap<String,u64>) -> Result<(), Status> {
+    async fn send_changes(&self, view: &Arc<Value>, chunks: &mpsc::Sender<ChatChunk>, seen: &mut std::collections::HashMap<String,u64>) -> Result<(), Status> {
         for plugin in self.notices().await? {
             let slot = self.capacity(chunks).await?;
             if let Some(frame) = self.frame(view.clone(), plugin.clone(), Select::Current(plugin)).await? {
                 if seen.get(&frame.plugin_id).is_some_and(|generation| *generation >= frame.state_generation) { continue; }
                 seen.insert(frame.plugin_id.clone(), frame.state_generation);
-                slot.send(state_chunk(&frame));
+                slot.send(ChatChunk::Plain(state_chunk(&frame)));
             }
         }
         Ok(())
@@ -1203,6 +1203,87 @@ impl Drop for CancelOnDrop {
     }
 }
 
+/// The desktop producer shares the chat response but has its own cancellation.
+struct DesktopChunks {
+    sender: mpsc::Sender<ChatChunk>,
+    retired: tokio::sync::watch::Sender<bool>,
+}
+
+impl DesktopChunks {
+    fn new(sender: mpsc::Sender<ChatChunk>) -> Self {
+        Self { sender, retired: tokio::sync::watch::Sender::new(false) }
+    }
+
+    async fn closed(&self) {
+        let mut retired = self.retired.subscribe();
+        tokio::select! {
+            _ = self.sender.closed() => {}
+            _ = retired.wait_for(|value| *value) => {}
+        }
+    }
+
+    async fn send(&self, value: Value, fence: Option<DesktopFence>) -> Result<(), ()> {
+        let chunk = ChatChunk::Desktop { value, fence, retired: self.retired.clone() };
+        tokio::select! {
+            biased;
+            _ = self.closed() => Err(()),
+            sent = self.sender.send(chunk) => sent.map_err(|_| ()),
+        }
+    }
+
+    async fn send_status(&self, value: Value) -> Result<(), ()> {
+        tokio::time::timeout(std::time::Duration::from_secs(30), self.send(value, None))
+            .await.map_err(|_| ())?
+    }
+
+    async fn send_record(&self, value: Value, guard: &Arc<DesktopGuard>, revision: u64,
+        disconnected: Value) -> Result<(), ()> {
+        self.send(value, Some(DesktopFence { guard: Arc::downgrade(guard), revision, disconnected })).await
+    }
+}
+
+struct DesktopFence {
+    guard: Weak<DesktopGuard>,
+    revision: u64,
+    disconnected: Value,
+}
+
+impl DesktopFence {
+    async fn current(&self) -> bool {
+        let Some(guard) = self.guard.upgrade() else { return false };
+        let status = tokio::time::timeout(std::time::Duration::from_secs(1),
+            tokio::task::spawn_blocking(move || guard.status()),
+        ).await;
+        matches!(status, Ok(Ok(Ok(current))) if self.guard.strong_count() > 0
+            && current.revision == self.revision
+            && matches!(current.phase, DesktopPhase::ActiveView | DesktopPhase::ActiveControl))
+    }
+}
+
+enum ChatChunk {
+    Plain(Value),
+    Desktop { value: Value, fence: Option<DesktopFence>, retired: tokio::sync::watch::Sender<bool> },
+}
+
+impl ChatChunk {
+    async fn event(self) -> Option<String> {
+        match self {
+            Self::Plain(value) => Some(format!("data: {value}\n\n")),
+            Self::Desktop { value, fence, retired } => {
+                if *retired.borrow() { return None; }
+                let event = format!("data: {value}\n\n");
+                if let Some(fence) = fence && !fence.current().await {
+                    // Replace the first withheld record at its exact wire position. Discard
+                    // later desktop records and keep forwarding the model's response.
+                    retired.send_replace(true);
+                    return Some(format!("data: {}\n\n", fence.disconnected));
+                }
+                Some(event)
+            }
+        }
+    }
+}
+
 /// The AI SDK chat on this container's door (`DefaultChatTransport`). The
 /// browser sends `{ id, messages, mode, options }`; the turn is one sealed
 /// `chat_sdk.Turn` call through this container's mount with the chat id, the
@@ -1233,7 +1314,7 @@ async fn chat_turn(
     }
     // An action tab from a live desktop turn answers on the same URL.
     if body.get("action").is_some() {
-        return desktop_turn::action_turn(headers, body).await;
+        return desktop_turn::action_turn(browser, headers, body).await;
     }
     let desktop = body["desktop"] == true;
     let turn = body["id"].as_str().unwrap_or_default().to_owned();
@@ -1245,8 +1326,7 @@ async fn chat_turn(
             && body["messages"][0]["parts"] == json!([{ "type": "text", "text": "Show my desktop." }])
             && body["mode"] == "ui_render"
             && body["options"] == json!({ "keep_memory": false, "semantic_search": false, "max_seconds": 21600 })));
-    let (chunks, receiver) = mpsc::channel::<Value>(64);
-    if attachment_only {
+    let receiver = if attachment_only {
         let Some(browser) = browser else {
             return (StatusCode::FORBIDDEN, "desktop requires the mounted browser connection").into_response();
         };
@@ -1255,11 +1335,15 @@ async fn chat_turn(
         }
         // bind_desktop verifies this browser's own mount. No model or public
         // subscription is involved, and the final tab ends the response.
+        let native_screen = body["screen"] == true;
+        let (sender, receiver) = mpsc::channel(if native_screen { 16 } else { 64 });
+        let chunks = DesktopChunks::new(sender);
         tokio::spawn(async move {
-            if chunks.send(json!({ "type": "start" })).await.is_ok() {
-                let _ = desktop_turn::attach(turn, browser, chunks, None).await;
+            if chunks.send_status(json!({ "type": "start" })).await.is_ok() {
+                let _ = desktop_turn::attach(turn, browser, chunks, None, native_screen).await;
             }
         });
+        receiver
     } else {
         let arguments = match turn_arguments(&body) {
             Ok(arguments) => arguments,
@@ -1269,18 +1353,24 @@ async fn chat_turn(
             Ok(pinned) => pinned,
             Err(status) => return http_json(Err(status)),
         };
+        let (chunks, receiver) = mpsc::channel(64);
         tokio::spawn(async move {
             if let Err(status) = render_turn(pinned, arguments, chunks.clone(), turn, browser, desktop).await {
-                let _ = chunks.send(json!({ "type": "error", "errorText": status.message() })).await;
+                let _ = chunks.send(ChatChunk::Plain(json!({ "type": "error", "errorText": status.message() }))).await;
             }
         });
-    }
+        receiver
+    };
     let events = futures::stream::unfold(receiver, |mut receiver| async move {
-        tokio::select! {
-            chunk = receiver.recv() => chunk.map(|chunk| {
-                (Ok::<_, std::convert::Infallible>(format!("data: {chunk}\n\n")), receiver)
-            }),
-            () = tokio::time::sleep(STREAM_KEEPALIVE) => Some((Ok(": keepalive\n\n".to_owned()), receiver)),
+        loop {
+            let event = tokio::select! {
+                chunk = receiver.recv() => match chunk?.event().await {
+                    Some(event) => event,
+                    None => continue,
+                },
+                () = tokio::time::sleep(STREAM_KEEPALIVE) => ": keepalive\n\n".to_owned(),
+            };
+            return Some((Ok::<_, std::convert::Infallible>(event), receiver));
         }
     })
     .chain(tokio_stream::once(Ok("data: [DONE]\n\n".to_owned())));
@@ -1458,7 +1548,7 @@ fn turn_ending(
 async fn render_turn(
     pinned: PinnedUi,
     arguments: Value,
-    chunks: mpsc::Sender<Value>,
+    chunks: mpsc::Sender<ChatChunk>,
     turn: String,
     browser: Option<crate::tls_door::MountedBrowser>,
     desktop: bool,
@@ -1468,13 +1558,13 @@ async fn render_turn(
     // pinned mount keep a disconnected browser's publication cursor alive.
     let _publication = EndPublication(pinned.root.clone());
     let view = Arc::new(pinned.subscribe_public().await?);
-    pinned.send(&chunks, json!({ "type": "start" })).await?;
+    pinned.send(&chunks, ChatChunk::Plain(json!({ "type": "start" }))).await?;
     // The desktop travels in this body too: its tabs are data parts, and the
     // body stays open until the attachment ends.
     let (mut admitted, desktop) = match browser.filter(|_| desktop) {
         Some(browser) => {
             let (signal, admitted) = tokio::sync::oneshot::channel();
-            (Some(admitted), Some(desktop_turn::attach(turn, browser, chunks.clone(), Some(signal))))
+            (Some(admitted), Some(desktop_turn::attach(turn, browser, DesktopChunks::new(chunks.clone()), Some(signal), false)))
         }
         None => (None, None),
     };
@@ -1518,7 +1608,7 @@ async fn render_turn(
             // The browser went away; dropping `_cancel` asks the call to stop.
             _ = chunks.closed() => return Err(Status::cancelled("browser disconnected")),
             Some(bytes) = updates.recv() => {
-                for chunk in live.progress(&bytes) { pinned.send(&chunks, chunk).await?; }
+                for chunk in live.progress(&bytes) { pinned.send(&chunks, ChatChunk::Plain(chunk)).await?; }
             }
             result = &mut ready => {
                 if result? { pinned.send_changes(&view, &chunks, &mut generations).await?; }
@@ -1535,12 +1625,12 @@ async fn render_turn(
     pinned.send_changes(&view, &chunks, &mut generations).await?;
     while let Ok(bytes) = updates.try_recv() {
         for chunk in live.progress(&bytes) {
-            pinned.send(&chunks, chunk).await?;
+            pinned.send(&chunks, ChatChunk::Plain(chunk)).await?;
         }
     }
     pinned.verify().await?;
     for chunk in live.finish(turn_ending(response)) {
-        pinned.send(&chunks, chunk).await?;
+        pinned.send(&chunks, ChatChunk::Plain(chunk)).await?;
     }
     // The turn's own answer ended; the desktop attachment may keep the body
     // open past it, so await it instead of closing the stream over its tail.
