@@ -503,8 +503,13 @@ run as root under `env -i` (HOME=/var/lib/zeroclaw/home, ZEROCLAW_CONFIG_DIR=/va
 Sources: `threetched gateway start --help`; ZeroClaw `src/main.rs:4013-4021` (`start` →
 `run_gateway_if_enabled`; unlike `gateway restart`, `main.rs:3848-3864`, it does not shut down
 another gateway). Readiness `check`: `GET /health` (`crates/zeroclaw-gateway/src/lib.rs:1640`).
-The run script refuses to start if something already listens on 844 or if the kernel's
-`ip_unprivileged_port_start` no longer protects that port.
+Before selecting the gateway release, the host network owner stages and activates
+the `inet op_threetched_gateway` table from `deploy/config/nftables.conf`. It
+allows only host UID 0 to connect to the gateway on loopback. The runit launcher
+and its readiness check verify the effective kernel rules through the release's
+`/usr/local/libexec/op-dbus/helpers/check-threetched-gateway-firewall` helper.
+The host firewall has a separate release owner. The kernel's
+`ip_unprivileged_port_start` must also protect port 844 from unprivileged listeners.
 
 **Pairing is off.** Do not run a pair flow and do not write a gateway token.
 `sv/threetched-pair` only keeps `/run/threetched-paired` so an older image that

@@ -10,6 +10,7 @@ BIN=${THREETCHED_BIN:-/usr/local/libexec/op-dbus/threetched/threetched}
 CONFIG_DIR=${ZEROCLAW_CONFIG_DIR:-/var/lib/zeroclaw}   # /var/lib/threetched -> /var/lib/zeroclaw
 HOST=127.0.0.1
 PORT=844
+/usr/local/libexec/op-dbus/helpers/check-threetched-gateway-firewall
 [ -x "$BIN" ] || { echo "threetched binary missing"; exit 78; }
 [ -f "$CONFIG_DIR/config.toml" ] || { echo "$CONFIG_DIR/config.toml missing"; exit 78; }
 [ -f "$CONFIG_DIR/.secret_key" ] || { echo "$CONFIG_DIR/.secret_key missing (paired tokens cannot be decrypted)"; exit 78; }

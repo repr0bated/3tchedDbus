@@ -1,0 +1,26 @@
+#!/bin/sh
+# Both runit gateway launchers require the same effective kernel policy.
+set -eu
+ruleset=$(nft -jn list table inet op_threetched_gateway) || exit 78
+[ -n "$ruleset" ] || exit 78
+printf '%s\n' "$ruleset" | jq -e '
+  def records($kind): [.nftables[] | .[$kind] // empty];
+  def base($hook): any(records("chain")[];
+    .name == $hook and .type == "filter" and .hook == $hook
+    and .prio == 10 and .policy == "accept");
+  def rules($chain): [records("rule")[] | select(.chain == $chain) | .expr];
+  def eq($left; $right): {match:{op:"==",left:$left,right:$right}};
+  def gateway: [eq({payload:{protocol:"ip",field:"daddr"}}; "127.0.0.1"),
+                eq({payload:{protocol:"tcp",field:"dport"}}; 844)];
+  (records("table") | length == 1 and (.[0].flags // [] | index("dormant") == null))
+  and base("input") and base("output")
+  and rules("output") == [
+    (gateway + [eq({meta:{key:"skuid"}}; 0), {accept:null}]),
+    (gateway + [{drop:null}])
+  ]
+  and rules("input") == [
+    ([{match:{op:"!=",left:{meta:{key:"iifname"}},right:"lo"}}] + gateway + [{drop:null}])
+  ]' >/dev/null || {
+    echo 'threetched: root-only gateway firewall policy is absent or differs' >&2
+    exit 78
+}

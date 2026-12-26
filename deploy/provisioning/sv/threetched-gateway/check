@@ -1,3 +1,6 @@
 #!/bin/sh
+set -eu
+/usr/local/libexec/op-dbus/helpers/check-threetched-gateway-firewall
 # Ready when the unauthenticated health route answers (gateway lib.rs:1640).
-exec curl -fsS -o /dev/null --max-time 3 http://127.0.0.1:844/health
+health=$(curl --noproxy '*' -fsS --max-time 3 http://127.0.0.1:844/health)
+printf '%s\n' "$health" | jq -e '.require_pairing == false and .status == "ok" and (.runtime != null)' >/dev/null

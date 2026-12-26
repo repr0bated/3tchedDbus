@@ -95,6 +95,7 @@ RETIRED_BINARIES_FILE="$SCRIPT_DIR/retired-binaries"
 RELEASE_HELPER_INPUTS='0755 runit/libexec-3tched/emqx-prepare emqx-prepare
 0755 runit/libexec-3tched/runit-ready-signal runit-ready-signal
 0755 runit/libexec-3tched/prepare-salad-control-plane prepare-salad-control-plane
+0755 runit/libexec-3tched/check-threetched-gateway-firewall check-threetched-gateway-firewall
 0755 runit/libexec-3tched/opdbus-rundirs-up opdbus-rundirs-up
 0755 runit/libexec-3tched/http-entry-relay.py http-entry-relay.py
 0755 runit/libexec-3tched/socket-relay socket-relay

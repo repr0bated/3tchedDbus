@@ -70,6 +70,7 @@ THREETCHED_BIN=/usr/local/libexec/op-dbus/threetched/threetched
 THREETCHED_MANIFEST=/usr/share/op-dbus/threetched-manifests/threetched.json
 HOST=127.0.0.1
 PORT=844
+/usr/local/libexec/op-dbus/helpers/check-threetched-gateway-firewall
 CONTROL_PLANE_MODEL_PROVIDER=${THREETCHED_CONTROL_PLANE_MODEL_PROVIDER:-opencode.go_control_plane}
 unprivileged_port_start=$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start) || exit 78
 case "$unprivileged_port_start" in

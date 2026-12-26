@@ -1,3 +1,6 @@
 #!/bin/sh
 
-nft flush ruleset
+# The gateway may remain up while runit restarts this unit. Its loopback
+# guard must remain active until nft atomically loads the next ruleset.
+# Other units also own tables in this namespace.
+exit 0
