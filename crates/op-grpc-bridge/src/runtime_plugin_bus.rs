@@ -60,7 +60,7 @@ struct SenderState {
     duplex: tokio::sync::Mutex<Option<Arc<crate::runtime_fuse::CallerDuplex>>>,
     /// The calls this sender has running, by plugin and operation id. Only
     /// these answer its `ReadProgress`.
-    running: Mutex<HashSet<(String, uuid::Uuid)>>,
+    running: Mutex<HashMap<(String, uuid::Uuid), String>>,
     /// Marked when the daemon reports the sender's unique name gone.
     lifetime: tokio::sync::watch::Sender<bool>,
 }
@@ -724,11 +724,19 @@ impl BusPlugin {
     async fn read_progress(&self, #[zbus(header)] header: Header<'_>, operation_id: &str) -> zbus::fdo::Result<Vec<u8>> {
         let operation = canonical_operation_id(operation_id)?;
         let state = self.registry.state(&header)?;
-        let running = state.running.lock()
+        let denied = || zbus::fdo::Error::AccessDenied("no authorized running call on this connection".into());
+        let method = state.running.lock()
             .map_err(|_| zbus::fdo::Error::Failed("sender state poisoned".into()))?
-            .contains(&(self.plugin_id.clone(), operation));
-        if !running {
-            return Err(zbus::fdo::Error::AccessDenied("no such running call on this connection".into()));
+            .get(&(self.plugin_id.clone(), operation)).cloned().ok_or_else(denied)?;
+        let caller = state.identity.caller().await.map_err(binding_denial)?;
+        self.runtime.authorize_mounted_method(&caller, &self.plugin_id, &method).await
+            .map_err(|_| denied())?;
+        let context = self.runtime.execution_context(&caller, &self.plugin_id, &method, operation)
+            .map_err(|_| denied())?;
+        let record = self.runtime.tracker().get_execution(&context, operation_id).await;
+        if !record.is_some_and(|r| r.status == op_execution_tracker::ExecutionStatus::Running
+            && r.context.tool_name == context.tool_name) {
+            return Ok(Vec::new());
         }
         Ok(crate::chat_stream::snapshot(operation).unwrap_or_default())
     }
@@ -797,12 +805,15 @@ impl BusPlugin {
         let key = (self.plugin_id.clone(), operation);
         let _running = match &sender_state {
             Some(state) => {
-                let fresh = state.running.lock()
-                    .map_err(|_| zbus::fdo::Error::Failed("sender state poisoned".into()))?
-                    .insert(key.clone());
-                if !fresh {
-                    return Err(zbus::fdo::Error::InvalidArgs("operation ID is already running".into()));
+                let mut running = state.running.lock()
+                    .map_err(|_| zbus::fdo::Error::Failed("sender state poisoned".into()))?;
+                match running.entry(key.clone()) {
+                    std::collections::hash_map::Entry::Vacant(slot) => { slot.insert(method.to_owned()); }
+                    std::collections::hash_map::Entry::Occupied(_) => {
+                        return Err(zbus::fdo::Error::InvalidArgs("operation ID is already running".into()));
+                    }
                 }
+                drop(running);
                 Some(RunningCall(state, key))
             }
             None => None,

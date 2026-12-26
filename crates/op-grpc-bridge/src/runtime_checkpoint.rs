@@ -158,7 +158,7 @@ impl CallCheckpoint {
 }
 
 impl Runtime {
-    pub(super) fn execution_context(
+    pub(crate) fn execution_context(
         &self,
         caller: &VerifiedCaller,
         plugin: &str,
