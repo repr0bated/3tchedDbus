@@ -100,6 +100,9 @@ pub(super) async fn select(
         require_committed(mode, context.mode)?;
         require_provider(ctx, PICKER_SELECT, &provider)?;
         let alias = own_alias(ctx, mode).await?;
+        if !crate::identity_mcp::owns_agent(ctx.runtime, &alias, ctx.caller).await {
+            return Err(RuntimeError::denied("only the agent owner may change its model"));
+        }
         let document = read_config_document().await.map_err(RuntimeError::before_effect)?;
         let current = binding(&document, &alias)?;
         let target = selection_target(&document, current, &alias, &provider, &model)
@@ -111,6 +114,9 @@ pub(super) async fn select(
         ctx.runtime.authorize_nested(ctx.caller, PLUGIN_NAME, PICKER_SELECT).await?;
         let context = project::current_chat_context(ctx).await.map_err(RuntimeError::before_effect)?;
         require_committed(mode, context.mode)?;
+        if !crate::identity_mcp::owns_agent(ctx.runtime, &alias, ctx.caller).await {
+            return Err(RuntimeError::denied("agent ownership changed"));
+        }
         Ok::<_, RuntimeError>(Some((alias, target)))
     }
     .await

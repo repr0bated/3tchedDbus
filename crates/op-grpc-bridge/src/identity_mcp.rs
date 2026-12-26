@@ -257,6 +257,12 @@ pub(crate) async fn admits_requester(runtime: &Runtime, alias: &str, caller: &Ve
     })
 }
 
+pub(crate) async fn owns_agent(runtime: &Runtime, alias: &str, caller: &VerifiedCaller) -> bool {
+    resolve_scope(runtime, alias).await.is_some_and(|scope| {
+        scope.actor.session_id == caller.session_id && scope.actor.principal_id == caller.principal_id
+    })
+}
+
 async fn subsidiary_caller(runtime: &Runtime, hex: &str) -> Option<VerifiedCaller> {
     let id = (hex.len() == 32 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
         .then(|| Uuid::parse_str(hex).ok())
