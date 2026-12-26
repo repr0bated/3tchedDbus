@@ -601,12 +601,13 @@ impl TypedFuse {
         out_size: u32,
         reply: ReplyIoctl,
     ) {
-        if flags != 0
-            || (cmd == BIND_DESKTOP && (input.len() != 16 || out_size != 16))
-            || (cmd != BIND_DESKTOP
-                && (!matches!(cmd, crate::mounted::tls::CARRIER)
-                    || !input.is_empty() || out_size != 0))
-        {
+        let sizes = match cmd {
+            BIND_DESKTOP => (16, 16),
+            crate::mounted::tls::CARRIER => (0, 16),
+            SHUT_WR_STREAM_IOCTL | ABORT_STREAM_IOCTL => (0, 0),
+            _ => return reply.error(libc::ENOTTY),
+        };
+        if flags != 0 || (input.len(), out_size) != sizes {
             reply.error(EINVAL);
             return;
         }
@@ -622,7 +623,7 @@ impl TypedFuse {
         }
         match cmd {
             crate::mounted::tls::CARRIER => {
-                if input.is_empty() && out_size == 16 && entry.subscription.is_none()
+                if entry.subscription.is_none()
                     && !entry.read_eof && !entry.write_shutdown
                     && entry.plugin == "browser_carrier" && entry.stream == "browser_tls"
                 {
