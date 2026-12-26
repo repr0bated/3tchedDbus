@@ -743,6 +743,13 @@ impl PersistentCore {
             "75b5d838aac2eb2e3ce5850e50ba469f1f7c03c1ba0a4c7122bd35811e87187a";
         const PROJECT_PICKER_CONTRACT: &str =
             "b7ba3b8af9c305d5af1306ba88d6b346dba4a8fcb0316280d55a3e6c1d5baa2a";
+        const PROJECT_THREAD_CONTRACT: &str =
+            "e540a96dca051e2244ed03271ea9d13756e8c0c4d43dbb4a5538109aa8e80db0";
+        const PROJECT_THREAD_BLOB: &str =
+            "52b8d1fe3aa3ed91fe1a50c7e728c790872756c1ab842ed47365972b116efe5f";
+        // Only the get_context result gained a mode_labels map.
+        const PROJECT_LABELS_CONTRACT: &str =
+            "3732e2b93b40bf2921584c34c1ae61b5aba5280f9353fcd5937a49ff28aa65c2";
         // The native-provider output description changed, while the stored
         // model registry state schema stayed identical.
         const MODEL_REGISTRY_CHECKPOINT_BLOB: &str =
@@ -761,7 +768,7 @@ impl PersistentCore {
                 CHAT_RESPONSE_NO_ROUTER_CONTRACT,
                 "b6d4ffd747e7423d5650d14695da3eebaa671b7ef25bf9ce008967eb8e7b62c4",
             )),
-            ("project", "e540a96dca051e2244ed03271ea9d13756e8c0c4d43dbb4a5538109aa8e80db0") => Some((
+            ("project", PROJECT_THREAD_CONTRACT | PROJECT_LABELS_CONTRACT) => Some((
                 PROJECT_PICKER_CONTRACT,
                 "e7526afac563845a5ac7889d2b8bedc57984d57602114972f69b3c0bba0a5597",
             )),
@@ -801,6 +808,10 @@ impl PersistentCore {
                             | CHAT_RESPONSE_R391_CONTRACT
                             | CHAT_RESPONSE_AI_SDK_CONTRACT
                     ))
+                || (persisted_projection
+                    && plugin_id == "project"
+                    && contract == PROJECT_LABELS_CONTRACT
+                    && matches!(expected, PROJECT_THREAD_BLOB | PROJECT_THREAD_CONTRACT))
                 || (persisted_projection
                     && plugin_id == "project"
                     && projection_contract == PROJECT_PICKER_CONTRACT
