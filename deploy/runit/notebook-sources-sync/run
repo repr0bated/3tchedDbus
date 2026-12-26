@@ -31,7 +31,7 @@ protected_file() {
     [ "$1" = 0 ] && { [ "$2" = 400 ] || [ "$2" = 600 ]; }
 }
 install -d -o root -g root -m 0755 "$status_dir" /run/opdbus/runit-ready
-install -d -o jeremy -g jeremy -m 0700 "$NOTEBOOKLM_SOURCES_DIR" \
+chpst -u jeremy:jeremy install -d -m 0700 "$NOTEBOOKLM_SOURCES_DIR" \
     "$NOTEBOOKLM_SOURCES_DIR/.local-capture" \
     "$NOTEBOOKLM_SOURCES_DIR/.local-capture/chunks" \
     "$NOTEBOOKLM_SOURCES_DIR/.grouped-sync" \

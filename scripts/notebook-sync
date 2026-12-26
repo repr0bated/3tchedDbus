@@ -3,4 +3,4 @@
 set -eu
 SCRIPT_PATH=$(readlink -f -- "$0")
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$SCRIPT_PATH")" && pwd -P)
-exec /usr/bin/python3 "$SCRIPT_DIR/uv-tools/notebook_sync.py" "$@"
+exec /usr/bin/python3 -I "$SCRIPT_DIR/uv-tools/notebook_sync.py" "$@"
