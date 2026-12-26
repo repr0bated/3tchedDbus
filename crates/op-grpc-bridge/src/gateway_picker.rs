@@ -89,7 +89,7 @@ fn require_provider(ctx: &BackendContext<'_>, method: &str, provider: &str) -> R
 pub(super) async fn select(
     ctx: &BackendContext<'_>,
     args: &Value,
-    operation: Arc<tokio::sync::RwLockWriteGuard<'static, ()>>,
+    operation: Arc<tokio::sync::MutexGuard<'static, ()>>,
 ) -> Result<Value, RuntimeError> {
     let PickerSelectInput { mode, provider, model } = PickerSelectInput::deserialize(args)
         .map_err(|error| RuntimeError::before_effect(error.into()))?;

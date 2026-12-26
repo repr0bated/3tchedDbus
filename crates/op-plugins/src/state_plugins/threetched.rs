@@ -1205,7 +1205,7 @@ pub async fn dispatch(
     method: &str,
     value: &Value,
     source: &ThreetchedState,
-    operation: Arc<tokio::sync::RwLockWriteGuard<'static, ()>>,
+    operation: Arc<tokio::sync::MutexGuard<'static, ()>>,
 ) -> Result<Value> {
     let method = method.to_owned();
     let value = value.clone();

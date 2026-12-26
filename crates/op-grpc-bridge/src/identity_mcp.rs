@@ -27,7 +27,6 @@ use crate::runtime::{Runtime, VerifiedCaller};
 
 const PROTOCOL: &str = "2024-11-05";
 const HEADER: &str = "x-opdbus-identity-mcp";
-const MCP_SESSION: &str = "mcp-session-id";
 const SECRETS_DIR: &str = "/etc/op-dbus/secrets";
 const SYSTEM_PROMPT: &str = "/etc/op-dbus/chatbot-system-prompt.md";
 const CATALOG_URI: &str = "opdbus://ui/catalog";
@@ -56,7 +55,7 @@ pub(crate) async fn serve(runtime: Runtime, mut stop: watch::Receiver<bool>) -> 
     Ok(())
 }
 
-pub(crate) fn listen_addr() -> Result<SocketAddr> {
+fn listen_addr() -> Result<SocketAddr> {
     let raw = crate::container_ui::setting("OP_IDENTITY_MCP_LISTEN")?
         .unwrap_or_else(|| "127.0.0.1:8445".to_owned());
     let addr: SocketAddr = raw
@@ -85,9 +84,7 @@ async fn handle(
     if !alias_filename(&alias) || !header_matches(&presented, &secret_bytes(&alias)) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    // Capture before resolving the requester. The pinned gateway's HTTP MCP
-    // transport echoes the session ID it received from initialize. A delayed
-    // call from an earlier connection may never borrow the new turn.
+    // Capture the active turn before awaiting requester resolution.
     let tool_turn = forma::ToolTurn::capture(&alias);
     let Some(scope) = resolve_scope(&runtime, &alias).await else {
         return StatusCode::UNAUTHORIZED.into_response();
@@ -107,30 +104,15 @@ async fn handle(
     // A notification (no id) has an empty JSON body. `initialized` is one.
     let notification = !request.get("id").is_some();
     let result = match method {
-        "initialize" => {
-            let mut response = json_response(json!({
-                "jsonrpc": "2.0", "id": id, "result": {
-                    "protocolVersion": PROTOCOL,
-                    "capabilities": { "tools": {}, "resources": {} },
-                    "serverInfo": { "name": "opdbus-identity-mcp", "version": "1" },
-                }
-            }));
-            if let Some(turn) = tool_turn
-                && requester_turn(&runtime, &scope, &turn).await.is_ok()
-            {
-                response.headers_mut().insert(MCP_SESSION, turn.operation.to_string().parse().expect("UUID is ASCII"));
-            }
-            return response;
-        }
+        "initialize" => Ok(json!({
+            "protocolVersion": PROTOCOL,
+            "capabilities": { "tools": {}, "resources": {} },
+            "serverInfo": { "name": "opdbus-identity-mcp", "version": "1" },
+        })),
         "notifications/initialized" => Ok(json!({})),
         "ping" => Ok(json!({})),
         "tools/list" => tools_list(&runtime, &scope.actor, &alias).await,
-        "tools/call" => {
-            let mut session = headers.get_all(MCP_SESSION).iter();
-            let operation = session.next().and_then(|v| v.to_str().ok()).and_then(|v| Uuid::parse_str(v).ok());
-            let bound = tool_turn.filter(|turn| Some(turn.operation) == operation && session.next().is_none());
-            tools_call(&runtime, &scope, &alias, &params, bound).await
-        }
+        "tools/call" => tools_call(&runtime, &scope, &alias, &params, tool_turn).await,
         "resources/list" => Ok(resources_list()),
         "resources/read" => resources_read(&runtime, &params).await,
         _ => Err(Fail::NotFound),
