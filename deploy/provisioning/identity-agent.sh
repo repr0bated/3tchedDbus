@@ -94,21 +94,35 @@ if [ ! -s "$SECRET" ]; then
 fi
 [ "$(stat -Lc '%u %a' "$SECRET")" = "0 600" ] || die "$SECRET must be root-owned 0600"
 
-cp -p "$CONFIG" "$CONFIG.pre-$ALIAS-$(date -u +%Y%m%dT%H%M%SZ)"
-
 # `config patch` edits existing named MCP servers but cannot create one, so the
 # bundle and server are appended to the file the same way as the dashboard,
 # accountability, control_plane and subsidiary entries. An existing entry must
 # already match; it is never rewritten here. The secret is read inside python
 # and never printed.
 python3 - "$CONFIG" "$SERVER" "$MCP_URL_BASE/$ALIAS" "$SECRET" <<'EOF' || die "could not add the identity MCP server"
-import os, re, sys, tomllib
+import os, re, secrets, stat, sys, tomllib
 config, server, url, secret_path = sys.argv[1:]
 secret = open(secret_path).read().rstrip("\r\n")
 if not re.fullmatch(r"[0-9a-f]{64}", secret):
     sys.exit("identity MCP secret is malformed")
-with open(config, "rb") as fh:
-    current = tomllib.load(fh)
+directory = os.open(os.path.dirname(config), os.O_DIRECTORY | os.O_RDONLY)
+source = os.open("config.toml", os.O_NOFOLLOW | os.O_RDONLY | os.O_NONBLOCK, dir_fd=directory)
+with os.fdopen(source, "rb") as fh:
+    st = os.fstat(source)
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_nlink != 1:
+        sys.exit("expected a root-owned regular configuration file")
+    original = fh.read()
+    acl = (os.getxattr(source, "system.posix_acl_access")
+           if "system.posix_acl_access" in os.listxattr(source) else None)
+text = original.decode("utf-8")
+current = tomllib.loads(text)
+# Write the backup through a new descriptor in the already-open directory.
+backup = "config.toml.pre-" + server.removeprefix("id_") + "-" + secrets.token_hex(12)
+create = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+with os.fdopen(os.open(backup, create, 0o600, dir_fd=directory), "wb") as fh:
+    fh.write(original)
+    fh.flush()
+    os.fsync(fh.fileno())
 servers = [s for s in current.get("mcp", {}).get("servers", []) if s.get("name") == server]
 bundle = current.get("mcp_bundles", {}).get(server)
 if servers or bundle is not None:
@@ -123,21 +137,36 @@ block = (
     "transport = \"http\"\nurl = \"%s\"\ntool_timeout_secs = 600\n"
     "headers = { \"x-opdbus-identity-mcp\" = \"%s\" }\n"
 ) % (server, server, server, url, secret)
-with open(config) as fh:
-    text = fh.read()
 new = text if text.endswith("\n") else text + "\n"
 new += block
 tomllib.loads(new)
-tmp = config + ".tmp-identity-agent"
-fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-with os.fdopen(fd, "w") as fh:
-    fh.write(new)
-    fh.flush()
-    os.fsync(fh.fileno())
-st = os.stat(config)
-os.chown(tmp, st.st_uid, st.st_gid)
-os.chmod(tmp, st.st_mode & 0o7777)
-os.replace(tmp, config)
+# The outer directory grants write access to the gateway account. Publish
+# from inside a pinned, root-private directory on the same filesystem.
+stage = ".identity-agent-" + secrets.token_hex(12)
+os.mkdir(stage, 0o700, dir_fd=directory)
+stage_fd = os.open(stage, os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=directory)
+private = os.fstat(stage_fd)
+if private.st_uid != 0 or stat.S_IMODE(private.st_mode) != 0o700:
+    sys.exit("configuration staging directory is unsafe")
+try:
+    fd = os.open("config.toml", create, 0o600, dir_fd=stage_fd)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(new.encode("utf-8"))
+            fh.flush()
+            os.fchown(fd, st.st_uid, st.st_gid)
+            if acl is not None:
+                os.setxattr(fd, "system.posix_acl_access", acl)
+            os.fchmod(fd, st.st_mode & 0o777)
+            os.fsync(fd)
+        os.replace("config.toml", "config.toml", src_dir_fd=stage_fd, dst_dir_fd=directory)
+    except OSError:
+        os.unlink("config.toml", dir_fd=stage_fd)
+        raise
+    os.fsync(directory)
+finally:
+    os.close(stage_fd)
+    os.rmdir(stage, dir_fd=directory)
 EOF
 threetched_config get "mcp.servers.$SERVER.url" --json | jq -e --arg url "$MCP_URL_BASE/$ALIAS" '.value == $url' >/dev/null ||
     die "the gateway config does not read back $SERVER"
