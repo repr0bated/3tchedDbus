@@ -4,6 +4,13 @@ use crate::core::{CommittedStateSnapshot, StateScope};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 
+// Capacity is reserved before this check. A slow receiver can outlive
+// either the caller's session or the renderer's grant for a plugin.
+async fn may_send_state(runtime: &Runtime, caller: &VerifiedCaller, plugin: &str) -> Result<bool, Status> {
+    let renderer = runtime.configured_renderer(caller).await.map_err(runtime_status)?;
+    runtime.can_render_plugin(&renderer, plugin).await.map_err(runtime_status)
+}
+
 impl BridgeService {
     /// State read for rendering: disclosure is gated on the renderer
     /// principal (`renderer`), while the value itself is selected only from
@@ -371,20 +378,6 @@ impl BridgeService {
                 });
             }
         }
-        // Admission is decided once for the life of the stream: caller,
-        // renderer, grants, and the sealed catalog are all fixed at
-        // subscribe time. Re-admitting on every frame and notice (grants
-        // re-read, authority revalidation, sealed-index re-parse) turned
-        // this push channel into a polling waiter.
-        let mut renderable = std::collections::HashSet::new();
-        for plugin in runtime.catalog().plugins() {
-            if matches!(
-                runtime.can_render_plugin(&renderer, &plugin.id).await,
-                Ok(true)
-            ) {
-                renderable.insert(plugin.id.clone());
-            }
-        }
         let (tx, rx) = mpsc::channel(128);
         let core = self.core.clone();
         tokio::spawn(async move {
@@ -396,8 +389,10 @@ impl BridgeService {
                 let Ok(permit) = tx.reserve().await else {
                     return;
                 };
-                if renderable.contains(&frame.plugin_id) {
-                    permit.send(Ok(frame));
+                match may_send_state(&runtime, &caller, &frame.plugin_id).await {
+                    Ok(true) => { permit.send(Ok(frame)); }
+                    Ok(false) => continue,
+                    Err(status) => { permit.send(Err(status)); return; }
                 }
             }
             loop {
@@ -425,19 +420,6 @@ impl BridgeService {
                 let Ok(permit) = tx.reserve().await else {
                     return;
                 };
-                // Caller authority is re-checked only when identity state
-                // itself is pushed; renderability was fixed at subscribe time.
-                if notice.plugin_id == "identity_sled"
-                    && caller.authority.revalidate().await.is_err()
-                {
-                    permit.send(Err(Status::unauthenticated(
-                        "requesting identity is no longer valid",
-                    )));
-                    return;
-                }
-                if !renderable.contains(&notice.plugin_id) {
-                    continue;
-                }
                 if notice.scope == StateScope::Public && notice.plugin_id != "identity_sled" {
                     let root = format!("/org/opdbus/v1/plugins/{}", notice.plugin_id);
                     match core.committed_snapshot(&caller.private_scope(), &notice.plugin_id, &root)
@@ -465,7 +447,11 @@ impl BridgeService {
                         }
                         generations.insert(key, frame.state_generation);
                         if state_matches(&req, &frame) {
-                            permit.send(Ok(frame));
+                            match may_send_state(&runtime, &caller, &frame.plugin_id).await {
+                                Ok(true) => { permit.send(Ok(frame)); }
+                                Ok(false) => continue,
+                                Err(status) => { permit.send(Err(status)); return; }
+                            }
                         }
                     }
                     Ok(None) => {}
