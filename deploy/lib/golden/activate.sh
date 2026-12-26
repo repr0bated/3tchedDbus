@@ -190,6 +190,10 @@ act_print_plan() {
     printf '  golden ledger: %s (active/previous); kit ledger %s is NOT modified (schema: active/previous are kit slots a/b only)\n' "$ACT_LEDGER" "$ACT_KIT_LEDGER"
     printf '  per service: preserve current binary, atomic symlink flip, %s -w %s restart, health; on failure roll back every service flipped in this run\n' "$ACT_SV" "$ACT_RESTART_WAIT"
     while read -r bin path; do
+        if [[ $bin == op-chat-shell && ${ACT_LEGACY_WITHOUT_CHAT_SHELL:-0} == 1 ]]; then
+            printf '  historical release: remove chat shell projection %s\n' "$path"
+            continue
+        fi
         printf '  binary projection: %s -> %s/%s/bin/%s\n' "$path" "$ACT_RELEASES" "${rid:-?}" "$bin"
     done < <(act_projections)
     printf '  admin-down FUSE views: stage live 3tched-fs and rewrite the conf pin only; never started, down file kept\n'
@@ -261,12 +265,42 @@ act_projections() {
     printf 'op-chat-shell %s\n' "$ACT_PREFIX$ACT_CHAT_SHELL"
 }
 
+act_check_projected_binaries() {
+    local receipt=$LIVE/opt/op-build/execution-receipt.json src=$LIVE$NATIVE_ARTIFACT_DIR bin path
+    ACT_LEGACY_WITHOUT_CHAT_SHELL=0
+    while read -r bin path; do
+        if jq -e --arg bin "$bin" '.artifacts | has($bin)' "$receipt" >/dev/null; then
+            [[ -f $src/$bin && -x $src/$bin && ! -L $src/$bin ]] || die "projected executable absent: $bin"
+        elif [[ $bin == op-chat-shell && $1 == historical && ! -e $src/$bin && ! -L $src/$bin ]] &&
+             jq -e '(.version // 1) == 1' "$receipt" >/dev/null; then
+            if [[ -L $path ]]; then
+                jq -e --arg path "$path" --arg target "$(readlink -- "$path")" '
+                    .active.projections["op-chat-shell"] | .path==$path and .target==$target
+                ' "$ACT_LEDGER" >/dev/null || die 'refusing to remove an unrecorded chat shell'
+            fi
+            ACT_LEGACY_WITHOUT_CHAT_SHELL=1
+        else
+            die "release lacks required binary projection: $bin"
+        fi
+    done < <(act_projections)
+}
+
 act_project_binaries() {
     # act_project_binaries <rid>: stage each projected binary from the live
     # release and flip its fixed path to it.
     local rid=$1 src stage bin path prev new sha
     src=$(act_artifact_dir); stage=$ACT_RELEASES/$rid/bin
     while read -r bin path; do
+        if [[ $bin == op-chat-shell && ${ACT_LEGACY_WITHOUT_CHAT_SHELL:-0} == 1 ]]; then
+            if [[ -f $TXN/$bin/link ]]; then
+                [[ -L $path && $(readlink -- "$path") == "$(cat "$TXN/$bin/link")" ]] || die 'chat shell changed during rollback'
+                rm -- "$path"
+            else
+                [[ ! -e $path && ! -L $path ]] || die 'unexpected chat shell appeared during rollback'
+            fi
+            act_ledger_put .projections "$(jq -c '.active.projections | del(.["op-chat-shell"])' "$ACT_LEDGER")"
+            continue
+        fi
         act_stage_binary "$src" "$stage" "$bin"
         new=$stage/$bin
         if [ -L "$path" ]; then prev=$(readlink -- "$path"); elif [ -e "$path" ]; then die "$bin path is not a symlink: $path"; else prev=; fi

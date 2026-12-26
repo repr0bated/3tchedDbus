@@ -130,7 +130,7 @@ verify_sled() { # dir session key
   cmp -s "$t" "$1/sealed_id" || { rm -f "$t"; fail "sled sealed_id differs from the decoy-issued identity"; }
   rm -f "$t"; echo "  sled verified (IID1 vs trust store, sealed_id matches)"; }
 wire_devices() { # name, operation
-  n=$1; RUNDIR=/run/opdbus/ct/$n
+  n=$1; RUNDIR=${3:-/run/opdbus/ct/$n}
   seed_path "$RUNDIR/bus"; seed_path "$RUNDIR/tunnel"
   # bus and optional control tunnel are mounted inside the opdbus-run disk; with idmapped
   # mounts Incus does not create nested targets, so start fails without them.
@@ -146,8 +146,8 @@ wire_devices() { # name, operation
   dev_add "$n" runtime-run disk source=tmpfs: path=/run
   dev_add "$n" opdbus-run disk source="$RUNDIR" path=/run/mounts/opdbus shift=true
   dev_add "$n" plugins-bus disk source=/run/opdbus/bus path=/run/mounts/opdbus/bus readonly=true shift=true
-  # Full session bus, not a bind mount: the host runs one dbus-daemon per
-  # container (runit op-session-bus-<name>) on /run/opdbus/ct/$n/session-bus.sock,
+  # The host runs one dbus-daemon per container (runit op-session-bus-<name>)
+  # on its committed runtime disk's session-bus.sock,
   # which the guest already sees at /run/opdbus/session-bus.sock via opdbus-run.
   # Outside /dev/shm: the guest init mounts its own tmpfs there. This source/path
   # pair is the one the host bridge admits (runtime_identity_native.rs).
@@ -284,8 +284,25 @@ complete)
   [ "$#" = 2 ] || fail 'expected one container name'
   NAME=${2:?container name}
   case $NAME in ''|*[!A-Za-z0-9_-]*|-*) fail 'invalid container name';; esac
+  service=op-session-bus-$NAME
+  binding=/etc/op-dbus/env/$service-runtime
+  seed_path "$binding"
+  [ -f "$binding" ] && [ "$(stat -c '%u:%g:%a:%h' "$binding")" = 0:0:600:1 ] ||
+    fail 'missing protected per-container bus binding'
+  label=$(cat "$binding")
+  case $label in ''|*[!A-Za-z0-9_-]*) fail 'invalid per-container bus runtime';; esac
+  runtime=/run/opdbus/ct/$label
+  seed_path "$runtime/session-bus.sock"
+  [ -S "$runtime/session-bus.sock" ] || fail 'private session socket absent'
+  pid=$(sv status "/etc/runit/runsvdir/default/$service" | sed -n 's/^run: .* (pid \([0-9][0-9]*\)).*/\1/p')
+  [ -n "$pid" ] && ss -Hxlpn src "$runtime/session-bus.sock" | awk -v path="$runtime/session-bus.sock" -v pid="$pid" '
+    $5 == path && index($0, "pid=" pid ",") {found=1} END {exit !found}
+  ' || fail 'private session socket is not listening under its runit owner'
   incus --force-local query "/1.0/instances/$NAME?project=default" |
-    jq -e '.status=="Stopped" and all(.devices,.expanded_devices;
+    jq -e --arg runtime "$runtime" --arg name "$NAME" '.status=="Stopped" and all(.devices,.expanded_devices;
+      (if has("opdbus-run") then
+         .["opdbus-run"]=={type:"disk",source:$runtime,path:"/run/mounts/opdbus",shift:"true"}
+       else $runtime==("/run/opdbus/ct/"+$name) end) and
       (has("lungs")|not) and (has("opdbus-lungs")|not) and
       ((has("plugins-bus")|not) or
         .["plugins-bus"]=={type:"disk",source:"/run/opdbus/bus",path:"/run/mounts/opdbus/bus",readonly:"true",shift:"true"}) and
@@ -308,7 +325,7 @@ complete)
   [ -z "$others" ] || fail "session $SESSION already labelled on: $others (must be exactly one)"
   incus config set "$NAME" user.opdbus.session_id="$SESSION" user.opdbus.wireguard_public_key="$KEY"
   echo "  labels user.opdbus.session_id / wireguard_public_key set"
-  wire_devices "$NAME" complete
+  wire_devices "$NAME" complete "$runtime"
   ;;
 new|new-control-plane)
   # Verify the exact issued envelope before reserving an instance. Keep the

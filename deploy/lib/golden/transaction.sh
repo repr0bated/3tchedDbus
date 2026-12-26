@@ -282,6 +282,7 @@ deploy_candidate() (
     LIVE=$(jq -er .live.path "$CANDIDATE_STATE")
     require_readonly_release "$LIVE"
     verify_release_inputs "$LIVE"
+    if [[ ${1:-} == rollback ]]; then act_check_projected_binaries historical; else act_check_projected_binaries current; fi
     # Only the supported reverse-slot transition can stage a historical UI.
     # Recovery verifies its retained receipt and never enters here.
     [[ ${1:-} == rollback ]] || ui_require_current_ui "$LIVE"
@@ -326,7 +327,7 @@ deploy_candidate() (
     touch "$TXN/services-attempted"; sync -f "$TXN"
     if [[ -d $TXN/plugin-bus ]]; then
         touch "$TXN/plugin-bus-attempted"; sync -f "$TXN"
-        plugin_bus_install "$PLUGIN_BUS_CANDIDATE" || die 'session bus or bridge launcher installation failed'
+        plugin_bus_install "$PLUGIN_BUS_CANDIDATE" "$PLUGIN_BUS_CANDIDATE_BOOT" || die 'session bus or bridge launcher installation failed'
     fi
     do_activate
     if [[ -d $TXN/plugin-bus ]]; then
@@ -493,6 +494,7 @@ do_project() (
     ACT_STATE=$STATE
     require_readonly_release "$LIVE"
     verify_release_inputs "$LIVE"
+    act_check_projected_binaries historical
     local rid
     rid=$(act_release_id) || die 'live state has no commit/id'
     [[ $(jq -r '.active.release // empty' "$ACT_LEDGER") == "$rid" ]] || die "activation ledger active release is not live $rid"

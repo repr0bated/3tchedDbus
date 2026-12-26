@@ -199,10 +199,24 @@ catalog_guest_restart() {
     wait "$worker"
 }
 
+catalog_native_inventory() {
+    if command -v incus >/dev/null 2>&1; then
+        incus --force-local --project default list --format json
+        return
+    fi
+    # A host without Incus has no native bindings. A missing client on a
+    # configured host must never turn an unknown inventory into an empty one.
+    local path
+    for path in /var/lib/incus /run/incus /etc/runit/runsvdir/default/incus; do
+        [[ ! -e $path && ! -L $path ]] || { warn 'Incus installation found without its inventory client' >&2; return 1; }
+    done
+    printf '[]\n'
+}
+
 catalog_rebind_containers() {
     local name device projected args restarted=0 failed=0 bindings
     local -a native=(incus --force-local --project default) options
-    bindings=$("${native[@]}" list --format json | jq -r --arg src "$CATALOG_PERSISTED" '
+    bindings=$(catalog_native_inventory | jq -r --arg src "$CATALOG_PERSISTED" '
         .[] | select(.type == "container" and .status == "Running") | .name as $n
         | .expanded_devices as $devices
         | (($devices | has("opdbus-views")) or

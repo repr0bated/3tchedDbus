@@ -9,6 +9,22 @@ plugin_bus_script() {
     [[ -f $1 && ! -L $1 && $(realpath -e -- "$1") == "$1" && $(stat -c %u:%g:%a:%h -- "$1") == 0:0:755:1 ]]
 }
 
+plugin_bus_predates_boot_pin() {
+    jq -e --arg boot "$PLUGIN_BUS_BOOT" '
+      (.version // 1) == 1 and (.plugin_bus | type == "object" and (has($boot) | not))
+    ' "$1" >/dev/null
+}
+
+# The pre-upgrade unit snapshot must belong to this exact rollback slot.
+plugin_bus_prior_transaction() {
+    local prior
+    prior=$(jq -er '.active.plugin_bus_transaction | strings' "$TXN/ledger.before") || return 1
+    [[ $prior == "$ROOT"/golden-transition.* && ${prior##*/} =~ ^golden-transition\.[a-zA-Z0-9]+$ &&
+       $(realpath -e -- "$prior") == "$prior" && $(stat -c %u:%a "$prior") == 0:700 &&
+       $(jq -er .live.path "$prior/state.before") == "$LIVE" ]] || return 1
+    printf '%s\n' "$prior"
+}
+
 # This is an existing stage-1 owner, never a first install. Validate its
 # canonical path and deployed mode before both journal capture and replacement.
 plugin_bus_boot_owner() {
@@ -54,6 +70,10 @@ plugin_bus_verify() {
     fi
     for file in "${PLUGIN_BUS_FILES[@]}"; do
         path=$root$PLUGIN_BUS_STAGE/$file
+        if [[ $file == "$PLUGIN_BUS_BOOT" && -z $source && ! -e $path && ! -L $path ]] &&
+           plugin_bus_predates_boot_pin "$receipt"; then
+            continue
+        fi
         plugin_bus_script "$path" || die "unsafe release script: $file"
         sha=$(jq -er --arg file "$file" '.plugin_bus[$file]' "$receipt") || die "missing script pin: $file"
         [[ $(act_sha "$path") == "$sha" ]] || die "release script changed: $file"
@@ -66,7 +86,7 @@ plugin_bus_verify() {
 # that the guest's client was upgraded. Do not edit guest devices here.
 plugin_bus_preflight() {
     local unsupported=${1:-/run/opdbus/lungs}
-    incus list --project default --format json | jq -e --arg old "$unsupported" '
+    catalog_native_inventory | jq -e --arg old "$unsupported" '
         def under($p): . == $p or startswith($p + "/");
         def incompatible:
             .type == "disk" and
@@ -80,10 +100,15 @@ plugin_bus_preflight() {
 plugin_bus_snapshot() {
     local BR_SERVICE=op-session-bus snapshot=$TXN/plugin-bus prior enabled unit bridge part
     local receipt=$LIVE/opt/op-build/execution-receipt.json
+    PLUGIN_BUS_CANDIDATE_BOOT=
     [[ -f $receipt ]] || return 0
     if jq -e 'has("plugin_bus")' "$receipt" >/dev/null; then
         plugin_bus_preflight
         PLUGIN_BUS_CANDIDATE=$LIVE$PLUGIN_BUS_STAGE
+        if plugin_bus_predates_boot_pin "$receipt"; then
+            prior=$(plugin_bus_prior_transaction) || die 'no boot owner journal for the selected legacy release'
+            PLUGIN_BUS_CANDIDATE_BOOT=$prior/plugin-bus/$PLUGIN_BUS_BOOT
+        fi
         if [[ -f $TXN/fuse-3tchedFS/identity.json ]]; then
             # Verify the exact selectors against the currently mounted owner
             # before interrupting service. Never bootstrap them from metadata.
@@ -99,9 +124,7 @@ plugin_bus_snapshot() {
         fi
         command -v dbus-daemon >/dev/null && command -v busctl >/dev/null || die 'shared bus requires dbus-daemon and busctl'
     elif [[ -f $TXN/ledger.before ]] && prior=$(jq -er '.active.plugin_bus_transaction // empty' "$TXN/ledger.before"); then
-        [[ $prior == "$ROOT"/golden-transition.* && ${prior##*/} =~ ^golden-transition\.[a-zA-Z0-9]+$ &&
-            $(realpath -e -- "$prior") == "$prior" && $(stat -c %u:%a "$prior") == 0:700 &&
-            $(jq -er .live.path "$prior/state.before") == "$LIVE" ]] || die 'rollback launcher journal does not match the selected release'
+        prior=$(plugin_bus_prior_transaction) || die 'rollback launcher journal does not match the selected release'
         PLUGIN_BUS_CANDIDATE=$prior/plugin-bus
         plugin_bus_preflight /run/opdbus/bus
     else
@@ -111,7 +134,8 @@ plugin_bus_snapshot() {
     bridge=$(realpath -e -- "$ACT_ENABLED_DIR/op-grpc-bridge")
     [[ $bridge == "$ACT_SV_DIR/op-grpc-bridge" && $(stat -c %u:%g:%a "$bridge") == 0:0:755 ]] || die 'unexpected active bridge directory'
     plugin_bus_boot_owner || die 'unsafe or missing runit stage-1 mount owner'
-    plugin_bus_script "$PLUGIN_BUS_CANDIDATE/$PLUGIN_BUS_BOOT" || die 'missing release or rollback boot owner'
+    PLUGIN_BUS_CANDIDATE_BOOT=${PLUGIN_BUS_CANDIDATE_BOOT:-$PLUGIN_BUS_CANDIDATE/$PLUGIN_BUS_BOOT}
+    plugin_bus_script "$PLUGIN_BUS_CANDIDATE_BOOT" || die 'missing release or rollback boot owner'
     mkdir -m 0700 -- "$snapshot" "$snapshot/op-grpc-bridge" "$snapshot/boot-run"
     cp -p -- "$ACT_PREFIX/etc/runit/$PLUGIN_BUS_BOOT" "$snapshot/$PLUGIN_BUS_BOOT"
     for part in run check; do
@@ -134,12 +158,12 @@ plugin_bus_snapshot() {
 
 # Called with the bridge quiesced, for both forward installation and recovery.
 plugin_bus_install() {
-    local BR_SERVICE=op-session-bus source=$1 enabled unit bridge part
+    local BR_SERVICE=op-session-bus source=$1 boot=${2:-$1/$PLUGIN_BUS_BOOT} enabled unit bridge part
     enabled=$(br_enabled); unit=$(br_host_unit)
     bridge=$(realpath -e -- "$ACT_ENABLED_DIR/op-grpc-bridge") || return 1
     [[ $bridge == "$ACT_SV_DIR/op-grpc-bridge" ]] || return 1
-    plugin_bus_boot_owner && plugin_bus_script "$source/$PLUGIN_BUS_BOOT" || return 1
-    plugin_bus_copy "$source/$PLUGIN_BUS_BOOT" "$ACT_PREFIX/etc/runit/$PLUGIN_BUS_BOOT" || return 1
+    plugin_bus_boot_owner && plugin_bus_script "$boot" || return 1
+    plugin_bus_copy "$boot" "$ACT_PREFIX/etc/runit/$PLUGIN_BUS_BOOT" || return 1
     sync -f "$ACT_PREFIX/etc/runit/boot-run" || return 1
     for part in run check; do
         plugin_bus_script "$source/op-grpc-bridge/$part" || return 1
