@@ -206,7 +206,7 @@ pub(crate) fn supports(plugin: &str, method: &str) -> bool {
                 | "del_route"
                 | "add_rule"
         ),
-        "service" => matches!(method, "init" | "run" | "shutdown"),
+        "service" => matches!(method, "inspect" | "init" | "run" | "shutdown"),
         "software" => matches!(method, "get_info" | "install" | "uninstall" | "update"),
         "users" => matches!(
             method,
