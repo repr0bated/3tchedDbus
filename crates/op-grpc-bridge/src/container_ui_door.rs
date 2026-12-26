@@ -1235,29 +1235,46 @@ async fn chat_turn(
     if body.get("action").is_some() {
         return desktop_turn::action_turn(headers, body).await;
     }
-    let arguments = match turn_arguments(&body) {
-        Ok(arguments) => arguments,
-        Err(error) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                axum::Json(json!({ "error": error })),
-            )
-                .into_response();
-        }
-    };
-    let pinned = match service.pin().await {
-        Ok(pinned) => pinned,
-        Err(status) => return http_json(Err(status)),
-    };
-    let (chunks, receiver) = mpsc::channel::<Value>(64);
-    let desktop = body["desktop"].as_bool().unwrap_or(false)
-        && arguments["message"].as_str().is_some();
+    let desktop = body["desktop"] == true;
     let turn = body["id"].as_str().unwrap_or_default().to_owned();
-    tokio::spawn(async move {
-        if let Err(status) = render_turn(pinned, arguments, chunks.clone(), turn, browser, desktop).await {
-            let _ = chunks.send(json!({ "type": "error", "errorText": status.message() })).await;
+    // The older drawer supplied a synthetic six-hour model prompt for its
+    // background attachment. Keep already loaded drawers working on upgrade.
+    let attachment_only = desktop && (body.get("messages").is_none()
+        || (body["messages"].as_array().is_some_and(|messages| messages.len() == 1)
+            && body["messages"][0]["role"] == "user"
+            && body["messages"][0]["parts"] == json!([{ "type": "text", "text": "Show my desktop." }])
+            && body["mode"] == "ui_render"
+            && body["options"] == json!({ "keep_memory": false, "semantic_search": false, "max_seconds": 21600 })));
+    let (chunks, receiver) = mpsc::channel::<Value>(64);
+    if attachment_only {
+        let Some(browser) = browser else {
+            return (StatusCode::FORBIDDEN, "desktop requires the mounted browser connection").into_response();
+        };
+        if uuid::Uuid::parse_str(&turn).is_err() {
+            return (StatusCode::BAD_REQUEST, "invalid desktop turn id").into_response();
         }
-    });
+        // bind_desktop verifies this browser's own mount. No model or public
+        // subscription is involved, and the final tab ends the response.
+        tokio::spawn(async move {
+            if chunks.send(json!({ "type": "start" })).await.is_ok() {
+                let _ = desktop_turn::attach(turn, browser, chunks, None).await;
+            }
+        });
+    } else {
+        let arguments = match turn_arguments(&body) {
+            Ok(arguments) => arguments,
+            Err(error) => return (StatusCode::BAD_REQUEST, axum::Json(json!({ "error": error }))).into_response(),
+        };
+        let pinned = match service.pin().await {
+            Ok(pinned) => pinned,
+            Err(status) => return http_json(Err(status)),
+        };
+        tokio::spawn(async move {
+            if let Err(status) = render_turn(pinned, arguments, chunks.clone(), turn, browser, desktop).await {
+                let _ = chunks.send(json!({ "type": "error", "errorText": status.message() })).await;
+            }
+        });
+    }
     let events = futures::stream::unfold(receiver, |mut receiver| async move {
         tokio::select! {
             chunk = receiver.recv() => chunk.map(|chunk| {

@@ -925,26 +925,20 @@ pub(crate) async fn run_agent(channel: &UnixStream, display: &str) -> Result<()>
     let mut prev_spec: Option<Spec> = None;
 
     let mut snap = inspect_desktop(display).await;
-    let initial: Vec<X11Window> = snap
-        .windows
-        .iter()
-        .filter(|win| !win.minimized && needs_pixel_viewport(win))
-        .cloned()
-        .collect();
-    for (id, viewport) in capture_viewports(display, initial).await {
-        viewports.insert(id, viewport);
-    }
     emit_diff(channel, &mut prev_spec, build_spec(&snap, &terminal, &viewports)).await?;
 
     let mut ticker = interval(POLL_INTERVAL);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     ticker.tick().await; // consume immediate first tick
     let mut last_auto_capture = Instant::now();
+    let input = read_frame(channel);
+    tokio::pin!(input);
 
     loop {
         tokio::select! {
             biased;
-            incoming = read_frame(channel) => {
+            incoming = &mut input => {
+                input.set(read_frame(channel));
                 match incoming? {
                     None => return Ok(()),
                     Some((TAG_ACTION, payload)) => {

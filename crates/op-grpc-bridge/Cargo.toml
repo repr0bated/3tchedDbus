@@ -73,6 +73,8 @@ op-linux-desktop = { workspace = true }
 fuser = { version = "0.16", default-features = false, features = ["abi-7-31"] }
 nix = { version = "0.28", features = ["fs", "signal", "socket", "uio", "user"] }
 socket2 = "0.6"
+x11rb-protocol = "0.13.2"
+gethostname = "0.5"
 
 # Zero-copy shared memory (1:1 Direct Read)
 memmap2 = { workspace = true }

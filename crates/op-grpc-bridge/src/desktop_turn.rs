@@ -88,7 +88,8 @@ pub(super) fn attach(
             admitted,
         ).await;
         let end = match worked {
-            Ok(()) => State::Disconnected,
+            Ok(()) | Err(agent::OpenEnd::Disconnected) => State::Disconnected,
+            Err(agent::OpenEnd::Unavailable) => State::Unavailable,
             Err(agent::OpenEnd::Refused(reason)) => State::from(reason),
             Err(agent::OpenEnd::Unknown) => State::OutcomeUnknown,
         };
@@ -115,6 +116,9 @@ async fn hold(
         return Ok(());
     }
     let mut out = Vec::new();
+    let mut first_patch = true;
+    let input = stream::read_frame(attachment.channel);
+    tokio::pin!(input);
     loop {
         tokio::select! {
             biased;
@@ -136,12 +140,17 @@ async fn hold(
                     Ok(_) => {}
                 }
             }
-            frame = stream::read_frame(attachment.channel) => {
+            frame = &mut input => {
+                input.set(stream::read_frame(attachment.channel));
                 match frame? {
                     Some((stream::TAG_PATCH, payload)) => {
                         out.clear();
                         wire.encode(0, Display::Patch(&payload), &mut out)?;
                         if chunks.send(part(&STANDARD.encode(&out))).await.is_err() { return Ok(()); }
+                        if first_patch {
+                            first_patch = false;
+                            tracing::info!("first desktop patch sent to browser response");
+                        }
                     }
                     Some(_) => {}
                     None => return Ok(()),

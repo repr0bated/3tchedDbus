@@ -59,6 +59,8 @@ pub(crate) fn prepare_deadline(opened: Instant) -> Instant {
 
 pub(crate) enum OpenEnd {
     Refused(DesktopRefusal),
+    Disconnected,
+    Unavailable,
     Unknown,
 }
 
@@ -357,6 +359,8 @@ pub(crate) async fn handoff(
 ) -> Result<(), OpenEnd> {
     let guard = Arc::new(guard);
     let mut admitted = admitted;
+    let mut confirmed = false;
+    let mut ready = false;
     let work = async {
         // Wait for host admission into Prepare before starting the 2-second
         // guest Prepare budget; the host starts its own 2-second Prepare
@@ -395,6 +399,7 @@ pub(crate) async fn handoff(
                 tracing::warn!(error = %error, "desktop activate or confirm failed");
                 error
             })?;
+            confirmed = true;
             tracing::info!("desktop activated and confirmed");
             if cold {
                 timeout_at(opening_deadline(deadline), while_open(&guard, async {
@@ -403,6 +408,7 @@ pub(crate) async fn handoff(
                 })).await??;
                 tracing::info!("desktop workspace ready");
             }
+            ready = true;
             while_open(&guard, consume(Attachment { guard: &guard, channel: &door })).await
         }).await
     };
@@ -414,6 +420,8 @@ pub(crate) async fn handoff(
         tracing::warn!(error = %err, "desktop door handoff failed");
         match guard.refusal() {
             Ok(Some(reason)) => OpenEnd::Refused(reason),
+            _ if ready && guard.status().is_ok_and(|s| s.phase == DesktopPhase::Closed) => OpenEnd::Disconnected,
+            _ if confirmed => OpenEnd::Unavailable,
             _ => OpenEnd::Unknown,
         }
     })
@@ -463,9 +471,30 @@ async fn native(candidate: &Candidate) -> Result<StdStream> {
     let display = candidate.x_display().context("no verified local X11 display")?;
     let number = display.strip_prefix(':').context("non-local display")?;
     // Only the canonical filesystem endpoint for this resolved X11 display.
-    // No X credentials, native protocol bytes, compositor probe or fallback.
+    // The setup request is sent only after the workspace verifies this peer.
     let path = format!("/tmp/.X11-unix/X{number}");
     candidate.joined.during_admission(async { Ok(UnixStream::connect(path).await?.into_std()?) }).await
+}
+
+/// Finish X11 setup on the already verified socket. Xorg expires clients that
+/// connect without a setup request even while the workspace is still running.
+async fn authenticate_display(stream: &StdStream, display: &str) -> Result<()> {
+    use x11rb_protocol::{connect::Connect, xauth::{Family, get_auth}};
+    let number: u16 = display.strip_prefix(':').context("non-local display")?.parse()?;
+    let (name, data) = tokio::task::spawn_blocking(move || {
+        get_auth(Family::LOCAL, gethostname::gethostname().as_encoded_bytes(), number)
+    }).await??.context("no session authorization for the verified display")?;
+    let (mut setup, request) = Connect::with_authorization(name, data);
+    let mut socket = UnixStream::from_std(stream.try_clone()?)?;
+    socket.write_all(&zeroize::Zeroizing::new(request)).await?;
+    loop {
+        let count = socket.read(setup.buffer()).await?;
+        ensure!(count > 0, "X server closed during setup");
+        if setup.advance(count) { break; }
+    }
+    let display = setup.into_setup().map_err(|_| anyhow::anyhow!("X server refused setup"))?;
+    ensure!(!display.roots.is_empty(), "verified display has no screen");
+    Ok(())
 }
 
 enum Admission {
@@ -557,6 +586,14 @@ async fn bind(candidate: Candidate, channel: &UnixStream, admission: Admission, 
             return Err(error);
         }
     };
+    let setup = workspace.candidate.joined.during_admission(async {
+        let display = workspace.candidate.x_display().context("missing verified display")?;
+        authenticate_display(&stream, display).await
+    });
+    if let Err(error) = with_channel(channel, setup).await {
+        if matches!(admission, Admission::Warm(_)) { unavailable(&guard, deadline).await; }
+        return Err(error);
+    }
     retain(workspace, &stream, channel, admission, guest, link).await
 }
 
