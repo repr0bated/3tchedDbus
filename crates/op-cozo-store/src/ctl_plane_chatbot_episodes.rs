@@ -5,6 +5,8 @@ use super::*;
 use cozo::MultiTransaction;
 
 const MAX_LIST_LIMIT: usize = 200;
+const MAX_EPISODES_PER_SCOPE: u64 = 10_000;
+const CLEAR_BATCH: usize = 128;
 pub const MAX_CHATBOT_EPISODE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_CHATBOT_SNAPSHOT_BYTES: usize = 16 * 1024 * 1024;
 const SNAPSHOT_ENVELOPE_BYTES: usize = 4 * 1024;
@@ -227,7 +229,7 @@ fn knowledge_count(
 ) -> std::result::Result<u64, CozoError> {
     let rows = tx
         .run_script(
-            "?[count(push_id)] := *ctl_plane_chatbot_knowledge{principal_id, session_id, session_genesis, push_id}, principal_id = $principal, session_id = $session, session_genesis = $genesis",
+            "?[count(push_id)] := *ctl_plane_chatbot_knowledge:by_push{principal_id: $principal, session_id: $session, session_genesis: $genesis, push_id}",
             params(scope, None),
         )
         .map_err(|error| CozoError::Other(format!("knowledge count failed: {error}")))?;
@@ -328,6 +330,11 @@ fn read_scope_state(
     }
 }
 
+const EPISODE_BY_ID: &str = "?[episode_id, content_hash, episode_json, embedding_json] :=
+    *ctl_plane_chatbot_episodes{principal_id: $principal, session_id: $session,
+        session_genesis: $genesis, episode_id, content_hash, episode_json, embedding_json},
+    episode_id = $episode";
+
 fn write_scope_state(
     tx: &MultiTransaction,
     scope: &EpisodeScope,
@@ -357,12 +364,18 @@ fn snapshot_in_transaction(
     }
     let (revision, episode_count) = read_scope_state(tx, scope)?;
     let script = format!(
-        "?[episode_id, content_hash, episode_json, embedding_json] := *ctl_plane_chatbot_episodes{{principal_id, session_id, session_genesis, episode_id, content_hash, episode_json, embedding_json}}, principal_id = $principal, session_id = $session, session_genesis = $genesis :order -episode_id :limit {limit}"
+        "?[episode_id] := *ctl_plane_chatbot_episode_threads{{principal_id: $principal, session_id: $session, session_genesis: $genesis, episode_id}} :order -episode_id :limit {limit}"
     );
-    let candidates = read_rows(tx, &script, params(scope, None), scope)?;
-    let mut episodes = Vec::with_capacity(candidates.len());
+    let candidates = tx.run_script(&script, params(scope, None))
+        .map_err(|err| CozoError::Other(format!("episode snapshot lookup failed: {err}")))?;
+    let mut episodes = Vec::with_capacity(candidates.rows.len());
     let mut bytes = 0usize;
-    for row in candidates {
+    for candidate in candidates.rows {
+        let [DataValue::Str(id)] = candidate.as_slice() else {
+            return Err(error("corrupt episode snapshot index"));
+        };
+        let row = read_rows(tx, EPISODE_BY_ID, params(scope, Some(id)), scope)?
+            .pop().ok_or_else(|| error("episode snapshot index refers to a missing episode"))?;
         let row_bytes = serde_json::to_vec(&row.episode)?.len()
             + serde_json::to_vec(&row.episode_id)?.len()
             + 2;
@@ -375,11 +388,23 @@ fn snapshot_in_transaction(
     let knowledge_total = knowledge_count(tx, scope)?;
     let knowledge_limit = limit.min(KNOWLEDGE_SNAPSHOT_LIMIT);
     let script = format!(
-        "?[push_id, content_hash, push_json] := *ctl_plane_chatbot_knowledge{{principal_id, session_id, session_genesis, push_id, content_hash, push_json}}, principal_id = $principal, session_id = $session, session_genesis = $genesis :order -push_id :limit {knowledge_limit}"
+        "?[push_id] := *ctl_plane_chatbot_knowledge:by_push{{principal_id: $principal, session_id: $session, session_genesis: $genesis, push_id}} :order -push_id :limit {knowledge_limit}"
     );
+    let candidates = tx.run_script(&script, params(scope, None))
+        .map_err(|err| CozoError::Other(format!("knowledge snapshot lookup failed: {err}")))?;
     let mut knowledge = Vec::new();
     let mut knowledge_bytes = 0usize;
-    for row in read_knowledge_rows(tx, &script, params(scope, None), scope)? {
+    for candidate in candidates.rows {
+        let [DataValue::Str(id)] = candidate.as_slice() else {
+            return Err(error("corrupt knowledge snapshot index"));
+        };
+        let mut values = params(scope, None);
+        values.insert("push".into(), DataValue::Str(id.clone()));
+        let row = read_knowledge_rows(
+            tx,
+            "?[push_id, content_hash, push_json] := *ctl_plane_chatbot_knowledge{principal_id: $principal, session_id: $session, session_genesis: $genesis, push_id, content_hash, push_json}, push_id = $push",
+            values, scope,
+        )?.pop().ok_or_else(|| error("knowledge snapshot index refers to a missing push"))?;
         let row_bytes = serde_json::to_vec(&row.push)?.len() + row.push_id.len() + 4;
         if knowledge_bytes.saturating_add(row_bytes) > MAX_SNAPSHOT_KNOWLEDGE_BYTES {
             break;
@@ -455,12 +480,25 @@ impl CozoGraphShuttle {
                 principal_id: String, session_id: String, session_genesis: String
                 => revision: Int, episode_count: Int
             }"#,
+            // Create and backfill the compact relation in one transaction on
+            // upgrade. Cozo checks for an existing relation before evaluating
+            // a :create query, so later starts do not rescan episode documents.
+            r#"?[principal_id, session_id, session_genesis, episode_id, conversation_id] :=
+                *ctl_plane_chatbot_episodes{principal_id, session_id, session_genesis, episode_id, episode_json},
+                field = get(parse_json(episode_json), "conversation_id", null),
+                conversation_id = if(is_string(field), field, null)
+                :create ctl_plane_chatbot_episode_threads {
+                    principal_id: String, session_id: String, session_genesis: String, episode_id: String
+                    => conversation_id: String?
+                }"#,
+            "::index create ctl_plane_chatbot_episode_threads:by_conversation {principal_id, session_id, session_genesis, conversation_id, episode_id}",
             r#":create ctl_plane_chatbot_knowledge {
                 principal_id: String, session_id: String, session_genesis: String, push_id: String
                 =>
                 content_hash: String,
                 push_json: String
             }"#,
+            "::index create ctl_plane_chatbot_knowledge:by_push {principal_id, session_id, session_genesis, push_id}",
         ] {
             if let Err(error) =
                 self.db
@@ -480,6 +518,7 @@ impl CozoGraphShuttle {
         for probe in [
             "?[principal_id, session_id, session_genesis, episode_id, content_hash, episode_json, embedding_json] := *ctl_plane_chatbot_episodes{principal_id, session_id, session_genesis, episode_id, content_hash, episode_json, embedding_json} :limit 0",
             "?[principal_id, session_id, session_genesis, revision, episode_count] := *ctl_plane_chatbot_episode_scopes{principal_id, session_id, session_genesis, revision, episode_count} :limit 0",
+            "?[episode_id] := *ctl_plane_chatbot_episode_threads:by_conversation{principal_id, session_id, session_genesis, conversation_id, episode_id} :limit 0",
             "?[principal_id, session_id, session_genesis, push_id, content_hash, push_json] := *ctl_plane_chatbot_knowledge{principal_id, session_id, session_genesis, push_id, content_hash, push_json} :limit 0",
         ] {
             self.db
@@ -513,7 +552,7 @@ impl CozoGraphShuttle {
         let tx = self.db.multi_transaction(true);
         if !read_rows(
             &tx,
-            "?[episode_id, content_hash, episode_json, embedding_json] := *ctl_plane_chatbot_episodes{principal_id, session_id, session_genesis, episode_id, content_hash, episode_json, embedding_json}, principal_id = $principal, session_id = $session, session_genesis = $genesis, episode_id = $episode",
+            EPISODE_BY_ID,
             params(&row.scope, Some(&row.episode_id)),
             &row.scope,
         )?
@@ -522,6 +561,9 @@ impl CozoGraphShuttle {
             return Err(error("chatbot episode already exists"));
         }
         let (revision, count) = read_scope_state(&tx, &row.scope)?;
+        if count >= MAX_EPISODES_PER_SCOPE {
+            return Err(error("chatbot episode scope has reached its episode limit"));
+        }
         let revision = revision
             .checked_add(1)
             .ok_or_else(|| error("episode revision exhausted"))?;
@@ -548,6 +590,15 @@ impl CozoGraphShuttle {
             values,
         )
         .map_err(|error| CozoError::Other(format!("episode write failed: {error}")))?;
+        let mut thread = params(&row.scope, Some(&row.episode_id));
+        thread.insert(
+            "conversation".into(),
+            row.episode["conversation_id"].as_str().map_or(DataValue::Null, DataValue::from),
+        );
+        tx.run_script(
+            "?[principal_id, session_id, session_genesis, episode_id, conversation_id] <- [[$principal, $session, $genesis, $episode, $conversation]] :put ctl_plane_chatbot_episode_threads {principal_id, session_id, session_genesis, episode_id => conversation_id}",
+            thread,
+        ).map_err(|err| CozoError::Other(format!("episode index write failed: {err}")))?;
         write_scope_state(&tx, &row.scope, revision, count)?;
         let snapshot = snapshot_in_transaction(&tx, &row.scope, snapshot_limit)?;
         commit_checked(&tx)?;
@@ -566,24 +617,38 @@ impl CozoGraphShuttle {
             .map_err(|_| error("chatbot episode owner is poisoned"))?;
         self.runtime_document_preflight()?;
         let tx = self.db.multi_transaction(true);
-        let rows = tx.run_script(
-            "?[episode_id, episode_json] := *ctl_plane_chatbot_episodes{principal_id, session_id, session_genesis, episode_id, episode_json}, principal_id = $principal, session_id = $session, session_genesis = $genesis",
-            params(scope, None),
-        ).map_err(|err| CozoError::Other(format!("episode lookup failed: {err}")))?;
+        let mut lookup = params(scope, None);
+        lookup.insert("conversation".into(), conversation_id.into());
+        let page = format!(
+            "?[episode_id] := *ctl_plane_chatbot_episode_threads:by_conversation{{principal_id: $principal, session_id: $session, session_genesis: $genesis, conversation_id: $conversation, episode_id}} :limit {CLEAR_BATCH}"
+        );
         let mut removed = 0_u64;
-        for row in rows.rows {
-            let [DataValue::Str(id), DataValue::Str(document)] = row.as_slice() else {
-                return Err(error("corrupt episode row"));
-            };
-            let episode: serde_json::Value = serde_json::from_str(document)?;
-            if episode["conversation_id"].as_str() != Some(conversation_id) {
-                continue;
+        loop {
+            let rows = tx.run_script(&page, lookup.clone())
+                .map_err(|err| CozoError::Other(format!("episode lookup failed: {err}")))?;
+            if rows.rows.is_empty() {
+                break;
             }
-            tx.run_script(
-                "?[principal_id, session_id, session_genesis, episode_id] <- [[$principal, $session, $genesis, $episode]] :rm ctl_plane_chatbot_episodes {principal_id, session_id, session_genesis, episode_id}",
-                params(scope, Some(id)),
-            ).map_err(|err| CozoError::Other(format!("episode clear failed: {err}")))?;
-            removed += 1;
+            let mut ids = Vec::with_capacity(rows.rows.len());
+            for row in rows.rows {
+                match row.as_slice() {
+                    [id @ DataValue::Str(_)] => ids.push(id.clone()),
+                    _ => return Err(error("corrupt episode conversation index")),
+                }
+            }
+            removed += ids.len() as u64;
+            let mut values = params(scope, None);
+            values.insert("ids".into(), DataValue::List(ids));
+            for relation in ["ctl_plane_chatbot_episodes", "ctl_plane_chatbot_episode_threads"] {
+                let remove = format!(
+                    "?[principal_id, session_id, session_genesis, episode_id] :=
+                        principal_id = $principal, session_id = $session,
+                        session_genesis = $genesis, episode_id in $ids
+                        :rm {relation} {{principal_id, session_id, session_genesis, episode_id}}"
+                );
+                tx.run_script(&remove, values.clone())
+                    .map_err(|err| CozoError::Other(format!("episode clear failed: {err}")))?;
+            }
         }
         if removed == 0 {
             commit_checked(&tx)?;
@@ -727,7 +792,7 @@ impl CozoGraphShuttle {
         let tx = self.db.multi_transaction(false);
         let mut rows = read_rows(
             &tx,
-            "?[episode_id, content_hash, episode_json, embedding_json] := *ctl_plane_chatbot_episodes{principal_id, session_id, session_genesis, episode_id, content_hash, episode_json, embedding_json}, principal_id = $principal, session_id = $session, session_genesis = $genesis, episode_id = $episode",
+            EPISODE_BY_ID,
             params(scope, Some(episode_id)),
             scope,
         )?;
@@ -868,7 +933,7 @@ impl CozoGraphShuttle {
         let tx = self.db.multi_transaction(true);
         let current = read_rows(
             &tx,
-            "?[episode_id, content_hash, episode_json, embedding_json] := *ctl_plane_chatbot_episodes{principal_id, session_id, session_genesis, episode_id, content_hash, episode_json, embedding_json}, principal_id = $principal, session_id = $session, session_genesis = $genesis, episode_id = $episode",
+            EPISODE_BY_ID,
             params(scope, Some(episode_id)),
             scope,
         )?
