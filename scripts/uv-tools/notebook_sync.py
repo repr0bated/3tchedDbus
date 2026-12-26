@@ -20,6 +20,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 from collections import Counter
 import subprocess
 import sys
@@ -54,6 +55,7 @@ TOPICS = {
 }
 
 HOME = Path.home()
+HOST_HISTORY = Path("/var/lib/notebook-sources-sync")
 SOURCES = Path(os.environ.get("NOTEBOOKLM_SOURCES_DIR", "/home/jeremy/.notebooklm-sources"))
 DEFAULT_TITLE = os.environ.get(
     "NOTEBOOK_TITLE", "3tched LLM Sessions / Control Plane"
@@ -279,13 +281,20 @@ def create(title: str = DEFAULT_TITLE) -> str:
     raise NotebookSyncError("legacy create retired; use prepare-groups and authenticated sync-groups")
 
 
+def directory_lock(directory: Path):
+    # Linux flock accepts a read-only descriptor, including a previous
+    # collector's root-owned, readable lock. Keep locking the same inode.
+    fd = os.open(directory / ".lock", os.O_CREAT | os.O_RDONLY | os.O_NOFOLLOW, 0o600)
+    return os.fdopen(fd, "rb")
+
+
 def ingest(title: str | None = None, notebook_id: str | None = None,
            session: str | None = None, state_dir: Path | None = None) -> dict:
     if os.environ.get("OPDBUS_NOTEBOOK_SYNC_MODE") == "per-model":
         session = selected_session(session or os.environ.get("OPDBUS_NOTEBOOK_SESSION_ID", ""))
         state_dir = state_dir or SOURCES / ".grouped-sync"
         state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with (state_dir / ".lock").open("a") as lock:
+        with directory_lock(state_dir) as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             remote_path = state_dir / "remote-state.json"
             remote = json.loads(remote_path.read_text()) if remote_path.exists() else {"groups": {}}
@@ -315,8 +324,7 @@ def atomic_json(path: Path, value: Any) -> None:
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
             if os.geteuid() == 0:
-                owner = path.stat() if path.exists() else path.parent.stat()
-                os.fchown(stream.fileno(), owner.st_uid, owner.st_gid)
+                os.fchmod(stream.fileno(), 0o640)
             json.dump(value, stream, ensure_ascii=False, sort_keys=True, indent=2)
             stream.flush()
             os.fsync(stream.fileno())
@@ -574,10 +582,7 @@ class RawChunks:
         if not path.exists():
             self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
             with path.open("xb") as stream:
-                os.chmod(path, 0o600)
-                if os.geteuid() == 0:
-                    owner = self.directory.stat()
-                    os.fchown(stream.fileno(), owner.st_uid, owner.st_gid)
+                os.fchmod(stream.fileno(), 0o640 if os.geteuid() == 0 else 0o600)
                 stream.write(self.buffer)
                 stream.flush()
                 os.fsync(stream.fileno())
@@ -638,12 +643,44 @@ def quarantined_group(group: dict) -> bool:
     )
 
 
+def history_file(path: Path, host_only: bool) -> bool:
+    if not host_only:
+        return path.is_file()
+    # Check ancestors top-down. Once checked, only root can replace the next
+    # entry. SQLite may independently open these auxiliary files by name.
+    for parent in reversed(path.parents):
+        try:
+            info = parent.lstat()
+        except FileNotFoundError:
+            return False
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            return False
+    files = [path]
+    if path.suffix == ".db":
+        files.extend(Path(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal"))
+    for item in files:
+        try:
+            info = item.lstat()
+        except FileNotFoundError:
+            if item == path:
+                return False
+            continue
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            return False
+    return True
+
+
 def prepare_groups(state_dir: Path, home: Path = HOME, repo: Path | None = None,
-                   *, preserve_unresolved: bool = False) -> dict:
+                   *, preserve_unresolved: bool = False, host_only: bool = False) -> dict:
     # The service names retained/current native history roots explicitly. No
     # credentials or arbitrary host files are included by these patterns.
-    history_roots = {home.resolve()}
-    for value in os.environ.get("OPDBUS_NOTEBOOK_HISTORY_ROOTS", "").split(":"):
+    history_roots = {Path("/root")} if host_only else {home.resolve()}
+    include_host = False
+    extra_roots = [] if host_only else os.environ.get("OPDBUS_NOTEBOOK_HISTORY_ROOTS", "").split(":")
+    for value in extra_roots:
+        if value == "/root":
+            include_host = True
+            continue
         if value:
             root = Path(value)
             if not root.is_absolute() or not root.is_dir():
@@ -651,7 +688,7 @@ def prepare_groups(state_dir: Path, home: Path = HOME, repo: Path | None = None,
             history_roots.add(root.resolve())
     state_path = state_dir / "remote-state.json"
     frozen_groups = {}
-    if state_path.exists():
+    if not host_only and state_path.exists():
         remote = json.loads(state_path.read_text())
         unresolved = {key for key, group in remote["groups"].items() if unresolved_group(group)}
         if remote.get("cycle_incomplete") or unresolved:
@@ -666,7 +703,7 @@ def prepare_groups(state_dir: Path, home: Path = HOME, repo: Path | None = None,
                     if hashlib.sha256(Path(chunk["path"]).read_bytes()).hexdigest() != chunk["sha256"]:
                         raise NotebookSyncError("quarantined frozen source changed; reconciliation required")
     repo = repo or Path(os.environ.get("OPDBUS_NOTEBOOK_PROJECT_ROOT", str(Path(__file__).resolve().parents[2])))
-    if not repo.is_absolute() or not (repo / "AGENTS.md").is_file():
+    if not host_only and (not repo.is_absolute() or not (repo / "AGENTS.md").is_file()):
         raise NotebookSyncError("project capture root must be an absolute repository with AGENTS.md")
     groups: dict[str, RawChunks] = {}
     gaps: list[dict[str, str]] = []
@@ -679,7 +716,7 @@ def prepare_groups(state_dir: Path, home: Path = HOME, repo: Path | None = None,
     # Metadata from the existing exporter is a fallback, never its trimmed text.
     hints: dict[str, set[str]] = {}
     legacy: list[tuple[Path, dict]] = []
-    for path in sorted(SOURCES.rglob("*.json")):
+    for path in ([] if host_only else sorted(SOURCES.rglob("*.json"))):
         if any(part.startswith(".") for part in path.relative_to(SOURCES).parts):
             continue
         if path.name == "MANIFEST.json":
@@ -704,8 +741,8 @@ def prepare_groups(state_dir: Path, home: Path = HOME, repo: Path | None = None,
     ]
     # Transcripts whose records name no model keep their tool as the label.
     tool_labels = {".kiro": "kiro-cli", ".cursor": "cursor", ".omp": "omp"}
-    native = sorted({path.resolve() for root in history_roots for pattern in patterns for path in root.glob(pattern)
-                     if path.is_file()})
+    native = sorted({path.resolve() for root in history_roots for pattern in patterns
+                     for path in root.glob(pattern) if history_file(path, host_only)})
     captured_names = set()
     for path in native:
         counts: Counter[str] = Counter()
@@ -728,10 +765,10 @@ def prepare_groups(state_dir: Path, home: Path = HOME, repo: Path | None = None,
     # External applications own SQLite; read raw conversation tables only.
     # This is not an odBus state store and does not add a SQLite dependency.
     database_sessions: set[tuple[str, str]] = set()
-    databases = {(cli, (root / f".local/share/{cli}/{cli}.db").resolve())
+    databases = {(cli, root / f".local/share/{cli}/{cli}.db")
                  for root in history_roots for cli in ("opencode", "kilo")}
     for cli, db in sorted(databases):
-        if not db.exists():
+        if not history_file(db, host_only):
             continue
         with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as connection:
             connection.row_factory = sqlite3.Row
@@ -773,7 +810,8 @@ def prepare_groups(state_dir: Path, home: Path = HOME, repo: Path | None = None,
     # Preserve every conversation-table field losslessly; do not guess a model
     # by searching arbitrary binary data. Legacy text stays separately labelled.
     for db in sorted({path.resolve() for root in history_roots
-                      for path in root.glob(".gemini/antigravity-cli/conversations/*.db")}):
+                      for path in root.glob(".gemini/antigravity-cli/conversations/*.db")
+                      if history_file(path, host_only)}):
         target = bucket("Unattributed")
         row_count = 0
         with closing(sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)) as connection:
@@ -790,6 +828,27 @@ def prepare_groups(state_dir: Path, home: Path = HOME, repo: Path | None = None,
                     row_count += 1
         target.inputs.append({"path": str(db), "kind": "raw_database_rows", "rows": row_count})
 
+    # Merge the host collector's allowlisted conversation records as the local
+    # owner. Keep their original source paths and skip duplicate legacy exports.
+    if include_host:
+        with (HOST_HISTORY / ".lock").open("rb") as host_lock:
+            fcntl.flock(host_lock, fcntl.LOCK_SH)
+            host_plan = json.loads((HOST_HISTORY / "plan.json").read_text())
+            for key, group in host_plan["groups"].items():
+                target = groups.setdefault(key, RawChunks(state_dir / "chunks", key, group["title"]))
+                for chunk in group["chunks"]:
+                    with Path(chunk["path"]).open(encoding="utf-8", newline="") as stream:
+                        while fragment := stream.read(65536):
+                            target.append(fragment)
+                for entry in group["inputs"]:
+                    source = Path(entry["path"])
+                    if entry["kind"] == "native_raw_transcript":
+                        captured_names.add(source.name)
+                    elif "session_id" in entry:
+                        database_sessions.add((source.parent.name, entry["session_id"]))
+                    target.inputs.append(entry)
+        history_roots.add(Path("/root"))
+
     # Preserve exports when the original was lost; explicitly label the gap.
     for path, value in legacy:
         cli = value.get("cli_tool")
@@ -804,8 +863,8 @@ def prepare_groups(state_dir: Path, home: Path = HOME, repo: Path | None = None,
         bucket(model).capture(path, "legacy_export_original_unavailable")
         gaps.append({"path": str(path), "reason": "original raw transcript unavailable; export is not raw"})
 
-    doc_paths = sorted(set(repo.glob("docs/**/*.md")) |
-                       {repo / name for name in ("AGENTS.md", "SIGNALS.md", "WISHLIST.md")})
+    doc_paths = [] if host_only else sorted(set(repo.glob("docs/**/*.md")) |
+                        {repo / name for name in ("AGENTS.md", "SIGNALS.md", "WISHLIST.md")})
     for path in doc_paths:
         if not path.is_file() or path.is_symlink():
             continue
@@ -817,7 +876,7 @@ def prepare_groups(state_dir: Path, home: Path = HOME, repo: Path | None = None,
             "capture_epoch": os.environ.get("OPDBUS_NOTEBOOK_CAPTURE_EPOCH", ""),
             "history_roots": [str(root) for root in sorted(history_roots)]}
     repairs_path = state_dir / "repartitions.json"
-    repairs = json.loads(repairs_path.read_text()) if repairs_path.exists() else {}
+    repairs = json.loads(repairs_path.read_text()) if not host_only and repairs_path.exists() else {}
     for key, target in sorted(groups.items()):
         target.flush()
         if target.chunks:
@@ -829,7 +888,7 @@ def prepare_groups(state_dir: Path, home: Path = HOME, repo: Path | None = None,
     # Growing sessions re-chunk every cycle; superseded content-addressed chunks
     # are dropped once the new plan is durable. A state dir with remote receipts
     # keeps every chunk, since an uploaded source may still name one.
-    if not state_path.exists():
+    if host_only or not state_path.exists():
         live = {Path(chunk["path"]).name for group in plan["groups"].values() for chunk in group["chunks"]}
         for stale in (state_dir / "chunks").glob("*.txt"):
             if stale.name not in live:
@@ -1141,7 +1200,7 @@ def main() -> int:
     )
     parser.add_argument(
         "cmd",
-        choices=["create", "ingest", "create-and-ingest", "show", "prepare-groups", "sync-groups", "groups", "repartition"],
+        choices=["create", "ingest", "create-and-ingest", "show", "prepare-host-history", "prepare-groups", "sync-groups", "groups", "repartition"],
         help="create notebook, ingest Markdown, both, or show saved state",
     )
     parser.add_argument("--title", default=DEFAULT_TITLE)
@@ -1153,9 +1212,24 @@ def main() -> int:
                         help="replacement part count for a confirmed failed import (2–32)")
     args = parser.parse_args()
 
+    if args.cmd == "prepare-host-history":
+        if os.geteuid() != 0:
+            raise NotebookSyncError("host history capture requires its root service")
+        for directory in (HOST_HISTORY, HOST_HISTORY / "chunks"):
+            info = directory.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+                raise NotebookSyncError("unsafe host history destination")
+        with directory_lock(HOST_HISTORY) as lock:
+            os.fchmod(lock.fileno(), 0o640)
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            prepare_groups(HOST_HISTORY, host_only=True)
+        return 0
+    if os.geteuid() == 0:
+        raise NotebookSyncError("run notebook collection and submission as the configured local owner")
+
     if args.cmd in {"prepare-groups", "sync-groups", "groups", "repartition"}:
         args.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        with (args.state_dir / ".lock").open("a") as lock:
+        with directory_lock(args.state_dir) as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             recover_repair(args.state_dir)
             if args.cmd == "repartition":

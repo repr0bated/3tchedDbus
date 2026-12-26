@@ -6,20 +6,19 @@ blocked. The optional formatted exporter remains a separate consumer; its text
 is labelled fallback history when an original transcript is unavailable.
 
 The received `notebook-sources-sync` service selects the existing human session
-and `/run/mount/3tchedFS` mount explicitly. It uses the mount's declared operator
-UID 0; canonical method admission retains the bound session and its grants.
-Its code comes from the received service component; project documents come from
-`/srv/git/odbus-verified`. Current local raw files and their source/hash inventory
+and `/run/mounts/3tchedFS` mount explicitly. The configured local call owner,
+Jeremy, reads the upload journal and submits through that mount under the
+bound session's grants. The service reads project documents from
+`/srv/git/3tchedDbus`. Current local raw files and their source/hash inventory
 are in `~/.notebooklm-sources/.local-capture/{chunks,plan.json}`. The frozen upload
 plan and durable journal remain separately in `.grouped-sync`.
 There is no direct `nlm`, gRPC or unauthenticated D-Bus fallback in sync.
 
-The configured history roots are `/home/jeremy`, `/root`, and
-`/home/jeremy/keep`. Native history patterns and read-only conversation tables
-cover retained and current files. The plan records those roots; pre-recovery
-coverage is limited to the histories that survived. Capture files and plans
-remain private and readable by Jeremy even though the service reads root-owned
-conversation archives.
+The host history pass reads root-owned transcript files and conversation
+database rows under `/root`. It writes them under
+`/var/lib/notebook-sources-sync`, where Jeremy has read access. His collector
+merges those records with files from his own history, preserves their original
+paths, and writes the combined plan and chunks as his local account.
 
 Remote sync has its own protected `/etc/op-dbus/notebook-sources-sync.enabled`
 flag. It does not use the chatbot's `threetched-filesystem.enabled` opt-in.

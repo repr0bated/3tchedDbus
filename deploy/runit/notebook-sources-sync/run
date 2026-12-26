@@ -23,7 +23,7 @@ export OPDBUS_NOTEBOOK_CAPTURE_EPOCH=20261012-recovery
 INTERVAL=${NOTEBOOK_SYNC_INTERVAL_SEC:-300}
 case "$INTERVAL" in ''|*[!0-9]*) exit 78 ;; esac
 [ "$INTERVAL" -ge 30 ] && [ "$INTERVAL" -le 86400 ] || exit 78
-id -u jeremy >/dev/null 2>&1 || exit 78
+owner_uid=$(id -u jeremy) || exit 78
 [ ! -L /etc/op-dbus ] && [ "$(stat -c '%u %a' /etc/op-dbus)" = '0 755' ] || exit 78
 protected_file() {
     [ -f "$1" ] && [ ! -L "$1" ] || return 1
@@ -31,6 +31,16 @@ protected_file() {
     [ "$1" = 0 ] && { [ "$2" = 400 ] || [ "$2" = 600 ]; }
 }
 install -d -o root -g root -m 0755 "$status_dir" /run/opdbus/runit-ready
+# The account ACL grants read access to host records. Keep the output
+# directories root-owned and refuse links before creating either directory.
+for dir in /var/lib/notebook-sources-sync /var/lib/notebook-sources-sync/chunks; do
+    [ ! -L "$dir" ] || exit 78
+    if [ ! -e "$dir" ]; then
+        install -d -o root -g jeremy -m 2750 "$dir"
+    fi
+    [ "$(stat -c '%u %G %a' "$dir")" = '0 jeremy 2750' ] || exit 78
+done
+setfacl --set 'u::rwx,u:jeremy:r-x,g::---,m::r-x,o::---' /var/lib/notebook-sources-sync
 chpst -u jeremy:jeremy install -d -m 0700 "$NOTEBOOKLM_SOURCES_DIR" \
     "$NOTEBOOKLM_SOURCES_DIR/.local-capture" \
     "$NOTEBOOKLM_SOURCES_DIR/.local-capture/chunks" \
@@ -50,12 +60,20 @@ stop_cycle() {
 trap stop_cycle TERM INT
 while true; do
     capture_result=0
-    "$OP_DBUS_ROOT/scripts/notebook-sync" prepare-groups \
-        --state-dir "$NOTEBOOKLM_SOURCES_DIR/.local-capture" \
-        > "$status_dir/capture-summary.json.new" &
+    HOME=/root USER=root "$OP_DBUS_ROOT/scripts/notebook-sync" prepare-host-history &
     sync_pid=$!
     wait "$sync_pid" || capture_result=$?
     sync_pid=
+    if [ "$capture_result" = 0 ]; then
+        chpst -u jeremy:jeremy "$OP_DBUS_ROOT/scripts/notebook-sync" prepare-groups \
+            --state-dir "$NOTEBOOKLM_SOURCES_DIR/.local-capture" \
+            > "$status_dir/capture-summary.json.new" &
+        sync_pid=$!
+        wait "$sync_pid" || capture_result=$?
+        sync_pid=
+    else
+        printf '{}\n' > "$status_dir/capture-summary.json.new"
+    fi
     mv -f "$status_dir/capture-summary.json.new" "$status_dir/capture-summary.json"
     # Local capture is independently useful and must become ready before an
     # optional remote operation can block, fail admission, or await its mount.
@@ -77,23 +95,20 @@ while true; do
                 OPDBUS_NOTEBOOK_SESSION_ID=$(cat "$session_file")
                 export OPDBUS_NOTEBOOK_SESSION_ID
                 reason=mount_binding_unavailable
-                # The service uses the declared operator UID, while each method
-                # retains this mount's bound session and canonical grants.
-                if [ "$(id -u)" = 0 ] &&
-                    [ "$(findmnt -rn -M "$OPDBUS_NOTEBOOK_FS_ROOT" -o FSTYPE)" = fuse.3tchedFS ] &&
-                    jq -e --arg session "$OPDBUS_NOTEBOOK_SESSION_ID" \
+                if [ "$(findmnt -rn -M "$OPDBUS_NOTEBOOK_FS_ROOT" -o FSTYPE)" = fuse.3tchedFS ] &&
+                    chpst -u jeremy:jeremy jq -e --arg session "$OPDBUS_NOTEBOOK_SESSION_ID" --argjson uid "$owner_uid" \
                         '.mount_identity.kind == "host_session" and
-                         .mount_identity.session == $session and .allowed_operator_uid == 0' \
+                         .mount_identity.session == $session and .local_call_owner_uid == $uid' \
                         "$OPDBUS_NOTEBOOK_FS_ROOT/.3tchedfs.json" >/dev/null; then
                     reason=owned_sync_journal_missing
                     journal=$NOTEBOOKLM_SOURCES_DIR/.grouped-sync/remote-state.json
-                    if [ -f "$journal" ] && jq -e \
+                    if chpst -u jeremy:jeremy jq -e \
                         '[.groups[].notebook_id? | select(type == "string" and length > 0)] | length > 0' \
                         "$journal" >/dev/null; then
                         reason=backend_unavailable
                         if sv check op-grpc-bridge; then
                             cycle_result=0
-                            "$OP_DBUS_ROOT/scripts/notebook-sources-sync-up" &
+                            chpst -u jeremy:jeremy "$OP_DBUS_ROOT/scripts/notebook-sources-sync-up" &
                             sync_pid=$!
                             wait "$sync_pid" || cycle_result=$?
                             sync_pid=
