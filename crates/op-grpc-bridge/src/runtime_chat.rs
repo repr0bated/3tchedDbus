@@ -17,13 +17,12 @@ use op_plugins::state_plugins::{
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use std::sync::LazyLock;
 use std::{path::PathBuf, sync::Arc};
 
-/// One threetched CLI call at a time. The guard is held across the child and
-/// the receipt so a second call cannot restart the gateway underneath it.
-static THREETCHED_OPERATION: LazyLock<tokio::sync::Mutex<()>> =
-    LazyLock::new(|| tokio::sync::Mutex::new(()));
+/// A native command owns the write guard through its child and receipt.
+/// Chat connections share a read guard only while constructing their agents.
+pub(crate) static THREETCHED_OPERATION: tokio::sync::RwLock<()> =
+    tokio::sync::RwLock::const_new(());
 
 #[path = "runtime_chat_conversations.rs"]
 mod conversations;
@@ -356,7 +355,7 @@ impl ChatRuntime {
                     let result = gateway_picker::read(ctx, method, args).await?;
                     return Ok(unchanged(ctx, result));
                 }
-                let guard = Arc::new(THREETCHED_OPERATION.lock().await);
+                let guard = Arc::new(THREETCHED_OPERATION.write().await);
                 let result = async {
                     if method == threetched::PICKER_SELECT {
                         ctx.runtime.authorize_nested(ctx.caller, plugin, method).await

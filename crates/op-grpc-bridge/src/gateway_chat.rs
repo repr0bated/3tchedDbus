@@ -772,8 +772,77 @@ fn turn_session_id(identity: &str, chat: Uuid, operation: Uuid) -> String {
     format!("op-{}", Uuid::new_v5(&SESSION_NAMESPACE, &name))
 }
 
-/// Same `/ws/chat` frames as a turn, without a live view and without an
-/// authorization header.
+/// Check and freeze the gateway agent's tool inventory before handing it any user input.
+async fn checked_socket(
+    gateway: SocketAddr,
+    agent: &str,
+    session: &str,
+    deadline: Instant,
+) -> Result<Socket, End> {
+    let setup_deadline = deadline.min(Instant::now() + Duration::from_secs(60));
+    tokio::time::timeout_at(setup_deadline, async {
+        let _policy = crate::runtime_chat::THREETCHED_OPERATION.read().await;
+        verify_chat_tools(gateway, agent).await.map_err(|error| {
+            tracing::warn!(%error, agent, "chat tool policy refused the connection");
+            End::Failed(NO_AGENT.into())
+        })?;
+        let mut request = format!("ws://{gateway}/ws/chat?agent={agent}&session_id={session}")
+            .into_client_request()
+            .map_err(|_| End::Failed(UNAVAILABLE.into()))?;
+        request.headers_mut().insert(
+            "Sec-WebSocket-Protocol",
+            HeaderValue::from_static(WS_PROTOCOL),
+        );
+        let config = WebSocketConfig {
+            max_message_size: Some(MAX_FRAME_BYTES),
+            max_frame_size: Some(MAX_FRAME_BYTES),
+            ..Default::default()
+        };
+        let (mut socket, response) = tokio::time::timeout(
+            CONNECT_TIMEOUT,
+            tokio_tungstenite::connect_async_with_config(request, Some(config), false),
+        ).await.map_err(|_| End::Failed(UNAVAILABLE.into()))?
+            .map_err(|error| End::Failed(handshake_failure(agent, &error).into()))?;
+        let protocol = response.headers().get("Sec-WebSocket-Protocol")
+            .and_then(|value| value.to_str().ok());
+        if protocol != Some(WS_PROTOCOL) {
+            return Err(End::Failed(INVALID_REPLY.into()));
+        }
+        let start = quiet_frame(&mut socket, setup_deadline).await?;
+        if start["type"] != "session_start" || start["session_id"] != session {
+            return Err(End::Failed(INVALID_REPLY.into()));
+        }
+
+        // v0.8.4 sends both session_start and connected before it constructs
+        // the agent. Its next socket read is in the constructed agent's loop.
+        // A Pong matching this subsequent Ping marks that snapshot boundary.
+        quiet_send(&mut socket, json!({"type": "connect"}), setup_deadline).await?;
+        if quiet_frame(&mut socket, setup_deadline).await?["type"] != "connected" {
+            return Err(End::Failed(INVALID_REPLY.into()));
+        }
+        let nonce = Uuid::new_v4();
+        socket.send(Message::Ping(nonce.as_bytes().to_vec())).await
+            .map_err(|_| End::Failed(LOST.into()))?;
+        while let Some(frame) = socket.next().await {
+            match frame {
+                Ok(Message::Pong(bytes)) if bytes.as_slice() == nonce.as_bytes() => return Ok(socket),
+                Ok(Message::Text(text)) => {
+                    let event: Value = serde_json::from_str(&text)
+                        .map_err(|_| End::Failed(INVALID_REPLY.into()))?;
+                    if event["type"] == "error" {
+                        return Err(End::Failed(UNAVAILABLE.into()));
+                    }
+                    // Restore and broadcast notices may precede the Pong.
+                }
+                Ok(Message::Close(_)) | Err(_) => break,
+                _ => {}
+            }
+        }
+        Err(End::Failed(LOST.into()))
+    }).await.map_err(|_| End::Failed(TIMED_OUT.into()))?
+}
+
+/// Same chat protocol without a live view.
 async fn complete_exchange(
     gateway: SocketAddr,
     agent: &str,
@@ -781,57 +850,20 @@ async fn complete_exchange(
     messages: &[Value],
 ) -> End {
     let deadline = Instant::now() + TURN_TIMEOUT;
-    let Ok(mut request) =
-        format!("ws://{gateway}/ws/chat?agent={agent}&session_id={session}").into_client_request()
-    else {
-        return End::Failed(UNAVAILABLE.into());
+    let mut socket = match checked_socket(gateway, agent, session, deadline).await {
+        Ok(socket) => socket,
+        Err(end) => return end,
     };
-    request.headers_mut().insert(
-        "Sec-WebSocket-Protocol",
-        HeaderValue::from_static(WS_PROTOCOL),
-    );
-    let config = WebSocketConfig {
-        max_message_size: Some(MAX_FRAME_BYTES),
-        max_frame_size: Some(MAX_FRAME_BYTES),
-        ..Default::default()
-    };
-    let connected = tokio::time::timeout(
-        CONNECT_TIMEOUT,
-        tokio_tungstenite::connect_async_with_config(request, Some(config), false),
-    )
-    .await;
-    let (mut socket, response) = match connected {
-        Ok(Ok(connected)) => connected,
-        Ok(Err(error)) => return End::Failed(handshake_failure(agent, &error).into()),
-        Err(_) => {
-            tracing::warn!(agent, "pending generation handshake timed out");
-            return End::Failed(UNAVAILABLE.into());
-        }
-    };
-    let protocol = response
-        .headers()
-        .get("Sec-WebSocket-Protocol")
-        .and_then(|value| value.to_str().ok());
-    let end = if protocol == Some(WS_PROTOCOL) {
-        quiet_exchange(&mut socket, session, messages, deadline).await
-    } else {
-        End::Failed(INVALID_REPLY.into())
-    };
+    let end = quiet_exchange(&mut socket, messages, deadline).await;
     let _ = tokio::time::timeout(Duration::from_secs(1), socket.close(None)).await;
     end
 }
 
 async fn quiet_exchange(
     socket: &mut Socket,
-    session: &str,
     messages: &[Value],
     deadline: Instant,
 ) -> End {
-    match quiet_frame(socket, deadline).await {
-        Ok(frame) if frame["type"] == "session_start" && frame["session_id"] == session => {}
-        Ok(_) => return End::Failed(INVALID_REPLY.into()),
-        Err(end) => return end,
-    }
     let Ok(content) = serde_json::to_string(messages) else {
         return End::Failed(INVALID_REPLY.into());
     };
@@ -926,44 +958,14 @@ async fn converse(
     limit: Duration,
 ) -> End {
     let deadline = Instant::now() + limit;
-    let Ok(mut request) =
-        format!("ws://{gateway}/ws/chat?agent={agent}&session_id={session}").into_client_request()
-    else {
-        return End::Failed(UNAVAILABLE.into());
-    };
-    request.headers_mut().insert(
-        "Sec-WebSocket-Protocol",
-        HeaderValue::from_static(WS_PROTOCOL),
-    );
-    let config = WebSocketConfig {
-        max_message_size: Some(MAX_FRAME_BYTES),
-        max_frame_size: Some(MAX_FRAME_BYTES),
-        ..Default::default()
-    };
-    let connect = tokio::time::timeout(
-        CONNECT_TIMEOUT,
-        tokio_tungstenite::connect_async_with_config(request, Some(config), false),
-    );
-    let (mut socket, response) = tokio::select! {
+    let mut socket = tokio::select! {
         _ = live.cancelled() => return End::Aborted,
-        connected = connect => match connected {
-            Ok(Ok(connected)) => connected,
-            Ok(Err(error)) => return End::Failed(handshake_failure(agent, &error).into()),
-            Err(_) => {
-                tracing::warn!(agent, "chat gateway handshake timed out");
-                return End::Failed(UNAVAILABLE.into());
-            }
+        opened = checked_socket(gateway, agent, session, deadline) => match opened {
+            Ok(socket) => socket,
+            Err(end) => return end,
         },
     };
-    let protocol = response
-        .headers()
-        .get("Sec-WebSocket-Protocol")
-        .and_then(|value| value.to_str().ok());
-    let end = if protocol == Some(WS_PROTOCOL) {
-        exchange(&mut socket, gateway, agent, session, message, live, progress, deadline).await
-    } else {
-        End::Failed(INVALID_REPLY.into())
-    };
+    let end = exchange(&mut socket, message, live, progress, deadline).await;
     // Closing ends ZeroClaw's turn if it still runs (a cancel or a fault).
     let _ = tokio::time::timeout(Duration::from_secs(1), socket.close(None)).await;
     end
@@ -971,23 +973,11 @@ async fn converse(
 
 async fn exchange(
     socket: &mut Socket,
-    gateway: SocketAddr,
-    agent: &str,
-    session: &str,
     message: &str,
     live: &TurnGuard,
     progress: &mut Progress,
     deadline: Instant,
 ) -> End {
-    match next_frame(socket, live, deadline).await {
-        Ok(frame) if frame["type"] == "session_start" && frame["session_id"] == session => {}
-        Ok(_) => return End::Failed(INVALID_REPLY.into()),
-        Err(end) => return end,
-    }
-    if let Err(error) = verify_chat_tools(gateway, agent).await {
-        tracing::warn!(%error, agent, "chat tool policy refused the message");
-        return End::Failed(NO_AGENT.into());
-    }
     if let Err(end) = send(
         socket,
         json!({ "type": "message", "content": message }),
