@@ -20,13 +20,40 @@ MD5=${2:?published MD5 of the ISO required}
 W=${3:?new work directory required}
 OUT=${4:?new image archive required}
 UI=${5:?built browser UI directory required}
-[[ -f $ISO && -f $UI/index.html && -d $UI/assets && ! -e $W && ! -e $OUT ]]
-printf '%s  %s\n' "$MD5" "$ISO" | md5sum -c -
-install -d -m 0700 "$W" "$W/dl" "$W/img"
-sha256sum "$ISO" >"$W/iso.sha256"
-SQ=$(xorriso -indev "$ISO" -find / -name '*.squashfs' 2>/dev/null | tr -d "'" | head -1)
+[[ $EUID == 0 && $MD5 =~ ^[[:xdigit:]]{32}$ && -f $ISO && -f $UI/index.html && -d $UI/assets ]]
+# Only the input ISO may come from a user-writable path. The extraction
+# tree and archive are subsequently populated by multiple root processes.
+output_path() {
+    local name=${1##*/} parent dir mode
+    [[ -n $name && $name != . && $name != .. ]] || return 1
+    parent=$(realpath -e -- "$(dirname -- "$1")") || return 1
+    dir=$parent
+    while [[ $dir != / ]]; do
+        mode=$(stat -c %a -- "$dir") || return 1
+        [[ -d $dir && ! -L $dir && $(stat -c %u -- "$dir") == 0 ]] || return 1
+        if (( 8#$mode & 022 )); then
+            [[ $dir != "$parent" ]] && (( 8#$mode & 01000 )) || return 1
+        fi
+        dir=$(dirname -- "$dir")
+    done
+    printf '%s/%s\n' "${parent%/}" "$name"
+}
+W=$(output_path "$W") || { echo 'protected build directory required' >&2; exit 1; }
+mkdir -m 0700 -- "$W"
+install -d -m 0700 "$W/dl" "$W/img"
+OUT=$(output_path "$OUT") || { echo 'protected archive directory required' >&2; exit 1; }
+[[ ! -e $OUT && ! -L $OUT && ! -e $OUT.part && ! -L $OUT.part ]]
+# Freeze the supplied bytes before checking them. Both extraction passes read
+# the private copy even when the caller can replace or modify the input ISO.
+media=$W/dl/input.iso
+trap 'rm -f -- "$media"' EXIT
+cp --reflink=auto -- "$ISO" "$media"
+[[ $(md5sum <"$media") == "${MD5,,}  -" ]] || { echo 'Gnoppix ISO checksum mismatch' >&2; exit 1; }
+digest=$(sha256sum <"$media")
+printf '%s  %s\n' "${digest%% *}" "$ISO" >"$W/iso.sha256"
+SQ=$(xorriso -indev "$media" -find / -name '*.squashfs' 2>/dev/null | tr -d "'" | head -1)
 [[ -n $SQ ]]
-xorriso -osirrox on -indev "$ISO" -extract "$SQ" "$W/dl/filesystem.squashfs" >/dev/null 2>&1
+xorriso -osirrox on -indev "$media" -extract "$SQ" "$W/dl/filesystem.squashfs" >/dev/null 2>&1
 R=$W/img/rootfs
 unsquashfs -q -d "$R" "$W/dl/filesystem.squashfs"
 rm -f "$W/dl/filesystem.squashfs"
