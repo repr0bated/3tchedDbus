@@ -3,9 +3,8 @@
 //! There is no watcher, subscriber, timer or poll. The code that completes a
 //! graph-relevant change pushes a refresh here: `Runtime::call` after a
 //! mutating call completes, and bridge start after the catalog is loaded.
-//! The refresh is one `cozo.refresh_system_graph` call through
-//! `Runtime::call` as the control-plane chatbot, resolved from its committed
-//! container binding exactly as its 3tchedFS mount is (no identity is minted).
+//! Malkovich reads the revision and calls `cozo.refresh_system_graph` through
+//! its own 3tchedFS mount, resolved from its committed container binding.
 //!
 //! Only an in-flight flag and the last start time are kept, in process
 //! memory; they rate-limit pushes and are not a store.

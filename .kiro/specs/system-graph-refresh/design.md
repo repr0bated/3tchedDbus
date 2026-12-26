@@ -19,11 +19,10 @@ time (an `AtomicBool` and an `AtomicU64`, process memory, not a store).
   absent (checked inside `push_refresh`).
 
 ## D2. Call
-At `due`: `Runtime::call(chatbot_caller, "cozo", "system_graph_status", {})`
-→ revision `r`; then `Runtime::call(chatbot_caller, "cozo",
-"refresh_system_graph", {"expected_revision": r})` with origin
-`system_graph_auto_refresh`. On a revision-conflict error: status again, one
-retry. Any other error: log once, wait for the next wake.
+When the refresh is due, Malkovich reads `cozo.system_graph_status` through
+its container mount and calls `cozo.refresh_system_graph` with the returned
+revision. A revision conflict triggers one fresh status read and one retry.
+For other errors the scheduler logs the failure and waits for the next wake.
 Resolve `chatbot_caller` from Malkovich’s current committed container binding
 and authored identity, using the same verified caller as the control-plane
 chatbot’s 3tchedFS mount. A display name or a bootstrapped session is not a
