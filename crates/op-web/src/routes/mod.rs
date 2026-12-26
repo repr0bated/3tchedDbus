@@ -18,7 +18,6 @@ use crate::handlers;
 use crate::middleware::security;
 use crate::sse;
 use crate::state::AppState;
-use crate::websocket;
 
 pub mod admin;
 #[allow(dead_code)]
@@ -46,11 +45,6 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route(
             "/schema/catalog/detail",
             get(handlers::schema::schema_catalog_handler),
-        )
-        // Identity sled compatibility route — one projected session per request
-        .route(
-            "/identity/sled",
-            get(handlers::identity::identity_sled_handler),
         )
         // Local SID1 pickup; remote browsers fetch signed OIA1 from the decoy.
         .route(
@@ -124,33 +118,7 @@ pub fn create_router(state: Arc<AppState>) -> Router {
             "/ui-model/plugins",
             get(handlers::ui_model::ui_model_list_plugins_handler),
         )
-        .route("/chat/sessions", get(handlers::chat::list_sessions_handler))
-        .route(
-            "/chat/sessions",
-            post(handlers::chat::create_session_handler),
-        )
-        .route(
-            "/chat/sessions/:id",
-            delete(handlers::chat::delete_session_handler),
-        )
-        .route("/chat/message", post(handlers::chat::send_message_handler))
-        .route(
-            "/chat/history/:session_id",
-            get(handlers::chat::get_history_handler),
-        )
-        .route(
-            "/chat/transcript",
-            post(handlers::chat::save_transcript_handler),
-        )
-        .route(
-            "/chat/system-prompt",
-            get(handlers::chat::get_system_prompt_handler),
-        )
-        .route(
-            "/chat/system-prompt",
-            axum::routing::put(handlers::chat::update_system_prompt_handler)
-                .route_layer(axum::middleware::from_fn(security::require_project_admin)),
-        )
+        // The container door owns chat and its session-scoped history.
         // Analytics / Accountability
         .route(
             "/analytics/semantic-search",
@@ -233,9 +201,6 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         // authorized identity issuer and existing production TLS door.
         ;
 
-    // WebSocket route
-    let ws_route = Router::new().route("/ws", get(websocket::websocket_handler));
-
     /// Same-origin MQTT doorbell proxy: the dashboard page opens its wake
     /// socket here so the browser never handles the door's certificate.
     /// Byte-identical admission to the bridge relay; EMQX stays loopback-only.
@@ -252,7 +217,6 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         // Ordinary HTTP compatibility lives on op-web :8080. Each handler is
         // an adapter to a schema-declared bridge method on gRPC :8090.
         // No legacy magic-link target or unscoped config-download route.
-        .merge(ws_route)
         .merge(mqtt_route)
         .nest("/groups-admin", groups_admin::create_groups_admin_router())
         .nest("/admin", admin::admin_routes());
