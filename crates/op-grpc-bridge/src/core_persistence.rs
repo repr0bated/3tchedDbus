@@ -1928,6 +1928,7 @@ impl BridgeCore {
         &self,
         plugin: &str,
         methods: &[&str],
+        scope: Option<&StateScope>,
     ) -> Result<Vec<LedgerPublication>> {
         let _boundary = self
             .inner
@@ -1945,7 +1946,7 @@ impl BridgeCore {
         let mut found = Vec::new();
         owner.walk_available(|line| {
             let record = line.record;
-            if record.event.plugin_id != plugin {
+            if record.event.plugin_id != plugin || scope.is_some_and(|s| s != &record.owner) {
                 return Ok(());
             }
             let Some(method) = record
@@ -1979,6 +1980,7 @@ impl BridgeCore {
                         .iter()
                         .find(|publication| publication.plugin_id == plugin)
                 })
+                .filter(|publication| scope.is_none_or(|s| s == &publication.scope))
                 .and_then(|publication| publication.state.clone())
             else {
                 return Ok(());

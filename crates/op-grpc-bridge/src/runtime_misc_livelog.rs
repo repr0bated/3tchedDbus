@@ -175,7 +175,7 @@ fn read_entries(
 }
 
 fn handoffs(runtime: &crate::runtime::Runtime) -> Result<Vec<HandoffRun>> {
-    let publications = runtime.core().completed_publications("livelog", &POST_METHODS)?;
+    let publications = runtime.core().completed_publications("livelog", &POST_METHODS, None)?;
     let mut runs: Vec<HandoffRun> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
     for publication in publications {

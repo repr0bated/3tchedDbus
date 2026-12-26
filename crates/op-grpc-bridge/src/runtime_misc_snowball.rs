@@ -404,11 +404,12 @@ async fn comment_seal(ctx: &BackendContext<'_>, input: CommentSealInput) -> Resu
         text: input.text,
     };
     let stored = record.clone();
+    let scope = ctx.caller.private_scope();
     tokio::task::spawn_blocking(move || -> Result<()> {
         // Only a seal on the ledger can carry a comment.
         let sealed = runtime
             .core()
-            .completed_publications("snowball", &SEAL_METHODS)?
+            .completed_publications("snowball", &SEAL_METHODS, Some(&scope))?
             .iter()
             .any(|publication| publication.event.event_hash == record.event_hash);
         ensure!(sealed, "no sealed entry has that event hash");
@@ -427,10 +428,11 @@ async fn list_seals(ctx: &BackendContext<'_>, input: ListSealsInput) -> Result<V
     }
     let limit = input.limit.unwrap_or(50).clamp(1, 200) as usize;
     let runtime = ctx.runtime.clone();
+    let scope = ctx.caller.private_scope();
     let publications = tokio::task::spawn_blocking(move || {
         runtime
             .core()
-            .completed_publications("snowball", &SEAL_METHODS)
+            .completed_publications("snowball", &SEAL_METHODS, Some(&scope))
     })
     .await
     .map_err(|error| RuntimeError::backend(error.into()))?
