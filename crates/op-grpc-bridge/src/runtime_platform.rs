@@ -485,6 +485,7 @@ pub(crate) async fn dispatch(
                 } else {
                     "name"
                 },
+                Some(method),
             )
             .await?;
             let observation =
@@ -883,7 +884,7 @@ pub(crate) async fn dispatch(
         }
         "oci" => {
             if method != "pull_image" {
-                guard_unmanaged_instance(ctx, args, "name").await?;
+                guard_unmanaged_instance(ctx, args, "name", None).await?;
             }
             // OciState declares provider/type, not native instances. The native
             // receipt contains its own observed instance/postcondition.
@@ -1345,6 +1346,7 @@ async fn guard_unmanaged_instance(
     ctx: &BackendContext<'_>,
     args: &Value,
     field: &str,
+    incus_method: Option<&str>,
 ) -> Result<(), RuntimeError> {
     let target = args
         .get(field)
@@ -1365,7 +1367,7 @@ async fn guard_unmanaged_instance(
         ));
     }
     let store = ctx.runtime.identity_store().clone();
-    let protected = tokio::task::spawn_blocking(move || -> Result<bool> {
+    let record = tokio::task::spawn_blocking(move || -> Result<Option<op_cozo_store::NativeCreationRecord>> {
         let recovery = store.read_identity_recovery_state(0)?;
         for revision in recovery.identities {
             if let Some(record) = revision.record {
@@ -1373,30 +1375,51 @@ async fn guard_unmanaged_instance(
                     let instance: native::incus::IncusInstance =
                         serde_json::from_str(&record.instance_json)?;
                     if instance.name == target {
-                        return Ok(true);
+                        anyhow::bail!("identity-managed target requires its identity lifecycle owner");
                     }
                 }
             }
         }
-        if store
-            .native_creation_records()?
-            .iter()
-            .any(|record| record.name == target && record.request.owner_kind == "identity")
-        {
-            return Ok(true);
-        }
         if store.container_rename_name_reserved(&target)? {
-            return Ok(true);
+            anyhow::bail!("native name is reserved for identity lifecycle");
         }
-        Ok(false)
+        let mut matches = store.native_creation_records()?.into_iter().filter(|r| r.name == target);
+        let record = matches.next();
+        ensure!(matches.next().is_none(), "ambiguous native owner");
+        Ok(record)
     })
     .await
     .map_err(|error| RuntimeError::backend(error.into()))?
-    .map_err(RuntimeError::backend)?;
-    if protected {
-        return Err(RuntimeError::denied(
-            "identity-managed native targets require their identity lifecycle/provenance owner",
-        ));
+    .map_err(|error| RuntimeError::denied(error.to_string()))?;
+    if let Some(record) = record {
+        let request = &record.request;
+        if request.owner_kind != "incus" || record.phase != "complete"
+            || request.actor_id != ctx.caller.principal_id
+            || request.caller_session != ctx.caller.session_id
+            || request.caller_genesis != ctx.caller.session_genesis
+            || record.native_uuid.is_empty()
+            || raw["name"] != record.name
+            || raw["config"]["volatile.uuid"] != record.native_uuid
+            || raw["config"]["user.opdbus.creation_operation"] != request.operation_id
+            || raw["config"]["user.opdbus.creation_digest"] != request.request_digest
+        {
+            return Err(RuntimeError::denied("native instance has no matching caller-owned binding"));
+        }
+        // The owner can still stop and remove a workload that predates the
+        // security policy. Starting it or executing inside it requires the
+        // current effective device and configuration checks.
+        if !matches!(incus_method, Some("stop_instance" | "delete_instance")) {
+            let intent = serde_json::from_str(&request.request_json)
+                .map_err(|_| RuntimeError::denied("generic workload creation record is invalid"))?;
+            native::incus::validate_generic_workload(&raw, &intent)
+                .map_err(|error| RuntimeError::denied(error.to_string()))?;
+        }
+        if let Some(method) = incus_method {
+            native::incus::validate_generic_change(method, args, raw["type"] == "container")
+                .map_err(|error| RuntimeError::denied(error.to_string()))?;
+        }
+    } else if incus_method.is_some() {
+        return Err(RuntimeError::denied("generic Incus operations require a recorded native owner"));
     }
     ctx.caller
         .authority

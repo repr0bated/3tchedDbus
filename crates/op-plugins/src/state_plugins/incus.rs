@@ -1443,47 +1443,132 @@ pub fn numbered_native_name(name: &str) -> bool {
     })
 }
 
-/// Pure request preparation; only the bridge's durable owner may submit it.
-pub fn native_creation_body(input: &CreateInstanceInput) -> Result<serde_json::Value> {
-    anyhow::ensure!(
-        input.name.is_empty(),
-        "name is server assigned; omit name for ID-N creation"
-    );
-    anyhow::ensure!(
-        matches!(
-            input.instance_type.as_str(),
-            "container" | "virtual-machine"
-        ),
-        "invalid Incus instance type"
-    );
+// These are guest resource limits and inert labels. All provider, security,
+// host integration and OP-DBUS ownership keys are authored by the server.
+fn generic_config_key(key: &str) -> bool {
+    matches!(key, "limits.cpu" | "limits.memory" | "limits.processes" | "user.comment")
+        || key.starts_with("user.label.")
+}
+
+fn runtime_tmpfs() -> serde_json::Value {
+    serde_json::json!({"type":"disk","source":"tmpfs:","path":"/run"})
+}
+
+fn generic_root(pool: &str) -> serde_json::Value {
+    serde_json::json!({"type":"disk","path":"/","pool":pool})
+}
+
+/// Only the durable allocation owner submits this body. The daemon's default
+/// profile identifies the native storage pool. Do not inherit its devices,
+/// networking, configuration or any caller-selected profile.
+pub async fn native_creation_body(input: &CreateInstanceInput) -> Result<serde_json::Value> {
+    anyhow::ensure!(input.name.is_empty(), "name is server assigned; omit name for ID-N creation");
+    anyhow::ensure!(matches!(input.instance_type.as_str(), "container" | "virtual-machine"),
+                    "invalid Incus instance type");
+    anyhow::ensure!(input.profiles.is_empty(), "generic workloads cannot select Incus profiles");
     let source = match input.source_mode.as_str() {
         "image" => image_source(&input.image)?,
         "empty" if input.image.is_empty() => serde_json::json!({"type":"none"}),
         _ => anyhow::bail!("source_mode must be image with image, or empty without image"),
     };
-    let config = input.config.clone().unwrap_or_default();
-    validate_config(&config)?;
-    anyhow::ensure!(
-        !config.contains_key("user.opdbus.creation_operation")
-            && !config.contains_key("user.opdbus.creation_digest")
-            && !config.contains_key("user.opdbus.creation_mode")
-            && !config.contains_key("user.opdbus.guest_runtime"),
-        "creation receipt markers are server assigned"
-    );
+    let mut config = input.config.clone().unwrap_or_default();
+    anyhow::ensure!(config.keys().all(|key| generic_config_key(key)),
+                    "unsupported generic workload configuration");
+    if input.instance_type == "container" {
+        config.insert("security.privileged".into(), "false".into());
+        config.insert("security.nesting".into(), "false".into());
+        config.insert("security.idmap.isolated".into(), "true".into());
+    }
+    config.insert("boot.autostart".into(), "false".into());
+    let profile = IncusApi::local().call("GET", "/1.0/profiles/default", None, None).await?;
+    let disk = &profile["devices"]["root"];
+    let pool = disk["pool"].as_str().context("default Incus profile has no managed root pool")?;
+    validate_segment(pool, "storage pool name")?;
+    anyhow::ensure!(disk["type"] == "disk" && disk["path"] == "/" && disk.get("source").is_none(),
+                    "default Incus root is not a managed root disk");
+    let root = generic_root(pool);
     let mut devices = BTreeMap::new();
     for named in &input.devices {
-        validate_segment(&named.name, "device name")?;
-        anyhow::ensure!(
-            devices
-                .insert(named.name.clone(), named.device.to_incus_map())
-                .is_none(),
-            "duplicate Incus device name"
-        );
+        let device = serde_json::to_value(named.device.to_incus_map())?;
+        anyhow::ensure!((named.name == "root" && device == root)
+                        || (named.name == "runtime-run" && device == runtime_tmpfs()
+                            && input.instance_type == "container"),
+                        "unsupported generic workload device");
+        anyhow::ensure!(devices.insert(named.name.clone(), device).is_none(),
+                        "duplicate Incus device name");
     }
-    Ok(
-        serde_json::json!({"type":input.instance_type,"source":source,
-        "profiles":input.profiles,"config":config,"devices":devices,"ephemeral":false}),
-    )
+    devices.insert("root".to_string(), root);
+    Ok(serde_json::json!({"type":input.instance_type,"source":source,
+        "profiles":[],"config":config,"devices":devices,"ephemeral":false}))
+}
+
+/// Verify the effective native definition as well as requested changes. This
+/// also fences old privileged or profile-backed workloads at start and exec.
+pub fn validate_generic_workload(raw: &serde_json::Value, intent: &serde_json::Value) -> Result<()> {
+    validate_generic_definition(intent, "config", "devices")?;
+    validate_generic_definition(raw, "expanded_config", "expanded_devices")?;
+    anyhow::ensure!(
+        raw["type"] == intent["type"] && raw["expanded_devices"]["root"] == intent["devices"]["root"],
+        "workload type or root differs from its creation record"
+    );
+    Ok(())
+}
+
+fn validate_generic_definition(raw: &serde_json::Value, config_key: &str, devices_key: &str) -> Result<()> {
+    anyhow::ensure!(raw["profiles"] == serde_json::json!([]), "generic workload inherits profiles");
+    let container = raw["type"] == "container";
+    anyhow::ensure!(container || raw["type"] == "virtual-machine", "unknown native workload type");
+    let config = raw[config_key].as_object().context("workload config is absent")?;
+    for (key, value) in config {
+        let server_owned = IncusPlugin::is_read_only_config_key(key) ||
+            matches!(key.as_str(), "user.opdbus.creation_operation" | "user.opdbus.creation_digest");
+        let isolation = match key.as_str() {
+            "boot.autostart" => value == "false",
+            "security.privileged" | "security.nesting" => container && value == "false",
+            "security.idmap.isolated" => container && value == "true",
+            _ => false,
+        };
+        anyhow::ensure!(server_owned || isolation || generic_config_key(key),
+                        "unsupported effective native workload configuration");
+    }
+    anyhow::ensure!(!container || raw[config_key]["security.idmap.isolated"] == "true",
+                    "generic container lacks isolated ID mapping");
+    let devices = raw[devices_key].as_object().context("workload devices are absent")?;
+    let root = devices.get("root").context("workload root is absent")?;
+    let pool = root["pool"].as_str().context("workload root lacks a managed storage pool")?;
+    validate_segment(pool, "storage pool name")?;
+    anyhow::ensure!(*root == generic_root(pool) &&
+        devices.iter().all(|(name, device)| name == "root" ||
+            (container && name == "runtime-run" && *device == runtime_tmpfs())),
+        "unsafe effective native workload devices");
+    Ok(())
+}
+
+pub fn validate_generic_change(method: &str, args: &serde_json::Value, container: bool) -> Result<()> {
+    match method {
+        "modify_instance" => {
+            let input: ModifyInstanceInput = serde_json::from_value(args.clone())?;
+            if let Some(config) = input.config {
+                anyhow::ensure!(config.keys().all(|key| generic_config_key(key)),
+                                "unsupported generic workload configuration");
+            }
+            if let Some(devices) = input.devices {
+                for (name, device) in devices {
+                    anyhow::ensure!(container && name == "runtime-run" && serde_json::to_value(device)? == runtime_tmpfs(),
+                                    "only the guest runtime tmpfs can be changed");
+                }
+            }
+        }
+        "add_device" | "update_device" | "remove_device" => {
+            anyhow::ensure!(container && args["device_name"] == "runtime-run", "only the guest runtime tmpfs can be changed");
+            if method != "remove_device" {
+                anyhow::ensure!(args["device"] == runtime_tmpfs(),
+                                "only the guest runtime tmpfs can be changed");
+            }
+        }
+        _ => {}
+    }
+    Ok(())
 }
 
 /// Native transport only. Admission, allocation and the durable POST fence

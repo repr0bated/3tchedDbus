@@ -296,6 +296,9 @@ async fn read_reserved_instance(record: &NativeCreationRecord, body: &Value) -> 
             && raw["config"]["user.opdbus.creation_digest"] == record.request.request_digest,
         "native creation ownership markers differ"
     );
+    if record.request.owner_kind == "incus" {
+        incus::validate_generic_workload(&raw, body)?;
+    }
     if record.phase != "complete" {
         ensure!(
             raw["status"] == "Stopped"
@@ -547,7 +550,14 @@ pub(crate) async fn dispatch(
     let (record, state, replayed) = match method {
         "create_instance" => {
             let input: incus::CreateInstanceInput = serde_json::from_value(args.clone())?;
-            let body = incus::native_creation_body(&input)?;
+            if let Some(devices) = args["devices"].as_array() {
+                for (raw, typed) in devices.iter().zip(&input.devices) {
+                    if raw["device"] != serde_json::to_value(&typed.device)? {
+                        return Err(RuntimeError::denied("unrecognized generic workload device properties"));
+                    }
+                }
+            }
+            let body = incus::native_creation_body(&input).await.map_err(RuntimeError::before_effect)?;
             let request = request(
                 ctx.runtime,
                 ctx.caller,
