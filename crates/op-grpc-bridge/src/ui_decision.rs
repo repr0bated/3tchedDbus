@@ -159,7 +159,7 @@ pub(crate) async fn decide(ctx: &BackendContext<'_>, args: &Value) -> Result<Bac
     let scope = ctx.caller.private_scope();
     let path = op_plugins::canonical::plugin_path(PLUGIN);
     let current = ctx.runtime.core()
-        .committed_snapshot(&scope, PLUGIN, &path)
+        .backend_snapshot(&scope, PLUGIN, &path)
         .map_err(|error| RuntimeError::before_effect(error.into()))?;
     let mut proposals: BTreeMap<String, UiProposal> = match current
         .as_ref()
@@ -232,7 +232,7 @@ pub(crate) async fn readmit(
         let _serialized = PROPOSALS.lock().await;
         let scope = caller.private_scope();
         let path = op_plugins::canonical::plugin_path(PLUGIN);
-        let snapshot = match runtime.core().committed_snapshot(&scope, PLUGIN, &path) {
+        let snapshot = match runtime.core().backend_snapshot(&scope, PLUGIN, &path) {
             Ok(snapshot) => snapshot,
             Err(error) => {
                 tracing::warn!(%error, "accepted proposal unreadable; nothing re-admitted");

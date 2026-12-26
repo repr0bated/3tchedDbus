@@ -25,6 +25,10 @@ pub(crate) fn public_plugin_value(
     let mut public = value.clone();
     if plugin_id == "identity_sled" {
         redact_identity_credentials(&mut public);
+    } else if plugin_id == crate::ui_decision::PLUGIN
+        && let simd_json::OwnedValue::Object(fields) = &mut public
+    {
+        fields.remove(op_plugins::state_plugins::gemma_brain::workspace::UI_PROPOSALS_FIELD);
     }
     public
 }

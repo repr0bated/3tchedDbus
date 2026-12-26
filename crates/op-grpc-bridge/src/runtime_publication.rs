@@ -542,7 +542,7 @@ impl Publication {
                 if let Some(confirmations) = &self.confirmations {
                     let path = op_plugins::canonical::plugin_path(GEMMA);
                     let entry = self.runtime.catalog().plugin(GEMMA).ok_or(libc::ESTALE)?;
-                    let snapshot = self.runtime.core().committed_snapshot(&confirmations.scope, GEMMA, &path)
+                    let snapshot = self.runtime.core().backend_snapshot(&confirmations.scope, GEMMA, &path)
                         .map_err(|error| {
                             tracing::warn!(error = format!("{error:#}"), "confirmations committed snapshot unreadable");
                             libc::EIO
