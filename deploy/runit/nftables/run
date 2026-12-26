@@ -1,5 +1,21 @@
 #!/bin/sh
-set -e
+set -eu
+umask 077
+ready=/run/op-threetched-gateway-firewall.ready
+rm -f -- "$ready"
 [ ! -r /etc/nftables.conf ] && exit 0
-nft -f /etc/nftables.conf
+stage=$(mktemp -d /run/.nftables-load.XXXXXXXX)
+trap 'rm -rf -- "$stage"' EXIT
+# Apply and receipt the same private copy, even if the network release
+# selector switches while this service is starting.
+cp -- /etc/nftables.conf "$stage/rules"
+nft -I /etc -f "$stage/rules"
+sed -n '/^destroy table inet op_threetched_gateway$/,$p' "$stage/rules" >"$stage/gateway"
+if [ -s "$stage/gateway" ]; then
+    digest=$(sha256sum "$stage/gateway")
+    printf '%s\n' "${digest%% *}" >"$stage/receipt"
+    mv -fT -- "$stage/receipt" "$ready"
+fi
+rm -rf -- "$stage"
+trap - EXIT
 exec chpst -b nftables pause

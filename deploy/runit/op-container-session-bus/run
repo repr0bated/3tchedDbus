@@ -48,4 +48,13 @@ cat >"$tmp" <<EOF
 EOF
 mv -fT "$tmp" "$config"
 rm -f -- "$socket"
-exec dbus-daemon --config-file="$config" --nofork --nopidfile
+# Publish this supervised process's lifetime. dbus-daemon appends its bound
+# address to the same descriptor once it is ready to receive connections.
+tmp=$(mktemp /run/opdbus/.container-session.XXXXXXXX)
+start=$(awk '{ sub(/^.*\) /, ""); print $20 }' "/proc/$$/stat")
+case $start in ''|*[!0-9]*) exit 78 ;; esac
+printf '%s %s\n' "$$" "$start" >"$tmp"
+exec 3>>"$tmp"
+mv -fT -- "$tmp" "/run/opdbus/$service.ready"
+trap - EXIT
+exec dbus-daemon --config-file="$config" --print-address=3 --nofork --nopidfile

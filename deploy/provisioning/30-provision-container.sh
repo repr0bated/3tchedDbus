@@ -293,11 +293,31 @@ complete)
   case $label in ''|*[!A-Za-z0-9_-]*) fail 'invalid per-container bus runtime';; esac
   runtime=/run/opdbus/ct/$label
   seed_path "$runtime/session-bus.sock"
-  [ -S "$runtime/session-bus.sock" ] || fail 'private session socket absent'
-  pid=$(sv status "/etc/runit/runsvdir/default/$service" | sed -n 's/^run: .* (pid \([0-9][0-9]*\)).*/\1/p')
-  [ -n "$pid" ] && ss -Hxlpn src "$runtime/session-bus.sock" | awk -v path="$runtime/session-bus.sock" -v pid="$pid" '
-    $5 == path && index($0, "pid=" pid ",") {found=1} END {exit !found}
-  ' || fail 'private session socket is not listening under its runit owner'
+  [ "$(stat -c '%u:%g:%a' "$runtime")" = 0:0:755 ] &&
+    [ -S "$runtime/session-bus.sock" ] &&
+    [ "$(stat -c '%u:%g:%h' "$runtime/session-bus.sock")" = 0:0:1 ] ||
+    fail 'protected private session socket absent'
+  ready=/run/opdbus/$service.ready
+  seed_path "$ready"
+  [ -f "$ready" ] && [ "$(stat -c '%u:%g:%a:%h' "$ready")" = 0:0:600:1 ] ||
+    fail 'protected session bus startup receipt absent'
+  # Hold the same receipt through both reads if runit restarts this service.
+  exec 3<"$ready"
+  read -r pid start extra <&3 && [ -z "$extra" ] || fail 'invalid bus process receipt'
+  case $pid in ''|*[!0-9]*) fail 'invalid bus process';; esac
+  case $start in ''|*[!0-9]*) fail 'invalid bus process lifetime';; esac
+  awk -v want="unix:path=$runtime/session-bus.sock" '
+    NR==1 && $0==want {ok=1}
+    NR==1 && index($0,want ",guid=")==1 {
+      guid=substr($0,length(want)+7); ok=length(guid)==32 && guid !~ /[^0-9a-f]/
+    }
+    END {exit !(NR==1 && ok)}
+  ' <&3 || fail 'bus owner has not confirmed the bound address'
+  exec 3<&-
+  [ "$pid" = "$(cat "/etc/runit/runsvdir/default/$service/supervise/pid")" ] &&
+    [ "/proc/$pid/exe" -ef /usr/bin/dbus-daemon ] &&
+    [ "$start" = "$(awk '{ sub(/^.*\) /, ""); print $20 }' "/proc/$pid/stat")" ] ||
+    fail 'private session bus owner changed'
   incus --force-local query "/1.0/instances/$NAME?project=default" |
     jq -e --arg runtime "$runtime" --arg name "$NAME" '.status=="Stopped" and all(.devices,.expanded_devices;
       (if has("opdbus-run") then

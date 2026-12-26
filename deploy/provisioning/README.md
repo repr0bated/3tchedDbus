@@ -281,6 +281,12 @@ The `/run/opdbus` link makes the socket available as `/run/opdbus/bus/plugins.so
 The `3tched-bus` profile instead targets `/run/opdbus/bus` directly. Use one
 layout, not both, and bind the directory rather than the replaceable socket.
 
+For an existing guest, `complete` also verifies the separate private session
+bus. The per-container service must run the `op-container-session-bus/run`
+template that records the supervised process and the daemon's bound address in
+`/run/opdbus/op-session-bus-<name>.ready`. Upgrade that service before using
+`complete` on a host with an older launcher.
+
 The standalone guest services use `--bus` without `--session`. The bridge
 resolves `CallerV1.BindCurrentContainer` from the D-Bus sender’s process
 and committed container binding. Inspect each existing mount separately;
@@ -503,12 +509,14 @@ run as root under `env -i` (HOME=/var/lib/zeroclaw/home, ZEROCLAW_CONFIG_DIR=/va
 Sources: `threetched gateway start --help`; ZeroClaw `src/main.rs:4013-4021` (`start` →
 `run_gateway_if_enabled`; unlike `gateway restart`, `main.rs:3848-3864`, it does not shut down
 another gateway). Readiness `check`: `GET /health` (`crates/zeroclaw-gateway/src/lib.rs:1640`).
-Before selecting the gateway release, the host network owner stages and activates
-the `inet op_threetched_gateway` table from `deploy/config/nftables.conf`. It
-allows only host UID 0 to connect to the gateway on loopback. The runit launcher
-and its readiness check verify the effective kernel rules through the release's
-`/usr/local/libexec/op-dbus/helpers/check-threetched-gateway-firewall` helper.
-The host firewall has a separate release owner. The kernel's
+Before selecting the gateway release, the host network owner stages
+`deploy/config/nftables.conf` and the matching `nftables/run` and
+`nftables/finish` scripts. The firewall service applies the policy and records
+the digest of the loaded `inet op_threetched_gateway` section in
+`/run/op-threetched-gateway-firewall.ready`. That section allows only host UID
+0 to connect to the gateway on loopback. The gateway launcher and readiness
+check require the matching root-owned receipt. Route firewall changes through
+the network owner so that it refreshes the receipt. The kernel's
 `ip_unprivileged_port_start` must also protect port 844 from unprivileged listeners.
 
 **Pairing is off.** Do not run a pair flow and do not write a gateway token.
