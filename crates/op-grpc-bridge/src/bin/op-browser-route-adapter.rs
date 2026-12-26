@@ -53,6 +53,9 @@ const FRAME_DEADLINE: Duration = Duration::from_secs(5);
 const RESPONSE_DEADLINE: Duration = Duration::from_secs(5);
 const CONTROL_CONNECT_DEADLINE: Duration = Duration::from_secs(5);
 const CONTROL_ACK_DEADLINE: Duration = Duration::from_secs(10);
+// BIND waits for the mounted tls.login receipt, including its durable checkpoint.
+// Leave room for the ACK within the Decoy issuer's default 25-second wait.
+const LOGIN_ADMISSION_DEADLINE: Duration = Duration::from_secs(20);
 const CONTROL_CLOSE_DEADLINE: Duration = Duration::from_secs(5);
 
 const ENV_LISTEN: &str = "OP_BROWSER_ROUTE_ADAPTER_LISTEN";
@@ -935,7 +938,7 @@ impl RouteRegistry {
             .await
             .context("browser login owner write timed out")??;
         let mut response = [0u8; 1];
-        tokio::time::timeout(CONTROL_ACK_DEADLINE, stream.read_exact(&mut response))
+        tokio::time::timeout(LOGIN_ADMISSION_DEADLINE, stream.read_exact(&mut response))
             .await
             .context("browser login owner admission timed out")??;
         ensure!(response[0] == ACK, "browser login owner rejected session");
@@ -1536,7 +1539,7 @@ async fn handle_connection(
         Ok(frame) => frame,
         Err(error) => {
             reject(stream).await;
-            return Err(error).context("browser carrier frame rejected");
+            return Err(error.into());
         }
     };
     let frame = match consume_replay(replay, frame, now).await {
