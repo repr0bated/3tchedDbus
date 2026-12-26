@@ -201,6 +201,12 @@ deploy/provisioning/18-stage-running-root-seed.sh ROLE INSTANCE NATIVE_UUID ROOT
   @NEW-SUCCESSOR /var/lib/opdbus-release/NEW-RECEIPT
 ```
 
+For a human guest with the managed Gnoppix on-demand desktop, append
+`--prepare-on-demand-desktop` to restore cold launch on its next boot.
+The option verifies the staged launch unit and desktop account, then removes
+the user-manager linger marker from that private snapshot. The desktop mode
+and grants remain under the identity's existing policy.
+
 Use fresh names. This is offline preparation, **not authorization**. It
 takes a crash-consistent snapshot of that one root in `guest-staging/`,
 installs the selected runtime, moves the root-only wrapper without

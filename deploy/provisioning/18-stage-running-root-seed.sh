@@ -1,15 +1,16 @@
 #!/bin/bash
 # Prepare a crash-consistent successor for ONE approved native root. Never
-# edit the original, change policy, stop a guest or perform an exchange.
+# edit the original, stop a guest or perform an exchange.
 # Usage as root:
-#   18-stage-running-root-seed.sh ROLE INSTANCE NATIVE_UUID ROOT_UUID NEW_SEED RECEIPT_DIR
+#   18-stage-running-root-seed.sh ROLE INSTANCE NATIVE_UUID ROOT_UUID NEW_SEED RECEIPT_DIR [--prepare-on-demand-desktop]
 # ROLE is human or control-plane. These are operator pins, not proof: only
 # identity_sled.upgrade_own_native_root can authorize the bound self-upgrade.
 # NEW_SEED must be fresh; RECEIPT_DIR is /var/lib/opdbus-release/<fresh-name>.
 set -euo pipefail
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
 umask 077
-[[ $# == 6 ]] || { echo 'usage: see header' >&2; exit 2; }
+[[ $# == 6 || ( $# == 7 && $7 == --prepare-on-demand-desktop && $1 == human ) ]] ||
+  { echo 'usage: see header' >&2; exit 2; }
 . "$(dirname -- "$0")/lib.sh"
 need_root
 role=$1 instance=$2 native_uuid=$3 root_uuid=$4 new_seed=$5 receipt_dir=$6
@@ -112,6 +113,27 @@ if [[ -e $ui ]]; then
 fi
 installed=$("$BIN_OP_CONTAINER" install-runtime "$new_seed" "$stage_uuid" "$root_uuid" 0 "$GUEST_PAYLOAD_SHA256" "$role")
 jq -e --argjson selected "$GUEST_RUNTIME_PIN" '. == $selected' <<<"$installed" >/dev/null || fail 'runtime selection changed'
+if [[ ${7:-} == --prepare-on-demand-desktop ]]; then
+  # The packaged cold launcher owns its PAM session for gnoppix (uid 1000).
+  # Linger at boot creates a competing user manager before the first open.
+  unit=etc/systemd/system/desktop-workspace.service
+  seed_path "$stage/rootfs/$unit"
+  cmp -s -- "$GUEST_PAYLOAD/rootfs/$unit" "$stage/rootfs/$unit" || fail 'desktop launch unit differs from selected runtime'
+  passwd=$stage/rootfs/etc/passwd
+  seed_path "$passwd"
+  [[ -f $passwd && $(stat -c '%u:%g' "$passwd") == 0:0 && $(stat -c %s "$passwd") -le 1048576 ]] ||
+    fail 'invalid staged desktop account file'
+  awk -F: '$1=="gnoppix" || $3==1000 {count++; if ($1!="gnoppix" || $3!=1000) exit 1} END {if (count!=1) exit 1}' "$passwd" ||
+    fail 'managed desktop account differs'
+  marker=$stage/rootfs/var/lib/systemd/linger/gnoppix
+  seed_path "$marker"
+  if [[ -e $marker ]]; then
+    [[ -f $marker && $(stat -c '%u:%g:%h:%s' "$marker") == 0:0:1:0 &&
+       $(findmnt -rn -T "$marker" -o TARGET) == "$POOL_DIR" ]] || fail 'unexpected linger marker'
+    rm -- "$marker"
+    printf 'Prepared on-demand desktop boot in the private successor\n'
+  fi
+fi
 phase=runtime-installed
 
 # This pool rejects renaming a sealed subvolume (EROFS). A second snapshot
