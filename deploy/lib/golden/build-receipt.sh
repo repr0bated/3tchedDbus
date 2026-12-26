@@ -12,13 +12,13 @@ SOURCE_MOUNT=/opt/op-build.src
 # Any directory named target or target-* (any depth) and .git are excluded.
 SOURCE_REQUIRED_INPUTS=(Cargo.toml Cargo.lock crates)
 SOURCE_OPTIONAL_INPUTS=(vendor .cargo rust-toolchain rust-toolchain.toml
+    dev-release.sh deploy/lib/golden/golden.sh deploy/lib/golden/build-receipt.sh
     certs/op-dbus-ca.crt
     deploy/config/mcp-audience-policy.json
     deploy/config/mcp-toolsets.json
     deploy/config/model-providers.toml
     deploy/config/op-mcp-door/mcp-toolsets.json.example
-    deploy/config/threetched-skills/default/ui-authoring/SKILL.md
-    deploy/config/threetched-skills/default/ui-authoring/sources.json
+    deploy/config/threetched-skills/default
     deploy/config/toolsets/cognitive.toolsets.json
     deploy/runit/libexec-3tched/emqx-prepare
     deploy/runit/libexec-3tched/mount-3tchedfs-host-session
@@ -47,6 +47,48 @@ source_digest() {
         -C "$root" -cf - -- "${inputs[@]}" | sha256sum | cut -d' ' -f1
 }
 source_git() { git -c safe.directory="$SOURCE_REPO" -C "$SOURCE_REPO" "$@"; }
+release_changed_paths() {
+    # Separate pipelines propagate a Git error even inside command substitution.
+    local tracked untracked
+    local -a paths=("${SOURCE_REQUIRED_INPUTS[@]}" "${SOURCE_OPTIONAL_INPUTS[@]}")
+    tracked=$(source_git diff --no-renames --name-only -z "$1" -- "${paths[@]}" | jq -Rsc 'split("\u0000")') || return 1
+    untracked=$(source_git ls-files -z --others --exclude-standard -- "${paths[@]}" | jq -Rsc 'split("\u0000")') || return 1
+    jq -nc --argjson a "$tracked" --argjson b "$untracked" '$a + $b | map(select(length > 0)) | unique'
+}
+# stdin is Cargo metadata, rooted at either the host checkout or the chroot
+# bind. An unknown baseline is represented by a change to the root manifest.
+release_changed_packages() {
+    jq -r --argjson files "$1" '
+        (.workspace_root + "/") as $root
+        | .workspace_members as $ws
+        | [.packages[] | select(.source == null and (.manifest_path | startswith($root)))] as $local
+        | [$local[] | select(.id as $id | $ws | index($id))] as $pkgs
+        | (if any($files[]; . == "Cargo.toml" or . == "Cargo.lock" or
+              startswith(".cargo/") or startswith("rust-toolchain"))
+           then [$pkgs[].id]
+           else [$local[] | .name as $name
+                 | (.manifest_path | rtrimstr("Cargo.toml") | ltrimstr($root)) as $dir
+                 | select(any($files[];
+                     ($dir != "" and startswith($dir)) or
+                     ($name == "op-web" and . == "certs/op-dbus-ca.crt") or
+                     ($name == "op-plugins" and (. == "deploy/config/model-providers.toml" or
+                       startswith("deploy/config/threetched-skills/default/") or
+                       startswith("vendor/xdg-desktop-portal/data/")))))
+                 | .id]
+           end) as $seeds
+        | [.resolve.nodes[] | .id as $user | .deps[] | {dep:.pkg, user:$user}] as $edges
+        | {set:$seeds, frontier:$seeds}
+        | until(.frontier | length == 0;
+            . as $s
+            | ([$edges[] | select(.dep as $d | $s.frontier | index($d)) | .user] | unique
+               | map(select(. as $u | $s.set | index($u) | not))) as $new
+            | {set:($s.set + $new), frontier:$new})
+        | .set as $hit
+        | [$pkgs[] | select(.id as $id | $hit | index($id))
+           | select(.name != "op-chat-interface" and .name != "op-chat-responder")
+           | select(any(.targets[]; .kind | index("bin"))) | .name] | unique | .[]
+    '
+}
 source_commit() { source_git rev-parse --verify HEAD; }
 source_dirty() {
     local status
@@ -81,8 +123,49 @@ capture_pair() {
 # Cargo --exclude does not clean prior builds. Both the visible target and
 # the directory under its bind mount can survive across Golden releases.
 RETIRED_BINARIES=(chat-route op-chat-responder rust-network-mgr rust-network-mgr-mcp)
+AUDIENCE_POLICY_SOURCE=deploy/config/mcp-audience-policy.json
+AUDIENCE_POLICY_RELEASE=/usr/share/op-dbus/etc/opdbus/mcp-audience-policy.json
+
+stage_audience_policy() {
+    local src=$SOURCE_REPO/$AUDIENCE_POLICY_SOURCE dst=$WORK$AUDIENCE_POLICY_RELEASE
+    [[ -f $src && ! -L $src ]] || die "audience policy missing: $src"
+    br_prepare_contained_parent "$WORK" "$dst" && [[ ! -L $dst ]] ||
+        die "unsafe audience policy destination: $dst"
+    install -D -T -m 0600 -o root -g root -- "$src" "$dst"
+    cmp -s -- "$src" "$dst" || die 'staged audience policy differs from build source'
+}
+
+# A partial build reuses binaries from the writable build OS. Its receipt can
+# differ from the live release after a failed activation or a rollback. Derive
+# the minimum rebuild set under the lock from the actual warm target.
+complete_dev_package_selection() {
+    local receipt=$WORK/opt/op-build/execution-receipt.json files='["Cargo.toml"]'
+    local old_commit changed previous metadata required
+    if [[ -f $receipt ]] && jq -e '.version == 2 and (.dirty_source_paths | type == "array")' "$receipt" >/dev/null &&
+       (verify_build_receipt "$WORK") >/dev/null 2>&1; then
+        old_commit=$(jq -er '.source_commit' "$receipt")
+        if source_git cat-file -e "$old_commit^{commit}" 2>/dev/null; then
+            changed=$(release_changed_paths "$old_commit")
+            previous=$(jq -c '.dirty_source_paths' "$receipt")
+            files=$(jq -nc --argjson a "$changed" --argjson b "$previous" '$a + $b | unique')
+        fi
+    else
+        log 'establishing build provenance for every release binary package'
+    fi
+    metadata=$(in_build_chroot env HOME=/root PATH=/root/.cargo/bin:/usr/local/bin:/usr/bin:/bin \
+        sh -c 'cd "$1" && exec cargo metadata --locked --format-version 1 --filter-platform x86_64-unknown-linux-gnu' \
+        sh "$SOURCE_MOUNT" 9>&-)
+    required=$(release_changed_packages "$files" <<<"$metadata")
+    mapfile -t DEV_PACKAGES < <(printf '%s\n' "${DEV_PACKAGES[@]}" "$required" | sed '/^$/d' | sort -u)
+}
+
 record_build_receipt() {
     local digest=$1 commit=$2 dirty=$3 artifacts='{}' path name sha tmp partial
+    local dirty_paths='[]' policy_sha
+    if [[ $dirty == true ]]; then dirty_paths=$(release_changed_paths "$commit"); fi
+    cmp -s -- "$SOURCE_REPO/$AUDIENCE_POLICY_SOURCE" "$WORK$AUDIENCE_POLICY_RELEASE" ||
+        die 'build receipt requires the current staged audience policy'
+    policy_sha=$(sha256sum -- "$WORK$AUDIENCE_POLICY_RELEASE" | cut -d' ' -f1)
     [[ $(source_digest "$SOURCE_REPO") == "$digest" ]] || die 'source changed during the build; receipt refused'
     for name in "${RETIRED_BINARIES[@]}"; do
         rm -f -- "$WORK$NATIVE_ARTIFACT_DIR/$name" || die "cannot retire $name"
@@ -98,8 +181,8 @@ record_build_receipt() {
     tmp=$(mktemp "$WORK/opt/op-build/.execution-receipt.XXXXXX")
     jq -n --arg commit "$commit" --argjson dirty "$dirty" --arg repo "$SOURCE_REPO" --arg digest "$digest" \
         --arg artifact_dir "$NATIVE_ARTIFACT_DIR" --arg at "$(date -u +%FT%TZ)" --argjson artifacts "$artifacts" \
-        --argjson partial "$partial" \
-        '{version:1,exit:0,source_commit:$commit,source_dirty:$dirty,source_repo:$repo,source_digest:$digest,artifact_dir:$artifact_dir,artifacts:$artifacts,finished_at:$at}
+        --argjson partial "$partial" --argjson dirty_paths "$dirty_paths" --arg policy "$policy_sha" \
+        '{version:2,exit:0,source_commit:$commit,source_dirty:$dirty,dirty_source_paths:$dirty_paths,source_repo:$repo,source_digest:$digest,artifact_dir:$artifact_dir,artifacts:$artifacts,audience_policy_sha256:$policy,finished_at:$at}
          + (if ($partial|length) > 0 then {partial_packages:$partial} else {} end)' >"$tmp"
     sync -f "$tmp"; mv -T "$tmp" "$WORK/opt/op-build/execution-receipt.json"; sync -f "$WORK/opt/op-build"
 }
@@ -109,6 +192,13 @@ verify_build_receipt() {
     local base=$1 source_root=${2:-} receipt=$1/opt/op-build/execution-receipt.json name sha
     [[ -f $receipt && ! -L $receipt ]] || die 'successful execution receipt required'
     jq -e --arg dir "$NATIVE_ARTIFACT_DIR" '.exit==0 and (.source_commit|test("^[0-9a-f]{40}$")) and (.source_digest|test("^[0-9a-f]{64}$")) and .artifact_dir==$dir and (.artifacts|type=="object") and (.artifacts|has("op-grpc-bridge") and has("3tched-fs") and has("opblob"))' "$receipt" >/dev/null || die 'invalid execution provenance'
+    if [[ -n $source_root || $(jq -r '.version // 1' "$receipt") != 1 ]]; then
+        local policy=$base$AUDIENCE_POLICY_RELEASE pin
+        pin=$(jq -er 'select(.version == 2) | .audience_policy_sha256 | strings | select(test("^[0-9a-f]{64}$"))' "$receipt") ||
+            die 'new builds and cuts require audience policy provenance'
+        [[ -f $policy && ! -L $policy && $(sha256sum -- "$policy" | cut -d' ' -f1) == "$pin" ]] ||
+            die 'staged audience policy differs from its receipt'
+    fi
     # Historical snapshots still verify every original pin. A new seal or
     # cut must not accept a pre-retirement build or a repopulated target.
     if [[ -n $source_root ]]; then
@@ -220,7 +310,7 @@ build_mounts_enter() {
     done
 }
 # Run one build-OS command with the source and proc/sys/dev binds of the build.
-in_build_chroot() ( build_mounts_enter; chroot "$WORK" "$@" )
+in_build_chroot() ( build_mounts_enter >&2; chroot "$WORK" "$@" )
 catalog_plugin_ids() { jq -er '.plugins | keys | .[]' "$1/.manifest.json" | sort -u; }
 record_catalog_seal() {
     if [[ $APPLY != 1 ]]; then

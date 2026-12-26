@@ -98,7 +98,7 @@ preflight_catalog() {
 preflight_receipt() {
     local commit=$1 digest=$2 receipt=$WORK/opt/op-build/execution-receipt.json
     [[ -f $receipt ]] || return 0
-    jq -e --arg c "$commit" --arg d "$digest" '.exit==0 and .source_commit==$c and .source_digest==$d' "$receipt" >/dev/null || return 0
+    jq -e --arg c "$commit" --arg d "$digest" '.version==2 and .exit==0 and .source_commit==$c and .source_digest==$d' "$receipt" >/dev/null || return 0
     ( verify_build_receipt "$WORK" ) >/dev/null 2>&1 || return 0
     [[ $FORCE == 1 ]] || die "commit $commit (digest $digest) already has a successful build receipt; --force to rebuild"
     warn "rebuilding $commit despite a successful receipt (--force)"

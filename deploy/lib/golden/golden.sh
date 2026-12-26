@@ -234,7 +234,7 @@ plan_build() {
     local scope="--workspace ${GOLDEN_EXCLUDES[*]}" package
     if ((${#DEV_PACKAGES[@]})); then
         scope=; for package in "${DEV_PACKAGES[@]}"; do scope+="-p $package "; done
-        scope+="(dev-release: other binaries stay from the last build)"
+        scope+="(plus packages required by the retained build receipt)"
     fi
     would "paired retained schema capture; native --target x86_64-unknown-linux-gnu; CXXFLAGS='$BUILD_CXXFLAGS'; cargo build $scope --release -j$JOBS"
     plan_ui_build
@@ -252,6 +252,7 @@ do_build() {
     preflight_source
     preflight_catalog
     preflight_receipt "$commit" "$digest"
+    if ((${#DEV_PACKAGES[@]})); then complete_dev_package_selection; fi
     capture_pair
     install -d -m 0700 "$WORK$CAPTURE_CONFIG"
     build_cache_prepare
@@ -311,6 +312,7 @@ do_build() {
                 "${cargo_scope[@]}" --release --target x86_64-unknown-linux-gnu -j"$JOBS" 9>&-
     )
     rocksdb_cache_harvest "$rocks_dir"
+    stage_audience_policy
     record_build_receipt "$digest" "$commit" "$dirty"
     # Build and record the canonical container app from the preflighted commit.
     do_ui_build

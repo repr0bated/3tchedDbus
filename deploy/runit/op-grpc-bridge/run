@@ -119,6 +119,9 @@ export THREETCHED_REQUIRE_OPENCODE=0
 export OPDBUS_READY_PATH="${OPDBUS_READY_PATH:-$DEFAULT_READY_PATH}"
 rm -f -- "$OPDBUS_READY_PATH"
 
+# The host bridge consumes the policy from the selected release overlay.
+export OP_MCP_AUDIENCE_POLICY_PATH="${OP_MCP_AUDIENCE_POLICY_PATH:-/opt/op-dbus/current/usr/share/op-dbus/etc/opdbus/mcp-audience-policy.json}"
+
 # Exact browser origins allowed to reach gRPC-Web on this door. The historical
 # setting name is retained for deployed configuration, not an MCP endpoint.
 # No wildcard, reflected origin, or plaintext fallback is permitted.
