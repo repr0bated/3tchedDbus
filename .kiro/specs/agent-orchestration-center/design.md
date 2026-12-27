@@ -1,18 +1,264 @@
 # Agent Orchestration Center — Design
 
-## 1. Decision, scope and evidence baseline
+This design meets the [requirements](requirements.md). §1 is the agent model and is new: the owner asked on 2026-12-27 for lasting agents, created dynamically for components, with their logic in Zerolang. §2 onward is the ground they stand on, most of it from November and partly in `dev`. The evidence in §2 was read on 2026-11-19 at `66128374`; §2.0 says what changed by `5d61a211` (2026-12-27), and where they differ §2.0 is right.
 
-This design meets the [requirements](requirements.md) with what the bridge already has: two controllers, one Runtime admission path, one core ledger, one tracker. Two things are new since 2026-12-27. Agents share a container per role and are told apart by a label (§4.3). The choices inside orchestration are made by small Zerolang routines that agents rewrite, test and publish themselves (§5.5, §5.6). Authority, effects and recovery stay in Rust.
+## 1. Agents
 
-The evidence in §2 was read on 2026-11-19 at `66128374`. §2.0 says what changed by `5d61a211` (2026-12-27); where they differ, §2.0 is right.
+### 1.1 The model
 
-Profile/recipe **is not** worker process **is not** container identity. Existing approved roles/containers can serve multiple recipes. **Every accepted chatbot request, including reasoning-only conversation, enters a workstack IntentSpec and attributed agent run.** Chatbot submits, observes and relays only: no direct answers, tools or internet. An authorized user may separately author/save/run a workflow without a workstack wrapper; this does not grant chatbot execution rights. Requestor, response author and executor remain distinct.
+An agent is a lasting record that owns part of the system and works inside a role container. Everything else serves it.
 
-### Mandatory FUSE ingress — owner correction
+```text
+                    ┌──────────── one agent, e.g. plugin:incus ────────────┐
+ request, reply ──► │ messages ► step (Zerolang) ► new state + actions     │ ──► ask another owner
+ component changed  │              ▲                                       │ ──► think (model call)
+ result, receipt    │              └ state · facts · expertise · results   │ ──► call an operation
+                    └──────────────────────────────────────────────────────┘ ──► reply, study, improve
+        host: offers the facts, checks the actions, commits, then acts through the role container's FUSE mount
+```
+
+Three parts share the work. The **step** decides what happens next. The **model** understands and writes language when the step asks for it. The **host**, in Rust, holds authority: it offers what is allowed, checks the answer, commits it and makes the calls. State is not a reason to keep logic in Rust: it is committed and readable, so the host hands it to the step and commits what comes back.
+
+There is no scheduler above the agents. A request goes to the owner of what it touches, and that agent asks other owners.
+
+### 1.2 The agent record
+
+`AgentController` lives in a new `crates/op-grpc-bridge/src/runtime_agents.rs`, its types in `crates/op-agents/src/agent.rs`, and its methods in a new `agents` plugin (§4.7). Records go through the core orchestration store that is already in `dev` (`core_orchestration.rs`). That store names its second domain `workstacks`; no plugin of that name exists and no caller uses the store, so the domain is renamed to `agents` in place.
+
+| Record | Holds |
+|---|---|
+| `agent:<id>` | Owned component IDs, role, status, definition version, step digest and the one before, revision, results, origin (created for, split from, merged from) |
+| `agent_version:<id>:<n>` | Immutable definition: name, purpose, piece references with digests, neighbours, and what changed |
+| `agent_state:<id>` | The step's own state, 16 KiB, private |
+| `message:<agent>:<n>` | Sender, kind, workstack, scope, budget share, evidence wanted, private text by reference, read or unread |
+| `owner:<component>` | The one agent that owns it |
+| `step:<digest>` | Immutable step version: source, author agent, parent, gate results |
+| `workstack:<id>` | One request: intent, requestor, lead, agents asked, phases, evidence, result |
+
+The agent ID is the component it was created for: `plugin:incus`, `crate:op-cozo-store`, `service:incusd`. After a split it adds the part: `crate:op-grpc-bridge/runtime_identity`. The ID stays when the component is renamed. Agents without a component have plain names: `malkovich`, `researcher`.
+
+Status is `active`, `held` (the owner fixed its version), `disabled` or `retired`. There is no idle status, because an agent with no messages is only a record.
+
+### 1.3 Components and creation
+
+**Where components come from.** `cozo.refresh_system_graph` already projects the sealed catalog into the graph, and `scripts/crate-graph.sh` already lists crates, modules, plugins and services with their edges: 47 crates, 87 plugins, 13 services and 1,317 modules on 2026-12-27. The plugin's `file` and `defines_plugin` edge say which module belongs to it. Everything else in a crate belongs to the crate's agent.
+
+**When creation runs.** The graph is refreshed by a push after a change, with no watcher (`system_graph_auto.rs`, owner rule of 2026-12-06). The same push, after the refresh commits, compares component IDs and digests with the owner records. A dev commit that changes the crate graph takes the same path when the new graph is loaded. A request for a component with no owner runs it for that one component.
+
+| Found | Done |
+|---|---|
+| New component | Create a specialist |
+| Changed digest | `component_changed` message to its owner |
+| New ID, same schema ID or renamed path | Same agent, new component ID |
+| Gone or marked retired | `component_gone` message; the agent hands over and retires (§1.7) |
+
+The digest is the schema hash for a plugin, the git tree of its directory for a crate and the run file for a service.
+
+**How a specialist is composed.** `PieceLibrary` and `assemble` in `op-agents/src/dynamic` already build an agent's prompt from pieces with sources under one byte budget. One new source kind, `PieceSource::Component { component_id, locator, digest }`, and one new method, `add_from_component`, feed them:
+
+| Piece | From | Kind |
+|---|---|---|
+| Methods, arguments, results, capabilities, purpose | The sealed schema | Knowledge |
+| What it is and its public surface | `//!` comments, public items, module list | Knowledge |
+| How it is meant to behave | Its tests by name, its Kiro spec and wiki page | Knowledge and Example |
+| What it depends on and what uses it | Graph edges | Knowledge |
+| How it has gone | Ledger counts of calls, failures and open reviews for its methods | Knowledge |
+| How to work in its language and domain | Seed pieces from the old catalog | Behavior |
+
+Creation writes the record, the owner entry and the first definition in one commit. It runs no model and makes no container, identity, grant or service, so the whole system can have its agents at once.
+
+**Study.** On its first request, and after a change, the agent reads its component and writes notes. A note names the file, lines and digest it came from, and is dropped when that digest changes until the agent has read the part again. Notes are how an agent comes to know more than its schema says.
+
+Component text, history and notes are quoted to the model as data with a source. Nothing in them can add an action, because actions come from the step and the step sees no text.
+
+### 1.4 Messages between agents
+
+A request reaches its lead in this order: the component it names; the owner of the paths, methods or objects it touches; then a typed Jev choice over agents that are allowed and able (§6.2). Chat, a workflow, a person and another agent all send the same kind of message.
+
+- **Ask.** A lead asks the owner of a component. It may ask the neighbours in its facts, or name a component through `find`. The request carries its root, a share of the budget, the scope and the evidence wanted. Scope can only narrow on the way down.
+- **Reply.** Goes back to the agent that asked, with receipts. A reply without the evidence that was asked for arrives marked so, and the lead decides what to do with it.
+- **Circles.** The host knows the chain of agents waiting above a request. An ask to one of them is refused and comes back as a `busy_upstream` message.
+- **Order.** Each agent reads one message at a time, oldest first. Across agents, whichever has the oldest message goes next. The shared limits stay 64 agents at once, 2 model calls at once and 64 asks, tasks and nodes per root request.
+- **Lost work.** Messages and actions are committed before anything is sent, so a restart finds them. What was dispatched and has no receipt follows §5.2: unknown, never repeated.
+
+Example: a request to add a field to the Incus plugin's state goes to `plugin:incus`. It asks `crate:op-state-store` whether the schema change is compatible and `crate:op-grpc-bridge/runtime_identity` who reads the field, joins the answers, edits its own module through the builder container, and replies with the commit. To see the live effect it asks `malkovich`.
+
+### 1.5 The step
+
+A step is a Zerolang routine with five buffers. The host fills three and reads two.
+
+```text
+status = step(out_state, out_actions, state, message, facts)
+
+state     16 KiB   what the agent keeps: open requests, what it waits for, counters, learned figures
+message    1 KiB   kind, sender handle, workstack handle, typed results, evidence flags
+facts     32 KiB   time, budgets, free slots, neighbours, operations offered, open workstacks,
+                   ready workflow nodes, scores (§4.5), results of the agents it may ask
+out_state 16 KiB   the new state
+out_actions 4 KiB  up to 64 actions of 64 bytes
+status             0 done · 1 needs review · 2 state form unknown
+```
+
+Numbers are little-endian, unused bytes are zero, and each buffer starts with its form version. A handle is a position in the facts table, valid for that one call. The step can name nothing else, so it cannot reach an operation, agent or request it was not offered.
+
+| Action | Meaning |
+|---|---|
+| `think` | Ask the model one typed question over named private texts. The answer comes back as a message with fixed codes and new text handles |
+| `find` | Ask who owns a component that a model answer named |
+| `ask`, `reply` | Send a request to an agent, or answer one |
+| `call` | One offered operation, with arguments a model answer or a message produced |
+| `run` | Run a workflow, or start one of its ready nodes |
+| `study` | Read part of the component and renew notes |
+| `improve`, `split`, `merge` | Start §1.6, or propose §1.7 with the measurements |
+| `wait` | Nothing until a named result or time |
+| `review` | Ask a person, with a reason code |
+| `finish` | Close the workstack with its evidence |
+
+**What moves into Zerolang.** Everything the two controllers would have decided: which open request to serve, whether to think, ask, call or answer, the order of ready nodes, how a budget is divided, joining several replies, when evidence is enough, when to retry a question that had no effect, when to study, improve or stop. The first step version carries this logic and every specialist starts with it.
+
+**What stays in Rust**, and why:
+
+| Stays | Because |
+|---|---|
+| Reading, committing and compare-and-set of state | A step has no input or output of its own |
+| Text, prompts and model calls | Steps see numbers. Language is the model's part |
+| Grants, delegation, ownership and scope checks | An agent must not judge its own authority |
+| Leases, cancellation, unknown effects, receipts | These hold when the step is wrong |
+| The gate, goals and rollback | An agent must not judge its own improvement |
+
+**The host's check.** The form version and lengths are right, unused bytes are zero, every handle was offered, scope only narrows, budget shares add up to no more than is left, `call` fits the role's grants and the agent's ownership or its request, `finish` has its evidence, no action repeats an operation whose outcome is unknown, and no method that changes a grant or binding was offered or named. One failure refuses the whole answer. The host then commits state, actions, the read message, the step digest and digests of its inputs together, and only then acts.
+
+**Limits found in Zerolang 0.18.2**, tried on the server on 2026-12-27 in a scratch directory:
+
+| Question | Result |
+|---|---|
+| Only 4,096 bytes in and 64 bits out? | Only for `zero run-leaf` and the project commands. A routine with a contract takes several buffers and writes to those marked for it. The verifier accepted spans up to 256 KiB and refused a loop that could run 8 bytes past the end |
+| Do output buffers work in the isolated guest? | Yes. A small routine with a 16 KiB state, a 4 KiB event and a 16 KiB output returned the new state, left the input unchanged and took about 7 ms with all isolation on. A catalog routine did 80 KiB in 11 ms and 1.3 MB in 153 ms |
+| How large can a step be? | 4,096 bytes of code in one function, 65,536 in a module of several, with 4 KiB of stack. Calls inside a module may not form a cycle |
+| What is missing? | `zero run-leaf`, `write`, `test`, `receipt` and `rollback` know only the one-buffer form. The step is checked with `zero verify-leaf --contract`, tested as a catalog bundle with `zero catalog verify`, which runs cases with several buffers, and run with `guest-exec --regs --rw-input --dump-input`, which is what `zero` itself uses for those cases. Those options are described in the helper's source and not on the website, so the release pin matters |
+
+So Zerolang's project store, frozen tests and rollback are not used for steps. The core keeps the versions, the test digests and the pointer, which it had to do anyway.
+
+**Why not a Zerolang program that reads the mount itself?**
+
+| | Step with buffers (chosen) | Program that reads the mount |
+|---|---|---|
+| Runs in | The isolated guest, no files, no network | Outside isolation, with the container's identity. The guest can show a program one read-only directory, but not let it act |
+| Proof before it runs | Every read and write stays in its buffers, and it ends | Only that its layout and instructions are allowed. Zerolang does not prove memory or ending for a whole program |
+| What it can reach | What the host offered in this call | Whatever the container may do |
+| Replay | Same input, same answer, so a new version can be tried on real history | Reads the state of the moment, so a run cannot be repeated |
+| Agents may rewrite it unattended | Yes: a bad version picks badly or is refused | No: a bad version acts with real authority |
+
+The program would save one copy of the state. It would cost everything that lets agents change their own code without a person.
+
+**Launcher.** `crates/op-grpc-bridge/src/runtime_step.rs` starts the pinned `guest-exec` with fixed arguments, its own unprivileged system user, an empty environment, one private file for the buffers and limits on time, memory and output. It is a private helper with no authority, so it is not a FUSE operation (R19.2). It refuses to run a step whose digest has no passed gate record.
+
+`zero` 0.18.2 is in `/home/jeremy/.zerolang/bin`; the SHA-256 of `zero` is `adcc07325ce762a45d3f6f5f8b1c156a964884b7fab65f35f2f23bef5dfc4f84`. Commands that need the catalog refuse it there because the directory above it is group-writable. The release installs its own root-owned copy of `zero`, `guest-exec` and the catalog and sets `ZERO_CATALOG_DIR`.
+
+**First intent of the base step**, for the owner to approve once for all agents (Part 3, step 1):
+
+- Serve the oldest open request first, unless another would miss its deadline by waiting.
+- Study before the first answer about a part whose notes are missing or out of date.
+- Ask the owner of a component; do not act on a component you do not own.
+- Give each ask at least its estimate, and keep enough to join the answers.
+- Finish only with the evidence the request asked for. If it cannot be had, say what is missing.
+- Never repeat an operation whose outcome is unknown. Ask for review instead.
+- Repeat a question to a model or agent at most twice, and only if it had no effect.
+- With nothing to do, answer with no action.
+
+### 1.6 Agents improve their own step
+
+Zerolang does not improve anything by itself. It gives an agent proofs, exact refusals, isolated runs and byte-exact versions. The agent does the improving, on its own step, with its own history.
+
+```text
+own results ─► threshold crossed ─► agent rewrites its step in the builder ─► gate ─► in use for this agent
+     ▲                                          ▲                              │ fails: reason goes back
+     └────────────── watched ◄──────────────────┴──── previous version back ◄──┘ or worse while watched
+                                                       better for the others too ─► new base step
+```
+
+**Start.** One refused answer, results over the last 100 steps 5% worse than over the 100 before, or 500 steps since the last attempt. The agent sends itself an `improve` message. It is an ordinary run with its own agent ID and a read-only binding to its source and recordings.
+
+**Gate.** Code in the controller runs these in order:
+
+| # | Step | Passes when |
+|---|---|---|
+| 1 | Intake | The base is the version in use, these bytes have not failed before, limits allow it, and the intent and test digests equal the ones the core stored |
+| 2 | `zero fmt`, `zero lint` | Canonical source, no lint errors |
+| 3 | `zero verify-leaf --contract`, both decoders | The contract is the fixed one of §1.5, every access is inside its buffer, every loop ends, no system call |
+| 4 | Public cases, `zero catalog verify` | All pass, and the list is not empty |
+| 5 | Hidden cases | All pass. A failure tells the agent which rule broke, not the case |
+| 6 | Replay of the agent's own recorded steps | No answer the host would refuse, and no lost request |
+| 7 | Seeded random and broken buffers in the guest | No crash, timeout or refused answer; a broken state gives status 2 |
+| 8 | Coverage | At or above the threshold. `zero coverage` works on projects, so the host uses the guest's own coverage output. Extra to the steps above |
+| 9 | `zero prove` | Only when the goals name a property and a pinned solver is installed |
+| 10 | Compare with the version in use | No worse on each hard measure, at least 2% better on the objective |
+
+Then the pointer in the agent's record moves in one compare-and-set commit, with the agent ID, run ID, both digests and the results on the ledger.
+
+**Measures.** Hard: requests that failed, reviews asked of a person, replies the asker sent back, requests left open past their deadline. Objective: cost per finished request, where finished means the evidence was there. Replay follows the recording as long as the new version does the same; where it differs, recorded costs and success rates stand in. That is an estimate and is stored as one, so the watch decides.
+
+**Watch.** 50 steps. A refused answer, crash, timeout or digest mismatch puts the previous version back at once; results more than 5% worse than replay said do so at the end.
+
+**Base step.** A version that also passes steps 6 to 10 on the recordings of the agents using the base step becomes the base step. A lesson one specialist learns reaches the ones created after it, and those still on the base.
+
+**Limits.** Three submissions a day per agent, the spending limit in the goals for all agents together, and failed digests are remembered. At a limit the version in use stays.
+
+**What the agent cannot reach.** Goals and hidden cases are in the core's private state and only the owner in person can set them. The improvement binding is read-only, so it cannot edit the gate. An agent doing ordinary work in the repository can edit the gate's source like any file, and that takes effect only through a release.
+
+**Where Zerolang falls short**, and what covers it:
+
+| Limit | Covered by |
+|---|---|
+| Never reads the intent; it cannot tell whether the tests mean what the owner wants | The owner approves the goals once |
+| An empty test list passes | Gate step 4 refuses one |
+| No automatic rollback | The watch |
+| Anyone with its signing key can forge a receipt | The ledger decides; receipts are not used |
+| Coverage and proof are experimental, and no solver is on the server | Steps 8 and 9 are extra |
+| Cannot read, wait, remember or call | The host does |
+
+### 1.7 Split, merge, retire
+
+The step proposes with `split` or `merge`; the host checks the measurement, computes the parts from the graph and commits. Proposed figures:
+
+| Change | When | How |
+|---|---|---|
+| Split | Required pieces pass 80% of the context budget, or over the last 100 requests the work falls in groups of modules that share fewer than 10% of requests | Along module edges. The largest part keeps the ID. Pieces, notes and open requests go with their module; both parts start from the parent's step version |
+| Merge | Over the last 50 requests two agents were both needed for 80%, and both fit one budget | The one with more history stays. The other retires and points to it |
+| Retire | The component is gone | Open requests go to the owner of what replaced it, or back to their sender with the reason |
+
+`crate:op-grpc-bridge`, with 318 modules, will split first. An agent changes at most once a day this way, so that two rules cannot undo each other. History is not moved: ledger entries keep the ID they were written with, and the record says where the agent came from and what took over.
+
+### 1.8 Roles, containers and grants
+
+| Role | Has | Does not have |
+|---|---|---|
+| Control plane (Malkovich) | Delegation, and calls on the live system as itself | Any execution right, once its repair exception ends |
+| `builder` | Repository, shell, the language tools and the pinned `zero`. Specialists work here | Internet, live system, any capability for grants or bindings |
+| `researcher` | Sealed internet methods | Repository, shell, any capability for grants or bindings |
+| `sdk-executor` (exists) | Provider SDK commands and their credentials | Repository, internet beyond its provider |
+
+`CanonicalExecutorRole` has six roles today and each needs its own identity. `builder` replaces the Python, Rust, JavaScript, Go and shell roles, because they need the same repository and the same grants (P3). `Researcher` is added.
+
+**Grants are fixed for agents.** An agent has its role's grants from the moment it is created. Its record has no field for a grant, creation and improvement have no method for one, the host offers no such operation to any step, and an ask carries none. An agent that needs more asks an agent whose role has it, and that agent answers for what it does.
+
+Changing grants and bindings remains system administration, as it is today: `elevation.change_grant`, `execution_delegation.bind_executor` and the grants materializer. This specification does not change them. What a container's shell can call depends on that container's grants alone, not on the step. So the builder and researcher containers are given none of those capabilities. Malkovich's container has them, and its administration runs outside its step.
+
+**Where one container per role is tight for specialists:**
+
+1. **Knowing a component and acting on it live are two roles.** A specialist for `plugin:incus` edits the code as `builder` and has no live grants. It asks `malkovich` for live reads and calls (P2). That is one more hop, and the ledger shows both agents.
+2. **Agents in one container are not walled off from each other.** Ownership is checked by the host for every step action. A command in the container's shell is held only by the container's grants, and its agent ID can be wrong. Ownership keeps specialists in order; it is not a security border. Work that needs one gets its own container (A8.5).
+3. **Many agents, few hands.** About 140 agents share one builder, two model calls and one effect at a time. Idle agents cost nothing, so this limits speed and not number.
+
+**Agent ID on the ledger.** `DelegationAttribution.agent_id` names the agent, next to `run_id`. The host writes it for every action it carries out, and a child operation keeps its parent's; with neither, it is absent. `ExecutionContext::validate` checks its length and characters and nothing reads it for a decision. Records written before the field read and hash as they did. A binary older than the field cannot read records that have it, so a rollback across this change must keep the newer reader.
+
+**Researcher output** enters a request as a `SourceRef` with trust `untrusted` and a typed result, quoted to the model as data. An agent that is improving its step never receives it.
+
+### 1.9 Mandatory FUSE ingress — owner correction
 
 The owner confirms **all calls now use FUSE and the upgraded bridge hosts mounts**; this is ground truth, not a claim to re-test. Narrow current source corroborates real linkage: `lib.rs:65-66`; `runtime_bootstrap.rs:87` starts local mounts; `runtime_fuse.rs:348-426` derives the container caller and instantiates separate `Surface::Our` and `Surface::Binary` library mounts. `FuseExecutor::call` (:261-302) invokes Runtime privately after the callback and validates receipt attribution/operation ID/disclosure. That backing call is not an authorized alternative caller transport.
 
-**Normative reading of every later execution/task contract:** workstack/workflow controllers, agents, inference/Jev infrastructure, graph CRUD/preview and checkpoint/resume all initiate operations through their identity-bound FUSE `operations/<plugin>/<method>/call` namespace on the correct separate mount. FUSE callback -> mandatory tracker checkpoint -> private Runtime evaluator/core attempt -> native owner -> receipt/output checkpoint is the sole call boundary. Older source findings about nested Runtime calls document inspected implementation paths, not permission to retain a direct caller bypass. Private schema/authority/commit helpers inside the callback need not recursively write FUSE; a newly initiated agent/tool operation does. Library placement in the bridge changes no identity/mount/authorization rule. No raw client, socket or same-process `Runtime::call` ingress is permitted.
+**Normative reading of every later execution/task contract:** the agent and workflow controllers, agents, inference/Jev infrastructure, graph CRUD/preview and checkpoint/resume all initiate operations through their identity-bound FUSE `operations/<plugin>/<method>/call` namespace on the correct separate mount. FUSE callback -> mandatory tracker checkpoint -> private Runtime evaluator/core attempt -> native owner -> receipt/output checkpoint is the sole call boundary. Older source findings about nested Runtime calls document inspected implementation paths, not permission to retain a direct caller bypass. Private schema/authority/commit helpers inside the callback need not recursively write FUSE; a newly initiated agent/tool operation does. Library placement in the bridge changes no identity/mount/authorization rule. No raw client, socket or same-process `Runtime::call` ingress is permitted.
 
 
 ## 2. Current-state review: native agents and retained runtime
@@ -23,17 +269,17 @@ Read from source on 2026-12-27. Nothing here was built, tested or checked on the
 
 | Part | In source | Missing |
 |---|---|---|
-| Recipes and context | `op-agents/src/recipes.rs`, `dynamic/`: one recipe per registered agent, pinned pieces, one byte budget; the specialist path uses them (`runtime_cognitive.rs:738`) | Management methods, versions an owner can edit |
+| Pieces and context | `op-agents/src/recipes.rs`, `dynamic/`: seed pieces from every old agent, pinned pieces, one byte budget; the specialist path uses them (`runtime_cognitive.rs:738`) | Pieces from components. The path composes an agent per question and forgets it |
+| Components | `scripts/crate-graph.sh` and `docs/crate-graph`; the live system graph, refreshed by push (`system_graph_auto.rs`) | Owners, and anything that acts on a changed component |
+| Lasting agents | Nothing. `agent_registry.rs` starts processes and is another thing | §1 |
 | Typed contracts | `op-agents/src/{object_graph,judgment,inference}.rs` | No bridge or plugin code uses `ObjectWorkflow` yet |
 | Delegation | `execution_delegation` plugin (`bind_executor`, `revoke_executor`, `list_executors`, `resolve_executor`) and `runtime_execution_delegation.rs`, which runs one bounded command as the bound executor through that executor's mount | `builder` and `researcher` roles; a role must still name inference and judgment operations, which §4.7 makes optional |
-| Attribution | `DelegationAttribution` with requestor, executor, policy, run, task, attempt and root, and `agent_id` added with this change | An agent ID on chat SDK commands, which know none |
+| Attribution | `DelegationAttribution` with requestor, executor, policy, run, task, attempt, root and, since `9a4cb291`, `agent_id` | An agent ID on chat SDK commands, which know none |
 | Tracker | Reserves space before admission, keeps active and unresolved records, carries no arguments or error text (`execution_tracker.rs`); mandatory checkpoint in `runtime_checkpoint.rs` | Semantic checks on every call class |
 | Core records | `core_orchestration.rs` reads, lists and compare-and-set for `workflows` and `workstacks` | No caller |
 | Workflows | `runtime_workspace_workflows.rs`: 64 slots, 2 workers, 1 to 32 steps in order | Graphs, ports, versions, gates. Steps still go through `Runtime::call_nested`, not the executor's mount, which R19 forbids |
-| Workstacks | Nothing. No `workstacks` plugin and no `runtime_workstacks.rs` | All of T6W |
-| Chat | Turns are recorded and answered through the ZeroClaw gateway as the container identity | Requests do not enter a workstack |
-| Zerolang | `zero` 0.18.2 in the owner's home on the server | Everything in §5.5 and §5.6 |
-| Grants | Validated document, private to host root | Not immutable: three open paths (§5.7) |
+| Chat | Turns are recorded and answered through the ZeroClaw gateway as the container identity | Requests do not go to an agent |
+| Zerolang | `zero` 0.18.2 in the owner's home on the server | Everything in §1.5 and §1.6 |
 
 Findings N1 and N5 below no longer describe `dev`: the conversation code no longer runs tools as the caller, and the tracker no longer stores arguments or drops active records. Of N4, the hardcoded executor list and the late persona text are gone; matching memory by plain words remains. They stay as the reason the requirements exist.
 
@@ -54,7 +300,7 @@ Findings N1 and N5 below no longer describe `dev`: the conversation code no long
 
 **N1 — Chatbot conversation currently directs original-caller tools, not an execution agent.** `runtime_chat_conversations.rs:129-134` selects a distinct responder, but `answer` obtains caller-grant-visible tools (`:217-225`, `runtime_chat.rs:359-370`) and performs model-requested calls through the original `ctx.caller` (`:253-268`). The responder authors the response; it does not become the executor. Existing calls are re-admitted, so this is **not an established unauthorized admission bypass**. It is a mismatch with the owner's new zero-execution chatbot contract. Remove this execution choice from the conversation role; submit agent work under explicit delegation instead. Also separate conversation inference/retrieval infrastructure from chatbot authority: current chat and embedding nested calls still use the caller (`runtime_chat_ctl.rs:54-57,117-118,146-147`).
 
-**N2 — Workflow and cognitive orchestration overlap but are not one management center.** Current cognitive workflow validates 1–64 steps, rejects nested orchestration, prechecks child grants and invokes admitted children (`runtime_cognitive.rs:587-678`). Library `OrchestrationAgent.execute_workflow` directly invokes registry agents without verified receipt context (`unified/orchestration/base.rs:54-122`), while ordinary execute refuses run_workflow (:181-234); this is not evidence of a retained bridge bypass. Target cutover separates behind-the-scenes task/agent policy into WorkstackController and authored graph execution into WorkflowController, sharing mechanics and mandatory tracker-led admission. Same-caller child-grant intersection cannot serve zero-exec chatbot delegation; independently approved executors remain necessary.
+**N2 — Workflow and cognitive orchestration overlap but are not one management center.** Current cognitive workflow validates 1–64 steps, rejects nested orchestration, prechecks child grants and invokes admitted children (`runtime_cognitive.rs:587-678`). Library `OrchestrationAgent.execute_workflow` directly invokes registry agents without verified receipt context (`unified/orchestration/base.rs:54-122`), while ordinary execute refuses run_workflow (:181-234); this is not evidence of a retained bridge bypass. Target cutover gives agents and their requests to AgentController and authored graphs to WorkflowController, sharing mechanics and mandatory tracker-led admission. Same-caller child-grant intersection cannot serve zero-exec chatbot delegation; independently approved executors remain necessary.
 
 **N3 — Metadata is not authority or durable success.** `AgentRequest` has no verified execution identity or operation link, and `AgentResponse.success` is only a boolean (`unified/agent_trait.rs:48-81`); `AgentCapability` is a declaration (`:23-46`). `security_profile: None` on orchestrators (`unified/orchestration/base.rs:158-160`) must not mean security is delegated to prompt text. A completed tool method receipt and a successful domain outcome are different: exit status may report failure even though the method itself completed.
 
@@ -72,7 +318,7 @@ Actual repository workstack data is `op_chat::orchestration::Workstack` (`crates
 
 Historical `workstack_service.rs:3-10,12-24` reads a `workstacks` array from a workflows runtime document and uses the old MutationEngine. That facade/runner is **unlinked** from current bridge `lib.rs`. Current `WorkflowsState` declares `workflows` and `config`, not `workstacks` (`workflows_plugin.rs:13-27`); current retained workspace methods do not expose workstack controls. The domain label in a topic hash (`runtime_workspace_workflows.rs:227`) does not change that.
 
-The **target** has separate WorkstackController intent/utility tasks and WorkflowController user-authored object-node graphs. A workstack coordinates agents directly or optionally selects a workflow run; neither system must wrap the other. Source currently lacks a linked workstack policy owner, so propose a canonical Rust-owned `workstacks` PluginSchema and native Runtime controller, not restoration of the old raw service. Workstack task/phase state never moves into workflow records. Behind-the-scenes means ordinary agent requests require no user-authored graph, **not** hidden audit or unauthorized status.
+In the **target** a workstack is the record of one request: its intent, phases, lead agent, the agents it asked and the evidence. Agents do the work; the workstack does not schedule it. An agent can answer directly, ask others or run a workflow, and a workflow needs no workstack. `AgentController` keeps workstacks natively, with no restoration of the old raw service, and their state never moves into workflow records.
 
 ### Native-first lineage: preserve the original 3tched design, not only its linear runner
 
@@ -81,17 +327,17 @@ The foundation is **our native 3tched orchestration**, including the original `o
 | Original native feature and retained source | Chosen preservation/adaptation | Design/task/manual evidence |
 |---|---|---|
 | `VerifiedScope`, `ScopeVerifier`, `ExecutionControl`, `WorkstackEventSink`, `crates/op-chat/src/orchestration/mod.rs:65-108` | Principal/session/genesis-bound ownership, default-deny cross-owner control, scoped progress distinct from durable commits | §§4.3,5.3; T3–T5; `response_author_is_not_executor`, `requestor_cannot_read_executor_private_recovery` |
-| Workstack phases/tools/agents/dependencies/variables/rollback, `workstack_executor.rs:31-107,269-384` | Preserve authored phased workstack domain; borrow dependency resolution and explicit context/result ownership for bounded agent DAGs | §§2.3,4.4,5.1; T2,T6; `workstack_reference_does_not_alias_workflow`, `dag_rejects_cycles_and_bad_bindings` |
+| Workstack phases/tools/agents/dependencies/variables/rollback, `workstack_executor.rs:31-107,269-384` | Keep phases, dependencies and context as the record of a request, filled in by the agents that work on it | §§1.4,2.3,4.5; TA2,TA5,T2; `workstack_reference_does_not_alias_workflow`, `dag_rejects_cycles_and_bad_bindings` |
 | Scoped `ToolExecutor` default unsupported, `workstack_executor.rs:419-441` | Verified dispatch context and explicit Unsupported when scoped execution is unavailable; never fall back to unscoped tools | §§2.6,4.3; T3,T8; `denied_tool_has_no_alternate_raw_path` |
 | Object-to-node `WorkflowNode`, `NodePort`, `NodeConnection`, `WorkflowDefinition`, `crates/op-workflows/src/{node,flow}.rs`; `builtin/{plugin_node,dbus_node,tool_node}.rs` | **Each eligible canonical discovered object becomes a composable node**, with schema-derived ports, real object identity, version/policy pins and explicit graph edges; rebuild incomplete execution through Runtime, not generic tool-list reduction | §4.4; T2,T6; `every_eligible_object_has_schema_derived_node`, `node_mutation_requires_declared_operation` |
 | `WorkflowContext` and original tracker-centered orchestrator, `op-workflows/src/lib.rs:10-29`; `orchestrator.rs:247-265` | Explicit run-owned context/results, plan/workflow/run distinctions and unified tracker/materialization | §§4.2,5.3–5.4; T4–T6; `accepted_run_has_durable_core_proof`, `terminal_event_counted_once` |
 | Intermediate-result cache, `op-workflows/src/orchestrator.rs:164-222` | If retained, reuse existing owner only after scope/proof/input/schema/policy/read-freshness validation; never use cached result to skip an effect admission/receipt | §4.4 and rules below; T6; `cached_result_cannot_replace_effect_or_authorization` |
-| PatternTracker proposal intent, `op-workflows/src/orchestrator.rs:80-151` | Patterns start new decision-routine versions that pass an automatic gate; they never change a method, recipe, capability or grant | §5.6; T14; `learned_pattern_becomes_routine_version_without_grants` |
-| Three native workstack seeds `full_stack_feature`, `code_review`, `ovs_network_setup`, `op-chat/src/orchestration/mod.rs:130-257` | Preserve useful authored phase/expertise recipes and provenance as domain references/seed data without flattening away workstack identity | §§2.3,4.1,4.4; T1,T2,T6; `workstack_domain_unchanged` |
+| PatternTracker proposal intent, `op-workflows/src/orchestrator.rs:80-151` | A pattern starts a new step version that passes an automatic gate; it never changes a method, capability or grant | §1.6; TA7; `learned_pattern_becomes_step_version_without_grants` |
+| Three native workstack seeds `full_stack_feature`, `code_review`, `ovs_network_setup`, `op-chat/src/orchestration/mod.rs:130-257` | Keep their phases and expertise, with provenance, as seed pieces | §§2.3,4.1,4.4; T1; `expertise_and_examples_retained_with_provenance` |
 
-Plans are proposals; recipes/workflows are versioned authored definitions; workstacks retain their own phased domain model; a run instantiates authorized work; tasks/attempts/operations track execution. Shared context is scoped run data, not ambient mutable authority. Resource ownership means explicit project/target scope and scheduler leases/budgets here, not a new lock service or permission to parallelize effects.
+Agents last; their definitions are versioned. Plans are proposals; workflows are versioned authored definitions; a workstack records one request in phases; runs, tasks, attempts and operations track execution. Shared context is scoped run data, not ambient mutable authority. Resource ownership means explicit project/target scope, component ownership and leases/budgets here, not a new lock service or permission to parallelize effects.
 
-Do not retain unknown conditions defaulting true (`workstack_executor.rs:387-408`), automatic rollback/retry after unknown effects, or historical lint/test/deploy steps contrary to manual owner policy. Do not enable the blocked raw registry/sequence facades (`op-workflows/src/orchestrator.rs:269-275,337-343,497-501`) or restore old transports merely to reuse the graph. Existing cache/pattern owners may supply scoped observations/proposals; no new cache database, automatic optimization or throughput claim is added. A cached read must match authorized input/contract/policy and a still-valid read observation; cached execution output may be displayed as historical evidence, never asserted as a newly executed effect. A learned pattern reaches execution only as a decision-routine version through §5.6. Recipes change only when their owner edits them.
+Do not retain unknown conditions defaulting true (`workstack_executor.rs:387-408`), automatic rollback/retry after unknown effects, or historical lint/test/deploy steps contrary to manual owner policy. Do not enable the blocked raw registry/sequence facades (`op-workflows/src/orchestrator.rs:269-275,337-343,497-501`) or restore old transports merely to reuse the graph. Existing cache/pattern owners may supply scoped observations/proposals; no new cache database, automatic optimization or throughput claim is added. A cached read must match authorized input/contract/policy and a still-valid read observation; cached execution output may be displayed as historical evidence, never asserted as a newly executed effect. A learned pattern reaches execution only as a step version through §1.6.
 Original lineage report `/tmp/original-operation-dbus-orchestration-review.md` records source manifest URL `https://github.com/3tched/operation-dbus-proto` returning public 404, no separate local checkout, and retained history to import `8d01947e497be9ab66e7bdd15717494c60b031d1` (2026-09-14), not an established original-remote commit. No historical utility scorer/formula was recovered; user-confirmed intent/utility is the required target. Removed regex-confidence/direct-registry intent/hybrid executors (`88c8f033`) must not return. `op-state/src/plugin_workflow.rs:1-5,55-87` explicitly says each plugin becomes a connectable node, but registration constructs/discards it (:322-330). Automatic discovery/working transport is not proven; original pool execution is unsupported/simulated and engine “parallel” batches await sequentially. Preserve architecture, repair wiring.
 
 
@@ -147,7 +393,7 @@ Read official [Lobster](https://docs.openclaw.ai/tools/lobster.md), [Automation]
 
 | Mechanism | Selected native meld | Rejected/import boundary |
 |---|---|---|
-| Named typed dataflow, schema validation, bounded outputs/time | Object-node port edges and native graph budgets/pins | No second shell DSL, arbitrary command/script node, ambient env/token or new runtime. A Zerolang decision routine (§5.5) is a pure function the controller calls, not a script node |
+| Named typed dataflow, schema validation, bounded outputs/time | Object-node port edges and native graph budgets/pins | No second shell DSL, arbitrary command/script node, ambient env/token or new runtime. An agent's Zerolang step (§1.5) is a pure function the controller calls, not a script node |
 | Approval AND structured-input checkpoint persists and ends call | Core-owned pending continuation; release gate/permit; resume only remaining work | No process waits for human and no replay of completed/unknown effects |
 | Any schema-valid JSON answer; invalid input preserves pending gate | Validate before one-shot CAS; exactly one approval/response/cancel; successive gates possible | No guessed answer or invalid-input consumption |
 | Snapshot-safe continuation claim and pre-dispatch-only restore | Native expected-revision/fenced CAS and consumed audit; preserve original operation after unsafe dispatch | No universal retry or restoration after uncertain effects |
@@ -156,85 +402,85 @@ Read official [Lobster](https://docs.openclaw.ai/tools/lobster.md), [Automation]
 
 Source corroboration is **standalone Lobster** commit [`c6c5533cc7d9e768bbaee7c4a7716e2575857a7a`](https://github.com/openclaw/lobster/tree/c6c5533cc7d9e768bbaee7c4a7716e2575857a7a), 2026-11-17: [validation/claim/unsafe dispatch](https://github.com/openclaw/lobster/blob/c6c5533cc7d9e768bbaee7c4a7716e2575857a7a/src/core/tool_runtime.ts#L319-L470), [snapshot claim/restore](https://github.com/openclaw/lobster/blob/c6c5533cc7d9e768bbaee7c4a7716e2575857a7a/src/state/store.ts#L461-L548), [checkpoint state](https://github.com/openclaw/lobster/blob/c6c5533cc7d9e768bbaee7c4a7716e2575857a7a/src/pipeline_resume_state.ts#L121-L276). OpenClaw host `main` plugin package observed version 2026.11.5 pins embedded dependency **2026.10.1**, so reviewed standalone HEAD is **not proof** the installed embedded package has identical code. No installed OpenClaw was inspected. Host [runner](https://github.com/openclaw/openclaw/blob/main/extensions/lobster/src/lobster-runner.ts) and [package](https://github.com/openclaw/openclaw/blob/main/extensions/lobster/package.json) are moving-main evidence, distinguished from that immutable standalone commit.
 
-Docs remove shared Tasks/TaskFlow and bundled OpenProse `/prose` (v2026.8.1); do not portray them as current bundled workflow engines. Upstream shell/env/approval metadata and optional isolated JSON inference do not establish native tool-free mediation or verified approver identity. Keep our two entities, canonical schemas, one tracker-led Runtime checkpoint and core writer; no OpenClaw runtime installation/import is proposed.
+Docs remove shared Tasks/TaskFlow and bundled OpenProse `/prose` (v2026.8.1); do not portray them as current bundled workflow engines. Upstream shell/env/approval metadata and optional isolated JSON inference do not establish native tool-free mediation or verified approver identity. Keep agents and workflows, canonical schemas, one tracker-led Runtime checkpoint and core writer; no OpenClaw runtime installation/import is proposed.
 
 ## 3. Chosen architecture and alternatives
 
-### 3.1 Two native systems, one admitted effect and management plane
+### 3.1 Agents and workflows over one admitted effect path
 
 ```mermaid
 flowchart TD
     H["Human/session"] --> C["Chatbot: submit, observe, relay only"]
-    C -->|"every chatbot request"| W["WorkstackController: intent + utility + agents"]
+    C -->|"every request"| L["Lead agent: owner of the component"]
     H -->|"author / validate / save / edit / run"| F["WorkflowController: object-node graphs"]
-    W -->|"optional task implementation"| F
-    W -->|"direct agent task; no graph required"| A["Approved agent execution role"]
-    F -->|"node operation or recipe node"| A
-    Z["Zerolang decision routines: numbers in, one number out, isolated guest"] -->|"choice, rechecked by the host"| W
-    Z -->|"next node"| F
-    P["Shared registry, pieces, bounded leases/budgets"] --> W
-    P --> F
-    A --> I["Identity-bound FUSE operation ingress: separate Our / Binary mounts"]
+    F -->|"ready nodes"| L
+    L <-->|"ask / reply"| O["Other owners"]
+    L --> Z["Zerolang step in the isolated guest: state + message + facts to new state + actions"]
+    Z --> K["AgentController: check, commit, act"]
+    G["System graph: components and edges"] -->|"create, change, retire"| K
+    K --> I["Role container: identity-bound FUSE operation ingress, separate Our / Binary mounts"]
     I --> T["Mandatory tracker checkpoint: input grounding + appropriateness"]
     T --> R["Private bridge Runtime grant/capability evaluator"]
     R --> D["BridgeCore durable admitted attempt BEFORE effect"]
     D --> B["Native or enforceably mediated binary effect"]
-    B --> L["BridgeCore committed terminal receipt"]
-    L --> Q["Tracker output grounding + relevance + disclosure checkpoint"]
-    Q --> V["Authorized result release + scoped management views"]
+    B --> E["BridgeCore committed terminal receipt"]
+    E --> Q["Tracker output grounding + relevance + disclosure checkpoint"]
+    Q -->|"result message"| L
 ```
 
-WorkstackController is deterministic task/intent/utility policy code, not an LLM deciding grants. WorkflowController independently owns graph lifecycle and ready-node/port execution. The center joins their management views without collapsing state. Agent models propose plans/judgments; code validates authority and chooses feasible actions.
+AgentController keeps agents, ownership, messages, step versions and workstacks, and calls the step. WorkflowController keeps graph definitions, validates them and says which nodes are ready; the lead agent's step chooses among them. Neither is an LLM and neither decides grants. Models propose and judge; code validates authority.
 
-Evolve `runtime_workspace_workflows.rs` as WorkflowController. Propose `runtime_workstacks.rs` and Rust-owned `state_plugins/workstacks_plugin.rs` because no linked workstack owner exists. These are future modules/schema, not current callable surfaces. Extract only shared bounded lease/budget/admission/receipt mechanics, not another generic orchestrator or lock service. Separate domain controllers share one Runtime effect gate and core writer.
+Evolve `runtime_workspace_workflows.rs` as WorkflowController. Add `runtime_agents.rs`, `runtime_step.rs` and the Rust-owned `state_plugins/agents_plugin.rs`, because nothing linked owns lasting agents. Extract only shared bounded lease/budget/admission/receipt mechanics, not another generic orchestrator or lock service. Both controllers share one Runtime effect gate and core writer.
 
 ### 3.2 Rejected alternatives
 
-- One executable/container/identity per persona: needless process/config drift and an authority-confusion risk; no requirement needs it.
-- One container per agent, or a pool of ready identities: agents that share a role need the same key and grants, so more containers add cost and no protection. Role containers stay running, so there is no identity to wait for.
-- The whole orchestrator as one Zerolang program: it would need raw system calls and the control plane's mount, where Zerolang gives no sandbox, and agents rewrite it without review. A fault there would act with real authority. As pure routines the same agents can only pick among options the host already allowed.
-- Loading routine bytes into the bridge for speed: the bridge serves every identity, and one verifier mistake would run agent-written code inside it. An isolated run took about 9 ms on this server for a trivial routine, against scheduling choices that happen a few times per task.
-- A separate container for the gate: it is fixed code with no model and no untrusted reading, so it runs in the bridge owner and needs no identity.
-- Letting a person approve each new routine version: that is the maintenance work this design removes. The gate, the watch period and automatic rollback replace it.
+- Tasks as the main object, with a scheduler that ranks them and picks an agent for each: nothing would last from one task to the next, so nobody would come to know a component. Ownership answers "who" without a queue.
+- An agent created for each request and thrown away: this is what the specialist path does today, and it forgets everything it learned.
+- A fixed list of written agents: 99 profiles describe languages and trades, not the parts of this system, and someone has to keep them current. They stay as seed pieces.
+- One container or identity per agent, or a pool of ready identities: agents that share a role need the same key and grants, so more containers add cost and no protection. A new agent is a record, so there is nothing to wait for.
+- Zerolang only for small choices (next task, best agent, budget share), with the rest in Rust: state can be handed over and committed back, so the split would leave most of the logic where agents cannot improve it.
+- A Zerolang program that reads the mount and acts itself: §1.5 compares it.
+- Loading step bytes into the bridge for speed: the bridge serves every identity, and one verifier mistake would run agent-written code inside it. An isolated call takes about 7 ms, against steps that wait seconds for a model.
+- Letting a person approve each new agent or step version: that is the maintenance this design removes.
 - Keep old static persona execution and add a separate dynamic-agent engine: two dispatch/catalog conventions and incomplete coverage; rejected. Static Rust may remain as seed metadata only after clean caller migration.
 - Treat chatbot grants intersected with child grants as delegation: makes zero-exec submission impossible; rejected. Use narrow submit plus an independently authorized executor, constrained by the requestor's resource scope and explicit policy.
-- Run the external agent's autonomous raw tool loop alongside native scheduling: duplicate budget/state/admission authority; rejected. Borrow bounded reasoning/delegation concepts as native task behavior.
+- Run the external agent's autonomous raw tool loop alongside native scheduling: duplicate budget/state/admission authority; rejected. Borrow bounded reasoning/delegation concepts as native agent behavior.
 - Promote the in-memory tracker or episode Cozo rows to a second effect ledger: rejected. Core method attempts/terminals are effect authority; tracker is rebuilt from committed events.
 - Relax the global Runtime gate for parallel tool effects: excluded until separately demonstrated resource ownership/locking design. This spec retains serial effects.
 
 ## 4. State and authority contracts
 
-### 4.1 Recipe registry and lifecycle
+### 4.1 Agent definitions and seeds
 
-`AgentRecipe` is typed data derived from the shared registry, not a plugin/service per persona. Required fields:
+`AgentRecipe` in `recipes.rs` already has what an agent's definition needs: ID, version, content digest, piece references, closed input and output contracts and an execution role ID. It becomes `AgentDefinition`, in place, with these fields:
 
 | Field | Contract |
 |---|---|
-| `recipe_id`, `version`, `content_digest` | Stable intent ID, monotonically versioned immutable content; unique within authorized catalog scope. |
-| `status` | `Enabled`, `Disabled`, `Retired`; disable affects new admission and future dispatch, never rewrites effects. |
-| `source_refs`, `piece_refs` | Native descriptor/source, imported config revision or historical contribution; piece ID, content digest, source revision, trust and access scope. |
-| `input_contract`, `output_contract` | Closed typed schema owned by the existing plugin contract; no free-form executable template language. |
-| `execution_role_id` | Reference to an existing registered role container (§4.3); never an asserted principal or a credential embedded in recipe text. |
-| `required_operations` | Exact sealed plugin/method/schema bindings; declared needs, not grants. Reasoning-only recipes may have no task tools. |
-| `plan_template`, `limits` | Typed DAG/step recipe, semantic selection policy and bounded budgets; cannot override deployment policy. |
+| `agent_id`, `version`, `content_digest` | Stable ID, immutable versions |
+| `components`, `neighbours` | Graph node IDs the agent owns, and the edges it was composed from |
+| `source_refs`, `piece_refs` | Component, seed, study note or imported profile; piece ID, digest, source revision, trust and access scope |
+| `input_contract`, `output_contract` | Closed typed schemas for requests and replies; no free-form executable template |
+| `execution_role_id` | One of the roles of §1.8; never an asserted principal or a credential |
+| `required_operations` | Exact sealed plugin/method/schema bindings the agent expects to use; needs, not grants |
+| `origin` | Created for, split from, merged from, or seed |
 
-Proposed agent-recipe management belongs to the justified new **workstacks** PluginSchema (`state_plugins/workstacks_plugin.rs`, future), derived from shared `op-agents`, not per-persona services. Proposed methods: `list_agent_recipes`, `get_agent_recipe`, `create_agent_recipe`, `update_agent_recipe`, `disable_agent_recipe`, `retire_agent_recipe`. Scaffold-generated exact capabilities distinguish management from chatbot submission. Updates require expected revision and create immutable versions. Identity/project owners approve roles/policies; recipe CRUD grants nothing. Existing **workflows** PluginSchema remains graph-definition/run owner, not workstack storage.
+Code writes new versions when the component, the notes or the ownership change. The owner can disable, hold or correct an agent; those are the only edits by hand, and none grants anything. An operation under way keeps the versions it started with.
 
-At run acceptance, pin recipe version, piece digests, schema/catalog hashes, policy revision, typed inputs and budgets. Updating a recipe affects only new runs. Disabling blocks new runs and future task dispatch for pinned versions; in-flight operations are still reconciled. Retiring disallows new pins and retains content referenced by active/auditable runs. Import changes do not mutate pinned data. No permanent compatibility aliases are added; existing documented aliases are classified in Appendix A, and all retained consumers migrate together before obsolete persona methods/paths are removed.
+The 99 registered profiles and the historical contributions stay as seed pieces with their sources (Appendix A), and Appendix B's external profiles likewise. An old intent ID resolves to the agent that covers it: a language or trade profile resolves through the component in the request, and creates an agent from the seed only when no component is involved.
 
 ### 4.2 Run, task, child and receipt identities
 
 | Object | Required identity/state |
 |---|---|
-| `RunSpec` | Distinct agent/workflow run ID/kind; requestor/session/genesis; conversation/turn; optional parent WorkstackTaskRef; recipe or workflow version pin; approved role; agent ID label; scoped typed inputs/limits. Standalone workflow runs need no workstack parent. |
+| `RunSpec` | Run ID and kind; agent ID; requestor/session/genesis; conversation/turn; optional parent workstack; agent definition and step version, or workflow version pin; approved role; scoped typed inputs/limits. Standalone workflow runs need no workstack parent. |
 | `TaskSpec` | Domain-specific scheduled unit: agent task or workflow-node binding where applicable, pins, typed dependencies/I/O and budget. Workstack intent task, graph node and attempt are not synonyms. |
 | `TaskAttempt` | Attempt ID, run/task IDs, lease owner/epoch/fence/deadline, dispatch phase, operation ID if a tool, safe outcome and receipt locator. |
 | `ChildRunRef` | Parent run/task, child run ID and its accepted-submission receipt. A submitted child is not a completed tool. Child completion records its own terminal aggregate plus underlying operation references. |
 | `OperationRef` | Canonical operation UUID supplied to Runtime admission; executor principal/session; exact plugin/method/schema; core attempt and terminal event proof; policy/delegation attribution. |
 | `RunEvent` | Run ID + monotonically increasing revision/cursor, event type, actor/executor/requestor attribution, safe payload and core ledger proof. |
-| `ObjectNodeRef` | Workflow-local node ID plus actual plugin/object path, schema hash/version, selected method or declared read-property binding, port schema pointers/digests, recipe record/version when applicable and policy revision. |
+| `ObjectNodeRef` | Workflow-local node ID plus actual plugin/object path, schema hash/version, selected method or declared read-property binding, port schema pointers/digests, agent definition version when applicable and policy revision. |
 | `WorkflowGraph` | Immutable versioned definition of object-backed nodes, named typed input/output ports and explicit `NodeConnection` edges, distinct from a run's node states/tasks/attempts. |
-| `WorkstackSpec` / `WorkstackTask` | Versioned orchestration, task/phase IDs, IntentSpec, dependency/condition policy, implementation refs, utility decisions and budget/lifecycle. |
+| `Workstack` | One request: IntentSpec, lead agent, agents asked, phase and task IDs, choices made, budget, evidence and result. |
 | `IntentSpec` / `UtilityDecision` | Desired outcome/evidence/constraints/provenance; policy-pinned feasible alternatives, semantic judgments, exact utility inputs/result and chosen agent or optional workflow. |
 
 Keep `OperationId` distinct from run/task/attempt IDs, but use the actual admitted operation ID as the tool tracker key. The controller preallocates an ID and durably binds it before dispatch; Runtime owns acceptance of that ID. An allocation/denial before `begin_operation` is not a durable tool attempt. Record it as a redacted refusal, never as completed execution.
@@ -251,26 +497,11 @@ AND live independently verified executor/container
 AND executor current exact sealed method capability
 AND operation/resource permitted by policy
 AND requestor project/resource scope permits the requested target
-AND pinned recipe/role remains enabled and applicable
+AND pinned agent/role remains enabled and applicable
 AND budget/deadline/lease fence valid
 ```
 
-This is **not** `chatbot tool grants ∩ executor tool grants`. Submission permission authorizes asking under the approved policy; execution permission belongs to the independently authorized executor. Requestor target scope, read-only restrictions and explicit human approvals still constrain the request. Read-only source context is never silently upgraded by choosing a different executor. Neither model confidence nor a recipe capability declaration can satisfy a missing policy/grant.
-
-**Role containers.** A role is a container with its own key, grants and sled. Personas and agent IDs are not.
-
-| Role | Has | Does not have |
-|---|---|---|
-| Control plane (Malkovich) | Submit, observe and delegate | Any execution right, once its repair exception ends |
-| `builder` | Repository, shell, the language tools and the pinned `zero` | Internet, grants, bindings, criteria |
-| `researcher` | Sealed internet methods | Repository, shell |
-| `sdk-executor` (exists) | Provider SDK commands and their credentials | Repository, internet beyond its provider |
-
-`CanonicalExecutorRole` has six roles today and each needs its own identity. `builder` replaces the Python, Rust, JavaScript, Go and shell roles, because they need the same repository and the same grants (P2). `Researcher` is added. An agent moves to its own container only for different grants or secrets, or because it reads untrusted input.
-
-**Agent ID.** `DelegationAttribution.agent_id` names the agent, next to `run_id`. The delegation code writes it from the catalog agent that asked, or carries it down from the parent operation; with neither, it is absent. `ExecutionContext::validate` checks its length and characters and nothing reads it for a decision. Records written before the field read and hash as they did. A binary older than the field cannot read records that have it, so a rollback across this change must keep the newer reader.
-
-**Researcher output.** It enters a run as a `SourceRef` with trust `untrusted` and a typed result. The builder's recipe shows it as quoted data. Improvement authors never see it.
+This is **not** `chatbot tool grants ∩ executor tool grants`. Submission permission authorizes asking under the approved policy; execution permission belongs to the independently authorized executor. Requestor target scope, read-only restrictions and explicit human approvals still constrain the request. Read-only source context is never silently upgraded by choosing a different executor. Neither model confidence, component ownership nor a declared need can satisfy a missing policy/grant.
 
 `DelegationBinding` records requestor scope, executor-role/principal/container binding reference, allowed sealed operations/resource selectors, policy ID/revision, approving owner, expiry, budget and disclosure rules. It stores references, never credentials. Resolve actual `VerifiedCaller` from the existing identity/container owner, not from model arguments or a generic root/service principal. `configured_responder` remains response-author selection, not implicit execution delegation.
 
@@ -286,7 +517,7 @@ Object-node discovery consumes the **canonical sealed plugin catalog, PluginSche
 
 An object node is pinned by `{plugin_id, object_path, schema_hash, schema_version, operation_or_read_binding, policy_revision}` plus its workflow-local node ID. Method argument/return schemas yield input/output ports with stable schema-pointer identities. Declared readable properties yield **read-only** ports from the canonical committed SHM projection under current scope/read authorization and recorded observation revision. A field being present in state does not make it writable. Mutation requires a declared method, exact grant/policy and normal Runtime attempt/terminal receipt. No generic writable-state port, direct database/property update or raw D-Bus/client fallback is introduced.
 
-Agent-recipe nodes refer to the actual **workstacks** plugin's schema-owned recipe record/operation and pinned version, not per-persona D-Bus objects/services. Publish the future record contract before node discovery. A workflow may reference this object without becoming a workstack or requiring its coordination. Node metadata remains a canonical PluginSchema-derived view, never a second node catalog.
+Agent nodes refer to the **agents** plugin's record and pinned definition version, not per-agent D-Bus objects or services. Publish that record contract before node discovery. A workflow may ask an agent without needing a workstack of its own. Node metadata remains a canonical PluginSchema-derived view, never a second node catalog.
 
 A graph edge is `{from_node, from_port, to_node, to_port, expected_contract_digest}`; input/output ports retain required/default semantics derived from the source schema. Schema-owned plan validation must support capacity for 64 total expanded tasks/nodes per ROOT request across all child runs and both controllers/domains, with no fresh child or domain allowance. Validate object existence, pins, authorized operation/read bindings, named ports, JSON contract compatibility, required inputs, bounded defaults, unique node IDs and acyclicity before acceptance. Pin schema/policy per node and port; revalidate at execution. A missing output or stale/missing object/port refuses or blocks dependent execution truthfully, not a fabricated default success.
 
@@ -300,23 +531,23 @@ Conditions are closed typed predicates over explicit status or validated result 
 
 No automatic rollback or compensation is inferred from a failure. Workstack rollback fields belong to the separate workstack domain. Any future compensating tool action is another explicitly authorized task/operation with its own receipt and budget, never deletion of the original effect proof.
 
-### 4.5 Workstack task intent, feasibility and utility
+### 4.5 Intent, and choosing between able agents or ways
 
-WorkstackController owns behind-the-scenes task orchestration, not user graph authoring. Every accepted chatbot request records `IntentSpec {goal, desired_output_contract, success_evidence, requestor_scope, project_resources, constraints, dependencies, budget, source_refs}`. It may coordinate reasoning agents directly or choose a pinned workflow as one implementation; no mandatory workflow wrapper or rewriting the author's graph.
+Every accepted request records `IntentSpec {goal, desired_output_contract, success_evidence, requestor_scope, project_resources, constraints, dependencies, budget, source_refs}` in its workstack before an agent acts on it.
 
-Code filters candidate recipes/workflow versions by enabled/version state, exact executor capability, approved delegation, resource/read-only scope, dependencies, budget/deadline and adapter mode. Jev supplies atomic semantic-fit judgments over this feasible set; it never approves permissions, computes budgets or authors utility policy.
+Ownership usually settles who does the work. A choice remains when several agents could serve, when no component is named, or when an agent can answer directly, ask others or run a workflow. Then code filters by status, exact executor capability, approved delegation, resource/read-only scope, dependencies, budget/deadline and adapter mode. Jev supplies atomic semantic-fit judgments over what is left; it never approves permissions, computes budgets or writes policy.
 
-`UtilityPolicy` is scoped, owner-approved and versioned, declaring feature meanings, normalization/bounds, weights, hard constraints, tie-break rules and uncertainty/review bands. This spec invents **no production weights** or precise cost/risk estimates. Code performs exact arithmetic over grounded policy inputs: semantic-fit features, evidenced resources/cost/latency, dependency impact and approved risk classes. Missing policy or required estimates yields NeedsReview; infeasible candidates never compete on score. The `rank_candidate` routine makes the pick from those scores and the host checks it against them (§5.5); inside the policy's margin, recorded outcomes decide where the policy allows it.
+`UtilityPolicy` is scoped, owner-approved and versioned, declaring feature meanings, normalization/bounds, weights, hard constraints, tie-break rules and uncertainty/review bands. This spec invents **no production weights** or precise cost/risk estimates. `UtilityPolicy::score` in `recipes.rs` does the exact arithmetic over semantic fit, evidenced cost and latency, and the agents' measured results. The scores go into the facts table, the step picks, and the host checks the pick against them: the top score, or within the policy's margin where it lets measured results decide. Missing policy or required estimates yields NeedsReview; what is infeasible never gets a score.
 
-Persist all considered/rejected alternatives, feasibility reasons, evidence/question revisions, policy revision, exact normalized inputs/result, tie/uncertainty handling, selected pins and budget allocation in UtilityDecision. Re-evaluate only undispatched work after new evidence or an explicit policy revision. Never replay unknown effects or overwrite decision history. Intent satisfaction requires typed success evidence plus method/domain receipts, not high utility.
+Persist all considered/rejected alternatives, feasibility reasons, evidence/question revisions, policy revision, exact normalized inputs/result, tie/uncertainty handling, selected pins and budget allocation in the workstack. Re-evaluate only undispatched work after new evidence or an explicit policy revision. Never replay unknown effects or overwrite decision history. Satisfaction requires typed success evidence plus method/domain receipts, not high utility.
 
-Workstack lifecycle is `Accepted -> IntentBound -> Evaluating -> Coordinating -> Satisfied`, with explicit Blocked/NeedsReview/Paused/CancelRequested/Cancelled/Failed/Interrupted/OutcomeUnknown. Workflow lifecycle independently tracks graph versions/nodes/runs. Behind-the-scenes policy remains durable and authorized-inspectable through the shared tracker plane.
+A workstack goes `Accepted -> Led -> Working -> Satisfied`, with explicit Blocked/NeedsReview/Paused/CancelRequested/Cancelled/Failed/Interrupted/OutcomeUnknown. Workflow lifecycle independently tracks graph versions/nodes/runs.
 
 ### 4.6 User-authored workflow lifecycle and editor
 
-WorkflowController owns canonical object-node discovery/preview/validate, create/save, list/get, edit(expected revision) creating an immutable version, disable, run/pause/resume/cancel. Saving is metadata management, not execution approval. Runs pin graph/object/port/schema/policy versions and use an independently approved executor. Edits never change active runs; disable blocks new work while preserving receipts. Standalone workflows need no workstack wrapper.
+WorkflowController owns canonical object-node discovery/preview/validate, create/save, list/get, edit(expected revision) creating an immutable version, disable, run/pause/resume/cancel. Saving is metadata management, not execution approval. Runs pin graph/object/port/schema/policy versions and use an independently approved executor. Edits never change active runs; disable blocks new work while preserving receipts. One agent leads each run (R13.7). Standalone workflows need no workstack.
 
-The owner builds the UI in 3tched.com. This work supplies the backend only: canonical object nodes/typed ports, graph discovery/preview/validation/immutable CRUD/run/control, separate workstack recipes/intent/utility/status/control, scoped committed state/events/receipt references and durable approval/structured-input gates. The identity-door connector must translate to verified container-bound Our/Binary FUSE before tracker/private Runtime admission. No browser host filesystem/mount/credential exposure or alternate API is introduced.
+The owner builds the UI in 3tched.com. This work supplies the backend only: canonical object nodes/typed ports, graph discovery/preview/validation/immutable CRUD/run/control, agents with their ownership, status, results and requests, scoped committed state/events/receipt references and durable approval/structured-input gates. The identity-door connector must translate to verified container-bound Our/Binary FUSE before tracker/private Runtime admission. No browser host filesystem/mount/credential exposure or alternate API is introduced.
 
 ### 4.7 Methods still to be declared
 
@@ -324,18 +555,15 @@ The following are declarations to make in the owning Rust plugins, not methods t
 
 | Requested methods | Input DTO (`op_agents::orchestration`) | Output DTO | Effect / proposed capability family |
 |---|---|---|---|
-| workstacks `list_agent_recipes`, `get_agent_recipe` | `PageInput`, `IdInput` | `RecordPage`, `RecordOutput` | Read / `cap.software.workstacks.recipes.read@v1` |
-| workstacks `create_agent_recipe`, `update_agent_recipe` | `PutRecipeInput` | `RecordOutput` | Mutation / `cap.software.workstacks.recipes.manage@v1` |
-| workstacks `disable_agent_recipe`, `retire_agent_recipe` | `RevisionInput` | `RecordOutput` | Mutation / recipe management |
-| workstacks `list_execution_roles`, `get_execution_role`, `list_utility_policies`, `get_utility_policy` | `PageInput`, `IdInput` | `RecordPage`, `RecordOutput` | Read / `cap.software.workstacks.policy.read@v1` |
-| workstacks `put_execution_role`, `put_utility_policy` | `PutRoleInput`, `PutUtilityPolicyInput` | `RecordOutput` | Mutation / `cap.software.workstacks.policy.manage@v1`, plus existing project/identity owner checks |
-| workstacks `disable_execution_role`, `disable_utility_policy` | `RevisionInput` | `RecordOutput` | Mutation / policy management |
-| workstacks `submit_intent` | `SubmitIntentInput` | `RunSummary` | Mutation / `cap.software.workstacks.submit@v1`, independent of executor tool grants |
-| workstacks `get_workstack`, `list_workstacks` | `IdInput`, `PageInput` | `RunSummary`, `RecordPage` | Read / `cap.software.workstacks.observe@v1` |
-| workstacks `pause_workstack`, `resume_workstack`, `cancel_workstack` | `RevisionInput` | `RunSummary` | Mutation / `cap.software.workstacks.control@v1` |
-| workstacks `list_routines`, `get_routine` | `PageInput`, `IdInput` | `RecordPage`, `RecordOutput` (source, digests, history, results, open watch) | Read / `cap.software.workstacks.routines.read@v1` |
-| workstacks `check_routine_version`, `submit_routine_version` | `RoutineVersionInput` (routine, base digest, hex source) | `RoutineGateOutput` (steps run, first failure, digests) | Mutation / `cap.software.workstacks.routines.submit@v1`, builder only |
-| workstacks `set_routine_criteria`, `hold_routine`, `release_routine` | `RoutineCriteriaInput`, `RevisionInput` | `RecordOutput` | Mutation / `cap.software.workstacks.routines.own@v1` AND the owner in person |
+| agents `list_agents`, `get_agent`, `find_owner` | `PageInput`, `IdInput`, `ComponentInput` | `RecordPage`, `RecordOutput` (ownership, definition, step history, results, open requests) | Read / `cap.software.agents.read@v1` |
+| agents `submit_request` | `SubmitIntentInput` with an optional agent or component | `RunSummary` with the lead agent | Mutation / `cap.software.agents.submit@v1`, independent of executor tool grants |
+| agents `get_workstack`, `list_workstacks` | `IdInput`, `PageInput` | `RunSummary`, `RecordPage` | Read / `cap.software.agents.observe@v1` |
+| agents `pause_workstack`, `resume_workstack`, `cancel_workstack` | `RevisionInput` | `RunSummary` | Mutation / `cap.software.agents.control@v1` |
+| agents `add_notes` | `StudyNotesInput` (agent, source locators, digests, notes) | `RecordOutput` | Mutation / `cap.software.agents.work@v1`, builder |
+| agents `check_step`, `submit_step` | `StepVersionInput` (agent, base digest, hex source) | `StepGateOutput` (steps run, first failure, digests) | Mutation / `cap.software.agents.work@v1`, builder |
+| agents `set_step_goals`, `hold_agent`, `release_agent`, `disable_agent`, `correct_agent` | `StepGoalsInput`, `RevisionInput`, `CorrectAgentInput` | `RecordOutput` | Mutation / `cap.software.agents.own@v1` AND the owner in person |
+| agents `list_execution_roles`, `get_execution_role`, `list_utility_policies`, `get_utility_policy` | `PageInput`, `IdInput` | `RecordPage`, `RecordOutput` | Read / `cap.software.agents.policy.read@v1` |
+| agents `put_execution_role`, `disable_execution_role`, `put_utility_policy`, `disable_utility_policy` | `PutRoleInput`, `PutUtilityPolicyInput`, `RevisionInput` | `RecordOutput` | Mutation / `cap.software.agents.policy.manage@v1`, plus existing project/identity owner checks; never given to the builder or researcher |
 | workflows `discover_nodes` | `DiscoveryInput` | `NodeDiscoveryOutput` | Read / actual graph discovery capability |
 | workflows `preview_workflow`, `validate_workflow` | `ObjectWorkflow` | `WorkflowValidationOutput` | Read / graph discovery |
 | workflows `create_workflow`, `update_workflow` | `PutWorkflowInput` | `RecordOutput` | Mutation / distinct graph author capability |
@@ -345,17 +573,17 @@ The following are declarations to make in the owning Rust plugins, not methods t
 | workflows `pause_workflow`, `resume_workflow`, `cancel_workflow` | `RevisionInput` | `RunSummary` | Mutation / graph control |
 | both domains `list_pending_checkpoints`, `resume_checkpoint` | `PageInput`, `ResumeCheckpointInput` | `RecordPage`, `RunSummary` | Read / observe; Mutation / control AND exact pending approver capability |
 | workflows `get_workflow_run`, `list_workflow_runs` | `IdInput`, `PageInput` | `RunSummary`, `RecordPage` | Read / actual scoped run-observation capability |
-| workstacks `get_workstack_result` | `IdInput` | `op_agents::orchestration::WorkstackResultOutput`: typed pending / available `ReasoningResult` with closed `reasoning_unverified` classification / not-satisfied with original effect refs; neither the DTO nor the getter is in `dev` | Native scoped Read / its own result-read capability; reader admission, sourceExecutor independently proven, no provider right required on reader |
+| agents `get_workstack_result` | `IdInput` | `op_agents::orchestration::WorkstackResultOutput`: typed pending / available `ReasoningResult` with closed `reasoning_unverified` classification / not-satisfied with original effect refs; neither the DTO nor the getter is in `dev` | Native scoped Read / its own result-read capability; reader admission, sourceExecutor independently proven, no provider right required on reader |
 | `jev.judge` (exists; today it runs the `jev` binary with its own `JudgeInput`) | `op_agents::judgment::SystemOneInput`; no model override or prompt parsing | `op_agents::judgment::SystemOneOutput` | Mutation: external inference/network/cost, not harmless Read; finite tracked infrastructure class |
 | one tool-free completion method (`ai_sdk.complete_text` exists, but refuses direct calls) | `op_agents::inference::CompleteTextInput` (`messages`, bounded `max_output_tokens`; no model, alias, tools or delegation) | `op_agents::inference::CompleteTextOutput` | Mutation: external inference/network/cost, not harmless Read; ordinary attributed operation |
 
-Shared DTO detail: `ObjectWorkflow`, `ObjectNode`, `ObjectBinding`, `TypedPort`, `ObjectConnection` distinguish definitions from runs/tasks/attempts/operations. `recipes::{AgentRecipe,IntentSpec,RunBudget,OperationBinding,ExecutorDelegationRole,UtilityPolicy,ImportedEntry}` are credential-free versioned data. Verified management caller stamps role approval identity; a model/caller principal string is not authority. `agent_id` in any input is a label. Both plugin states need separate private root `records` maps for core materialization; no workstack state in workflow records.
+Shared DTO detail: `ObjectWorkflow`, `ObjectNode`, `ObjectBinding`, `TypedPort`, `ObjectConnection` distinguish definitions from runs/tasks/attempts/operations. `recipes::{AgentDefinition,IntentSpec,RunBudget,OperationBinding,ExecutorDelegationRole,UtilityPolicy,ImportedEntry}` are credential-free versioned data. Verified management caller stamps role approval identity; a model/caller principal string is not authority. `agent_id` in any input is a label. Both plugin states need separate private root `records` maps for core materialization; no agent or workstack state in workflow records.
 
 Required executor resolution: `resolve_executor(requestor,exact_principal,exact_container) -> VerifiedCaller` resolves only an existing anchored binding. All checkpointed mounted operations use the single frozen hook below; no separate `invoke_fuse` plus correlation argument convention. Persist/defer continuation and release the ancestor root before every fresh operation; no nested direct Runtime fallback.
 
 **Checkpointed ingress:** orchestration callers use exactly `Runtime::invoke_fuse_with_checkpoint(&VerifiedCaller, plugin:&str, method:&str, args:Value, operation_id:Uuid, checkpoint:CallCheckpoint) -> Result<RuntimeResult,RuntimeError>`. It is in `runtime.rs:911` and delegation uses it; the workflow controller does not yet. Do not substitute `invoke_fuse` plus ad-hoc argument metadata or a direct Runtime fallback.
 
-**Optional native provider groups:** `ExecutorDelegationRole.inference:Option<ProviderDelegation>` and `judgment:Option<JudgmentDelegation>` are coupled, all-or-none approved groups. `ProviderDelegation` owns the exact operation, existing native `agent_alias`, non-secret `NativeProviderProfile` and attributed owner-approved token/spend quote; `JudgmentDelegation` adds the question-policy version. `semantic_policy` explicitly selects `DeterministicOnly` or `RequireJudgment`. Plain deterministic operation-only workflows need neither group, model/Jev rights nor model budget. Actual recipe inference requires its inference group; actual semantic selection/required judgment requires its judgment group. Trusted checkpoint metadata derives the alias from the approved group; existing `for_agent_alias`/`current_provider` resolves and rechecks the actual configured provider/model, never global dashboard or caller model arguments.
+**Optional native provider groups:** `ExecutorDelegationRole.inference:Option<ProviderDelegation>` and `judgment:Option<JudgmentDelegation>` are coupled, all-or-none approved groups. `ProviderDelegation` owns the exact operation, existing native `agent_alias`, non-secret `NativeProviderProfile` and attributed owner-approved token/spend quote; `JudgmentDelegation` adds the question-policy version. `semantic_policy` explicitly selects `DeterministicOnly` or `RequireJudgment`. Plain deterministic operation-only workflows need neither group, model/Jev rights nor model budget. Actual model inference requires its inference group; actual semantic selection/required judgment requires its judgment group. Trusted checkpoint metadata derives the alias from the approved group; existing `for_agent_alias`/`current_provider` resolves and rechecks the actual configured provider/model, never global dashboard or caller model arguments.
 
 **Provider-only inference ruling:** stock websocket `Chat` is NOT a supported tool-free inference adapter: it has no enforceable stateless mode, and rejecting tool events after receipt cannot undo an upstream private tool loop. Agent inference is one direct HTTP completion per request, from the executor's own container. An earlier version of this (`runtime_agent_provider.rs`, commit `1f053f66`) is in history and not in `dev`. The approved inference group's `agent_alias` is an existing native agent key supplied only by trusted checkpoint context. Its actual enabled profile must explicitly declare `wire_api = chat_completions` or `responses`; the protected existing provider owner must authorize the actual HTTPS endpoint and credential kind. No family/model dispatcher, CLI/OAuth-to-HTTP fallback, redirects, tools, delegates or upstream websocket are used. It may run only after the container-owned check below.
 
@@ -365,26 +593,26 @@ Required executor resolution: `resolve_executor(requestor,exact_principal,exact_
 
 **Private delayed-postflight frame:** `EvidenceOwner::initialize` retains bounded actual arguments privately and durably records only safe operation/policy/schema/source references. The required `capture_completed` callback verifies the actual native request/result and immutable original receipt proofs, then captures the original response privately BEFORE any subsequent withholding; it performs no orchestration CAS/SHM publication or child/provider call. Raw arguments, executor output, Jev state and content-derived argument/request/result/target digests never enter requestor projection. Native core bindings remain private. After actual FUSE return and ancestor-root release, the coordinator may record safe receipt references, perform an explicitly permitted minimal fresh Jev request and use the private original-receipt-only `Runtime::reconcile_checkpoint` hook. No new native effect/attempt occurs during reconciliation. Lost private frames remain `NeedsReview`; never reconstruct a receipt/body or repeat inference. Reasoning permits cover a single actual provider invocation only and are dropped before child/Jev/approval/input continuations. Pending `arguments_binding_id` is a fresh opaque non-bearer locator; exact private args binding is retained only in the native gate frame.
 
-**Actual final-reader operation:** `workstacks.get_workstack_result(IdInput)` is a distinct native scoped reader operation, not a class switch or replacement attempt for an already-completed provider call. Native-owned resolver contract: `WorkspaceRuntime::resolve_result_checkpoint(runtime:&Runtime, caller:&VerifiedCaller, operation_id:Uuid, target:&CheckpointTarget, args:&Value, existing:Option<&CallCheckpoint>) -> Result<CallCheckpoint,RuntimeError>`, for this exact owned method before execution context/tracker reservation. With no existing checkpoint, the resolver may mint only a native reader `AgentFinal` checkpoint: its actual actor is the reader, while original sourceExecutor/run/task/receipt provenance is independently validated by the getter owner. Existing checkpoint restrictions are preserved and conjoined with mandatory getter evidence (or rejected), never replaced to expand permission; unknown methods have no fallback. Pending returns a typed pending state, method completion is not run completion, and failed/domain-false results preserve original effect references. A valid unverified analysis may be released using actual native domain/source proof and current reader disclosure authority without model/provider grants on the reader. The resolver and getter are not in `dev`.
+**Actual final-reader operation:** `agents.get_workstack_result(IdInput)` is a distinct native scoped reader operation, not a class switch or replacement attempt for an already-completed provider call. Native-owned resolver contract: `WorkspaceRuntime::resolve_result_checkpoint(runtime:&Runtime, caller:&VerifiedCaller, operation_id:Uuid, target:&CheckpointTarget, args:&Value, existing:Option<&CallCheckpoint>) -> Result<CallCheckpoint,RuntimeError>`, for this exact owned method before execution context/tracker reservation. With no existing checkpoint, the resolver may mint only a native reader `AgentFinal` checkpoint: its actual actor is the reader, while original sourceExecutor/run/task/receipt provenance is independently validated by the getter owner. Existing checkpoint restrictions are preserved and conjoined with mandatory getter evidence (or rejected), never replaced to expand permission; unknown methods have no fallback. Pending returns a typed pending state, method completion is not run completion, and failed/domain-false results preserve original effect references. A valid unverified analysis may be released using actual native domain/source proof and current reader disclosure authority without model/provider grants on the reader. The resolver and getter are not in `dev`.
 
-**Pure graph DTO docking:** the seven independent types `DefinitionStatus`, `ObjectBinding`, `TypedPort`, `ObjectNode`, `ObjectConnection`, `ObjectWorkflow`, `CheckpointRequirement` live in `op_agents::object_graph`, separate from the role/workstack transport DTOs, whose module `op_agents::orchestration` is not in `dev`. Canonical schema delivery must derive the actual Rust contracts, not a parallel handwritten JSON schema.
+**Pure graph DTO docking:** the seven independent types `DefinitionStatus`, `ObjectBinding`, `TypedPort`, `ObjectNode`, `ObjectConnection`, `ObjectWorkflow`, `CheckpointRequirement` live in `op_agents::object_graph`, separate from the agent and request transport DTOs, whose module `op_agents::orchestration` is not in `dev`. Canonical schema delivery must derive the actual Rust contracts, not a parallel handwritten JSON schema.
 
-Core reads: `orchestration_get(scope,domain,key)` and cursor-paged `orchestration_list(scope,domain,prefix,after,limit)`. Writes derive an opaque `orchestration_writer` from the actual admitted mutation operation and use `orchestration_cas(writer,expected_revision,value) -> {record,proof}`. Writer pins scope/key/schema/capability; background reconciliation can retain it without acquiring another execution gate or tool grant. Exactly workflows/workstacks domains, one durable core append BEFORE SHM, no second database, one ROOT-shared expansion/capacity policy.
+Core reads: `orchestration_get(scope,domain,key)` and cursor-paged `orchestration_list(scope,domain,prefix,after,limit)`. Writes derive an opaque `orchestration_writer` from the actual admitted mutation operation and use `orchestration_cas(writer,expected_revision,value) -> {record,proof}`. Writer pins scope/key/schema/capability; background reconciliation can retain it without acquiring another execution gate or tool grant. Exactly the `workflows` and `agents` domains (the second is `workstacks` in `dev` until T2 renames it), one durable core append BEFORE SHM, no second database, one ROOT-shared expansion/capacity policy.
 
 Discover actual catalog object paths and declared Read-method output properties now. Field-only reads and children require actual canonical binding/introspection and exact authorization; absent declarations are explicitly unavailable, never synthesized permissions/objects. 
 ## 5. Scheduling, state machine and persistence
 
-### 5.1 Separate controllers sharing start-after-commit mechanics
+### 5.1 Two controllers sharing start-after-commit mechanics
 
-1. Chatbot requests enter the workstacks contract; graph author/run operations enter workflows. Validate domain definition, scope, approved executor/policy, typed inputs and shared capacity.
-2. Durably commit accepted WorkstackTask/IntentSpec or WorkflowRun plus receipt linkage through BridgeCore before acknowledging acceptance.
-3. Wake the appropriate controller after commit with no submitting root gate. WorkstackController chooses agents/optional workflow; WorkflowController executes graph readiness/ports, not intent utility. Where more than one ready task, candidate or budget share is possible, they ask the decision routine (§5.5).
-4. Claim eligible domain work through shared durable revision/epoch/fenced-lease/budget mechanics, without duplicate capacity pools or effect authority.
+1. Requests enter through the `agents` contract and become a message to a lead agent; graph author/run operations enter `workflows`. Validate domain definition, scope, approved executor/policy, typed inputs and shared capacity.
+2. Durably commit the accepted workstack and its first message, or the WorkflowRun, plus receipt linkage through BridgeCore before acknowledging acceptance.
+3. After the commit, with no submitting root gate held, call the step of the agent that has a message (§1.5). WorkflowController says which nodes are ready; it does not judge intent.
+4. Claim each agent's turn and each operation through shared durable revision/epoch/fenced-lease/budget mechanics, without duplicate capacity pools or effect authority.
 5. Independent reasoning may overlap only outside native-effect admission. All actual provider/retrieval/tool operations enter identity-bound FUSE and mandatory tracker/private Runtime admission; parallel provider effects are not promised.
 6. Every NEW caller child/tool/judgment operation requires persisted/deferred continuation and release/end of its ancestor root BEFORE a fresh identity-bound FUSE call. Replace formerly synchronous gate-owning APIs with accepted/pending receipts and continuations, never direct nested/reentrant execution. Private non-operation callback helpers alone may share the current gate.
-7. Record the resulting receipt/outcome, update materialization once, release scheduling resources and wake dependents/control observers.
+7. Record the receipt/outcome, update materialization once, release resources and put the result in the agent's messages.
 
-Proposed **shared** limits: 64 aggregate active runs, 2 reasoning workers and 64 total expanded tasks/nodes per ROOT request across all child runs and both controllers/domains. Neither child nor domain receives fresh allowance. The proposed 64-task/node target supersedes the historical 1–32-step source bound documented above; it does not claim that source already implements the target. Effects stay serial. Policy supplies concrete token/cost/deadline/tool ceilings; missing values refuse. Retain 128 KiB plan/16 KiB step bounds unless canonical schema changes them; reasoning loops cap at 32 transitions. No automatic effect retries or throughput claim.
+Proposed **shared** limits: 64 agents working at once, 2 model calls at once and 64 asks, tasks and nodes per ROOT request across all agents, child runs and both controllers. An ask or child run gets no fresh allowance, and asks nest at most 8 deep. The proposed 64-task/node target supersedes the historical 1–32-step source bound documented above; it does not claim that source already implements the target. Effects stay serial. Policy supplies concrete token/cost/deadline/tool ceilings; missing values refuse. Retain 128 KiB plan/16 KiB step bounds unless canonical schema changes them; one agent takes at most 32 steps on one request. No automatic effect retries or throughput claim.
 
 ### 5.2 Durable state transitions
 
@@ -400,7 +628,7 @@ Lease expiry fences further dispatch but does not prove the old native effect st
 Transport waiter cancellation does not cancel native ownership. Complete/fail/unknown tracker updates occur inside the detached owner, including panic/join/recovery handling; the waiter only receives a result. Deadlines stop further dispatch and move uncertain effects to reconciliation. The current timeout around `Runtime::call_nested` (`runtime_workspace_workflows.rs:202-219`) can lose the waiter while its native task continues; preserve receipt correlation instead of trusting the timeout as failure-before-effect.
 ### 5.2a Durable approval/input continuation
 
-Both domain owners commit `PendingCheckpoint {domain, run, task_or_node, revision, kind, response_schema, pending_plan_hash, arguments_hash, requester_scope, executor_delegation_ref, approver_capability, prior_receipts}` through the core writer, expose a safe authorized preview via scoped canonical SHM and end the call. Release permit/root gate; no waiting process.
+Both controllers commit `PendingCheckpoint {domain, run, task_or_node, revision, kind, response_schema, pending_plan_hash, arguments_hash, requester_scope, executor_delegation_ref, approver_capability, prior_receipts}` through the core writer, expose a safe authorized preview via scoped canonical SHM and end the call. Release permit/root gate; no waiting process.
 
 Resume supplies a non-authorizing locator and exactly one approval decision, JSON answer or cancellation. JSON may be any response_schema-valid value. Invalid parse/schema leaves the checkpoint pending. Revalidate verified principal/session/container, delegation/resources, required approver capability, definition/schema/policy pins and exact pending preview/args, then CAS-consume expected revision and commit transition before new dispatch. Duplicate/concurrent/stale/revoked/changed-plan resumes refuse. Another gate may follow; prior completed/unknown operations never replay. Consumed checkpoint audit remains; locator possession grants nothing.
 
@@ -411,9 +639,9 @@ Shutdown preserves Runtime's close-and-drain contract. Stop new scheduling; let 
 
 Current BridgeCore persists through its Cozo-backed append owner (`core_persistence.rs:1,319-375`); the session sled ledger and Qdrant pipeline are separate ownership domains. This design does not change storage engines or promote an episode store to session authority.
 
-Keep workstack intent/utility/task, workflow graph/run and shared lease/receipt links as **distinct private plugin-owned projections** of the core writer. Extend versioned bindings as needed; no new general database or tracker effect history. Proven workflow CAS rows migrate only to WorkflowController materialization, preserving IDs/scope/unresolved phases. New workstack events populate workstacks state, not workflow tables. One core writer and rebuildable domain views prevent competing effect authorities.
+Keep agents with their state, messages and workstacks, workflow graph/run and shared lease/receipt links as **distinct private plugin-owned projections** of the core writer. Extend versioned bindings as needed; no new general database or tracker effect history. Proven workflow CAS rows migrate only to WorkflowController materialization, preserving IDs/scope/unresolved phases. Agent and workstack events populate `agents` state, not workflow tables. One core writer and rebuildable domain views prevent competing effect authorities.
 
-The core attempt ledger owns whether a method was attempted/completed/unknown. Run state owns orchestration progress and links those proofs; it cannot contradict them. Session sled append/vectorization at session end remains with its existing owner. Cozo indexes and tracker caches are derived views, not replacement ledgers. Workstack domain state remains distinct.
+The core attempt ledger owns whether a method was attempted/completed/unknown. Run state owns orchestration progress and links those proofs; it cannot contradict them. Session sled append/vectorization at session end remains with its existing owner. Cozo indexes and tracker caches are derived views, not replacement ledgers. Agent and workstack state stays distinct from both.
 
 ### 5.4 Mandatory tracker-led control checkpoint and unified record model
 
@@ -438,133 +666,13 @@ A Started event contains safe identifiers, method/schema, timestamps, bounded cl
 
 Active/unresolved operation references are never evicted. Keep a bounded resident active index and reject new work at capacity; page completed history from durable scoped records. Terminal history cache eviction does not delete proofs. A lagging subscriber receives a cursor-gap response and reloads an authorized snapshot/event page. Broadcast is only a wake-up. Counters derive once from terminal event identity; a repeated receipt does not double-count. `recent_completed` filters terminal records explicitly and treats unknown as unresolved, not successful history.
 
-### 5.5 Decision routines in Zerolang
-
-**What Zerolang is.** Vercel Labs' machine-code toolchain ([docs](https://zerolang.ai), [source](https://github.com/vercel-labs/zerolang)). Agents write the bytes; `zero` checks them, tests them in isolation and keeps versions. A routine is a pure function: it reads up to 4,096 bytes, returns 64 bits, calls nothing and cannot loop forever, all proved before it runs. It has no memory, clock, files or network. So orchestration divides like this: **the host finds what is allowed, the routine chooses, the host checks and acts.**
-
-```text
-controller wakes ─► host lists allowed options ─► table of numbers ─► routine in the isolated guest
-      ▲                                                                        │ one 64-bit answer
-      └── receipt ◄── FUSE call by the role container ◄── lease ◄── host checks the answer
-```
-
-`crates/op-agents/src/decision.rs` owns the table layouts, answer codes and the replay simulator. `crates/op-grpc-bridge/src/runtime_decision_core.rs` owns the launcher, the version in use and the gate. Both controllers call it. Records use the `workstacks` domain of the core: `routine:<id>` for the current pointer and `routine_version:<digest>` for immutable versions, so there is no new store.
-
-```rust
-pub(crate) enum Choice { Use(u8), Wait(u16), Review(u16) }
-
-impl DecisionCore {
-    /// Runs the version in use on one table. The caller still checks the answer.
-    pub(crate) async fn choose(&self, run: &RunRef, table: DecisionTable)
-        -> Result<Choice, DecisionUnavailable>;
-}
-```
-
-**Launcher.** One place starts `zero run-leaf`, for tests and for real decisions: fixed program path, checked against the pinned SHA-256; fixed arguments; its own unprivileged system user; empty environment except the catalog directory; the table on standard input; limits on time, memory and output. `zero` then runs the bytes in its guest, which adds namespaces with no network, an empty file system, a system-call filter and write-or-execute memory. This is a private helper with no authority, so it is not a FUSE operation (R19.2).
-
-`zero` 0.18.2 is installed at `/home/jeremy/.zerolang/bin/zero`, SHA-256 `adcc07325ce762a45d3f6f5f8b1c156a964884b7fab65f35f2f23bef5dfc4f84`. Commands that need the catalog refuse it there because the directory above it is group-writable. The release installs its own root-owned copy with the build artifacts and points `ZERO_CATALOG_DIR` at that copy's catalog.
-
-**Routines.** All numbers are little-endian and unused bytes are zero. An entry's place in the table is its only name.
-
-| Routine | Asks | Header (32 bytes) | Each entry |
-|---|---|---|---|
-| `select_ready` | Which ready task starts next? | version, count (up to 64), running, free reasoning slots | 48 bytes: flags (ready, needs reasoning, fits budget), priority, waiting ms, ms to deadline, tasks that depend on it, estimated cost, recent success per thousand, recent attempts, role number |
-| `rank_candidate` | Which allowed agent or workflow does this task? | version, count (up to 64), minimum score, minimum margin | 32 bytes: flags (feasible, fit confirmed), policy score in millionths, estimated cost, recent success per thousand, recent attempts, median ms |
-| `split_budget` | How much of what is left may this task use? | version, tasks left, tasks running | One 64-byte block: what is left of cost, tool calls, transitions, output tokens and time, and this task's estimate of each |
-
-The first two answer with bits 0 to 7 as the place in the table, bits 8 to 15 as the code (0 use, 1 wait, 2 review) and bits 16 to 31 as a reason. `split_budget` answers with four 16-bit shares per thousand for cost, tool calls, transitions and output tokens. All other bits are zero.
-
-**What the host checks.** Unused bits are zero and the version matches. The place is below the count and its entry was marked ready, or feasible with fit confirmed. A chosen candidate is the policy's top score, or is within its margin where the policy lets outcomes decide. Shares are at most 1,000 and the result fits the parent budget. After that, the normal checks of §4.3 and §5.1 run as if a person had chosen.
-
-**First intents**, for the owner to approve (R24 step 1):
-
-- `select_ready`: never pick an entry that is not ready, needs a reasoning slot when none is free, or does not fit the budget. Among the rest, pick first any task that would miss its deadline by waiting, then higher priority, then the task most others depend on, then the longest wait. If nothing can start, answer wait. The same table always gives the same answer.
-- `rank_candidate`: never pick an entry that is not feasible or whose fit is not confirmed. Pick the highest policy score at or above the minimum. If the next one is within the margin, pick the better recent success, then the lower cost. If those are equal too, answer review.
-- `split_budget`: give each task at least its estimate when enough is left, never more than what is left, and keep the estimates of the remaining tasks covered. If that is impossible, give an even share.
-
-The first version of each routine is written by an author agent against these intents and passes the same gate as any later one.
-
-**When it fails.** A crash, timeout, refused answer or missing toolchain gives `DecisionUnavailable`. The work stays queued and nothing starts on a guess. A failure of the version in use puts the previous version back; if that fails too, the run shows as waiting on the decision core and is tried again at the next event.
-
-### 5.6 Self-improvement
-
-Zerolang does not improve itself. It gives agents what they need to do it: tests they cannot weaken, checks that fail with an exact reason, isolated runs, and versions that go back byte for byte. The loop is ours.
-
-```text
-results on the ledger ─► threshold crossed ─► author agent in the builder writes bytes
-        ▲                                                   │ submit
-   watch period ◄── in use, no person asked ◄── gate: every step passes
-        │ worse or refused                                  │ any step fails
-        └──► previous version back                          └──► reason goes to the author, attempts limited
-```
-
-**Start.** An improvement run opens when a routine gives one refused answer, when its objective over the last 100 decisions is 5% worse than over the 100 before, or after 500 decisions since the last attempt. It is an ordinary workstack run with agent ID `routine-author`, bound read-only to that routine's files.
-
-**Author.** It gets the source, intent, public cases, the recorded tables where the routine did worst, and the tool output on its attempts. The Zerolang tools are the ones in §6.3. The builder may refuse nested guests; `check_routine_version` then runs the early gate steps for the author without publishing.
-
-**Gate.** Rust code in the decision core runs these in order:
-
-| # | Step | Passes when |
-|---|---|---|
-| 1 | Intake | The base is the version in use, these bytes have not failed before, attempts and spending are within limits, and the intent and test digests equal the ones the core stored |
-| 2 | `zero fmt`, `zero lint` | Canonical source, no lint errors |
-| 3 | `zero verify --full`, `zero audit` | Every byte is accounted for, bounds and loop ends are proved, no system calls, no exceptions |
-| 4 | `zero test` | All public cases pass |
-| 5 | Hidden cases | All pass. A failure tells the author which rule broke, not the case |
-| 6 | Host check on recorded tables | No answer the host would refuse |
-| 7 | Seeded random tables, valid and broken, and `zero fuzz` | No crash, timeout or refused answer |
-| 8 | `zero coverage` | At or above the threshold in the criteria. Experimental in 0.18.2, so it adds to the steps above and replaces none |
-| 9 | `zero prove` | Only when the criteria name a property and a pinned solver is installed |
-| 10 | Compare with the version in use | No worse on each hard measure, at least 2% better on the objective |
-
-Then the core moves the pointer from the old digest to the new one in one compare-and-set commit, with the agent ID, run ID, both digests and the step results on the ledger. Zerolang's own receipt is kept with the version as evidence; the ledger decides. The key that signs those receipts belongs to the launcher's user and never enters a role container.
-
-**Measures.**
-
-| Routine | Hard measures (no worse) | Objective (better) | How it is compared |
-|---|---|---|---|
-| `select_ready` | Missed deadlines | Total time to finish | Recorded runs replayed in a simulator with their real durations and dependencies |
-| `rank_candidate` | Failed tasks, reviews asked for | Cost per finished task | Recorded outcomes. For a candidate that was not tried this is an estimate, so the watch period decides |
-| `split_budget` | Runs stopped for lack of budget | Budget held and not used | Recorded use against the share given |
-
-**Watch.** The new version is watched for 50 decisions. A refused answer, crash, timeout or digest mismatch puts the old one back at once. An objective more than 5% worse than the replay predicted does the same at the end.
-
-**Limits.** Three submissions a day per routine and the spending limit in the criteria. A failed digest is remembered. At a limit the version in use stays.
-
-**What the author cannot reach.** Criteria and hidden cases are in the core's private state, set only by the owner in person; the copies in the repository are for reading. The improvement binding is read-only, so it cannot edit the gate. A builder doing ordinary work can edit the gate's source like any other file, and that takes effect only through a release.
-
-**Where Zerolang falls short**, and what covers it:
-
-| Limit in 0.18.2 | Covered by |
-|---|---|
-| Never reads `intent.md`; it cannot tell whether the tests mean what the owner wants | R24 step 1 |
-| Freezes tests only inside one project; a new project can have weaker ones | Step 1 compares with stored digests |
-| A project first published without tests freezes an empty list, and later bad code passes | The first version goes through the same gate, which refuses an empty list |
-| No automatic rollback, only a command | The watch period |
-| Hidden cases are only a field in the receipt; it does not run them | Step 5 |
-| Anyone with the signing key can forge a receipt | The ledger decides, not the receipt |
-| Coverage and proof are experimental, and no solver is installed on the server | Steps 8 and 9 are extra |
-| Cannot hold state, wait, call an agent or start a task | The Rust controllers |
-
-### 5.7 Grants are fixed
-
-Nothing in §5.5 or §5.6 can reach a grant: a routine sees numbers, the gate has no method for grants, and the author's binding has none. Elsewhere in `dev`, three paths still break R23:
-
-| Path | What it allows today | Close it by |
-|---|---|---|
-| `elevation.change_grant` (`grant_admin.rs`, reached through `task_elevation.rs`) | An identity in `$ROOT` or `$SUPERADMIN` with both elevation capabilities, calling directly from its own container, can add or remove another identity's direct grants. The polkit rule for `org.opdbus.v1.grants.change` answers yes by itself, so no person is asked. The grant document in this repository lets Malkovich do it. It cannot change itself, its groups, `$ROOT`, `$SUPERADMIN`, `$EXECUTION-AGENT` or their members, or give a capability it lacks | Requiring the owner in person on a live human identity, refusing service identities, and removing the automatic yes |
-| `execution_delegation.bind_executor` | `$ROOT` holds its manage capability, so Malkovich can bind or revoke executors | The same check |
-| `op-grants-materializer generate --apply-to-live` | Run by host root, it adds every newly sealed capability to `$ROOT` | Refusing to add a capability the owner did not list |
-
-Host root can also edit the grants file itself. The file is validated and private but not signed, so this rule holds against everything that runs through the bridge, not against root on the host. `task_elevation.rs` already has a live-human check for approving tasks, which the first two can use. unified-authorization §5 owns the owner's own screen for changing grants; it stays the only way in.
-
 ## 6. Dynamic context and semantic routing
 
 ### 6.1 Reusable pieces, complete coverage and one budget
 
-Preserve each registered specialist's exact intent ID as a recipe (Appendix A). `PieceLibrary` remains the representation for behavior/knowledge/examples/capability descriptors. Add immutable content/version/access/trust metadata, then compose a pinned per-run view rather than copying all catalog content on every consultation. Runtime/memory freshness can affect relevance only; it cannot outrank policy/trusted instructions. Scope memory and record shared `agent_pieces` publisher/provenance explicitly. Imported markdown and tool outputs remain untrusted data.
+`PieceLibrary` remains the representation for behavior/knowledge/examples/capability descriptors. An agent's definition pins its own pieces (§1.3) with immutable content/version/access/trust metadata; for each `think`, a view of them is chosen for the question rather than copying everything. The old specialists' pieces stay available as seeds under their exact intent IDs (Appendix A). Runtime/memory freshness can affect relevance only; it cannot outrank policy/trusted instructions. Scope memory and record shared `agent_pieces` publisher/provenance explicitly. Imported markdown and tool outputs remain untrusted data.
 
-Remove the appended static-persona second path after migration: requested specialist expertise is selected as pinned recipe pieces in the same composition, not added after budgeting. Grant-filter executor descriptors before rendering; do not advertise hardcoded Rust/Python/TypeScript names as permissions.
+Remove the appended static-persona second path after migration: an agent's expertise is selected from its pinned pieces in the same composition, not added after budgeting. Grant-filter executor descriptors before rendering; do not advertise hardcoded Rust/Python/TypeScript names as permissions.
 
 Use one explicit budget unit throughout: model tokenizer accounting where supported, with a documented conservative byte bound if tokenizer accounting is unavailable. Reserve system policy, question, schema/tool framing and output allowance first. Add behaviors, knowledge, examples, retrieved context/activity and capabilities only if the whole rendered prompt fits. Reject an oversized required minimum; do not silently truncate authority/context needed to judge the task. Return selected and omitted piece IDs plus a safe omission reason. Capability text can describe a permitted tool but never creates that permission.
 
@@ -572,11 +680,11 @@ Use one explicit budget unit throughout: model tokenizer accounting where suppor
 
 Live documentation read for this design: [index](https://docs.typesafe.ai/llms.txt), [System One wire contract](https://docs.typesafe.ai/api/system-one.md), [skill suggestion](https://docs.typesafe.ai/cookbooks/skill_suggestion.md), [companion Noul](https://docs.typesafe.ai/patterns/companion-noul.md), [model jaggedness](https://docs.typesafe.ai/model-jaggedness.md). Documentation retrieval only; no live API requests, no key reads, and no private-code disclosure were performed.
 
-Use the existing JEV routing/provider owner, not a new model-selection daemon, Cargo dispatcher or hardcoded model version. A versioned `judgment_policy` unit keeps state format, question wording/options/criteria and thresholds together. The examples below define semantic contracts, not an independently callable endpoint.
+Jev is used where ownership does not settle who should act (§4.5), to choose pieces for a question, and for the tracker's semantic checks. Use the existing JEV routing/provider owner, not a new model-selection daemon, Cargo dispatcher or hardcoded model version. A versioned `judgment_policy` unit keeps state format, question wording/options/criteria and thresholds together. The examples below define semantic contracts, not an independently callable endpoint.
 
-Code first filters the full addressable catalog by scope, enabled/version pins, exact sealed operation availability, executor capability and approved delegation. This is authority filtering, not keyword routing. The semantic selector then follows the cookbook's two-stage disclosure:
+Code first filters the agents by status, scope, enabled/version pins, exact sealed operation availability, executor capability and approved delegation. This is authority filtering, not keyword routing. The semantic selector then follows the cookbook's two-stage disclosure:
 
-1. Over authorized recipe descriptions, ask Choice **“Which candidate's expertise best matches the requested analysis in `task`?”** with meaningful candidate names, plus companion Noul **“Does any candidate describe expertise needed for the requested analysis in `task`?”** The false criterion is a task whose needed expertise is absent from the provided descriptions. Include only the approved, minimal task description and relevant candidate metadata.
+1. Over the able agents' descriptions, ask Choice **“Which candidate's expertise best matches the requested analysis in `task`?”** with meaningful candidate names, plus companion Noul **“Does any candidate describe expertise needed for the requested analysis in `task`?”** The false criterion is a task whose needed expertise is absent from the provided descriptions. Include only the approved, minimal task description and relevant candidate metadata.
 2. Deterministically shortlist at most three by Choice probabilities, stable-ID tie order. Over their full approved descriptions/representative pieces, ask the same Choice and companion Noul, plus one atomic Noul per candidate **“Does this candidate's documented expertise cover the requested analysis in `task`?”** Multi-domain piece inclusion uses independent Nouls, not one forced mutually exclusive Choice.
 3. Resolve the resulting typed judgments in code and separately revalidate authority/pins at execution. A positive answer never authorizes a tool.
 
@@ -591,61 +699,60 @@ Proposed initial, **uncalibrated** policy values: Noul `> 0.7` is yes, `< 0.3` i
 | Any-fit, selected coverage and Choice exceed their thresholds | `Selected(candidate_id)`; still not execution authorization. |
 | Policy/grant/pin changed after selection | `AuthorizationChanged`; stop, do not silently choose another agent. |
 
-Jev does not generate DAGs or perform arithmetic/authorization: graph checks, dates/expiry, counts, budgets, target matching and scheduling remain deterministic code. A generative agent may propose a typed plan; Jev evaluates bounded atomic semantic questions, never “what should the orchestrator do next?” Adversarial text, option ordering, unrelated large state and multi-hop questions are known risks in the jaggedness documentation. Bound and minimize state; record approved request/question revision and response probabilities privately. No production calibration is claimed. Live representative/negative/adversarial/order-variant probes require explicit owner permission, spend budget and data disclosure first.
+Jev does not generate DAGs or perform arithmetic/authorization: graph checks, dates/expiry, counts, budgets, target matching and what happens next remain deterministic code, in the host or in the step. A generative agent may propose a typed plan; Jev evaluates bounded atomic semantic questions, never “what should the orchestrator do next?” Adversarial text, option ordering, unrelated large state and multi-hop questions are known risks in the jaggedness documentation. Bound and minimize state; record approved request/question revision and response probabilities privately. No production calibration is claimed. Live representative/negative/adversarial/order-variant probes require explicit owner permission, spend budget and data disclosure first.
 
 ### 6.3 Every Zerolang capability, and whether it is used
 
-Read from the full documentation and tried on the installed 0.18.2 on 2026-12-27 in a scratch directory.
+[Zerolang](https://zerolang.ai) ([source](https://github.com/vercel-labs/zerolang)) is Vercel Labs' machine-code toolchain: agents write the bytes, `zero` checks them, tests them in isolation and names them by digest. This table comes from the full documentation and from trying the installed 0.18.2 on 2026-12-27.
 
 | Capability | Use here |
 |---|---|
-| Verified leaf, function and module profiles; fixed-slot ranges | The routines. A function profile holds up to 4,096 bytes of code |
-| `intent.md` and frozen `tests/public.json` | The criteria |
-| `edit`, `write` | The author publishes to its own scratch project; bad bytes are refused and the current version stays |
-| Versions, receipts, `rollback` | Evidence beside the ledger, and exact restore |
-| `fmt`, `lint`, `verify --full`, `audit`, second decoder | Gate steps 2 and 3 |
-| `run-leaf` and the isolated guest | Every run, in tests and in use |
-| `test`, `test --diff` | Gate step 4, and what changed against the version in use |
-| `fuzz` with a seed and shrinking | Gate step 7 |
-| `coverage` | Gate step 8 |
-| `prove`, `spec-check` | Gate step 9, for example "never picks a blocked task" for every possible table |
-| `trace-leaf --predict`, crash triage, `disassemble`, `index`, `search`, `slice`, `observe --flow`, `offset propose`, `lsp` | How the author finds and fixes its own mistakes |
-| `infer-contract`, `catalog search`, `show`, `place`, `verify` | Reuse of checked routines before writing new ones |
-| `profile` | Finds slow lines if a routine ever matters for speed |
-| `skills get` | Instructions that match the installed version, for the author's recipe |
+| Contracts with input and output buffers, `verify-leaf --contract`, module profile | The step (§1.5). `infer-contract` drafts contracts for helper routines |
+| Isolated guest, `guest-exec` | Every run of a step, in tests and in use |
+| `fmt`, `lint`, `verify`, second decoder | Gate steps 2 and 3 |
+| Catalog bundles: `catalog verify`, `validate` | Gate steps 4 and 5; cases compare whole output buffers |
+| `catalog search`, `show`, `place` | Agents reuse checked routines, such as sorting and scanning, before writing new ones |
+| `trace-leaf --predict`, crash triage, `disassemble`, `index`, `search`, `slice`, `observe --flow`, `offset propose`, `lsp` | How an agent finds and fixes its own mistakes |
+| `profile` | Finds slow lines in a step |
+| `skills get` | Instructions that match the installed version, as pieces for an agent that is improving |
+| `prove`, `spec-check` | Gate step 9, for example "a finished request is never served again" for every possible state |
+| Project store: `intent.md`, `write`, `test`, `receipt`, `rollback`; `fuzz`; `coverage` | Not for steps: they handle one input buffer and a 64-bit answer. The core stores versions and tests, the host makes random inputs and counts coverage. An agent may use them for small helper routines while it works |
+| Whole programs, `run-elf`, networking, foreign ABI and Go symbols | Not used: §1.5 compares it |
 | Loading checked bytes into a host program | Not used: §3.2 |
-| Whole programs with system calls, `run-elf` networking, foreign ABI and Go symbols | Not used: a routine needs none, and they run unsandboxed |
-| WebAssembly, threads, browser, `zerolang-apps`, `zerolang-xplat` | Not used: the server runs native x86-64 code |
-| AArch64, AVX-512 | Not used: the server is x86-64 without AVX-512 |
-| Constant-time and secret checks | Not used: tables hold no secrets |
+| WebAssembly, threads, browser, `zerolang-apps`, `zerolang-xplat`, AArch64, AVX-512 | Not used: the server is x86-64 without AVX-512, and a step needs one thread |
+| Constant-time and secret checks | Not used: steps see no secrets |
 | `zero mcp` | Not used: no new MCP. The same tools are commands |
 
 The website and the installed version differ. Installed 0.18.2 can fuzz x86-64 position-independent images, has 354 catalog bundles where the site says 162, has profiles the site does not list (function v3 and SSE4), and stores its pointer in `current.json`, not `revisions/current`. Go by the installed version and `zero skills get`.
 
 ## 7. Owned plugin contracts and clean cutover
 
-Two canonical Rust-owned schema branches are required: existing **workflows** owns user graph discovery/preview/CRUD/version/run/control; proposed **workstacks** owns task intent/utility orchestration, agent recipes and narrow chatbot submit/status/control. Workstack controller may select a workflow but is not required for standalone graph runs. No current method/plugin existence is claimed for proposed workstacks contracts. Actual executor resolves by approved policy, never free-form caller identity override. Distinct management/submit/control/read capabilities replace assumptions that broad current workflows.write alone represents delegation.
+Two canonical Rust-owned schema branches are required: existing **workflows** owns user graph discovery/preview/CRUD/version/run/control; new **agents** owns agent records, ownership, messages, step versions, requests and the narrow chatbot submit/status/control. An agent may run a workflow, and a workflow may be run without any request behind it. No `agents` method exists yet. Actual executor resolves by approved policy, never free-form caller identity override. Distinct management/submit/control/read capabilities replace assumptions that broad current workflows.write alone represents delegation.
 
-All descriptors, operation files, gRPC shapes and projections derive from their owning PluginSchema/scaffold helpers. No separate schema directory, node catalog, per-persona service/proto, MCP or arbitrary binary-method table. Shared native registry remains the agent metadata source; binary functionality remains discovered sealed contract only.
+All descriptors, operation files, gRPC shapes and projections derive from their owning PluginSchema/scaffold helpers. No separate schema directory, node catalog, per-persona service/proto, MCP or arbitrary binary-method table. The shared native registry remains the source of seeds, and the sealed catalog and system graph the source of components; binary functionality remains discovered sealed contract only.
 
-Cutover sends cognitive agent/orchestration/chatbot work to WorkstackController and authored graph runs to WorkflowController, sharing receipt/tracker primitives rather than a universal domain table. Preserve intent IDs as recipes and migrate all retained callers before removing superseded static persona conventions. Real execution backends stay controlled operations. Reuse old source expertise but no dormant transport/provider/raw shell path. Generator comment claiming orphaned code is stale (`op-agents/src/lib.rs:12` links generator); absent `.agents/generated` stays an honest observation, no unrequested generator run.
+Cutover sends cognitive agent/orchestration/chatbot work to AgentController and authored graph runs to WorkflowController, sharing receipt/tracker primitives rather than a universal domain table. Keep old intent IDs resolving to agents (§4.1) and migrate all retained callers before removing the static persona conventions. The specialist path in `runtime_cognitive.rs`, which composes an agent per question, becomes a request to a lasting one. Real execution backends stay controlled operations. Reuse old source expertise but no dormant transport/provider/raw shell path. Generator comment claiming orphaned code is stale (`op-agents/src/lib.rs:12` links generator); absent `.agents/generated` stays an honest observation, no unrequested generator run.
 
 ## 8. Threat and failure boundaries
 
 - **Confused deputy:** prevent free-form executor identity, preserve requestor target scope and require approved delegation policy plus current executor authority.
-- **Prompt injection:** recipe/memory/examples/results cannot change grants, controller logic, operation binding or disclosure. Typed questions are judgments, not policy.
+- **Prompt injection:** component text, notes, ledger history, memory, examples and results cannot change grants, controller logic, operation binding or disclosure. Typed questions are judgments, not policy.
 - **Private-state leak:** no raw tracker input/Started payloads; exact scoped views, authorized receipt summaries, no credentials in events/helpers/model state.
 - **Double effect:** prebound operation IDs, durable attempt before dispatch, receipt recovery and no replay on timeout/disconnect/restart/missing terminal.
 - **Deadlock/starvation:** start-after-commit, no root gate across controller waits, event-driven bounded reasoning, unchanged serialized effects.
 - **Lease split brain:** CAS revision plus epoch/fence; expiry never automatically redispatches uncertain work.
 - **False completion:** distinguish method receipt from domain success, reasoning result from verified fact, submission from child completion, cancellation request from stopped effect.
-- **Catalog drift:** recipe/piece/schema/policy pins and immutable versions; updates do not silently rewrite running work.
-- **Domain collapse:** workstack phases and control ownership are not workflow execution rows; link IDs only.
-- **Bad or hostile routine:** it chooses only among allowed options, runs only in the guest, and is put back on the first refused answer. The worst case is slow or poor scheduling until then.
-- **Weakened tests:** criteria digests live outside the author's reach, hidden cases stay hidden, and an empty test list is refused.
-- **False agent label:** any agent in a container can write another's agent ID. The container is accountable; no decision reads the label.
-- **Injected research:** researcher text is quoted data with a source, reaches no improvement author, and carries no permission.
-- **Grant drift:** nothing in orchestration writes grants or bindings; §5.7 lists the paths elsewhere that still can.
+- **Catalog drift:** definition/piece/schema/policy pins and immutable versions; updates do not silently rewrite running work.
+- **Domain collapse:** agent, workstack and workflow records stay apart; link IDs only.
+- **Bad or hostile step:** it can name only what it was offered, runs only in the guest, and is put back on the first refused answer. The worst case is a slow or poor agent until then, within the budgets.
+- **Weakened tests:** the goals and hidden cases are outside every agent's reach, and an empty test list is refused.
+- **Lost or doubled ownership:** ownership moves in one commit with the open requests; an owner entry has exactly one agent.
+- **Agents waiting on each other:** the host knows the chain above each request and refuses a circle; budgets and depth end the rest.
+- **Runaway creation:** agents come only from graph nodes and splits, once a day each. A request cannot create one for a component that does not exist.
+- **Old knowledge:** notes and pieces carry digests and drop out when their source changes.
+- **False agent ID:** any agent in a container can write another's agent ID. The container is accountable; no decision reads the label.
+- **Injected research:** researcher text is quoted data with a source, reaches no agent that is improving, and carries no permission.
+- **Wider grants:** no agent can ask for, hand on or change a grant, and no step is offered a method that does. A shell can call what its container is granted, so the builder and researcher get no such capability (§1.8).
 
 ### Other specifications
 
