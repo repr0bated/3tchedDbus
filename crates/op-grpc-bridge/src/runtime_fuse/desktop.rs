@@ -243,6 +243,10 @@ impl DesktopBinding {
         self.exchange.confirmed().await && self.live()
     }
 
+    pub(crate) async fn receipt_offered(&self) -> Option<std::time::Instant> {
+        self.exchange.receipt_offered().await
+    }
+
     pub(crate) fn activate(&self, control: bool) -> Result<()> {
         ensure!(self.live(), "desktop carrier ended");
         self.exchange.activate(control)

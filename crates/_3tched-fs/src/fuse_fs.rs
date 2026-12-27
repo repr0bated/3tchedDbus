@@ -1086,6 +1086,9 @@ fn complete(state: &Arc<Mutex<OpenFile>>, result: Execution) {
             }
             let status = result.as_ref().map(|_| ()).map_err(|(errno, _)| *errno);
             handle.completed = Some(result);
+            if status.is_ok() && let Some(exchange) = &handle.desktop {
+                exchange.offer_receipt();
+            }
             status
         }
         Execution::Workspace(Ok((bytes, hash))) => {

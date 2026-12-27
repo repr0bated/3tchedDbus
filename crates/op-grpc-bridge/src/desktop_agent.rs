@@ -349,7 +349,7 @@ async fn activated(guard: &DesktopGuard) -> Result<()> {
     }
 }
 
-/// The door starts `DesktopCall::submit_until` on a blocking worker, then
+/// The door starts `DesktopCall::submit` on a blocking worker, then
 /// passes the original Pending guard, absolute Prepare deadline and receipt
 /// future. This helper is the sole `changed()` consumer on the door side.
 /// The post-activation consumer may sample `status()` but must not wait on events.
@@ -390,8 +390,8 @@ pub(crate) async fn handoff(
             let cold = timeout_at(deadline, while_open(&guard,
                 attach(&guest, link, &guard, &mut door, agent, deadline))).await??;
             tracing::info!(cold, "desktop attach handshake returned");
-            // The runtime's confirmation timeout starts after Prepare. Its
-            // sticky closure also cancels a late or lost receipt here.
+            // The runtime starts the confirmation window when it offers the
+            // verified receipt. Closing the guard cancels either waiter.
             let confirm = async {
                 let receipt = receipt.await?;
                 ensure!(receipt.operation_id() == guard.operation_id(), "foreign desktop receipt");

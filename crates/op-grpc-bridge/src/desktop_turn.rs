@@ -8,7 +8,7 @@
 
 use std::{
     collections::{HashMap, hash_map::Entry},
-    sync::{Arc, LazyLock, Mutex, atomic::{AtomicBool, Ordering}},
+    sync::{Arc, LazyLock, Mutex},
 };
 
 use anyhow::Context as _;
@@ -121,10 +121,9 @@ pub(super) fn attach(
             return;
         };
         tracing::info!("desktop bind_desktop succeeded");
-        let cancel = Arc::new(AtomicBool::new(false));
-        let _stop = CancelOnDrop(cancel.clone());
-        let flag = cancel.clone();
-        let worker = tokio::task::spawn_blocking(move || call.submit_until(&flag));
+        // The guard carries desktop progress and closes the exchange on drop.
+        // The call FD supplies only its terminal receipt.
+        let worker = tokio::task::spawn_blocking(move || call.submit());
         let worked = agent::handoff(
             guard,
             opened,
@@ -142,14 +141,6 @@ pub(super) fn attach(
         drop(registration);
         let _ = tab(&chunks, &mut wire, Display::State(end)).await;
     })
-}
-
-struct CancelOnDrop(Arc<AtomicBool>);
-
-impl Drop for CancelOnDrop {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::Release);
-    }
 }
 
 async fn hold(

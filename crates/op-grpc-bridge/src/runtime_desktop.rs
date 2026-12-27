@@ -542,8 +542,8 @@ impl Session {
         if allowed == Some(true) { Ok(()) } else { Err(DesktopRefusal::Denied) }
     }
 
-    async fn activate(&mut self, mut tracked: oneshot::Receiver<()>) -> Admission<()> {
-        let mut completed = false;
+    async fn await_handoff<T>(&mut self, next: impl std::future::Future<Output = Option<T>>) -> Admission<T> {
+        tokio::pin!(next);
         loop {
             tokio::select! {
                 biased;
@@ -552,23 +552,37 @@ impl Session {
                     changed.map_err(|_| DesktopRefusal::Denied)?;
                     self.refresh().await?;
                 }
-                result = &mut tracked, if !completed => {
-                    result.map_err(|_| DesktopRefusal::Denied)?;
-                    completed = true;
-                }
-                confirmed = self.binding.confirmed(), if completed => {
-                    if !confirmed { return Err(DesktopRefusal::Denied); }
-                    break;
-                }
+                result = &mut next => return result.ok_or(DesktopRefusal::Denied),
             }
         }
-        self.refresh().await?;
-        let control = self.rights.control;
-        self.decide(|binding| binding.activate(control).is_ok())?;
-        if matches!(self.policy.generation, Some(DesktopGeneration::Running(_))) {
-            self.publish_attachment().await?;
-        }
-        Ok(())
+    }
+
+    async fn activate(&mut self, tracked: oneshot::Receiver<()>) -> Admission<()> {
+        let binding = self.binding.clone();
+        // Keep the original bound while the host completes the tracker and
+        // checks receipt disclosure. The door cannot confirm during this work.
+        let offered = tokio::time::timeout(CONFIRM, self.await_handoff(async {
+            tracked.await.ok()?;
+            binding.receipt_offered().await
+        })).await.map_err(|_| {
+            tracing::warn!("desktop handoff timed out before the runtime offered its receipt");
+            DesktopRefusal::Unavailable
+        })??;
+
+        let deadline = tokio::time::Instant::from_std(offered) + CONFIRM;
+        tokio::time::timeout_at(deadline, async {
+            self.await_handoff(async { binding.confirmed().await.then_some(()) }).await?;
+            self.refresh().await?;
+            let control = self.rights.control;
+            self.decide(|binding| binding.activate(control).is_ok())?;
+            if matches!(self.policy.generation, Some(DesktopGeneration::Running(_))) {
+                self.publish_attachment().await?;
+            }
+            Ok(())
+        }).await.map_err(|_| {
+            tracing::warn!("desktop activation timed out after the runtime offered its receipt");
+            DesktopRefusal::Unavailable
+        })?
     }
 
     async fn publish_attachment(&mut self) -> Admission<()> {
@@ -657,8 +671,9 @@ impl Session {
                 _ = revoked.changed() => {}
                 _ = guard.0.closed() => {}
                 _ = async {
-                    if matches!(tokio::time::timeout(CONFIRM, self.activate(tracked)).await, Ok(Ok(()))) {
-                        let _ = self.active().await;
+                    match self.activate(tracked).await {
+                        Ok(()) => { let _ = self.active().await; }
+                        Err(reason) => tracing::warn!(?reason, "desktop activation did not finish"),
                     }
                 } => {}
             }

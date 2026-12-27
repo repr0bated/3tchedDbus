@@ -250,6 +250,7 @@ struct State {
     revision: u64,
     refusal: Option<DesktopRefusal>,
     proof: Option<[u8; abi::PROOF_SIZE]>,
+    receipt_offered_at: Option<Instant>,
     confirmed: bool,
     start_requested: bool,
     job: Option<Uuid>,
@@ -455,6 +456,30 @@ impl DesktopExchange {
         state.no_control |= !control_permitted;
         state.proof = Some(proof);
         true
+    }
+
+    /// Called once by the FUSE worker after retaining the validated receipt
+    /// in this call description, immediately before releasing fsync waiters.
+    pub(super) fn offer_receipt(&self) {
+        let mut state = self.0.state.lock();
+        if state.phase == DesktopPhase::Prepare && state.proof.is_some()
+            && state.receipt_offered_at.is_none()
+        {
+            state.receipt_offered_at = Some(Instant::now());
+            self.0.changed.notify_waiters();
+        }
+    }
+
+    pub async fn receipt_offered(&self) -> Option<Instant> {
+        loop {
+            let wake = self.0.changed.notified();
+            {
+                let state = self.0.state.lock();
+                if state.phase == DesktopPhase::Closed { return None; }
+                if let Some(offered) = state.receipt_offered_at { return Some(offered); }
+            }
+            wake.await;
+        }
     }
 
     fn confirm(&self, proof: &[u8]) -> bool {
