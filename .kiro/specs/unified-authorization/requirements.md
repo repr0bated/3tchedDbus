@@ -4,7 +4,7 @@
 
 ## Objective
 
-A human signs in once and gets the same access in a browser alone or through XFCE. The bridge decides whether an operation is allowed. An administrator can explain why, change a direct assignment and see the result without a new login. A password proves presence for a protected action; it never creates permission.
+A human signs in once and gets the same access in a browser alone or through XFCE. The bridge decides whether an operation is allowed. An administrator can explain why, change a direct assignment and see the result without a new login. PAM verifies knowledge of the credential, not human presence; it never creates permission.
 
 Assumptions: retain existing identity, session, grant and catalog authorities. This complements [Browser Desktop](../browser-desktop/requirements.md) and [Identity Chat Interface](../identity-chat-interface/requirements.md); neither a desktop session nor a chat turn proves approval.
 
@@ -39,7 +39,7 @@ Assumptions: retain existing identity, session, grant and catalog authorities. T
 1. WHEN the same signed-in human requests an ordinary action with the same scope in browser-only mode or XFCE THEN the bridge SHALL apply the same policy without another login or a graphical-seat requirement.
 2. WHEN a request arrives directly, through a nested call or via a tool THEN the bridge SHALL check the live principal, session and resource binding against current direct and inherited grants and the active sealed method policy before any effect. A parent allow SHALL NOT authorize a child operation.
 3. IF identity, scope, seal or grants cannot be verified or required access was revoked THEN the bridge SHALL deny before execution, including on an already-open connection and after a suspended request resumes.
-4. WHEN a decision completes THEN Snowball SHALL record only the permitted audit context, operation, outcome and safe reason category. Results SHALL exclude credentials, tickets, sealed identity material, raw arguments and grant documents, including on errors.
+4. WHEN a decision completes THEN Snowball SHALL preserve existing personal-mode and private ledger exclusions. WHERE auditing is permitted THEN Snowball SHALL record only the permitted audit context, operation, outcome and safe reason category. Audit records, including errors, SHALL exclude credentials, tickets, sealed identity material, raw arguments and grant documents. This redaction applies to audit records, not authorized grant read responses.
 
 ### 4. protected-approval
 
@@ -49,7 +49,7 @@ Assumptions: retain existing identity, session, grant and catalog authorities. T
 
 1. WHEN an otherwise authorized protected request needs confirmation THEN the bridge SHALL require a direct, live human action and fresh PAM verification in either interface. IF the caller is a service, chat, nested, delegated, checkpointed or replayed request THEN it SHALL NOT obtain an approval.
 2. IF PAM fails, times out, is unavailable or the user cancels THEN the bridge SHALL issue no ticket and execute no protected effect.
-3. WHEN approval succeeds THEN the ticket SHALL be valid only for the same principal, login, container instance, protected action, plugin, method and exact arguments. A mismatch SHALL NOT execute the operation or spend another request's approval.
+3. WHEN approval succeeds THEN the ticket SHALL expire 60 seconds after issuance and SHALL be valid only for the same principal, login, container instance, protected action, plugin, method and exact arguments. A mismatch SHALL NOT execute the operation or spend another request's approval.
 4. WHEN the matching operation is admitted THEN the bridge SHALL consume the ticket once before the effect, even across concurrent attempts. IF the deadline has been reached, identity changed, the container restarted, access was revoked or the policy no longer permits the request THEN it SHALL reject the ticket without execution.
 5. WHERE a native Linux resource requires polkit THEN the system SHALL respect that native check without maintaining parallel application rules. Native approval SHALL NOT replace bridge authorization or PAM; a required native check that fails or remains unresolved SHALL block the effect.
 
@@ -71,7 +71,7 @@ Assumptions: retain existing identity, session, grant and catalog authorities. T
 
 **Acceptance criteria**
 
-1. WHEN an authorized administrator selects a subject THEN both interfaces SHALL explain access by sealed purpose, showing affected methods, protection, direct grants, inherited sources and effective access without implying that a grant guarantees execution.
+1. WHEN an authorized administrator selects a subject THEN both interfaces SHALL use the existing Svelte/Vite json-render catalog and registry to render the admin surface by purpose declared in the sealed plugin schema. The surface SHALL show affected methods, protection, direct grants, inherited sources and effective access without implying that a grant guarantees execution.
 2. WHEN removal leaves an inherited permission THEN the interface SHALL explain why access remains before confirmation and show the authoritative result after publication.
 3. IF a subject is read-only, the viewer is unauthorized or a change conflicts or fails THEN the interface SHALL prevent unsupported edits, show only permitted information and never present an optimistic change as committed.
 
