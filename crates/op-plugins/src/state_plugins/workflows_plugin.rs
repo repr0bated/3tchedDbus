@@ -206,6 +206,9 @@ pub struct WorkflowValidationOutput {
     pub content_digest: Option<String>,
     pub topological_order: Vec<String>,
     pub issues: Vec<WorkflowValidationIssue>,
+    /// Sealed catalog plugins whose schema/object could not be read. Never
+    /// silently omitted or replaced with fabricated nodes.
+    pub unresolved_plugins: Vec<UnresolvedObject>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]

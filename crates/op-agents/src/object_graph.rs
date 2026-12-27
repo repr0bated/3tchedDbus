@@ -718,9 +718,8 @@ pub fn discover_plugin_nodes(
         let mut fields: Vec<_> = schema.fields.iter().collect();
         fields.sort_by_key(|(name, _)| *name);
         for (property, field) in fields {
-            if !field.read_only {
-                continue;
-            }
+            // Every declared state property is exposed as a read-only port;
+            // presence in state never creates a writable mutation port.
             let contract = field_contract(&field.field_type);
             if compile(&contract).is_err() {
                 continue;

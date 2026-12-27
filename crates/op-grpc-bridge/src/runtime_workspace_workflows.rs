@@ -35,7 +35,7 @@ use uuid::Uuid;
 
 const DOMAIN: &str = "workflows";
 const POLICY_REVISION: u64 = 1;
-const MAX_DISCOVERED_NODES: usize = 2048;
+const MAX_DISCOVERED_NODES: usize = 16_384;
 const STEP_TIMEOUT_SECS: u64 = 120;
 const MAX_RUN_RECORD_BYTES: usize = 126 * 1024;
 
@@ -544,7 +544,8 @@ impl Workflows {
         let mut nodes = Vec::new();
         let mut unresolved = Vec::new();
         let mut authorized = BTreeSet::new();
-        let mut truncated = false;
+        let mut capability_cache: HashMap<String, bool> = HashMap::new();
+        let truncated = false;
         for entry in entries {
             if let Some(filter) = plugin_filter {
                 if entry.id.as_str() != filter {
@@ -572,31 +573,26 @@ impl Workflows {
             let mut methods: Vec<_> = schema.methods.iter().collect();
             methods.sort_by_key(|(name, _)| *name);
             let mut visible = BTreeSet::new();
+            let mut declared_caps = BTreeSet::new();
             let mut read_capability = None;
             for (name, declaration) in methods {
-                if ctx
-                    .runtime
-                    .authorize_nested(ctx.caller, &entry.id, name)
-                    .await
-                    .is_ok()
-                {
-                    visible.insert(name.clone());
-                    if let Some(capability) = &declaration.required_capability {
-                        authorized.insert(capability.clone());
+                // Every sealed plugin and its declared operations are exposed;
+                // authority is checked at validation/execution, not hidden here.
+                visible.insert(name.clone());
+                if let Some(capability) = &declaration.required_capability {
+                    declared_caps.insert(capability.clone());
+                    if declaration.side_effect == SideEffect::Read {
+                        read_capability.get_or_insert_with(|| capability.clone());
                     }
                 }
-                if declaration.side_effect == SideEffect::Read && read_capability.is_none() {
-                    if let Some(capability) = &declaration.required_capability {
-                        if ctx
-                            .runtime
-                            .require_capability(ctx.caller, capability)
-                            .await
-                            .is_ok()
-                        {
-                            read_capability = Some(capability.clone());
-                        }
-                    }
-                }
+            }
+            if read_capability.is_none() {
+                read_capability = schema
+                    .capabilities
+                    .keys()
+                    .find(|capability| capability.contains(".read") || capability.contains(".get"))
+                    .cloned()
+                    .or_else(|| schema.capabilities.keys().min().cloned());
             }
             match og::discover_plugin_nodes(
                 &entry.id,
@@ -608,24 +604,51 @@ impl Workflows {
                 read_capability.as_deref(),
             ) {
                 Ok(discovered) => {
-                    for node in discovered {
-                        if let og::ObjectBinding::ReadProperty {
-                            read_capability, ..
-                        } = &node.binding
-                        {
-                            if ctx
-                                .runtime
-                                .require_capability(ctx.caller, read_capability)
-                                .await
-                                .is_err()
-                            {
-                                continue;
+                    if discovered.is_empty() {
+                        unresolved.push(UnresolvedObject {
+                            plugin_id: entry.id.clone(),
+                            reason: "plugin schema declares no composable operation or readable property".into(),
+                        });
+                        continue;
+                    }
+                    let mut plugin_caps = declared_caps;
+                    for node in &discovered {
+                        match &node.binding {
+                            og::ObjectBinding::Operation {
+                                required_capability, ..
                             }
-                            authorized.insert(read_capability.clone());
+                            | og::ObjectBinding::AgentRecord {
+                                required_capability, ..
+                            } => {
+                                plugin_caps.insert(required_capability.clone());
+                            }
+                            og::ObjectBinding::ReadProperty { read_capability, .. } => {
+                                plugin_caps.insert(read_capability.clone());
+                            }
                         }
+                    }
+                    for capability in &plugin_caps {
+                        let granted = match capability_cache.get(capability) {
+                            Some(granted) => *granted,
+                            None => {
+                                let granted = ctx
+                                    .runtime
+                                    .require_capability(ctx.caller, capability)
+                                    .await
+                                    .is_ok();
+                                capability_cache.insert(capability.clone(), granted);
+                                granted
+                            }
+                        };
+                        if granted {
+                            authorized.insert(capability.clone());
+                        }
+                    }
+                    for node in discovered {
                         if nodes.len() >= MAX_DISCOVERED_NODES {
-                            truncated = true;
-                            continue;
+                            return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                                "node discovery exceeds capacity; catalog is too large"
+                            )));
                         }
                         nodes.push(node);
                     }
@@ -666,7 +689,7 @@ impl Workflows {
         ctx: &BackendContext<'_>,
         workflow: og::ObjectWorkflow,
     ) -> Result<BackendOutcome, RuntimeError> {
-        let (catalog_revision, nodes, _, authorized, _) =
+        let (catalog_revision, nodes, unresolved_plugins, authorized, _) =
             self.discover_scope(ctx, None).await?;
         let mut issues = Vec::new();
         if workflow.catalog_revision != catalog_revision {
@@ -704,6 +727,7 @@ impl Workflows {
             content_digest: digest,
             topological_order: order,
             issues,
+            unresolved_plugins,
         };
         Ok(super::outcome(
             serde_json::to_value(output)?,
