@@ -173,7 +173,8 @@ struct Private {
 
 impl Private {
     async fn require(&self, runtime: &Runtime, caller: &VerifiedCaller, generation: u64) -> Result<BrowserDesktopState, i32> {
-        let current = crate::runtime_desktop::reader(runtime, caller).await.map_err(|_| libc::EACCES)?;
+        let current = crate::runtime_desktop::reader(runtime, caller, Some(&self.workspace.0))
+            .await.map_err(|_| libc::EACCES)?;
         let checks = [
             ("workspace", owns_workspace(&self.workspace, &current.owner.native_uuid)),
             ("owner", current.owner == self.owner),
@@ -393,8 +394,10 @@ impl Publication {
         }
         if let Some(private) = &self.private {
             let state = private.require(&self.runtime, &self.caller, self.generation).await?;
+            // A phase change under the same policy is a pending update, not
+            // revocation. Keep this frame immutable until the next selection.
             if self.retained.as_ref().is_some_and(|prior| prior.mode != state.mode
-                || prior.phase != state.phase || prior.revision != state.revision)
+                || prior.revision != state.revision)
             {
                 return Err(libc::ESTALE);
             }
@@ -444,7 +447,8 @@ impl Publication {
                     return Err(libc::EACCES);
                 }
                 let workspace = self.workspace.take().ok_or(libc::EACCES)?;
-                let reader = crate::runtime_desktop::reader(&self.runtime, &self.caller).await.map_err(|_| libc::EACCES)?;
+                let reader = crate::runtime_desktop::reader(&self.runtime, &self.caller, Some(&workspace.0))
+                    .await.map_err(|_| libc::EACCES)?;
                 if !owns_workspace(&workspace, &reader.owner.native_uuid) { return Err(libc::ESTALE); }
                 self.private = Some(Arc::new(Private {
                     workspace, owner: reader.owner,
@@ -573,40 +577,30 @@ impl Publication {
                     // committed snapshot only names the event it was published
                     // at. An unreadable snapshot is logged, not turned into a
                     // bare EIO that leaves the page with no desktop state.
-                    let snapshot = match self.runtime.core().committed_snapshot(&private.scope, DESKTOP, &path) {
-                        Ok(snapshot) => snapshot.map(Ok),
-                        Err(error) => {
-                            tracing::warn!(error = format!("{error:#}"), "desktop committed snapshot unreadable; serving readback");
-                            Some(Err(()))
-                        }
+                    let snapshot = self.runtime.core().committed_snapshot(&private.scope, DESKTOP, &path)
+                        .map_err(|_| tracing::warn!("desktop committed snapshot unreadable; serving readback"))
+                        .ok().flatten();
+                    // A first subscription can precede the self-read that
+                    // hydrates SHM. Only a matching commit can name the event.
+                    let current = private.require(&self.runtime, &self.caller, self.generation).await?;
+                    let published = snapshot.as_ref().filter(|s| s.event_id != 0
+                        && s.schema_hash == private.hash && matches_projection(&s.state, &current));
+                    let value = match published {
+                        Some(s) => crate::core::json_to_proto_value(&s.state),
+                        None => crate::core::json_to_proto_value(&serde_json::to_value(&current).map_err(|_| libc::EIO)?),
                     };
-                    if let Some(snapshot) = snapshot {
-                        let current = private.require(&self.runtime, &self.caller, self.generation).await?;
-                        let snapshot = snapshot.ok();
-                        let published = snapshot.as_ref().filter(|snapshot| snapshot.event_id != 0
-                            && snapshot.schema_hash == private.hash
-                            && matches_projection(&snapshot.state, &current));
-                        if published.is_none() {
-                            tracing::info!("desktop frame served from readback; published snapshot is out of date");
-                        }
-                        let state = match published {
-                            Some(snapshot) => snapshot.state.clone(),
-                            None => serde_json::to_value(&current).map_err(|_| libc::EIO)?,
-                        };
-                        let (event_id, generation) = snapshot.as_ref().map_or((0, 0), |s| (s.event_id, s.generation));
-                        self.retained = Some(current);
-                        self.disclosed.push(p.clone());
-                        encode(&StateChange {
-                            plugin_id: p, object_path: path, event_id,
-                            change_type: ChangeType::PropertySet as i32,
-                            new_value: Some(crate::core::json_to_proto_value(&state)),
-                            schema_hash: private.hash.clone(),
-                            catalog_hash: self.runtime.catalog().hash().to_owned(),
-                            frame_kind: if initial { StateFrameKind::InitialState } else { StateFrameKind::Update } as i32,
-                            state_generation: generation,
-                            ..Default::default()
-                        })?
-                    } else { vec![] }
+                    self.retained = Some(current);
+                    self.disclosed.push(p.clone());
+                    encode(&StateChange {
+                        plugin_id: p, object_path: path, event_id: published.map_or(0, |s| s.event_id),
+                        change_type: ChangeType::PropertySet as i32,
+                        new_value: Some(value),
+                        schema_hash: private.hash.clone(),
+                        catalog_hash: self.runtime.catalog().hash().to_owned(),
+                        frame_kind: if initial { StateFrameKind::InitialState } else { StateFrameKind::Update } as i32,
+                        state_generation: snapshot.as_ref().map_or(0, |s| s.generation),
+                        ..Default::default()
+                    })?
                 } else if self.public_selected(&p)? {
                     let frame = self.runtime.core().public_frame(&p, initial).map_err(|_| libc::EIO)?;
                     self.disclosed.push(p);
