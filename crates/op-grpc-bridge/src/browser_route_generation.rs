@@ -63,6 +63,8 @@ struct Route {
     fingerprint: ExactBindingFingerprint,
     expires_at: i64,
     revoked: watch::Sender<bool>,
+    /// The identity's grants, resolved by the login that owns this route.
+    grants: Option<Arc<crate::admission::LoginGrants>>,
 }
 
 impl Route {
@@ -209,6 +211,7 @@ impl Registry {
                 fingerprint,
                 expires_at,
                 revoked,
+                grants: None,
             },
         );
         state.last_generation = generation;
@@ -220,6 +223,26 @@ impl Registry {
             expires_at,
             revoked: receiver,
         })
+    }
+
+    /// Keep the login's grants for exactly as long as its route. A session
+    /// without a route keeps none.
+    pub(crate) fn pin_grants(
+        &self,
+        session_id: &str,
+        grants: Arc<crate::admission::LoginGrants>,
+    ) -> Result<(), RouteGenerationError> {
+        if let Some(route) = self.lock_state()?.routes.get_mut(session_id) {
+            route.grants = Some(grants);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn grants(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<Arc<crate::admission::LoginGrants>>, RouteGenerationError> {
+        Ok(self.lock_state()?.routes.get(session_id).and_then(|route| route.grants.clone()))
     }
 
     /// Revalidate the exact generation and live binding at one caller-supplied

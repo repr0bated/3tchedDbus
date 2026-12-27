@@ -620,6 +620,39 @@ struct ContainerBinding {
 }
 
 impl ContainerBinding {
+    /// The pinned init is still this exact process in these namespaces, so
+    /// the container has not stopped or restarted. A dead init has no
+    /// namespaces, and a recycled PID has other start ticks.
+    fn init_is_live(&self) -> Result<()> {
+        ensure!(
+            read_start_ticks(self.init_pid)? == self.init_start_ticks
+                && NamespaceIdentity::read(self.init_pid, "user")? == self.init_user_namespace
+                && NamespaceIdentity::read(self.init_pid, "pid")? == self.init_pid_namespace
+                && read_start_ticks(self.init_pid)? == self.init_start_ticks,
+            "identity container restarted"
+        );
+        Ok(())
+    }
+
+    /// The committed sled still binds this container under this anchor.
+    fn matches_sled(&self, sled: &ContainerIdentitySled) -> Result<()> {
+        let instance = sled.instance.as_ref().context("identity container unavailable")?;
+        ensure!(
+            sled.active
+                && sled.is_anchored()
+                && sled.expires_at.is_none_or(|expiry| {
+                    expiry == 0 || expiry > chrono::Utc::now().timestamp()
+                })
+                && sled.session_id == self.session_id
+                && sled.genesis.as_deref() == Some(self.session_genesis.as_str())
+                && instance.name == self.native_name
+                && instance_uuid(instance)? == self.native_uuid
+                && crate::identity_binding::identity_instance_matches(sled, instance),
+            "identity container binding changed"
+        );
+        Ok(())
+    }
+
     fn desktop_init(&self) -> Result<op_cozo_store::DesktopInit> {
         ensure!(self.init_pid > 1 && self.init_start_ticks != 0, "no mounted desktop init");
         Ok(op_cozo_store::DesktopInit {
@@ -1012,6 +1045,46 @@ impl CallerAuthority for ContainerAuthority {
         );
         Ok(())
     }
+
+    /// `binding` was read from Incus when this caller was admitted. While its
+    /// init process lives, Incus cannot give another container that process,
+    /// so asking again for every record only delays the shared mount thread.
+    async fn revalidate_stream(&self) -> Result<()> {
+        if self.binding.init_pid == 0 {
+            return self.revalidate().await;
+        }
+        let sled =
+            committed_sled(&self.catalog_dir, &self.state_dir, &self.binding.session_id).await?;
+        self.binding.matches_sled(&sled)?;
+        let identity =
+            authored_identity(&self.catalog_dir, &self.state_dir, &self.binding.session_id).await?;
+        ensure!(
+            identity.claims() == self.identity.claims(),
+            "bound identity term changed"
+        );
+        self.binding.init_is_live()
+    }
+}
+
+/// The grants this identity's `tls.login` resolved, or a fresh reading when
+/// the published grants are no longer the ones that login read.
+pub(crate) async fn login_grants(
+    runtime: &Runtime,
+    caller: &VerifiedCaller,
+) -> Result<Arc<crate::admission::LoginGrants>> {
+    let routes = &runtime.fuse_calls().routes;
+    if let Some(held) = routes.grants(&caller.session_id)?
+        && held.is_current_for(&caller.principal_id)
+    {
+        return Ok(held);
+    }
+    let principal = caller.principal_id.clone();
+    let fresh = Arc::new(
+        tokio::task::spawn_blocking(move || crate::admission::LoginGrants::read(&principal))
+            .await??,
+    );
+    routes.pin_grants(&caller.session_id, fresh.clone())?;
+    Ok(fresh)
 }
 
 /// Resolve a native container name to its pinned verified caller. The name
@@ -1402,6 +1475,8 @@ pub(crate) async fn establish_browser_route(
         .fuse_calls()
         .routes
         .replace(session_id, fingerprint, expires_at)?;
+    // The login resolves its identity's grants once, for this route alone.
+    login_grants(runtime, &caller).await?;
     if let Ok(mut queue) = runtime.fuse_calls().browsers.lock() {
         queue.pending.retain(|prepared| prepared.lease.is_active());
         if lease.is_active()
@@ -2432,6 +2507,22 @@ impl LocalExecutor for FuseExecutor {
                 .await
                 .map_err(|_| CallError::Refused("current exact mounted grant denied".into()))
         })
+    }
+    fn authorize_duplex_io(
+        &self,
+        plugin: &str,
+        stream: &str,
+        declaration: &DuplexStreamDecl,
+    ) -> Result<(), CallError> {
+        if self.start_only() { return Err(CallError::Refused("guest is stopped".into())); }
+        let actual = self
+            .handle
+            .block_on(self.runtime.authorize_duplex_io(&self.caller, plugin, stream))
+            .map_err(|_| CallError::Refused("current exact mounted grant denied".into()))?;
+        if !same_duplex_declaration(&actual, declaration) {
+            return Err(CallError::Refused("sealed mounted stream declaration changed".into()));
+        }
+        Ok(())
     }
     fn authorize(
         &self,

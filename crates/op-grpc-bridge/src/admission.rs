@@ -89,6 +89,70 @@ pub(crate) fn read_grant_projection_at(
     })
 }
 
+/// Identifies one published grant projection without reading it. A replacement
+/// has another inode, and any write in place moves its change time.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct GrantStamp {
+    device: u64,
+    inode: u64,
+    bytes: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+
+fn grant_stamp_at(path: &Path, ready: &Path) -> anyhow::Result<GrantStamp> {
+    use std::os::unix::fs::MetadataExt as _;
+    let (_, metadata) = open_protected(path, "grant projection")?;
+    // Readiness is withdrawn before the projection is replaced or emptied.
+    open_protected(ready, "grant projection readiness")?;
+    Ok(GrantStamp {
+        device: metadata.dev(),
+        inode: metadata.ino(),
+        bytes: metadata.len(),
+        modified: (metadata.mtime(), metadata.mtime_nsec()),
+        changed: (metadata.ctime(), metadata.ctime_nsec()),
+    })
+}
+
+/// One principal's capabilities as resolved for its `tls.login` route. They
+/// answer only while the projection they came from is still the published one.
+pub(crate) struct LoginGrants {
+    principal_id: String,
+    stamp: GrantStamp,
+    capabilities: std::collections::HashSet<String>,
+}
+
+impl LoginGrants {
+    pub(crate) fn read(principal_id: &str) -> anyhow::Result<Self> {
+        let (path, ready) = grant_projection_paths();
+        let stamp = grant_stamp_at(&path, &ready)?;
+        let snapshot = read_grant_projection_at(&path, &ready)?;
+        anyhow::ensure!(
+            grant_stamp_at(&path, &ready)? == stamp,
+            "grants changed while they were read"
+        );
+        Ok(Self {
+            principal_id: principal_id.to_owned(),
+            stamp,
+            capabilities: crate::grant_document::effective_grants_for_principal(
+                &snapshot.document,
+                principal_id,
+            )
+            .capabilities,
+        })
+    }
+
+    pub(crate) fn is_current_for(&self, principal_id: &str) -> bool {
+        let (path, ready) = grant_projection_paths();
+        self.principal_id == principal_id
+            && grant_stamp_at(&path, &ready).is_ok_and(|stamp| stamp == self.stamp)
+    }
+
+    pub(crate) fn contains(&self, capability: &str) -> bool {
+        self.capabilities.contains(capability)
+    }
+}
+
 pub(crate) fn read_grant_snapshot() -> anyhow::Result<GrantSnapshot> {
     let (path, ready) = grant_projection_paths();
     read_grant_projection_at(&path, &ready)

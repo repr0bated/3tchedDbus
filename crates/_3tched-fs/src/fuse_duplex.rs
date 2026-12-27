@@ -356,13 +356,24 @@ impl TypedFuse {
         entry.endpoint.authorize().map_err(|_| EACCES)
     }
 
+    /// Moving bytes on an admitted connection. Binding a desktop or carrying
+    /// a decision still needs `duplex_authorized`.
+    fn duplex_io_authorized(entry: &Entry) -> Result<(), i32> {
+        if let Some(executor) = &entry.executor {
+            executor
+                .authorize_duplex_io(&entry.plugin, &entry.stream, &entry.declaration)
+                .map_err(|_| EACCES)?;
+        }
+        entry.endpoint.authorize().map_err(|_| EACCES)
+    }
+
     pub(super) fn duplex_getattr(&self, ino: u64, fh: u64, uid: u32, reply: ReplyAttr) {
         let table = self.duplex.table.lock();
         let Some(entry) = table.get(&fh).filter(|entry| entry.ino == ino) else {
             reply.error(EBADF);
             return;
         };
-        if entry.uid != uid || Self::duplex_authorized(entry).is_err() {
+        if entry.uid != uid || Self::duplex_io_authorized(entry).is_err() {
             reply.error(EACCES);
             return;
         }
@@ -385,7 +396,7 @@ impl TypedFuse {
             reply.error(EBADF);
             return;
         };
-        if entry.uid != uid || Self::duplex_authorized(entry).is_err() {
+        if entry.uid != uid || Self::duplex_io_authorized(entry).is_err() {
             entry.endpoint.abort();
             reply.error(EACCES);
             return;
@@ -428,7 +439,7 @@ impl TypedFuse {
             reply.error(EBADF);
             return;
         };
-        if entry.uid != uid || Self::duplex_authorized(entry).is_err() {
+        if entry.uid != uid || Self::duplex_io_authorized(entry).is_err() {
             entry.endpoint.abort();
             reply.error(EACCES);
             return;
@@ -616,7 +627,12 @@ impl TypedFuse {
             reply.error(EBADF);
             return;
         };
-        if entry.uid != uid || Self::duplex_authorized(entry).is_err() {
+        let authorized = if cmd == BIND_DESKTOP {
+            Self::duplex_authorized(entry)
+        } else {
+            Self::duplex_io_authorized(entry)
+        };
+        if entry.uid != uid || authorized.is_err() {
             entry.endpoint.abort();
             reply.error(EACCES);
             return;
@@ -673,7 +689,7 @@ impl TypedFuse {
             reply.error(EBADF);
             return;
         };
-        if entry.uid != uid || Self::duplex_authorized(entry).is_err() {
+        if entry.uid != uid || Self::duplex_io_authorized(entry).is_err() {
             entry.endpoint.abort();
             reply.poll(libc::POLLERR as u32);
             return;

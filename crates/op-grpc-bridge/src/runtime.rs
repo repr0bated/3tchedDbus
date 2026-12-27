@@ -46,6 +46,12 @@ pub(crate) mod guest;
 #[async_trait::async_trait]
 pub(crate) trait CallerAuthority: Send + Sync {
     async fn revalidate(&self) -> anyhow::Result<()>;
+    /// Reprove the same identity for one operation on a stream that a full
+    /// `revalidate` already admitted. Only an authority that can prove its
+    /// pinned process is unchanged may do less than the full check.
+    async fn revalidate_stream(&self) -> anyhow::Result<()> {
+        self.revalidate().await
+    }
     /// Host PID and start ticks of the verified identity's container init.
     /// An unbound transport or host peer cannot supply a policy subject.
     fn approval_subject(&self) -> Option<(u32, u64)> {
@@ -1352,6 +1358,39 @@ impl Runtime {
                 )
             })?;
         Ok(())
+    }
+
+    /// One read, write or poll on an admitted stream. The seal, committed
+    /// identity, container init and published grants are all checked again;
+    /// only the native container inventory lookup is left to admission.
+    pub(crate) async fn authorize_duplex_io(
+        &self,
+        caller: &VerifiedCaller,
+        plugin: &str,
+        stream: &str,
+    ) -> Result<DuplexStreamDecl, RuntimeError> {
+        let (_, declaration) = self.pinned_duplex_stream(plugin, stream)?;
+        caller
+            .authority
+            .revalidate_stream()
+            .await
+            .map_err(|_| RuntimeError::denied("identity authority is no longer valid"))?;
+        let grants = crate::runtime_fuse::login_grants(self, caller)
+            .await
+            .map_err(|_| RuntimeError::denied("current grants are unavailable"))?;
+        if !grants.contains(&declaration.required_capability) {
+            return Err(RuntimeError::denied(
+                "current exact-principal capability is required",
+            ));
+        }
+        crate::runtime_fuse::admit_stopped_chatbot_call(self.catalog_dir(), caller, plugin, stream)
+            .await
+            .map_err(|_| {
+                RuntimeError::denied(
+                    "stopped chatbot may only call identity_sled.rename_container or identity_sled.touch_session",
+                )
+            })?;
+        Ok(declaration)
     }
 
     pub(crate) async fn authorize_nested(

@@ -233,6 +233,17 @@ pub trait LocalExecutor: Send + Sync {
             declaration.required_capability
         )))
     }
+    /// The same decision for a read, write, poll or stat on a descriptor that
+    /// `accept_duplex` admitted. An implementation may skip only a proof that
+    /// its still-pinned container process makes redundant.
+    fn authorize_duplex_io(
+        &self,
+        plugin: &str,
+        stream: &str,
+        declaration: &crate::model::DuplexStreamDecl,
+    ) -> Result<(), CallError> {
+        self.authorize_duplex(plugin, stream, declaration)
+    }
     /// Current exact capability preflight. Implementations share their existing
     /// protected authority owner; no arguments or cached admission token.
     fn authorize(
