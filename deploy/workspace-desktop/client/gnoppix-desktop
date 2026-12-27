@@ -82,7 +82,7 @@ sled_identity() {
             "$DOOR/operation.v1.PluginService/CallMethod" |
         grep -azoP '\x0a\x0asession_id\x12\x26\x1a\x24[0-9a-f-]{36}|\x0a\x04name\x12[\x02-\x7f]\x1a[\x01-\x7f][A-Za-z0-9_-]+' |
         tr '\0' '\n' |
-        sed -nE 's/^session_id\x12\x26\x1a\x24/session=/p; s/^\x04name\x12.\x1a./name=/p' |
+        sed -nE 's/^session_id.{4}([0-9a-f-]{36})$/session=\1/p; s/^.name.{4}([A-Za-z0-9_-]+)$/name=\1/p' |
         sort -u
 }
 
