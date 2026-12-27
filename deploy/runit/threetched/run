@@ -206,10 +206,10 @@ while IFS='|' read -r agent kind model wire risk; do
         agent_provider=$CONTROL_PLANE_MODEL_PROVIDER
     fi
     # Provision defaults once. Restarting the binary must preserve an
-    # operator's existing Dashboard/Accountability/Control Plane binding.
+    # operator's existing Dashboard/Accountability/Control Plane/route binding.
     # An explicit non-default service CP selector remains authoritative.
     case "$agent" in
-        dashboard|accountability|control_plane)
+        dashboard|accountability|control_plane|cp_route_*)
             if [ "$agent" != control_plane ] || [ "$CONTROL_PLANE_MODEL_PROVIDER" = opencode.go_control_plane ]; then
                 current=$(threetched_config get "agents.$agent.model_provider" --json 2>/dev/null |
                     jq -r '.value // ""' 2>/dev/null || true)
