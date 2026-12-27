@@ -113,6 +113,7 @@ pub(crate) mod runtime_catalog;
 #[path = "runtime_chat.rs"]
 pub(crate) mod runtime_chat;
 #[path = "runtime_cognitive.rs"]
+pub(crate) mod runtime_agents;
 pub(crate) mod runtime_cognitive;
 #[path = "runtime_creation.rs"]
 pub(crate) mod runtime_creation;
@@ -143,6 +144,7 @@ pub(crate) mod runtime_platform;
 #[path = "runtime_sled_ledger.rs"]
 pub(crate) mod runtime_sled_ledger;
 pub(crate) mod runtime_snowball_identity;
+pub(crate) mod runtime_step;
 pub(crate) mod runtime_tls;
 #[path = "runtime_tunnel.rs"]
 pub(crate) mod runtime_tunnel;

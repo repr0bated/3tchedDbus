@@ -811,13 +811,13 @@ impl CognitiveBackend {
             .context(
                 "specialist requires an exact recipe pin; semantic selection belongs to workstacks",
             )?;
-        let recipes = op_agents::recipes::NATIVE_RECIPES
+        let recipes = op_agents::recipes::NATIVE_DEFINITIONS
             .as_ref()
             .map_err(|error| anyhow!("{error}"))?;
         let recipe = recipes
             .get(recipe_id)
             .context("recipe is absent from native registry")?;
-        op_agents::recipes::validate_recipe_pieces(
+        op_agents::recipes::validate_definition_pieces(
             recipe,
             &library,
             &BTreeSet::from(["catalog_visible".into()]),

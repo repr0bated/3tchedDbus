@@ -270,17 +270,20 @@ async fn bind_executor(
             "executor allowlist must contain only sealed container execution",
         ));
     }
-    let execution_operation = input
-        .operations
-        .iter()
-        .find(|operation| operation.plugin_id == EXEC_PLUGIN && operation.method == EXEC_METHOD)
-        .expect("checked execution operation");
-    if input.inference_operation != *execution_operation
-        || input.judgment_operation != *execution_operation
-    {
+    if input.inference.is_some() != input.judgment.is_some() {
         return Err(refused(
-            "deterministic executor roles must not carry separate inference or judgment authority",
+            "inference and judgment delegation groups must be supplied together",
         ));
+    }
+    if let Some(inference) = &input.inference {
+        inference
+            .validate()
+            .map_err(RuntimeError::before_effect)?;
+    }
+    if let Some(judgment) = &input.judgment {
+        judgment
+            .validate()
+            .map_err(RuntimeError::before_effect)?;
     }
     if input.executor_principal_id == ctx.caller.principal_id
         || input.executor_session_id == ctx.caller.session_id
@@ -300,18 +303,14 @@ async fn bind_executor(
             "executor session differs from the committed container identity",
         ));
     }
-    authorize_executor(
-        ctx.runtime,
-        &executor,
-        input
-            .operations
-            .iter()
-            .cloned()
-            .chain(std::iter::once(input.inference_operation.clone()))
-            .chain(std::iter::once(input.judgment_operation.clone()))
-            .collect(),
-    )
-    .await?;
+    let mut operations = input.operations.clone();
+    if let Some(inference) = &input.inference {
+        operations.push(inference.operation.clone());
+    }
+    if let Some(judgment) = &input.judgment {
+        operations.push(judgment.operation.clone());
+    }
+    authorize_executor(ctx.runtime, &executor, operations).await?;
 
     let previous = records(ctx.runtime, ctx.caller).await?;
     let existing = previous
@@ -346,8 +345,8 @@ async fn bind_executor(
         resource_prefixes: input.resource_prefixes,
         read_only: input.read_only,
         operations: input.operations,
-        inference_operation: input.inference_operation,
-        judgment_operation: input.judgment_operation,
+        inference: input.inference,
+        judgment: input.judgment,
         expires_unix_ms: input.expires_unix_ms,
         budget: input.budget,
         disclose_result: input.disclose_result,

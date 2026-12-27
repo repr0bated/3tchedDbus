@@ -3,6 +3,7 @@
 //! This crate provides agent types and the factory function to create them.
 //! Agents are domain-specific AI assistants that can be invoked via D-Bus or MCP.
 
+pub mod agent;
 pub mod agent_catalog;
 pub mod agent_registry;
 pub mod agent_schema;
@@ -15,9 +16,11 @@ mod historical_sources;
 pub mod inference;
 pub mod judgment;
 pub mod object_graph;
+pub mod orchestration;
 pub mod recipes;
 pub mod router;
 pub mod security;
+pub mod step;
 pub mod unified;
 
 // Re-export key types

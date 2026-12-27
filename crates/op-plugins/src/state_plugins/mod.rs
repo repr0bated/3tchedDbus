@@ -16,6 +16,7 @@ pub mod _3tched_fs;
 pub mod _3tched_fs_contract;
 pub mod adc;
 pub mod agent_config;
+pub mod agents_plugin;
 pub mod agent_triggers;
 pub mod ai_sdk;
 pub mod antigravity;
@@ -136,6 +137,7 @@ pub mod xray_config_types;
 // ---------------------------------------------------------------------------
 pub use adc::AdcPlugin;
 pub use agent_config::AgentConfigPlugin;
+pub use agents_plugin::AgentsPlugin;
 pub use antigravity::AntigravityPlugin;
 pub use antigravity_chat::AntigravityChatPlugin;
 pub use btrfs_plugin::BtrfsPlugin;

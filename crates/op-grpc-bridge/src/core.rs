@@ -29,7 +29,9 @@ pub(crate) mod snowball_edges;
 pub(crate) mod snowball_ledger;
 pub use operations::MethodOperation;
 use orchestration::OrchestrationDelta;
-pub(crate) use orchestration::{DefinitionApprovalState, OrchestrationWriter, OwnerDefinition};
+pub(crate) use orchestration::{
+    DefinitionApprovalState, OrchestrationRecordUpdate, OrchestrationWriter, OwnerDefinition,
+};
 pub use orchestration::{OrchestrationCommit, OrchestrationRecord};
 
 /// Result of `op-grpc-bridge acknowledge-omitted`.
