@@ -919,12 +919,15 @@ fn sync_graph_from_core(
     let row = store
         .get_object_workflow(scope, workflow_id, Some(version))?
         .context("cozo workflow version body unavailable after sync")?;
-    let stored: og::ObjectWorkflow = serde_json::from_str(&row.body_json)?;
+    let mut stored: og::ObjectWorkflow = serde_json::from_str(&row.body_json)?;
     let head = graph_head_from_cozo(
         &store
             .get_object_workflow(scope, workflow_id, None)?
             .context("cozo workflow head unavailable after sync")?,
     )?;
+    // The version body is immutable authored content; lifecycle status is
+    // authoritative on the mutable head and must be presented consistently.
+    stored.status = head.status;
     Ok(Some((stored, head)))
 }
 
@@ -955,7 +958,8 @@ fn ensure_activity_rebuilt(
     scope: &OrchestrationScope,
     run: &og::WorkflowRun,
 ) -> Result<()> {
-    let existing = store.list_workflow_activity(scope, Some(&run.run_id), None, None, 1)?;
+    let existing =
+        store.list_workflow_activity(scope, Some(&run.run_id), None, None, None, 1)?;
     if !existing.is_empty() {
         return Ok(());
     }
@@ -1103,6 +1107,51 @@ impl Workflows {
     pub(super) fn close_and_drain(&self) {
         self.inner.shutting_down.store(true, Ordering::Release);
         self.inner.slots.close();
+        // Wake paused workers so their owners observe shutdown and settle.
+        if let Ok(active) = self.inner.active.lock() {
+            for execution in active.values() {
+                execution.changed.notify_one();
+            }
+        }
+        if let Ok(runs) = self.inner.runs.lock() {
+            for execution in runs.values() {
+                execution.changed.notify_one();
+            }
+        }
+    }
+
+    /// Wait for tracked workflow owners to settle or retain their durable
+    /// nonterminal phase. The outer shutdown deadline bounds this wait; no
+    /// owner is aborted or silently dropped.
+    pub(super) async fn drain(&self) {
+        loop {
+            let has_legacy = self
+                .inner
+                .active
+                .lock()
+                .map(|active| !active.is_empty())
+                .unwrap_or(false);
+            let has_runs = self
+                .inner
+                .runs
+                .lock()
+                .map(|runs| !runs.is_empty())
+                .unwrap_or(false);
+            if !has_legacy && !has_runs {
+                return;
+            }
+            if let Ok(active) = self.inner.active.lock() {
+                for execution in active.values() {
+                    execution.changed.notify_one();
+                }
+            }
+            if let Ok(runs) = self.inner.runs.lock() {
+                for execution in runs.values() {
+                    execution.changed.notify_one();
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     async fn reconcile_scope(&self, ctx: &BackendContext<'_>) -> Result<(), RuntimeError> {
@@ -1264,6 +1313,21 @@ impl Workflows {
         method: &str,
         args: &Value,
     ) -> Result<BackendOutcome, RuntimeError> {
+        if self.inner.shutting_down.load(Ordering::Acquire)
+            && matches!(
+                method,
+                "run_workflow"
+                    | "run_workflow_node"
+                    | "resume_checkpoint"
+                    | "resume_workflow_run"
+                    | "resume_workflow"
+                    | "start_workflow"
+            )
+        {
+            return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                "workflow controller is shutting down; new work is refused before any durable mutation"
+            )));
+        }
         if matches!(
             method,
             "run_workflow"
@@ -1277,16 +1341,6 @@ impl Workflows {
                 | "resume_workflow"
                 | "cancel_workflow"
         ) {
-            if self.inner.shutting_down.load(Ordering::Acquire)
-                && matches!(
-                    method,
-                    "run_workflow" | "run_workflow_node" | "start_workflow"
-                )
-            {
-                return Err(RuntimeError::before_effect(anyhow::anyhow!(
-                    "workflow controller is shutting down; new runs are refused"
-                )));
-            }
             self.reconcile_scope(ctx).await?;
         }
         match method {
@@ -2289,6 +2343,11 @@ impl Workflows {
                 "workflow run record exceeds capacity"
             )));
         }
+        if self.inner.shutting_down.load(Ordering::Acquire) {
+            return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                "workflow controller is shutting down; run admission refused before durable commit"
+            )));
+        }
         let cozo_scope = orchestration_scope(ctx.caller);
         let shared_store = cozo(ctx.runtime).map_err(RuntimeError::before_effect)?;
         let node_count = graph.nodes.len() as u32;
@@ -2531,6 +2590,11 @@ impl Workflows {
             .ok_or_else(|| {
                 RuntimeError::before_effect(anyhow::anyhow!("workflow task does not exist"))
             })?;
+        if self.inner.shutting_down.load(Ordering::Acquire) {
+            return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                "workflow controller is shutting down; node control refused before durable mutation"
+            )));
+        }
         // Revalidate current node pins and grants against the sealed catalog.
         let (_, discovered, _, authorized, _) = self
             .discover_scope(ctx, Some(&node.plugin_id))
@@ -2768,6 +2832,11 @@ impl Workflows {
                     super::private_scope(ctx),
                 ));
             }
+        }
+        if self.inner.shutting_down.load(Ordering::Acquire) {
+            return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                "workflow controller is shutting down; node control refused before lease commit"
+            )));
         }
         let _slot = self
             .inner
@@ -3119,12 +3188,19 @@ impl Workflows {
             .lock()
             .map_err(|_| RuntimeError::before_effect(anyhow::anyhow!("workflow owner poisoned")))?
             .get(&input.run_id)
-            .cloned()
-            .ok_or_else(|| {
-                RuntimeError::before_effect(anyhow::anyhow!(
-                    "workflow run owner is unavailable; reconcile original receipts"
-                ))
-            })?;
+            .cloned();
+        let Some(execution) = execution else {
+            return self
+                .control_run_ownerless(
+                    ctx,
+                    method,
+                    RunControlInput {
+                        run_id: input.run_id.clone(),
+                        force: input.force,
+                    },
+                )
+                .await;
+        };
         let mut run = execution.run.lock().await;
         if run.spec.requestor != run_scope(ctx.caller) {
             return Err(RuntimeError::before_effect(anyhow::anyhow!(
@@ -3136,50 +3212,8 @@ impl Workflows {
             .revalidate()
             .await
             .map_err(|error| RuntimeError::denied(error.to_string()))?;
-        if run.status.terminal() {
-            return Err(RuntimeError::before_effect(anyhow::anyhow!(
-                "workflow run is terminal"
-            )));
-        }
-        let in_flight = run
-            .tasks
-            .iter()
-            .any(|task| matches!(task.status, og::TaskStatus::Running | og::TaskStatus::Leased));
-        let next = match method {
-            "pause_workflow_run" => {
-                if run.status == og::WorkflowRunStatus::Paused {
-                    og::WorkflowRunStatus::Paused
-                } else if in_flight {
-                    og::WorkflowRunStatus::PauseRequested
-                } else {
-                    og::WorkflowRunStatus::Paused
-                }
-            }
-            "resume_workflow_run" => {
-                if matches!(
-                    run.status,
-                    og::WorkflowRunStatus::Paused | og::WorkflowRunStatus::PauseRequested
-                ) {
-                    og::WorkflowRunStatus::Queued
-                } else {
-                    return Err(RuntimeError::before_effect(anyhow::anyhow!(
-                        "run is not paused"
-                    )));
-                }
-            }
-            "cancel_workflow_run" => {
-                if in_flight && !input.force {
-                    og::WorkflowRunStatus::CancelRequested
-                } else if in_flight {
-                    og::WorkflowRunStatus::CancelRequested
-                } else {
-                    og::WorkflowRunStatus::Cancelled
-                }
-            }
-            _ => {
-                return Err(RuntimeError::unsupported("unknown run control"));
-            }
-        };
+        let (next, next_reason) =
+            control_next_status(method, &run, input.force, true)?;
         let writer = ctx
             .runtime
             .core()
@@ -3192,8 +3226,8 @@ impl Workflows {
             RuntimeError::before_effect(anyhow::anyhow!("run revision exhausted"))
         })?;
         candidate.updated_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
-        if next == og::WorkflowRunStatus::Cancelled {
-            candidate.reason = Some("cancelled by verified control; effects are not undone".into());
+        if let Some(reason) = next_reason {
+            candidate.reason = Some(reason);
         }
         let ready_nodes = compute_ready_nodes(&candidate);
     candidate.ready_nodes = ready_nodes;
@@ -3235,6 +3269,88 @@ impl Workflows {
         let summary = run_summary(&run, pending, true);
         drop(run);
         execution.changed.notify_one();
+        Ok(super::outcome(
+            serde_json::to_value(summary)?,
+            BackendStateUpdate::Unchanged,
+            super::private_scope(ctx),
+        ))
+    }
+
+    async fn control_run_ownerless(
+        &self,
+        ctx: &BackendContext<'_>,
+        method: &str,
+        input: RunControlInput,
+    ) -> Result<BackendOutcome, RuntimeError> {
+        let scope = orchestration_scope(ctx.caller);
+        let store = cozo(ctx.runtime).map_err(RuntimeError::before_effect)?;
+        let run = sync_run_from_core(&store, ctx.runtime.core(), &scope, &input.run_id)
+            .map_err(RuntimeError::before_effect)?
+            .ok_or_else(|| {
+                RuntimeError::before_effect(anyhow::anyhow!("workflow run does not exist"))
+            })?;
+        if run.spec.requestor != run_scope(ctx.caller) {
+            return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                "run belongs to another verified scope"
+            )));
+        }
+        ctx.caller
+            .authority
+            .revalidate()
+            .await
+            .map_err(|error| RuntimeError::denied(error.to_string()))?;
+        let (next, next_reason) =
+            control_next_status(method, &run, input.force, false)?;
+        let previous_revision = run.revision;
+        let mut candidate = run.clone();
+        candidate.status = next;
+        if let Some(reason) = next_reason {
+            candidate.reason = Some(reason);
+        }
+        candidate.revision = candidate.revision.checked_add(1).ok_or_else(|| {
+            RuntimeError::before_effect(anyhow::anyhow!("run revision exhausted"))
+        })?;
+        candidate.updated_at = now_rfc3339();
+        let ready_nodes = compute_ready_nodes(&candidate);
+        candidate.ready_nodes = ready_nodes;
+        let writer = ctx
+            .runtime
+            .core()
+            .orchestration_writer(ctx.operation, DOMAIN, &format!("run:{}", candidate.run_id))
+            .map_err(RuntimeError::before_effect)?;
+        ctx.runtime
+            .core()
+            .orchestration_cas(
+                &writer,
+                Some(previous_revision),
+                serde_json::to_value(&candidate)?,
+            )
+            .map_err(RuntimeError::before_effect)?;
+        if let Err(error) = mirror_run(&store, &scope, &candidate) {
+            tracing::warn!(run_id = %candidate.run_id, %error, "ownerless workflow control Cozo mirror failed");
+        }
+        let status_text = enum_text(&candidate.status).unwrap_or_else(|_| "unknown".into());
+        let detail = WorkflowActivityDetail {
+            reason: candidate.reason.clone(),
+            outcome: Some(status_text.clone()),
+            ..WorkflowActivityDetail::default()
+        };
+        let _ = append_activity(
+            &store,
+            &scope,
+            &candidate.pins.workflow_id,
+            &candidate.run_id,
+            None,
+            None,
+            "run.control",
+            &status_text,
+            None,
+            None,
+            &detail,
+            &candidate.updated_at,
+        );
+        let pending = pending_checkpoint_count(ctx, &candidate.run_id)?;
+        let summary = run_summary(&candidate, pending, false);
         Ok(super::outcome(
             serde_json::to_value(summary)?,
             BackendStateUpdate::Unchanged,
@@ -3445,6 +3561,11 @@ impl Workflows {
             &input.decision,
             og::CheckpointDecision::Cancel | og::CheckpointDecision::Reject
         );
+        if self.inner.shutting_down.load(Ordering::Acquire) {
+            return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                "workflow controller is shutting down; checkpoint consumption refused"
+            )));
+        }
         let shared_store = cozo(ctx.runtime).map_err(RuntimeError::before_effect)?;
         let shared_slot = if cancelled {
             SlotGuard::none()
@@ -3456,6 +3577,21 @@ impl Workflows {
                 RUN_AGENT_SLOT_TTL_SECONDS,
             )
             .map_err(RuntimeError::before_effect)?
+        };
+        let execution_slot = if cancelled {
+            None
+        } else {
+            Some(
+                self.inner
+                    .slots
+                    .clone()
+                    .try_acquire_owned()
+                    .map_err(|_| {
+                        RuntimeError::before_effect(anyhow::anyhow!(
+                            "workflow execution capacity exhausted before checkpoint consumption"
+                        ))
+                    })?,
+            )
         };
         let cp_writer = core
             .orchestration_writer(ctx.operation, DOMAIN, &checkpoint_key)
@@ -3620,16 +3756,6 @@ impl Workflows {
                 super::private_scope(ctx),
             ));
         }
-        let _slot = self
-            .inner
-            .slots
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| {
-                RuntimeError::before_effect(anyhow::anyhow!(
-                    "workflow execution capacity exhausted"
-                ))
-            })?;
         let execution = Arc::new(RunExecution {
             run: Mutex::new(run.clone()),
             caller: ctx.caller.for_background(),
@@ -3638,7 +3764,11 @@ impl Workflows {
             available: AtomicBool::new(true),
             changed: Notify::new(),
             single: None,
-            _slot,
+            _slot: execution_slot.ok_or_else(|| {
+                RuntimeError::before_effect(anyhow::anyhow!(
+                    "workflow execution capacity unavailable after checkpoint consumption"
+                ))
+            })?,
             _shared_slot: shared_slot,
         });
         let pending = pending_checkpoint_count(ctx, &run.run_id)?;
@@ -3681,6 +3811,24 @@ impl Workflows {
                 )));
             }
         }
+        if let Some(after_run_id) = &input.after_run_id {
+            if after_run_id.is_empty()
+                || after_run_id.contains(':')
+                || after_run_id.len() > 256
+            {
+                return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                    "invalid workflow activity cursor run ID"
+                )));
+            }
+        }
+        if input.after_sequence.is_some()
+            && input.run_id.is_none()
+            && input.after_run_id.is_none()
+        {
+            return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                "workflow activity page cursor requires run_id or after_run_id"
+            )));
+        }
         let limit = input.limit.unwrap_or(64).clamp(1, 256) as usize;
         let scope = orchestration_scope(ctx.caller);
         let store = cozo(ctx.runtime).map_err(RuntimeError::before_effect)?;
@@ -3722,6 +3870,7 @@ impl Workflows {
                 &scope,
                 input.run_id.as_deref(),
                 input.workflow_id.as_deref(),
+                input.after_run_id.as_deref(),
                 input.after_sequence,
                 fetch,
             )
@@ -3733,6 +3882,11 @@ impl Workflows {
             .map(activity_entry)
             .collect::<Result<Vec<_>>>()
             .map_err(RuntimeError::before_effect)?;
+        let next_run_id = if truncated {
+            activity.last().map(|entry| entry.run_id.clone())
+        } else {
+            None
+        };
         let next_sequence = if truncated {
             activity.last().map(|entry| entry.sequence.saturating_add(1))
         } else {
@@ -3741,6 +3895,7 @@ impl Workflows {
         let result = WorkflowActivityPage {
             outcome: WorkflowMethodOutcome::Available,
             activity,
+            next_run_id,
             next_sequence,
             truncated,
             reason: None,
@@ -3779,6 +3934,7 @@ impl Workflows {
             .list_workflow_activity(
                 &scope,
                 Some(&input.run_id),
+                None,
                 None,
                 Some(input.sequence.saturating_sub(1)),
                 1,
@@ -4932,7 +5088,7 @@ async fn persist_run(
     execution: &Arc<RunExecution>,
     current: &mut og::WorkflowRun,
     mut candidate: og::WorkflowRun,
-    in_flight_safe: bool,
+    _in_flight_safe: bool,
 ) -> Result<()> {
     let ready_nodes = compute_ready_nodes(&candidate);
     candidate.ready_nodes = ready_nodes;
@@ -4945,15 +5101,10 @@ async fn persist_run(
         bail!("workflow run record exceeds capacity");
     }
     let previous = current.revision;
-    let result = if in_flight_safe {
-        runtime
-            .core()
-            .orchestration_cas(&writer, Some(previous), value)
-    } else {
-        runtime
-            .core()
-            .orchestration_cas(&writer, Some(previous), value)
-    };
+    // Core CAS is always revision-fenced; there is no weaker in-flight form.
+    let result = runtime
+        .core()
+        .orchestration_cas(&writer, Some(previous), value);
     match result {
         Ok(_) => {
             let status_text =
@@ -5441,7 +5592,14 @@ fn run_summary(
     pending_checkpoints: u32,
     owned: bool,
 ) -> WorkflowRunSummaryOutput {
-    let interrupted = !owned && !run.status.terminal();
+    // NeedsReview/Paused and pending checkpoint gates are durable, ownerless
+    // continuation states: they are truthful states, not lost-owner interrupts.
+    let durable_ownerless_state = matches!(
+        run.status,
+        og::WorkflowRunStatus::NeedsReview | og::WorkflowRunStatus::Paused
+    ) || pending_checkpoints > 0;
+    let interrupted =
+        !owned && !run.status.terminal() && !durable_ownerless_state;
     let status = if interrupted {
         og::WorkflowRunStatus::Interrupted
     } else {
@@ -5545,6 +5703,69 @@ fn ready_node_details(run: &og::WorkflowRun) -> Vec<ReadyWorkflowNode> {
             })
         })
         .collect()
+}
+
+fn control_next_status(
+    method: &str,
+    run: &og::WorkflowRun,
+    _force: bool,
+    owned: bool,
+) -> Result<(og::WorkflowRunStatus, Option<String>), RuntimeError> {
+    if run.status.terminal() {
+        return Err(RuntimeError::before_effect(anyhow::anyhow!(
+            "workflow run is terminal"
+        )));
+    }
+    let in_flight = run
+        .tasks
+        .iter()
+        .any(|task| matches!(task.status, og::TaskStatus::Running | og::TaskStatus::Leased));
+    match method {
+        "pause_workflow_run" => {
+            if run.status == og::WorkflowRunStatus::Paused {
+                Ok((og::WorkflowRunStatus::Paused, None))
+            } else if in_flight {
+                Ok((og::WorkflowRunStatus::PauseRequested, None))
+            } else {
+                Ok((og::WorkflowRunStatus::Paused, None))
+            }
+        }
+        "resume_workflow_run" => {
+            if matches!(
+                run.status,
+                og::WorkflowRunStatus::Paused | og::WorkflowRunStatus::PauseRequested
+            ) {
+                if owned {
+                    Ok((og::WorkflowRunStatus::Queued, None))
+                } else {
+                    Ok((
+                        og::WorkflowRunStatus::NeedsReview,
+                        Some(
+                            "resumed ownerless run; awaiting explicit run_workflow_node or checkpoint continuation"
+                                .into(),
+                        ),
+                    ))
+                }
+            } else {
+                Err(RuntimeError::before_effect(anyhow::anyhow!(
+                    "run is not paused"
+                )))
+            }
+        }
+        "cancel_workflow_run" => {
+            if in_flight {
+                Ok((og::WorkflowRunStatus::CancelRequested, None))
+            } else {
+                Ok((
+                    og::WorkflowRunStatus::Cancelled,
+                    Some(
+                        "cancelled by verified control; effects are not undone".into(),
+                    ),
+                ))
+            }
+        }
+        _ => Err(RuntimeError::unsupported("unknown run control")),
+    }
 }
 
 fn pending_checkpoint_count(
@@ -5659,6 +5880,11 @@ impl Workflows {
             .revalidate()
             .await
             .map_err(|error| RuntimeError::denied(error.to_string()))?;
+        if self.inner.shutting_down.load(Ordering::Acquire) {
+            return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                "workflow controller is shutting down; legacy run admission refused"
+            )));
+        }
         let persist = row.clone();
         let authority = ctx.caller.authority.clone();
         let handle = tokio::runtime::Handle::current();
@@ -5818,6 +6044,11 @@ impl Workflows {
             let notified = execution.changed.notified();
             let row = execution.row.lock().await;
             if terminal(&row.status) {
+                break;
+            }
+            if self.inner.shutting_down.load(Ordering::Acquire) {
+                // Preserve the durable phase for reconciliation; never start a
+                // new step after shutdown admission has closed.
                 break;
             }
             if row.status == "paused" {

@@ -1691,6 +1691,7 @@ impl CozoGraphShuttle {
         scope: &OrchestrationScope,
         run_id: Option<&str>,
         workflow_id: Option<&str>,
+        after_run_id: Option<&str>,
         after_sequence: Option<u64>,
         limit: usize,
     ) -> Result<Vec<WorkflowActivityRow>, CozoError> {
@@ -1702,13 +1703,29 @@ impl CozoGraphShuttle {
         if let Some(workflow_id) = workflow_id {
             validate_text("workflow id", workflow_id, 256)?;
         }
+        if let Some(after_run_id) = after_run_id {
+            validate_text("activity run cursor", after_run_id, 512)?;
+        }
+        let cursor_run = match (after_run_id, after_sequence) {
+            (None, None) => None,
+            (Some(cursor), sequence) => Some((cursor, sequence.unwrap_or(0))),
+            (None, Some(sequence)) => {
+                if run_id.is_none() {
+                    return Err(err(
+                        "workflow activity pagination requires after_run_id or an exact run_id",
+                    ));
+                }
+                Some((run_id.unwrap_or(""), sequence))
+            }
+        };
         let _guard = self
             .runtime_document_transaction
             .lock()
             .map_err(|_| err("orchestration owner poisoned"))?;
         self.runtime_document_preflight()?;
         let mut p = scope_params(scope);
-        p["after"] = serde_json::json!(after_sequence.unwrap_or(0));
+        p["after"] = serde_json::json!(cursor_run.map(|(_, sequence)| sequence).unwrap_or(0));
+        p["after_run"] = serde_json::json!(cursor_run.map(|(run, _)| run).unwrap_or(""));
         p["run"] = serde_json::json!(run_id);
         p["workflow"] = serde_json::json!(workflow_id);
         let run_filter = if run_id.is_some() {
@@ -1721,13 +1738,49 @@ impl CozoGraphShuttle {
         } else {
             ""
         };
-        let result = self.run_query(
-            &format!(
-                "?[run_id, sequence, workflow_id, task_id, node_id, kind, status, operation_id, receipt_ref_json, detail_json, created_at] := *workflow_activity{{principal_id, session_id, session_genesis, run_id, sequence, workflow_id, task_id, node_id, kind, status, operation_id, receipt_ref_json, detail_json, created_at}}, principal_id = $principal, session_id = $session, session_genesis = $genesis, sequence > $after{run_filter}{workflow_filter} :order sequence :limit {limit}"
-            ),
-            Some(p),
-        )?;
-        rows(result)?
+        let selected = if cursor_run.is_some() && run_id.is_none() {
+            let same_run = self.run_query(
+                &format!(
+                    "?[run_id, sequence, workflow_id, task_id, node_id, kind, status, operation_id, receipt_ref_json, detail_json, created_at] := *workflow_activity{{principal_id, session_id, session_genesis, run_id, sequence, workflow_id, task_id, node_id, kind, status, operation_id, receipt_ref_json, detail_json, created_at}}, principal_id = $principal, session_id = $session, session_genesis = $genesis, run_id = $after_run, sequence > $after{workflow_filter} :order sequence :limit {limit}"
+                ),
+                Some(p.clone()),
+            )?;
+            let later_runs = self.run_query(
+                &format!(
+                    "?[run_id, sequence, workflow_id, task_id, node_id, kind, status, operation_id, receipt_ref_json, detail_json, created_at] := *workflow_activity{{principal_id, session_id, session_genesis, run_id, sequence, workflow_id, task_id, node_id, kind, status, operation_id, receipt_ref_json, detail_json, created_at}}, principal_id = $principal, session_id = $session, session_genesis = $genesis, run_id > $after_run{workflow_filter} :order run_id, sequence :limit {limit}"
+                ),
+                Some(p),
+            )?;
+            let mut merged = rows(same_run)?;
+            merged.extend(rows(later_runs)?);
+            merged.sort_by(|left, right| {
+                let left_key = (
+                    left.get("run_id").and_then(Value::as_str).unwrap_or(""),
+                    left.get("sequence").and_then(Value::as_u64).unwrap_or(0),
+                );
+                let right_key = (
+                    right.get("run_id").and_then(Value::as_str).unwrap_or(""),
+                    right.get("sequence").and_then(Value::as_u64).unwrap_or(0),
+                );
+                left_key.cmp(&right_key)
+            });
+            merged.truncate(limit);
+            merged
+        } else {
+            let after_filter = if cursor_run.is_some() {
+                ", sequence > $after"
+            } else {
+                ""
+            };
+            let result = self.run_query(
+                &format!(
+                    "?[run_id, sequence, workflow_id, task_id, node_id, kind, status, operation_id, receipt_ref_json, detail_json, created_at] := *workflow_activity{{principal_id, session_id, session_genesis, run_id, sequence, workflow_id, task_id, node_id, kind, status, operation_id, receipt_ref_json, detail_json, created_at}}, principal_id = $principal, session_id = $session, session_genesis = $genesis{run_filter}{workflow_filter}{after_filter} :order run_id, sequence :limit {limit}"
+                ),
+                Some(p),
+            )?;
+            rows(result)?
+        };
+        selected
             .iter()
             .map(|row| from_activity_row(scope, row))
             .collect()
@@ -1782,6 +1835,27 @@ impl CozoGraphShuttle {
             remaining: ORCHESTRATION_ROOT_BUDGET_MAX.saturating_sub(total),
             per_domain,
         }))
+    }
+
+    /// Execute fixed parameterized writes in one Cozo multi-transaction so a
+    /// failure partway through budget accounting leaves no partial row updates.
+    fn transact_orchestration_writes(
+        &self,
+        writes: &[(&str, Value)],
+    ) -> Result<(), CozoError> {
+        let txn = self.db.multi_transaction(true);
+        for (query, params) in writes {
+            if let Err(error) =
+                txn.run_script(query, json_obj_to_params(params.clone()))
+            {
+                let _ = txn.abort();
+                return Err(err(format!(
+                    "orchestration transaction failed: {error}"
+                )));
+            }
+        }
+        txn.commit()
+            .map_err(|error| err(format!("orchestration transaction commit failed: {error}")))
     }
 
     pub fn get_orchestration_budget(
@@ -1903,47 +1977,39 @@ impl CozoGraphShuttle {
             ),
             None => (0, 0, 0, 0, 0),
         };
-        let write = |this: &Self| -> Result<(), CozoError> {
-            this.run_query(
+        let mut root_params = scope_params(scope);
+        root_params["root"] = serde_json::json!(root_id);
+        root_params["committed"] = serde_json::json!(committed);
+        root_params["reserved"] = serde_json::json!(reserved_after);
+        root_params["created"] = serde_json::json!(created_at);
+        root_params["updated"] = serde_json::json!(now);
+        let mut domain_params = dom;
+        domain_params["asks"] = serde_json::json!(d_asks.saturating_add(asks));
+        domain_params["tasks"] = serde_json::json!(d_tasks.saturating_add(tasks));
+        domain_params["nodes"] = serde_json::json!(d_nodes.saturating_add(nodes));
+        domain_params["committed"] = serde_json::json!(d_committed);
+        domain_params["reserved"] = serde_json::json!(d_reserved.saturating_add(requested));
+        let mut reservation_params = p;
+        reservation_params["domain"] = serde_json::json!(domain);
+        reservation_params["asks"] = serde_json::json!(asks);
+        reservation_params["tasks"] = serde_json::json!(tasks);
+        reservation_params["nodes"] = serde_json::json!(nodes);
+        reservation_params["created"] = serde_json::json!(now);
+        reservation_params["updated"] = serde_json::json!(now);
+        self.transact_orchestration_writes(&[
+            (
                 "?[principal_id, session_id, session_genesis, root_id, committed, reserved, created_at, updated_at] <- [[$principal, $session, $genesis, $root, $committed, $reserved, $created, $updated]] :put orchestration_budget_roots {principal_id, session_id, session_genesis, root_id => committed, reserved, created_at, updated_at}",
-                Some({
-                    let mut q = scope_params(scope);
-                    q["root"] = serde_json::json!(root_id);
-                    q["committed"] = serde_json::json!(committed);
-                    q["reserved"] = serde_json::json!(reserved_after);
-                    q["created"] = serde_json::json!(created_at);
-                    q["updated"] = serde_json::json!(now);
-                    q
-                }),
-            )?;
-            this.run_query(
+                root_params,
+            ),
+            (
                 "?[principal_id, session_id, session_genesis, root_id, domain, asks, tasks, nodes, committed, reserved] <- [[$principal, $session, $genesis, $root, $domain, $asks, $tasks, $nodes, $committed, $reserved]] :put orchestration_budget_domains {principal_id, session_id, session_genesis, root_id, domain => asks, tasks, nodes, committed, reserved}",
-                Some({
-                    let mut q = dom.clone();
-                    q["asks"] = serde_json::json!(d_asks.saturating_add(asks));
-                    q["tasks"] = serde_json::json!(d_tasks.saturating_add(tasks));
-                    q["nodes"] = serde_json::json!(d_nodes.saturating_add(nodes));
-                    q["committed"] = serde_json::json!(d_committed);
-                    q["reserved"] = serde_json::json!(d_reserved.saturating_add(requested));
-                    q
-                }),
-            )?;
-            this.run_query(
+                domain_params,
+            ),
+            (
                 "?[principal_id, session_id, session_genesis, root_id, reservation_id, domain, asks, tasks, nodes, status, created_at, updated_at] <- [[$principal, $session, $genesis, $root, $reservation, $domain, $asks, $tasks, $nodes, 'reserved', $created, $updated]] :put orchestration_budget_reservations {principal_id, session_id, session_genesis, root_id, reservation_id => domain, asks, tasks, nodes, status, created_at, updated_at}",
-                Some({
-                    let mut q = p.clone();
-                    q["domain"] = serde_json::json!(domain);
-                    q["asks"] = serde_json::json!(asks);
-                    q["tasks"] = serde_json::json!(tasks);
-                    q["nodes"] = serde_json::json!(nodes);
-                    q["created"] = serde_json::json!(now);
-                    q["updated"] = serde_json::json!(now);
-                    q
-                }),
-            )?;
-            Ok(())
-        };
-        write(self)?;
+                reservation_params,
+            ),
+        ])?;
         self.sync_runtime_document_store()?;
         Ok(RootBudgetReservation {
             reservation_id: reservation_id.to_owned(),
@@ -1993,6 +2059,9 @@ impl CozoGraphShuttle {
             .checked_add(tasks)
             .and_then(|v| v.checked_add(nodes))
             .ok_or_else(|| err("orchestration root budget overflow"))?;
+        if requested == 0 {
+            return Err(err("orchestration budget reservation is empty"));
+        }
         let status = text(row, "status")?;
         if status == "released" {
             return Err(err("released orchestration budget reservation cannot be committed"));
@@ -2050,44 +2119,40 @@ impl CozoGraphShuttle {
         if d_reserved < requested {
             return Err(err("orchestration budget domain accounting mismatch"));
         }
-        self.run_query(
-            "?[principal_id, session_id, session_genesis, root_id, committed, reserved, created_at, updated_at] <- [[$principal, $session, $genesis, $root, $committed, $reserved, $created, $updated]] :put orchestration_budget_roots {principal_id, session_id, session_genesis, root_id => committed, reserved, created_at, updated_at}",
-            Some({
-                let mut q = scope_params(scope);
-                q["root"] = serde_json::json!(root_id);
-                q["committed"] = serde_json::json!(committed_after);
-                q["reserved"] = serde_json::json!(reserved_after);
-                q["created"] = serde_json::json!(text(root, "created_at")?);
-                q["updated"] = serde_json::json!(now);
-                q
-            }),
-        )?;
-        self.run_query(
-            "?[principal_id, session_id, session_genesis, root_id, domain, asks, tasks, nodes, committed, reserved] <- [[$principal, $session, $genesis, $root, $domain, $asks, $tasks, $nodes, $committed, $reserved]] :put orchestration_budget_domains {principal_id, session_id, session_genesis, root_id, domain => asks, tasks, nodes, committed, reserved}",
-            Some({
-                let mut q = dom;
-                q["asks"] = serde_json::json!(d_asks);
-                q["tasks"] = serde_json::json!(d_tasks);
-                q["nodes"] = serde_json::json!(d_nodes);
-                q["committed"] = serde_json::json!(d_committed.saturating_add(requested));
-                q["reserved"] = serde_json::json!(d_reserved - requested);
-                q
-            }),
-        )?;
-        self.run_query(
-            "?[principal_id, session_id, session_genesis, root_id, reservation_id, domain, asks, tasks, nodes, status, created_at, updated_at] <- [[$principal, $session, $genesis, $root, $reservation, $domain, $asks, $tasks, $nodes, $status, $created_at, $updated_at]] :put orchestration_budget_reservations {principal_id, session_id, session_genesis, root_id, reservation_id => domain, asks, tasks, nodes, status, created_at, updated_at}",
-            Some({
-                let mut q = p.clone();
-                q["domain"] = serde_json::json!(domain);
-                q["asks"] = serde_json::json!(asks);
-                q["tasks"] = serde_json::json!(tasks);
-                q["nodes"] = serde_json::json!(nodes);
-                q["status"] = serde_json::json!("committed");
-                q["created_at"] = serde_json::json!(created_at);
-                q["updated_at"] = serde_json::json!(now);
-                q
-            }),
-        )?;
+        let mut root_params = scope_params(scope);
+        root_params["root"] = serde_json::json!(root_id);
+        root_params["committed"] = serde_json::json!(committed_after);
+        root_params["reserved"] = serde_json::json!(reserved_after);
+        root_params["created"] = serde_json::json!(text(root, "created_at")?);
+        root_params["updated"] = serde_json::json!(now);
+        let mut domain_params = dom;
+        domain_params["asks"] = serde_json::json!(d_asks);
+        domain_params["tasks"] = serde_json::json!(d_tasks);
+        domain_params["nodes"] = serde_json::json!(d_nodes);
+        domain_params["committed"] = serde_json::json!(d_committed.saturating_add(requested));
+        domain_params["reserved"] = serde_json::json!(d_reserved - requested);
+        let mut reservation_params = p;
+        reservation_params["domain"] = serde_json::json!(domain);
+        reservation_params["asks"] = serde_json::json!(asks);
+        reservation_params["tasks"] = serde_json::json!(tasks);
+        reservation_params["nodes"] = serde_json::json!(nodes);
+        reservation_params["status"] = serde_json::json!("committed");
+        reservation_params["created_at"] = serde_json::json!(created_at);
+        reservation_params["updated_at"] = serde_json::json!(now);
+        self.transact_orchestration_writes(&[
+            (
+                "?[principal_id, session_id, session_genesis, root_id, committed, reserved, created_at, updated_at] <- [[$principal, $session, $genesis, $root, $committed, $reserved, $created, $updated]] :put orchestration_budget_roots {principal_id, session_id, session_genesis, root_id => committed, reserved, created_at, updated_at}",
+                root_params,
+            ),
+            (
+                "?[principal_id, session_id, session_genesis, root_id, domain, asks, tasks, nodes, committed, reserved] <- [[$principal, $session, $genesis, $root, $domain, $asks, $tasks, $nodes, $committed, $reserved]] :put orchestration_budget_domains {principal_id, session_id, session_genesis, root_id, domain => asks, tasks, nodes, committed, reserved}",
+                domain_params,
+            ),
+            (
+                "?[principal_id, session_id, session_genesis, root_id, reservation_id, domain, asks, tasks, nodes, status, created_at, updated_at] <- [[$principal, $session, $genesis, $root, $reservation, $domain, $asks, $tasks, $nodes, $status, $created_at, $updated_at]] :put orchestration_budget_reservations {principal_id, session_id, session_genesis, root_id, reservation_id => domain, asks, tasks, nodes, status, created_at, updated_at}",
+                reservation_params,
+            ),
+        ])?;
         self.sync_runtime_document_store()?;
         Ok(RootBudgetReservation {
             reservation_id: reservation_id.to_owned(),
@@ -2122,12 +2187,24 @@ impl CozoGraphShuttle {
         p["root"] = serde_json::json!(root_id);
         p["reservation"] = serde_json::json!(reservation_id);
         let existing = rows(self.run_query(
-            "?[domain, asks, tasks, nodes, status] := *orchestration_budget_reservations{principal_id, session_id, session_genesis, root_id, reservation_id, domain, asks, tasks, nodes, status}, principal_id = $principal, session_id = $session, session_genesis = $genesis, root_id = $root, reservation_id = $reservation :limit 1",
+            "?[domain, asks, tasks, nodes, status, created_at] := *orchestration_budget_reservations{principal_id, session_id, session_genesis, root_id, reservation_id, domain, asks, tasks, nodes, status, created_at}, principal_id = $principal, session_id = $session, session_genesis = $genesis, root_id = $root, reservation_id = $reservation :limit 1",
             Some(p.clone()),
         )?)?;
         let Some(row) = existing.first() else {
             return Err(err("orchestration budget reservation does not exist"));
         };
+        let domain = text(row, "domain")?;
+        let asks = integer(row, "asks")? as u32;
+        let tasks = integer(row, "tasks")? as u32;
+        let nodes = integer(row, "nodes")? as u32;
+        let requested = asks
+            .checked_add(tasks)
+            .and_then(|v| v.checked_add(nodes))
+            .ok_or_else(|| err("orchestration root budget overflow"))?;
+        if requested == 0 {
+            return Err(err("orchestration budget reservation is empty"));
+        }
+        let reservation_created_at = text(row, "created_at")?;
         let status = text(row, "status")?;
         if status == "released" {
             return self
@@ -2137,14 +2214,6 @@ impl CozoGraphShuttle {
         if status != "reserved" {
             return Err(err("committed or dispatched orchestration budget cannot be released"));
         }
-        let domain = text(row, "domain")?;
-        let asks = integer(row, "asks")? as u32;
-        let tasks = integer(row, "tasks")? as u32;
-        let nodes = integer(row, "nodes")? as u32;
-        let requested = asks
-            .checked_add(tasks)
-            .and_then(|v| v.checked_add(nodes))
-            .ok_or_else(|| err("orchestration root budget overflow"))?;
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
         let root = rows(self.run_query(
             "?[committed, reserved, created_at] := *orchestration_budget_roots{principal_id, session_id, session_genesis, root_id, committed, reserved, created_at}, principal_id = $principal, session_id = $session, session_genesis = $genesis, root_id = $root :limit 1",
@@ -2177,44 +2246,40 @@ impl CozoGraphShuttle {
         if d_reserved < requested || d_asks < asks || d_tasks < tasks || d_nodes < nodes {
             return Err(err("orchestration budget domain accounting mismatch"));
         }
-        self.run_query(
-            "?[principal_id, session_id, session_genesis, root_id, committed, reserved, created_at, updated_at] <- [[$principal, $session, $genesis, $root, $committed, $reserved, $created, $updated]] :put orchestration_budget_roots {principal_id, session_id, session_genesis, root_id => committed, reserved, created_at, updated_at}",
-            Some({
-                let mut q = scope_params(scope);
-                q["root"] = serde_json::json!(root_id);
-                q["committed"] = serde_json::json!(committed);
-                q["reserved"] = serde_json::json!(reserved_after);
-                q["created"] = serde_json::json!(text(root, "created_at")?);
-                q["updated"] = serde_json::json!(now);
-                q
-            }),
-        )?;
-        self.run_query(
-            "?[principal_id, session_id, session_genesis, root_id, domain, asks, tasks, nodes, committed, reserved] <- [[$principal, $session, $genesis, $root, $domain, $asks, $tasks, $nodes, $committed, $reserved]] :put orchestration_budget_domains {principal_id, session_id, session_genesis, root_id, domain => asks, tasks, nodes, committed, reserved}",
-            Some({
-                let mut q = dom;
-                q["asks"] = serde_json::json!(d_asks - asks);
-                q["tasks"] = serde_json::json!(d_tasks - tasks);
-                q["nodes"] = serde_json::json!(d_nodes - nodes);
-                q["committed"] = serde_json::json!(d_committed);
-                q["reserved"] = serde_json::json!(d_reserved - requested);
-                q
-            }),
-        )?;
-        self.run_query(
-            "?[principal_id, session_id, session_genesis, root_id, reservation_id, domain, asks, tasks, nodes, status, created_at, updated_at] <- [[$principal, $session, $genesis, $root, $reservation, $domain, $asks, $tasks, $nodes, $status, $created_at, $updated_at]] :put orchestration_budget_reservations {principal_id, session_id, session_genesis, root_id, reservation_id => domain, asks, tasks, nodes, status, created_at, updated_at}",
-            Some({
-                let mut q = p.clone();
-                q["domain"] = serde_json::json!(domain);
-                q["asks"] = serde_json::json!(asks);
-                q["tasks"] = serde_json::json!(tasks);
-                q["nodes"] = serde_json::json!(nodes);
-                q["status"] = serde_json::json!("released");
-                q["created_at"] = serde_json::json!(text(root, "created_at")?);
-                q["updated_at"] = serde_json::json!(now);
-                q
-            }),
-        )?;
+        let mut root_params = scope_params(scope);
+        root_params["root"] = serde_json::json!(root_id);
+        root_params["committed"] = serde_json::json!(committed);
+        root_params["reserved"] = serde_json::json!(reserved_after);
+        root_params["created"] = serde_json::json!(text(root, "created_at")?);
+        root_params["updated"] = serde_json::json!(now);
+        let mut domain_params = dom;
+        domain_params["asks"] = serde_json::json!(d_asks - asks);
+        domain_params["tasks"] = serde_json::json!(d_tasks - tasks);
+        domain_params["nodes"] = serde_json::json!(d_nodes - nodes);
+        domain_params["committed"] = serde_json::json!(d_committed);
+        domain_params["reserved"] = serde_json::json!(d_reserved - requested);
+        let mut reservation_params = p;
+        reservation_params["domain"] = serde_json::json!(domain);
+        reservation_params["asks"] = serde_json::json!(asks);
+        reservation_params["tasks"] = serde_json::json!(tasks);
+        reservation_params["nodes"] = serde_json::json!(nodes);
+        reservation_params["status"] = serde_json::json!("released");
+        reservation_params["created_at"] = serde_json::json!(reservation_created_at);
+        reservation_params["updated_at"] = serde_json::json!(now);
+        self.transact_orchestration_writes(&[
+            (
+                "?[principal_id, session_id, session_genesis, root_id, committed, reserved, created_at, updated_at] <- [[$principal, $session, $genesis, $root, $committed, $reserved, $created, $updated]] :put orchestration_budget_roots {principal_id, session_id, session_genesis, root_id => committed, reserved, created_at, updated_at}",
+                root_params,
+            ),
+            (
+                "?[principal_id, session_id, session_genesis, root_id, domain, asks, tasks, nodes, committed, reserved] <- [[$principal, $session, $genesis, $root, $domain, $asks, $tasks, $nodes, $committed, $reserved]] :put orchestration_budget_domains {principal_id, session_id, session_genesis, root_id, domain => asks, tasks, nodes, committed, reserved}",
+                domain_params,
+            ),
+            (
+                "?[principal_id, session_id, session_genesis, root_id, reservation_id, domain, asks, tasks, nodes, status, created_at, updated_at] <- [[$principal, $session, $genesis, $root, $reservation, $domain, $asks, $tasks, $nodes, $status, $created_at, $updated_at]] :put orchestration_budget_reservations {principal_id, session_id, session_genesis, root_id, reservation_id => domain, asks, tasks, nodes, status, created_at, updated_at}",
+                reservation_params,
+            ),
+        ])?;
         self.sync_runtime_document_store()?;
         self.budget_view_locked(scope, root_id)?
             .ok_or_else(|| err("orchestration root budget disappeared"))

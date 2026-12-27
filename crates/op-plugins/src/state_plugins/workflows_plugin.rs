@@ -363,6 +363,9 @@ pub struct WorkflowActivityInput {
     pub run_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workflow_id: Option<String>,
+    /// Stable composite cursor run id; absent for the first page or an exact run_id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_run_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after_sequence: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -381,6 +384,9 @@ pub struct WorkflowActivityPointInput {
 pub struct WorkflowActivityPage {
     pub outcome: WorkflowMethodOutcome,
     pub activity: Vec<WorkflowActivityEntry>,
+    /// Next composite cursor: pass as after_run_id + after_sequence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_run_id: Option<String>,
     pub next_sequence: Option<u64>,
     pub truncated: bool,
     pub reason: Option<String>,

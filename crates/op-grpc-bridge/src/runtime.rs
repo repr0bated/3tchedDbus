@@ -1107,6 +1107,7 @@ impl Runtime {
     /// Wait for admitted native roots and their nested calls without aborting them.
     pub(crate) async fn drain_admitted(&self) {
         self.inner.execution.drain().await;
+        self.workspace().drain_admitted().await;
     }
 
     /// A committed effect is never recast as a before-effect refusal when its

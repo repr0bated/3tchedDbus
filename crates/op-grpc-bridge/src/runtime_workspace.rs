@@ -164,6 +164,10 @@ impl WorkspaceRuntime {
         self.workflows.close_and_drain();
     }
 
+    pub(crate) async fn drain_admitted(&self) {
+        self.workflows.drain().await;
+    }
+
     pub(crate) async fn after_commit(
         &self,
         ctx: &BackendContext<'_>,
