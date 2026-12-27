@@ -2007,7 +2007,16 @@ impl Filesystem for TypedFuse {
         }
         if let Some(state) = self.open_files.get(&fh) {
             let handle = state.lock();
-            if matches!(handle.node.kind, NodeKind::CallFile { .. }) && handle.dirty {
+            // FLUSH runs for every close, including an inherited descriptor
+            // closed by exec. Waiting here can block the bridge that owns the
+            // in-flight call. Only fsync submits a call and waits for its receipt.
+            if matches!(handle.node.kind, NodeKind::CallFile { .. })
+                && (handle.dirty || handle.running)
+            {
+                if handle.node.ino != ino || handle.uid != request.uid() {
+                    reply.error(EACCES);
+                    return;
+                }
                 reply.ok();
                 return;
             }
