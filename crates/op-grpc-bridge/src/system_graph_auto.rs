@@ -128,6 +128,22 @@ async fn refresh_as_chatbot(runtime: &Runtime) -> Result<u64> {
             .await
         {
             Ok(done) => {
+                let sync_operation = Uuid::new_v4();
+                if let Err(error) = runtime
+                    .invoke_container_bound(
+                        &caller.for_system_graph_refresh(sync_operation),
+                        "agents",
+                        "sync_component_owners",
+                        json!({}),
+                        sync_operation,
+                    )
+                    .await
+                {
+                    tracing::warn!(
+                        reason = %error,
+                        "component owner sync after graph refresh did not complete"
+                    );
+                }
                 return Ok(done
                     .result
                     .get("revision")

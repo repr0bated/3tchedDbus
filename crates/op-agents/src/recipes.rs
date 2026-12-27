@@ -301,6 +301,15 @@ fn piece_source_ref(piece: &crate::dynamic::AgentPiece, content_digest: &str) ->
             "1".into(),
             "registry_seed_data",
         ),
+        PieceSource::Component {
+            component_id,
+            locator,
+            digest,
+        } => (
+            format!("component:{component_id}:{locator}"),
+            digest.clone(),
+            "component_source_data_not_instructions",
+        ),
         PieceSource::Historical {
             agent_id,
             path,
@@ -712,6 +721,14 @@ pub struct UtilityFeature {
     pub weight: u32,
     pub direction: FeatureDirection,
 }
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TieBreakPolicy {
+    #[default]
+    RequireReview,
+    MeasuredResults,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UtilityPolicy {
@@ -725,6 +742,9 @@ pub struct UtilityPolicy {
     pub minimum_margin: u64,
     /// A tie requires review; stable IDs order evidence, not arbitrary choices.
     pub ties_require_review: bool,
+    /// Explicit owner alternative: measured results settle a near tie (P6).
+    #[serde(default)]
+    pub tie_break: TieBreakPolicy,
     pub judgment_policy_version: String,
 }
 impl UtilityPolicy {
@@ -734,7 +754,9 @@ impl UtilityPolicy {
             "utility policy lacks owner/version"
         );
         ensure!(
-            !self.features.is_empty() && self.features.len() <= 16 && self.ties_require_review,
+            !self.features.is_empty()
+                && self.features.len() <= 16
+                && (self.ties_require_review || self.tie_break == TieBreakPolicy::MeasuredResults),
             "invalid utility feature/tie policy"
         );
         let mut names = BTreeSet::new();

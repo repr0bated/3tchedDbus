@@ -19,8 +19,8 @@ use std::sync::Arc;
 use op_agents::agent::*;
 use op_agents::orchestration::*;
 use op_agents::recipes::{
-    self, AgentDefinition, ExecutorDelegationRole, OperationBinding, RecipeStatus, RunBudget,
-    SourceRef, UtilityPolicy,
+    self, AgentDefinition, AgentOrigin, ExecutorDelegationRole, OperationBinding, PieceRef,
+    RecipeStatus, RunBudget, SourceRef, UtilityPolicy,
 };
 use op_agents::step::{
     self, FactsBuilder, HostStepPolicy, StepState, StepMessage, STATUS_DONE, STATUS_NEEDS_REVIEW,
@@ -61,6 +61,7 @@ const METHODS: &[&str] = &[
     "resume_checkpoint",
     "list_agent_activity",
     "get_agent_activity",
+    "sync_component_owners",
 ];
 
 pub(crate) fn supports(plugin: &str, method: &str) -> bool {
@@ -235,6 +236,16 @@ impl CheckpointEvidenceOwner for AgentOperationCheckpoint {
             GroundedOutcome::Succeeded
         })
     }
+}
+
+#[derive(Clone)]
+struct LiveComponent {
+    component_id: String,
+    kind: String,
+    digest: String,
+    source_readable: bool,
+    description: String,
+    locator: String,
 }
 
 struct EffectOutcome {
@@ -441,6 +452,60 @@ impl<'a> AgentController<'a> {
                 .and_then(Value::as_str)
                 .map(str::to_owned)
         }))
+    }
+
+    fn deterministic_lead_candidates(
+        &self,
+        scope: &StateScope,
+        intent: &op_agents::recipes::IntentSpec,
+    ) -> Result<Vec<String>, RuntimeError> {
+        let owners = self
+            .core()
+            .orchestration_list(scope, AGENT_DOMAIN, "owner:", None, 256)
+            .map_err(RuntimeError::before_effect)?;
+        let goal = intent.goal.to_ascii_lowercase();
+        let mut candidates = BTreeSet::new();
+        for (key, record) in owners {
+            if record.value.get("retired").and_then(Value::as_bool) == Some(true) {
+                continue;
+            }
+            let component = key.strip_prefix("owner:").unwrap_or(&key);
+            let (kind, name) = component
+                .split_once(':')
+                .unwrap_or(("", component));
+            let name = name.to_ascii_lowercase();
+            let matches = match kind {
+                "crate" => intent.resources.iter().any(|resource| {
+                    resource
+                        .trim_start_matches('/')
+                        .starts_with(&format!("crates/{name}/"))
+                        || resource == &format!("crates/{name}")
+                        || resource == &format!("/srv/git/3tchedDbus/crates/{name}")
+                        || goal.contains(&name)
+                }),
+                "plugin" => goal.contains(&name)
+                    || intent.resources.iter().any(|resource| resource.contains(&name)),
+                "service" => goal.contains(&name)
+                    || intent.resources.iter().any(|resource| resource.contains(&name)),
+                _ => false,
+            };
+            if !matches {
+                continue;
+            }
+            let Some(agent_id) = record.value.get("agent_id").and_then(Value::as_str) else {
+                continue;
+            };
+            let Some(agent) = self.load_agent(scope, agent_id)? else {
+                continue;
+            };
+            if agent.accepts_new_messages()
+                && agent.status == AgentStatus::Active
+                && agent.definition_version > 0
+            {
+                candidates.insert(agent.agent_id);
+            }
+        }
+        Ok(candidates.into_iter().collect())
     }
 
     fn summarize(&self, ws: &WorkstackRecord) -> RunSummary {
@@ -1153,12 +1218,457 @@ impl<'a> AgentController<'a> {
         }
     }
 
+    fn discover_live_components(&self) -> Vec<LiveComponent> {
+        let mut out = Vec::new();
+        for plugin in self.runtime.catalog().plugins() {
+            if plugin.id.is_empty() || plugin.schema_hash.is_empty() {
+                continue;
+            }
+            out.push(LiveComponent {
+                component_id: format!("plugin:{}", plugin.id),
+                kind: "plugin".into(),
+                digest: plugin.schema_hash.clone(),
+                source_readable: plugin.sealed_schema_json.is_some(),
+                description: plugin.description.clone(),
+                locator: format!("sealed:plugin:{}", plugin.id),
+            });
+        }
+        let graph_path =
+            std::path::Path::new("docs/crate-graph/crate-graph.json");
+        if let Ok(text) = std::fs::read_to_string(graph_path) {
+            if let Ok(graph) = serde_json::from_str::<Value>(&text) {
+                if let Some(nodes) = graph.get("nodes").and_then(Value::as_array) {
+                    for node in nodes {
+                        if node.get("label").and_then(Value::as_str) != Some("crate") {
+                            continue;
+                        }
+                        let Some(props) = node.get("props") else { continue };
+                        let Some(path) = props.get("path").and_then(Value::as_str) else {
+                            continue;
+                        };
+                        let name = path
+                            .strip_prefix("crates/")
+                            .or_else(|| path.strip_prefix("./crates/"))
+                            .unwrap_or(path);
+                        if name.is_empty() || name.contains('/') {
+                            continue;
+                        }
+                        let source_readable = std::path::Path::new(path).is_dir();
+                        let digest = if source_readable {
+                            sha256_hex(format!("crate:{path}").as_bytes())
+                        } else {
+                            recipes::digest(&(path, path)).unwrap_or_default()
+                        };
+                        out.push(LiveComponent {
+                            component_id: format!("crate:{name}"),
+                            kind: "crate".into(),
+                            digest,
+                            source_readable,
+                            description: props
+                                .get("description")
+                                .and_then(Value::as_str)
+                                .unwrap_or("Rust crate")
+                                .to_owned(),
+                            locator: path.to_owned(),
+                        });
+                    }
+                }
+            }
+        }
+        if let Ok(entries) = std::fs::read_dir("/etc/service") {
+            let prefixes = [
+                "3tched", "opdbus", "chatbot", "cozo", "browser", "agent", "workflow",
+                "execution",
+            ];
+            let mut services = Vec::new();
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if !prefixes.iter().any(|prefix| name.starts_with(prefix)) {
+                    continue;
+                }
+                let run_path = entry.path().join("run");
+                let Ok(run) = std::fs::read(&run_path) else { continue };
+                let readable = !run.is_empty() && std::str::from_utf8(&run).is_ok();
+                services.push(LiveComponent {
+                    component_id: format!("service:{name}"),
+                    kind: "service".into(),
+                    digest: sha256_hex(&run),
+                    source_readable: readable,
+                    description: format!("runit service {name}"),
+                    locator: run_path.to_string_lossy().into_owned(),
+                });
+            }
+            services.sort_by(|a, b| a.component_id.cmp(&b.component_id));
+            services.truncate(64);
+            out.extend(services);
+        }
+        out.sort_by(|a, b| a.component_id.cmp(&b.component_id));
+        out
+    }
+
+    fn component_specialist_id(component: &LiveComponent) -> String {
+        let mut slug = String::new();
+        for ch in component.component_id.chars() {
+            if ch.is_ascii_alphanumeric() {
+                slug.push(ch.to_ascii_lowercase());
+            } else if !slug.ends_with('_') {
+                slug.push('_');
+            }
+            if slug.len() >= 96 {
+                break;
+            }
+        }
+        slug.trim_matches('_').to_owned()
+    }
+
+    fn create_component_specialist(
+        &self,
+        ctx: &BackendContext<'_>,
+        component: &LiveComponent,
+    ) -> Result<Option<String>, RuntimeError> {
+        if !component.source_readable || component.digest.is_empty() {
+            return Ok(None);
+        }
+        let slug = Self::component_specialist_id(component);
+        if slug.is_empty() {
+            return Ok(None);
+        }
+        let agent_id = format!("component-{slug}");
+        if self.load_agent(&private_scope(ctx), &agent_id)?.is_some() {
+            return Ok(Some(agent_id));
+        }
+        let now = now_ms();
+        let source = SourceRef {
+            source_id: format!("component:{}", component.component_id),
+            revision: component.digest.clone(),
+            content_digest: component.digest.clone(),
+            trust: "system_graph_component_source".into(),
+            access_scope: "catalog_visible".into(),
+        };
+        let piece_digest = sha256_hex(
+            format!("{}:{}", component.component_id, component.digest).as_bytes(),
+        );
+        let mut definition = AgentDefinition {
+            agent_id: agent_id.clone(),
+            version: 1,
+            content_digest: String::new(),
+            name: component.component_id.clone(),
+            purpose: format!(
+                "Lasting specialist for {} component {}: {}",
+                component.kind, component.component_id, component.description
+            ),
+            status: RecipeStatus::Enabled,
+            components: vec![component.component_id.clone()],
+            neighbours: Vec::new(),
+            source_refs: vec![source.clone()],
+            piece_refs: vec![PieceRef {
+                piece_id: format!("component:{}:schema", component.component_id),
+                content_digest: piece_digest,
+                source,
+            }],
+            input_contract: json!({"type": "object"}),
+            output_contract: json!({"type": "object"}),
+            execution_role_id: Some("builder".into()),
+            required_operations: Vec::new(),
+            origin: AgentOrigin::CreatedFor,
+        };
+        definition
+            .seal()
+            .map_err(RuntimeError::before_effect)?;
+        let version = AgentVersion::from_definition(&definition, None, "component ownership");
+        let agent = AgentRecord {
+            agent_id: agent_id.clone(),
+            components: vec![component.component_id.clone()],
+            role: "builder".into(),
+            status: AgentStatus::Active,
+            definition_version: 1,
+            step_digest: None,
+            previous_step_digest: None,
+            revision: 1,
+            results: MeasuredResults::default(),
+            origin: AgentOriginRecord {
+                kind: AgentOrigin::CreatedFor,
+                detail: Some(format!("component:{}", component.kind)),
+            },
+            held_version: None,
+            open_request_count: 0,
+            notes_revision: 0,
+            notes: Vec::new(),
+            next_message_sequence: 1,
+            next_activity_sequence: 1,
+            step_goals: None,
+            last_input_digest: None,
+            last_actions: Vec::new(),
+            updated_at_unix_ms: now,
+        };
+        agent.validate().map_err(RuntimeError::before_effect)?;
+        self.create_agent_bundle(
+            ctx.operation,
+            &agent,
+            &version,
+            Some((
+                &component.component_id,
+                &component.digest,
+                &component.kind,
+                component.source_readable,
+            )),
+        )?;
+        Ok(Some(agent_id))
+    }
+
+    fn enqueue_component_event(
+        &self,
+        ctx: &BackendContext<'_>,
+        agent_id: &str,
+        kind: AgentMessageKind,
+        component: &LiveComponent,
+    ) -> Result<(), RuntimeError> {
+        let scope = private_scope(ctx);
+        let Some(envelope) = self.load_agent_record_envelope(&scope, agent_id)? else {
+            return Ok(());
+        };
+        let mut agent: AgentRecord = serde_json::from_value(envelope.value.clone())
+            .map_err(|e| RuntimeError::before_effect(e.into()))?;
+        let sequence = agent.next_message_sequence;
+        agent.next_message_sequence = sequence
+            .checked_add(1)
+            .ok_or_else(|| refused("message sequence exhausted"))?;
+        agent.revision = agent
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| refused("agent revision exhausted"))?;
+        agent.updated_at_unix_ms = now_ms();
+        let message = MessageRecord {
+            message_id: format!("message:{}:{}", agent.agent_id, sequence),
+            agent_id: agent.agent_id.clone(),
+            sequence,
+            sender: "system".into(),
+            kind,
+            workstack_id: None,
+            root_id: None,
+            budget_share: None,
+            scope: None,
+            evidence_wanted: Vec::new(),
+            text_ref: None,
+            payload: json!({
+                "component_id": component.component_id,
+                "kind": component.kind,
+                "digest": component.digest,
+                "locator": component.locator,
+            }),
+            reply_to: None,
+            receipts: Vec::new(),
+            missing_evidence: Vec::new(),
+            depth: 0,
+            read: false,
+            created_at_unix_ms: now_ms(),
+            revision: 1,
+        };
+        message.validate().map_err(RuntimeError::before_effect)?;
+        let writer = self
+            .core()
+            .orchestration_writer(
+                ctx.operation,
+                AGENT_DOMAIN,
+                &message_key(&message.agent_id, sequence),
+            )
+            .map_err(RuntimeError::before_effect)?;
+        self.core()
+            .orchestration_cas_records(
+                &writer,
+                vec![
+                    OrchestrationRecordUpdate {
+                        key: message_key(&message.agent_id, sequence),
+                        expected_revision: None,
+                        value: serde_json::to_value(&message)
+                            .map_err(|e| RuntimeError::before_effect(e.into()))?,
+                    },
+                    OrchestrationRecordUpdate {
+                        key: agent_key(&agent.agent_id),
+                        expected_revision: Some(envelope.revision),
+                        value: serde_json::to_value(&agent)
+                            .map_err(|e| RuntimeError::before_effect(e.into()))?,
+                    },
+                ],
+            )
+            .map(|_| ())
+            .map_err(RuntimeError::before_effect)
+    }
+
+    pub(crate) async fn sync_component_owners(
+        &self,
+        ctx: &BackendContext<'_>,
+    ) -> Result<BackendOutcome, RuntimeError> {
+        let scope = private_scope(ctx);
+        let live = self.discover_live_components();
+        let existing = self
+            .core()
+            .orchestration_list(&scope, AGENT_DOMAIN, "owner:", None, 256)
+            .map_err(RuntimeError::before_effect)?;
+        let mut output = ComponentSyncOutput {
+            scanned: live.len() as u64,
+            created: 0,
+            changed: 0,
+            retired: 0,
+            skipped_unreadable: 0,
+        };
+        let mut live_ids = BTreeSet::new();
+        for component in &live {
+            live_ids.insert(component.component_id.clone());
+            let owner = existing.iter().find(|(key, _)| {
+                key == &owner_key(&component.component_id)
+            });
+            if let Some((_, record)) = owner {
+                let agent_id = record
+                    .value
+                    .get("agent_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                let old_digest = record
+                    .value
+                    .get("digest")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned();
+                if old_digest != component.digest {
+                    let writer = self
+                        .core()
+                        .orchestration_writer(
+                            ctx.operation,
+                            AGENT_DOMAIN,
+                            &owner_key(&component.component_id),
+                        )
+                        .map_err(RuntimeError::before_effect)?;
+                    self.core()
+                        .orchestration_cas(
+                            &writer,
+                            Some(record.revision),
+                            json!({
+                                "component_id": component.component_id,
+                                "agent_id": agent_id,
+                                "kind": component.kind,
+                                "digest": component.digest,
+                                "source_readable": component.source_readable,
+                                "retired": false,
+                                "pending_handover": false,
+                                "updated_at_unix_ms": now_ms(),
+                            }),
+                        )
+                        .map_err(RuntimeError::before_effect)?;
+                    if !agent_id.is_empty() {
+                        let _ = self.enqueue_component_event(
+                            ctx,
+                            &agent_id,
+                            AgentMessageKind::ComponentChanged,
+                            component,
+                        );
+                    }
+                    output.changed += 1;
+                }
+                continue;
+            }
+            match self.create_component_specialist(ctx, component)? {
+                Some(agent_id) => {
+                    output.created += 1;
+                    let draft = ActivityDraft {
+                        workstack_id: None,
+                        detail: json!({
+                            "component_id": component.component_id,
+                            "agent_id": agent_id,
+                            "digest": component.digest,
+                            "kind": component.kind,
+                        }),
+                        ..ActivityDraft::default()
+                    };
+                    let _ = self.append_activity(
+                        ctx,
+                        &agent_id,
+                        AgentActivityKind::OwnershipChanged,
+                        "owned",
+                        draft,
+                    );
+                }
+                None => output.skipped_unreadable += 1,
+            }
+        }
+        for (key, record) in &existing {
+            let component_id = key.strip_prefix("owner:").unwrap_or(key).to_owned();
+            if live_ids.contains(&component_id)
+                || record.value.get("retired").and_then(Value::as_bool) == Some(true)
+            {
+                continue;
+            }
+            let agent_id = record
+                .value
+                .get("agent_id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned();
+            let writer = self
+                .core()
+                .orchestration_writer(ctx.operation, AGENT_DOMAIN, key)
+                .map_err(RuntimeError::before_effect)?;
+            self.core()
+                .orchestration_cas(
+                    &writer,
+                    Some(record.revision),
+                    json!({
+                        "component_id": component_id,
+                        "agent_id": agent_id,
+                        "kind": record.value.get("kind").cloned().unwrap_or_else(|| json!("unknown")),
+                        "digest": record.value.get("digest").cloned().unwrap_or_else(|| json!("")),
+                        "source_readable": false,
+                        "retired": true,
+                        "pending_handover": true,
+                        "updated_at_unix_ms": now_ms(),
+                    }),
+                )
+                .map_err(RuntimeError::before_effect)?;
+            if !agent_id.is_empty() {
+                let _ = self.enqueue_component_event(
+                    ctx,
+                    &agent_id,
+                    AgentMessageKind::ComponentGone,
+                    &LiveComponent {
+                        component_id: component_id.clone(),
+                        kind: record
+                            .value
+                            .get("kind")
+                            .and_then(Value::as_str)
+                            .unwrap_or("unknown")
+                            .to_owned(),
+                        digest: record
+                            .value
+                            .get("digest")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned(),
+                        source_readable: false,
+                        description: String::new(),
+                        locator: String::new(),
+                    },
+                );
+            }
+            output.retired += 1;
+        }
+        let output = serde_json::to_value(&output)
+            .map_err(|e| RuntimeError::before_effect(e.into()))?;
+        Ok(BackendOutcome {
+            result: output,
+            state: BackendStateUpdate::Unchanged,
+            scope: ctx.caller.private_scope(),
+            additional: Vec::new(),
+            guard: None,
+        })
+    }
+
     fn create_agent_bundle(
         &self,
         operation: &MethodOperation,
         agent: &AgentRecord,
         version: &AgentVersion,
-        component: Option<&str>,
+        component: Option<(&str, &str, &str, bool)>,
     ) -> Result<(), RuntimeError> {
         let writer = self
             .core()
@@ -1178,13 +1688,18 @@ impl<'a> AgentController<'a> {
                     .map_err(|error| RuntimeError::before_effect(error.into()))?,
             },
         ];
-        if let Some(component_id) = component {
+        if let Some((component_id, digest, kind, source_readable)) = component {
             updates.push(OrchestrationRecordUpdate {
                 key: owner_key(component_id),
                 expected_revision: None,
                 value: json!({
                     "component_id": component_id,
                     "agent_id": agent.agent_id,
+                    "kind": kind,
+                    "digest": digest,
+                    "source_readable": source_readable,
+                    "retired": false,
+                    "pending_handover": false,
                     "updated_at_unix_ms": now_ms(),
                 }),
             });
@@ -2397,6 +2912,7 @@ impl<'a> AgentController<'a> {
             minimum_score: policy.minimum_score,
             minimum_margin: policy.minimum_margin,
             ties_require_review: policy.ties_require_review,
+            tie_break: policy.tie_break,
             judgment_policy_version: policy.judgment_policy_version,
             disabled: head.get("disabled").and_then(Value::as_bool).unwrap_or(false),
             retired: head
@@ -3121,7 +3637,25 @@ pub(crate) async fn dispatch(
         "find_owner" => {
             let input: ComponentInput = parse(args)?;
             input.validate().map_err(RuntimeError::before_effect)?;
-            let output = match controller.owner_of(&scope, &input.component_id)? {
+            let query = input.component_id.as_str();
+            let component = if query.starts_with("plugin:")
+                || query.starts_with("crate:")
+                || query.starts_with("service:")
+            {
+                query.to_owned()
+            } else if let Some(rest) = query.strip_prefix("crates/") {
+                format!("crate:{}", rest.split('/').next().unwrap_or(rest))
+            } else if query.contains('.') {
+                format!("plugin:{}", query.split('.').next().unwrap_or(query))
+            } else {
+                let plugins = ctx.runtime.catalog().plugins();
+                if plugins.iter().any(|plugin| plugin.id == query) {
+                    format!("plugin:{query}")
+                } else {
+                    format!("crate:{query}")
+                }
+            };
+            let output = match controller.owner_of(&scope, &component)? {
                 Some(agent_id) => match controller.load_agent(&scope, &agent_id)? {
                     Some(agent) => {
                         let view = controller.agent_view(&scope, &agent)?;
@@ -3129,8 +3663,8 @@ pub(crate) async fn dispatch(
                     }
                     None => AgentOutput::not_found("owner agent record not found"),
                 },
-                None if input.component_id == "malkovich" || input.component_id == "researcher" => {
-                    match controller.load_agent(&scope, &input.component_id)? {
+                None if query == "malkovich" || query == "researcher" => {
+                    match controller.load_agent(&scope, query)? {
                         Some(agent) => {
                             let view = controller.agent_view(&scope, &agent)?;
                             AgentOutput::available(view, agent.revision)
@@ -3319,6 +3853,7 @@ pub(crate) async fn dispatch(
             ))
         }
         "resume_checkpoint" => resume_checkpoint(ctx, &controller, &scope, parse(args)?),
+        "sync_component_owners" => controller.sync_component_owners(ctx).await,
         "list_agent_activity" => {
             let input: AgentActivityListInput = parse(args)?;
             input.validate().map_err(RuntimeError::before_effect)?;
@@ -3357,6 +3892,35 @@ async fn submit_request(
     input.validate().map_err(RuntimeError::before_effect)?;
     let now = now_ms();
     let mut intent = input.intent;
+    if intent.goal.trim().is_empty()
+        || intent.success_evidence.is_empty()
+        || intent.project_id.trim().is_empty()
+        || intent.resources.is_empty()
+    {
+        return Ok(outcome(
+            ctx,
+            serde_json::to_value(RunSummary {
+                workstack_id: String::new(),
+                root_id: String::new(),
+                requestor_principal_id: ctx.caller.principal_id.clone(),
+                requestor_session_id: ctx.caller.session_id.clone(),
+                lead_agent_id: None,
+                lifecycle: WorkstackLifecycle::NeedsReview,
+                agents_asked: Vec::new(),
+                phases: Vec::new(),
+                budget: intent.budget,
+                evidence: Vec::new(),
+                result: None,
+                revision: 1,
+                created_at_unix_ms: now,
+                updated_at_unix_ms: now,
+                pending_reasons: vec!["intent_required_fields_missing".into()],
+                outcome: Some(MethodOutcome::NeedsReview),
+                reason: Some("intent needs goal, typed success evidence, project and resource scope".into()),
+            })
+            .map_err(|e| RuntimeError::before_effect(e.into()))?,
+        ));
+    }
     intent.budget.validate(now).map_err(RuntimeError::before_effect)?;
     for resource in &intent.resources {
         recipes::validate_resource_selector(resource).map_err(RuntimeError::before_effect)?;
@@ -3394,7 +3958,12 @@ async fn submit_request(
             None => None,
         }
     } else {
-        None
+        let candidates = controller.deterministic_lead_candidates(scope, &intent)?;
+        if candidates.len() == 1 {
+            controller.load_agent(scope, &candidates[0])?
+        } else {
+            None
+        }
     };
     let Some(lead) = lead else {
         return Ok(outcome(

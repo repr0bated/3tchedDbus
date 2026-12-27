@@ -6,7 +6,7 @@ use crate::agent::{
     StudyNoteRecord, WorkstackPhase, WorkstackResult, WorkstackLifecycle,
 };
 use crate::recipes::{
-    AgentOrigin, ExecutorDelegationRole, IntentSpec, JudgmentDelegation, OperationBinding, PieceRef,
+    AgentOrigin, ExecutorDelegationRole, IntentSpec, JudgmentDelegation, OperationBinding, PieceRef, TieBreakPolicy,
     ProviderDelegation, RecipeStatus, RunBudget, SourceRef, UtilityFeature, UtilityPolicy,
 };
 use anyhow::{Context, Result, ensure};
@@ -1122,6 +1122,8 @@ pub struct UtilityPolicyView {
     pub minimum_score: i64,
     pub minimum_margin: u64,
     pub ties_require_review: bool,
+    #[serde(default)]
+    pub tie_break: TieBreakPolicy,
     pub judgment_policy_version: String,
     pub disabled: bool,
     pub retired: Vec<u64>,
@@ -1175,3 +1177,17 @@ pub struct PendingCheckpointPage {
     pub reason: Option<String>,
 }
 
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentSyncInput {}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentSyncOutput {
+    pub scanned: u64,
+    pub created: u64,
+    pub changed: u64,
+    pub retired: u64,
+    pub skipped_unreadable: u64,
+}

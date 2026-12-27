@@ -109,6 +109,16 @@ pub struct AssembledPersona {
     pub sources: Vec<PieceSource>,
     /// The system prompt to hand to the model.
     pub system_prompt: String,
+    /// True when required pieces consume at least 80% of the total budget;
+    /// the identifying pieces stay in the agent and callers record a split.
+    #[serde(default)]
+    pub split_recommended: bool,
+    /// Total bytes charged against the context budget.
+    #[serde(default)]
+    pub used_bytes: usize,
+    /// Total configured budget bytes.
+    #[serde(default)]
+    pub total_budget_bytes: usize,
 }
 
 /// Conservative UTF-8 byte accounting when no model tokenizer is available.
@@ -158,6 +168,7 @@ pub fn assemble(
     );
     used.sort_by_key(|p| (kind_rank(p.kind), &p.id));
     let name = "attributed specialist".to_owned();
+    let pinned_bytes: usize = used.iter().map(|piece| piece.body.len()).sum();
     let mut domains: Vec<_> = used
         .iter()
         .flat_map(|p| p.domains.iter().cloned())
@@ -209,12 +220,34 @@ pub fn assemble(
         prompt.len() <= available,
         "complete rendered context exceeds budget"
     );
+    let charged = prompt
+        .len()
+        .checked_add(task.question.len())
+        .and_then(|bytes| bytes.checked_add(budget.reserved_output_bytes))
+        .and_then(|bytes| bytes.checked_add(budget.reserved_tool_bytes))
+        .and_then(|bytes| bytes.checked_add(budget.framing_bytes))
+        .context("rendered context byte accounting overflow")?;
+    ensure!(
+        charged <= budget.total_bytes,
+        "complete rendered context exceeds total budget"
+    );
+    let split_recommended = pinned_bytes
+        .checked_mul(100)
+        .is_some_and(|pct| {
+            budget
+                .total_bytes
+                .checked_mul(80)
+                .is_some_and(|threshold| pct >= threshold)
+        });
     Ok(AssembledPersona {
         name,
         domains,
         piece_ids: used.iter().map(|p| p.id.clone()).collect(),
         sources: used.iter().map(|p| p.source.clone()).collect(),
         system_prompt: prompt,
+        split_recommended,
+        used_bytes: charged,
+        total_budget_bytes: budget.total_bytes,
     })
 }
 

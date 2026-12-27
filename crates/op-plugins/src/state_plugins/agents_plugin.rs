@@ -12,7 +12,8 @@ use op_agents::orchestration::{
     ExecutionRolePage, IdInput, PageInput, PendingCheckpointPage, PutRoleInput,
     PutUtilityPolicyInput, ResumeCheckpointInput, RevisionInput, RunSummary, StepGateOutput,
     StepGoalsInput, StepVersionInput, StudyNotesInput, SubmitIntentInput, UtilityPolicyOutput,
-    UtilityPolicyPage, WorkstackPage, WorkstackResultOutput,
+    UtilityPolicyPage, WorkstackPage, WorkstackResultOutput, ComponentSyncInput,
+    ComponentSyncOutput,
 };
 use op_state::{ApplyResult, Checkpoint, DiffMetadata, PluginCapabilities, StateDiff, StatePlugin};
 use op_state_store::{CapabilityDecl, PluginSchema, SideEffect};
@@ -273,6 +274,15 @@ pub(crate) fn agents_schema() -> PluginSchema {
         false,
         CONTROL_CAPABILITY,
         "mut.software.agents.workstack.cancel@v1",
+    );
+    declare::<ComponentSyncInput, ComponentSyncOutput>(
+        &mut schema,
+        "sync_component_owners",
+        "sync_component_owners",
+        SideEffect::Mutation,
+        false,
+        CONTROL_CAPABILITY,
+        "mut.software.agents.components.sync@v1",
     );
     declare::<StudyNotesInput, AgentOutput>(
         &mut schema,
