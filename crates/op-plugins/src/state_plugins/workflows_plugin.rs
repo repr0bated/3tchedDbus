@@ -315,6 +315,12 @@ pub struct WorkflowCheckpointPage {
 #[serde(deny_unknown_fields)]
 pub struct WorkflowActivityDetail {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reservation_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remaining_budget: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempt_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lease_fence: Option<u64>,
@@ -405,6 +411,20 @@ pub struct RunWorkflowInput {
     pub budget_max_tasks: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deadline_seconds: Option<u64>,
+    /// Standalone root (defaults to the new run ID) or an existing shared root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_id: Option<String>,
+    /// Child run: inherits the parent's root and never gets fresh allowance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_run_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RunWorkflowNodeInput {
+    pub run_id: String,
+    pub node_id: String,
+    pub expected_revision: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -417,6 +437,30 @@ pub struct RunControlInput {
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct ReadyPortStatus {
+    pub name: String,
+    pub required: bool,
+    pub bound: bool,
+    /// `argument`, `connection:<node>:<port>`, `default`, `checkpoint` or absent.
+    pub source: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReadyWorkflowNode {
+    pub node_id: String,
+    pub plugin_id: String,
+    pub object_path: String,
+    pub binding: op_agents::object_graph::ObjectBinding,
+    pub schema_hash: String,
+    pub schema_version: String,
+    pub policy_revision: u64,
+    pub condition: Option<op_agents::object_graph::NodeCondition>,
+    pub input_ports: Vec<ReadyPortStatus>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct WorkflowRunSummaryOutput {
     pub run_id: String,
     pub workflow_id: String,
@@ -425,6 +469,11 @@ pub struct WorkflowRunSummaryOutput {
     pub status: op_agents::object_graph::WorkflowRunStatus,
     pub revision: u64,
     pub accepted_at: String,
+    pub root_id: String,
+    #[serde(default)]
+    pub parent_run_id: Option<String>,
+    #[serde(default)]
+    pub reservation_id: String,
     pub lead_agent: op_agents::object_graph::LeadAgentSelector,
     pub catalog_revision: String,
     pub policy_revision: u64,
@@ -433,7 +482,7 @@ pub struct WorkflowRunSummaryOutput {
     pub pending_checkpoints: u32,
     /// Deterministic ready-node facts for the lead step.
     #[serde(default)]
-    pub ready_nodes: Vec<String>,
+    pub ready_nodes: Vec<ReadyWorkflowNode>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -708,6 +757,16 @@ pub(crate) fn workflows_schema() -> PluginSchema {
         ),
     );
     schema.methods.insert(
+        "run_workflow_node".to_string(),
+        method_decl_from_schemars_with_output::<RunWorkflowNodeInput, WorkflowRunSummaryOutput>(
+            "run_workflow_node",
+            op_state_store::SideEffect::Mutation,
+            false,
+            "workflows.graph.execute",
+            "mut.software.plugin.workflows.run-node@v1",
+        ),
+    );
+    schema.methods.insert(
         "pause_workflow_run".to_string(),
         method_decl_from_schemars_with_output::<RunControlInput, WorkflowRunSummaryOutput>(
             "pause_workflow_run",
@@ -820,7 +879,7 @@ pub(crate) fn workflows_schema() -> PluginSchema {
         ),
         (
             "workflows.graph.execute",
-            "Grants: run_workflow. Does not grant graph authoring.",
+            "Grants: run_workflow, run_workflow_node. Does not grant graph authoring.",
         ),
         (
             "workflows.graph.control",
@@ -920,6 +979,7 @@ pub async fn dispatch_workflows_method(
         | "list_workflows"
         | "disable_workflow"
         | "run_workflow"
+        | "run_workflow_node"
         | "pause_workflow_run"
         | "resume_workflow_run"
         | "cancel_workflow_run"

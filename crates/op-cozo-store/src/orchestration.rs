@@ -141,6 +141,64 @@ pub struct WorkflowActivityRow {
     pub created_at: String,
 }
 
+/// One unit reservation against a root request's shared 64-unit budget.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RootBudgetReservation {
+    pub reservation_id: String,
+    pub root_id: String,
+    pub domain: String,
+    pub asks: u32,
+    pub tasks: u32,
+    pub nodes: u32,
+    pub total_after: u32,
+    pub remaining: u32,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RootBudgetDomainUsage {
+    pub domain: String,
+    pub asks: u32,
+    pub tasks: u32,
+    pub nodes: u32,
+    /// Units durably committed/dispatched for this domain.
+    pub committed: u32,
+    /// Units currently reserved but not yet committed or released.
+    pub reserved: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RootBudgetView {
+    pub root_id: String,
+    pub total_asks_tasks_nodes: u32,
+    pub reserved_asks_tasks_nodes: u32,
+    pub remaining: u32,
+    pub per_domain: BTreeMap<String, RootBudgetDomainUsage>,
+}
+
+/// One bounded global orchestration slot lease (64 agent, 2 model).
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SlotLease {
+    pub lease_id: String,
+    pub kind: String,
+    pub owner_id: String,
+    pub acquired_at: String,
+    pub expires_at: String,
+    pub ttl_seconds: u64,
+}
+
+pub const ORCHESTRATION_ROOT_BUDGET_MAX: u32 = 64;
+pub const ORCHESTRATION_AGENT_SLOT_MAX: u32 = 64;
+pub const ORCHESTRATION_MODEL_SLOT_MAX: u32 = 2;
+const SLOT_SCOPE_KEY: &str = "global";
+const MAX_SLOT_TTL_SECONDS: u64 = 86_400;
+
+static SLOT_LEASE_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn err(message: impl Into<String>) -> CozoError {
     CozoError::Other(message.into())
 }
@@ -622,6 +680,31 @@ impl CozoGraphShuttle {
                 kind: String, status: String, operation_id: String?,
                 receipt_ref_json: String?, detail_json: String, created_at: String
             }"#,
+            r#":create orchestration_budget_roots {
+                principal_id: String, session_id: String, session_genesis: String,
+                root_id: String
+                =>
+                committed: Int, reserved: Int, created_at: String, updated_at: String
+            }"#,
+            r#":create orchestration_budget_domains {
+                principal_id: String, session_id: String, session_genesis: String,
+                root_id: String, domain: String
+                =>
+                asks: Int, tasks: Int, nodes: Int, committed: Int, reserved: Int
+            }"#,
+            r#":create orchestration_budget_reservations {
+                principal_id: String, session_id: String, session_genesis: String,
+                root_id: String, reservation_id: String
+                =>
+                domain: String, asks: Int, tasks: Int, nodes: Int, status: String,
+                created_at: String, updated_at: String
+            }"#,
+            r#":create orchestration_slot_leases {
+                scope_key: String, kind: String, owner_id: String
+                =>
+                lease_id: String, acquired_at: String, expires_at_ms: Int,
+                ttl_seconds: Int
+            }"#,
         ] {
             if let Err(error) =
                 self.db
@@ -647,6 +730,10 @@ impl CozoGraphShuttle {
             "?[run_id, revision] := *workflow_runs{principal_id, session_id, session_genesis, run_id, revision} :limit 0",
             "?[checkpoint_id, revision] := *pending_checkpoints{principal_id, session_id, session_genesis, checkpoint_id, revision} :limit 0",
             "?[run_id, sequence] := *workflow_activity{principal_id, session_id, session_genesis, run_id, sequence} :limit 0",
+            "?[root_id, committed, reserved] := *orchestration_budget_roots{principal_id, session_id, session_genesis, root_id, committed, reserved} :limit 0",
+            "?[root_id, domain] := *orchestration_budget_domains{principal_id, session_id, session_genesis, root_id, domain} :limit 0",
+            "?[root_id, reservation_id] := *orchestration_budget_reservations{principal_id, session_id, session_genesis, root_id, reservation_id} :limit 0",
+            "?[scope_key, kind, owner_id] := *orchestration_slot_leases{scope_key, kind, owner_id} :limit 0",
         ] {
             self.db
                 .run_script(probe, BTreeMap::new(), ScriptMutability::Immutable)
@@ -1594,5 +1681,645 @@ impl CozoGraphShuttle {
             .iter()
             .map(|row| from_activity_row(scope, row))
             .collect()
+    }
+
+    // ── Shared root budget (64 asks+tasks+nodes per root) ──────────────────
+
+    fn budget_view_locked(
+        &self,
+        scope: &OrchestrationScope,
+        root_id: &str,
+    ) -> Result<Option<RootBudgetView>, CozoError> {
+        let mut p = scope_params(scope);
+        p["root"] = serde_json::json!(root_id);
+        let root = rows(self.run_query(
+            "?[committed, reserved] := *orchestration_budget_roots{principal_id, session_id, session_genesis, root_id, committed, reserved}, principal_id = $principal, session_id = $session, session_genesis = $genesis, root_id = $root :limit 1",
+            Some(p.clone()),
+        )?)?;
+        let Some(root) = root.first() else {
+            return Ok(None);
+        };
+        let committed = integer(root, "committed")? as u32;
+        let reserved = integer(root, "reserved")? as u32;
+        let total = committed
+            .checked_add(reserved)
+            .ok_or_else(|| err("orchestration root budget overflow"))?;
+        let mut p = scope_params(scope);
+        p["root"] = serde_json::json!(root_id);
+        let domains = rows(self.run_query(
+            "?[domain, asks, tasks, nodes, committed, reserved] := *orchestration_budget_domains{principal_id, session_id, session_genesis, root_id, domain, asks, tasks, nodes, committed, reserved}, principal_id = $principal, session_id = $session, session_genesis = $genesis, root_id = $root :order domain",
+            Some(p),
+        )?)?;
+        let mut per_domain = BTreeMap::new();
+        for row in domains {
+            let domain = text(&row, "domain")?;
+            per_domain.insert(
+                domain.clone(),
+                RootBudgetDomainUsage {
+                    domain,
+                    asks: integer(&row, "asks")? as u32,
+                    tasks: integer(&row, "tasks")? as u32,
+                    nodes: integer(&row, "nodes")? as u32,
+                    committed: integer(&row, "committed")? as u32,
+                    reserved: integer(&row, "reserved")? as u32,
+                },
+            );
+        }
+        Ok(Some(RootBudgetView {
+            root_id: root_id.to_owned(),
+            total_asks_tasks_nodes: committed,
+            reserved_asks_tasks_nodes: reserved,
+            remaining: ORCHESTRATION_ROOT_BUDGET_MAX.saturating_sub(total),
+            per_domain,
+        }))
+    }
+
+    pub fn get_orchestration_budget(
+        &self,
+        scope: &OrchestrationScope,
+        root_id: &str,
+    ) -> Result<Option<RootBudgetView>, CozoError> {
+        validate_scope(scope)?;
+        validate_text("root", root_id, 512)?;
+        let _guard = self
+            .runtime_document_transaction
+            .lock()
+            .map_err(|_| err("orchestration owner poisoned"))?;
+        self.runtime_document_preflight()?;
+        self.budget_view_locked(scope, root_id)
+    }
+
+    /// Atomically reserve asks/tasks/nodes against a root's shared 64-unit
+    /// budget. Idempotent for the exact same reservation id and counts;
+    /// conflicting duplicates, out-of-cap requests and released reservations
+    /// refuse.
+    pub fn reserve_orchestration_budget(
+        &self,
+        scope: &OrchestrationScope,
+        root_id: &str,
+        domain: &str,
+        reservation_id: &str,
+        asks: u32,
+        tasks: u32,
+        nodes: u32,
+    ) -> Result<RootBudgetReservation, CozoError> {
+        validate_scope(scope)?;
+        validate_text("root", root_id, 512)?;
+        validate_text("budget domain", domain, 64)?;
+        validate_text("budget reservation", reservation_id, 512)?;
+        let requested = asks
+            .checked_add(tasks)
+            .and_then(|v| v.checked_add(nodes))
+            .ok_or_else(|| err("orchestration root budget request overflow"))?;
+        if requested == 0 {
+            return Err(err("orchestration root budget request is empty"));
+        }
+        let _guard = self
+            .runtime_document_transaction
+            .lock()
+            .map_err(|_| err("orchestration owner poisoned"))?;
+        self.runtime_document_preflight()?;
+        let mut p = scope_params(scope);
+        p["root"] = serde_json::json!(root_id);
+        p["reservation"] = serde_json::json!(reservation_id);
+        let existing = rows(self.run_query(
+            "?[domain, asks, tasks, nodes, status, created_at] := *orchestration_budget_reservations{principal_id, session_id, session_genesis, root_id, reservation_id, domain, asks, tasks, nodes, status, created_at}, principal_id = $principal, session_id = $session, session_genesis = $genesis, root_id = $root, reservation_id = $reservation :limit 1",
+            Some(p.clone()),
+        )?)?;
+        if let Some(row) = existing.first() {
+            if text(row, "domain")? == domain
+                && integer(row, "asks")? == u64::from(asks)
+                && integer(row, "tasks")? == u64::from(tasks)
+                && integer(row, "nodes")? == u64::from(nodes)
+                && text(row, "status")? == "reserved"
+            {
+                let view = self
+                    .budget_view_locked(scope, root_id)?
+                    .ok_or_else(|| err("orchestration root budget disappeared"))?;
+                let total =
+                    view.total_asks_tasks_nodes + view.reserved_asks_tasks_nodes;
+                return Ok(RootBudgetReservation {
+                    reservation_id: reservation_id.to_owned(),
+                    root_id: root_id.to_owned(),
+                    domain: domain.to_owned(),
+                    asks,
+                    tasks,
+                    nodes,
+                    total_after: total,
+                    remaining: view.remaining,
+                    created_at: text(row, "created_at")?,
+                });
+            }
+            return Err(err("orchestration budget reservation duplicate or conflicting"));
+        }
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
+        let root = rows(self.run_query(
+            "?[committed, reserved, created_at] := *orchestration_budget_roots{principal_id, session_id, session_genesis, root_id, committed, reserved, created_at}, principal_id = $principal, session_id = $session, session_genesis = $genesis, root_id = $root :limit 1",
+            Some(p.clone()),
+        )?)?;
+        let (committed, reserved, created_at) = match root.first() {
+            Some(row) => (
+                integer(row, "committed")? as u32,
+                integer(row, "reserved")? as u32,
+                text(row, "created_at")?,
+            ),
+            None => (0, 0, now.clone()),
+        };
+        let reserved_after = reserved
+            .checked_add(requested)
+            .ok_or_else(|| err("orchestration root budget reserved overflow"))?;
+        let total_after = committed
+            .checked_add(reserved_after)
+            .ok_or_else(|| err("orchestration root budget total overflow"))?;
+        if total_after > ORCHESTRATION_ROOT_BUDGET_MAX {
+            return Err(err(format!(
+                "shared root budget exhausted: {total_after} exceeds {ORCHESTRATION_ROOT_BUDGET_MAX}"
+            )));
+        }
+        let mut dom = scope_params(scope);
+        dom["root"] = serde_json::json!(root_id);
+        dom["domain"] = serde_json::json!(domain);
+        let domain_rows = rows(self.run_query(
+            "?[asks, tasks, nodes, committed, reserved] := *orchestration_budget_domains{principal_id, session_id, session_genesis, root_id, domain, asks, tasks, nodes, committed, reserved}, principal_id = $principal, session_id = $session, session_genesis = $genesis, root_id = $root, domain = $domain :limit 1",
+            Some(dom.clone()),
+        )?)?;
+        let (d_asks, d_tasks, d_nodes, d_committed, d_reserved) = match domain_rows.first() {
+            Some(row) => (
+                integer(row, "asks")? as u32,
+                integer(row, "tasks")? as u32,
+                integer(row, "nodes")? as u32,
+                integer(row, "committed")? as u32,
+                integer(row, "reserved")? as u32,
+            ),
+            None => (0, 0, 0, 0, 0),
+        };
+        let write = |this: &Self| -> Result<(), CozoError> {
+            this.run_query(
+                "?[principal_id, session_id, session_genesis, root_id, committed, reserved, created_at, updated_at] <- [[$principal, $session, $genesis, $root, $committed, $reserved, $created, $updated]] :put orchestration_budget_roots {principal_id, session_id, session_genesis, root_id => committed, reserved, created_at, updated_at}",
+                Some({
+                    let mut q = scope_params(scope);
+                    q["root"] = serde_json::json!(root_id);
+                    q["committed"] = serde_json::json!(committed);
+                    q["reserved"] = serde_json::json!(reserved_after);
+                    q["created"] = serde_json::json!(created_at);
+                    q["updated"] = serde_json::json!(now);
+                    q
+                }),
+            )?;
+            this.run_query(
+                "?[principal_id, session_id, session_genesis, root_id, domain, asks, tasks, nodes, committed, reserved] <- [[$principal, $session, $genesis, $root, $domain, $asks, $tasks, $nodes, $committed, $reserved]] :put orchestration_budget_domains {principal_id, session_id, session_genesis, root_id, domain => asks, tasks, nodes, committed, reserved}",
+                Some({
+                    let mut q = dom.clone();
+                    q["asks"] = serde_json::json!(d_asks.saturating_add(asks));
+                    q["tasks"] = serde_json::json!(d_tasks.saturating_add(tasks));
+                    q["nodes"] = serde_json::json!(d_nodes.saturating_add(nodes));
+                    q["committed"] = serde_json::json!(d_committed);
+                    q["reserved"] = serde_json::json!(d_reserved.saturating_add(requested));
+                    q
+                }),
+            )?;
+            this.run_query(
+                "?[principal_id, session_id, session_genesis, root_id, reservation_id, domain, asks, tasks, nodes, status, created_at, updated_at] <- [[$principal, $session, $genesis, $root, $reservation, $domain, $asks, $tasks, $nodes, 'reserved', $created, $updated]] :put orchestration_budget_reservations {principal_id, session_id, session_genesis, root_id, reservation_id => domain, asks, tasks, nodes, status, created_at, updated_at}",
+                Some({
+                    let mut q = p.clone();
+                    q["domain"] = serde_json::json!(domain);
+                    q["asks"] = serde_json::json!(asks);
+                    q["tasks"] = serde_json::json!(tasks);
+                    q["nodes"] = serde_json::json!(nodes);
+                    q["created"] = serde_json::json!(now);
+                    q["updated"] = serde_json::json!(now);
+                    q
+                }),
+            )?;
+            Ok(())
+        };
+        write(self)?;
+        self.sync_runtime_document_store()?;
+        Ok(RootBudgetReservation {
+            reservation_id: reservation_id.to_owned(),
+            root_id: root_id.to_owned(),
+            domain: domain.to_owned(),
+            asks,
+            tasks,
+            nodes,
+            total_after,
+            remaining: ORCHESTRATION_ROOT_BUDGET_MAX - total_after,
+            created_at: now,
+        })
+    }
+
+    /// Commit a reserved unit so it becomes durable spent budget. A committed
+    /// reservation can never be released to mint fresh allowance.
+    pub fn commit_orchestration_budget_reservation(
+        &self,
+        scope: &OrchestrationScope,
+        root_id: &str,
+        reservation_id: &str,
+    ) -> Result<RootBudgetReservation, CozoError> {
+        validate_scope(scope)?;
+        validate_text("root", root_id, 512)?;
+        validate_text("budget reservation", reservation_id, 512)?;
+        let _guard = self
+            .runtime_document_transaction
+            .lock()
+            .map_err(|_| err("orchestration owner poisoned"))?;
+        self.runtime_document_preflight()?;
+        let mut p = scope_params(scope);
+        p["root"] = serde_json::json!(root_id);
+        p["reservation"] = serde_json::json!(reservation_id);
+        let existing = rows(self.run_query(
+            "?[domain, asks, tasks, nodes, status, created_at] := *orchestration_budget_reservations{principal_id, session_id, session_genesis, root_id, reservation_id, domain, asks, tasks, nodes, status, created_at}, principal_id = $principal, session_id = $session, session_genesis = $genesis, root_id = $root, reservation_id = $reservation :limit 1",
+            Some(p.clone()),
+        )?)?;
+        let Some(row) = existing.first() else {
+            return Err(err("orchestration budget reservation does not exist"));
+        };
+        let domain = text(row, "domain")?;
+        let asks = integer(row, "asks")? as u32;
+        let tasks = integer(row, "tasks")? as u32;
+        let nodes = integer(row, "nodes")? as u32;
+        let created_at = text(row, "created_at")?;
+        let requested = asks
+            .checked_add(tasks)
+            .and_then(|v| v.checked_add(nodes))
+            .ok_or_else(|| err("orchestration root budget overflow"))?;
+        let status = text(row, "status")?;
+        if status == "released" {
+            return Err(err("released orchestration budget reservation cannot be committed"));
+        }
+        if status == "committed" {
+            let view = self
+                .budget_view_locked(scope, root_id)?
+                .ok_or_else(|| err("orchestration root budget disappeared"))?;
+            let total = view.total_asks_tasks_nodes + view.reserved_asks_tasks_nodes;
+            return Ok(RootBudgetReservation {
+                reservation_id: reservation_id.to_owned(),
+                root_id: root_id.to_owned(),
+                domain,
+                asks,
+                tasks,
+                nodes,
+                total_after: total,
+                remaining: view.remaining,
+                created_at,
+            });
+        }
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
+        let root = rows(self.run_query(
+            "?[committed, reserved, created_at] := *orchestration_budget_roots{principal_id, session_id, session_genesis, root_id, committed, reserved, created_at}, principal_id = $principal, session_id = $session, session_genesis = $genesis, root_id = $root :limit 1",
+            Some(p.clone()),
+        )?)?;
+        let root = root
+            .first()
+            .ok_or_else(|| err("orchestration root budget root does not exist"))?;
+        let committed = integer(root, "committed")? as u32;
+        let reserved = integer(root, "reserved")? as u32;
+        if reserved < requested {
+            return Err(err("orchestration budget reservation accounting mismatch"));
+        }
+        let committed_after = committed
+            .checked_add(requested)
+            .ok_or_else(|| err("orchestration root budget overflow"))?;
+        let reserved_after = reserved - requested;
+        let total_after = committed_after + reserved_after;
+        let mut dom = scope_params(scope);
+        dom["root"] = serde_json::json!(root_id);
+        dom["domain"] = serde_json::json!(domain);
+        let domain_rows = rows(self.run_query(
+            "?[asks, tasks, nodes, committed, reserved] := *orchestration_budget_domains{principal_id, session_id, session_genesis, root_id, domain, asks, tasks, nodes, committed, reserved}, principal_id = $principal, session_id = $session, session_genesis = $genesis, root_id = $root, domain = $domain :limit 1",
+            Some(dom.clone()),
+        )?)?;
+        let d_row = domain_rows
+            .first()
+            .ok_or_else(|| err("orchestration budget domain row missing"))?;
+        let d_asks = integer(d_row, "asks")? as u32;
+        let d_tasks = integer(d_row, "tasks")? as u32;
+        let d_nodes = integer(d_row, "nodes")? as u32;
+        let d_committed = integer(d_row, "committed")? as u32;
+        let d_reserved = integer(d_row, "reserved")? as u32;
+        if d_reserved < requested {
+            return Err(err("orchestration budget domain accounting mismatch"));
+        }
+        self.run_query(
+            "?[principal_id, session_id, session_genesis, root_id, committed, reserved, created_at, updated_at] <- [[$principal, $session, $genesis, $root, $committed, $reserved, $created, $updated]] :put orchestration_budget_roots {principal_id, session_id, session_genesis, root_id => committed, reserved, created_at, updated_at}",
+            Some({
+                let mut q = scope_params(scope);
+                q["root"] = serde_json::json!(root_id);
+                q["committed"] = serde_json::json!(committed_after);
+                q["reserved"] = serde_json::json!(reserved_after);
+                q["created"] = serde_json::json!(text(root, "created_at")?);
+                q["updated"] = serde_json::json!(now);
+                q
+            }),
+        )?;
+        self.run_query(
+            "?[principal_id, session_id, session_genesis, root_id, domain, asks, tasks, nodes, committed, reserved] <- [[$principal, $session, $genesis, $root, $domain, $asks, $tasks, $nodes, $committed, $reserved]] :put orchestration_budget_domains {principal_id, session_id, session_genesis, root_id, domain => asks, tasks, nodes, committed, reserved}",
+            Some({
+                let mut q = dom;
+                q["asks"] = serde_json::json!(d_asks);
+                q["tasks"] = serde_json::json!(d_tasks);
+                q["nodes"] = serde_json::json!(d_nodes);
+                q["committed"] = serde_json::json!(d_committed.saturating_add(requested));
+                q["reserved"] = serde_json::json!(d_reserved - requested);
+                q
+            }),
+        )?;
+        self.run_query(
+            "?[principal_id, session_id, session_genesis, root_id, reservation_id, domain, asks, tasks, nodes, status, created_at, updated_at] <- [[$principal, $session, $genesis, $root, $reservation, $domain, $asks, $tasks, $nodes, $status, $created_at, $updated_at]] :put orchestration_budget_reservations {principal_id, session_id, session_genesis, root_id, reservation_id => domain, asks, tasks, nodes, status, created_at, updated_at}",
+            Some({
+                let mut q = p.clone();
+                q["domain"] = serde_json::json!(domain);
+                q["asks"] = serde_json::json!(asks);
+                q["tasks"] = serde_json::json!(tasks);
+                q["nodes"] = serde_json::json!(nodes);
+                q["status"] = serde_json::json!("committed");
+                q["created_at"] = serde_json::json!(created_at);
+                q["updated_at"] = serde_json::json!(now);
+                q
+            }),
+        )?;
+        self.sync_runtime_document_store()?;
+        Ok(RootBudgetReservation {
+            reservation_id: reservation_id.to_owned(),
+            root_id: root_id.to_owned(),
+            domain,
+            asks,
+            tasks,
+            nodes,
+            total_after,
+            remaining: ORCHESTRATION_ROOT_BUDGET_MAX - total_after,
+            created_at,
+        })
+    }
+
+    /// Release only an unreserved/undispatched reservation. Committed units
+    /// remain counted permanently so release cannot mint fresh allowance.
+    pub fn release_orchestration_budget(
+        &self,
+        scope: &OrchestrationScope,
+        root_id: &str,
+        reservation_id: &str,
+    ) -> Result<RootBudgetView, CozoError> {
+        validate_scope(scope)?;
+        validate_text("root", root_id, 512)?;
+        validate_text("budget reservation", reservation_id, 512)?;
+        let _guard = self
+            .runtime_document_transaction
+            .lock()
+            .map_err(|_| err("orchestration owner poisoned"))?;
+        self.runtime_document_preflight()?;
+        let mut p = scope_params(scope);
+        p["root"] = serde_json::json!(root_id);
+        p["reservation"] = serde_json::json!(reservation_id);
+        let existing = rows(self.run_query(
+            "?[domain, asks, tasks, nodes, status] := *orchestration_budget_reservations{principal_id, session_id, session_genesis, root_id, reservation_id, domain, asks, tasks, nodes, status}, principal_id = $principal, session_id = $session, session_genesis = $genesis, root_id = $root, reservation_id = $reservation :limit 1",
+            Some(p.clone()),
+        )?)?;
+        let Some(row) = existing.first() else {
+            return Err(err("orchestration budget reservation does not exist"));
+        };
+        let status = text(row, "status")?;
+        if status == "released" {
+            return self
+                .budget_view_locked(scope, root_id)?
+                .ok_or_else(|| err("orchestration root budget disappeared"));
+        }
+        if status != "reserved" {
+            return Err(err("committed or dispatched orchestration budget cannot be released"));
+        }
+        let domain = text(row, "domain")?;
+        let asks = integer(row, "asks")? as u32;
+        let tasks = integer(row, "tasks")? as u32;
+        let nodes = integer(row, "nodes")? as u32;
+        let requested = asks
+            .checked_add(tasks)
+            .and_then(|v| v.checked_add(nodes))
+            .ok_or_else(|| err("orchestration root budget overflow"))?;
+        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
+        let root = rows(self.run_query(
+            "?[committed, reserved, created_at] := *orchestration_budget_roots{principal_id, session_id, session_genesis, root_id, committed, reserved, created_at}, principal_id = $principal, session_id = $session, session_genesis = $genesis, root_id = $root :limit 1",
+            Some(p.clone()),
+        )?)?;
+        let root = root
+            .first()
+            .ok_or_else(|| err("orchestration root budget root does not exist"))?;
+        let committed = integer(root, "committed")? as u32;
+        let reserved = integer(root, "reserved")? as u32;
+        if reserved < requested {
+            return Err(err("orchestration budget reservation accounting mismatch"));
+        }
+        let reserved_after = reserved - requested;
+        let mut dom = scope_params(scope);
+        dom["root"] = serde_json::json!(root_id);
+        dom["domain"] = serde_json::json!(domain);
+        let domain_rows = rows(self.run_query(
+            "?[asks, tasks, nodes, committed, reserved] := *orchestration_budget_domains{principal_id, session_id, session_genesis, root_id, domain, asks, tasks, nodes, committed, reserved}, principal_id = $principal, session_id = $session, session_genesis = $genesis, root_id = $root, domain = $domain :limit 1",
+            Some(dom.clone()),
+        )?)?;
+        let d_row = domain_rows
+            .first()
+            .ok_or_else(|| err("orchestration budget domain row missing"))?;
+        let d_asks = integer(d_row, "asks")? as u32;
+        let d_tasks = integer(d_row, "tasks")? as u32;
+        let d_nodes = integer(d_row, "nodes")? as u32;
+        let d_committed = integer(d_row, "committed")? as u32;
+        let d_reserved = integer(d_row, "reserved")? as u32;
+        if d_reserved < requested || d_asks < asks || d_tasks < tasks || d_nodes < nodes {
+            return Err(err("orchestration budget domain accounting mismatch"));
+        }
+        self.run_query(
+            "?[principal_id, session_id, session_genesis, root_id, committed, reserved, created_at, updated_at] <- [[$principal, $session, $genesis, $root, $committed, $reserved, $created, $updated]] :put orchestration_budget_roots {principal_id, session_id, session_genesis, root_id => committed, reserved, created_at, updated_at}",
+            Some({
+                let mut q = scope_params(scope);
+                q["root"] = serde_json::json!(root_id);
+                q["committed"] = serde_json::json!(committed);
+                q["reserved"] = serde_json::json!(reserved_after);
+                q["created"] = serde_json::json!(text(root, "created_at")?);
+                q["updated"] = serde_json::json!(now);
+                q
+            }),
+        )?;
+        self.run_query(
+            "?[principal_id, session_id, session_genesis, root_id, domain, asks, tasks, nodes, committed, reserved] <- [[$principal, $session, $genesis, $root, $domain, $asks, $tasks, $nodes, $committed, $reserved]] :put orchestration_budget_domains {principal_id, session_id, session_genesis, root_id, domain => asks, tasks, nodes, committed, reserved}",
+            Some({
+                let mut q = dom;
+                q["asks"] = serde_json::json!(d_asks - asks);
+                q["tasks"] = serde_json::json!(d_tasks - tasks);
+                q["nodes"] = serde_json::json!(d_nodes - nodes);
+                q["committed"] = serde_json::json!(d_committed);
+                q["reserved"] = serde_json::json!(d_reserved - requested);
+                q
+            }),
+        )?;
+        self.run_query(
+            "?[principal_id, session_id, session_genesis, root_id, reservation_id, domain, asks, tasks, nodes, status, created_at, updated_at] <- [[$principal, $session, $genesis, $root, $reservation, $domain, $asks, $tasks, $nodes, $status, $created_at, $updated_at]] :put orchestration_budget_reservations {principal_id, session_id, session_genesis, root_id, reservation_id => domain, asks, tasks, nodes, status, created_at, updated_at}",
+            Some({
+                let mut q = p.clone();
+                q["domain"] = serde_json::json!(domain);
+                q["asks"] = serde_json::json!(asks);
+                q["tasks"] = serde_json::json!(tasks);
+                q["nodes"] = serde_json::json!(nodes);
+                q["status"] = serde_json::json!("released");
+                q["created_at"] = serde_json::json!(text(root, "created_at")?);
+                q["updated_at"] = serde_json::json!(now);
+                q
+            }),
+        )?;
+        self.sync_runtime_document_store()?;
+        self.budget_view_locked(scope, root_id)?
+            .ok_or_else(|| err("orchestration root budget disappeared"))
+    }
+
+    // ── Shared global slot leases (64 agent / 2 model) ─────────────────────
+
+    fn validate_slot_kind(kind: &str) -> Result<u32, CozoError> {
+        match kind {
+            "agent" => Ok(ORCHESTRATION_AGENT_SLOT_MAX),
+            "model" => Ok(ORCHESTRATION_MODEL_SLOT_MAX),
+            _ => Err(err("invalid orchestration slot kind")),
+        }
+    }
+
+    fn slot_lease_from_row(
+        kind: &str,
+        owner_id: &str,
+        row: &Value,
+    ) -> Result<SlotLease, CozoError> {
+        let lease_id = text(row, "lease_id")?;
+        let acquired_at = text(row, "acquired_at")?;
+        let expires_at_ms = integer(row, "expires_at_ms")? as i64;
+        let ttl_seconds = integer(row, "ttl_seconds")?;
+        let expires_at = chrono::DateTime::from_timestamp_millis(expires_at_ms)
+            .ok_or_else(|| err("invalid orchestration slot expiry"))?
+            .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
+        Ok(SlotLease {
+            lease_id,
+            kind: kind.to_owned(),
+            owner_id: owner_id.to_owned(),
+            acquired_at,
+            expires_at,
+            ttl_seconds,
+        })
+    }
+
+    pub fn acquire_orchestration_slot(
+        &self,
+        kind: &str,
+        owner_id: &str,
+        ttl_seconds: u64,
+    ) -> Result<SlotLease, CozoError> {
+        let max = Self::validate_slot_kind(kind)?;
+        validate_text("slot owner", owner_id, 512)?;
+        if ttl_seconds == 0 || ttl_seconds > MAX_SLOT_TTL_SECONDS {
+            return Err(err("orchestration slot ttl must be 1..=86400 seconds"));
+        }
+        let _guard = self
+            .runtime_document_transaction
+            .lock()
+            .map_err(|_| err("orchestration owner poisoned"))?;
+        self.runtime_document_preflight()?;
+        let now = chrono::Utc::now();
+        let now_ms = now.timestamp_millis();
+        let expires_at_ms = now_ms
+            .checked_add((ttl_seconds as i64).saturating_mul(1000))
+            .ok_or_else(|| err("orchestration slot expiry overflow"))?;
+        let mut p = serde_json::json!({
+            "scope": SLOT_SCOPE_KEY,
+            "kind": kind,
+            "owner": owner_id,
+            "now": now_ms,
+        });
+        let existing = rows(self.run_query(
+            "?[lease_id, acquired_at, expires_at_ms, ttl_seconds] := *orchestration_slot_leases{scope_key, kind, owner_id, lease_id, acquired_at, expires_at_ms, ttl_seconds}, scope_key = $scope, kind = $kind, owner_id = $owner :limit 1",
+            Some(p.clone()),
+        )?)?;
+        if let Some(row) = existing.first() {
+            if integer(row, "expires_at_ms")? as i64 > now_ms {
+                return Self::slot_lease_from_row(kind, owner_id, row);
+            }
+            self.run_query(
+                "?[scope_key, kind, owner_id] := *orchestration_slot_leases{scope_key, kind, owner_id, expires_at_ms}, scope_key = $scope, kind = $kind, owner_id = $owner, expires_at_ms <= $now :rm orchestration_slot_leases {scope_key, kind, owner_id}",
+                Some(p.clone()),
+            )?;
+        }
+        let active = rows(self.run_query(
+            "?[lease_id] := *orchestration_slot_leases{scope_key, kind, owner_id, lease_id, expires_at_ms}, scope_key = $scope, kind = $kind, expires_at_ms > $now",
+            Some(p.clone()),
+        )?)?;
+        if active.len() >= max as usize {
+            return Err(err(format!("orchestration {kind} slot capacity exhausted")));
+        }
+        let counter = SLOT_LEASE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let lease_id = blake3::hash(
+            format!("{SLOT_SCOPE_KEY}:{kind}:{owner_id}:{now_ms}:{counter}").as_bytes(),
+        )
+        .to_hex()
+        .to_string();
+        let acquired_at = now.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
+        p["lease"] = serde_json::json!(lease_id);
+        p["acquired"] = serde_json::json!(acquired_at);
+        p["expires"] = serde_json::json!(expires_at_ms);
+        p["ttl"] = serde_json::json!(ttl_seconds);
+        self.run_query(
+            "?[scope_key, kind, owner_id, lease_id, acquired_at, expires_at_ms, ttl_seconds] <- [[$scope, $kind, $owner, $lease, $acquired, $expires, $ttl]] :put orchestration_slot_leases {scope_key, kind, owner_id => lease_id, acquired_at, expires_at_ms, ttl_seconds}",
+            Some(p),
+        )?;
+        self.sync_runtime_document_store()?;
+        let expires_at = chrono::DateTime::from_timestamp_millis(expires_at_ms)
+            .ok_or_else(|| err("invalid orchestration slot expiry"))?
+            .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
+        Ok(SlotLease {
+            lease_id,
+            kind: kind.to_owned(),
+            owner_id: owner_id.to_owned(),
+            acquired_at,
+            expires_at,
+            ttl_seconds,
+        })
+    }
+
+    pub fn release_orchestration_slot(
+        &self,
+        kind: &str,
+        owner_id: &str,
+    ) -> Result<(), CozoError> {
+        Self::validate_slot_kind(kind)?;
+        validate_text("slot owner", owner_id, 512)?;
+        let _guard = self
+            .runtime_document_transaction
+            .lock()
+            .map_err(|_| err("orchestration owner poisoned"))?;
+        self.runtime_document_preflight()?;
+        let p = serde_json::json!({
+            "scope": SLOT_SCOPE_KEY,
+            "kind": kind,
+            "owner": owner_id,
+        });
+        self.run_query(
+            "?[scope_key, kind, owner_id] := *orchestration_slot_leases{scope_key, kind, owner_id}, scope_key = $scope, kind = $kind, owner_id = $owner :rm orchestration_slot_leases {scope_key, kind, owner_id}",
+            Some(p),
+        )?;
+        self.sync_runtime_document_store()?;
+        Ok(())
+    }
+
+    pub fn count_orchestration_slots(&self, kind: &str) -> Result<u32, CozoError> {
+        Self::validate_slot_kind(kind)?;
+        let _guard = self
+            .runtime_document_transaction
+            .lock()
+            .map_err(|_| err("orchestration owner poisoned"))?;
+        self.runtime_document_preflight()?;
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let p = serde_json::json!({
+            "scope": SLOT_SCOPE_KEY,
+            "kind": kind,
+            "now": now_ms,
+        });
+        let active = rows(self.run_query(
+            "?[lease_id] := *orchestration_slot_leases{scope_key, kind, owner_id, lease_id, expires_at_ms}, scope_key = $scope, kind = $kind, expires_at_ms > $now",
+            Some(p),
+        )?)?;
+        Ok(active.len() as u32)
     }
 }

@@ -1098,6 +1098,7 @@ impl Runtime {
     /// Close root admission synchronously; inherited executions remain valid.
     pub(crate) fn begin_shutdown(&self) {
         self.inner.execution.begin_shutdown();
+        self.workspace().close_and_drain();
         if let Some(capacity) = self.desktop() {
             capacity.shutdown();
         }

@@ -160,6 +160,10 @@ impl WorkspaceRuntime {
         self.gallery.clone()
     }
 
+    pub(crate) fn close_and_drain(&self) {
+        self.workflows.close_and_drain();
+    }
+
     pub(crate) async fn after_commit(
         &self,
         ctx: &BackendContext<'_>,

@@ -305,6 +305,14 @@ pub struct WorkflowRunSpec {
     pub accepted_at: String,
     pub budget_max_tasks: u32,
     pub budget_deadline: Option<String>,
+    #[serde(default)]
+    pub root_id: String,
+    #[serde(default)]
+    pub parent_run_id: Option<String>,
+    #[serde(default)]
+    pub reservation_id: String,
+    #[serde(default)]
+    pub lead_selection_required: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]

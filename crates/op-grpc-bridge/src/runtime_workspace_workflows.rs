@@ -42,6 +42,8 @@ const POLICY_REVISION: u64 = 1;
 const MAX_DISCOVERED_NODES: usize = 16_384;
 const STEP_TIMEOUT_SECS: u64 = 120;
 const MAX_RUN_RECORD_BYTES: usize = 126 * 1024;
+const RUN_AGENT_SLOT_TTL_SECONDS: u64 = 86_400;
+const MODEL_SLOT_TTL_SECONDS: u64 = 300;
 
 #[derive(Clone)]
 pub(super) struct Workflows {
@@ -69,6 +71,13 @@ struct Execution {
     available: AtomicBool,
     changed: Notify,
     _slot: OwnedSemaphorePermit,
+    _shared_slot: SlotGuard,
+}
+#[derive(Clone)]
+struct SingleNodeDispatch {
+    node_id: String,
+    attempt_id: String,
+    operation_id: Option<Uuid>,
 }
 struct RunExecution {
     run: Mutex<og::WorkflowRun>,
@@ -77,7 +86,104 @@ struct RunExecution {
     started: AtomicBool,
     available: AtomicBool,
     changed: Notify,
+    single: Option<SingleNodeDispatch>,
     _slot: OwnedSemaphorePermit,
+    _shared_slot: SlotGuard,
+}
+
+struct SlotGuard {
+    store: Option<Arc<CozoGraphShuttle>>,
+    kind: &'static str,
+    owner_id: String,
+}
+impl SlotGuard {
+    fn none() -> Self {
+        Self {
+            store: None,
+            kind: "agent",
+            owner_id: String::new(),
+        }
+    }
+    fn acquire(
+        store: Arc<CozoGraphShuttle>,
+        kind: &'static str,
+        owner_id: String,
+        ttl_seconds: u64,
+    ) -> Result<Self> {
+        store.acquire_orchestration_slot(kind, &owner_id, ttl_seconds)?;
+        Ok(Self {
+            store: Some(store),
+            kind,
+            owner_id,
+        })
+    }
+}
+impl Drop for SlotGuard {
+    fn drop(&mut self) {
+        if let Some(store) = self.store.take() {
+            if let Err(error) = store.release_orchestration_slot(self.kind, &self.owner_id) {
+                tracing::warn!(kind = self.kind, owner = %self.owner_id, %error, "orchestration slot release failed; lease expires by ttl");
+            }
+        }
+    }
+}
+
+struct BudgetGuard {
+    store: Option<Arc<CozoGraphShuttle>>,
+    scope: OrchestrationScope,
+    root_id: String,
+    reservation_id: String,
+}
+impl BudgetGuard {
+    fn reserve(
+        store: Arc<CozoGraphShuttle>,
+        scope: OrchestrationScope,
+        root_id: &str,
+        reservation_id: &str,
+        asks: u32,
+        tasks: u32,
+        nodes: u32,
+    ) -> Result<Self> {
+        store.reserve_orchestration_budget(
+            &scope,
+            root_id,
+            "workflows",
+            reservation_id,
+            asks,
+            tasks,
+            nodes,
+        )?;
+        Ok(Self {
+            store: Some(store),
+            scope,
+            root_id: root_id.to_owned(),
+            reservation_id: reservation_id.to_owned(),
+        })
+    }
+    fn commit(mut self) {
+        if let Some(store) = self.store.take() {
+            if let Err(error) = store.commit_orchestration_budget_reservation(
+                &self.scope,
+                &self.root_id,
+                &self.reservation_id,
+            ) {
+                tracing::warn!(root_id = %self.root_id, reservation = %self.reservation_id, %error, "orchestration budget commit failed; reservation remains counted against the root cap");
+            }
+        }
+    }
+}
+impl Drop for BudgetGuard {
+    fn drop(&mut self) {
+        if let Some(store) = self.store.take() {
+            if let Err(error) = store.release_orchestration_budget(
+                &self.scope,
+                &self.root_id,
+                &self.reservation_id,
+            ) {
+                tracing::warn!(root_id = %self.root_id, reservation = %self.reservation_id, %error, "orchestration budget release failed");
+            }
+        }
+    }
 }
 
 struct AdmissionGuard {
@@ -137,6 +243,7 @@ pub(super) fn supports(method: &str) -> bool {
             | "list_workflows"
             | "disable_workflow"
             | "run_workflow"
+            | "run_workflow_node"
             | "pause_workflow_run"
             | "resume_workflow_run"
             | "cancel_workflow_run"
@@ -313,6 +420,18 @@ fn workflow_checkpoint(
         attribution,
         owner,
     })
+}
+
+fn node_requires_model_slot(
+    plugin_id: &str,
+    method: &str,
+    agent_label: Option<&String>,
+) -> bool {
+    agent_label.is_some()
+        || matches!(plugin_id, "agents" | "jev" | "ai_sdk" | "llm")
+        || method.contains("judge")
+        || method.contains("infer")
+        || method.starts_with("complete")
 }
 
 fn origin_lookup(lead: &og::LeadAgentSelector) -> Option<String> {
@@ -1141,6 +1260,7 @@ impl Workflows {
         if matches!(
             method,
             "run_workflow"
+                | "run_workflow_node"
                 | "resume_checkpoint"
                 | "pause_workflow_run"
                 | "resume_workflow_run"
@@ -1151,7 +1271,10 @@ impl Workflows {
                 | "cancel_workflow"
         ) {
             if self.inner.shutting_down.load(Ordering::Acquire)
-                && matches!(method, "run_workflow" | "start_workflow")
+                && matches!(
+                    method,
+                    "run_workflow" | "run_workflow_node" | "start_workflow"
+                )
             {
                 return Err(RuntimeError::before_effect(anyhow::anyhow!(
                     "workflow controller is shutting down; new runs are refused"
@@ -1193,6 +1316,10 @@ impl Workflows {
             "run_workflow" => {
                 let input: RunWorkflowInput = serde_json::from_value(args.clone())?;
                 self.run_workflow(ctx, input).await
+            }
+            "run_workflow_node" => {
+                let input: RunWorkflowNodeInput = serde_json::from_value(args.clone())?;
+                self.run_workflow_node(ctx, input).await
             }
             "get_workflow_run" => {
                 let input: IdInput = serde_json::from_value(args.clone())?;
@@ -1991,6 +2118,63 @@ impl Workflows {
             )));
         }
         let run_id = Uuid::new_v4().to_string();
+        let parent_run_id = input.parent_run_id.clone();
+        let root_id = if let Some(parent_id) = &parent_run_id {
+            if parent_id.is_empty()
+                || parent_id.contains(':')
+                || parent_id.len() > 256
+            {
+                return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                    "invalid parent run ID"
+                )));
+            }
+            let parent_key = format!("run:{parent_id}");
+            let parent_record = core
+                .orchestration_get(&state, DOMAIN, &parent_key)
+                .map_err(RuntimeError::before_effect)?
+                .ok_or_else(|| {
+                    RuntimeError::before_effect(anyhow::anyhow!(
+                        "parent workflow run does not exist"
+                    ))
+                })?;
+            let parent_run: og::WorkflowRun = serde_json::from_value(parent_record.value)
+                .map_err(|error| {
+                    RuntimeError::before_effect(anyhow::anyhow!(
+                        "parent workflow run is invalid: {error}"
+                    ))
+                })?;
+            if parent_run.spec.requestor != run_scope(ctx.caller) {
+                return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                    "parent workflow run belongs to another verified scope"
+                )));
+            }
+            let parent_root = if parent_run.spec.root_id.is_empty() {
+                parent_run.run_id.clone()
+            } else {
+                parent_run.spec.root_id.clone()
+            };
+            if let Some(requested) = &input.root_id {
+                if requested != &parent_root {
+                    return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                        "child run cannot select a different root budget"
+                    )));
+                }
+            }
+            parent_root
+        } else {
+            input
+                .root_id
+                .clone()
+                .unwrap_or_else(|| run_id.clone())
+        };
+        if root_id.is_empty()
+            || root_id.len() > 512
+            || root_id.chars().any(char::is_control)
+        {
+            return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                "invalid root request ID"
+            )));
+        }
         let now = chrono::Utc::now();
         let accepted_at = now.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
         let deadline = input.deadline_seconds.map(|seconds| {
@@ -2017,6 +2201,10 @@ impl Workflows {
                 condition,
             });
         }
+        let reservation_id = format!("wfrun:{}", Uuid::new_v4());
+        let lead_selection_required = graph.nodes.iter().any(|node| {
+            matches!(node.binding, og::ObjectBinding::AgentRecord { .. })
+        });
         let spec = og::WorkflowRunSpec {
             run_id: run_id.clone(),
             workflow: graph.clone(),
@@ -2025,6 +2213,10 @@ impl Workflows {
             accepted_at: accepted_at.clone(),
             budget_max_tasks: max_tasks,
             budget_deadline: deadline,
+            root_id: root_id.clone(),
+            parent_run_id: parent_run_id.clone(),
+            reservation_id: reservation_id.clone(),
+            lead_selection_required,
         };
         let mut run = og::WorkflowRun {
             run_id: run_id.clone(),
@@ -2049,12 +2241,43 @@ impl Workflows {
         };
         let ready_nodes = compute_ready_nodes(&run);
         run.ready_nodes = ready_nodes;
+        if run.spec.lead_selection_required || run.ready_nodes.len() > 1 {
+            run.spec.lead_selection_required = true;
+            run.status = og::WorkflowRunStatus::NeedsReview;
+            run.reason = Some(
+                "lead selection required; ready nodes recorded for run_workflow_node".into(),
+            );
+        }
         let value = serde_json::to_value(&run)?;
         if serde_json::to_vec(&value)?.len() > MAX_RUN_RECORD_BYTES {
             return Err(RuntimeError::before_effect(anyhow::anyhow!(
                 "workflow run record exceeds capacity"
             )));
         }
+        let cozo_scope = orchestration_scope(ctx.caller);
+        let shared_store = cozo(ctx.runtime).map_err(RuntimeError::before_effect)?;
+        let node_count = graph.nodes.len() as u32;
+        let budget_guard = BudgetGuard::reserve(
+            shared_store.clone(),
+            cozo_scope.clone(),
+            &root_id,
+            &reservation_id,
+            0,
+            0,
+            node_count,
+        )
+        .map_err(RuntimeError::before_effect)?;
+        let shared_slot = if run.spec.lead_selection_required {
+            SlotGuard::none()
+        } else {
+            SlotGuard::acquire(
+                shared_store.clone(),
+                "agent",
+                run_id.clone(),
+                RUN_AGENT_SLOT_TTL_SECONDS,
+            )
+            .map_err(RuntimeError::before_effect)?
+        };
         let key = format!("run:{run_id}");
         let writer = core
             .orchestration_writer(ctx.operation, DOMAIN, &key)
@@ -2066,34 +2289,52 @@ impl Workflows {
             .map_err(|error| RuntimeError::denied(error.to_string()))?;
         core.orchestration_cas(&writer, None, value)
             .map_err(RuntimeError::before_effect)?;
-        let cozo_scope = orchestration_scope(ctx.caller);
-        if let Ok(store) = cozo(ctx.runtime) {
-            if let Err(error) = mirror_run(&store, &cozo_scope, &run) {
-                tracing::warn!(run_id = %run.run_id, %error, "workflow run Cozo mirror failed; authoritative core record retained");
-            }
-            let detail = WorkflowActivityDetail {
-                outcome: Some("queued".into()),
-                reason: run.reason.clone(),
-                ..WorkflowActivityDetail::default()
-            };
-            if let Err(error) = append_activity(
-                &store,
-                &cozo_scope,
-                &run.pins.workflow_id,
-                &run.run_id,
-                None,
-                None,
-                "run.accepted",
-                "queued",
-                None,
-                None,
-                &detail,
-                &run.updated_at,
-            ) {
-                tracing::warn!(run_id = %run.run_id, %error, "workflow run activity Cozo append failed");
-            }
+        let reservation = {
+            let view = shared_store
+                .get_orchestration_budget(&cozo_scope, &root_id)
+                .ok()
+                .flatten();
+            let remaining = view.as_ref().map(|view| view.remaining);
+            (remaining, node_count)
+        };
+        budget_guard.commit();
+        if let Err(error) = mirror_run(&shared_store, &cozo_scope, &run) {
+            tracing::warn!(run_id = %run.run_id, %error, "workflow run Cozo mirror failed; authoritative core record retained");
+        }
+        let status_text = enum_text(&run.status).unwrap_or_else(|_| "queued".into());
+        let detail = WorkflowActivityDetail {
+            root_id: Some(root_id.clone()),
+            reservation_id: Some(reservation_id.clone()),
+            remaining_budget: reservation.0,
+            outcome: Some(status_text.clone()),
+            reason: run.reason.clone(),
+            ..WorkflowActivityDetail::default()
+        };
+        if let Err(error) = append_activity(
+            &shared_store,
+            &cozo_scope,
+            &run.pins.workflow_id,
+            &run.run_id,
+            None,
+            None,
+            "run.accepted",
+            &status_text,
+            None,
+            None,
+            &detail,
+            &run.updated_at,
+        ) {
+            tracing::warn!(run_id = %run.run_id, %error, "workflow run activity Cozo append failed");
         }
         let summary = run_summary(&run, 0, true);
+        if run.spec.lead_selection_required {
+            drop(shared_slot);
+            return Ok(super::outcome(
+                serde_json::to_value(summary)?,
+                BackendStateUpdate::Unchanged,
+                super::private_scope(ctx),
+            ));
+        }
         let execution = Arc::new(RunExecution {
             run: Mutex::new(run),
             caller: ctx.caller.for_background(),
@@ -2101,7 +2342,9 @@ impl Workflows {
             started: AtomicBool::new(false),
             available: AtomicBool::new(true),
             changed: Notify::new(),
+            single: None,
             _slot,
+            _shared_slot: shared_slot,
         });
         self.inner
             .runs
@@ -2120,6 +2363,455 @@ impl Workflows {
         Ok(outcome)
     }
 
+    async fn run_workflow_node(
+        &self,
+        ctx: &BackendContext<'_>,
+        input: RunWorkflowNodeInput,
+    ) -> Result<BackendOutcome, RuntimeError> {
+        if input.run_id.is_empty()
+            || input.run_id.contains(':')
+            || input.run_id.len() > 256
+            || input.node_id.is_empty()
+            || input.node_id.len() > 512
+            || input.node_id.chars().any(char::is_control)
+            || input.expected_revision == 0
+        {
+            return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                "invalid workflow node control input"
+            )));
+        }
+        if self
+            .inner
+            .runs
+            .lock()
+            .map_err(|_| RuntimeError::before_effect(anyhow::anyhow!("workflow owner poisoned")))?
+            .contains_key(&input.run_id)
+        {
+            return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                "workflow run already has an active owner"
+            )));
+        }
+        let core = ctx.runtime.core();
+        let state = state_scope(ctx.caller);
+        let scope = orchestration_scope(ctx.caller);
+        let store = cozo(ctx.runtime).map_err(RuntimeError::before_effect)?;
+        let mut run = sync_run_from_core(&store, core, &scope, &input.run_id)
+            .map_err(RuntimeError::before_effect)?
+            .ok_or_else(|| {
+                RuntimeError::before_effect(anyhow::anyhow!("workflow run does not exist"))
+            })?;
+        if run.spec.requestor != run_scope(ctx.caller) {
+            return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                "workflow run belongs to another verified scope"
+            )));
+        }
+        if run.status.terminal() {
+            return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                "workflow run is terminal"
+            )));
+        }
+        if run.status != og::WorkflowRunStatus::NeedsReview {
+            return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                "workflow run is not awaiting explicit lead node selection"
+            )));
+        }
+        if run.revision != input.expected_revision {
+            return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                "workflow run revision conflict; reload the committed run"
+            )));
+        }
+        let ready = compute_ready_nodes(&run);
+        if !ready.iter().any(|node_id| node_id == &input.node_id) {
+            return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                "node is not deterministically ready in this run revision"
+            )));
+        }
+        let node = run
+            .spec
+            .workflow
+            .nodes
+            .iter()
+            .find(|node| node.node_id == input.node_id)
+            .cloned()
+            .ok_or_else(|| {
+                RuntimeError::before_effect(anyhow::anyhow!("workflow node does not exist"))
+            })?;
+        let task_snapshot = run
+            .tasks
+            .iter()
+            .find(|task| task.node_id == input.node_id)
+            .cloned()
+            .ok_or_else(|| {
+                RuntimeError::before_effect(anyhow::anyhow!("workflow task does not exist"))
+            })?;
+        // Revalidate current node pins and grants against the sealed catalog.
+        let (_, discovered, _, authorized, _) = self
+            .discover_scope(ctx, Some(&node.plugin_id))
+            .await?;
+        match &node.binding {
+            og::ObjectBinding::Operation {
+                required_capability,
+                ..
+            } => {
+                let matches_current = discovered.iter().any(|candidate| {
+                    candidate.plugin_id == node.plugin_id
+                        && candidate.object_path == node.object_path
+                        && candidate.schema_hash == node.schema_hash
+                        && candidate.schema_version == node.schema_version
+                        && candidate.policy_revision == node.policy_revision
+                        && candidate.binding == node.binding
+                        && candidate.input_ports == node.input_ports
+                        && candidate.output_ports == node.output_ports
+                });
+                if !matches_current || !authorized.contains(required_capability) {
+                    return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                        "workflow node pins are stale or capability is not authorized"
+                    )));
+                }
+                ctx.runtime
+                    .require_capability(ctx.caller, required_capability)
+                    .await?;
+            }
+            og::ObjectBinding::ReadProperty {
+                read_capability, ..
+            } => {
+                let matches_current = discovered.iter().any(|candidate| {
+                    candidate.plugin_id == node.plugin_id
+                        && candidate.object_path == node.object_path
+                        && candidate.schema_hash == node.schema_hash
+                        && candidate.schema_version == node.schema_version
+                        && candidate.policy_revision == node.policy_revision
+                        && candidate.binding == node.binding
+                        && candidate.input_ports == node.input_ports
+                        && candidate.output_ports == node.output_ports
+                });
+                if !matches_current || !authorized.contains(read_capability) {
+                    return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                        "workflow read node pins are stale or capability is not authorized"
+                    )));
+                }
+                ctx.runtime
+                    .require_capability(ctx.caller, read_capability)
+                    .await?;
+            }
+            og::ObjectBinding::AgentRecord {
+                method,
+                required_capability,
+                ..
+            } => {
+                let entry = ctx.runtime.catalog().plugin("agents").ok_or_else(|| {
+                    RuntimeError::before_effect(anyhow::anyhow!(
+                        "agents plugin is not sealed in the catalog"
+                    ))
+                })?;
+                let schema_json = entry.sealed_schema_json.as_deref().ok_or_else(|| {
+                    RuntimeError::before_effect(anyhow::anyhow!(
+                        "agents plugin has no manifest-pinned schema bytes"
+                    ))
+                })?;
+                let schema: PluginSchema = serde_json::from_str(schema_json).map_err(|error| {
+                    RuntimeError::before_effect(anyhow::anyhow!(
+                        "agents plugin schema unreadable: {error}"
+                    ))
+                })?;
+                let declaration = schema.methods.get(method).ok_or_else(|| {
+                    RuntimeError::before_effect(anyhow::anyhow!(
+                        "agent record method is not declared by the sealed agents plugin"
+                    ))
+                })?;
+                if node.plugin_id != "agents"
+                    || node.object_path != op_plugins::canonical::plugin_path("agents")
+                    || node.schema_hash != entry.schema_hash
+                    || node.schema_version != schema.version
+                    || declaration.required_capability.as_deref()
+                        != Some(required_capability.as_str())
+                {
+                    return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                        "agent record node pins differ from the sealed agents schema"
+                    )));
+                }
+                ctx.runtime
+                    .authorize_nested(ctx.caller, "agents", method)
+                    .await?;
+            }
+        }
+        // Unsatisfied approval/input gate: commit the durable checkpoint and
+        // end this call without dispatching the node.
+        if let Some(checkpoint) = &node.checkpoint {
+            let gate_missing = match checkpoint {
+                og::CheckpointRequirement::Approval { .. } => task_snapshot.checkpoint_id.is_none(),
+                og::CheckpointRequirement::Input { .. } => {
+                    !run.checkpoint_inputs.contains_key(&node.node_id)
+                }
+            };
+            if gate_missing {
+                let checkpoint_id = Uuid::new_v4().to_string();
+                let (kind, response_schema, approver_capability, preview) = match checkpoint {
+                    og::CheckpointRequirement::Approval {
+                        approver_capability,
+                        preview,
+                    } => (
+                        og::CheckpointKind::Approval,
+                        None,
+                        approver_capability.clone(),
+                        preview.clone(),
+                    ),
+                    og::CheckpointRequirement::Input {
+                        approver_capability,
+                        preview,
+                        response_schema,
+                        ..
+                    } => (
+                        og::CheckpointKind::Input,
+                        Some(response_schema.clone()),
+                        approver_capability.clone(),
+                        preview.clone(),
+                    ),
+                };
+                let prior_receipts = run
+                    .tasks
+                    .iter()
+                    .flat_map(|task| task.attempts.iter())
+                    .filter_map(|attempt| attempt.receipt.clone())
+                    .collect();
+                let created_at = now_rfc3339();
+                let pending = og::PendingCheckpoint {
+                    checkpoint_id: checkpoint_id.clone(),
+                    domain: DOMAIN.into(),
+                    run_id: run.run_id.clone(),
+                    task_id: task_snapshot.task_id.clone(),
+                    node_id: node.node_id.clone(),
+                    revision: 1,
+                    kind,
+                    response_schema,
+                    pending_plan_hash: og::pending_hash(&json!(&run.pins.content_digest))
+                        .map_err(|error| {
+                            RuntimeError::before_effect(anyhow::anyhow!(error.to_string()))
+                        })?,
+                    arguments_hash: og::pending_hash(&json!(&node.arguments)).map_err(
+                        |error| {
+                            RuntimeError::before_effect(anyhow::anyhow!(error.to_string()))
+                        },
+                    )?,
+                    requester_scope: run.spec.requestor.clone(),
+                    executor_delegation_ref: None,
+                    approver_capability,
+                    prior_receipts,
+                    preview,
+                    status: og::CheckpointStatus::Pending,
+                    created_at: created_at.clone(),
+                    consumed_at: None,
+                    consumed_decision: None,
+                };
+                let checkpoint_key = format!("checkpoint:{checkpoint_id}");
+                let checkpoint_writer = core
+                    .orchestration_writer(ctx.operation, DOMAIN, &checkpoint_key)
+                    .map_err(RuntimeError::before_effect)?;
+                core.orchestration_cas(
+                    &checkpoint_writer,
+                    None,
+                    serde_json::to_value(&pending)?,
+                )
+                .map_err(RuntimeError::before_effect)?;
+                if let Err(error) = mirror_checkpoint(
+                    &store,
+                    &scope,
+                    &run.pins.workflow_id,
+                    &pending,
+                    &created_at,
+                ) {
+                    tracing::warn!(checkpoint_id = %checkpoint_id, %error, "checkpoint gate Cozo mirror failed; authoritative core record retained");
+                }
+                let mut candidate = run.clone();
+                let task = candidate
+                    .tasks
+                    .iter_mut()
+                    .find(|task| task.task_id == task_snapshot.task_id)
+                    .ok_or_else(|| {
+                        RuntimeError::before_effect(anyhow::anyhow!("workflow task disappeared"))
+                    })?;
+                task.status = og::TaskStatus::NeedsReview;
+                task.checkpoint_id = Some(checkpoint_id.clone());
+                task.reason = Some(format!("pending checkpoint {checkpoint_id}"));
+                candidate.status = og::WorkflowRunStatus::NeedsReview;
+                candidate.reason = Some(format!("pending checkpoint {checkpoint_id}"));
+                candidate.revision = candidate.revision.checked_add(1).ok_or_else(|| {
+                    RuntimeError::before_effect(anyhow::anyhow!("run revision exhausted"))
+                })?;
+                candidate.updated_at = now_rfc3339();
+                let ready_nodes = compute_ready_nodes(&candidate);
+                candidate.ready_nodes = ready_nodes;
+                let writer = core
+                    .orchestration_writer(ctx.operation, DOMAIN, &format!("run:{}", run.run_id))
+                    .map_err(RuntimeError::before_effect)?;
+                core.orchestration_cas(
+                    &writer,
+                    Some(input.expected_revision),
+                    serde_json::to_value(&candidate)?,
+                )
+                .map_err(RuntimeError::before_effect)?;
+                if let Err(error) = mirror_run(&store, &scope, &candidate) {
+                    tracing::warn!(run_id = %candidate.run_id, %error, "checkpoint gate run mirror failed");
+                }
+                let detail = WorkflowActivityDetail {
+                    checkpoint_id: Some(checkpoint_id.clone()),
+                    outcome: Some("needs_review".into()),
+                    reason: candidate.reason.clone(),
+                    ..WorkflowActivityDetail::default()
+                };
+                let _ = append_activity(
+                    &store,
+                    &scope,
+                    &candidate.pins.workflow_id,
+                    &candidate.run_id,
+                    Some(&task_snapshot.task_id),
+                    Some(&node.node_id),
+                    "checkpoint.pending",
+                    "needs_review",
+                    None,
+                    None,
+                    &detail,
+                    &candidate.updated_at,
+                );
+                let pending_count = pending_checkpoint_count(ctx, &candidate.run_id)?;
+                let summary = run_summary(&candidate, pending_count, true);
+                return Ok(super::outcome(
+                    serde_json::to_value(summary)?,
+                    BackendStateUpdate::Unchanged,
+                    super::private_scope(ctx),
+                ));
+            }
+        }
+        let _slot = self
+            .inner
+            .slots
+            .clone()
+            .try_acquire_owned()
+            .map_err(|_| {
+                RuntimeError::before_effect(anyhow::anyhow!(
+                    "workflow execution capacity exhausted"
+                ))
+            })?;
+        let shared_slot = SlotGuard::acquire(
+            store.clone(),
+            "agent",
+            run.run_id.clone(),
+            RUN_AGENT_SLOT_TTL_SECONDS,
+        )
+        .map_err(RuntimeError::before_effect)?;
+        let operation_id = match &node.binding {
+            og::ObjectBinding::ReadProperty { .. } => None,
+            _ => Some(Uuid::new_v4()),
+        };
+        let attempt_id = Uuid::new_v4().to_string();
+        let now = chrono::Utc::now();
+        let deadline = (now + chrono::Duration::seconds(STEP_TIMEOUT_SECS as i64))
+            .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
+        let fence = input
+            .expected_revision
+            .checked_add(1)
+            .ok_or_else(|| RuntimeError::before_effect(anyhow::anyhow!("run revision exhausted")))?;
+        let mut candidate = run.clone();
+        let task = candidate
+            .tasks
+            .iter_mut()
+            .find(|task| task.task_id == task_snapshot.task_id)
+            .ok_or_else(|| {
+                RuntimeError::before_effect(anyhow::anyhow!("workflow task disappeared"))
+            })?;
+        task.status = og::TaskStatus::Running;
+        task.reason = None;
+        task.attempts.push(og::TaskAttempt {
+            attempt_id: attempt_id.clone(),
+            run_id: candidate.run_id.clone(),
+            task_id: task_snapshot.task_id.clone(),
+            operation_id: operation_id.map(|id| id.to_string()),
+            lease: og::Lease {
+                owner_epoch: self.inner.epoch.clone(),
+                fence,
+                deadline: deadline.clone(),
+            },
+            status: og::TaskStatus::Running,
+            started_at: now.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
+            finished_at: None,
+            receipt: None,
+            reason: None,
+        });
+        candidate.status = og::WorkflowRunStatus::Running;
+        candidate.reason = None;
+        candidate.revision = fence;
+        candidate.updated_at = now.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
+        let ready_nodes = compute_ready_nodes(&candidate);
+        candidate.ready_nodes = ready_nodes;
+        let writer = core
+            .orchestration_writer(ctx.operation, DOMAIN, &format!("run:{}", candidate.run_id))
+            .map_err(RuntimeError::before_effect)?;
+        core.orchestration_cas(
+            &writer,
+            Some(input.expected_revision),
+            serde_json::to_value(&candidate)?,
+        )
+        .map_err(RuntimeError::before_effect)?;
+        if let Err(error) = mirror_run(&store, &scope, &candidate) {
+            tracing::warn!(run_id = %candidate.run_id, %error, "single node run mirror failed");
+        }
+        let op_text = operation_id.map(|id| id.to_string());
+        let detail = WorkflowActivityDetail {
+            attempt_id: Some(attempt_id.clone()),
+            lease_fence: Some(fence),
+            lease_deadline: Some(deadline),
+            task_status: Some("running".into()),
+            outcome: Some("leased".into()),
+            ..WorkflowActivityDetail::default()
+        };
+        let _ = append_activity(
+            &store,
+            &scope,
+            &candidate.pins.workflow_id,
+            &candidate.run_id,
+            Some(&task_snapshot.task_id),
+            Some(&node.node_id),
+            "node.lease",
+            "leased",
+            op_text.as_deref(),
+            None,
+            &detail,
+            &candidate.updated_at,
+        );
+        let pending = pending_checkpoint_count(ctx, &candidate.run_id)?;
+        let summary = run_summary(&candidate, pending, true);
+        let execution = Arc::new(RunExecution {
+            run: Mutex::new(candidate),
+            caller: ctx.caller.for_background(),
+            operation: ctx.operation.clone(),
+            started: AtomicBool::new(false),
+            available: AtomicBool::new(true),
+            changed: Notify::new(),
+            single: Some(SingleNodeDispatch {
+                node_id: node.node_id.clone(),
+                attempt_id,
+                operation_id,
+            }),
+            _slot,
+            _shared_slot: shared_slot,
+        });
+        self.inner
+            .runs
+            .lock()
+            .map_err(|_| anyhow::anyhow!("workflow owner poisoned after durable admission"))?
+            .insert(input.run_id.clone(), execution);
+        let mut outcome = super::outcome(
+            serde_json::to_value(summary)?,
+            BackendStateUpdate::Unchanged,
+            super::private_scope(ctx),
+        );
+        outcome.guard = Some(Box::new(RunAdmissionGuard {
+            owner: self.inner.clone(),
+            id: input.run_id,
+        }));
+        Ok(outcome)
+    }
+
     pub(super) async fn after_commit(
         &self,
         ctx: &BackendContext<'_>,
@@ -2129,7 +2821,10 @@ impl Workflows {
         if method == "start_workflow" {
             return self.after_commit_legacy(ctx, result).await;
         }
-        if !matches!(method, "run_workflow" | "resume_checkpoint") {
+        if !matches!(
+            method,
+            "run_workflow" | "resume_checkpoint" | "run_workflow_node"
+        ) {
             return Ok(());
         }
         let run_id = result["run_id"]
@@ -2165,8 +2860,14 @@ impl Workflows {
         let runner = self.clone();
         let runtime = ctx.runtime.clone();
         let id = run_id.to_owned();
+        let single = method == "run_workflow_node";
         tokio::spawn(async move {
-            if let Err(error) = runner.execute_run(&runtime, &execution).await {
+            let result = if single {
+                runner.execute_single_node(&runtime, &execution).await
+            } else {
+                runner.execute_run(&runtime, &execution).await
+            };
+            if let Err(error) = result {
                 execution.available.store(false, Ordering::Release);
                 execution.changed.notify_one();
                 tracing::error!(run_id = %id, %error, "workflow run stopped with retained durable phase; never auto-replay");
@@ -2657,6 +3358,18 @@ impl Workflows {
             &input.decision,
             og::CheckpointDecision::Cancel | og::CheckpointDecision::Reject
         );
+        let shared_store = cozo(ctx.runtime).map_err(RuntimeError::before_effect)?;
+        let shared_slot = if cancelled {
+            SlotGuard::none()
+        } else {
+            SlotGuard::acquire(
+                shared_store.clone(),
+                "agent",
+                run.run_id.clone(),
+                RUN_AGENT_SLOT_TTL_SECONDS,
+            )
+            .map_err(RuntimeError::before_effect)?
+        };
         let cp_writer = core
             .orchestration_writer(ctx.operation, DOMAIN, &checkpoint_key)
             .map_err(RuntimeError::before_effect)?;
@@ -2765,8 +3478,14 @@ impl Workflows {
             })?;
         task.status = og::TaskStatus::Ready;
         task.reason = None;
-        run.status = og::WorkflowRunStatus::Queued;
-        run.reason = None;
+        if run.spec.lead_selection_required {
+            run.status = og::WorkflowRunStatus::NeedsReview;
+            run.reason =
+                Some("checkpoint consumed; ready nodes await run_workflow_node".into());
+        } else {
+            run.status = og::WorkflowRunStatus::Queued;
+            run.reason = None;
+        }
         let ready_nodes = compute_ready_nodes(&run);
         run.ready_nodes = ready_nodes;
         let writer = core
@@ -2804,6 +3523,16 @@ impl Workflows {
                 tracing::warn!(run_id = %run.run_id, %error, "checkpoint consume activity failed");
             }
         }
+        if run.spec.lead_selection_required {
+            drop(shared_slot);
+            let pending = pending_checkpoint_count(ctx, &run.run_id)?;
+            let summary = run_summary(&run, pending, true);
+            return Ok(super::outcome(
+                serde_json::to_value(summary)?,
+                BackendStateUpdate::Unchanged,
+                super::private_scope(ctx),
+            ));
+        }
         let _slot = self
             .inner
             .slots
@@ -2821,7 +3550,9 @@ impl Workflows {
             started: AtomicBool::new(false),
             available: AtomicBool::new(true),
             changed: Notify::new(),
+            single: None,
             _slot,
+            _shared_slot: shared_slot,
         });
         let pending = pending_checkpoint_count(ctx, &run.run_id)?;
         let summary = run_summary(&run, pending, true);
@@ -3304,6 +4035,86 @@ impl Workflows {
                         &detail,
                     );
                 }
+                let _model_slot = if node_requires_model_slot(
+                    &node.plugin_id,
+                    &method,
+                    agent_label.as_ref(),
+                ) {
+                    let owner = operation_id.to_string();
+                    let acquired = cozo(runtime)
+                        .map_err(|error| error.to_string())
+                        .and_then(|store| {
+                            SlotGuard::acquire(
+                                store,
+                                "model",
+                                owner.clone(),
+                                MODEL_SLOT_TTL_SECONDS,
+                            )
+                            .map_err(|error| error.to_string())
+                        });
+                    match acquired {
+                        Ok(guard) => Some(guard),
+                        Err(error) => {
+                            let mut run = execution.run.lock().await;
+                            let mut candidate = run.clone();
+                            let task = candidate
+                                .tasks
+                                .iter_mut()
+                                .find(|task| task.node_id == node_id)
+                                .context("task disappeared")?;
+                            let reason = format!(
+                                "model slot unavailable: {}",
+                                bounded(&error, 256)
+                            );
+                            task.status = og::TaskStatus::NeedsReview;
+                            task.reason = Some(reason.clone());
+                            if let Some(attempt) = task
+                                .attempts
+                                .iter_mut()
+                                .find(|attempt| attempt.attempt_id == attempt_id)
+                            {
+                                attempt.status = og::TaskStatus::NeedsReview;
+                                attempt.reason = Some(reason.clone());
+                                attempt.finished_at = Some(now_rfc3339());
+                            }
+                            let (status, run_reason) = single_node_run_status(&candidate);
+                            candidate.status = status;
+                            candidate.reason = run_reason;
+                            candidate.revision = candidate
+                                .revision
+                                .checked_add(1)
+                                .context("revision overflow")?;
+                            candidate.updated_at = now_rfc3339();
+                            persist_run(runtime, execution, &mut run, candidate, true).await?;
+                            let detail = WorkflowActivityDetail {
+                                attempt_id: Some(attempt_id.clone()),
+                                task_status: Some("needs_review".into()),
+                                outcome: Some("needs_review".into()),
+                                reason: Some(reason),
+                                ..WorkflowActivityDetail::default()
+                            };
+                            let workflow_id =
+                                execution.run.lock().await.pins.workflow_id.clone();
+                            let run_id = execution.run.lock().await.run_id.clone();
+                            append_activity_logged(
+                                runtime,
+                                &cozo_scope,
+                                &workflow_id,
+                                &run_id,
+                                Some(&attempt_task_id),
+                                Some(node_id),
+                                "node.error",
+                                "needs_review",
+                                Some(&owner),
+                                None,
+                                &detail,
+                            );
+                            return Ok(());
+                        }
+                    }
+                } else {
+                    None
+                };
                 let attribution = {
                     let run = execution.run.lock().await;
                     attribution_for(
@@ -3542,6 +4353,490 @@ impl Workflows {
                 Ok(())
             }
         }
+    }
+
+    async fn execute_single_node(
+        &self,
+        runtime: &Runtime,
+        execution: &Arc<RunExecution>,
+    ) -> Result<()> {
+        let dispatch = execution
+            .single
+            .clone()
+            .context("single node dispatch missing")?;
+        let cozo_scope = orchestration_scope(&execution.caller);
+        let (node, run_id, workflow_id, root_id, task_id, args, lead_label) = {
+            let run = execution.run.lock().await;
+            let node = run
+                .spec
+                .workflow
+                .nodes
+                .iter()
+                .find(|node| node.node_id == dispatch.node_id)
+                .cloned()
+                .context("single node disappeared")?;
+            let task = run
+                .tasks
+                .iter()
+                .find(|task| task.node_id == dispatch.node_id)
+                .cloned()
+                .context("single node task disappeared")?;
+            let mut resolved_node = node.clone();
+            if let Some(value) = run.checkpoint_inputs.get(&dispatch.node_id) {
+                if let Some(og::CheckpointRequirement::Input { input_port, .. }) =
+                    &resolved_node.checkpoint
+                {
+                    resolved_node
+                        .arguments
+                        .insert(input_port.clone(), value.clone());
+                }
+            }
+            let args = og::resolve_arguments(&run.spec.workflow, &resolved_node, &run.results)?;
+            let agent_label = match &node.binding {
+                og::ObjectBinding::AgentRecord { agent_id, .. } => Some(agent_id.clone()),
+                _ => None,
+            };
+            let lead = agent_label.or_else(|| origin_lookup(&run.spec.lead_agent));
+            (
+                node,
+                run.run_id.clone(),
+                run.pins.workflow_id.clone(),
+                if run.spec.root_id.is_empty() {
+                    run.run_id.clone()
+                } else {
+                    run.spec.root_id.clone()
+                },
+                task.task_id,
+                args,
+                lead,
+            )
+        };
+        let binding = node.binding.clone();
+        if let og::ObjectBinding::ReadProperty {
+            property,
+            read_capability,
+        } = binding.clone()
+        {
+            let denied = runtime
+                .require_capability(&execution.caller, &read_capability)
+                .await
+                .err()
+                .map(|error| bounded(error.message(), 512));
+            let snapshot = if denied.is_none() {
+                let scope = state_scope(&execution.caller);
+                Some(
+                    runtime
+                        .core()
+                        .committed_snapshot(&scope, &node.plugin_id, &node.object_path)?,
+                )
+            } else {
+                None
+            };
+            let mut run = execution.run.lock().await;
+            ensure!(
+                execution.available.load(Ordering::Acquire),
+                "workflow run ownership lost before read"
+            );
+            let mut candidate = run.clone();
+            let finished = now_rfc3339();
+            let mut observation_revision = None;
+            let mut read_result = None;
+            let (task_status, task_reason) = {
+                let task = candidate
+                    .tasks
+                    .iter_mut()
+                    .find(|task| task.task_id == task_id)
+                    .context("task disappeared")?;
+                let attempt = task
+                    .attempts
+                    .iter_mut()
+                    .find(|attempt| attempt.attempt_id == dispatch.attempt_id)
+                    .context("attempt disappeared")?;
+                if let Some(reason) = denied {
+                    task.status = og::TaskStatus::Denied;
+                    task.reason = Some(reason.clone());
+                    attempt.status = og::TaskStatus::Denied;
+                    attempt.reason = Some(reason);
+                } else {
+                    match snapshot {
+                        Some(Some(snapshot)) => {
+                            observation_revision = Some(snapshot.event_id);
+                            let value = snapshot
+                                .state
+                                .get(property.as_str())
+                                .cloned()
+                                .unwrap_or(Value::Null);
+                            if let Err(error) = og::validate_node_output(&node, &value) {
+                                task.status = og::TaskStatus::NeedsReview;
+                                task.reason = Some(error.to_string());
+                                attempt.status = og::TaskStatus::NeedsReview;
+                                attempt.reason = Some(error.to_string());
+                            } else {
+                                task.status = og::TaskStatus::Succeeded;
+                                task.result = Some(value.clone());
+                                task.reason =
+                                    Some(format!("observation_revision:{}", snapshot.event_id));
+                                attempt.status = og::TaskStatus::Succeeded;
+                                read_result = Some(value);
+                            }
+                        }
+                        _ => {
+                            task.status = og::TaskStatus::FailedBeforeEffect;
+                            task.reason =
+                                Some("canonical committed object is unavailable".into());
+                            attempt.status = og::TaskStatus::FailedBeforeEffect;
+                            attempt.reason = task.reason.clone();
+                        }
+                    }
+                }
+                attempt.finished_at = Some(finished.clone());
+                (task.status, task.reason.clone())
+            };
+            if let Some(value) = read_result {
+                candidate.results.insert(dispatch.node_id.clone(), value);
+            }
+            let (status, reason) = single_node_run_status(&candidate);
+            candidate.status = status;
+            candidate.reason = reason;
+            candidate.revision = candidate
+                .revision
+                .checked_add(1)
+                .context("revision overflow")?;
+            candidate.updated_at = finished;
+            let ready_nodes = compute_ready_nodes(&candidate);
+            candidate.ready_nodes = ready_nodes;
+            let status_text = enum_text(&candidate.status).unwrap_or_else(|_| "unknown".into());
+            persist_run(runtime, execution, &mut run, candidate, true).await?;
+            let detail = WorkflowActivityDetail {
+                attempt_id: Some(dispatch.attempt_id.clone()),
+                task_status: Some(enum_text(&task_status).unwrap_or_else(|_| "unknown".into())),
+                observation_revision,
+                reason: task_reason,
+                outcome: Some(status_text.clone()),
+                ..WorkflowActivityDetail::default()
+            };
+            append_activity_logged(
+                runtime,
+                &cozo_scope,
+                &workflow_id,
+                &run_id,
+                Some(&task_id),
+                Some(&dispatch.node_id),
+                "node.outcome",
+                &status_text,
+                None,
+                None,
+                &detail,
+            );
+            return Ok(());
+        }
+        let og::ObjectBinding::Operation { method, .. }
+        | og::ObjectBinding::AgentRecord { method, .. } = binding
+        else {
+            bail!("unsupported workflow node binding");
+        };
+        let operation_id = dispatch
+            .operation_id
+            .context("single node operation id missing")?;
+        let is_agent_node = matches!(
+            node.binding,
+            og::ObjectBinding::AgentRecord { .. }
+        ) || node_requires_model_slot(&node.plugin_id, &method, None);
+        let _model_slot = if is_agent_node {
+            let owner = operation_id.to_string();
+            let acquired = cozo(runtime)
+                .map_err(|error| error.to_string())
+                .and_then(|store| {
+                    SlotGuard::acquire(
+                        store,
+                        "model",
+                        owner.clone(),
+                        MODEL_SLOT_TTL_SECONDS,
+                    )
+                    .map_err(|error| error.to_string())
+                });
+            match acquired {
+                Ok(guard) => Some(guard),
+                Err(error) => {
+                    let mut run = execution.run.lock().await;
+                    ensure!(
+                        execution.available.load(Ordering::Acquire),
+                        "workflow run ownership lost"
+                    );
+                    let mut candidate = run.clone();
+                    let task = candidate
+                        .tasks
+                        .iter_mut()
+                        .find(|task| task.task_id == task_id)
+                        .context("task disappeared")?;
+                    let attempt = task
+                        .attempts
+                        .iter_mut()
+                        .find(|attempt| attempt.attempt_id == dispatch.attempt_id)
+                        .context("attempt disappeared")?;
+                    let reason = format!("model slot unavailable: {}", bounded(&error, 256));
+                    task.status = og::TaskStatus::FailedBeforeEffect;
+                    task.reason = Some(reason.clone());
+                    attempt.status = og::TaskStatus::FailedBeforeEffect;
+                    attempt.reason = Some(reason.clone());
+                    attempt.finished_at = Some(now_rfc3339());
+                    let (status, run_reason) = single_node_run_status(&candidate);
+                    candidate.status = status;
+                    candidate.reason = run_reason;
+                    candidate.revision = candidate
+                        .revision
+                        .checked_add(1)
+                        .context("revision overflow")?;
+                    candidate.updated_at = now_rfc3339();
+                    let ready_nodes = compute_ready_nodes(&candidate);
+                    candidate.ready_nodes = ready_nodes;
+                    persist_run(runtime, execution, &mut run, candidate, true).await?;
+                    let detail = WorkflowActivityDetail {
+                        attempt_id: Some(dispatch.attempt_id.clone()),
+                        task_status: Some("failed_before_effect".into()),
+                        outcome: Some("failed_before_effect".into()),
+                        reason: Some(reason),
+                        ..WorkflowActivityDetail::default()
+                    };
+                    append_activity_logged(
+                        runtime,
+                        &cozo_scope,
+                        &workflow_id,
+                        &run_id,
+                        Some(&task_id),
+                        Some(&dispatch.node_id),
+                        "node.error",
+                        "failed_before_effect",
+                        Some(&owner),
+                        None,
+                        &detail,
+                    );
+                    return Ok(());
+                }
+            }
+        } else {
+            None
+        };
+        let op_text = operation_id.to_string();
+        {
+            let detail = WorkflowActivityDetail {
+                attempt_id: Some(dispatch.attempt_id.clone()),
+                task_status: Some("running".into()),
+                outcome: Some("dispatched".into()),
+                ..WorkflowActivityDetail::default()
+            };
+            append_activity_logged(
+                runtime,
+                &cozo_scope,
+                &workflow_id,
+                &run_id,
+                Some(&task_id),
+                Some(&dispatch.node_id),
+                "node.dispatch",
+                "dispatched",
+                Some(&op_text),
+                None,
+                &detail,
+            );
+        }
+        let attribution = attribution_for(
+            &execution.caller,
+            "workflow-object-graph",
+            &run_id,
+            &task_id,
+            &dispatch.attempt_id,
+            &root_id,
+            lead_label,
+        );
+        let call = workflow_checkpoint(
+            &execution.caller,
+            &node.plugin_id,
+            &method,
+            &args,
+            attribution,
+        )?;
+        let outcome = tokio::time::timeout(
+            Duration::from_secs(STEP_TIMEOUT_SECS),
+            runtime.invoke_fuse_with_checkpoint(
+                &execution.caller,
+                &node.plugin_id,
+                &method,
+                args,
+                operation_id,
+                call,
+            ),
+        )
+        .await;
+        let mut run = execution.run.lock().await;
+        ensure!(
+            execution.available.load(Ordering::Acquire),
+            "workflow run ownership lost while a node was in flight"
+        );
+        let mut candidate = run.clone();
+        let task = candidate
+            .tasks
+            .iter_mut()
+            .find(|task| task.task_id == task_id)
+            .context("task disappeared")?;
+        let attempt = task
+            .attempts
+            .iter_mut()
+            .find(|attempt| attempt.attempt_id == dispatch.attempt_id)
+            .context("attempt disappeared")?;
+        let finished = now_rfc3339();
+        let (task_status, reason, receipt, result_value) = match outcome {
+            Ok(Ok(runtime_result)) => {
+                let receipt = receipt_ref(&node.plugin_id, &method, &runtime_result);
+                match method_domain_success(&runtime_result.result) {
+                    Ok(true) => match og::validate_node_output(&node, &runtime_result.result) {
+                        Ok(()) => (
+                            og::TaskStatus::Succeeded,
+                            None,
+                            Some(receipt),
+                            Some(runtime_result.result.clone()),
+                        ),
+                        Err(error) => (
+                            og::TaskStatus::NeedsReview,
+                            Some(format!(
+                                "method completed but output contract violated: {error}"
+                            )),
+                            Some(receipt),
+                            None,
+                        ),
+                    },
+                    Ok(false) => (
+                        og::TaskStatus::DomainFailed,
+                        Some("method completed with domain failure; effects are not undone".into()),
+                        Some(receipt),
+                        None,
+                    ),
+                    Err(error) => (
+                        og::TaskStatus::NeedsReview,
+                        Some(error),
+                        Some(receipt),
+                        None,
+                    ),
+                }
+            }
+            Ok(Err(error)) => {
+                let status = if error.outcome_unknown() {
+                    og::TaskStatus::OutcomeUnknown
+                } else if error.is_denied() {
+                    og::TaskStatus::Denied
+                } else if error.is_review() {
+                    og::TaskStatus::NeedsReview
+                } else {
+                    og::TaskStatus::FailedBeforeEffect
+                };
+                (status, Some(bounded(error.message(), 512)), None, None)
+            }
+            Err(_) => (
+                og::TaskStatus::OutcomeUnknown,
+                Some(
+                    "node deadline exceeded; operation retained for reconciliation, no retry"
+                        .into(),
+                ),
+                None,
+                None,
+            ),
+        };
+        let receipt_for_activity = receipt.clone();
+        let reason_for_activity = reason.clone();
+        attempt.status = task_status;
+        attempt.finished_at = Some(finished.clone());
+        attempt.receipt = receipt;
+        attempt.reason = reason.clone();
+        task.status = task_status;
+        task.reason = reason.clone();
+        if let Some(value) = result_value {
+            if task_status == og::TaskStatus::Succeeded {
+                candidate.results.insert(dispatch.node_id.clone(), value.clone());
+            }
+            task.result = Some(value);
+        }
+        drop(attempt);
+        drop(task);
+        let (status, run_reason) = single_node_run_status(&candidate);
+        candidate.status = status;
+        candidate.reason = run_reason;
+        candidate.revision = candidate
+            .revision
+            .checked_add(1)
+            .context("revision overflow")?;
+        candidate.updated_at = finished;
+        let ready_nodes = compute_ready_nodes(&candidate);
+        candidate.ready_nodes = ready_nodes;
+        let status_text = enum_text(&candidate.status).unwrap_or_else(|_| "unknown".into());
+        let task_status_text =
+            enum_text(&task_status).unwrap_or_else(|_| "unknown".into());
+        persist_run(runtime, execution, &mut run, candidate, true).await?;
+        if let Some(receipt) = &receipt_for_activity {
+            let detail = WorkflowActivityDetail {
+                attempt_id: Some(dispatch.attempt_id.clone()),
+                task_status: Some(task_status_text.clone()),
+                outcome: Some("receipt_completed".into()),
+                reason: reason_for_activity.clone(),
+                ..WorkflowActivityDetail::default()
+            };
+            append_activity_logged(
+                runtime,
+                &cozo_scope,
+                &workflow_id,
+                &run_id,
+                Some(&task_id),
+                Some(&dispatch.node_id),
+                "node.receipt",
+                "receipt_completed",
+                Some(&op_text),
+                Some(receipt),
+                &detail,
+            );
+        }
+        let detail = WorkflowActivityDetail {
+            attempt_id: Some(dispatch.attempt_id.clone()),
+            task_status: Some(task_status_text.clone()),
+            outcome: Some(status_text.clone()),
+            reason: reason_for_activity.clone(),
+            ..WorkflowActivityDetail::default()
+        };
+        append_activity_logged(
+            runtime,
+            &cozo_scope,
+            &workflow_id,
+            &run_id,
+            Some(&task_id),
+            Some(&dispatch.node_id),
+            "node.outcome",
+            &status_text,
+            Some(&op_text),
+            receipt_for_activity.as_ref(),
+            &detail,
+        );
+        if task_status != og::TaskStatus::Succeeded {
+            if let Some(reason) = &reason_for_activity {
+                let detail = WorkflowActivityDetail {
+                    attempt_id: Some(dispatch.attempt_id.clone()),
+                    task_status: Some(task_status_text.clone()),
+                    outcome: Some(status_text.clone()),
+                    reason: Some(reason.clone()),
+                    ..WorkflowActivityDetail::default()
+                };
+                append_activity_logged(
+                    runtime,
+                    &cozo_scope,
+                    &workflow_id,
+                    &run_id,
+                    Some(&task_id),
+                    Some(&dispatch.node_id),
+                    "node.error",
+                    &status_text,
+                    Some(&op_text),
+                    receipt_for_activity.as_ref(),
+                    &detail,
+                );
+            }
+        }
+        Ok(())
     }
 }
 
@@ -4014,6 +5309,46 @@ fn compute_ready_nodes(run: &og::WorkflowRun) -> Vec<String> {
     ready
 }
 
+fn single_node_run_status(run: &og::WorkflowRun) -> (og::WorkflowRunStatus, Option<String>) {
+    if run
+        .tasks
+        .iter()
+        .any(|task| task.status == og::TaskStatus::OutcomeUnknown)
+    {
+        return (
+            og::WorkflowRunStatus::OutcomeUnknown,
+            Some("an operation outcome is unknown; original operation retained, no replay".into()),
+        );
+    }
+    if run
+        .tasks
+        .iter()
+        .any(|task| task.status == og::TaskStatus::NeedsReview)
+    {
+        return (
+            og::WorkflowRunStatus::NeedsReview,
+            Some("a task needs review before further dispatch".into()),
+        );
+    }
+    if run.tasks.iter().all(|task| task.status.settled()) {
+        if run
+            .tasks
+            .iter()
+            .all(|task| task.status == og::TaskStatus::Succeeded)
+        {
+            return (og::WorkflowRunStatus::Succeeded, None);
+        }
+        return (
+            og::WorkflowRunStatus::Failed,
+            Some("one or more workflow tasks did not succeed".into()),
+        );
+    }
+    (
+        og::WorkflowRunStatus::NeedsReview,
+        Some("ready nodes await explicit run_workflow_node dispatch".into()),
+    )
+}
+
 fn run_summary(
     run: &og::WorkflowRun,
     pending_checkpoints: u32,
@@ -4038,14 +5373,88 @@ fn run_summary(
         status,
         revision: run.revision,
         accepted_at: run.spec.accepted_at.clone(),
+        root_id: if run.spec.root_id.is_empty() {
+            run.run_id.clone()
+        } else {
+            run.spec.root_id.clone()
+        },
+        parent_run_id: run.spec.parent_run_id.clone(),
+        reservation_id: run.spec.reservation_id.clone(),
         lead_agent: run.spec.lead_agent.clone(),
         catalog_revision: run.pins.catalog_revision.clone(),
         policy_revision: run.pins.policy_revision,
         tasks: run.tasks.clone(),
         reason,
         pending_checkpoints,
-        ready_nodes: compute_ready_nodes(run),
+        ready_nodes: ready_node_details(run),
     }
+}
+
+fn ready_node_details(run: &og::WorkflowRun) -> Vec<ReadyWorkflowNode> {
+    let ready = compute_ready_nodes(run);
+    ready
+        .into_iter()
+        .filter_map(|node_id| {
+            let node = run
+                .spec
+                .workflow
+                .nodes
+                .iter()
+                .find(|node| node.node_id == node_id)?
+                .clone();
+            let input_ports = node
+                .input_ports
+                .iter()
+                .map(|port| {
+                    let connection = run.spec.workflow.connections.iter().find(|connection| {
+                        connection.to_node == node.node_id && connection.to_port == port.name
+                    });
+                    let checkpoint_bound = run.checkpoint_inputs.contains_key(&node.node_id)
+                        && matches!(
+                            &node.checkpoint,
+                            Some(og::CheckpointRequirement::Input { input_port, .. })
+                                if input_port == &port.name
+                        );
+                    let argument_bound = node.arguments.contains_key(&port.name);
+                    let source = if argument_bound {
+                        Some("argument".to_string())
+                    } else if let Some(connection) = connection {
+                        Some(format!(
+                            "connection:{}:{}",
+                            connection.from_node, connection.from_port
+                        ))
+                    } else if checkpoint_bound {
+                        Some("checkpoint".to_string())
+                    } else if port.default.is_some() {
+                        Some("default".to_string())
+                    } else {
+                        None
+                    };
+                    let bound = argument_bound
+                        || connection.is_some()
+                        || checkpoint_bound
+                        || port.default.is_some();
+                    ReadyPortStatus {
+                        name: port.name.clone(),
+                        required: port.required,
+                        bound,
+                        source,
+                    }
+                })
+                .collect();
+            Some(ReadyWorkflowNode {
+                node_id: node.node_id,
+                plugin_id: node.plugin_id,
+                object_path: node.object_path,
+                binding: node.binding,
+                schema_hash: node.schema_hash,
+                schema_version: node.schema_version,
+                policy_revision: node.policy_revision,
+                condition: node.condition,
+                input_ports,
+            })
+        })
+        .collect()
 }
 
 fn pending_checkpoint_count(
@@ -4121,6 +5530,14 @@ impl Workflows {
             .try_acquire_owned()
             .context("workflow execution capacity exhausted")?;
         let execution_id = Uuid::new_v4().to_string();
+        let shared_store = cozo(ctx.runtime).map_err(RuntimeError::before_effect)?;
+        let shared_slot = SlotGuard::acquire(
+            shared_store.clone(),
+            "agent",
+            execution_id.clone(),
+            RUN_AGENT_SLOT_TTL_SECONDS,
+        )
+        .map_err(RuntimeError::before_effect)?;
         let accepted_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
         let row = WorkflowExecutionRecord {
             scope: scope(ctx.caller),
@@ -4158,7 +5575,26 @@ impl Workflows {
             available: AtomicBool::new(true),
             changed: Notify::new(),
             _slot: permit,
+            _shared_slot: shared_slot,
         });
+        let legacy_scope = orchestration_scope(ctx.caller);
+        let legacy_detail = WorkflowActivityDetail {
+            outcome: Some("queued".into()),
+            ..WorkflowActivityDetail::default()
+        };
+        append_activity_logged(
+            ctx.runtime,
+            &legacy_scope,
+            &input.workflow_id,
+            &execution_id,
+            None,
+            None,
+            "legacy.queued",
+            "queued",
+            None,
+            None,
+            &legacy_detail,
+        );
         self.inner
             .active
             .lock()
@@ -4233,6 +5669,25 @@ impl Workflows {
         persist_update(store, &execution, &mut row, next, in_flight, None)
             .await
             .map_err(RuntimeError::unknown)?;
+        let legacy_scope = orchestration_scope(&execution.caller);
+        let legacy_detail = WorkflowActivityDetail {
+            outcome: Some(next.into()),
+            reason: row.document["reason"].as_str().map(str::to_owned),
+            ..WorkflowActivityDetail::default()
+        };
+        append_activity_logged(
+            ctx.runtime,
+            &legacy_scope,
+            &row.workflow_id,
+            &row.execution_id,
+            None,
+            None,
+            "legacy.control",
+            next,
+            None,
+            None,
+            &legacy_detail,
+        );
         let result = serde_json::to_value(WorkflowTransitionOutput {
             execution_id: row.execution_id.clone(),
             workflow_id: row.workflow_id.clone(),
@@ -4320,6 +5775,27 @@ impl Workflows {
             drop(row);
             let at = Instant::now();
             let operation_id = Uuid::new_v4();
+            {
+                let op_text = operation_id.to_string();
+                let legacy_detail = WorkflowActivityDetail {
+                    outcome: Some("dispatched".into()),
+                    ..WorkflowActivityDetail::default()
+                };
+                let row_snapshot = execution.row.lock().await;
+                append_activity_logged(
+                    runtime,
+                    &orchestration_scope(&execution.caller),
+                    &row_snapshot.workflow_id,
+                    &row_snapshot.execution_id,
+                    None,
+                    None,
+                    "legacy.dispatch",
+                    "running",
+                    Some(&op_text),
+                    None,
+                    &legacy_detail,
+                );
+            }
             let legacy_execution_id = execution.row.lock().await.execution_id.clone();
             let attribution = attribution_for(
                 &execution.caller,
@@ -4391,6 +5867,25 @@ impl Workflows {
             )
             .await?;
             *row = candidate;
+            let legacy_detail = WorkflowActivityDetail {
+                outcome: Some(next.into()),
+                reason: reason.clone(),
+                ..WorkflowActivityDetail::default()
+            };
+            let op_text = operation_id.to_string();
+            append_activity_logged(
+                runtime,
+                &orchestration_scope(&execution.caller),
+                &row.workflow_id,
+                &row.execution_id,
+                None,
+                None,
+                "legacy.outcome",
+                next,
+                Some(&op_text),
+                None,
+                &legacy_detail,
+            );
         }
         let row = execution.row.lock().await.clone();
         let actions: Vec<RunAction> = serde_json::from_value(row.document["actions"].clone())?;
@@ -4452,6 +5947,24 @@ impl Workflows {
         )
         .await?;
         *row = candidate;
+        let legacy_detail = WorkflowActivityDetail {
+            outcome: Some(terminal_status.clone()),
+            reason: row.document["reason"].as_str().map(str::to_owned),
+            ..WorkflowActivityDetail::default()
+        };
+        append_activity_logged(
+            runtime,
+            &orchestration_scope(&execution.caller),
+            &row.workflow_id,
+            &row.execution_id,
+            None,
+            None,
+            "legacy.finalized",
+            &terminal_status,
+            None,
+            None,
+            &legacy_detail,
+        );
         Ok(())
     }
 }
