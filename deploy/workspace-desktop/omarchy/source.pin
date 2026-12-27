@@ -1,0 +1,5 @@
+UPSTREAM_URL=https://github.com/basecamp/omarchy.git
+UPSTREAM_TAG=v3.8.4
+UPSTREAM_COMMIT=8fcc9d6048af4cb0e3af8512c78049857a3b53dd
+UPSTREAM_LICENSE=MIT
+THEME=tokyo-night

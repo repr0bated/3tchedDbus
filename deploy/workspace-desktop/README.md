@@ -67,6 +67,50 @@ MainPIDs; the receiver must independently check the two descriptors (its
 own mount's guard and one local socket endpoint) and monotonic deadline.
 Keep the guest's real namespaces and session bus; never forward a host bus.
 
+## Future Gnoppix remote desktop: Hyprland with Omarchy dotfiles
+
+This is a **guest home overlay**, not a session launcher or an OS installer.
+It does not replace the managed XFCE/Xorg workspace. From the repository root,
+stage it in a new directory in a private, offline image work area:
+
+```sh
+bash deploy/workspace-desktop/omarchy/prepare.sh "$W/remote-home"
+```
+
+Use only a successful output. It contains `.config/` and `.local/` relative
+to the future guest user's home. Merge into a fresh profile with the guest
+account's ownership, not the host's HOME, a live identity or a retained seed.
+Do not overwrite existing user files. The staged `~/.config/hypr/hyprland.conf`
+loads `remote-bindings.conf` last, after upstream defaults, user bindings and
+toggle files. For an existing compatible Omarchy profile, the only required
+configuration change is to install [that override](omarchy/remote-bindings.conf)
+in the guest's `~/.config/hypr/` and source it once at the end of `hyprland.conf`.
+
+- **Super+L** and **Ctrl+Super+L** both run `omarchy-hyprland-workspace-layout-toggle`.
+- The old **Ctrl+Super+L** lock binding is removed. **Ctrl+Super+Alt+Shift+F24**
+  runs the original `omarchy-system-lock`. Idle and before-sleep locks are
+  unchanged. F24 may not exist on the client keyboard, and browser or OS
+  shortcuts may not reach the guest. Keep an accessible manual lock action.
+
+[Source pin](omarchy/source.pin): [basecamp/omarchy v3.8.4](https://github.com/basecamp/omarchy/tree/8fcc9d6048af4cb0e3af8512c78049857a3b53dd)
+([MIT](omarchy/upstream/LICENSE)). `omarchy/upstream/` preserves the original
+paths and contents from that Git commit: `config/hypr/`, its referenced
+`default/hypr/` files including app rules and the empty toggle marker, three
+`default/themed/` templates and the Tokyo Night palette. Refresh only from a
+reviewed pin, checking the source chain and the L/F24 chords again. No
+Omarchy scripts, executables or wallpapers are bundled. The preparer renders
+the theme files locally and deliberately leaves `xdph.conf` out of the
+overlay so this shortcut change does not set screen-sharing permissions.
+
+Provision a compatible Hyprland **`.conf`** session (0.53+ rule syntax, not
+Lua-only), the matching Omarchy helpers on PATH, UWSM, Hypridle, Hyprlock
+and the applications referenced by the defaults separately. Supply a
+guest-owned background at `~/.config/omarchy/current/background`. Review
+upstream autostart and its environment imports before activation; do not
+run the Arch installer on Gnoppix. A private guest compositor, authorized
+capture and remote input support are still separate requirements. This
+overlay alone cannot serve a desktop or guarantee keyboard delivery.
+
 ## Debian and Ubuntu: optional XFCE installation
 
 The base includes XFCE for possible future workspace use. It must boot in text
