@@ -22,6 +22,8 @@ pub const RESOLVE_CAPABILITY: &str = "cap.service.execution-delegation.resolve@v
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum CanonicalExecutorRole {
+    Builder,
+    Researcher,
     SdkExecutor,
     PythonExecutor,
     RustExecutor,
@@ -33,6 +35,8 @@ pub enum CanonicalExecutorRole {
 impl CanonicalExecutorRole {
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::Builder => "builder",
+            Self::Researcher => "researcher",
             Self::SdkExecutor => "sdk-executor",
             Self::PythonExecutor => "python-executor",
             Self::RustExecutor => "rust-executor",
@@ -44,6 +48,8 @@ impl CanonicalExecutorRole {
 
     pub fn parse(value: &str) -> Option<Self> {
         match value {
+            "builder" => Some(Self::Builder),
+            "researcher" => Some(Self::Researcher),
             "sdk-executor" => Some(Self::SdkExecutor),
             "python-executor" => Some(Self::PythonExecutor),
             "rust-executor" => Some(Self::RustExecutor),

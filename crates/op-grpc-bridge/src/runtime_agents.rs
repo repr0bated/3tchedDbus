@@ -3,11 +3,19 @@
 //! append owner. This module never decides grants; every effect uses the role
 //! container's identity-bound FUSE path.
 use crate::core::{
-    BackendStateUpdate, MethodOperation, OrchestrationRecord, OrchestrationRecordUpdate,
-    StateScope,
+    BackendStateUpdate, BridgeCore, MethodOperation, OrchestrationRecord,
+    OrchestrationRecordUpdate, StateScope,
 };
-use crate::runtime::{BackendContext, BackendOutcome, RuntimeError};
+use crate::runtime::{
+    BackendContext, BackendOutcome, CallCheckpoint, CallClass, CheckpointEvidenceOwner,
+    CheckpointPolicy, CheckpointStage, CheckpointTarget, GroundedOutcome, Runtime, RuntimeError,
+    VerifiedCaller,
+};
 use crate::runtime_step::{self, StepInputs, StepLauncher};
+use op_execution_tracker::DelegationAttribution;
+use op_plugins::state_plugins::execution_delegation::{CanonicalExecutorRole, ResolveExecutorInput};
+use op_state_store::method_receipt::MethodExecutionReceipt;
+use std::sync::Arc;
 use op_agents::agent::*;
 use op_agents::orchestration::*;
 use op_agents::recipes::{
@@ -100,6 +108,158 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 fn private_scope(ctx: &BackendContext<'_>) -> StateScope {
     ctx.caller.private_scope()
+}
+
+#[derive(Clone)]
+struct AgentOperationCheckpoint {
+    requestor: VerifiedCaller,
+    intent: ResolveExecutorInput,
+    operation: OperationBinding,
+    binding_digest: String,
+    child_operation_id: Uuid,
+    arguments_digest: String,
+    executor_principal_id: String,
+    executor_session_id: String,
+    executor_session_genesis: String,
+    attribution: DelegationAttribution,
+}
+
+#[async_trait::async_trait]
+impl CheckpointEvidenceOwner for AgentOperationCheckpoint {
+    async fn revalidate_binding(
+        &self,
+        runtime: &Runtime,
+        caller: &VerifiedCaller,
+        target: &CheckpointTarget,
+        _stage: CheckpointStage,
+    ) -> Result<(), RuntimeError> {
+        if caller.principal_id != self.executor_principal_id
+            || caller.session_id != self.executor_session_id
+            || caller.session_genesis != self.executor_session_genesis
+            || target.operation_id != self.child_operation_id
+            || target.plugin_id != self.operation.plugin_id
+            || target.method != self.operation.method
+            || target.schema_hash != self.operation.schema_hash
+            || target.arguments_digest != self.arguments_digest
+            || target.attribution.as_ref() != Some(&self.attribution)
+        {
+            return Err(RuntimeError::denied(
+                "agent operation checkpoint differs from its approved binding",
+            ));
+        }
+        let resolved = crate::runtime_execution_delegation::resolve_binding(
+            runtime,
+            &self.requestor,
+            &self.intent,
+        )
+        .await?;
+        let digest = BridgeCore::method_value_digest(
+            &serde_json::to_value(&resolved.binding).map_err(RuntimeError::before_effect)?,
+        )
+        .map_err(RuntimeError::before_effect)?;
+        if resolved.operation != self.operation
+            || resolved.executor.principal_id != self.executor_principal_id
+            || resolved.executor.session_id != self.executor_session_id
+            || resolved.executor.session_genesis != self.executor_session_genesis
+            || digest != self.binding_digest
+        {
+            return Err(RuntimeError::denied(
+                "agent execution role binding changed before dispatch",
+            ));
+        }
+        Ok(())
+    }
+
+    async fn revalidate_provider_binding(
+        &self,
+        _runtime: &Runtime,
+        _caller: &VerifiedCaller,
+        _target: &CheckpointTarget,
+        _profile: &op_agents::inference::NativeProviderProfile,
+    ) -> Result<(), RuntimeError> {
+        Err(RuntimeError::denied(
+            "ordinary agent operation does not select a model provider",
+        ))
+    }
+
+    async fn capture_completed(
+        &self,
+        _runtime: &Runtime,
+        _caller: &VerifiedCaller,
+        target: &CheckpointTarget,
+        _result: &Value,
+        receipt: &MethodExecutionReceipt,
+    ) -> Result<(), RuntimeError> {
+        if target.operation_id != self.child_operation_id
+            || receipt.operation_id != self.child_operation_id.to_string()
+            || receipt.plugin_id != self.operation.plugin_id
+            || receipt.method != self.operation.method
+        {
+            return Err(RuntimeError::unknown(anyhow::anyhow!(
+                "agent operation receipt attribution differs"
+            )));
+        }
+        Ok(())
+    }
+
+    async fn validate_committed_judgment(
+        &self,
+        _runtime: &Runtime,
+        _caller: &VerifiedCaller,
+        _target: &CheckpointTarget,
+        _stage: CheckpointStage,
+    ) -> Result<(), RuntimeError> {
+        Err(RuntimeError::denied(
+            "agent operation uses deterministic receipt grounding",
+        ))
+    }
+
+    async fn ground_response(
+        &self,
+        _runtime: &Runtime,
+        _caller: &VerifiedCaller,
+        target: &CheckpointTarget,
+        result: &Value,
+        receipt: &MethodExecutionReceipt,
+    ) -> Result<GroundedOutcome, RuntimeError> {
+        if target.operation_id != self.child_operation_id
+            || receipt.operation_id != self.child_operation_id.to_string()
+        {
+            return Err(RuntimeError::unknown(anyhow::anyhow!(
+                "agent operation output has another receipt"
+            )));
+        }
+        Ok(if result.get("success").and_then(Value::as_bool) == Some(false) {
+            GroundedOutcome::DomainFailed
+        } else {
+            GroundedOutcome::Succeeded
+        })
+    }
+}
+
+struct EffectOutcome {
+    plugin_id: String,
+    method: String,
+    receipt: MethodExecutionReceipt,
+    result: Value,
+}
+
+fn action_kind_name(kind: AgentActionKind) -> &'static str {
+    match kind {
+        AgentActionKind::Think => "think",
+        AgentActionKind::Find => "find",
+        AgentActionKind::Ask => "ask",
+        AgentActionKind::Reply => "reply",
+        AgentActionKind::Call => "call",
+        AgentActionKind::Run => "run",
+        AgentActionKind::Study => "study",
+        AgentActionKind::Improve => "improve",
+        AgentActionKind::Split => "split",
+        AgentActionKind::Merge => "merge",
+        AgentActionKind::Wait => "wait",
+        AgentActionKind::Review => "review",
+        AgentActionKind::Finish => "finish",
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -800,6 +960,199 @@ impl<'a> AgentController<'a> {
         Ok(())
     }
 
+    fn executor_role_for_agent(role: &str) -> Option<CanonicalExecutorRole> {
+        match role {
+            "builder" => Some(CanonicalExecutorRole::Builder),
+            "researcher" => Some(CanonicalExecutorRole::Researcher),
+            "sdk-executor" => Some(CanonicalExecutorRole::SdkExecutor),
+            other => CanonicalExecutorRole::parse(other),
+        }
+    }
+
+    async fn call_via_fuse(
+        &self,
+        ctx: &BackendContext<'_>,
+        agent_id: &str,
+        agent_role: &str,
+        workstack: &WorkstackRecord,
+        plugin: &str,
+        method: &str,
+        arguments: Value,
+    ) -> Result<(Value, MethodExecutionReceipt), RuntimeError> {
+        let role = Self::executor_role_for_agent(agent_role).ok_or_else(|| {
+            RuntimeError::review(
+                "agent role has no approved execution role binding for this action",
+            )
+        })?;
+        self.call_via_fuse_as(
+            ctx,
+            agent_id,
+            agent_role,
+            role,
+            workstack,
+            plugin,
+            method,
+            arguments,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn call_via_fuse_as(
+        &self,
+        ctx: &BackendContext<'_>,
+        agent_id: &str,
+        agent_role: &str,
+        role: CanonicalExecutorRole,
+        workstack: &WorkstackRecord,
+        plugin: &str,
+        method: &str,
+        arguments: Value,
+    ) -> Result<(Value, MethodExecutionReceipt), RuntimeError> {
+        let intent = ResolveExecutorInput {
+            role,
+            plugin_id: plugin.to_owned(),
+            method: method.to_owned(),
+            project_id: workstack.intent.project_id.clone(),
+            resources: workstack.intent.resources.clone(),
+            read_only: workstack.intent.read_only,
+            budget: workstack.intent.budget.clone(),
+        };
+        let resolved =
+            crate::runtime_execution_delegation::resolve_binding(self.runtime, ctx.caller, &intent)
+                .await?;
+        let operation_id = Uuid::new_v4();
+        let binding_digest = BridgeCore::method_value_digest(
+            &serde_json::to_value(&resolved.binding).map_err(RuntimeError::before_effect)?,
+        )
+        .map_err(RuntimeError::before_effect)?;
+        let arguments_digest = BridgeCore::method_value_digest(&arguments)
+            .map_err(RuntimeError::before_effect)?;
+        let task_id = format!("task:{}", operation_id);
+        let attempt_id = format!("attempt:{}", operation_id);
+        let attribution = DelegationAttribution {
+            requestor_principal_id: ctx.caller.principal_id.clone(),
+            requestor_session_id: ctx.caller.session_id.clone(),
+            requestor_session_genesis: ctx.caller.session_genesis.clone(),
+            executor_principal_id: resolved.executor.principal_id.clone(),
+            executor_session_id: resolved.executor.session_id.clone(),
+            executor_session_genesis: resolved.executor.session_genesis.clone(),
+            policy_id: resolved.binding.role.role_id.clone(),
+            policy_revision: resolved.binding.revision,
+            run_id: workstack.workstack_id.clone(),
+            task_id: task_id.clone(),
+            attempt_id: attempt_id.clone(),
+            root_id: workstack.root_id.clone(),
+            agent_id: Some(agent_id.to_owned()),
+        };
+        let checkpoint = CallCheckpoint {
+            policy: CheckpointPolicy::DeterministicOnly,
+            class: CallClass::Ordinary,
+            native_agent_alias: resolved.binding.role.inference.as_ref().map(|i| i.agent_alias.clone()),
+            attribution: attribution.clone(),
+            owner: Arc::new(AgentOperationCheckpoint {
+                requestor: ctx.caller.clone(),
+                intent: intent.clone(),
+                operation: resolved.operation.clone(),
+                binding_digest,
+                child_operation_id: operation_id,
+                arguments_digest,
+                executor_principal_id: resolved.executor.principal_id.clone(),
+                executor_session_id: resolved.executor.session_id.clone(),
+                executor_session_genesis: resolved.executor.session_genesis.clone(),
+                attribution,
+            }),
+        };
+        let bound = ActivityDraft {
+            workstack_id: Some(workstack.workstack_id.clone()),
+            task_id: Some(task_id),
+            operation_id: Some(operation_id.to_string()),
+            detail: json!({
+                "phase": "operation_bound",
+                "plugin": plugin,
+                "method": method,
+                "role": agent_role,
+            }),
+            ..ActivityDraft::default()
+        };
+        self.append_activity(
+            ctx,
+            agent_id,
+            AgentActivityKind::OperationBound,
+            "bound",
+            bound,
+        )?;
+        let dispatched = ActivityDraft {
+            workstack_id: Some(workstack.workstack_id.clone()),
+            operation_id: Some(operation_id.to_string()),
+            detail: json!({"phase": "call_dispatched", "plugin": plugin, "method": method}),
+            ..ActivityDraft::default()
+        };
+        let _ = self.append_activity(
+            ctx,
+            agent_id,
+            AgentActivityKind::CallDispatched,
+            "dispatched",
+            dispatched,
+        );
+        let released = ctx
+            .runtime
+            .release_ancestor_root_for_delegation(ctx.caller, operation_id);
+        let _held = match released {
+            Ok(release) => Some(release),
+            Err(error) if error.message().contains("absent") => None,
+            Err(error) => return Err(error),
+        };
+        match ctx
+            .runtime
+            .invoke_fuse_with_checkpoint(
+                &resolved.executor,
+                plugin,
+                method,
+                arguments,
+                operation_id,
+                checkpoint,
+            )
+            .await
+        {
+            Ok(completed) => {
+                let receipt = completed.receipt;
+                let outcome = ActivityDraft {
+                    workstack_id: Some(workstack.workstack_id.clone()),
+                    operation_id: Some(operation_id.to_string()),
+                    detail: json!({
+                        "phase": "call_receipt_linked",
+                        "plugin": plugin,
+                        "method": method,
+                        "event_id": receipt.event_id,
+                        "terminal_event_id": receipt.terminal_event_id,
+                        "success": receipt.success,
+                    }),
+                    ..ActivityDraft::default()
+                };
+                let _ = self.append_activity(
+                    ctx,
+                    agent_id,
+                    AgentActivityKind::CallReceiptLinked,
+                    if receipt.success { "succeeded" } else { "domain_failed" },
+                    outcome,
+                );
+                Ok((completed.result, receipt))
+            }
+            Err(error) => {
+                let status = if error.is_denied() { "denied" } else { "outcome_unknown" };
+                let outcome = ActivityDraft {
+                    workstack_id: Some(workstack.workstack_id.clone()),
+                    operation_id: Some(operation_id.to_string()),
+                    detail: json!({"phase": "call_outcome", "status": status, "plugin": plugin, "method": method}),
+                    ..ActivityDraft::default()
+                };
+                let _ = self.append_activity(ctx, agent_id, AgentActivityKind::CallOutcome, status, outcome);
+                Err(error)
+            }
+        }
+    }
+
     fn create_agent_bundle(
         &self,
         operation: &MethodOperation,
@@ -972,6 +1325,59 @@ impl<'a> AgentController<'a> {
                 .offer_evidence(evidence.reference.clone(), evidence.satisfied)
                 .map_err(|e| RuntimeError::before_effect(anyhow::anyhow!(e)))?;
             let _ = (handle, index);
+        }
+        let mut granted = std::collections::BTreeSet::new();
+        if let Some(version) =
+            self.load_agent_version(&scope, &agent.agent_id, agent.definition_version)?
+        {
+            for operation in &version.required_operations {
+                if step::is_forbidden_authority_method(&operation.plugin_id, &operation.method) {
+                    continue;
+                }
+                if facts
+                    .offer_operation(
+                        operation.plugin_id.clone(),
+                        operation.method.clone(),
+                        operation.schema_hash.clone(),
+                        operation.required_capability.clone(),
+                        true,
+                        true,
+                        false,
+                    )
+                    .is_ok()
+                {
+                    granted.insert((operation.plugin_id.clone(), operation.method.clone()));
+                }
+            }
+        }
+        if let Some(version) =
+            self.load_agent_version(&scope, &agent.agent_id, agent.definition_version)?
+        {
+            let needs_workflow = granted
+                .iter()
+                .any(|(plugin, method)| plugin == "workflows" && method == "run_workflow");
+            if needs_workflow {
+                if let Ok(responses) = self
+                    .core()
+                    .orchestration_list(&scope, "workflows")
+                {
+                    let mut offered = 0usize;
+                    for record in responses.into_iter().take(64) {
+                        let workflow_id = record
+                            .value
+                            .get("workflow_id")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_owned();
+                        if !workflow_id.is_empty()
+                            && facts.offer_workflow(workflow_id.clone()).is_ok()
+                        {
+                            offered += 1;
+                        }
+                    }
+                    let _ = offered;
+                }
+            }
         }
         facts.set_evidence_required(evidence_mask);
         let ordered = facts.finish();
@@ -1200,6 +1606,13 @@ impl<'a> AgentController<'a> {
                     | AgentActionKind::Finish
                     | AgentActionKind::Wait
                     | AgentActionKind::Review
+                    | AgentActionKind::Call
+                    | AgentActionKind::Run
+                    | AgentActionKind::Think
+                    | AgentActionKind::Improve
+                    | AgentActionKind::Find
+                    | AgentActionKind::Split
+                    | AgentActionKind::Merge
             );
             let draft = ActivityDraft {
                 workstack_id: Some(workstack.workstack_id.clone()),
@@ -1271,6 +1684,12 @@ impl<'a> AgentController<'a> {
                         if *allowed && target != &agent.agent_id {
                             if updated_workstack.agents_asked.iter().any(|a| a == target) {
                                 pending_reasons.push("busy_upstream".into());
+                                let _ = self.enqueue_busy_upstream_message(
+                                    ctx,
+                                    &agent,
+                                    &message,
+                                    target,
+                                );
                             } else if updated_workstack.depth >= MAX_ASK_DEPTH
                                 || updated_workstack.expansion_count as u32 >= MAX_ASKS_PER_ROOT
                             {
@@ -1302,27 +1721,92 @@ impl<'a> AgentController<'a> {
                         }
                     }
                 }
+            } else if matches!(
+                action.kind,
+                AgentActionKind::Call
+                    | AgentActionKind::Run
+                    | AgentActionKind::Think
+                    | AgentActionKind::Improve
+            ) {
+                let workstack = self
+                    .load_workstack(&scope, &updated_workstack.workstack_id)?
+                    .unwrap_or_else(|| updated_workstack.clone());
+                let effect = self
+                    .execute_effect_action(
+                        ctx,
+                        &agent,
+                        &workstack,
+                        &message,
+                        &action,
+                        &ordered,
+                    )
+                    .await;
+                match effect {
+                    Ok(outcome) => self.record_effect_outcome(
+                        ctx,
+                        &agent.agent_id,
+                        &workstack,
+                        &message,
+                        &action,
+                        outcome,
+                    )?,
+                    Err(error) => {
+                        let status = if error.is_denied() {
+                            "denied"
+                        } else {
+                            "needs_review"
+                        };
+                        pending_reasons.push(format!(
+                            "{}:{status}",
+                            action_kind_name(action.kind)
+                        ));
+                        let draft = ActivityDraft {
+                            workstack_id: Some(updated_workstack.workstack_id.clone()),
+                            message_id: Some(message.message_id.clone()),
+                            task_id: Some(action.code.to_string()),
+                            detail: json!({
+                                "action": action_kind_name(action.kind),
+                                "status": status,
+                            }),
+                            ..ActivityDraft::default()
+                        };
+                        let _ = self.append_activity(
+                            ctx,
+                            &agent.agent_id,
+                            AgentActivityKind::ActionRejected,
+                            status,
+                            draft,
+                        );
+                    }
+                }
             }
         }
-        if !pending_reasons.is_empty() {
-            updated_workstack.pending_reasons = pending_reasons;
-            updated_workstack.updated_at_unix_ms = now_ms();
-            updated_workstack.revision = updated_workstack
+        if !pending_reasons.is_empty() || updated_workstack.lifecycle == WorkstackLifecycle::NeedsReview {
+            let mut current = self
+                .load_workstack(&scope, &updated_workstack.workstack_id)?
+                .unwrap_or_else(|| updated_workstack.clone());
+            let previous_revision = current.revision;
+            current.pending_reasons = pending_reasons;
+            current.lifecycle = updated_workstack.lifecycle;
+            current.updated_at_unix_ms = now_ms();
+            current.revision = current
                 .revision
                 .checked_add(1)
-                .unwrap_or(updated_workstack.revision);
+                .ok_or_else(|| refused("workstack revision exhausted"))?;
+            current.validate().map_err(RuntimeError::before_effect)?;
             let writer = self
                 .core()
-                .orchestration_writer(ctx.operation, AGENT_DOMAIN, &workstack_key(&updated_workstack.workstack_id))
+                .orchestration_writer(ctx.operation, AGENT_DOMAIN, &workstack_key(&current.workstack_id))
                 .map_err(RuntimeError::before_effect)?;
             self.core()
                 .orchestration_cas(
                     &writer,
-                    Some(updated_workstack.revision.saturating_sub(1)),
-                    serde_json::to_value(&updated_workstack)
+                    Some(previous_revision),
+                    serde_json::to_value(&current)
                         .map_err(|e| RuntimeError::before_effect(e.into()))?,
                 )
                 .map_err(RuntimeError::before_effect)?;
+            updated_workstack = current;
         }
         Ok(Some(updated_workstack))
     }
@@ -1389,19 +1873,299 @@ impl<'a> AgentController<'a> {
                     next.lifecycle = WorkstackLifecycle::Working;
                     pending.push("waiting_for_named_result".into());
                 }
-                AgentActionKind::Think
-                | AgentActionKind::Find
-                | AgentActionKind::Call
+                AgentActionKind::Call
                 | AgentActionKind::Run
-                | AgentActionKind::Improve
+                | AgentActionKind::Think
+                | AgentActionKind::Improve => {
+                    deferred.push(action.clone());
+                    next.lifecycle = WorkstackLifecycle::Working;
+                }
+                AgentActionKind::Find
                 | AgentActionKind::Split
                 | AgentActionKind::Merge => {
                     next.lifecycle = WorkstackLifecycle::NeedsReview;
-                    pending.push(format!("action_{:?}_requires_executor_or_authority", action.kind));
+                    pending.push(format!("action_{:?}_requires_component_composition", action.kind));
                 }
             }
         }
         Ok((next, deferred, pending))
+    }
+
+    async fn execute_effect_action(
+        &self,
+        ctx: &BackendContext<'_>,
+        agent: &AgentRecord,
+        workstack: &WorkstackRecord,
+        message: &MessageRecord,
+        action: &step::StepAction,
+        ordered: &step::OrderedFacts,
+    ) -> Result<EffectOutcome, RuntimeError> {
+        match action.kind {
+            AgentActionKind::Call => {
+                let binding = action
+                    .target
+                    .and_then(|handle| ordered.binding(handle))
+                    .ok_or_else(|| RuntimeError::denied("call action has no offered operation handle"))?;
+                let step::FactBinding::Operation {
+                    plugin_id,
+                    method,
+                    allowed,
+                    ..
+                } = binding
+                else {
+                    return Err(RuntimeError::denied("call action target is not an offered operation"));
+                };
+                if !*allowed {
+                    return Err(RuntimeError::denied("call action operation is not permitted"));
+                }
+                let arguments = match action.secondary.and_then(|h| ordered.binding(h)) {
+                    Some(step::FactBinding::Value { value }) => value.clone(),
+                    None => message
+                        .payload
+                        .get("arguments")
+                        .cloned()
+                        .filter(Value::is_object)
+                        .unwrap_or_else(|| json!({})),
+                    _ => return Err(RuntimeError::denied("call action arguments are not an offered value")),
+                };
+                let (result, receipt) = self
+                    .call_via_fuse(
+                        ctx,
+                        &agent.agent_id,
+                        &agent.role,
+                        workstack,
+                        plugin_id,
+                        method,
+                        arguments,
+                    )
+                    .await?;
+                Ok(EffectOutcome { plugin_id: plugin_id.to_owned(), method: method.to_owned(), receipt, result })
+            }
+            AgentActionKind::Run => {
+                let binding = action
+                    .target
+                    .and_then(|handle| ordered.binding(handle))
+                    .ok_or_else(|| RuntimeError::denied("run action has no offered workflow handle"))?;
+                let step::FactBinding::Workflow { workflow_id } = binding else {
+                    return Err(RuntimeError::denied(
+                        "run action target is not an offered workflow",
+                    ));
+                };
+                if step::is_forbidden_authority_method("workflows", "run_workflow") {
+                    return Err(RuntimeError::denied("run_workflow is not offered"));
+                }
+                let arguments = json!({"workflow_id": workflow_id.clone()});
+                let (result, receipt) = self
+                    .call_via_fuse(
+                        ctx,
+                        &agent.agent_id,
+                        &agent.role,
+                        workstack,
+                        "workflows",
+                        "run_workflow",
+                        arguments,
+                    )
+                    .await?;
+                Ok(EffectOutcome {
+                    plugin_id: "workflows".into(),
+                    method: "run_workflow".into(),
+                    receipt,
+                    result,
+                })
+            }
+            AgentActionKind::Think => {
+                let role = Self::executor_role_for_agent(&agent.role)
+                    .ok_or_else(|| RuntimeError::review("agent role has no approved inference role binding"))?;
+                let binding = crate::runtime_execution_delegation::resolve_role_binding(
+                    self.runtime,
+                    ctx.caller,
+                    role,
+                )
+                .await
+                .map_err(|_| RuntimeError::review("no approved inference provider group is bound for this agent"))?;
+                let inference = binding
+                    .role
+                    .inference
+                    .as_ref()
+                    .ok_or_else(|| RuntimeError::review("agent role has no inference provider binding"))?;
+                let prompt = match action.target.and_then(|h| ordered.binding(h)) {
+                    Some(step::FactBinding::Value { value }) => value.clone(),
+                    _ => json!({}),
+                };
+                let (result, receipt) = self
+                    .call_via_fuse_as(
+                        ctx,
+                        &agent.agent_id,
+                        &agent.role,
+                        role,
+                        workstack,
+                        &inference.operation.plugin_id,
+                        &inference.operation.method,
+                        json!({"input": prompt, "agent_alias": inference.agent_alias.clone()}),
+                    )
+                    .await?;
+                Ok(EffectOutcome {
+                    plugin_id: inference.operation.plugin_id.clone(),
+                    method: inference.operation.method.clone(),
+                    receipt,
+                    result,
+                })
+            }
+            AgentActionKind::Improve => Err(RuntimeError::review(
+                "no approved builder improvement operation is bound for this agent",
+            )),
+            _ => Err(RuntimeError::denied("action is not an effect action")),
+        }
+    }
+
+    fn record_effect_outcome(
+        &self,
+        ctx: &BackendContext<'_>,
+        agent_id: &str,
+        workstack: &WorkstackRecord,
+        message: &MessageRecord,
+        action: &step::StepAction,
+        outcome: EffectOutcome,
+    ) -> Result<(), RuntimeError> {
+        let scope = private_scope(ctx);
+        let mut updated = self
+            .load_workstack(&scope, &workstack.workstack_id)?
+            .ok_or_else(|| RuntimeError::before_effect(anyhow::anyhow!("workstack disappeared")))?;
+        let evidence = EvidenceRef {
+            kind: format!("{}.{}", outcome.plugin_id, outcome.method),
+            reference: outcome.receipt.operation_id.clone(),
+            satisfied: outcome.receipt.success,
+            digest: BridgeCore::method_value_digest(&outcome.receipt.result)
+                .map_err(RuntimeError::before_effect)
+                .ok(),
+        };
+        if !updated.evidence.iter().any(|item| item.reference == evidence.reference) {
+            updated.evidence.push(evidence);
+        }
+        if outcome.plugin_id == "workflows" && outcome.method == "run_workflow" {
+            if let Some(run_id) = outcome.result.get("run_id").and_then(Value::as_str) {
+                let reference = format!("run:{run_id}");
+                if !updated.workflow_refs.iter().any(|item| item == &reference) {
+                    updated.workflow_refs.push(reference);
+                }
+            }
+        }
+        updated.revision = updated
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| refused("workstack revision exhausted"))?;
+        updated.updated_at_unix_ms = now_ms();
+        updated.validate().map_err(RuntimeError::before_effect)?;
+        let writer = self
+            .core()
+            .orchestration_writer(
+                ctx.operation,
+                AGENT_DOMAIN,
+                &workstack_key(&updated.workstack_id),
+            )
+            .map_err(RuntimeError::before_effect)?;
+        self.core()
+            .orchestration_cas(
+                &writer,
+                Some(workstack.revision),
+                serde_json::to_value(&updated).map_err(|e| RuntimeError::before_effect(e.into()))?,
+            )
+            .map_err(RuntimeError::before_effect)?;
+        let draft = ActivityDraft {
+            workstack_id: Some(updated.workstack_id.clone()),
+            message_id: Some(message.message_id.clone()),
+            operation_id: Some(outcome.receipt.operation_id.clone()),
+            detail: json!({
+                "action": action_kind_name(action.kind),
+                "plugin": outcome.plugin_id,
+                "method": outcome.method,
+                "success": outcome.receipt.success,
+                "event_id": outcome.receipt.event_id,
+                "terminal_event_id": outcome.receipt.terminal_event_id,
+                "workflow_refs": updated.workflow_refs.len(),
+            }),
+            ..ActivityDraft::default()
+        };
+        let _ = self.append_activity(
+            ctx,
+            agent_id,
+            AgentActivityKind::CallReceiptLinked,
+            if outcome.receipt.success { "succeeded" } else { "domain_failed" },
+            draft,
+        );
+        Ok(())
+    }
+
+    fn enqueue_busy_upstream_message(
+        &self,
+        ctx: &BackendContext<'_>,
+        current: &AgentRecord,
+        parent: &MessageRecord,
+        target_agent_id: &str,
+    ) -> Result<(), RuntimeError> {
+        let scope = private_scope(ctx);
+        let Some(envelope) = self.load_agent_record_envelope(&scope, &current.agent_id)? else {
+            return Ok(());
+        };
+        let mut agent: AgentRecord = serde_json::from_value(envelope.value.clone())
+            .map_err(|e| RuntimeError::before_effect(e.into()))?;
+        let sequence = agent.next_message_sequence;
+        agent.next_message_sequence = sequence
+            .checked_add(1)
+            .ok_or_else(|| refused("message sequence exhausted"))?;
+        agent.revision = agent
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| refused("agent revision exhausted"))?;
+        agent.updated_at_unix_ms = now_ms();
+        let message = MessageRecord {
+            message_id: format!("message:{}:{}", agent.agent_id, sequence),
+            agent_id: agent.agent_id.clone(),
+            sequence,
+            sender: "host".into(),
+            kind: AgentMessageKind::BusyUpstream,
+            workstack_id: parent.workstack_id.clone(),
+            root_id: parent.root_id.clone(),
+            budget_share: parent.budget_share.clone(),
+            scope: parent.scope.clone(),
+            evidence_wanted: Vec::new(),
+            text_ref: None,
+            payload: json!({"busy_upstream_agent_id": target_agent_id}),
+            reply_to: Some(parent.message_id.clone()),
+            receipts: Vec::new(),
+            missing_evidence: Vec::new(),
+            depth: parent.depth,
+            read: false,
+            created_at_unix_ms: now_ms(),
+            revision: 1,
+        };
+        message.validate().map_err(RuntimeError::before_effect)?;
+        let writer = self
+            .core()
+            .orchestration_writer(
+                ctx.operation,
+                AGENT_DOMAIN,
+                &message_key(&message.agent_id, sequence),
+            )
+            .map_err(RuntimeError::before_effect)?;
+        let updates = vec![
+            OrchestrationRecordUpdate {
+                key: message_key(&message.agent_id, sequence),
+                expected_revision: None,
+                value: serde_json::to_value(&message)
+                    .map_err(|e| RuntimeError::before_effect(e.into()))?,
+            },
+            OrchestrationRecordUpdate {
+                key: agent_key(&agent.agent_id),
+                expected_revision: Some(envelope.revision),
+                value: serde_json::to_value(&agent)
+                    .map_err(|e| RuntimeError::before_effect(e.into()))?,
+            },
+        ];
+        self.core()
+            .orchestration_cas_records(&writer, updates)
+            .map(|_| ())
+            .map_err(RuntimeError::before_effect)
     }
 
     fn enqueue_child_message(

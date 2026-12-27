@@ -259,16 +259,33 @@ async fn bind_executor(
         .iter()
         .map(|operation| (operation.plugin_id.as_str(), operation.method.as_str()))
         .collect::<BTreeSet<_>>();
-    if unique.len() != 1
-        || input.operations.len() != 1
-        || !input
-            .operations
-            .iter()
-            .any(|operation| operation.plugin_id == EXEC_PLUGIN && operation.method == EXEC_METHOD)
+    if input.operations.is_empty()
+        || input.operations.len() > 64
+        || unique.len() != input.operations.len()
     {
         return Err(refused(
-            "executor allowlist must contain only sealed container execution",
+            "executor allowlist must name 1..=64 unique sealed operations",
         ));
+    }
+    let has_container_execution = input
+        .operations
+        .iter()
+        .any(|operation| operation.plugin_id == EXEC_PLUGIN && operation.method == EXEC_METHOD);
+    match input.role {
+        CanonicalExecutorRole::Researcher => {
+            if has_container_execution {
+                return Err(refused(
+                    "researcher role cannot bind container execution; bind sealed internet methods only",
+                ));
+            }
+        }
+        _ => {
+            if !has_container_execution {
+                return Err(refused(
+                    "this executor role requires sealed container execution in its allowlist",
+                ));
+            }
+        }
     }
     if input.inference.is_some() != input.judgment.is_some() {
         return Err(refused(
@@ -566,6 +583,21 @@ pub(crate) async fn resolve_binding(
         executor,
         operation,
     })
+}
+
+/// Resolve the current owner-proven role binding without selecting an intent.
+pub(crate) async fn resolve_role_binding(
+    runtime: &Runtime,
+    requestor: &VerifiedCaller,
+    role: CanonicalExecutorRole,
+) -> Result<ExecutionDelegationBinding, RuntimeError> {
+    let row = read_role(runtime, requestor, role).await?;
+    verify_owner_receipt(runtime, &row)?;
+    let binding = binding(&row)?;
+    if !binding.active {
+        return Err(refused("execution delegation is revoked"));
+    }
+    Ok(binding)
 }
 
 fn delegated_budget(timeout_secs: u64) -> Result<RunBudget, RuntimeError> {
