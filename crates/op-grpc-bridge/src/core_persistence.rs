@@ -756,6 +756,14 @@ impl PersistentCore {
             "37cd8c402894f180eb92d6e6ee40d8717b0ebc924c53fe98aa47de1d9b934be7";
         const MODEL_REGISTRY_THREETCHED_CONTRACT: &str =
             "8094766aa57516329558a0de4d1d93c8e4d37c3c2a92b7a3e5b93c82a3fe09e5";
+        // The grants editor adds a ui_surfaces entry to threetched and two methods
+        // to elevation. Neither changes a state field, so stored trees stay valid.
+        const THREETCHED_CHAT_CONTRACT: &str =
+            "64dc70ad752f1d855212f21777fd8090c3ba51ff6f0c495b0d889ca2450549e6";
+        const THREETCHED_CHAT_BLOB: &str =
+            "addb1224fd74322daf2838cb2e6bb191e8f9d60b097a53bb34532bcc3f7507b1";
+        const THREETCHED_GRANTS_CONTRACT: &str =
+            "523c76e6c07d1914457fb301e518fe7bfb2e8215480fb8cb1baebb26563a522a";
         let selected = catalog
             .plugin(plugin_id)
             .context("plugin absent from admitted catalog")?;
@@ -776,9 +784,13 @@ impl PersistentCore {
                 "28454bad785692b5975ecb96bf83f0f27e74ad44605dca57e302af8656945474",
                 "7b045c3684f30965dadfc32bccc9fb9caf3afe4eaa5e5259c474497f09233893",
             )),
-            ("threetched", "64dc70ad752f1d855212f21777fd8090c3ba51ff6f0c495b0d889ca2450549e6") => Some((
+            ("threetched", THREETCHED_CHAT_CONTRACT | THREETCHED_GRANTS_CONTRACT) => Some((
                 "26571ff0794886d439c6db3459796334265b812b02effaaff41ed6f60e968a07",
                 "929b098b45ca23bebb7352cd8a19e884096adccef643f605a42d84855448c12d",
+            )),
+            ("elevation", "6b24b29c2596c30b2f154a8d319bca0a4d72c80514865f33b2d0395fc9c6339a") => Some((
+                "e9c4b720a093f92aa9c3780054b4c409da3f978335c760336771174ce385107b",
+                "6dbc967f272420947cb7a2e7af7ce59be4e2b6d1f8360780daa6d9b2c33b3149",
             )),
             _ => None,
         };
@@ -816,6 +828,10 @@ impl PersistentCore {
                     && plugin_id == "project"
                     && projection_contract == PROJECT_PICKER_CONTRACT
                     && matches!(expected, PROJECT_R395_BLOB | PROJECT_R395_CONTRACT))
+                || (persisted_projection
+                    && plugin_id == "threetched"
+                    && contract == THREETCHED_GRANTS_CONTRACT
+                    && matches!(expected, THREETCHED_CHAT_BLOB | THREETCHED_CHAT_CONTRACT))
                 || (persisted_projection
                     && plugin_id == "model_registry"
                     && contract == MODEL_REGISTRY_THREETCHED_CONTRACT
