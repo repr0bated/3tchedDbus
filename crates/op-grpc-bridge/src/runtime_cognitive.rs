@@ -731,7 +731,7 @@ impl CognitiveBackend {
         ctx: &BackendContext<'_>,
         args: &Value,
         catalog: Option<&CatalogAgentMethod>,
-        context: ResolvedChatContext,
+        _context: ResolvedChatContext,
     ) -> Result<Value, RuntimeError> {
         let input = if let Some(catalog) = catalog {
             SpecialistInput {
@@ -749,141 +749,123 @@ impl CognitiveBackend {
             )));
         }
         let operation = serde_json::to_value(&input.operation)?;
-        let mut task = TaskContext {
-            question: input.question.clone(),
-            path: input.path,
-            domain_hints: input.domain_hints,
-            activity: Vec::new(),
-            snippets: Vec::new(),
-            executors: Vec::new(),
-        };
-        // Immutable shared seed content; private memory is only scoped task data.
-        let library = &*op_agents::recipes::CATALOG_PIECES;
-        if context.mode.has_memory() {
-            let runtime = self.cognitive().await?;
-            let store = runtime.memory_store();
-            let terms = task.terms();
-            for namespace in [context.memory_namespace.as_str(), "agent_pieces"] {
-                let entries = store
-                    .query_entries(EntryQuery {
-                        namespace_id: Some(namespace.into()),
-                        limit: Some(200),
-                        ..Default::default()
-                    })
-                    .await?;
-                for entry in entries {
-                    if task.snippets.len() < 12 {
-                        let text = match &entry.value {
-                            Value::String(text) => text.clone(),
-                            value => value.to_string(),
-                        };
-                        let searchable = format!("{} {} {text}", entry.key, entry.tags.join(" "))
-                            .to_ascii_lowercase();
-                        if terms.iter().any(|term| searchable.contains(term.as_str())) {
-                            task.snippets.push(format!(
-                                "[{namespace}/{}] {}",
-                                entry.key,
-                                text.chars().take(400).collect::<String>()
-                            ));
-                        }
-                    }
-                }
-            }
-            if let Some(signals) = runtime
-                .context_engine()
-                .get_session_signals(&ctx.caller.session_id)
-                .await
+        let component_id = input.path.as_deref().and_then(|path| {
+            let normalized = path.trim_start_matches('/');
+            let rest = normalized
+                .strip_prefix("srv/git/3tchedDbus/crates/")
+                .or_else(|| normalized.strip_prefix("crates/"))?;
+            let name = rest.split('/').next()?;
+            (!name.is_empty()).then(|| format!("crate:{name}"))
+        });
+        let query = input
+            .domain_hints
+            .first()
+            .cloned()
+            .or_else(|| catalog.map(|binding| binding.agent_type.clone()))
+            .unwrap_or_default();
+        let mut agent_id = None;
+        if component_id.is_none() && !query.is_empty() {
+            if let Ok(found) = nested(
+                ctx,
+                "agents",
+                "find_owner",
+                json!({"component_id": query}),
+            )
+            .await
             {
-                task.activity.push(serde_json::to_string(&signals)?);
+                agent_id = found
+                    .get("agent")
+                    .and_then(|agent| agent.get("agent_id"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
             }
         }
-        if let Some(context) = args.get("context").and_then(Value::as_str) {
-            task.snippets.push(context.chars().take(8000).collect());
+        if agent_id.is_none() && component_id.is_none() {
+            agent_id = Some("researcher".into());
         }
-        let recipe_id = catalog
-            .map(|binding| binding.agent_type.as_str())
-            .or_else(|| {
-                task.domain_hints
-                    .iter()
-                    .find(|id| op_agents::unified::GLOBAL_REGISTRY.get(id).is_some())
-                    .map(String::as_str)
-            })
-            .context(
-                "specialist requires an exact recipe pin; semantic selection belongs to workstacks",
-            )?;
-        let recipes = op_agents::recipes::NATIVE_DEFINITIONS
-            .as_ref()
-            .map_err(|error| anyhow!("{error}"))?;
-        let recipe = recipes
-            .get(recipe_id)
-            .context("recipe is absent from native registry")?;
-        op_agents::recipes::validate_definition_pieces(
-            recipe,
-            &library,
-            &BTreeSet::from(["catalog_visible".into()]),
-        )?;
-        let pins = recipe
-            .piece_refs
-            .iter()
-            .map(|piece| piece.piece_id.clone())
+        let deadline = chrono::Utc::now()
+            .timestamp_millis()
+            .saturating_add(300_000);
+        let resources = input
+            .path
+            .clone()
+            .into_iter()
             .collect::<Vec<_>>();
-        let persona = assemble(
-            &library,
-            &task,
-            ContextBudget {
-                total_bytes: 12_000,
-                reserved_output_bytes: 2_000,
-                reserved_tool_bytes: 0,
-                framing_bytes: 512,
-            },
-            &pins,
-        )?;
-        let prompt = persona.system_prompt;
-        let name = recipe.name.clone();
-        let sources = persona
-            .sources
-            .iter()
-            .map(serde_json::to_string)
-            .collect::<Result<Vec<_>, _>>()?;
-        let messages = vec![
-            op_plugins::state_plugins::chat_response_methods::ChatMessage {
-                role: "system".into(),
-                content: prompt,
-            },
-            op_plugins::state_plugins::chat_response_methods::ChatMessage {
-                role: "user".into(),
-                content: format!(
-                    "[{}] {}",
+        let submit = json!({
+            "agent_id": agent_id,
+            "component_id": component_id,
+            "intent": {
+                "goal": format!(
+                    "{}: {}",
                     operation.as_str().unwrap_or("consult"),
                     input.question
                 ),
+                "desired_output_contract": {"type": "object"},
+                "success_evidence": [format!("specialist:{}", operation.as_str().unwrap_or("consult"))],
+                "project_id": "default",
+                "resources": if resources.is_empty() { vec!["/".to_string()] } else { resources },
+                "read_only": true,
+                "constraints": ["answer from lasting specialist; no direct static persona execution"],
+                "dependencies": [],
+                "budget": {
+                    "max_context_bytes": 16000,
+                    "reserved_output_bytes": 2048,
+                    "reserved_tool_bytes": 0,
+                    "max_output_tokens": 2048,
+                    "max_cost_microunits": 1,
+                    "max_tool_calls": 1,
+                    "max_transitions": 2,
+                    "deadline_unix_ms": deadline,
+                },
+                "source_refs": [],
             },
-        ];
-        revalidate(ctx).await?;
-        let alias = crate::runtime_chat::chat_agent_alias(
-            ctx,
-            op_plugins::state_plugins::project::ChatMode::Personal,
-        )
-        .await
-        .map_err(RuntimeError::unknown)?;
-        let answer = crate::gateway_chat::complete(&alias, &messages)
-            .await
-            .map_err(|reason| RuntimeError::unknown(anyhow!(reason)))?;
+            "text_ref": null,
+        });
+        let summary = nested(ctx, "agents", "submit_request", submit).await?;
+        let answer = summary
+            .get("result")
+            .and_then(|result| result.get("summary"))
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .or_else(|| {
+                summary
+                    .get("pending_reasons")
+                    .and_then(Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .filter(|text| !text.is_empty())
+            })
+            .unwrap_or_else(|| {
+                summary
+                    .get("outcome")
+                    .and_then(Value::as_str)
+                    .unwrap_or("lasting specialist request recorded")
+                    .to_owned()
+            });
         if answer.trim().is_empty() {
             return Err(RuntimeError::unknown(anyhow!(
-                "native specialist provider returned an empty answer"
+                "lasting specialist returned no answer or pending outcome"
             )));
         }
         Ok(serde_json::to_value(SpecialistOutput {
             answer,
             persona: SpecialistPersona {
-                name,
-                domains: persona.domains,
-                piece_ids: persona.piece_ids,
-                sources,
+                name: summary
+                    .get("lead_agent_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("lasting-agent")
+                    .to_owned(),
+                domains: input.domain_hints,
+                piece_ids: Vec::new(),
+                sources: Vec::new(),
             },
-            context_used: task.snippets.len() + task.activity.len(),
-            provider: String::new(),
+            context_used: 0,
+            provider: "agents".into(),
             model: String::new(),
         })?)
     }

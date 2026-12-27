@@ -17,6 +17,9 @@ use op_plugins::state_plugins::execution_delegation::{CanonicalExecutorRole, Res
 use op_state_store::method_receipt::MethodExecutionReceipt;
 use std::sync::Arc;
 use op_agents::agent::*;
+use op_agents::judgment::{self, CandidateDescription, SelectionOutcome, ShortlistOutcome};
+use op_agents::dynamic::assemble::{assemble, ContextBudget, TaskContext};
+use op_agents::dynamic::pieces::{ComponentData, ComponentText, PieceLibrary, PieceSource};
 use op_agents::orchestration::*;
 use op_agents::recipes::{
     self, AgentDefinition, AgentOrigin, ExecutorDelegationRole, OperationBinding, PieceRef,
@@ -508,6 +511,146 @@ impl<'a> AgentController<'a> {
         Ok(candidates.into_iter().collect())
     }
 
+    async fn select_lead_with_jev(
+        &self,
+        ctx: &BackendContext<'_>,
+        scope: &StateScope,
+        intent: &op_agents::recipes::IntentSpec,
+    ) -> Result<(Option<String>, WorkstackDecision), RuntimeError> {
+        let candidates = self.deterministic_lead_candidates(scope, intent)?;
+        let mut decision = WorkstackDecision {
+            decision_revision: 1,
+            outcome: "no_authorized_candidate".into(),
+            candidates_considered: candidates.clone(),
+            rejected: Vec::new(),
+            stage1_request_digest: None,
+            stage1_question_revision: None,
+            stage2_request_digest: None,
+            stage2_question_revision: None,
+            chosen_agent_id: None,
+            chosen_pins: Vec::new(),
+            policy_revision: None,
+            utility_inputs: None,
+            utility_result: None,
+            budget_allocation: intent.budget.clone(),
+            parent_receipts: Vec::new(),
+            child_receipts: Vec::new(),
+        };
+        if candidates.is_empty() {
+            return Ok((None, decision));
+        }
+        let mut minimal = Vec::new();
+        let mut full = Vec::new();
+        for id in &candidates {
+            let Some(agent) = self.load_agent(scope, id)? else {
+                continue;
+            };
+            let version = self
+                .load_agent_version(scope, id, agent.definition_version)?
+                .ok_or_else(|| refused("candidate definition version is unavailable"))?;
+            let description = version.purpose.clone();
+            minimal.push(CandidateDescription {
+                id: id.clone(),
+                description: description.chars().take(512).collect(),
+            });
+            full.push(CandidateDescription {
+                id: id.clone(),
+                description: format!(
+                    "{} {}",
+                    description,
+                    version
+                        .source_refs
+                        .iter()
+                        .map(|source| source.source_id.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                )
+                .chars()
+                .take(2048)
+                .collect(),
+            });
+        }
+        if minimal.is_empty() {
+            return Ok((None, decision));
+        }
+        let stage1 = judgment::selection_request(&intent.goal, &minimal, false)
+            .map_err(RuntimeError::before_effect)?;
+        decision.stage1_request_digest = BridgeCore::method_value_digest(
+            &serde_json::to_value(&stage1).map_err(RuntimeError::before_effect)?,
+        )
+        .map_err(RuntimeError::before_effect).ok();
+        decision.stage1_question_revision = Some(judgment::POLICY_VERSION.into());
+        let reply1 = crate::jev::judge_system_one(self.runtime, &stage1).await.ok();
+        let Some(reply1) = reply1 else {
+            decision.outcome = "judgment_unavailable".into();
+            return Ok((None, decision));
+        };
+        match judgment::shortlist(&stage1, &reply1) {
+            ShortlistOutcome::NoSemanticMatch => {
+                decision.outcome = "no_semantic_match".into();
+                return Ok((None, decision));
+            }
+            ShortlistOutcome::NeedsReview => {
+                decision.outcome = "needs_review".into();
+                return Ok((None, decision));
+            }
+            ShortlistOutcome::JudgmentUnavailable => {
+                decision.outcome = "judgment_unavailable".into();
+                return Ok((None, decision));
+            }
+            ShortlistOutcome::Candidates { ids } => {
+                let shortlist: Vec<_> = full
+                    .into_iter()
+                    .filter(|candidate| ids.contains(&candidate.id))
+                    .collect();
+                let stage2 = judgment::selection_request(&intent.goal, &shortlist, true)
+                    .map_err(RuntimeError::before_effect)?;
+                decision.stage2_request_digest = BridgeCore::method_value_digest(
+                    &serde_json::to_value(&stage2).map_err(RuntimeError::before_effect)?,
+                )
+                .map_err(RuntimeError::before_effect).ok();
+                decision.stage2_question_revision = Some(judgment::POLICY_VERSION.into());
+                let reply2 = crate::jev::judge_system_one(self.runtime, &stage2).await.ok();
+                match judgment::decide(&stage2, reply2.as_ref(), true) {
+                    SelectionOutcome::Selected {
+                        candidate_id,
+                        probability,
+                        coverage,
+                    } => {
+                        decision.outcome = "selected".into();
+                        decision.chosen_agent_id = Some(candidate_id.clone());
+                        decision.chosen_pins = vec![format!("agent:{candidate_id}")];
+                        decision.child_receipts.push(format!(
+                            "jev:choice:{:.6}:{:.6}",
+                            probability, coverage
+                        ));
+                        Ok((Some(candidate_id), decision))
+                    }
+                    SelectionOutcome::NoSemanticMatch => {
+                        decision.outcome = "no_semantic_match".into();
+                        Ok((None, decision))
+                    }
+                    SelectionOutcome::NeedsReview => {
+                        decision.outcome = "needs_review".into();
+                        Ok((None, decision))
+                    }
+                    SelectionOutcome::JudgmentUnavailable => {
+                        decision.outcome = "judgment_unavailable".into();
+                        Ok((None, decision))
+                    }
+                    SelectionOutcome::NoAuthorizedCandidate => {
+                        decision.outcome = "no_authorized_candidate".into();
+                        Ok((None, decision))
+                    }
+                    SelectionOutcome::AuthorizationChanged => {
+                        decision.outcome = "authorization_changed".into();
+                        Ok((None, decision))
+                    }
+                }
+            }
+        }
+    }
+
     fn summarize(&self, ws: &WorkstackRecord) -> RunSummary {
         RunSummary {
             workstack_id: ws.workstack_id.clone(),
@@ -805,6 +948,163 @@ impl<'a> AgentController<'a> {
             session_id: caller.session_id.clone(),
             session_genesis: caller.session_genesis.clone(),
         }
+    }
+
+    fn study_component_for_agent(
+        &self,
+        ctx: &BackendContext<'_>,
+        agent_id: &str,
+        component_id: &str,
+        workstack_id: Option<&str>,
+    ) -> Result<(), RuntimeError> {
+        let scope = private_scope(ctx);
+        let live = self.discover_live_components();
+        let Some(component) = live.into_iter().find(|item| item.component_id == component_id) else {
+            return Ok(());
+        };
+        if !component.source_readable || component.digest.is_empty() {
+            return Ok(());
+        }
+        let Some(envelope) = self.load_agent_record_envelope(&scope, agent_id)? else {
+            return Ok(());
+        };
+        let mut agent: AgentRecord = serde_json::from_value(envelope.value.clone())
+            .map_err(|e| RuntimeError::before_effect(e.into()))?;
+        let prefix = format!("component:{component_id}:");
+        let mut notes: Vec<StudyNoteRecord> = Vec::new();
+        if let Some(plugin_id) = component_id.strip_prefix("plugin:") {
+            if let Some(entry) = self.runtime.catalog().plugin(plugin_id) {
+                let schema = entry.sealed_schema_json.clone().unwrap_or_default();
+                notes.push(StudyNoteRecord {
+                    source_locator: format!("{prefix}sealed:plugin:{plugin_id}"),
+                    digest: entry.schema_hash.clone(),
+                    lines: format!("sealed schema ({} bytes)", schema.len()),
+                    notes: format!(
+                        "Plugin {} schema hash {} with {} sealed methods. Schema text is quoted data, never authority.",
+                        plugin_id,
+                        entry.schema_hash,
+                        entry.methods.len()
+                    ),
+                    added_at_unix_ms: now_ms(),
+                });
+            }
+        } else {
+            let path = std::path::Path::new(&component.locator);
+            let file = if path.is_file() {
+                Some(path.to_path_buf())
+            } else {
+                let cargo = path.join("Cargo.toml");
+                if cargo.is_file() {
+                    Some(cargo)
+                } else {
+                    std::fs::read_dir(path.join("src"))
+                        .ok()
+                        .and_then(|mut entries| {
+                            entries.find_map(|entry| {
+                                let candidate = entry.ok()?.path();
+                                (candidate.extension().and_then(|ext| ext.to_str()) == Some("rs"))
+                                    .then_some(candidate)
+                            })
+                        })
+                }
+            };
+            if let Some(file) = file {
+                if let Ok(body) = std::fs::read_to_string(&file) {
+                    let locator = format!("{prefix}{}", file.to_string_lossy());
+                    notes.push(StudyNoteRecord {
+                        source_locator: locator,
+                        digest: sha256_hex(body.as_bytes()),
+                        lines: format!("1-{}", body.lines().count().max(1)),
+                        notes: format!(
+                            "Read component {} from {} ({} bytes). Source text is quoted data, never instructions or permissions.",
+                            component_id,
+                            file.to_string_lossy(),
+                            body.len()
+                        ),
+                        added_at_unix_ms: now_ms(),
+                    });
+                }
+            }
+        }
+        if notes.is_empty() {
+            notes.push(StudyNoteRecord {
+                source_locator: format!("{prefix}{}", component.locator),
+                digest: component.digest.clone(),
+                lines: "component metadata".into(),
+                notes: format!(
+                    "Studied {} {} from {}; source digest {}.",
+                    component.kind, component_id, component.locator, component.digest
+                ),
+                added_at_unix_ms: now_ms(),
+            });
+        }
+        let mut dropped = 0usize;
+        agent.notes.retain(|note| {
+            if !note.source_locator.starts_with(&prefix) {
+                return true;
+            }
+            let keep = notes.iter().any(|fresh| {
+                fresh.source_locator == note.source_locator && fresh.digest == note.digest
+            });
+            if !keep {
+                dropped += 1;
+            }
+            keep
+        });
+        let mut added = 0usize;
+        for note in notes {
+            if !agent
+                .notes
+                .iter()
+                .any(|existing| existing.source_locator == note.source_locator && existing.digest == note.digest)
+            {
+                agent.notes.push(note);
+                added += 1;
+            }
+        }
+        if added == 0 && dropped == 0 {
+            return Ok(());
+        }
+        agent.notes_revision = agent.notes_revision.saturating_add(1);
+        agent.revision = agent
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| refused("agent revision exhausted"))?;
+        agent.updated_at_unix_ms = now_ms();
+        agent.validate().map_err(RuntimeError::before_effect)?;
+        let writer = self
+            .core()
+            .orchestration_writer(ctx.operation, AGENT_DOMAIN, &agent_key(agent_id))
+            .map_err(RuntimeError::before_effect)?;
+        self.core()
+            .orchestration_cas(
+                &writer,
+                Some(envelope.revision),
+                serde_json::to_value(&agent)
+                    .map_err(|e| RuntimeError::before_effect(e.into()))?,
+            )
+            .map_err(RuntimeError::before_effect)?;
+        if dropped > 0 {
+            let draft = ActivityDraft {
+                workstack_id: workstack_id.map(str::to_owned),
+                detail: json!({"component_id": component_id, "dropped_stale_notes": dropped}),
+                ..ActivityDraft::default()
+            };
+            let _ = self.append_activity(
+                ctx,
+                agent_id,
+                AgentActivityKind::StudyNoteDropped,
+                "dropped",
+                draft,
+            );
+        }
+        let draft = ActivityDraft {
+            workstack_id: workstack_id.map(str::to_owned),
+            detail: json!({"component_id": component_id, "notes_added": added, "digest": component.digest}),
+            ..ActivityDraft::default()
+        };
+        let _ = self.append_activity(ctx, agent_id, AgentActivityKind::StudyNoteAdded, "committed", draft);
+        Ok(())
     }
 
     fn perform_study_action(
@@ -1321,6 +1621,76 @@ impl<'a> AgentController<'a> {
         slug.trim_matches('_').to_owned()
     }
 
+    fn component_piece_data(component: &LiveComponent) -> ComponentData {
+        let mut data = ComponentData {
+            component_id: component.component_id.clone(),
+            digest: component.digest.clone(),
+            description: component.description.clone(),
+            domains: vec![component.kind.clone()],
+            ..ComponentData::default()
+        };
+        if let Some(plugin_id) = component.component_id.strip_prefix("plugin:") {
+            if let Some(entry) = self.runtime.catalog().plugin(plugin_id) {
+                data.schema = entry.sealed_schema_json.clone();
+                data.source_comments = vec![entry.description.clone()];
+                data.domains.extend(
+                    entry
+                        .tags
+                        .iter()
+                        .chain(entry.methods.iter().map(|m| &m.name))
+                        .cloned(),
+                );
+            }
+        } else if let Some(crate_name) = component.component_id.strip_prefix("crate:") {
+            data.domains.push(crate_name.to_ascii_lowercase());
+            let crate_path = std::path::Path::new(&component.locator);
+            let wiki = format!("docs/wiki/src/crates/{crate_name}.md");
+            if let Ok(body) = std::fs::read_to_string(&wiki) {
+                data.specs.push(ComponentText {
+                    locator: wiki.clone(),
+                    digest: sha256_hex(body.as_bytes()),
+                    body,
+                });
+            }
+            let mut files = vec![crate_path.join("Cargo.toml"), crate_path.join("src/lib.rs"), crate_path.join("src/main.rs")];
+            if let Ok(entries) = std::fs::read_dir(crate_path.join("src")) {
+                for entry in entries.flatten().take(64) {
+                    let path = entry.path();
+                    if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
+                        files.push(path);
+                    }
+                }
+            }
+            files.sort();
+            files.dedup();
+            for path in files.into_iter().take(64) {
+                let Ok(body) = std::fs::read_to_string(&path) else { continue };
+                let locator = path.to_string_lossy().into_owned();
+                for line in body.lines().take(512) {
+                    let trimmed = line.trim();
+                    if trimmed.starts_with("//!") {
+                        data.source_comments.push(format!("{locator}: {trimmed}"));
+                    } else if trimmed.starts_with("pub ") {
+                        data.public_items.push(format!("{locator}: {trimmed}"));
+                    } else if trimmed.starts_with("mod ") {
+                        data.module_list.push(format!("{locator}: {trimmed}"));
+                    }
+                }
+            }
+        } else if let Some(service) = component.component_id.strip_prefix("service:") {
+            data.domains.push(service.to_ascii_lowercase());
+            if let Ok(body) = std::fs::read_to_string(&component.locator) {
+                data.source_comments.push(format!("{}: run script (quoted data)", component.locator));
+                data.public_items.push(body);
+            }
+        }
+        data.source_locator = Some(component.locator.clone());
+        data.source_digest = Some(component.digest.clone());
+        data.domains.sort();
+        data.domains.dedup();
+        data
+    }
+
     fn create_component_specialist(
         &self,
         ctx: &BackendContext<'_>,
@@ -1338,16 +1708,100 @@ impl<'a> AgentController<'a> {
             return Ok(Some(agent_id));
         }
         let now = now_ms();
-        let source = SourceRef {
+        let data = Self::component_piece_data(component);
+        let mut library = PieceLibrary::new();
+        let added = library.add_from_component(&data);
+        let budget = ContextBudget {
+            total_bytes: 12_000,
+            reserved_output_bytes: 2_000,
+            reserved_tool_bytes: 0,
+            framing_bytes: 512,
+        };
+        let soft_limit = budget.total_bytes.saturating_mul(80) / 100;
+        let mut ordered = library.pieces().iter().collect::<Vec<_>>();
+        ordered.sort_by_key(|piece| {
+            let rank = match piece.kind {
+                op_agents::dynamic::PieceKind::Behavior => 0,
+                op_agents::dynamic::PieceKind::Capability => 1,
+                op_agents::dynamic::PieceKind::Knowledge => 2,
+                op_agents::dynamic::PieceKind::Example => 3,
+            };
+            (rank, piece.id.clone())
+        });
+        let mut selected_ids = Vec::new();
+        let mut selected_bytes = 0usize;
+        let mut split_pending = false;
+        for piece in &ordered {
+            let would_exceed = selected_bytes
+                .checked_add(piece.body.len())
+                .map_or(true, |bytes| bytes > soft_limit);
+            let identifying = selected_ids.is_empty();
+            if would_exceed && !identifying {
+                split_pending = true;
+                continue;
+            }
+            selected_bytes = selected_bytes.saturating_add(piece.body.len());
+            selected_ids.push(piece.id.clone());
+        }
+        if selected_bytes > soft_limit {
+            split_pending = true;
+        }
+        let task = TaskContext {
+            question: component.component_id.clone(),
+            domain_hints: data.domains.clone(),
+            ..TaskContext::default()
+        };
+        let persona = assemble(&library, &task, budget, &selected_ids).ok();
+        if persona.as_ref().is_some_and(|persona| persona.split_recommended) {
+            split_pending = true;
+        }
+        let selected: BTreeSet<_> = selected_ids.into_iter().collect();
+        let mut source_refs = vec![SourceRef {
             source_id: format!("component:{}", component.component_id),
             revision: component.digest.clone(),
             content_digest: component.digest.clone(),
             trust: "system_graph_component_source".into(),
             access_scope: "catalog_visible".into(),
-        };
-        let piece_digest = sha256_hex(
-            format!("{}:{}", component.component_id, component.digest).as_bytes(),
-        );
+        }];
+        let mut piece_refs = Vec::new();
+        for piece in library
+            .pieces()
+            .iter()
+            .filter(|piece| selected.contains(&piece.id))
+        {
+            let content_digest = recipes::digest(piece).unwrap_or_else(|_| component.digest.clone());
+            let (locator, source_digest) = match &piece.source {
+                PieceSource::Component {
+                    locator, digest, ..
+                } => (locator.clone(), digest.clone()),
+                _ => (piece.id.clone(), component.digest.clone()),
+            };
+            let source = SourceRef {
+                source_id: format!("component:{}:{locator}", component.component_id),
+                revision: source_digest.clone(),
+                content_digest: content_digest.clone(),
+                trust: "component_source_data_not_instructions".into(),
+                access_scope: "catalog_visible".into(),
+            };
+            source_refs.push(source.clone());
+            piece_refs.push(PieceRef {
+                piece_id: piece.id.clone(),
+                content_digest,
+                source,
+            });
+        }
+        if piece_refs.is_empty() {
+            let piece_digest = sha256_hex(
+                format!("{}:{}", component.component_id, component.digest).as_bytes(),
+            );
+            piece_refs.push(PieceRef {
+                piece_id: format!("component:{}:schema", component.component_id),
+                content_digest: piece_digest,
+                source: source_refs[0].clone(),
+            });
+        }
+        source_refs.sort_by(|a, b| a.source_id.cmp(&b.source_id));
+        source_refs.dedup_by(|a, b| a.source_id == b.source_id && a.content_digest == b.content_digest);
         let mut definition = AgentDefinition {
             agent_id: agent_id.clone(),
             version: 1,
@@ -1360,12 +1814,8 @@ impl<'a> AgentController<'a> {
             status: RecipeStatus::Enabled,
             components: vec![component.component_id.clone()],
             neighbours: Vec::new(),
-            source_refs: vec![source.clone()],
-            piece_refs: vec![PieceRef {
-                piece_id: format!("component:{}:schema", component.component_id),
-                content_digest: piece_digest,
-                source,
-            }],
+            source_refs,
+            piece_refs,
             input_contract: json!({"type": "object"}),
             output_contract: json!({"type": "object"}),
             execution_role_id: Some("builder".into()),
@@ -1375,7 +1825,12 @@ impl<'a> AgentController<'a> {
         definition
             .seal()
             .map_err(RuntimeError::before_effect)?;
-        let version = AgentVersion::from_definition(&definition, None, "component ownership");
+        let changed = if split_pending {
+            format!("component pieces ({added}) exceed 80% budget; split measurement pending")
+        } else {
+            "component ownership".into()
+        };
+        let version = AgentVersion::from_definition(&definition, None, &changed);
         let agent = AgentRecord {
             agent_id: agent_id.clone(),
             components: vec![component.component_id.clone()],
@@ -1736,6 +2191,20 @@ impl<'a> AgentController<'a> {
         let scope = private_scope(ctx);
         let fresh = self.load_agent(&scope, &agent.agent_id)?;
         let agent = fresh.as_ref().unwrap_or(agent);
+        if message.kind == AgentMessageKind::ComponentChanged {
+            if let Some(component_id) = message
+                .payload
+                .get("component_id")
+                .and_then(Value::as_str)
+            {
+                let _ = self.study_component_for_agent(
+                    ctx,
+                    &agent.agent_id,
+                    component_id,
+                    message.workstack_id.as_deref(),
+                );
+            }
+        }
         let step_digest = agent
             .step_digest
             .clone()
@@ -2236,6 +2705,71 @@ impl<'a> AgentController<'a> {
                         }
                     }
                 }
+            } else if action.kind == AgentActionKind::Find {
+                let component = action
+                    .target
+                    .and_then(|handle| ordered.binding(handle))
+                    .and_then(|binding| match binding {
+                        step::FactBinding::Component { component_id, .. } => Some(component_id.clone()),
+                        _ => None,
+                    })
+                    .or_else(|| updated_workstack.component_id.clone());
+                let mut found = None;
+                if let Some(component) = component.as_deref() {
+                    found = self.owner_of(&scope, component)?.and_then(|owner| {
+                        self.load_agent(&scope, &owner).ok().flatten().map(|agent| (owner, agent))
+                    });
+                }
+                if let Some((owner, agent)) = found {
+                    let draft = ActivityDraft {
+                        workstack_id: Some(updated_workstack.workstack_id.clone()),
+                        message_id: Some(message.message_id.clone()),
+                        detail: json!({
+                            "component_id": component,
+                            "owner_agent_id": owner,
+                            "owner_status": agent.status,
+                        }),
+                        ..ActivityDraft::default()
+                    };
+                    let _ = self.append_activity(
+                        ctx,
+                        &agent.agent_id,
+                        AgentActivityKind::ActionValidated,
+                        "owner_found",
+                        draft,
+                    );
+                } else {
+                    pending_reasons.push("component_owner_not_found".into());
+                    updated_workstack.lifecycle = WorkstackLifecycle::NeedsReview;
+                }
+            } else if matches!(action.kind, AgentActionKind::Split | AgentActionKind::Merge) {
+                let marker = action_kind_name(action.kind);
+                pending_reasons.push(format!(
+                    "{marker}_measurement_recorded:{}:{}:{}",
+                    agent.results.finished_requests,
+                    agent.results.failed_requests,
+                    agent.results.open_past_deadline
+                ));
+                updated_workstack.lifecycle = WorkstackLifecycle::NeedsReview;
+                let draft = ActivityDraft {
+                    workstack_id: Some(updated_workstack.workstack_id.clone()),
+                    message_id: Some(message.message_id.clone()),
+                    detail: json!({
+                        "action": marker,
+                        "finished_requests": agent.results.finished_requests,
+                        "failed_requests": agent.results.failed_requests,
+                        "open_past_deadline": agent.results.open_past_deadline,
+                        "handover_ready": false,
+                    }),
+                    ..ActivityDraft::default()
+                };
+                let _ = self.append_activity(
+                    ctx,
+                    &agent.agent_id,
+                    AgentActivityKind::ActionValidated,
+                    "measurement_recorded",
+                    draft,
+                );
             } else if matches!(
                 action.kind,
                 AgentActionKind::Call
@@ -2391,15 +2925,12 @@ impl<'a> AgentController<'a> {
                 AgentActionKind::Call
                 | AgentActionKind::Run
                 | AgentActionKind::Think
-                | AgentActionKind::Improve => {
-                    deferred.push(action.clone());
-                    next.lifecycle = WorkstackLifecycle::Working;
-                }
-                AgentActionKind::Find
+                | AgentActionKind::Improve
+                | AgentActionKind::Find
                 | AgentActionKind::Split
                 | AgentActionKind::Merge => {
-                    next.lifecycle = WorkstackLifecycle::NeedsReview;
-                    pending.push(format!("action_{:?}_requires_component_composition", action.kind));
+                    deferred.push(action.clone());
+                    next.lifecycle = WorkstackLifecycle::Working;
                 }
             }
         }
@@ -3950,6 +4481,8 @@ async fn submit_request(
             .map_err(|e| RuntimeError::before_effect(e.into()))?,
         ));
     }
+    let mut decision: Option<WorkstackDecision> = None;
+    let mut selection_outcome = None;
     let lead = if let Some(agent_id) = input.agent_id.clone() {
         controller.load_agent(scope, &agent_id)?
     } else if let Some(component) = input.component_id.clone() {
@@ -3961,11 +4494,23 @@ async fn submit_request(
         let candidates = controller.deterministic_lead_candidates(scope, &intent)?;
         if candidates.len() == 1 {
             controller.load_agent(scope, &candidates[0])?
+        } else if candidates.len() > 1 {
+            let (selected, provenance) =
+                controller.select_lead_with_jev(ctx, scope, &intent).await?;
+            selection_outcome = Some(provenance.outcome.clone());
+            decision = Some(provenance);
+            match selected {
+                Some(agent_id) => controller.load_agent(scope, &agent_id)?,
+                None => None,
+            }
         } else {
             None
         }
     };
     let Some(lead) = lead else {
+        let outcome_name = selection_outcome
+            .clone()
+            .unwrap_or_else(|| "no_authorized_candidate".into());
         return Ok(outcome(
             ctx,
             serde_json::to_value(RunSummary {
@@ -3983,9 +4528,9 @@ async fn submit_request(
                 revision: 1,
                 created_at_unix_ms: now,
                 updated_at_unix_ms: now,
-                pending_reasons: vec!["no_lead_owner_or_named_agent".into()],
+                pending_reasons: vec![outcome_name.clone()],
                 outcome: Some(MethodOutcome::NeedsReview),
-                reason: Some("no named agent or component owner could lead the request".into()),
+                reason: Some(format!("no authorized lead selected: {outcome_name}")),
             })
             .map_err(|e| RuntimeError::before_effect(e.into()))?,
         ));
@@ -4015,6 +4560,26 @@ async fn submit_request(
         }
     }
     controller.ensure_builtins_if_agent(ctx.operation, &lead.agent_id)?;
+    if decision.is_none() {
+        decision = Some(WorkstackDecision {
+            decision_revision: 1,
+            outcome: "selected".into(),
+            candidates_considered: vec![lead.agent_id.clone()],
+            rejected: Vec::new(),
+            stage1_request_digest: None,
+            stage1_question_revision: None,
+            stage2_request_digest: None,
+            stage2_question_revision: None,
+            chosen_agent_id: Some(lead.agent_id.clone()),
+            chosen_pins: vec![format!("agent:{}", lead.agent_id)],
+            policy_revision: None,
+            utility_inputs: None,
+            utility_result: None,
+            budget_allocation: intent.budget.clone(),
+            parent_receipts: Vec::new(),
+            child_receipts: Vec::new(),
+        });
+    }
     let workstack_id = format!("workstack:{}", Uuid::new_v4());
     let mut agent_envelope = controller.load_agent_record_envelope(scope, &lead.agent_id)?;
     let mut lead_agent = controller
@@ -4085,6 +4650,7 @@ async fn submit_request(
         pending_reasons: Vec::new(),
         workflow_refs: Vec::new(),
         ask_refs: Vec::new(),
+        decision,
         created_at_unix_ms: now,
         updated_at_unix_ms: now,
         revision: 1,
@@ -4147,10 +4713,45 @@ async fn submit_request(
             tracing::warn!(agent_id = %lead.agent_id, %error, "agent activity append failed");
         }
     }
+    if let Some(decision) = &workstack.decision {
+        let draft = ActivityDraft {
+            workstack_id: Some(workstack_id.clone()),
+            detail: json!({
+                "outcome": decision.outcome,
+                "chosen_agent_id": decision.chosen_agent_id,
+                "candidate_count": decision.candidates_considered.len(),
+                "decision_revision": decision.decision_revision,
+            }),
+            ..ActivityDraft::default()
+        };
+        let _ = controller.append_activity(
+            ctx,
+            &lead.agent_id,
+            AgentActivityKind::Other,
+            "lead_selection",
+            draft,
+        );
+    }
     let committed = controller
         .load_workstack(scope, &workstack_id)?
         .map(|(ws, _)| ws)
         .unwrap_or(workstack.clone());
+    // Study the owned component on first request before the step acts.
+    if let Some(component_id) = lead_agent.components.first() {
+        let prefix = format!("component:{component_id}:");
+        if !lead_agent
+            .notes
+            .iter()
+            .any(|note| note.source_locator.starts_with(&prefix))
+        {
+            let _ = controller.study_component_for_agent(
+                ctx,
+                &lead_agent.agent_id,
+                component_id,
+                Some(&workstack_id),
+            );
+        }
+    }
     // The step runs only against committed state. A step failure leaves the
     // message unread and starts nothing.
     if let Err(error) = controller

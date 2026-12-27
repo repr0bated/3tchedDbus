@@ -11,7 +11,7 @@ use anyhow::{Result, ensure};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const AGENT_DOMAIN: &str = "agents";
 pub const MAX_AGENT_ID_BYTES: usize = 256;
@@ -567,6 +567,47 @@ pub struct WorkstackResult {
 
 /// One request record (`workstack:<id>`), deliberately distinct from workflow,
 /// run, task and operation IDs.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct SelectionRejection {
+    pub candidate_id: String,
+    pub feasibility_reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkstackDecision {
+    pub decision_revision: u64,
+    pub outcome: String,
+    #[serde(default)]
+    pub candidates_considered: Vec<String>,
+    #[serde(default)]
+    pub rejected: Vec<SelectionRejection>,
+    #[serde(default)]
+    pub stage1_request_digest: Option<String>,
+    #[serde(default)]
+    pub stage1_question_revision: Option<String>,
+    #[serde(default)]
+    pub stage2_request_digest: Option<String>,
+    #[serde(default)]
+    pub stage2_question_revision: Option<String>,
+    #[serde(default)]
+    pub chosen_agent_id: Option<String>,
+    #[serde(default)]
+    pub chosen_pins: Vec<String>,
+    #[serde(default)]
+    pub policy_revision: Option<u64>,
+    #[serde(default)]
+    pub utility_inputs: Option<BTreeMap<String, i64>>,
+    #[serde(default)]
+    pub utility_result: Option<i64>,
+    pub budget_allocation: RunBudget,
+    #[serde(default)]
+    pub parent_receipts: Vec<String>,
+    #[serde(default)]
+    pub child_receipts: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorkstackRecord {
@@ -601,6 +642,8 @@ pub struct WorkstackRecord {
     pub workflow_refs: Vec<String>,
     #[serde(default)]
     pub ask_refs: Vec<String>,
+    #[serde(default)]
+    pub decision: Option<WorkstackDecision>,
     pub created_at_unix_ms: i64,
     pub updated_at_unix_ms: i64,
     pub revision: u64,

@@ -32,6 +32,24 @@ pub(crate) async fn admit(
     Ok(judge(&source, kind, state).await)
 }
 
+/// Run one typed atomic judgment request through the configured JEV owner.
+/// No provider alias, route or question comes from the caller.
+pub(crate) async fn judge_system_one(
+    runtime: &Runtime,
+    request: &op_agents::judgment::SystemOneInput,
+) -> Result<op_agents::judgment::SystemOneOutput, RuntimeError> {
+    request.validate().map_err(RuntimeError::before_effect)?;
+    let source = sealed_source(runtime)?;
+    let args = json!({
+        "state": request.state,
+        "questions": request.questions,
+    });
+    let judgment = op_plugins::state_plugins::jev::dispatch("judge", &args, &source)
+        .await
+        .map_err(|_| RuntimeError::review("judgment unavailable"))?;
+    serde_json::from_value(judgment).map_err(|_| RuntimeError::review("judgment malformed"))
+}
+
 /// Same gate for a tool call, which has no backend context of its own.
 pub(crate) async fn admit_sealed(
     runtime: &Runtime,
