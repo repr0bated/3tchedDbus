@@ -154,13 +154,14 @@ Once any leaf depends on an accepted base, never update that base in place.
 ## Client launcher
 
 [`client/gnoppix-desktop`](client/gnoppix-desktop) opens the Gnoppix XFCE desktop
-from a Linux client that holds the Gnoppix WireGuard key. Run it on the client:
+from a Linux client connected with the Gnoppix WireGuard key. Run it on the client:
 
 ```sh
 ./gnoppix-desktop --install                 # or --install --tunnel NAME
 ```
 
-It starts the tunnel if needed, signs in at the Decoy, then calls
+The WireGuard key may be on the client or on its router. If the Decoy is not
+reachable it starts the local tunnel, then signs in at the Decoy and calls
 `identity_sled.get_own_identity` at the container's door over gRPC. The caller's
 own sled record must name Gnoppix and carry the session the Decoy derived from
 the key. Otherwise nothing opens. It holds no password, SID1 or session ID.
@@ -171,4 +172,4 @@ the host over WireGuard; the host passes the still-encrypted connection into the
 container as the 3tchedFS stream `browser_carrier/browser_tls`, so the container
 needs no network address. Opening it still needs the identity's desktop grants.
 Chrome, Chromium, Brave or Edge gives an app window; otherwise the default
-browser opens. `--check` reports the tunnel without signing in.
+browser opens. `--check` tests the connection without signing in.

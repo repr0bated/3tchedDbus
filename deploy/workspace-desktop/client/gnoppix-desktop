@@ -3,11 +3,12 @@
 # own WireGuard key. No password, SID1 or session ID is stored or sent.
 #
 #   gnoppix-desktop [--tunnel NAME]            sign in and open the desktop
-#   gnoppix-desktop --check                    report the tunnel only
+#   gnoppix-desktop --check                    test the connection only
 #   gnoppix-desktop --install [--tunnel NAME]  add it to this user's app menu
 #
-# 1. The WireGuard tunnel must carry the Gnoppix address. If it is down, NAME
-#    (or the only NetworkManager WireGuard connection) is started.
+# 1. The Decoy must be reachable over WireGuard, through this computer's tunnel or
+#    the router's. Only if it is not, NAME (or the only NetworkManager WireGuard
+#    connection) is started.
 # 2. The Decoy identifies the peer by its key and binds the login route. The
 #    host admits that route against the committed identity sled.
 # 3. The container's door is asked over gRPC for identity_sled.get_own_identity.
@@ -17,9 +18,6 @@ set -euo pipefail
 export LC_ALL=C
 
 readonly IDENTITY=Gnoppix
-# Local guard only: stops before signing in through another identity's tunnel.
-# The sled record in step 3 is what establishes the identity.
-readonly TUNNEL_ADDRESS=10.0.0.20
 readonly DECOY=10.0.0.1
 readonly SIGN_IN=http://$DECOY:51888/identity/self
 readonly DOOR=https://my.perspective.3tched.com
@@ -34,10 +32,8 @@ fail() {
 }
 usage() { echo "usage: ${0##*/} [--check | --install] [--tunnel NAME]" >&2; exit 2; }
 
-source_address() {
-    ip -4 route get "$DECOY" 2>/dev/null |
-        awk '{for (i = 1; i < NF; i++) if ($i == "src") {print $(i + 1); exit}}'
-}
+# Opens and closes one connection. Sends nothing, so it does not sign in.
+decoy_reachable() { timeout 4 bash -c "exec 3<>/dev/tcp/$DECOY/51888" 2>/dev/null; }
 
 start_tunnel() {
     local name=$tunnel names=()
@@ -45,7 +41,7 @@ start_tunnel() {
         mapfile -t names < <(nmcli -t -f TYPE,NAME connection show | sed -n 's/^wireguard://p')
         [ "${#names[@]}" != 1 ] || name=${names[0]}
     fi
-    [ -n "$name" ] || fail 'The WireGuard tunnel is down. Start it, or pass --tunnel NAME.'
+    [ -n "$name" ] || fail 'The Decoy is not reachable. Check the WireGuard connection on your router or computer, or pass --tunnel NAME.'
     if command -v nmcli >/dev/null && nmcli -t -f NAME connection show "$name" >/dev/null 2>&1; then
         nmcli connection up "$name" >/dev/null || fail "Could not start the tunnel $name."
     else
@@ -53,11 +49,11 @@ start_tunnel() {
             fail "No way to start the tunnel $name on this computer."
         pkexec wg-quick up "$name" || fail "Could not start the tunnel $name."
     fi
-    for _ in {1..20}; do
-        [ "$(source_address)" != "$TUNNEL_ADDRESS" ] || return 0
-        sleep 0.25
+    for _ in {1..5}; do
+        ! decoy_reachable || return 0
+        sleep 0.5
     done
-    fail "The tunnel $name does not carry the $IDENTITY address $TUNNEL_ADDRESS."
+    fail "The tunnel $name is up but the Decoy is still not reachable."
 }
 
 # The session the Decoy derived from this peer's key. The page also carries a
@@ -132,16 +128,15 @@ if [ "$mode" = install ]; then
     install_launcher
     exit
 fi
-for tool in ip curl grep awk sed; do
+for tool in curl grep sed timeout; do
     command -v "$tool" >/dev/null || fail "$tool is required."
 done
-address=$(source_address) || address=''
 if [ "$mode" = check ]; then
-    [ "$address" = "$TUNNEL_ADDRESS" ] || fail "Traffic to the Decoy leaves as ${address:-nothing}, not $TUNNEL_ADDRESS."
-    echo "tunnel ready as $address"
+    decoy_reachable || fail 'The Decoy is not reachable over WireGuard.'
+    echo 'Decoy reachable'
     exit
 fi
-[ "$address" = "$TUNNEL_ADDRESS" ] || start_tunnel
+decoy_reachable || start_tunnel
 
 session=$(sign_in)
 sled=$(sled_identity) || fail 'The container did not return your identity from its sled.'
