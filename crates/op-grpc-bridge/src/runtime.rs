@@ -247,6 +247,33 @@ pub(crate) struct BackendContext<'a> {
 }
 
 impl BackendContext<'_> {
+    /// A gateway callback enters through its own mounted, tracked operation.
+    /// Keep the turn serialized, but let that operation take the native gate.
+    /// Rejoin the queue before recording the answer or publishing any state.
+    pub(crate) async fn wait_for_chat_gateway<T>(
+        &self,
+        exchange: impl Future<Output = T>,
+    ) -> Result<T, RuntimeError> {
+        use op_plugins::state_plugins::chat_sdk;
+        if !matches!(self.caller.call_path.as_slice(), [(plugin, method)]
+            if plugin == chat_sdk::PLUGIN_NAME && method == chat_sdk::TURN_METHOD)
+        {
+            return Err(RuntimeError::denied("gateway wait requires a root chat turn"));
+        }
+        let execution = self.caller.execution.as_ref()
+            .ok_or_else(|| RuntimeError::denied("chat turn lacks admitted execution"))?;
+        let lock = || execution.guard.lock()
+            .map_err(|_| RuntimeError::unknown(anyhow::anyhow!("execution gate poisoned")));
+        let guard = lock()?.take()
+            .ok_or_else(|| RuntimeError::denied("chat turn lost execution ownership"))?;
+        // This is a temporary wait, not terminal release to a delegate.
+        drop(guard);
+        let result = exchange.await;
+        let guard = self.runtime.inner.execution.gate.clone().lock_owned().await;
+        *lock()? = Some(guard);
+        Ok(result)
+    }
+
     /// Only a top-level observer can end its own exclusive interval. A nested
     /// read returns the available page so its parent keeps the execution gate.
     pub(crate) fn release_for_livelog_wait(&self) -> Result<bool, RuntimeError> {
@@ -389,6 +416,7 @@ impl Execution {
 #[derive(Default)]
 struct ExecutionAdmission {
     closed: AtomicBool,
+    chat: Mutex<()>,
     gate: Arc<Mutex<()>>,
 }
 
@@ -421,6 +449,7 @@ impl ExecutionAdmission {
     }
 
     async fn drain(&self) {
+        let _chat = self.chat.lock().await;
         let _guard = self.gate.lock().await;
     }
 }
@@ -1773,6 +1802,17 @@ impl Runtime {
                 "recursive native operation is not admitted",
             ));
         }
+        // Acquire in the same order as drain. A queued turn must never hold
+        // the native gate needed by the previous turn's tools or completion.
+        use op_plugins::state_plugins::chat_sdk;
+        let _chat = if plugin == chat_sdk::PLUGIN_NAME && method == chat_sdk::TURN_METHOD {
+            if caller.execution.is_some() || caller.chat_turn.is_some() {
+                return Err(RuntimeError::denied("nested chat turn is not admitted"));
+            }
+            Some(self.inner.execution.chat.lock().await)
+        } else {
+            None
+        };
         caller.call_path.push((plugin.clone(), method.clone()));
         if caller.execution.is_none() {
             caller.execution = Some(if let Some(pending) = desktop.as_deref() {

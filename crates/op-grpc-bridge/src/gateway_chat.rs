@@ -235,7 +235,6 @@ pub(crate) async fn turn(
                         }
                     }
                     live.bind_gateway(&session, &agent);
-                    let _exchange = forma::chat(&agent, input.mode, ctx.operation_id);
                     // The gateway receives text, not the browser's mode. Give the
                     // generator the receipt contract before it chooses its tools.
                     let render_request;
@@ -245,36 +244,24 @@ pub(crate) async fn turn(
                     } else {
                         input.message.as_str()
                     };
-                    let end = converse(
-                        gateway,
-                        &native,
-                        &session,
-                        message,
-                        &live,
-                        &mut progress,
-                        limit,
-                    )
-                    .await;
-                    // A render turn that ends on a shell fence never drew anything.
-                    // The fence is text: shell is not a tool, so the model stops
-                    // waiting for output that will not come. Ask once for the spec.
-                    if input.mode == op_plugins::state_plugins::project::ChatMode::UiRender
-                        && shell_fence_without_spec(answer_text(&progress, &end))
-                    {
-                        tracing::info!("ui render stopped on a shell fence; asking for the spec");
-                        converse(
-                            gateway,
-                            &native,
-                            &session,
-                            SPEC_RETRY,
-                            &live,
-                            &mut progress,
-                            limit,
-                        )
-                        .await
-                    } else {
-                        end
-                    }
+                    ctx.wait_for_chat_gateway(async {
+                        // Close tool admission before queuing to commit the result.
+                        let _exchange = forma::chat(&agent, input.mode, ctx.operation_id);
+                        let end = converse(
+                            gateway, &native, &session, message, &live, &mut progress, limit,
+                        ).await;
+                        // A shell fence never drew anything. Ask once for the spec.
+                        if input.mode == op_plugins::state_plugins::project::ChatMode::UiRender
+                            && shell_fence_without_spec(answer_text(&progress, &end))
+                        {
+                            tracing::info!("ui render stopped on a shell fence; asking for the spec");
+                            converse(
+                                gateway, &native, &session, SPEC_RETRY, &live, &mut progress, limit,
+                            ).await
+                        } else {
+                            end
+                        }
+                    }).await?
                 }
                 Ok(crate::jev::Verdict::Refuse(reason)) => End::Refused(reason),
                 Err(_) => End::Refused("judgment unavailable".into()),
@@ -293,6 +280,14 @@ pub(crate) async fn turn(
         );
     }
     let mut output = progress.finish(end, &live);
+    if answering_agent.as_deref().is_some_and(|alias| alias.starts_with("developer_")) {
+        tracing::info!(
+            status = ?output.status,
+            has_reply = !output.text.trim().is_empty() && output.status == TurnStatus::Complete,
+            tools = output.tool_calls,
+            "Developer gateway turn ended"
+        );
+    }
     if reserved && output.status != TurnStatus::Complete {
         let store = ctx.runtime.chat().conversation_store();
         let principal = ctx.caller.principal_id.clone();
