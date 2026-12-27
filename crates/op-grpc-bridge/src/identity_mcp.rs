@@ -392,11 +392,13 @@ const FIND_TOOL: &str = "find_methods";
 const CALL_TOOL: &str = "call_method";
 const FIND_LIMIT: u64 = 20;
 
-const OWN_IDENTITY_GUIDANCE: &str = "Read my own container identity and browser desktop grants. Use this first for my identity or XFCE desktop access. Perspective login binds my container through tls.login and browser_carrier.browser_tls. Grants alone cannot confirm a live TLS connection, desktop attachment or visible frame.";
+const OWN_IDENTITY_GUIDANCE: &str = "Read my own container identity and browser desktop grants. Use this first for my identity or XFCE desktop access. Report the granted permissions separately from connection status. Perspective binds the container at login. Only the live browser can check its TLS connection and acknowledge an XFCE frame. Chat cannot perform those checks.";
 const NATIVE_DESKTOP_GUIDANCE: &str = "These records cover the separate native app connector only. Browser XFCE runs inside my identity container and needs no connector registration. Check get_own_identity for my container and grants. Leave browser attachment status unknown without a browser receipt.";
 
 fn tool_guidance(plugin: &str, method: &str) -> Option<&'static str> {
     match (plugin, method) {
+        (op_plugins::state_plugins::tls::PLUGIN_NAME, op_plugins::state_plugins::tls::GET_PROFILE) =>
+            Some("Read the server TLS configuration. It cannot establish whether a browser is connected or a desktop is visible."),
         ("identity_sled", "get_own_identity") => Some(OWN_IDENTITY_GUIDANCE),
         ("identity_sled", "get_own_desktop_access" | "get_own_desktop_resources") => Some(NATIVE_DESKTOP_GUIDANCE),
         _ => None,
@@ -583,7 +585,12 @@ async fn find_methods(runtime: &Runtime, caller: &VerifiedCaller, arguments: Opt
 }
 
 fn excluded(plugin: &str, method: &str) -> bool {
+    use op_plugins::state_plugins::tls;
+    // Login hands the route owner its stream once. Only a browser request
+    // on that stream can bind negotiated values to a get_connection call.
+    // A chat turn holds neither context, even with the carrier capability.
     plugin == op_plugins::state_plugins::browser_desktop::PLUGIN_NAME
+        || (plugin == tls::PLUGIN_NAME && matches!(method, tls::LOGIN | tls::GET_CONNECTION))
         || crate::ui_decision::is_decision(plugin, method)
         || (plugin == "chat_sdk"
             && (method == op_plugins::state_plugins::chat_sdk::TURN_METHOD
