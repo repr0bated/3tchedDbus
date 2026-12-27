@@ -228,6 +228,15 @@ async fn resolve_scope(runtime: &Runtime, alias: &str) -> Option<AliasScope> {
             actor,
         });
     }
+    // Developer inference may run on developer_identity_<hex>. Tools and
+    // shell still act as that identity, under the same grants.
+    if let Some(hex) = alias.strip_prefix("developer_identity_") {
+        let actor = identity_caller(runtime, hex).await?;
+        return Some(AliasScope {
+            requesters: vec![actor.clone()],
+            actor,
+        });
+    }
     if !OWNER_ALIASES.contains(&alias) {
         return None;
     }
@@ -373,6 +382,69 @@ async fn requester_turn(
         }
     }
     Err("no unambiguous running chat turn for this agent")
+}
+
+/// Shell is Developer / control-plane only. Personal and other modes keep
+/// the identity MCP tools and do not get a guest root shell.
+async fn requester_in_control_plane(
+    runtime: &Runtime,
+    scope: &AliasScope,
+    turn: &forma::ToolTurn,
+) -> bool {
+    let id = turn.operation.to_string();
+    let tool = format!("chat_sdk.{}", op_plugins::state_plugins::chat_sdk::TURN_METHOD);
+    for requester in &scope.requesters {
+        if runtime
+            .tracker()
+            .running_as(&id, &tool, &requester.principal_id, &requester.session_id)
+            .await
+            && turn.is_current()
+        {
+            return current_mode_is_control_plane(runtime, requester).await;
+        }
+    }
+    false
+}
+
+async fn current_mode_is_control_plane(runtime: &Runtime, caller: &VerifiedCaller) -> bool {
+    use op_plugins::state_plugins::project::{ChatContextSelection, ChatMode};
+    let Ok(grants) = runtime.current_grants(caller).await else {
+        return false;
+    };
+    let grants: std::collections::BTreeSet<String> = grants.into_iter().collect();
+    let store = runtime.identity_store().clone();
+    let session = caller.session_id.clone();
+    let stored = tokio::task::spawn_blocking({
+        let store = store.clone();
+        let session = session.clone();
+        move || {
+            store.run_query(
+                "?[document] := *chat_context_selection{session_id, document}, session_id = $session",
+                Some(json!({"session": session})),
+            )
+        }
+    })
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .and_then(|rows| {
+        let document = rows.as_array()?.first()?.get("document")?.as_str()?;
+        serde_json::from_str::<ChatContextSelection>(document).ok()
+    });
+    let kind = tokio::task::spawn_blocking(move || {
+        crate::chat_mode_policy::session_identity(&store, &session)
+    })
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .map(|(kind, _)| kind)
+    .unwrap_or(crate::chat_mode_policy::SessionKind::Identity);
+    let selection = stored.unwrap_or(ChatContextSelection {
+        mode: crate::chat_mode_policy::default_mode(&grants, kind),
+        ..ChatContextSelection::default()
+    });
+    crate::chat_mode_policy::admitted_or_fallback(selection, &grants, kind).mode
+        == ChatMode::ControlPlane
 }
 
 /// A user identity's chat agent (every alias but the owner's mode agents)
@@ -784,6 +856,10 @@ pub(crate) async fn shell_command(
         || command.contains('\0')
     {
         return ShellReply::refused("the command is empty or over 16 KiB");
+    }
+    if !requester_in_control_plane(runtime, &scope, &turn).await {
+        record_refusal(runtime, caller, SHELL_PLUGIN, SHELL_METHOD).await;
+        return ShellReply::refused("shell commands run only in Developer or control-plane mode");
     }
     if !granted_method(runtime, caller, SHELL_PLUGIN, SHELL_METHOD).await {
         record_refusal(runtime, caller, SHELL_PLUGIN, SHELL_METHOD).await;

@@ -100,7 +100,7 @@ skill_bundles = []
 runtime_profile = "chatbot_500"
 enabled = true
 model_provider = "custom.cheaper_inference"
-risk_profile = "identity_mcp_only"
+risk_profile = "developer"
 skill_bundles = []
 
 [agents.control_plane.a2a]
@@ -301,6 +301,65 @@ excluded_tools = [
     "delegate",
 ]
 auto_approve = ["*"]
+
+# Developer mode and the control-plane chatbot: guest shell only. The
+# command is redirected by op-chat-shell into the identity's own container.
+[risk_profiles.developer]
+allowed_tools = ["shell"]
+excluded_tools = [
+    "file_read",
+    "file_write",
+    "file_edit",
+    "glob_search",
+    "content_search",
+    "cron_add",
+    "cron_list",
+    "cron_remove",
+    "cron_update",
+    "cron_run",
+    "cron_runs",
+    "memory_store",
+    "memory_recall",
+    "memory_forget",
+    "memory_export",
+    "memory_purge",
+    "schedule",
+    "spawn_subagent",
+    "send_message_to_peer",
+    "model_routing_config",
+    "model_switch",
+    "proxy_config",
+    "git_operations",
+    "pushover",
+    "calculator",
+    "weather",
+    "canvas",
+    "TodoWrite",
+    "llm_task",
+    "browser_open",
+    "browser",
+    "http_request",
+    "web_fetch",
+    "web_search_tool",
+    "backup",
+    "screenshot",
+    "image_info",
+    "sessions_current",
+    "sessions_list",
+    "sessions_history",
+    "sessions_send",
+    "poll",
+    "reaction",
+    "git_forge",
+    "channel_room",
+    "ask_user",
+    "send_via",
+    "escalate_to_human",
+    "delegate",
+]
+auto_approve = ["shell"]
+allowed_commands = ["*"]
+level = "full"
 
 [mcp]
 deferred_loading = true

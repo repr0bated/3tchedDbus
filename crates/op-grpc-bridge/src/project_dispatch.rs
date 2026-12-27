@@ -532,20 +532,9 @@ async fn resolve_context(
                 bail!("control-plane mode requires an explicit grant");
             }
             context.memory_namespace = format!("session/{session}/control_plane");
-            context.effective_capabilities = grants
-                .iter()
-                .filter(|cap| {
-                    matches!(
-                        cap.as_str(),
-                        "chat.context"
-                            | "cognitive.read"
-                            | "cognitive.memory.write"
-                            | "workflows.read"
-                            | "workflows.execute"
-                    )
-                })
-                .cloned()
-                .collect();
+            // Developer and the control-plane chatbot keep current grants.
+            // bind_at_pick still cuts a subsidiary Admin bind to container admin.
+            context.effective_capabilities = grants.clone();
         }
         ChatMode::Accountability => {
             context.memory_namespace = format!("session/{session}/accountability");

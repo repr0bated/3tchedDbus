@@ -670,13 +670,14 @@ async fn resolve(
                 "control-plane mode requires explicit grant"
             );
             context.memory_namespace = format!("session/{session}/control_plane");
-            &[
-                "chat.context",
-                "cognitive.read",
-                "cognitive.memory.write",
-                "workflows.read",
-                "workflows.execute",
-            ]
+            context.effective_capabilities = grants.clone();
+            ctx.caller.authority.revalidate().await?;
+            return Ok(crate::chat_mode_policy::bind_at_pick(
+                context,
+                grants,
+                session_kind(ctx).await?,
+                &ctx.caller.principal_id,
+            ));
         }
         ChatMode::Accountability => {
             context.memory_namespace = format!("session/{session}/accountability");

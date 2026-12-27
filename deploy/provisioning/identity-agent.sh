@@ -8,6 +8,8 @@
 # (POST /identity-mcp/identity_<hex>, which acts as that identity under its own
 # grants), the identity_mcp_only risk profile (no built-in tool, no shell, no
 # file access), no skills, no A2A and no gateway memory.
+# Developer inference uses developer_identity_<hex> with the developer risk
+# profile: guest shell only, still through that identity MCP bundle.
 #
 # Usage: identity-agent.sh <session uuid> [workspace dir]          (dry run)
 #        identity-agent.sh --apply <session uuid> [workspace dir]
@@ -88,6 +90,9 @@ if [ -n "$gnoppix_model" ]; then
         jq -e '.active_profiles["openai-codex"] as $id | .profiles[$id] |
             .kind == "oauth" and (.access_token | startswith("enc2:"))' "$CONFIG_DIR/auth-profiles.json" >/dev/null ||
             die "native ChatGPT login required"
+        threetched_config get risk_profiles.developer.allowed_tools --json |
+            jq -e '.value | (if type == "string" then fromjson else . end) == ["shell"]' >/dev/null ||
+            die "risk profile developer is missing or does not offer guest shell; run identity-gateway-config.sh first"
         [ "$APPLY" -eq 1 ] || { echo "identity-agent: would bind Developer mode to $model"; exit 0; }
         [ "$(id -u)" -eq 0 ] || die "--apply requires root"
         case "$(sv status /etc/runit/runsvdir/default/threetched-gateway)" in
@@ -115,7 +120,7 @@ if [ -n "$gnoppix_model" ]; then
             {op:"add",path:"/providers/models/openai/gnoppix_developer/requires_openai_auth",value:true},
             {op:"add",path:($a+"/model_provider"),value:$ref},
             {op:"add",path:($a+"/runtime_profile"),value:$rt},
-            {op:"add",path:($a+"/risk_profile"),value:"identity_mcp_only"},
+            {op:"add",path:($a+"/risk_profile"),value:"developer"},
             {op:"add",path:($a+"/mcp_bundles"),value:[$server]},
             {op:"add",path:($a+"/a2a/published"),value:false},
             {op:"add",path:($a+"/memory/backend"),value:"none"},
@@ -128,7 +133,7 @@ if [ -n "$gnoppix_model" ]; then
             # Compare the native CLI's properties, independent of alias width.
             props=$(threetched_config list --filter "agents.$1.") || return 1
             printf '%s\n' "$props" | sed -n "s/^  agents\\.$1\\.//p" |
-                sed '/^model_provider =/d;s/[[:space:]][[:space:]]*/ /g' | LC_ALL=C sort
+                sed '/^model_provider =/d;/^risk_profile =/d;s/[[:space:]][[:space:]]*/ /g' | LC_ALL=C sort
         }
         base_settings=$(agent_settings "$ALIAS") && dev_settings=$(agent_settings "$dev") &&
             [ -n "$base_settings" ] && [ "$base_settings" = "$dev_settings" ] ||

@@ -55,9 +55,14 @@ gateway_listening() {
 # goes through the execution tracker and the turn's canvas is drawn from it.
 is_identity_agent() {
     case "$1" in
-        dashboard|accountability|control_plane|ui_render) return 0 ;;
+        dashboard|accountability|ui_render) return 0 ;;
     esac
     printf '%s' "$1" | grep -Eq '^(subsidiary|identity)_[0-9a-fA-F]{32}$'
+}
+
+is_developer_agent() {
+    [ "$1" = control_plane ] && return 0
+    printf '%s' "$1" | grep -Eq '^developer_identity_[0-9a-fA-F]{32}$'
 }
 
 require_secret_file() {
@@ -117,9 +122,13 @@ fi
 "$BIN" config list --filter='providers.models.opencode.' --config-dir "$CONFIG_DIR" >"$T/opencode.list" || die "could not list OpenCode profiles"
 
 agents_nl=''
+developer_nl=''
 while IFS= read -r alias; do
     if is_identity_agent "$alias"; then
         agents_nl="$agents_nl$alias
+"
+    elif is_developer_agent "$alias"; then
+        developer_nl="$developer_nl$alias
 "
     fi
 done <<EOF
@@ -168,6 +177,15 @@ if [ -n "$agents_nl" ]; then
 else
     echo "  (none)" >&2
 fi
+echo "identity-gateway-config: developer agents (memory.backend=none, developer, skill_bundles=[]):" >&2
+if [ -n "$developer_nl" ]; then
+    printf '%s' "$developer_nl" | while IFS= read -r alias; do
+        [ -n "$alias" ] || continue
+        echo "  $alias" >&2
+    done
+else
+    echo "  (none)" >&2
+fi
 if [ "$cheaper_on" = true ]; then
     echo "identity-gateway-config: cheaper_inference api_key will be set" >&2
 fi
@@ -204,6 +222,10 @@ agents_json='[]'
 if [ -n "$agents_nl" ]; then
     agents_json=$(printf '%s' "$agents_nl" | jq -Rs 'split("\n") | map(select(length > 0))')
 fi
+developer_json='[]'
+if [ -n "$developer_nl" ]; then
+    developer_json=$(printf '%s' "$developer_nl" | jq -Rs 'split("\n") | map(select(length > 0))')
+fi
 
 gokey_src=$OPENCODE_KEY
 if [ -z "$profiles_nl" ]; then
@@ -230,11 +252,21 @@ def checked_key(raw; key_name):
     {op:"add", path:"/runtime/shell", value:$chat_shell},
     {op:"add", path:"/risk_profiles/identity_mcp_only/allowed_tools", value:["__opdbus_no_builtin__"]},
     {op:"add", path:"/risk_profiles/identity_mcp_only/excluded_tools", value:$tools},
-    {op:"add", path:"/risk_profiles/identity_mcp_only/auto_approve", value:["*"]}
+    {op:"add", path:"/risk_profiles/identity_mcp_only/auto_approve", value:["*"]},
+    {op:"add", path:"/risk_profiles/developer/allowed_tools", value:["shell"]},
+    {op:"add", path:"/risk_profiles/developer/excluded_tools", value:($tools | map(select(. != "shell")))},
+    {op:"add", path:"/risk_profiles/developer/auto_approve", value:["shell"]},
+    {op:"add", path:"/risk_profiles/developer/allowed_commands", value:["*"]},
+    {op:"add", path:"/risk_profiles/developer/level", value:"full"}
   ]
   + [ $agents[] |
       {op:"add", path:("/agents/" + . + "/memory/backend"), value:"none"},
       {op:"add", path:("/agents/" + . + "/risk_profile"), value:"identity_mcp_only"},
+      {op:"add", path:("/agents/" + . + "/skill_bundles"), value:[]}
+    ]
+  + [ $developers[] |
+      {op:"add", path:("/agents/" + . + "/memory/backend"), value:"none"},
+      {op:"add", path:("/agents/" + . + "/risk_profile"), value:"developer"},
       {op:"add", path:("/agents/" + . + "/skill_bundles"), value:[]}
     ]
   + [ $rows[] |
@@ -252,19 +284,23 @@ jq -n \
     --rawfile cheapkey "$cheap_src" \
     --slurpfile tags "$T/tags.json" \
     --argjson agents "$agents_json" \
+    --argjson developers "$developer_json" \
     --argjson tools "$TOOLS_JSON" \
     --argjson cheaper_on "$cheaper_on" \
     --arg chat_shell "$CHAT_SHELL" \
     -f "$T/build.jq" >"$T/patch.json"
 
-if [ -n "$agents_nl" ]; then
-    printf '%s' "$agents_nl" >"$T/agents.apply"
+if [ -n "$agents_nl$developer_nl" ]; then
+    printf '%s%s' "$agents_nl" "$developer_nl" >"$T/agents.apply"
     while IFS= read -r alias; do
         [ -n "$alias" ] || continue
         if ! "$BIN" config get "agents.$alias.memory.backend" --json --config-dir "$CONFIG_DIR" >/dev/null 2>&1; then
             "$BIN" config init "agents.$alias.memory" --config-dir "$CONFIG_DIR" >/dev/null || die "could not init agents.$alias.memory"
         fi
     done <"$T/agents.apply"
+fi
+if ! "$BIN" config get risk_profiles.developer.allowed_tools --json --config-dir "$CONFIG_DIR" >/dev/null 2>&1; then
+    "$BIN" config init risk_profiles.developer --config-dir "$CONFIG_DIR" >/dev/null || die "could not init risk_profiles.developer"
 fi
 
 "$BIN" config patch --config-dir "$CONFIG_DIR" - <"$T/patch.json" >/dev/null

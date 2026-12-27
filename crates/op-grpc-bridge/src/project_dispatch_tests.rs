@@ -242,8 +242,12 @@ async fn project_membership_and_context_methods_enforce_durable_session_ownershi
             false,
             json!([
                 "chat.context",
+                "chat.control_plane",
                 "cognitive.memory.write",
-                "cognitive.read"
+                "cognitive.read",
+                "project.admin",
+                "project.read",
+                "snowball.read"
             ]),
         ),
         (

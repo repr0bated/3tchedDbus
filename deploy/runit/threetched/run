@@ -159,6 +159,14 @@ done
 threetched_config init risk_profiles.identity_mcp_only >/dev/null
 jq -n '[{op:"add",path:"/risk_profiles/identity_mcp_only/allowed_tools",
          value:["__opdbus_no_builtin__"]}]' | threetched_config patch - >/dev/null
+# Developer and the control-plane chatbot get guest shell only. The command
+# still runs through op-chat-shell in the identity's own container.
+threetched_config init risk_profiles.developer >/dev/null
+jq -n '[{op:"add",path:"/risk_profiles/developer/allowed_tools",value:["shell"]},
+        {op:"add",path:"/risk_profiles/developer/auto_approve",value:["shell"]},
+        {op:"add",path:"/risk_profiles/developer/allowed_commands",value:["*"]},
+        {op:"add",path:"/risk_profiles/developer/level",value:"full"}]' |
+    threetched_config patch - >/dev/null
 
 # The threetched config owner applies one compare-and-swap of this exact list.
 # An ownership receipt distinguishes our addition from a pre-existing root.
@@ -256,7 +264,7 @@ while IFS='|' read -r agent kind model wire risk; do
       [{op:"add",path:($a+"/model_provider"),value:$provider},
        {op:"add",path:($a+"/risk_profile"),value:$risk},
        {op:"add",path:($a+"/skill_bundles"),
-        value:(if $risk == "identity_mcp_only" then [] else ["default"] end)}] +
+        value:(if $risk == "identity_mcp_only" or $risk == "developer" then [] else ["default"] end)}] +
       (if $dashboard then [] else [
        {op:"add",path:($a+"/enabled"),value:true},
        {op:"add",path:($a+"/a2a/published"),value:true},
@@ -266,7 +274,7 @@ while IFS='|' read -r agent kind model wire risk; do
 done <<'ROUTES'
 dashboard|opencode|glm-5.3-flash|chat_completions|identity_mcp_only
 accountability|opencode|glm-5.3-flash|chat_completions|identity_mcp_only
-control_plane|opencode|glm-5.3-flash|chat_completions|identity_mcp_only
+control_plane|opencode|glm-5.3-flash|chat_completions|developer
 cp_route_grok_47|opencode|grok-4.7|responses|control_plane
 cp_route_deepseek_v41_flash|opencode|deepseek-v4.1-flash|chat_completions|control_plane
 cp_route_glm_53_flash|opencode|glm-5.3-flash|chat_completions|control_plane

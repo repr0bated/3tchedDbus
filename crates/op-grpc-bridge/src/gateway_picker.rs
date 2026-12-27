@@ -184,10 +184,14 @@ fn developer_agent(document: &Value, mode: ChatMode, agent: &str) -> Result<Opti
     // Provisioning links the native default workspace to the member's.
     // Refuse a stale provision if either agent changes independently.
     let same_scope = base.as_object().zip(dev.as_object()).is_some_and(|(base, dev)| {
-        base.len() == dev.len() && base.iter().all(|(k, v)| k == "model_provider" || dev.get(k) == Some(v))
+        base.len() == dev.len()
+            && base.iter().all(|(k, v)| {
+                k == "model_provider" || k == "risk_profile" || dev.get(k) == Some(v)
+            })
     });
     if !same_scope
         || base["risk_profile"] != "identity_mcp_only" || base["mcp_bundles"] != json!([format!("id_{agent}")])
+        || dev["risk_profile"] != "developer"
         || binding(document, &native)? != "openai.gnoppix_developer"
         || profile["requires_openai_auth"] != true || profile["wire_api"] != "responses"
         || ["kind", "uri", "api_key", "extra_headers", "fallback", "fallback_models"].iter()

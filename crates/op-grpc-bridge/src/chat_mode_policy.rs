@@ -34,6 +34,8 @@ pub(crate) const CONTROL_PLANE_RECORDING_PLUGIN: &str = "ctl_plane_chatbot";
 
 /// Capabilities a container-scoped ControlPlane may ever hold. Host-wide
 /// admin grants are not in this list and cannot be added later.
+/// Identity Developer mode and the control-plane chatbot keep the
+/// principal's current grants; they are not cut to this list.
 pub(crate) const CONTAINER_ADMIN_CAPABILITIES: &[&str] = &[
     "chat.context",
     "cognitive.read",
@@ -200,6 +202,11 @@ pub(crate) fn bind_at_pick(
     } else {
         context.authority_scope = ChatAuthorityScope::Identity;
         context.personal_memory_namespace = None;
+        if context.mode == ChatMode::ControlPlane {
+            // Developer / control-plane chatbot: the mode snapshot is the
+            // principal's current grants, including $ROOT when held.
+            context.effective_capabilities = grants.clone();
+        }
     }
     context
 }
@@ -221,12 +228,19 @@ pub(crate) fn bound_still_valid(
 }
 
 /// Intersect a pick-time capability set with current grants. Capabilities may
-/// shrink after revocation; they never expand, and a container bind cannot
-/// grow into host-wide admin.
+/// shrink after revocation. Identity Developer and the control-plane chatbot
+/// re-read current grants so a stored five-capability snapshot cannot keep
+/// 3tched root off. A container bind cannot grow into host-wide admin.
 pub(crate) fn tighten_bound_capabilities(
     mut bound: ResolvedChatContext,
     grants: &BTreeSet<String>,
 ) -> ResolvedChatContext {
+    if bound.mode == ChatMode::ControlPlane
+        && bound.authority_scope != ChatAuthorityScope::Container
+    {
+        bound.effective_capabilities = grants.clone();
+        return bound;
+    }
     let allowlist = if bound.authority_scope == ChatAuthorityScope::Container {
         container_admin_capabilities(grants)
     } else {
@@ -688,6 +702,15 @@ mod tests {
         assert_eq!(
             bound.recording_plugin.as_deref(),
             Some(CONTROL_PLANE_RECORDING_PLUGIN)
+        );
+        assert_eq!(bound.effective_capabilities, grants);
+        let stale = ResolvedChatContext {
+            effective_capabilities: ["chat.context".into()].into_iter().collect(),
+            ..bound.clone()
+        };
+        assert_eq!(
+            tighten_bound_capabilities(stale, &grants).effective_capabilities,
+            grants
         );
     }
 
