@@ -231,7 +231,9 @@ pub(crate) struct Reader {
 
 /// Disclosure is by the human's own mounted authority. A renderer grant is
 /// neither necessary nor sufficient. A missing row is not an implicit grant.
-pub(crate) async fn reader(runtime: &Runtime, caller: &VerifiedCaller) -> Result<Reader> {
+pub(crate) async fn reader(
+    runtime: &Runtime, caller: &VerifiedCaller, mounted_native: Option<&str>,
+) -> Result<Reader> {
     let grants = runtime.current_grants(caller).await?;
     let (method, cap) = if grants.contains(CONFIGURE_CAPABILITY) {
         ("set_mode", CONFIGURE_CAPABILITY)
@@ -242,8 +244,16 @@ pub(crate) async fn reader(runtime: &Runtime, caller: &VerifiedCaller) -> Result
     let (pinned, declaration) = runtime.pinned_method_document(PLUGIN_NAME, method)?;
     crate::method_contract_admission::admit_compiled_state_contract(&pinned, PLUGIN_NAME)?;
     ensure!(declaration.required_capability.as_deref() == Some(cap), "desktop seal changed");
+    let capacity = runtime.desktop().context("desktop unavailable")?;
+    // A viewer commits its guest generation and updates resident accounting
+    // under this lock. Never sample one side of that transition and mistake
+    // it for a revoked subscription. Do not retain the lock across delivery.
+    let _publication = match mounted_native {
+        Some(native) => capacity.publication(Key::for_workspace(&caller.principal_id, native)?).await?,
+        None => None,
+    };
     let (owner, policy) = read_owner(runtime, caller, None).await?;
-    let view = runtime.desktop().context("desktop unavailable")?.mode_view(
+    let view = capacity.mode_view(
         Key::for_owner(&owner)?, policy.as_ref().and_then(|p| p.generation.as_ref()),
     )?;
     Ok(Reader {
@@ -257,7 +267,7 @@ pub(crate) async fn reader(runtime: &Runtime, caller: &VerifiedCaller) -> Result
 /// Couple first hydration to a real retained self-read. Never publish from
 /// startup, catalog traversal, an unrelated principal, or the renderer.
 pub(crate) async fn initial_projection(ctx: &BackendContext<'_>) -> Option<BackendProjection> {
-    let reader = reader(ctx.runtime, ctx.caller).await.ok()?;
+    let reader = reader(ctx.runtime, ctx.caller, None).await.ok()?;
     // Sample ownership and phase together. Re-reading just the claim after
     // detach could republish a stale Attached observation.
     if reader.claimed { return None; }
