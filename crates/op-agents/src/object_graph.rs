@@ -291,6 +291,8 @@ pub struct WorkflowTask {
     pub reason: Option<String>,
     #[serde(default)]
     pub checkpoint_id: Option<String>,
+    #[serde(default)]
+    pub condition: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
@@ -955,11 +957,15 @@ pub fn validate_workflow(
                 method,
                 required_capability,
             } => {
-                if !valid_id(agent_id) || *definition_version == 0 || method.is_empty() {
+                if !valid_id(agent_id)
+                    || *definition_version == 0
+                    || method.is_empty()
+                    || node.plugin_id != "agents"
+                {
                     return Err(ObjectGraphError::node(
                         ObjectGraphErrorKind::InvalidBinding,
                         &node.node_id,
-                        "agent record binding incomplete",
+                        "agent record binding incomplete or not on the agents plugin",
                     ));
                 }
                 (required_capability, false, true)

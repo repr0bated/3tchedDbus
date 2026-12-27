@@ -27,7 +27,16 @@ pub struct WorkflowsState {
     /// public state and never agent or workstack records.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     #[schemars(extend("x-opdbus-private" = true, "x-oscal-subid" = "obs.software.plugin.workflows.records@v1"))]
-    pub records: std::collections::BTreeMap<String, serde_json::Value>,
+    pub records: std::collections::BTreeMap<String, MaterializedWorkflowRecord>,
+}
+
+/// Typed core-materialization envelope for one private orchestration record.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MaterializedWorkflowRecord {
+    pub revision: u64,
+    pub value: serde_json::Value,
+    pub owner_operation_id: String,
 }
 
 /// Input struct for StartWorkflow method.
@@ -235,27 +244,148 @@ pub struct PageInput {
     pub limit: Option<u32>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct RecordEntry {
-    pub key: String,
-    pub revision: u64,
-    pub value: serde_json::Value,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkflowMethodOutcome {
+    Available,
+    Unavailable,
+    NeedsReview,
+    Refused,
+    NotFound,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct RecordOutput {
-    pub key: String,
+pub struct WorkflowGraphHead {
+    pub workflow_id: String,
+    pub version: u64,
+    pub status: op_agents::object_graph::DefinitionStatus,
+    pub content_digest: String,
+    pub lead_agent: op_agents::object_graph::LeadAgentSelector,
+    pub component: String,
+    pub catalog_revision: String,
+    pub policy_revision: u64,
     pub revision: u64,
-    pub value: serde_json::Value,
+    pub updated_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct RecordPage {
-    pub entries: Vec<RecordEntry>,
+pub struct WorkflowGraphOutput {
+    pub outcome: WorkflowMethodOutcome,
+    pub workflow: Option<op_agents::object_graph::ObjectWorkflow>,
+    pub head: Option<WorkflowGraphHead>,
+    pub revision: Option<u64>,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowGraphPage {
+    pub outcome: WorkflowMethodOutcome,
+    pub workflows: Vec<WorkflowGraphHead>,
+    pub next_after: Option<String>,
     pub truncated: bool,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowRunPage {
+    pub outcome: WorkflowMethodOutcome,
+    pub runs: Vec<WorkflowRunSummaryOutput>,
+    pub next_after: Option<String>,
+    pub truncated: bool,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowCheckpointPage {
+    pub outcome: WorkflowMethodOutcome,
+    pub checkpoints: Vec<op_agents::object_graph::PendingCheckpoint>,
+    pub next_after: Option<String>,
+    pub truncated: bool,
+    pub reason: Option<String>,
+}
+
+/// Safe structured activity detail. Never contains raw arguments, secrets or
+/// private tool output.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowActivityDetail {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_fence: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_deadline: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_status: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub condition: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub observation_revision: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowActivityEntry {
+    pub workflow_id: String,
+    pub run_id: String,
+    pub task_id: Option<String>,
+    pub node_id: Option<String>,
+    pub sequence: u64,
+    pub kind: String,
+    pub status: String,
+    pub operation_id: Option<String>,
+    pub receipt_ref: Option<op_agents::object_graph::ReceiptRef>,
+    pub detail: WorkflowActivityDetail,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowActivityInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_sequence: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowActivityPointInput {
+    pub run_id: String,
+    pub sequence: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowActivityPage {
+    pub outcome: WorkflowMethodOutcome,
+    pub activity: Vec<WorkflowActivityEntry>,
+    pub next_sequence: Option<u64>,
+    pub truncated: bool,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowActivityOutput {
+    pub outcome: WorkflowMethodOutcome,
+    pub entry: Option<WorkflowActivityEntry>,
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -514,7 +644,7 @@ pub(crate) fn workflows_schema() -> PluginSchema {
     // Immutable graph authoring (distinct from execution).
     schema.methods.insert(
         "create_workflow".to_string(),
-        method_decl_from_schemars_with_output::<PutWorkflowInput, RecordOutput>(
+        method_decl_from_schemars_with_output::<PutWorkflowInput, WorkflowGraphOutput>(
             "create_workflow",
             op_state_store::SideEffect::Mutation,
             false,
@@ -524,7 +654,7 @@ pub(crate) fn workflows_schema() -> PluginSchema {
     );
     schema.methods.insert(
         "update_workflow".to_string(),
-        method_decl_from_schemars_with_output::<PutWorkflowInput, RecordOutput>(
+        method_decl_from_schemars_with_output::<PutWorkflowInput, WorkflowGraphOutput>(
             "update_workflow",
             op_state_store::SideEffect::Mutation,
             false,
@@ -534,7 +664,7 @@ pub(crate) fn workflows_schema() -> PluginSchema {
     );
     schema.methods.insert(
         "disable_workflow".to_string(),
-        method_decl_from_schemars_with_output::<DisableWorkflowInput, RecordOutput>(
+        method_decl_from_schemars_with_output::<DisableWorkflowInput, WorkflowGraphOutput>(
             "disable_workflow",
             op_state_store::SideEffect::Mutation,
             false,
@@ -544,7 +674,7 @@ pub(crate) fn workflows_schema() -> PluginSchema {
     );
     schema.methods.insert(
         "get_workflow".to_string(),
-        method_decl_from_schemars_with_output::<IdInput, RecordOutput>(
+        method_decl_from_schemars_with_output::<IdInput, WorkflowGraphOutput>(
             "get_workflow",
             op_state_store::SideEffect::Read,
             true,
@@ -554,7 +684,7 @@ pub(crate) fn workflows_schema() -> PluginSchema {
     );
     schema.methods.insert(
         "list_workflows".to_string(),
-        method_decl_from_schemars_with_output::<PageInput, RecordPage>(
+        method_decl_from_schemars_with_output::<PageInput, WorkflowGraphPage>(
             "list_workflows",
             op_state_store::SideEffect::Read,
             true,
@@ -616,7 +746,7 @@ pub(crate) fn workflows_schema() -> PluginSchema {
     );
     schema.methods.insert(
         "list_workflow_runs".to_string(),
-        method_decl_from_schemars_with_output::<PageInput, RecordPage>(
+        method_decl_from_schemars_with_output::<PageInput, WorkflowRunPage>(
             "list_workflow_runs",
             op_state_store::SideEffect::Read,
             true,
@@ -629,7 +759,7 @@ pub(crate) fn workflows_schema() -> PluginSchema {
     // consumed only with the exact pending approver capability.
     schema.methods.insert(
         "list_pending_checkpoints".to_string(),
-        method_decl_from_schemars_with_output::<PageInput, RecordPage>(
+        method_decl_from_schemars_with_output::<PageInput, WorkflowCheckpointPage>(
             "list_pending_checkpoints",
             op_state_store::SideEffect::Read,
             true,
@@ -648,6 +778,31 @@ pub(crate) fn workflows_schema() -> PluginSchema {
             false,
             "workflows.checkpoint.control",
             "mut.software.plugin.workflows.resume-checkpoint@v1",
+        ),
+    );
+
+    // Scoped workflow/run/task/attempt/lease/checkpoint activity.
+    schema.methods.insert(
+        "list_workflow_activity".to_string(),
+        method_decl_from_schemars_with_output::<WorkflowActivityInput, WorkflowActivityPage>(
+            "list_workflow_activity",
+            op_state_store::SideEffect::Read,
+            true,
+            "workflows.activity.observe",
+            "obs.software.plugin.workflows.activity-list@v1",
+        ),
+    );
+    schema.methods.insert(
+        "get_workflow_activity".to_string(),
+        method_decl_from_schemars_with_output::<
+            WorkflowActivityPointInput,
+            WorkflowActivityOutput,
+        >(
+            "get_workflow_activity",
+            op_state_store::SideEffect::Read,
+            true,
+            "workflows.activity.observe",
+            "obs.software.plugin.workflows.activity-get@v1",
         ),
     );
 
@@ -675,6 +830,10 @@ pub(crate) fn workflows_schema() -> PluginSchema {
         (
             "workflows.checkpoint.control",
             "Grants: resume_checkpoint with the exact pending approver capability.",
+        ),
+        (
+            "workflows.activity.observe",
+            "Grants: list_workflow_activity, get_workflow_activity.",
         ),
     ] {
         schema.capabilities.insert(
@@ -764,7 +923,9 @@ pub async fn dispatch_workflows_method(
         | "get_workflow_run"
         | "list_workflow_runs"
         | "list_pending_checkpoints"
-        | "resume_checkpoint" => {
+        | "resume_checkpoint"
+        | "list_workflow_activity"
+        | "get_workflow_activity" => {
             anyhow::bail!(
                 "workflows.{method} requires the verified bridge workflow controller"
             )
