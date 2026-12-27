@@ -616,14 +616,15 @@ fn mirror_run(
             Ok(())
         }
         Some(existing) if existing.revision < run.revision => {
-            store.put_workflow_run(&row, Some(existing.revision))?;
-            Ok(())
-        }
-        Some(existing) if existing.revision > run.revision => {
-            bail!("cozo workflow run is ahead of authoritative core revision")
+            match store.put_workflow_run(&row, Some(existing.revision)) {
+                Ok(()) => Ok(()),
+                Err(_) => store.replace_workflow_run(&row)?,
+            }
         }
         Some(_) => {
-            bail!("cozo workflow run body differs at the same revision; rebuild required")
+            // Cozo is a rebuildable projection; authoritative core always wins.
+            store.replace_workflow_run(&row)?;
+            Ok(())
         }
         None => {
             store.put_workflow_run(&row, None)?;
@@ -665,18 +666,25 @@ fn mirror_checkpoint(
             store.put_pending_checkpoint(&row)?;
             Ok(())
         }
-        Some(existing) if existing.revision == row.revision && existing.status == row.status => {
+        Some(existing)
+            if existing.revision == row.revision
+                && existing.status == row.status
+                && existing.body_json == row.body_json =>
+        {
             Ok(())
         }
         Some(existing)
             if existing.revision < row.revision && row.revision == existing.revision + 1 =>
         {
-            store.consume_pending_checkpoint(&row, existing.revision)?;
-            Ok(())
+            match store.consume_pending_checkpoint(&row, existing.revision) {
+                Ok(_) => Ok(()),
+                Err(_) => store.replace_pending_checkpoint(&row)?,
+            }
         }
         Some(_) => {
-            // Drift is repaired on the authoritative core read path.
-            bail!("cozo pending checkpoint differs from authoritative core revision")
+            // Cozo is a rebuildable projection; core checkpoint always wins.
+            store.replace_pending_checkpoint(&row)?;
+            Ok(())
         }
     }
 }
@@ -838,16 +846,15 @@ fn sync_graph_from_core(
     let workflow: og::ObjectWorkflow = serde_json::from_value(version_record.value)?;
     let mirror = store.get_object_workflow(scope, workflow_id, None)?;
     let expected_status = if disabled { "disabled" } else { "enabled" };
+    let expected_nodes = workflow_node_rows(scope, &workflow)?;
+    let expected_edges = workflow_edge_rows(scope, &workflow)?;
     let current_nodes = store
         .query_object_nodes(scope, workflow_id, version)
-        .map(|rows| rows.len())
-        .unwrap_or(0);
+        .unwrap_or_default();
     let current_edges = store
         .query_object_edges(scope, workflow_id, version)
-        .map(|rows| rows.len())
-        .unwrap_or(0);
-    let graph_rows_complete =
-        current_nodes == workflow.nodes.len() && current_edges == workflow.connections.len();
+        .unwrap_or_default();
+    let graph_rows_complete = current_nodes == expected_nodes && current_edges == expected_edges;
     let needs_rebuild = mirror
         .as_ref()
         .is_none_or(|row| row.version != version || row.status != expected_status)
@@ -2119,7 +2126,21 @@ impl Workflows {
         }
         let run_id = Uuid::new_v4().to_string();
         let parent_run_id = input.parent_run_id.clone();
-        let root_id = if let Some(parent_id) = &parent_run_id {
+        let requested_workstack = match &input.workstack_id {
+            Some(workstack_id) => {
+                if workstack_id.is_empty()
+                    || workstack_id.len() > 256
+                    || workstack_id.chars().any(char::is_control)
+                {
+                    return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                        "invalid workstack root ID"
+                    )));
+                }
+                Some(workstack_id.clone())
+            }
+            None => None,
+        };
+        let (root_id, workstack_id) = if let Some(parent_id) = &parent_run_id {
             if parent_id.is_empty()
                 || parent_id.contains(':')
                 || parent_id.len() > 256
@@ -2160,12 +2181,25 @@ impl Workflows {
                     )));
                 }
             }
-            parent_root
+            let workstack_id = if let Some(requested) = &requested_workstack {
+                if parent_run.spec.workstack_id.as_deref() != Some(requested.as_str()) {
+                    return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                        "child run cannot attach a different workstack root"
+                    )));
+                }
+                Some(requested.clone())
+            } else {
+                parent_run.spec.workstack_id.clone()
+            };
+            (parent_root, workstack_id)
         } else {
-            input
-                .root_id
-                .clone()
-                .unwrap_or_else(|| run_id.clone())
+            (
+                input
+                    .root_id
+                    .clone()
+                    .unwrap_or_else(|| run_id.clone()),
+                requested_workstack,
+            )
         };
         if root_id.is_empty()
             || root_id.len() > 512
@@ -2215,6 +2249,7 @@ impl Workflows {
             budget_deadline: deadline,
             root_id: root_id.clone(),
             parent_run_id: parent_run_id.clone(),
+            workstack_id: workstack_id.clone(),
             reservation_id: reservation_id.clone(),
             lead_selection_required,
         };
@@ -2404,6 +2439,58 @@ impl Workflows {
             return Err(RuntimeError::before_effect(anyhow::anyhow!(
                 "workflow run belongs to another verified scope"
             )));
+        }
+        let durable_root = if run.spec.root_id.is_empty() {
+            run.run_id.clone()
+        } else {
+            run.spec.root_id.clone()
+        };
+        if let Some(requested_root) = &input.root_id {
+            if requested_root != &durable_root {
+                return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                    "workflow node control root differs from the durable run root"
+                )));
+            }
+        }
+        if let Some(requested_workstack) = &input.workstack_id {
+            if run.spec.workstack_id.as_deref() != Some(requested_workstack.as_str()) {
+                return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                    "workflow node control workstack differs from the durable run linkage"
+                )));
+            }
+        }
+        if let Some(parent_run_id) = &run.spec.parent_run_id {
+            let parent_record = core
+                .orchestration_get(
+                    &state,
+                    DOMAIN,
+                    &format!("run:{parent_run_id}"),
+                )
+                .map_err(RuntimeError::before_effect)?
+                .ok_or_else(|| {
+                    RuntimeError::before_effect(anyhow::anyhow!(
+                        "parent workflow run disappeared"
+                    ))
+                })?;
+            let parent_run: og::WorkflowRun = serde_json::from_value(parent_record.value)
+                .map_err(|error| {
+                    RuntimeError::before_effect(anyhow::anyhow!(
+                        "parent workflow run is invalid: {error}"
+                    ))
+                })?;
+            let parent_root = if parent_run.spec.root_id.is_empty() {
+                parent_run.run_id.clone()
+            } else {
+                parent_run.spec.root_id.clone()
+            };
+            if parent_run.spec.requestor != run_scope(ctx.caller)
+                || parent_root != durable_root
+                || parent_run.spec.workstack_id != run.spec.workstack_id
+            {
+                return Err(RuntimeError::before_effect(anyhow::anyhow!(
+                    "workflow run parent linkage no longer matches durable root/workstack authority"
+                )));
+            }
         }
         if run.status.terminal() {
             return Err(RuntimeError::before_effect(anyhow::anyhow!(
@@ -5379,7 +5466,10 @@ fn run_summary(
             run.spec.root_id.clone()
         },
         parent_run_id: run.spec.parent_run_id.clone(),
+        workstack_id: run.spec.workstack_id.clone(),
         reservation_id: run.spec.reservation_id.clone(),
+        budget_max_tasks: run.spec.budget_max_tasks,
+        budget_deadline: run.spec.budget_deadline.clone(),
         lead_agent: run.spec.lead_agent.clone(),
         catalog_revision: run.pins.catalog_revision.clone(),
         policy_revision: run.pins.policy_revision,
@@ -5538,6 +5628,18 @@ impl Workflows {
             RUN_AGENT_SLOT_TTL_SECONDS,
         )
         .map_err(RuntimeError::before_effect)?;
+        let legacy_scope = orchestration_scope(ctx.caller);
+        let reservation_id = format!("legacy:{execution_id}");
+        let budget_guard = BudgetGuard::reserve(
+            shared_store.clone(),
+            legacy_scope.clone(),
+            &execution_id,
+            &reservation_id,
+            0,
+            0,
+            steps.len() as u32,
+        )
+        .map_err(RuntimeError::before_effect)?;
         let accepted_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
         let row = WorkflowExecutionRecord {
             scope: scope(ctx.caller),
@@ -5568,6 +5670,7 @@ impl Workflows {
         .await
         .map_err(|error| RuntimeError::unknown(error.into()))?
         .map_err(RuntimeError::unknown)?;
+        budget_guard.commit();
         let execution = Arc::new(Execution {
             row: Mutex::new(row),
             caller: ctx.caller.for_background(),
@@ -5577,7 +5680,6 @@ impl Workflows {
             _slot: permit,
             _shared_slot: shared_slot,
         });
-        let legacy_scope = orchestration_scope(ctx.caller);
         let legacy_detail = WorkflowActivityDetail {
             outcome: Some("queued".into()),
             ..WorkflowActivityDetail::default()

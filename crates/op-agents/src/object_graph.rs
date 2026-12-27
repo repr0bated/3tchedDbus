@@ -309,6 +309,8 @@ pub struct WorkflowRunSpec {
     pub root_id: String,
     #[serde(default)]
     pub parent_run_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workstack_id: Option<String>,
     #[serde(default)]
     pub reservation_id: String,
     #[serde(default)]

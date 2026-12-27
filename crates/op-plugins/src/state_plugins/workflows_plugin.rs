@@ -417,6 +417,9 @@ pub struct RunWorkflowInput {
     /// Child run: inherits the parent's root and never gets fresh allowance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent_run_id: Option<String>,
+    /// Optional workstack root linkage; never a fresh budget allowance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workstack_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -425,6 +428,12 @@ pub struct RunWorkflowNodeInput {
     pub run_id: String,
     pub node_id: String,
     pub expected_revision: u64,
+    /// Optional caller-supplied root pin; must match the durable run root.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub root_id: Option<String>,
+    /// Optional workstack linkage; must match the durable run linkage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workstack_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -473,7 +482,13 @@ pub struct WorkflowRunSummaryOutput {
     #[serde(default)]
     pub parent_run_id: Option<String>,
     #[serde(default)]
+    pub workstack_id: Option<String>,
+    #[serde(default)]
     pub reservation_id: String,
+    #[serde(default)]
+    pub budget_max_tasks: u32,
+    #[serde(default)]
+    pub budget_deadline: Option<String>,
     pub lead_agent: op_agents::object_graph::LeadAgentSelector,
     pub catalog_revision: String,
     pub policy_revision: u64,
@@ -534,7 +549,18 @@ impl StatePlugin for WorkflowsPlugin {
     fn schema(&self) -> Option<PluginSchema> {
         Some(
             workflows_schema().subsidiary(|capability| {
-                matches!(capability, "workflows.read" | "workflows.write")
+                matches!(
+                    capability,
+                    "workflows.read"
+                        | "workflows.write"
+                        | "workflows.graph.read"
+                        | "workflows.graph.author"
+                        | "workflows.graph.execute"
+                        | "workflows.graph.control"
+                        | "workflows.checkpoint.observe"
+                        | "workflows.checkpoint.control"
+                        | "workflows.activity.observe"
+                )
             }),
         )
     }

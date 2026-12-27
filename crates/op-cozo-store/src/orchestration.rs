@@ -1410,6 +1410,30 @@ impl CozoGraphShuttle {
             .collect()
     }
 
+    /// Drop and re-materialize a authoritative core run projection when the
+    /// Cozo row is ahead, drifted at the same revision or otherwise unreconcilable.
+    /// Core remains the only authority; this never mutates core state.
+    pub fn replace_workflow_run(&self, row: &StoredWorkflowRun) -> Result<(), CozoError> {
+        validate_run(row)?;
+        if row.revision == 0 {
+            return Err(err("orchestration run revision is incomplete"));
+        }
+        {
+            let _guard = self
+                .runtime_document_transaction
+                .lock()
+                .map_err(|_| err("orchestration owner poisoned"))?;
+            self.runtime_document_preflight()?;
+            let mut p = scope_params(&row.scope);
+            p["run"] = serde_json::json!(row.run_id);
+            self.run_query(
+                "?[principal_id, session_id, session_genesis, run_id] := *workflow_runs{principal_id, session_id, session_genesis, run_id}, principal_id = $principal, session_id = $session, session_genesis = $genesis, run_id = $run :rm workflow_runs {principal_id, session_id, session_genesis, run_id}",
+                Some(p),
+            )?;
+        }
+        self.put_workflow_run(row, None)
+    }
+
     // ── Pending checkpoints ────────────────────────────────────────────────
 
     pub fn put_pending_checkpoint(&self, row: &StoredPendingCheckpoint) -> Result<(), CozoError> {
@@ -1445,6 +1469,32 @@ impl CozoGraphShuttle {
         )?;
         self.sync_runtime_document_store()?;
         Ok(())
+    }
+
+    /// Drop and re-materialize an authoritative core checkpoint projection
+    /// without pretending a non-adjacent revision is a legal consume.
+    pub fn replace_pending_checkpoint(
+        &self,
+        row: &StoredPendingCheckpoint,
+    ) -> Result<(), CozoError> {
+        validate_checkpoint(row)?;
+        if row.revision == 0 {
+            return Err(err("orchestration checkpoint revision is incomplete"));
+        }
+        {
+            let _guard = self
+                .runtime_document_transaction
+                .lock()
+                .map_err(|_| err("orchestration owner poisoned"))?;
+            self.runtime_document_preflight()?;
+            let mut p = scope_params(&row.scope);
+            p["checkpoint"] = serde_json::json!(row.checkpoint_id);
+            self.run_query(
+                "?[principal_id, session_id, session_genesis, checkpoint_id] := *pending_checkpoints{principal_id, session_id, session_genesis, checkpoint_id}, principal_id = $principal, session_id = $session, session_genesis = $genesis, checkpoint_id = $checkpoint :rm pending_checkpoints {principal_id, session_id, session_genesis, checkpoint_id}",
+                Some(p),
+            )?;
+        }
+        self.put_pending_checkpoint(row)
     }
 
     pub fn get_pending_checkpoint(
