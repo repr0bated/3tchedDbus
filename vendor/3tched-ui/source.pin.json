@@ -4,7 +4,7 @@
   "source": {
     "repo_url": "https://github.com/repr0bated/3tched.com",
     "branch": "dev",
-    "commit": "07c864e090ff434cb0f7705fadb1c83358df5390"
+    "commit": "ec06edf31c6a760d53ba76aeb446ff81ba837839"
   },
   "build": {
     "command": "npm run build:container",
