@@ -44,12 +44,17 @@ pub(super) async fn read(
         PICKER_MODELS => {
             let PickerModelsInput { provider } = PickerModelsInput::deserialize(args).map_err(decode)?;
             require_provider(ctx, method, &provider)?;
-            let mut listing = catalog_models(&provider).await.map_err(RuntimeError::before_effect)?;
             // Offer only what PickerSelect can commit for the committed mode's
             // agent: an eligible API-key or OAuth profile targeting exactly that model.
             // Discovery alone advertises models this identity cannot select.
-            if let Some(alias) = committed_picker_alias(ctx).await {
+            if let Some((mode, alias)) = committed_picker_alias(ctx).await {
                 let document = read_config_document().await.map_err(RuntimeError::before_effect)?;
+                if let Some(native) = developer_agent(&document, mode, &alias)? {
+                    let (family, model) = current_selection(&document, &native)?;
+                    let models: Vec<&str> = (family == provider).then_some(model).into_iter().collect();
+                    return Ok(json!({ "provider": provider, "models": models, "live": false }));
+                }
+                let mut listing = catalog_models(&provider).await.map_err(RuntimeError::before_effect)?;
                 let current = binding(&document, &alias)?;
                 let selectable = |model: &str| selection_target(&document, current, &alias, &provider, model).is_some();
                 listing.models.retain(|model| selectable(model));
@@ -59,13 +64,16 @@ pub(super) async fn read(
                         listing.models.push(model);
                     }
                 }
+                return serde_json::to_value(listing).map_err(decode);
             }
-            serde_json::to_value(listing).map_err(decode)
+            serde_json::to_value(catalog_models(&provider).await.map_err(RuntimeError::before_effect)?)
+                .map_err(decode)
         }
         PICKER_SELECTION => {
             let PickerModeInput { mode } = PickerModeInput::deserialize(args).map_err(decode)?;
             let alias = own_alias(ctx, mode).await?;
             let document = read_config_document().await.map_err(RuntimeError::before_effect)?;
+            let alias = developer_agent(&document, mode, &alias)?.unwrap_or(alias);
             let (provider, model) = current_selection(&document, &alias)?;
             Ok(json!({ "mode": mode, "provider": provider, "model": model }))
         }
@@ -104,6 +112,12 @@ pub(super) async fn select(
             return Err(RuntimeError::denied("only the agent owner may change its model"));
         }
         let document = read_config_document().await.map_err(RuntimeError::before_effect)?;
+        if let Some(native) = developer_agent(&document, mode, &alias)? {
+            if current_selection(&document, &native)? == (provider.as_str(), model.as_str()) {
+                return Ok(None);
+            }
+            return Err(RuntimeError::denied("Developer mode uses the configured ChatGPT model"));
+        }
         let current = binding(&document, &alias)?;
         let target = selection_target(&document, current, &alias, &provider, &model)
             .ok_or_else(|| RuntimeError::denied("no unique configured connection for this provider and model"))?;
@@ -142,9 +156,47 @@ pub(super) async fn select(
     Ok(json!({ "mode": mode, "provider": provider, "model": model }))
 }
 
-async fn committed_picker_alias(ctx: &BackendContext<'_>) -> Option<String> {
+async fn committed_picker_alias(ctx: &BackendContext<'_>) -> Option<(ChatMode, String)> {
     let context = project::current_chat_context(ctx).await.ok()?;
-    own_alias(ctx, context.mode).await.ok()
+    Some((context.mode, own_alias(ctx, context.mode).await.ok()?))
+}
+
+// Only inference changes agents. Tool calls on either native agent still
+// enter through the member's original MCP bundle and its admitted chat turn.
+pub(crate) async fn inference_alias(agent: &str, mode: ChatMode) -> anyhow::Result<String> {
+    if mode != ChatMode::ControlPlane || !agent.starts_with("identity_") {
+        return Ok(agent.to_owned());
+    }
+    let document = read_config_document().await?;
+    Ok(developer_agent(&document, mode, agent)?.unwrap_or_else(|| agent.to_owned()))
+}
+
+fn developer_agent(document: &Value, mode: ChatMode, agent: &str) -> Result<Option<String>, RuntimeError> {
+    if mode != ChatMode::ControlPlane || !agent.starts_with("identity_")
+        || binding(document, agent)? != format!("custom.gnoppix_{agent}")
+    {
+        return Ok(None);
+    }
+    let native = format!("developer_{agent}");
+    let base = &document["agents"][agent];
+    let dev = &document["agents"][&native];
+    let profile = &document["providers"]["models"]["openai"]["gnoppix_developer"];
+    // Provisioning links the native default workspace to the member's.
+    // Refuse a stale provision if either agent changes independently.
+    let same_scope = base.as_object().zip(dev.as_object()).is_some_and(|(base, dev)| {
+        base.len() == dev.len() && base.iter().all(|(k, v)| k == "model_provider" || dev.get(k) == Some(v))
+    });
+    if !same_scope
+        || base["risk_profile"] != "identity_mcp_only" || base["mcp_bundles"] != json!([format!("id_{agent}")])
+        || binding(document, &native)? != "openai.gnoppix_developer"
+        || profile["requires_openai_auth"] != true || profile["wire_api"] != "responses"
+        || ["kind", "uri", "api_key", "extra_headers", "fallback", "fallback_models"].iter()
+            .any(|field| !profile[*field].is_null())
+        || model_id(profile) != Some("gpt-6.2-astra")
+    {
+        return Err(RuntimeError::unsupported_before_effect("member Developer profile unavailable"));
+    }
+    Ok(Some(native))
 }
 
 fn eligible_models(document: &Value, provider: &str) -> Vec<String> {

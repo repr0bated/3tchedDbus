@@ -29,6 +29,7 @@ static THREETCHED_OPERATION: LazyLock<tokio::sync::Mutex<()>> =
 mod conversations;
 #[path = "gateway_picker.rs"]
 mod gateway_picker;
+pub(crate) use gateway_picker::inference_alias;
 #[path = "runtime_chat_ctl.rs"]
 mod ctl;
 #[path = "runtime_chat_recall.rs"]
@@ -788,7 +789,8 @@ async fn answer_picker_model(
             "the model request has no text"
         )));
     }
-    crate::gateway_chat::complete(&alias, &messages)
+    let native = inference_alias(&alias, mode).await.map_err(RuntimeError::before_effect)?;
+    crate::gateway_chat::complete_on(&alias, &native, &messages)
         .await
         .map_err(|reason| RuntimeError::backend(anyhow::anyhow!(reason)))
 }
@@ -796,7 +798,8 @@ async fn answer_picker_model(
 async fn picker_model_string(runtime: &Runtime, caller: &VerifiedCaller) -> Option<String> {
     let mode = stored_chat_mode(runtime, caller).await.unwrap_or_default();
     let alias = agent_alias_for_caller(runtime, caller, mode).await.ok()?;
-    crate::gateway_chat::model_string_for_alias(&alias)
+    let native = inference_alias(&alias, mode).await.ok()?;
+    crate::gateway_chat::model_string_for_alias(&native)
         .await
         .ok()
         .flatten()

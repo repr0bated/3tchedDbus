@@ -210,7 +210,7 @@ pub(crate) async fn turn(
     let mut reserved = false;
     let end = match target(ctx, &input, chat).await {
         Err(reason) => End::Failed(reason.into()),
-        Ok((gateway, agent, session)) => {
+        Ok((gateway, agent, native, session)) => {
             if !input.keep_memory {
                 fresh_session = Some((gateway, session.clone()));
             }
@@ -247,7 +247,7 @@ pub(crate) async fn turn(
                     };
                     let end = converse(
                         gateway,
-                        &agent,
+                        &native,
                         &session,
                         message,
                         &live,
@@ -264,7 +264,7 @@ pub(crate) async fn turn(
                         tracing::info!("ui render stopped on a shell fence; asking for the spec");
                         converse(
                             gateway,
-                            &agent,
+                            &native,
                             &session,
                             SPEC_RETRY,
                             &live,
@@ -279,7 +279,7 @@ pub(crate) async fn turn(
                 Ok(crate::jev::Verdict::Refuse(reason)) => End::Refused(reason),
                 Err(_) => End::Refused("judgment unavailable".into()),
             };
-            answering_agent = Some(agent);
+            answering_agent = Some(native);
             outcome
         }
     };
@@ -424,7 +424,15 @@ pub(crate) async fn complete(
     agent: &str,
     messages: &[op_plugins::state_plugins::chat_response_methods::ChatMessage],
 ) -> Result<String, String> {
-    if messages.is_empty() || !is_alias(agent) {
+    complete_on(agent, agent, messages).await
+}
+
+pub(crate) async fn complete_on(
+    agent: &str,
+    native: &str,
+    messages: &[op_plugins::state_plugins::chat_response_methods::ChatMessage],
+) -> Result<String, String> {
+    if messages.is_empty() || !is_alias(agent) || !is_alias(native) {
         return Err(NO_AGENT.into());
     }
     let wire: Vec<Value> = messages
@@ -435,7 +443,7 @@ pub(crate) async fn complete(
         .map_err(|_| NOT_LOOPBACK.to_string())?;
     let session = format!("op-{}", Uuid::new_v4());
     let _exchange = forma::exclude(agent);
-    match complete_exchange(gateway, agent, &session, &wire).await {
+    match complete_exchange(gateway, native, &session, &wire).await {
         End::Done(done) => {
             let text = if done.full_response.is_empty() {
                 String::new()
@@ -460,12 +468,13 @@ pub(crate) async fn complete(
 /// does not use it.
 pub(crate) async fn reply(
     agent: &str,
+    native: &str,
     identity: &str,
     chat_id: &str,
     context: &op_plugins::state_plugins::project::ResolvedChatContext,
     message: &str,
 ) -> Result<String, String> {
-    if !is_alias(agent) {
+    if !is_alias(agent) || !is_alias(native) {
         return Err(NO_AGENT.into());
     }
     let gateway = op_plugins::state_plugins::threetched::gateway_addr()
@@ -478,7 +487,7 @@ pub(crate) async fn reply(
     let _exchange = forma::exclude(agent);
     let outcome = converse(
         gateway,
-        agent,
+        native,
         &session,
         message,
         &live,
@@ -594,7 +603,7 @@ async fn target(
     ctx: &BackendContext<'_>,
     input: &TurnInput,
     chat: Uuid,
-) -> Result<(SocketAddr, String, String), &'static str> {
+) -> Result<(SocketAddr, String, String, String), &'static str> {
     let gateway = op_plugins::state_plugins::threetched::gateway_addr().map_err(|error| {
         tracing::error!(
             error = %format!("{error:#}"),
@@ -620,7 +629,11 @@ async fn target(
     } else {
         turn_session_id(&ctx.caller.principal_id, chat, ctx.operation_id)
     };
-    Ok((gateway, agent, session))
+    let native = crate::runtime_chat::inference_alias(&agent, input.mode).await.map_err(|error| {
+        tracing::warn!(%error, "chat inference profile unavailable");
+        NO_AGENT
+    })?;
+    Ok((gateway, agent, native, session))
 }
 
 /// `chat_sdk.ClearMemory`: remove the chat's kept ZeroClaw session. A turn

@@ -12,6 +12,7 @@
 # Usage: identity-agent.sh <session uuid> [workspace dir]          (dry run)
 #        identity-agent.sh --apply <session uuid> [workspace dir]
 #        identity-agent.sh [--apply] --gnoppix-model <session uuid>
+#        identity-agent.sh [--apply] --gnoppix-developer-model <session uuid>
 #
 # --apply refuses while the gateway listens: it backs up config.toml, appends
 # the MCP bundle and server, creates the agent with `threetched config init`
@@ -27,11 +28,10 @@ if [ "${1:-}" = --apply ]; then
     APPLY=1
     shift
 fi
-gnoppix_model=false
-if [ "${1:-}" = --gnoppix-model ]; then
-    gnoppix_model=true
-    shift
-fi
+gnoppix_model=
+case ${1:-} in
+    --gnoppix-model|--gnoppix-developer-model) gnoppix_model=$1; shift ;;
+esac
 SESSION=${1:-}
 WORKSPACE_SRC=${2:-}
 [ -n "$SESSION" ] || { echo "usage: identity-agent.sh [--apply] <session uuid> [workspace dir]" >&2; exit 2; }
@@ -69,7 +69,7 @@ threetched_config() {
     "$BIN" config "$@" --config-dir "$CONFIG_DIR"
 }
 
-if [ "$gnoppix_model" = true ]; then
+if [ -n "$gnoppix_model" ]; then
     [ "$#" -eq 1 ] || die "expected only the enrolled Gnoppix session"
     . "$(dirname -- "$0")/lib.sh"
     require_gnoppix_member_binding "$SESSION" ""
@@ -77,6 +77,65 @@ if [ "$gnoppix_model" = true ]; then
         die "the Gnoppix identity agent is not enabled"
     profile="gnoppix_$ALIAS"
     ref="custom.$profile"
+    if [ "$gnoppix_model" = --gnoppix-developer-model ]; then
+        dev="developer_$ALIAS"
+        dev_ref=openai.gnoppix_developer
+        model=gpt-6.2-astra
+        threetched_config get "agents.$ALIAS.model_provider" --json | jq -e --arg ref "$ref" '.value == $ref' >/dev/null ||
+            die "enrolled member model required"
+        threetched_config get "agents.$ALIAS.runtime_profile" --json | jq -e --arg p "$profile" '.value == $p' >/dev/null ||
+            die "enrolled member runtime profile required"
+        jq -e '.active_profiles["openai-codex"] as $id | .profiles[$id] |
+            .kind == "oauth" and (.access_token | startswith("enc2:"))' "$CONFIG_DIR/auth-profiles.json" >/dev/null ||
+            die "native ChatGPT login required"
+        [ "$APPLY" -eq 1 ] || { echo "identity-agent: would bind Developer mode to $model"; exit 0; }
+        [ "$(id -u)" -eq 0 ] || die "--apply requires root"
+        case "$(sv status /etc/runit/runsvdir/default/threetched-gateway)" in
+            down:*) ;;
+            *) die "stop threetched-gateway before binding the Developer model" ;;
+        esac
+        # The native property API does not expose workspace.path. Use its
+        # ordinary per-agent directory, pointing at the member's real workspace.
+        workspace="$CONFIG_DIR/agents/$ALIAS/workspace"
+        [ -d "$workspace" ] || die "member workspace unavailable"
+        dev_dir="$CONFIG_DIR/agents/$dev"
+        [ ! -L "$dev_dir" ] || die "unexpected Developer agent directory"
+        install -d -o root -g root -m 0700 "$dev_dir"
+        if [ ! -e "$dev_dir/workspace" ] && [ ! -L "$dev_dir/workspace" ]; then
+            ln -s "../$ALIAS/workspace" "$dev_dir/workspace"
+        fi
+        [ "$dev_dir/workspace" -ef "$workspace" ] || die "Developer workspace differs from member workspace"
+        for section in "providers.models.$dev_ref" "agents.$dev" "agents.$dev.a2a" "agents.$dev.memory"; do
+            threetched_config init "$section" >/dev/null || die "could not initialize Developer profile"
+        done
+        jq -n --arg a "/agents/$dev" \
+            --arg server "$SERVER" --arg rt "$profile" --arg ref "$dev_ref" --arg model "$model" '[
+            {op:"add",path:"/providers/models/openai/gnoppix_developer/model",value:$model},
+            {op:"add",path:"/providers/models/openai/gnoppix_developer/wire_api",value:"responses"},
+            {op:"add",path:"/providers/models/openai/gnoppix_developer/requires_openai_auth",value:true},
+            {op:"add",path:($a+"/model_provider"),value:$ref},
+            {op:"add",path:($a+"/runtime_profile"),value:$rt},
+            {op:"add",path:($a+"/risk_profile"),value:"identity_mcp_only"},
+            {op:"add",path:($a+"/mcp_bundles"),value:[$server]},
+            {op:"add",path:($a+"/a2a/published"),value:false},
+            {op:"add",path:($a+"/memory/backend"),value:"none"},
+            {op:"add",path:($a+"/enabled"),value:true}
+        ]' | threetched_config patch - >/dev/null || die "Developer model patch failed"
+        setfacl -m m::rw "$CONFIG"
+        threetched_config get "agents.$dev.model_provider" --json | jq -e --arg ref "$dev_ref" '.value == $ref' >/dev/null ||
+            die "Developer model binding not confirmed"
+        agent_settings() {
+            # Compare the native CLI's properties, independent of alias width.
+            props=$(threetched_config list --filter "agents.$1.") || return 1
+            printf '%s\n' "$props" | sed -n "s/^  agents\\.$1\\.//p" |
+                sed '/^model_provider =/d;s/[[:space:]][[:space:]]*/ /g' | LC_ALL=C sort
+        }
+        base_settings=$(agent_settings "$ALIAS") && dev_settings=$(agent_settings "$dev") &&
+            [ -n "$base_settings" ] && [ "$base_settings" = "$dev_settings" ] ||
+            die "Developer agent settings differ from member settings"
+        echo "identity-agent: bound Developer mode to $model"
+        exit 0
+    fi
     model="google/gemma-4-26b-a4b-it:free"
     key="$SECRET_DIR/gnoppix-api-key"
     [ -f "$key" ] && [ ! -L "$key" ] || die "Gnoppix member key missing"
