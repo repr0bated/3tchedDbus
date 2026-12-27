@@ -414,6 +414,7 @@ pub fn discover_operations(
             input_ports: ports(&input, true)?,
             output_ports: ports(&output, false)?,
             arguments: BTreeMap::new(),
+            condition: None,
             checkpoint: None,
         });
     }

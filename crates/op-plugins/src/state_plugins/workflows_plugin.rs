@@ -23,6 +23,11 @@ pub struct WorkflowsState {
     #[serde(default)]
     #[schemars(extend("x-oscal-subid" = "sch.software.plugin.workflows.config@v1"))]
     pub config: serde_json::Value,
+    /// Core-materialized workflow graph/run/checkpoint records. Private; never
+    /// public state and never agent or workstack records.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[schemars(extend("x-opdbus-private" = true, "x-oscal-subid" = "obs.software.plugin.workflows.records@v1"))]
+    pub records: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 /// Input struct for StartWorkflow method.
@@ -156,12 +161,160 @@ pub struct CancelWorkflowInput {
     pub force: bool,
 }
 
+// ── Object-graph workflow contract DTOs ─────────────────────────────────────
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DiscoveryInput {
+    /// Optional exact plugin ID filter. Omission lists every eligible sealed plugin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UnresolvedObject {
+    pub plugin_id: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NodeDiscoveryOutput {
+    pub catalog_revision: String,
+    pub policy_revision: u64,
+    pub nodes: Vec<op_agents::object_graph::ObjectNode>,
+    pub unresolved: Vec<UnresolvedObject>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowValidationIssue {
+    pub code: String,
+    pub message: String,
+    pub node_id: Option<String>,
+    pub port: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowValidationOutput {
+    pub workflow_id: String,
+    pub version: u64,
+    pub valid: bool,
+    pub content_digest: Option<String>,
+    pub topological_order: Vec<String>,
+    pub issues: Vec<WorkflowValidationIssue>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PutWorkflowInput {
+    /// Required for update; must equal the committed head revision. Absent for create.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_revision: Option<u64>,
+    pub workflow: op_agents::object_graph::ObjectWorkflow,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct IdInput {
+    pub id: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PageInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecordEntry {
+    pub key: String,
+    pub revision: u64,
+    pub value: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecordOutput {
+    pub key: String,
+    pub revision: u64,
+    pub value: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecordPage {
+    pub entries: Vec<RecordEntry>,
+    pub truncated: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DisableWorkflowInput {
+    pub workflow_id: String,
+    pub expected_revision: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RunWorkflowInput {
+    pub workflow_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_version: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget_max_tasks: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline_seconds: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RunControlInput {
+    pub run_id: String,
+    #[serde(default)]
+    pub force: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowRunSummaryOutput {
+    pub run_id: String,
+    pub workflow_id: String,
+    pub workflow_version: u64,
+    pub content_digest: String,
+    pub status: op_agents::object_graph::WorkflowRunStatus,
+    pub revision: u64,
+    pub accepted_at: String,
+    pub lead_agent: op_agents::object_graph::LeadAgentSelector,
+    pub catalog_revision: String,
+    pub policy_revision: u64,
+    pub tasks: Vec<op_agents::object_graph::WorkflowTask>,
+    pub reason: Option<String>,
+    pub pending_checkpoints: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ResumeCheckpointInput {
+    pub checkpoint_id: String,
+    pub expected_revision: u64,
+    pub decision: op_agents::object_graph::CheckpointDecision,
+}
+
 impl Default for WorkflowsState {
     fn default() -> Self {
         Self {
             status: "active".to_string(),
             workflows: serde_json::json!([{"id": "deploy", "name": "Deploy Pipeline", "steps": ["build", "test", "deploy"], "triggers": ["push", "manual"], "status": "idle"}, {"id": "backup", "name": "System Backup", "steps": ["snapshot", "archive", "verify"], "triggers": ["cron"], "status": "idle"}, {"id": "embedding-sync", "name": "Embedding Pipeline Sync", "steps": ["ingest", "chunk", "embed", "store"], "triggers": ["webhook"], "status": "idle"}]),
             config: serde_json::json!({"max_concurrent": 2, "step_timeout_secs": 120, "execution_capacity": 64, "max_steps": 32, "retry_count": 0}),
+            records: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -181,6 +334,7 @@ impl WorkflowsPlugin {
             status: "active".to_string(),
             workflows: serde_json::json!([{"id": "deploy", "name": "Deploy Pipeline", "steps": ["build", "test", "deploy"], "triggers": ["push", "manual"], "status": "idle"}, {"id": "backup", "name": "System Backup", "steps": ["snapshot", "archive", "verify"], "triggers": ["cron"], "status": "idle"}, {"id": "embedding-sync", "name": "Embedding Pipeline Sync", "steps": ["ingest", "chunk", "embed", "store"], "triggers": ["webhook"], "status": "idle"}]),
             config: serde_json::json!({"max_concurrent": 2, "step_timeout_secs": 120, "execution_capacity": 64, "max_steps": 32, "retry_count": 0}),
+            records: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -316,6 +470,219 @@ pub(crate) fn workflows_schema() -> PluginSchema {
         ),
     );
 
+    // Object-graph discovery / preview / validation (graph read capability).
+    schema.methods.insert(
+        "discover_nodes".to_string(),
+        method_decl_from_schemars_with_output::<DiscoveryInput, NodeDiscoveryOutput>(
+            "discover_nodes",
+            op_state_store::SideEffect::Read,
+            true,
+            "workflows.graph.read",
+            "obs.software.plugin.workflows.discover@v1",
+        ),
+    );
+    schema.methods.insert(
+        "preview_workflow".to_string(),
+        method_decl_from_schemars_with_output::<
+            op_agents::object_graph::ObjectWorkflow,
+            WorkflowValidationOutput,
+        >(
+            "preview_workflow",
+            op_state_store::SideEffect::Read,
+            true,
+            "workflows.graph.read",
+            "obs.software.plugin.workflows.preview@v1",
+        ),
+    );
+    schema.methods.insert(
+        "validate_workflow".to_string(),
+        method_decl_from_schemars_with_output::<
+            op_agents::object_graph::ObjectWorkflow,
+            WorkflowValidationOutput,
+        >(
+            "validate_workflow",
+            op_state_store::SideEffect::Read,
+            true,
+            "workflows.graph.read",
+            "obs.software.plugin.workflows.validate@v1",
+        ),
+    );
+
+    // Immutable graph authoring (distinct from execution).
+    schema.methods.insert(
+        "create_workflow".to_string(),
+        method_decl_from_schemars_with_output::<PutWorkflowInput, RecordOutput>(
+            "create_workflow",
+            op_state_store::SideEffect::Mutation,
+            false,
+            "workflows.graph.author",
+            "mut.software.plugin.workflows.create@v1",
+        ),
+    );
+    schema.methods.insert(
+        "update_workflow".to_string(),
+        method_decl_from_schemars_with_output::<PutWorkflowInput, RecordOutput>(
+            "update_workflow",
+            op_state_store::SideEffect::Mutation,
+            false,
+            "workflows.graph.author",
+            "mut.software.plugin.workflows.update@v1",
+        ),
+    );
+    schema.methods.insert(
+        "disable_workflow".to_string(),
+        method_decl_from_schemars_with_output::<DisableWorkflowInput, RecordOutput>(
+            "disable_workflow",
+            op_state_store::SideEffect::Mutation,
+            false,
+            "workflows.graph.author",
+            "mut.software.plugin.workflows.disable@v1",
+        ),
+    );
+    schema.methods.insert(
+        "get_workflow".to_string(),
+        method_decl_from_schemars_with_output::<IdInput, RecordOutput>(
+            "get_workflow",
+            op_state_store::SideEffect::Read,
+            true,
+            "workflows.graph.read",
+            "obs.software.plugin.workflows.get@v1",
+        ),
+    );
+    schema.methods.insert(
+        "list_workflows".to_string(),
+        method_decl_from_schemars_with_output::<PageInput, RecordPage>(
+            "list_workflows",
+            op_state_store::SideEffect::Read,
+            true,
+            "workflows.graph.read",
+            "obs.software.plugin.workflows.list@v1",
+        ),
+    );
+
+    // Distinct execution and control capabilities.
+    schema.methods.insert(
+        "run_workflow".to_string(),
+        method_decl_from_schemars_with_output::<RunWorkflowInput, WorkflowRunSummaryOutput>(
+            "run_workflow",
+            op_state_store::SideEffect::Mutation,
+            false,
+            "workflows.graph.execute",
+            "mut.software.plugin.workflows.run@v1",
+        ),
+    );
+    schema.methods.insert(
+        "pause_workflow_run".to_string(),
+        method_decl_from_schemars_with_output::<RunControlInput, WorkflowRunSummaryOutput>(
+            "pause_workflow_run",
+            op_state_store::SideEffect::Mutation,
+            false,
+            "workflows.graph.control",
+            "mut.software.plugin.workflows.pause-run@v1",
+        ),
+    );
+    schema.methods.insert(
+        "resume_workflow_run".to_string(),
+        method_decl_from_schemars_with_output::<RunControlInput, WorkflowRunSummaryOutput>(
+            "resume_workflow_run",
+            op_state_store::SideEffect::Mutation,
+            false,
+            "workflows.graph.control",
+            "mut.software.plugin.workflows.resume-run@v1",
+        ),
+    );
+    schema.methods.insert(
+        "cancel_workflow_run".to_string(),
+        method_decl_from_schemars_with_output::<RunControlInput, WorkflowRunSummaryOutput>(
+            "cancel_workflow_run",
+            op_state_store::SideEffect::Mutation,
+            false,
+            "workflows.graph.control",
+            "mut.software.plugin.workflows.cancel-run@v1",
+        ),
+    );
+    schema.methods.insert(
+        "get_workflow_run".to_string(),
+        method_decl_from_schemars_with_output::<IdInput, WorkflowRunSummaryOutput>(
+            "get_workflow_run",
+            op_state_store::SideEffect::Read,
+            true,
+            "workflows.graph.read",
+            "obs.software.plugin.workflows.get-run@v1",
+        ),
+    );
+    schema.methods.insert(
+        "list_workflow_runs".to_string(),
+        method_decl_from_schemars_with_output::<PageInput, RecordPage>(
+            "list_workflow_runs",
+            op_state_store::SideEffect::Read,
+            true,
+            "workflows.graph.read",
+            "obs.software.plugin.workflows.list-runs@v1",
+        ),
+    );
+
+    // Durable approval/input gates are discovered through scoped state and
+    // consumed only with the exact pending approver capability.
+    schema.methods.insert(
+        "list_pending_checkpoints".to_string(),
+        method_decl_from_schemars_with_output::<PageInput, RecordPage>(
+            "list_pending_checkpoints",
+            op_state_store::SideEffect::Read,
+            true,
+            "workflows.checkpoint.observe",
+            "obs.software.plugin.workflows.checkpoints@v1",
+        ),
+    );
+    schema.methods.insert(
+        "resume_checkpoint".to_string(),
+        method_decl_from_schemars_with_output::<
+            ResumeCheckpointInput,
+            WorkflowRunSummaryOutput,
+        >(
+            "resume_checkpoint",
+            op_state_store::SideEffect::Mutation,
+            false,
+            "workflows.checkpoint.control",
+            "mut.software.plugin.workflows.resume-checkpoint@v1",
+        ),
+    );
+
+    for (id, description) in [
+        (
+            "workflows.graph.read",
+            "Grants: discover_nodes, preview_workflow, validate_workflow, get_workflow, list_workflows, get_workflow_run, list_workflow_runs.",
+        ),
+        (
+            "workflows.graph.author",
+            "Grants: create_workflow, update_workflow, disable_workflow. Never execution.",
+        ),
+        (
+            "workflows.graph.execute",
+            "Grants: run_workflow. Does not grant graph authoring.",
+        ),
+        (
+            "workflows.graph.control",
+            "Grants: pause_workflow_run, resume_workflow_run, cancel_workflow_run.",
+        ),
+        (
+            "workflows.checkpoint.observe",
+            "Grants: list_pending_checkpoints.",
+        ),
+        (
+            "workflows.checkpoint.control",
+            "Grants: resume_checkpoint with the exact pending approver capability.",
+        ),
+    ] {
+        schema.capabilities.insert(
+            id.to_string(),
+            CapabilityDecl {
+                id: id.to_string(),
+                description: description.to_string(),
+            },
+        );
+    }
+
     schema.capabilities.insert(
         "workflows.read".to_string(),
         CapabilityDecl {
@@ -328,7 +695,7 @@ pub(crate) fn workflows_schema() -> PluginSchema {
         CapabilityDecl {
             id: "workflows.write".to_string(),
             description:
-                "Grants: start_workflow, pause_workflow, resume_workflow, cancel_workflow."
+                "Legacy grants: start_workflow, pause_workflow, resume_workflow, cancel_workflow."
                     .to_string(),
         },
     );
@@ -377,6 +744,26 @@ pub async fn dispatch_workflows_method(
         "pause_workflow" | "resume_workflow" | "cancel_workflow" => {
             anyhow::bail!(
                 "workflows.{method} is declared but no local executor owns that transition"
+            )
+        }
+        "discover_nodes"
+        | "preview_workflow"
+        | "validate_workflow"
+        | "create_workflow"
+        | "update_workflow"
+        | "get_workflow"
+        | "list_workflows"
+        | "disable_workflow"
+        | "run_workflow"
+        | "pause_workflow_run"
+        | "resume_workflow_run"
+        | "cancel_workflow_run"
+        | "get_workflow_run"
+        | "list_workflow_runs"
+        | "list_pending_checkpoints"
+        | "resume_checkpoint" => {
+            anyhow::bail!(
+                "workflows.{method} requires the verified bridge workflow controller"
             )
         }
         other => anyhow::bail!("unknown workflows method '{other}'"),
