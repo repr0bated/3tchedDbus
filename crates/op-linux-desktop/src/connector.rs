@@ -211,6 +211,21 @@ fn standard32(text: &str, what: &str) -> Result<[u8; 32]> {
     bytes.try_into().map_err(|_| anyhow::anyhow!("{what} is not 32 bytes"))
 }
 
+pub(crate) fn mount_account_uid() -> Result<u32> {
+    // SDL and the mount runtime can already have other threads in NSS.
+    let mut entry = std::mem::MaybeUninit::<libc::passwd>::uninit();
+    let mut found = std::ptr::null_mut();
+    let mut buffer = vec![0; 16384];
+    // SAFETY: the string is NUL terminated, storage is caller-owned and
+    // remains live until the UID has been copied from the returned record.
+    let code = unsafe {
+        libc::getpwnam_r(c"op-desktop-connector".as_ptr(), entry.as_mut_ptr(),
+            buffer.as_mut_ptr(), buffer.len(), &mut found)
+    };
+    ensure!(code == 0 && !found.is_null(), "mount service account unavailable");
+    Ok(unsafe { (*found).pw_uid })
+}
+
 fn account_uid(name: &str) -> Result<u32> {
     let name = CString::new(name)?;
     // SAFETY: getpwnam reads a static record; it is copied before return,

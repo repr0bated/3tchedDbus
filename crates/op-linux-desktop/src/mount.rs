@@ -33,6 +33,8 @@ use tokio_rustls::{TlsConnector, client::TlsStream};
 use tonic::transport::{Channel as GrpcChannel, Endpoint};
 use tonic::{Code, Status};
 
+pub mod desktop;
+
 pub mod proto {
     tonic::include_proto!("threetched.mount.v1");
 }
@@ -832,6 +834,17 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for ExportedTls<S> {
 
     #[async_trait::async_trait]
     impl RemoteMount for Served {
+        type DesktopStream = Pin<Box<dyn futures::Stream<Item = Result<proto::WireRecord, Status>> + Send>>;
+
+        async fn desktop(
+            &self,
+            request: GrpcRequest<tonic::Streaming<proto::WireRecord>>,
+        ) -> Result<Response<Self::DesktopStream>, Status> {
+            self.0.admit(&request)?;
+            // This fixture exposes only demo.read, never a desktop admission.
+            Err(Status::permission_denied("no desktop in the mounted view"))
+        }
+
         async fn challenge(&self, request: GrpcRequest<proto::ChallengeRequest>) -> Result<Response<proto::WireRecord>, Status> {
             let exporter = exporter_of(&request)?;
             let (attachment, record) =

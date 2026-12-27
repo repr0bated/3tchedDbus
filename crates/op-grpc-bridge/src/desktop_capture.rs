@@ -15,6 +15,10 @@ use x11rb_protocol::{
 
 use crate::desktop_wire::{MAX_PIXELS, MAX_SIDE, TILE_SIDE};
 
+#[path = "desktop_input.rs"]
+mod input;
+pub(crate) use input::ControlReply;
+
 pub(crate) struct ScreenFrame {
     pub(crate) revision: u64,
     pub(crate) width: u16,
@@ -210,6 +214,8 @@ struct XConnection {
     cursor_event: Option<u8>,
     dirty: bool,
     cursor_changed: bool,
+    configured: bool,
+    input: input::Input,
 }
 
 impl XConnection {
@@ -223,21 +229,30 @@ impl XConnection {
     // Only one reply is outstanding. Core events and both selected extensions
     // have fixed-size events. Never skip an unknown variable-length XGE packet.
     async fn header(&mut self) -> Result<[u8; 32]> {
+        // A root configure can queue void release requests while this reply
+        // is in flight. They don't change the expected reply's sequence.
+        let expected = self.sequence;
         loop {
             let mut header = [0; 32];
             self.socket.read_exact(&mut header).await?;
             match header[0] {
+                // FakeInput is a void request. Drain its error before the
+                // following reply, retaining the independently usable viewer.
+                0 if self.input.rejected(&header) => continue,
                 0 => return Err(XError { code: header[1], major: header[10],
                     sequence: u16::from_ne_bytes([header[2], header[3]]) }.into()),
                 1 => {
-                    ensure!(u16::from_ne_bytes([header[2], header[3]]) == self.sequence,
+                    ensure!(u16::from_ne_bytes([header[2], header[3]]) == expected,
                         "unexpected native reply sequence");
                     return Ok(header);
                 }
                 event if event & 0x7f == 35 => bail!("unexpected generic X11 event"),
-                event if Some(event) == self.damage_event || event == xproto::CONFIGURE_NOTIFY_EVENT => {
+                xproto::CONFIGURE_NOTIFY_EVENT => {
                     self.dirty = true;
+                    self.configured = true;
+                    self.release_input()?;
                 }
+                event if Some(event) == self.damage_event => self.dirty = true,
                 event if Some(event) == self.cursor_event => self.cursor_changed = true,
                 _ => {}
             }
@@ -321,9 +336,12 @@ impl ScreenCapture {
         Ok(Self(NativeCapture::new(socket, setup, guard)))
     }
 
+    fn native(&mut self) -> Result<&mut NativeCapture> {
+        self.0.as_mut().map_err(|error| anyhow::anyhow!("{error}")).context("native screen layout")
+    }
+
     pub(crate) async fn capture_frame(&mut self) -> Result<Option<ScreenFrame>> {
-        let native = self.0.as_mut().map_err(|error| anyhow::anyhow!("{error}")).context("native screen layout")?;
-        native.capture_frame().await
+        self.native()?.capture_frame().await
     }
 }
 
@@ -349,7 +367,8 @@ impl NativeCapture {
         ensure!(damage_id != 0 && damage_id & setup.resource_id_mask == 0, "invalid X11 resource base");
         Ok(Self {
             connection: XConnection { socket, sequence: 0, damage_event: None, cursor_event: None,
-                dirty: true, cursor_changed: true },
+                dirty: true, cursor_changed: true, configured: false,
+                input: input::Input::new(setup.min_keycode, setup.max_keycode) },
             root: screen.root, format: Format::new(&setup, screen)?, damage_id,
             extensions: None, previous: None, cursor: None, base_revision: None,
             authority: CaptureAuthority { guard, reserved: 0 },
@@ -423,10 +442,11 @@ impl NativeCapture {
         }
         x.send(0, xproto::GetImageRequest { format: xproto::ImageFormat::Z_PIXMAP, drawable: self.root,
             x: 0, y: 0, width, height, plane_mask: u32::MAX }).await?;
+        let expected = x.sequence;
         let header = match x.header().await {
             Ok(header) => header,
             Err(error) if error.downcast_ref::<XError>().is_some_and(|e| e.code == xproto::MATCH_ERROR
-                && e.major == xproto::GET_IMAGE_REQUEST && e.sequence == x.sequence) => {
+                && e.major == xproto::GET_IMAGE_REQUEST && e.sequence == expected) => {
                 // A shrink between geometry and GetImage makes the old rectangle invalid.
                 let now = x.fixed(0, xproto::GetGeometryRequest { drawable: self.root }).await?;
                 ensure!((now.width, now.height) != (width, height), "native root image unavailable");
@@ -447,7 +467,9 @@ impl NativeCapture {
     /// Cancel only when discarding the connection. In-flight replies belong to this frame.
     async fn capture_frame(&mut self) -> Result<Option<ScreenFrame>> {
         let Some(revision) = self.authority.revision().await.context("native capture admission")? else { return Ok(None) };
-        if self.base_revision != Some(revision) {
+        if self.base_revision != Some(revision) || self.connection.configured {
+            self.connection.release_input()?;
+            self.connection.configured = false;
             self.previous = None;
             self.cursor = None;
             self.connection.dirty = true;
@@ -468,6 +490,9 @@ impl NativeCapture {
             None
         };
         let cursor = self.pointer(fixes, position).await.context("native cursor image")?;
+        // An event observed mid-read invalidates this entire base, even
+        // when a rapid resize restores the original pixel dimensions.
+        if self.connection.configured { return Ok(None); }
         let moved = self.cursor.as_ref().is_none_or(|old| {
             old.x != cursor.x || old.y != cursor.y || !Arc::ptr_eq(&old.shape, &cursor.shape)
         });

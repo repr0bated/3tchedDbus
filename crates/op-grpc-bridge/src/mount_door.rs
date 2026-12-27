@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 use tonic::{Request, Response, Status};
 use uuid::Uuid;
 
+use super::desktop_native;
 use super::provider_socket::{BEGIN, COMPLETE, mounted, text};
 use crate::tls_door::MountedBrowser;
 
@@ -40,6 +41,10 @@ const BINARY_MOUNTS: [&str; 2] = ["/run/mounts/threetched", "/run/mounts/threetc
 const PROGRESS_POLL: Duration = Duration::from_millis(60);
 /// How long a progress reader waits for the operation it names to begin.
 const PROGRESS_START: Duration = Duration::from_secs(5);
+const SELF_PLUGIN: &str = "identity_sled";
+const SELF_METHOD: &str = "get_own_identity";
+const SELF_READ: &str = "cap.identity.sled.self.read@v1";
+const SELF_WINDOW: Duration = Duration::from_secs(5);
 
 pub(crate) use proto::remote_mount_server::RemoteMountServer;
 
@@ -55,11 +60,43 @@ struct Connection {
     /// The attachment the bridge began on this connection, until answered.
     pending: Option<String>,
     attached: bool,
-    /// Per surface: the container's view the mount replicated, and the id of
-    /// the view the mount was sent.
-    views: HashMap<i32, (String, String)>,
+    views: HashMap<i32, Arc<ViewPin>>,
+    /// The bridge's challenge epoch, spent by the first Desktop attempt.
+    desktop_epoch: Option<String>,
+    self_read: Option<SelfRead>,
     publications: HashMap<String, (Arc<tokio::sync::Mutex<Box<dyn Source>>>, Arc<BTreeSet<String>>)>,
     progress: HashMap<Uuid, Arc<LiveProgress>>,
+}
+
+struct ViewPin {
+    instance: Uuid,
+    container: String,
+    sent: String,
+}
+
+struct SelfRead {
+    operation: Uuid,
+    verified: Option<tokio::time::Instant>,
+}
+
+// Only the result of dispatch's operation- and schema-checked terminal
+// receipt reaches here. BindCurrentContainer established the actor, and
+// the bridge's own challenge ties that actor to this carrier's exact login.
+// Retain neither the response nor a grant snapshot.
+fn own_epoch(result: &Value) -> Option<String> {
+    let identity = &result["identity"];
+    let key = identity["wireguard_pubkey"].as_str()?;
+    let session = identity["session_id"].as_str()?;
+    let principal = result["principal_id"].as_str()?;
+    let genesis = identity["genesis"].as_str()?;
+    if key.is_empty() || genesis.is_empty() || identity["active"] != true
+        || identity["principal_kind"] != "human"
+        || op_identity::session::derive_session_id(key) != session
+        || op_identity::session::derive_principal_id(key) != principal
+    {
+        return None;
+    }
+    Some(crate::desktop_provider::session_epoch(session, genesis))
 }
 
 fn route() -> CallRoute {
@@ -200,9 +237,8 @@ impl Door {
     async fn declaration(&self, exporter: &Exporter, method: &proto::MethodRef) -> Result<MethodDecl, Status> {
         let surface = surface(method.surface)?;
         let pinned = self.with(exporter, |connection| connection.views.get(&method.surface).cloned())?;
-        let (container_view, sent) =
-            pinned.ok_or_else(|| Status::aborted("this connection has not replicated that surface"))?;
-        if sent != method.view_id {
+        let pinned = pinned.ok_or_else(|| Status::aborted("this connection has not replicated that surface"))?;
+        if pinned.sent != method.view_id {
             return Err(Status::aborted("the mount projects another view; replicate again"));
         }
         let (plugin, name) = (method.plugin_id.clone(), method.method.clone());
@@ -211,7 +247,9 @@ impl Door {
         }
         tokio::task::spawn_blocking(move || -> Result<MethodDecl, Status> {
             let mount = open(surface).map_err(|error| Status::unavailable(format!("{error:#}")))?;
-            if mount.view_id().map_err(internal)? != container_view {
+            if mount.view_id().map_err(internal)? != pinned.container
+                || mount.instance_uuid().map_err(internal)? != pinned.instance
+            {
                 return Err(Status::aborted("the identity's view changed; replicate again"));
             }
             mount.method_decl(&plugin, &name).map_err(|error| Status::not_found(format!("{error:#}")))
@@ -249,7 +287,15 @@ impl proto::remote_mount_server::RemoteMount for Door {
             .map_err(|error| Status::permission_denied(format!("{error:#}")))?;
         let attachment = text(&begun, "attachment_id").map_err(internal)?;
         let record = wire::parse_bytes(&text(&begun, "challenge").map_err(internal)?).map_err(internal)?;
-        self.with(&exporter, |connection| connection.pending = Some(attachment))?;
+        // This is the local mounted challenge, not the peer's echoed proof.
+        let challenge: Value = serde_json::from_slice(&record)
+            .map_err(|_| Status::internal("invalid mount challenge"))?;
+        let epoch = text(&challenge["body"], "session_epoch")
+            .map_err(|_| Status::internal("missing mount session epoch"))?;
+        self.with(&exporter, |connection| {
+            connection.pending = Some(attachment);
+            connection.desktop_epoch = Some(epoch);
+        })?;
         Ok(Response::new(proto::WireRecord { record }))
     }
 
@@ -274,16 +320,25 @@ impl proto::remote_mount_server::RemoteMount for Door {
         let exporter = self.admit(&request)?;
         let code = request.get_ref().surface;
         let surface = surface(code)?;
-        let (container_view, bundle) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+        let (pin, bundle) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
             let mount = open(surface)?;
             let bundle = bundle(&mount)?;
-            Ok((mount.view_id()?.to_owned(), bundle))
+            let pin = ViewPin {
+                instance: mount.instance_uuid()?,
+                container: mount.view_id()?.to_owned(),
+                sent: bundle.view_id.clone(),
+            };
+            Ok((Arc::new(pin), bundle))
         })
         .await
         .map_err(internal)?
         .map_err(|error| Status::unavailable(format!("{error:#}")))?;
-        let sent = bundle.view_id.clone();
-        self.with(&exporter, |connection| connection.views.insert(code, (container_view, sent)))?;
+        self.with(&exporter, |connection| {
+            if code == proto::Surface::Our as i32 {
+                connection.self_read = None;
+            }
+            connection.views.insert(code, pin);
+        })?;
         Ok(Response::new(bundle))
     }
 
@@ -299,6 +354,11 @@ impl proto::remote_mount_server::RemoteMount for Door {
         let exporter = self.admit(&request)?;
         let call = request.into_inner();
         let method = call.method.ok_or_else(|| Status::invalid_argument("the call names no method"))?;
+        let own = method.surface == proto::Surface::Our as i32
+            && method.plugin_id == SELF_PLUGIN && method.method == SELF_METHOD;
+        if own {
+            self.with(&exporter, |connection| connection.self_read = None)?;
+        }
         let operation = Uuid::parse_str(&call.operation_id)
             .map_err(|_| Status::invalid_argument("the operation id is not a UUID"))?;
         let declaration = self.declaration(&exporter, &method).await?;
@@ -308,7 +368,18 @@ impl proto::remote_mount_server::RemoteMount for Door {
         };
         let live = Arc::new(LiveProgress::default());
         let fresh = self.with(&exporter, |connection| {
-            !connection.progress.contains_key(&operation) && connection.progress.insert(operation, live.clone()).is_none()
+            if connection.progress.contains_key(&operation) {
+                return false;
+            }
+            if own && connection.desktop_epoch.is_some()
+                && declaration.required_capability.as_deref() == Some(SELF_READ)
+                && arguments.as_object().is_some_and(|args| args.is_empty())
+                && connection.views.get(&method.surface).is_some_and(|pin| pin.sent == method.view_id)
+            {
+                connection.self_read = Some(SelfRead { operation, verified: None });
+            }
+            connection.progress.insert(operation, live.clone());
+            true
         })?;
         if !fresh {
             return Err(Status::already_exists("that operation is already running on this connection"));
@@ -324,13 +395,62 @@ impl proto::remote_mount_server::RemoteMount for Door {
             Some(&live),
         )
         .await;
+        let epoch = if own {
+            result.as_ref().ok().and_then(|receipt| own_epoch(&receipt.result["result"]))
+        } else {
+            None
+        };
         // The connection may have ended while the call ran.
         if let Ok(mut connections) = self.connections.lock()
             && let Some(connection) = connections.get_mut(&exporter)
         {
             connection.progress.remove(&operation);
+            if let Some(epoch) = epoch
+                && connection.desktop_epoch.as_ref() == Some(&epoch)
+                && let Some(read) = &mut connection.self_read
+                && read.operation == operation
+            {
+                read.verified = Some(tokio::time::Instant::now());
+            }
         }
         Ok(Response::new(outcome(result.map(|receipt| receipt.result))))
+    }
+
+    type DesktopStream = Pin<Box<dyn futures::Stream<Item = Result<proto::WireRecord, Status>> + Send>>;
+
+    async fn desktop(
+        &self, request: Request<tonic::Streaming<proto::WireRecord>>,
+    ) -> Result<Response<Self::DesktopStream>, Status> {
+        let opened = tokio::time::Instant::now();
+        let exporter = self.admit(&request)?;
+        let (browser, _) = carried(&request)?;
+        let surface = proto::Surface::Our as i32;
+        // Consume even on failure. Concurrent opens and late self receipts
+        // cannot arm this exporter again.
+        let pin = self.with(&exporter, |connection| {
+            connection.desktop_epoch.take()?;
+            let verified = connection.self_read.take()?.verified?;
+            if verified.elapsed() > SELF_WINDOW { return None; }
+            connection.views.get(&surface).cloned()
+        })?.ok_or_else(|| Status::failed_precondition("fresh attached self read required"))?;
+        let method = proto::MethodRef {
+            surface, view_id: pin.sent.clone(), plugin_id: SELF_PLUGIN.into(), method: SELF_METHOD.into(),
+        };
+        let revalidate = async {
+            let declaration = self.declaration(&exporter, &method).await?;
+            dispatch::authorize_transport(&route(), SELF_PLUGIN, SELF_METHOD, &declaration)
+                .await.map_err(|_| Status::permission_denied("desktop self read unavailable"))?;
+            if !self.with(&exporter, |connection| connection.views.get(&surface)
+                .is_some_and(|current| Arc::ptr_eq(current, &pin)))?
+            {
+                return Err(Status::aborted("native view replaced"));
+            }
+            Ok(())
+        };
+        tokio::time::timeout(SELF_WINDOW, revalidate).await
+            .map_err(|_| Status::deadline_exceeded("desktop self read expired"))??;
+        let stream = desktop_native::open(browser, request.into_inner(), opened)?;
+        Ok(Response::new(Box::pin(stream) as Self::DesktopStream))
     }
 
     type WatchProgressStream = Pin<Box<dyn futures::Stream<Item = Result<proto::ProgressChunk, Status>> + Send>>;
@@ -381,7 +501,7 @@ impl proto::remote_mount_server::RemoteMount for Door {
             .ok_or_else(|| Status::aborted("replicate the native projection before opening publications"))?;
         let (catalog, generation) = (open.catalog.clone(), open.generation);
         let plugins = tokio::task::spawn_blocking(move || -> anyhow::Result<BTreeSet<String>> {
-            let mount = open_native_publication_view(&pinned.0, &catalog, generation)?;
+            let mount = open_native_publication_view(&pinned.container, &catalog, generation)?;
             Ok(mount.plugins()?.into_iter().collect())
         }).await.map_err(internal)?.map_err(|error| Status::aborted(format!("{error:#}")))?;
         let plugins = Arc::new(plugins);

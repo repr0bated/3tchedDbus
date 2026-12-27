@@ -28,6 +28,11 @@ package threetched.mount.v1;
 service RemoteMount {
   rpc Challenge(ChallengeRequest) returns (WireRecord);
   rpc Attach(WireRecord) returns (WireRecord);
+  // One explicit open on this attached connection, after a pinned
+  // identity_sled.get_own_identity({}) read. The door speaks first. Each
+  // record is exactly one binary 3tched.desktop.v1 message, not a fragment.
+  // Never replay an open or input; reconnect with a fresh attachment.
+  rpc Desktop(stream WireRecord) returns (stream WireRecord);
   // The identity's current sealed view of one surface: the canonical view
   // body and every object it names, keyed by content hash.
   rpc GetView(ViewRequest) returns (ViewBundle);

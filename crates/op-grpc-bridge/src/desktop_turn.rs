@@ -1,4 +1,4 @@
-//! The desktop rides the chat turn it was opened from. Its binary tab stream
+//! The browser desktop rides the chat turn it was opened from. Its binary tab stream
 //! is carried one data part per tab inside the same chunked fetch body, and
 //! its actions return on the same URL as an `action` body keyed by the turn's
 //! chat id. No upgrade, no second stream.
@@ -111,36 +111,36 @@ pub(super) fn attach(
             let _ = tab(&chunks, &mut wire, Display::State(State::Unavailable)).await;
             return;
         };
-        let Ok(joined) = tokio::task::spawn_blocking({
-            let browser = browser.clone();
-            move || browser.bind_desktop()
-        }).await else { return };
-        let Ok((call, guard)) = joined else {
-            drop(registration);
-            let _ = tab(&chunks, &mut wire, Display::State(State::Unavailable)).await;
-            return;
-        };
-        tracing::info!("desktop bind_desktop succeeded");
-        // The guard carries desktop progress and closes the exchange on drop.
-        // The call FD supplies only its terminal receipt.
-        let worker = tokio::task::spawn_blocking(move || call.submit());
-        let worked = agent::handoff(
-            guard,
-            opened,
-            async move { worker.await.context("desktop open worker lost")? },
-            async |attachment| hold(attachment, &mut wire, &chunks, &mut inputs, native_screen).await,
-            admitted,
-        ).await;
-        let end = match worked {
-            Ok(()) | Err(agent::OpenEnd::Disconnected) => State::Disconnected,
-            Err(agent::OpenEnd::Unavailable) => State::Unavailable,
-            Err(agent::OpenEnd::Refused(reason)) => State::from(reason),
-            Err(agent::OpenEnd::Unknown) => State::OutcomeUnknown,
-        };
+        let end = handoff(browser, opened, admitted, async |attachment| {
+            hold(attachment, &mut wire, &chunks, &mut inputs, native_screen).await
+        }).await;
         inputs.close();
         drop(registration);
         let _ = tab(&chunks, &mut wire, Display::State(end)).await;
     })
+}
+
+/// Both transports use the identical carrier-bound operation. The guard owns
+/// progress and cancellation; only a confirmed terminal receipt can invoke
+/// the transport's consumer with the guest descriptors.
+pub(super) async fn handoff(
+    browser: MountedBrowser, opened: Instant,
+    admitted: Option<tokio::sync::oneshot::Sender<()>>,
+    consume: impl for<'a> AsyncFnOnce(agent::Attachment<'a>) -> anyhow::Result<()>,
+) -> State {
+    let Ok(Ok((call, guard))) = tokio::task::spawn_blocking(move || browser.bind_desktop()).await else {
+        return State::Unavailable;
+    };
+    let worker = tokio::task::spawn_blocking(move || call.submit());
+    let worked = agent::handoff(
+        guard, opened, async move { worker.await.context("desktop open worker lost")? }, consume, admitted,
+    ).await;
+    match worked {
+        Ok(()) | Err(agent::OpenEnd::Disconnected) => State::Disconnected,
+        Err(agent::OpenEnd::Unavailable) => State::Unavailable,
+        Err(agent::OpenEnd::Refused(reason)) => State::from(reason),
+        Err(agent::OpenEnd::Unknown) => State::OutcomeUnknown,
+    }
 }
 
 async fn hold(
@@ -216,9 +216,8 @@ async fn send_workspace(
                 }
                 if tag == stream::TAG_STREAM_READY {
                     anyhow::ensure!(payload.is_empty(), "invalid desktop readiness record");
-                    if native_screen {
-                        stream::write_frame(attachment.channel, stream::TAG_SCREEN_NEXT, &[]).await?;
-                    }
+                    let mode = if native_screen { stream::TAG_SCREEN_NEXT } else { stream::TAG_CATALOG };
+                    stream::write_frame(attachment.channel, mode, &[]).await?;
                     continue;
                 }
                 let previous_epoch = wire.epoch();
@@ -279,7 +278,7 @@ async fn send_workspace(
     }
 }
 
-fn agent_record<'a>(
+pub(super) fn agent_record<'a>(
     epoch: u32, frame: &mut u32, tag: u8, payload: &'a [u8], native_screen: bool,
 ) -> anyhow::Result<(u32, Display<'a>)> {
     if tag == stream::TAG_PATCH { return Ok((epoch, Display::Patch(payload))); }

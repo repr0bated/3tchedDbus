@@ -261,12 +261,12 @@ fn next_epoch() -> u64 {
 
 /// Opaque per login: it changes with the session or its genesis, and names
 /// neither.
-fn session_epoch(caller: &VerifiedCaller) -> String {
+pub(crate) fn session_epoch(session_id: &str, session_genesis: &str) -> String {
     let mut hash = Sha256::new();
     hash.update(b"3tched-provider-session-v1\0");
-    hash.update(caller.session_id.as_bytes());
+    hash.update(session_id.as_bytes());
     hash.update([0]);
-    hash.update(caller.session_genesis.as_bytes());
+    hash.update(session_genesis.as_bytes());
     wire::encode_bytes(&hash.finalize())
 }
 
@@ -475,7 +475,7 @@ async fn begin(ctx: &BackendContext<'_>, carrier: &Arc<DecisionCarrier>, args: &
     let binding = trusted_binding(ctx, protocol).await?;
     let keys = role_keys(ctx.caller, &binding).map_err(|_| denied("the provider role keys are unavailable"))?;
     let route_generation = carrier.lease().generation();
-    let session_epoch = session_epoch(ctx.caller);
+    let session_epoch = session_epoch(&ctx.caller.session_id, &ctx.caller.session_genesis);
     let bindings = object(json!({
         "role": protocol.provider().name(),
         "route_generation": route_generation.to_string(),

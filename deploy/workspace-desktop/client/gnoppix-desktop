@@ -1,6 +1,6 @@
 #!/bin/bash
 # Open the Gnoppix XFCE desktop from a Linux client, signed in by the client's
-# own WireGuard key. No password, SID1 or session ID is stored or sent.
+# own WireGuard key. Only the local mount service holds the signing key.
 #
 #   gnoppix-desktop [--tunnel NAME]            sign in and open the desktop
 #   gnoppix-desktop --check                    test the connection only
@@ -11,16 +11,15 @@
 #    connection) is started.
 # 2. The Decoy identifies the peer by its key and binds the login route. The
 #    host admits that route against the committed identity sled.
-# 3. The container's door is asked over gRPC for identity_sled.get_own_identity.
-#    It takes no session argument: the sled says who the caller is. The desktop
-#    opens only when that record is Gnoppix and matches the Decoy's session.
+# 3. The native viewer compares that sign-in against the mount's own verified
+#    Gnoppix sled before opening Desktop. No credentials in argv, files or env.
+set +x
 set -euo pipefail
 export LC_ALL=C
 
-readonly IDENTITY=Gnoppix
+readonly viewer=$(dirname -- "$(readlink -f -- "$0")")/op-gnoppix-viewer
 readonly DECOY=10.0.0.1
 readonly SIGN_IN=http://$DECOY:51888/identity/self
-readonly DOOR=https://my.perspective.3tched.com
 
 fail() {
     echo "gnoppix-desktop: $*" >&2
@@ -60,44 +59,20 @@ start_tunnel() {
 # short-lived assertion, so it is never printed or written to disk.
 sign_in() {
     local page
-    page=$(curl --silent --fail --noproxy '*' --max-time 40 -H 'Accept: text/html' "$SIGN_IN") ||
+    page=$(curl -q --silent --fail --noproxy '*' --max-time 40 -H 'Accept: text/html' "$SIGN_IN") ||
         fail 'The Decoy did not accept the sign-in. Try again in a moment.'
     [[ $page =~ \<dt\>Session\</dt\>\<dd\>([0-9a-f-]{36})\</dd\> ]] ||
         fail 'The Decoy returned no session.'
     printf '%s\n' "${BASH_REMATCH[1]}"
 }
 
-# Session and name from the caller's own sled record, as "session=" and "name="
-# lines. The request is one gRPC frame holding CallMethodRequest{plugin_id = 1,
-# method_name = 4}. Only these two Struct entries leave the pipe; the record's
-# private fields are discarded unread.
-sled_identity() {
-    printf '\0\0\0\0\041\012\015identity_sled\042\020get_own_identity' |
-        curl --silent --fail --noproxy '*' --http2 --max-time 40 --data-binary @- \
-            -H 'Content-Type: application/grpc' -H 'TE: trailers' \
-            "$DOOR/operation.v1.PluginService/CallMethod" |
-        grep -azoP '\x0a\x0asession_id\x12\x26\x1a\x24[0-9a-f-]{36}|\x0a\x04name\x12[\x02-\x7f]\x1a[\x01-\x7f][A-Za-z0-9_-]+' |
-        tr '\0' '\n' |
-        sed -nE 's/^session_id.{4}([0-9a-f-]{36})$/session=\1/p; s/^.name.{4}([A-Za-z0-9_-]+)$/name=\1/p' |
-        sort -u
-}
-
-open_window() {
-    local browser
-    for browser in google-chrome google-chrome-stable chromium chromium-browser brave-browser brave microsoft-edge; do
-        if command -v "$browser" >/dev/null; then
-            exec "$browser" --app="$DOOR/"
-        fi
-    done
-    command -v xdg-open >/dev/null || fail "No browser found. Open $DOOR/ yourself."
-    exec xdg-open "$DOOR/"
-}
-
 install_launcher() {
     local bin=$HOME/.local/bin/gnoppix-desktop menu=${XDG_DATA_HOME:-$HOME/.local/share}/applications command
     command=\"$bin\"
     [ -z "$tunnel" ] || command+=" --tunnel $tunnel"
-    install -Dm755 -- "$(readlink -f -- "$0")" "$bin"
+    [ "$viewer" -ef "$HOME/.local/bin/op-gnoppix-viewer" ] ||
+        install -Dm755 -- "$viewer" "$HOME/.local/bin/op-gnoppix-viewer"
+    [ "$0" -ef "$bin" ] || install -Dm755 -- "$(readlink -f -- "$0")" "$bin"
     mkdir -p -- "$menu"
     cat >"$menu/gnoppix-desktop.desktop" <<ENTRY
 [Desktop Entry]
@@ -109,7 +84,7 @@ Icon=preferences-desktop-remote-desktop
 Terminal=false
 Categories=Network;RemoteAccess;
 ENTRY
-    echo "installed $bin and $menu/gnoppix-desktop.desktop"
+    echo "installed $bin, $HOME/.local/bin/op-gnoppix-viewer and $menu/gnoppix-desktop.desktop"
 }
 
 mode=open tunnel=''
@@ -123,12 +98,15 @@ while [ $# -gt 0 ]; do
 done
 [[ -z $tunnel || $tunnel =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || fail 'Tunnel names use letters, digits, dot, dash and underscore.'
 
+[ "$EUID" != 0 ] && [ "$UID" = "$EUID" ] || fail 'Run as the desktop owner, not root.'
+if [ "$mode" != check ]; then
+    [ -x "$viewer" ] || fail 'Place op-gnoppix-viewer beside gnoppix-desktop.'
+fi
 if [ "$mode" = install ]; then
-    [ "$EUID" != 0 ] || fail 'Install as your own user, not root.'
     install_launcher
     exit
 fi
-for tool in curl grep sed timeout; do
+for tool in curl sed timeout; do
     command -v "$tool" >/dev/null || fail "$tool is required."
 done
 if [ "$mode" = check ]; then
@@ -138,9 +116,6 @@ if [ "$mode" = check ]; then
 fi
 decoy_reachable || start_tunnel
 
-session=$(sign_in)
-sled=$(sled_identity) || fail 'The container did not return your identity from its sled.'
-# Devices in the record have names too, so one name must match; every session must.
-[ "$(grep '^session=' <<<"$sled")" = "session=$session" ] && grep -qx "name=$IDENTITY" <<<"$sled" ||
-    fail "The identity sled does not confirm $IDENTITY for this sign-in. Nothing was opened."
-open_window
+# Only a transient pipe to the viewer. Nothing in the user's environment
+# identifies the session; the mount never takes a caller-selected target.
+sign_in | "$viewer"

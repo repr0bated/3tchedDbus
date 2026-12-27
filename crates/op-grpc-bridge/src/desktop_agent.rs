@@ -440,7 +440,7 @@ impl Drop for PendingDecision<'_> {
     }
 }
 
-async fn guard_worker<T: Send + 'static>(guard: &Arc<DesktopGuard>,
+pub(crate) async fn guard_worker<T: Send + 'static>(guard: &Arc<DesktopGuard>,
     decide: impl FnOnce(&DesktopGuard) -> Result<T> + Send + 'static) -> Result<T>
 {
     let mut cancel = PendingDecision(Some(guard));
@@ -559,10 +559,22 @@ async fn retain(workspace: Workspace<'_>, stream: &StdStream, capture: ScreenCap
             Ok::<_, anyhow::Error>(())
         }).await?;
         let display = candidate.x_display().context("missing verified display")?;
+        // One changed() consumer per guard. A downgrade must also wake an
+        // otherwise idle input owner, without cancelling valid view access.
+        let withdrawn = tokio::sync::Notify::new();
+        let revoked = async {
+            while let Ok(status) = guard.changed().await {
+                match status.phase {
+                    DesktopPhase::ActiveControl => {}
+                    DesktopPhase::ActiveView => withdrawn.notify_one(),
+                    _ => break,
+                }
+            }
+        };
         tokio::select! {
             biased;
-            _ = closed(guard) => Ok(()),
-            result = super::stream::run_agent_with_capture(channel, display, Some(capture)) => result,
+            _ = revoked => Ok(()),
+            result = super::stream::run_agent_with_capture(channel, display, Some((capture, &withdrawn))) => result,
         }
     };
     tokio::select! {

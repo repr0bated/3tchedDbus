@@ -153,23 +153,47 @@ Once any leaf depends on an accepted base, never update that base in place.
 
 ## Client launcher
 
-[`client/gnoppix-desktop`](client/gnoppix-desktop) opens the Gnoppix XFCE desktop
-from a Linux client connected with the Gnoppix WireGuard key. Run it on the client:
+[`client/gnoppix-desktop`](client/gnoppix-desktop) opens a native Linux window
+on the viewing computer, not in the guest. Build the matching GNU binaries
+from a reviewed checkout in the build environment (SDL2 runtime soname
+`libSDL2-2.0.so.0` required on the viewing computer, not the build host):
+
+```sh
+CXXFLAGS="-include cstdint" cargo build --locked --release --target x86_64-unknown-linux-gnu \
+  -p op-linux-desktop --features native-viewer --bin op-desktop-mount --bin op-gnoppix-viewer
+```
+
+The administrator must provision the [Linux desktop mount service](../linux-desktop/systemd/op-desktop-mount.service)
+with the matching `/usr/libexec/op-desktop-agent/op-desktop-mount`, FUSE mounts,
+trusted CA, root-owned `OP_DESKTOP_OWNER`, `OP_DESKTOP_DOOR` and
+`OP_DESKTOP_BRIDGE_KEY` settings under `/etc/op-dbus/env`, and the existing
+connector-private perspective signer. No key belongs in the user package.
+The service and viewer must share the Linux network namespace. The local
+abstract Unix socket `@3tched.gnoppix-desktop.v1.<owner_uid>` authenticates
+both peer UIDs; `/run/op-desktop-mount` remains private. The identity
+container needs the matching native gRPC door and guest desktop agent.
+
+On the client, place the built `op-gnoppix-viewer` beside the executable
+`gnoppix-desktop` script. As the configured **desktop owner**, run:
 
 ```sh
 ./gnoppix-desktop --install                 # or --install --tunnel NAME
 ```
 
-The WireGuard key may be on the client or on its router. If the Decoy is not
-reachable it starts the local tunnel, then signs in at the Decoy and calls
-`identity_sled.get_own_identity` at the container's door over gRPC. The caller's
-own sled record must name Gnoppix and carry the session the Decoy derived from
-the key. Otherwise nothing opens. It holds no password, SID1 or session ID.
+This installs both files in `~/.local/bin` and the application menu entry.
+`--check` checks Decoy reachability only. Open the menu entry to sign in over
+WireGuard (local or router). The launcher passes the Decoy session to the
+viewer through a private pipe for comparison only. For each Open the mount
+creates a fresh TLS/h2 channel separate from its FUSE connection. It proves
+its identity with `Challenge`/`Attach`, checks `identity_sled.get_own_identity`
+against the pinned `Our` view and requires the bound Gnoppix instance. Only
+after a match does it open `threetched.mount.v1.RemoteMount/Desktop` once on
+that dedicated connection. Local SDL2 supports X11 and Wayland.
+Pixels and input travel in that bidirectional gRPC stream, never through chat
+or a browser. No sign-in grants self-read, desktop view, start or control.
 
-The screen travels in the workspace's streaming HTTPS chat response, and replies
-return as HTTPS POSTs. It is not a WebSocket, VNC, RDP or gRPC. The client reaches
-the host over WireGuard; the host passes the still-encrypted connection into the
-container as the 3tchedFS stream `browser_carrier/browser_tls`, so the container
-needs no network address. Opening it still needs the identity's desktop grants.
-Chrome, Chromium, Brave or Edge gives an app window; otherwise the default
-browser opens. `--check` tests the connection without signing in.
+Click inside the painted image to request control. The title shows its
+status. **Escape**, focus loss or leaving the image releases control; click
+again to request it. Some shortcuts remain local. Close to disconnect without
+ending guest applications. Relaunch for fresh admission after interruption.
+The first target is the guest's XFCE/Xorg display, not a local display share.

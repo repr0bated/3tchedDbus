@@ -73,7 +73,7 @@ op-linux-desktop = { workspace = true }
 fuser = { version = "0.16", default-features = false, features = ["abi-7-31"] }
 nix = { version = "0.28", features = ["event", "fs", "signal", "socket", "uio", "user"] }
 socket2 = "0.6"
-x11rb-protocol = { version = "0.13.2", features = ["damage"] }
+x11rb-protocol = { version = "0.13.2", features = ["damage", "xtest"] }
 png = "0.18.1"
 gethostname = "0.5"
 

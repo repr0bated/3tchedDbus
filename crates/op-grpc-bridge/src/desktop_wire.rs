@@ -1,5 +1,5 @@
-//! Private `3tched.desktop.v1` data plane. One complete binary WebSocket message
-//! per record, never one record per TLS/FUSE read. Integers are unsigned and
+//! Private `3tched.desktop.v1` data plane. One complete binary record per
+//! WireRecord or browser tab, never per TLS/FUSE read. Integers are unsigned and
 //! big endian: kind:u16, display epoch:u32, direction sequence:u32, body len:u16.
 //! Epoch zero precedes the first full image. Sequence and frame numbers start at
 //! one. A focus grant echoes the sequence of the requesting browser gesture.
@@ -8,7 +8,7 @@ use _3tched_fs::mounted::DesktopRefusal;
 use tokio_tungstenite::tungstenite::{Message, protocol::WebSocketConfig};
 
 pub(crate) const PROTOCOL: &str = "3tched.desktop.v1";
-const HEADER: usize = 12;
+pub(crate) const HEADER: usize = 12;
 pub(crate) const TILE_SIDE: u16 = 128;
 pub(crate) const MAX_SIDE: u16 = 3840;
 pub(crate) const MAX_PIXELS: u32 = 8_294_400;
@@ -165,7 +165,7 @@ pub(crate) enum Tab {
 }
 
 #[derive(Default, Clone, Copy)]
-struct Held([u64; 4]);
+pub(crate) struct Held([u64; 4]);
 
 impl Held {
     fn transition(&mut self, bit: u8, down: bool) -> Result<()> {
@@ -181,8 +181,8 @@ impl Held {
     // Six bytes per event: kind, usage/button/steps, pixel x, pixel y.
     // 1..3 double as button bits. Keys use the keyboard page of USB HID,
     // excluding Escape (local), reserved usages and unsupported system keys.
-    fn batch(&mut self, body: &[u8], width: u16, height: u16) -> Result<Events> {
-        let count = usize::from(body[0]);
+    pub(crate) fn batch(&mut self, body: &[u8], width: u16, height: u16) -> Result<Events> {
+        let count = usize::from(*body.first().ok_or(Error::Bounds)?);
         if !(1..=MAX_EVENTS).contains(&count) || body.len() != 1 + count * 6 {
             return Err(Error::Bounds);
         }
@@ -347,10 +347,34 @@ impl Wire {
         }
     }
 
-    /// The caller presents only complete messages after RFC 6455 reassembly.
-    /// No state change on error. An invalid inbound record ends the connection.
+    /// A release can overtake a grant, and a complete replacement frame or
+    /// downgrade retires every outstanding focus token.
+    pub(crate) fn focus_reply(&self, accepted: bool, focus: u32) -> Option<Display<'static>> {
+        match self.session.focus {
+            Focus::Requested(id) if id == focus => {}
+            Focus::Releasing(id) | Focus::Active(id) if !accepted && id == focus => {}
+            _ => return None,
+        }
+        Some(Display::Focus { accepted, focus })
+    }
+
+    pub(crate) fn view_only(&self) -> bool {
+        self.session.view_only
+    }
+
     pub(crate) fn decode(&mut self, message: &Message) -> Result<Tab> {
         let Message::Binary(bytes) = message else { return Err(Error::Invalid) };
+        self.decode_record(bytes, false)?.ok_or(Error::Invalid)
+    }
+
+    /// The native stream never accepts catalog actions. An in-flight control
+    /// record overtaken by a downgrade or epoch change consumes its sequence
+    /// without touching held input or interrupting independently granted view.
+    pub(crate) fn decode_native(&mut self, bytes: &[u8]) -> Result<Option<Tab>> {
+        self.decode_record(bytes, true)
+    }
+
+    fn decode_record(&mut self, bytes: &[u8], native: bool) -> Result<Option<Tab>> {
         if bytes.len() < HEADER || bytes.len() > self.limits.inbound {
             return Err(Error::Bounds);
         }
@@ -365,9 +389,14 @@ impl Wire {
         // The directions advance independently. An ACK or close can already
         // be in flight when BEGIN advances the display. They confer no access.
         let connection_wide = matches!(kind, 0x101 | 0x107 | 0x108);
-        if s.closed || epoch > s.epoch || (!connection_wide && epoch != s.epoch)
-            || self.received.checked_add(1) != Some(sequence)
-        {
+        if s.closed || epoch > s.epoch || self.received.checked_add(1) != Some(sequence) {
+            return Err(Error::Order);
+        }
+        if native && matches!(kind, 0x104..=0x106) && (s.view_only || epoch < s.epoch) {
+            self.received = sequence;
+            return Ok(None);
+        }
+        if !connection_wide && epoch != s.epoch {
             return Err(Error::Order);
         }
         let record = match (kind, body.len()) {
@@ -432,7 +461,7 @@ impl Wire {
                 s.invalidate();
                 Tab::Disconnect
             }
-            (0x109, 1..) => {
+            (0x109, 1..) if !native => {
                 if s.state != Some(State::Ready) || std::str::from_utf8(body).is_err() {
                     return Err(Error::Invalid);
                 }
@@ -441,7 +470,7 @@ impl Wire {
             _ => return Err(Error::Invalid),
         };
         self.received = sequence;
-        Ok(record)
+        Ok(Some(record))
     }
 
     /// Borrow media until the single copy into the outgoing message. Validate

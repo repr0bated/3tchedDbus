@@ -38,6 +38,8 @@ use crate::proto::{
 
 #[path = "desktop_turn.rs"]
 mod desktop_turn;
+#[path = "desktop_native.rs"]
+mod desktop_native;
 #[path = "provider_socket.rs"]
 mod provider_socket;
 #[path = "mount_door.rs"]
@@ -1847,6 +1849,7 @@ impl LiveTurn {
 /// Every other gRPC path gets tonic's `UNIMPLEMENTED` fallback.
 pub(crate) fn router(service: UiService) -> axum::Router {
     let web = tonic_web::GrpcWebLayer::new();
+    let mount = mount_door::RemoteMountServer::new(mount_door::Door::default());
     let app = tonic::service::Routes::new(web.layer(StateSyncServer::with_interceptor(
         service.clone(),
         refuse_identity,
@@ -1857,7 +1860,7 @@ pub(crate) fn router(service: UiService) -> axum::Router {
     )))
     // The desktop's mount of this identity: native gRPC only, and only on a
     // connection that arrived through this container's own carrier.
-    .add_service(mount_door::RemoteMountServer::new(mount_door::Door::default()))
+    .add_service(mount.clone())
     .prepare()
     .into_axum_router();
     // tonic's router is axum 0.8; mount it as a plain service under axum 0.7.
@@ -1866,6 +1869,9 @@ pub(crate) fn router(service: UiService) -> axum::Router {
     let schema = service.clone();
     let chat = service.clone();
     let routes = axum::Router::new()
+        // The same attached door with a per-message decoder bound for the
+        // duplex method only. Account for the bytes field's tag and length.
+        .route_service(desktop_native::PATH, mount.max_decoding_message_size(4096 + 3))
         .route(
             crate::exchange_point::PATH,
             axum::routing::post(move |headers, body| {
@@ -2008,6 +2014,16 @@ async fn require_mount_identity(
 ) -> axum::response::Response {
     if let Err(status) = http_identity_refused(request.headers()) {
         return http_json(Err(status));
+    }
+    if request.uri().path() == desktop_native::PATH {
+        use axum::http::{Method, StatusCode, Version, header};
+        use axum::response::IntoResponse;
+        if request.version() != Version::HTTP_2 || request.method() != Method::POST
+            || !matches!(request.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()),
+                Some("application/grpc" | "application/grpc+proto"))
+        {
+            return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
+        }
     }
     next.run(request).await
 }

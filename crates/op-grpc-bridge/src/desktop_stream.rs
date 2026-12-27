@@ -7,6 +7,7 @@ use std::{
     collections::BTreeMap,
     io::{ErrorKind, Write},
     process::Stdio,
+    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 
@@ -17,9 +18,11 @@ use serde_json::{Value, json};
 use tokio::{
     net::UnixStream,
     process::Command,
-    sync::{Mutex, mpsc},
+    sync::{Mutex, Notify, mpsc},
     time::{Instant, interval, timeout},
 };
+
+use super::agent::capture::{ControlReply, ScreenCapture, ScreenFrame};
 
 pub(crate) const TAG_PATCH: u8 = 0x10;
 pub(crate) const TAG_SCREEN_BEGIN: u8 = 0x11;
@@ -27,6 +30,8 @@ pub(crate) const TAG_SCREEN_TILE: u8 = 0x12;
 pub(crate) const TAG_SCREEN_END: u8 = 0x13;
 pub(crate) const TAG_STREAM_READY: u8 = 0x14;
 pub(crate) const TAG_SCREEN_ERROR: u8 = 0x15;
+pub(crate) const TAG_FOCUS: u8 = 0x16;
+pub(crate) const TAG_VIEW_ONLY: u8 = 0x17;
 // Log only a known stage across the admitted channel. Pixel, identity and
 // session data are never part of a diagnostic record.
 pub(crate) const CAPTURE_STAGES: [&str; 7] = [
@@ -35,6 +40,9 @@ pub(crate) const CAPTURE_STAGES: [&str; 7] = [
 ];
 pub(crate) const TAG_ACTION: u8 = 0x20;
 pub(crate) const TAG_SCREEN_NEXT: u8 = 0x21;
+pub(crate) const TAG_NATIVE: u8 = 0x22;
+pub(crate) const TAG_CONTROL: u8 = 0x23;
+pub(crate) const TAG_CATALOG: u8 = 0x24;
 /// Fits comfortably inside a single `3tched.desktop.v1` 64 KiB binary record.
 pub(crate) const MAX_IPC_PAYLOAD: usize = 60 * 1024;
 const MAX_TERMINAL_BYTES: usize = 12 * 1024;
@@ -70,13 +78,17 @@ async fn write_all_shared(stream: &UnixStream, mut buf: &[u8]) -> Result<()> {
 /// Read one length-prefixed IPC frame from shared `&UnixStream`.
 /// Returns `Ok(None)` on clean EOF.
 pub(crate) async fn read_frame(stream: &UnixStream) -> Result<Option<(u8, Vec<u8>)>> {
+    read_bounded(stream, MAX_IPC_PAYLOAD).await
+}
+
+async fn read_bounded(stream: &UnixStream, limit: usize) -> Result<Option<(u8, Vec<u8>)>> {
     let mut header = [0u8; 5];
     if !read_exact_shared(stream, &mut header).await? {
         return Ok(None);
     }
     let tag = header[0];
     let len = u32::from_be_bytes([header[1], header[2], header[3], header[4]]) as usize;
-    ensure!(len <= MAX_IPC_PAYLOAD, "ipc payload exceeds bounds");
+    ensure!(len <= limit, "ipc payload exceeds bounds");
     let mut payload = vec![0u8; len];
     if len > 0 && !read_exact_shared(stream, &mut payload).await? {
         bail!("ipc truncated frame");
@@ -936,7 +948,7 @@ pub(crate) async fn run_agent(channel: &UnixStream, display: &str) -> Result<()>
     run_agent_with_capture(channel, display, None).await
 }
 
-async fn write_screen(channel: &Mutex<&UnixStream>, frame: super::agent::capture::ScreenFrame) -> Result<()> {
+async fn write_screen(channel: &Mutex<&UnixStream>, frame: ScreenFrame) -> Result<()> {
     let count = u16::try_from(frame.tiles.len())?;
     let mut begin = Vec::with_capacity(15);
     begin.push(u8::from(frame.full));
@@ -958,20 +970,112 @@ async fn write_screen(channel: &Mutex<&UnixStream>, frame: super::agent::capture
     write_frame(*channel.lock().await, TAG_SCREEN_END, &[]).await
 }
 
+enum NativeOutput {
+    Frame(ScreenFrame),
+    Focus { accepted: bool, focus: u32 },
+    ViewOnly,
+}
+
+// Native mode never runs catalog commands or opens an ambient X11 connection.
+// One writer may be blocked on a large tile; the reader still processes blur,
+// revocation and EOF. A presentation cannot advance until END was written.
+async fn native_stream(channel: &UnixStream, mut capture: ScreenCapture, withdrawn: &Notify) -> Result<()> {
+    let (out, mut records) = mpsc::channel(4);
+    let delivered = AtomicBool::new(false);
+    let write = async {
+        let writer = Mutex::new(channel);
+        while let Some(record) = records.recv().await {
+            match record {
+                NativeOutput::Frame(frame) => {
+                    write_screen(&writer, frame).await?;
+                    delivered.store(true, Ordering::Release);
+                }
+                NativeOutput::Focus { accepted, focus } => {
+                    let mut payload = [u8::from(accepted); 5];
+                    payload[1..].copy_from_slice(&focus.to_be_bytes());
+                    write_frame(channel, TAG_FOCUS, &payload).await?;
+                }
+                NativeOutput::ViewOnly => write_frame(channel, TAG_VIEW_ONLY, &[]).await?,
+            }
+        }
+        Ok(())
+    };
+    let drive = async {
+        let queue = |record| out.try_send(record).map_err(|_| anyhow::anyhow!("guest output stalled"));
+        let mut tick = interval(Duration::from_millis(33));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut requested = true;
+        let mut reply = capture.begin_control().await?;
+        let incoming = read_bounded(channel, 4096);
+        tokio::pin!(incoming);
+        loop {
+            match reply {
+                ControlReply::None => {}
+                ControlReply::Presented => {
+                    delivered.store(false, Ordering::Release);
+                    requested = true;
+                }
+                ControlReply::ViewOnly => queue(NativeOutput::ViewOnly)?,
+                ControlReply::Focus { accepted, focus } => queue(NativeOutput::Focus { accepted, focus })?,
+            }
+            reply = tokio::select! {
+                _ = withdrawn.notified() => capture.withdraw_control()?,
+                event = capture.focused_event(), if !requested => {
+                    event?;
+                    timeout(Duration::from_secs(1), capture.check_output()).await??
+                }
+                next = &mut incoming => {
+                    let Some((tag, record)) = next? else { return Ok(()) };
+                    ensure!(tag == TAG_CONTROL, "non-native guest command");
+                    incoming.set(read_bounded(channel, 4096));
+                    timeout(Duration::from_secs(1), capture.control(
+                        &record, delivered.load(Ordering::Acquire),
+                    )).await??
+                }
+                _ = tick.tick(), if requested => {
+                    if let Some(frame) = timeout(Duration::from_secs(5), capture.capture_frame()).await?? {
+                        capture.frame_sent(&frame)?;
+                        requested = false;
+                        queue(NativeOutput::Frame(frame))?;
+                    }
+                    ControlReply::None
+                }
+            };
+        }
+    };
+    tokio::select! {
+        result = write => result,
+        result = drive => result,
+    }
+}
+
 pub(crate) async fn run_agent_with_capture(
     channel: &UnixStream,
     display: &str,
-    mut capture: Option<super::agent::capture::ScreenCapture>,
+    attachment: Option<(ScreenCapture, &Notify)>,
 ) -> Result<()> {
     // Warm admission finishes independently at the door and agent. Until
     // this point the agent treats incoming bytes as a negotiation failure.
     write_frame(channel, TAG_STREAM_READY, &[]).await?;
+    let (mut capture, first_screen) = if let Some((capture, withdrawn)) = attachment {
+        match read_bounded(channel, 0).await? {
+            Some((TAG_NATIVE, _)) => return native_stream(channel, capture, withdrawn).await,
+            Some((TAG_CATALOG, _)) => (Some(capture), false),
+            Some((TAG_SCREEN_NEXT, _)) => (Some(capture), true),
+            None => return Ok(()),
+            _ => bail!("invalid desktop-agent negotiation"),
+        }
+    } else {
+        // The output-only standalone probe has no admitted X11 client.
+        (None, false)
+    };
     // Each producer owns its timing. Slow window inspection or a command in
     // the optional terminal must not interrupt native frame capture. Serialize
     // each complete IPC record (header and body) on the admitted socket.
     let writer = Mutex::new(channel);
     let (actions, action_rx) = mpsc::channel(16);
     let (requests, mut screen_rx) = mpsc::channel(1);
+    if first_screen { requests.try_send(())?; }
     let receive = async {
         while let Some((tag, payload)) = read_frame(channel).await? {
             match tag {

@@ -55,7 +55,11 @@ async fn run() -> Result<()> {
     let config = mount::client_config(transport::root_store(Path::new(CA_BUNDLE))?);
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
-    let remote = Remote::connect(door, config, settings.keys()).await?;
+    let remote = Remote::connect(door, config.clone(), settings.keys()).await?;
+    // The viewer receives no signer and never borrows the FUSE connection.
+    // Its separate RPC also ends if this service stops.
+    let viewer = mount::desktop::serve(&settings, config, &runtime);
+    tokio::pin!(viewer);
     let mut round = 0u64;
     loop {
         round += 1;
@@ -66,6 +70,7 @@ async fn run() -> Result<()> {
             _ = terminate.recv() => true,
             _ = interrupt.recv() => true,
             () = remote.view_changed() => false,
+            () = &mut viewer => unreachable!(),
         };
         // Dropping a session unmounts it.
         drop(mounted);

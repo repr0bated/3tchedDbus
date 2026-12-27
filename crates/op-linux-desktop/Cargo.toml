@@ -6,6 +6,14 @@ authors.workspace = true
 license.workspace = true
 description = "Transport-only provider wire shared by the bridge, the desktop connector and the protected executor"
 
+[features]
+native-viewer = ["dep:libloading", "dep:png"]
+
+[[bin]]
+name = "op-gnoppix-viewer"
+path = "src/bin/op-gnoppix-viewer.rs"
+required-features = ["native-viewer"]
+
 [dependencies]
 _3tched-fs = { path = "../_3tched-fs" }
 anyhow = { workspace = true }
@@ -18,9 +26,12 @@ futures = "0.3"
 fuser = { version = "0.16", default-features = false, features = ["abi-7-31"] }
 hyper-util = { workspace = true }
 libc = "0.2"
+libloading = { version = "0.8.9", optional = true }
+png = { version = "0.18.1", optional = true }
 prost = { workspace = true }
 rustls = { version = "0.23", features = ["aws_lc_rs"] }
 rustls-pemfile = { workspace = true }
+tempfile = { workspace = true }
 tokio = { workspace = true }
 tokio-rustls = { workspace = true }
 tokio-tungstenite = "=0.24.0"
@@ -40,4 +51,3 @@ async-trait = "0.1"
 op-state-store = { workspace = true }
 rcgen = "0.13"
 sha2 = { workspace = true }
-tempfile = "3"
