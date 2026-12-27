@@ -106,3 +106,22 @@ an unaccepted base, and must restore the Btrfs seed flag, block read-only flag
 and read-only mount afterward. These scripts do not clear filesystem flags,
 mount the base, create root copies/snapshots, or reprovision existing containers.
 Once any leaf depends on an accepted base, never update that base in place.
+
+## Client launcher
+
+[`client/gnoppix-desktop`](client/gnoppix-desktop) opens the Gnoppix XFCE desktop
+from a Linux client that holds the Gnoppix WireGuard key. Run it on the client:
+
+```sh
+./gnoppix-desktop --install                 # or --install --tunnel NAME
+```
+
+It starts the tunnel if needed, signs in at the Decoy, then calls
+`identity_sled.get_own_identity` at the container's door over gRPC. The caller's
+own sled record must name Gnoppix and carry the session the Decoy derived from
+the key. Otherwise nothing opens. It holds no password, SID1 or session ID.
+
+The screen travels over the workspace's existing authenticated WebSocket, not
+VNC, RDP or gRPC, and opening it still needs the identity's desktop grants.
+Chrome, Chromium, Brave or Edge gives an app window; otherwise the default
+browser opens. `--check` reports the tunnel without signing in.

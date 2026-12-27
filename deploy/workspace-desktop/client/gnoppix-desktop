@@ -1,0 +1,151 @@
+#!/bin/bash
+# Open the Gnoppix XFCE desktop from a Linux client, signed in by the client's
+# own WireGuard key. No password, SID1 or session ID is stored or sent.
+#
+#   gnoppix-desktop [--tunnel NAME]            sign in and open the desktop
+#   gnoppix-desktop --check                    report the tunnel only
+#   gnoppix-desktop --install [--tunnel NAME]  add it to this user's app menu
+#
+# 1. The WireGuard tunnel must carry the Gnoppix address. If it is down, NAME
+#    (or the only NetworkManager WireGuard connection) is started.
+# 2. The Decoy identifies the peer by its key and binds the login route. The
+#    host admits that route against the committed identity sled.
+# 3. The container's door is asked over gRPC for identity_sled.get_own_identity.
+#    It takes no session argument: the sled says who the caller is. The desktop
+#    opens only when that record is Gnoppix and matches the Decoy's session.
+set -euo pipefail
+export LC_ALL=C
+
+readonly IDENTITY=Gnoppix
+# Local guard only: stops before signing in through another identity's tunnel.
+# The sled record in step 3 is what establishes the identity.
+readonly TUNNEL_ADDRESS=10.0.0.20
+readonly DECOY=10.0.0.1
+readonly SIGN_IN=http://$DECOY:51888/identity/self
+readonly DOOR=https://my.perspective.3tched.com
+
+fail() {
+    echo "gnoppix-desktop: $*" >&2
+    # Started from a menu there is no terminal to read.
+    if [ ! -t 2 ] && command -v notify-send >/dev/null; then
+        notify-send -u critical 'Gnoppix desktop' "$*" || true
+    fi
+    exit 1
+}
+usage() { echo "usage: ${0##*/} [--check | --install] [--tunnel NAME]" >&2; exit 2; }
+
+source_address() {
+    ip -4 route get "$DECOY" 2>/dev/null |
+        awk '{for (i = 1; i < NF; i++) if ($i == "src") {print $(i + 1); exit}}'
+}
+
+start_tunnel() {
+    local name=$tunnel names=()
+    if [ -z "$name" ] && command -v nmcli >/dev/null; then
+        mapfile -t names < <(nmcli -t -f TYPE,NAME connection show | sed -n 's/^wireguard://p')
+        [ "${#names[@]}" != 1 ] || name=${names[0]}
+    fi
+    [ -n "$name" ] || fail 'The WireGuard tunnel is down. Start it, or pass --tunnel NAME.'
+    if command -v nmcli >/dev/null && nmcli -t -f NAME connection show "$name" >/dev/null 2>&1; then
+        nmcli connection up "$name" >/dev/null || fail "Could not start the tunnel $name."
+    else
+        command -v pkexec >/dev/null && command -v wg-quick >/dev/null ||
+            fail "No way to start the tunnel $name on this computer."
+        pkexec wg-quick up "$name" || fail "Could not start the tunnel $name."
+    fi
+    for _ in {1..20}; do
+        [ "$(source_address)" != "$TUNNEL_ADDRESS" ] || return 0
+        sleep 0.25
+    done
+    fail "The tunnel $name does not carry the $IDENTITY address $TUNNEL_ADDRESS."
+}
+
+# The session the Decoy derived from this peer's key. The page also carries a
+# short-lived assertion, so it is never printed or written to disk.
+sign_in() {
+    local page
+    page=$(curl --silent --fail --noproxy '*' --max-time 40 -H 'Accept: text/html' "$SIGN_IN") ||
+        fail 'The Decoy did not accept the sign-in. Try again in a moment.'
+    [[ $page =~ \<dt\>Session\</dt\>\<dd\>([0-9a-f-]{36})\</dd\> ]] ||
+        fail 'The Decoy returned no session.'
+    printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
+# Session and name from the caller's own sled record, as "session=" and "name="
+# lines. The request is one gRPC frame holding CallMethodRequest{plugin_id = 1,
+# method_name = 4}. Only these two Struct entries leave the pipe; the record's
+# private fields are discarded unread.
+sled_identity() {
+    printf '\0\0\0\0\041\012\015identity_sled\042\020get_own_identity' |
+        curl --silent --fail --noproxy '*' --http2 --max-time 40 --data-binary @- \
+            -H 'Content-Type: application/grpc' -H 'TE: trailers' \
+            "$DOOR/operation.v1.PluginService/CallMethod" |
+        grep -azoP '\x0a\x0asession_id\x12\x26\x1a\x24[0-9a-f-]{36}|\x0a\x04name\x12[\x02-\x7f]\x1a[\x01-\x7f][A-Za-z0-9_-]+' |
+        tr '\0' '\n' |
+        sed -nE 's/^session_id\x12\x26\x1a\x24/session=/p; s/^\x04name\x12.\x1a./name=/p' |
+        sort -u
+}
+
+open_window() {
+    local browser
+    for browser in google-chrome google-chrome-stable chromium chromium-browser brave-browser brave microsoft-edge; do
+        if command -v "$browser" >/dev/null; then
+            exec "$browser" --app="$DOOR/"
+        fi
+    done
+    command -v xdg-open >/dev/null || fail "No browser found. Open $DOOR/ yourself."
+    exec xdg-open "$DOOR/"
+}
+
+install_launcher() {
+    local bin=$HOME/.local/bin/gnoppix-desktop menu=${XDG_DATA_HOME:-$HOME/.local/share}/applications command
+    command=\"$bin\"
+    [ -z "$tunnel" ] || command+=" --tunnel $tunnel"
+    install -Dm755 -- "$(readlink -f -- "$0")" "$bin"
+    mkdir -p -- "$menu"
+    cat >"$menu/gnoppix-desktop.desktop" <<ENTRY
+[Desktop Entry]
+Type=Application
+Name=Gnoppix Desktop
+Comment=Open the XFCE desktop in your identity container
+Exec=$command
+Icon=preferences-desktop-remote-desktop
+Terminal=false
+Categories=Network;RemoteAccess;
+ENTRY
+    echo "installed $bin and $menu/gnoppix-desktop.desktop"
+}
+
+mode=open tunnel=''
+while [ $# -gt 0 ]; do
+    case $1 in
+        --check) mode=check; shift ;;
+        --install) mode=install; shift ;;
+        --tunnel) [ $# -ge 2 ] || usage; tunnel=$2; shift 2 ;;
+        *) usage ;;
+    esac
+done
+[[ -z $tunnel || $tunnel =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || fail 'Tunnel names use letters, digits, dot, dash and underscore.'
+
+if [ "$mode" = install ]; then
+    [ "$EUID" != 0 ] || fail 'Install as your own user, not root.'
+    install_launcher
+    exit
+fi
+for tool in ip curl grep awk sed; do
+    command -v "$tool" >/dev/null || fail "$tool is required."
+done
+address=$(source_address) || address=''
+if [ "$mode" = check ]; then
+    [ "$address" = "$TUNNEL_ADDRESS" ] || fail "Traffic to the Decoy leaves as ${address:-nothing}, not $TUNNEL_ADDRESS."
+    echo "tunnel ready as $address"
+    exit
+fi
+[ "$address" = "$TUNNEL_ADDRESS" ] || start_tunnel
+
+session=$(sign_in)
+sled=$(sled_identity) || fail 'The container did not return your identity from its sled.'
+# Devices in the record have names too, so one name must match; every session must.
+[ "$(grep '^session=' <<<"$sled")" = "session=$session" ] && grep -qx "name=$IDENTITY" <<<"$sled" ||
+    fail "The identity sled does not confirm $IDENTITY for this sign-in. Nothing was opened."
+open_window
