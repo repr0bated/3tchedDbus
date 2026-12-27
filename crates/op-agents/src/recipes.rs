@@ -109,7 +109,7 @@ pub fn validate_resource_selector(value: &str) -> Result<()> {
     Ok(())
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct RunBudget {
     pub max_context_bytes: u64,
@@ -156,15 +156,28 @@ impl RunBudget {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentOrigin {
+    CreatedFor,
+    SplitFrom,
+    MergedFrom,
+    Seed,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct AgentRecipe {
-    pub recipe_id: String,
+pub struct AgentDefinition {
+    pub agent_id: String,
     pub version: u64,
     pub content_digest: String,
     pub name: String,
-    pub description: String,
+    pub purpose: String,
     pub status: RecipeStatus,
+    #[serde(default)]
+    pub components: Vec<String>,
+    #[serde(default)]
+    pub neighbours: Vec<String>,
     pub source_refs: Vec<SourceRef>,
     pub piece_refs: Vec<PieceRef>,
     pub input_contract: Value,
@@ -172,17 +185,37 @@ pub struct AgentRecipe {
     /// Reference only; never a principal or credential from the prompt.
     pub execution_role_id: Option<String>,
     pub required_operations: Vec<OperationBinding>,
+    #[serde(default)]
+    pub origin: AgentOrigin,
 }
-impl AgentRecipe {
+impl AgentDefinition {
     pub fn validate(&self) -> Result<()> {
         ensure!(
-            !self.recipe_id.is_empty() && self.recipe_id.len() <= 256 && self.version > 0,
+            !self.agent_id.is_empty() && self.agent_id.len() <= 256 && self.version > 0,
             "invalid recipe identity/version"
         );
         ensure!(
-            !self.piece_refs.is_empty(),
-            "recipe has no attributed expertise"
+            !self.piece_refs.is_empty() || !self.components.is_empty(),
+            "definition has no attributed expertise"
         );
+        ensure!(
+            !self.name.is_empty() && self.name.len() <= 256 && !self.purpose.is_empty(),
+            "definition lacks a name or purpose"
+        );
+        for component in &self.components {
+            ensure!(
+                !component.is_empty() && component.len() <= 512
+                    && !component.chars().any(char::is_control),
+                "invalid owned component identifier"
+            );
+        }
+        for neighbour in &self.neighbours {
+            ensure!(
+                !neighbour.is_empty() && neighbour.len() <= 512
+                    && !neighbour.chars().any(char::is_control),
+                "invalid neighbour identifier"
+            );
+        }
         validate_contract(&self.input_contract)?;
         validate_contract(&self.output_contract)?;
         ensure!(
@@ -210,32 +243,38 @@ impl AgentRecipe {
     fn unsigned_digest(&self) -> Result<String> {
         #[derive(Serialize)]
         struct Content<'a> {
-            recipe_id: &'a str,
+            agent_id: &'a str,
             version: u64,
             content_digest: &'static str,
             name: &'a str,
-            description: &'a str,
+            purpose: &'a str,
             status: &'a RecipeStatus,
+            components: &'a [String],
+            neighbours: &'a [String],
             source_refs: &'a [SourceRef],
             piece_refs: &'a [PieceRef],
             input_contract: &'a Value,
             output_contract: &'a Value,
             execution_role_id: &'a Option<String>,
             required_operations: &'a [OperationBinding],
+            origin: &'a AgentOrigin,
         }
         digest(&Content {
-            recipe_id: &self.recipe_id,
+            agent_id: &self.agent_id,
             version: self.version,
             content_digest: "",
             name: &self.name,
-            description: &self.description,
+            purpose: &self.purpose,
             status: &self.status,
+            components: &self.components,
+            neighbours: &self.neighbours,
             source_refs: &self.source_refs,
             piece_refs: &self.piece_refs,
             input_contract: &self.input_contract,
             output_contract: &self.output_contract,
             execution_role_id: &self.execution_role_id,
             required_operations: &self.required_operations,
+            origin: &self.origin,
         })
     }
 }
@@ -279,8 +318,8 @@ fn piece_source_ref(piece: &crate::dynamic::AgentPiece, content_digest: &str) ->
 
 /// Resolve exact content AND source pins, only in the caller-authorized library.
 /// Shared memory/runtime text is not implicitly a trusted catalog publisher.
-pub fn validate_recipe_pieces(
-    recipe: &AgentRecipe,
+pub fn validate_definition_pieces(
+    recipe: &AgentDefinition,
     library: &PieceLibrary,
     authorized_scopes: &BTreeSet<String>,
 ) -> Result<()> {
@@ -308,11 +347,11 @@ pub fn validate_recipe_pieces(
 
 pub static CATALOG_PIECES: LazyLock<PieceLibrary> =
     LazyLock::new(PieceLibrary::seeded_from_catalog);
-pub static NATIVE_RECIPES: LazyLock<Result<BTreeMap<String, AgentRecipe>>> =
-    LazyLock::new(native_recipes);
+pub static NATIVE_DEFINITIONS: LazyLock<Result<BTreeMap<String, AgentDefinition>>> =
+    LazyLock::new(native_definitions);
 
 /// One recipe for each exact registry intent ID, even where backend components are shared.
-fn native_recipes() -> Result<BTreeMap<String, AgentRecipe>> {
+fn native_definitions() -> Result<BTreeMap<String, AgentDefinition>> {
     let mut recipes = BTreeMap::new();
     for id in GLOBAL_REGISTRY.list_ids() {
         let agent = GLOBAL_REGISTRY
@@ -340,13 +379,15 @@ fn native_recipes() -> Result<BTreeMap<String, AgentRecipe>> {
                 })
             })
             .collect::<Result<_>>()?;
-        let mut recipe = AgentRecipe {
-            recipe_id: id.to_owned(),
+        let mut recipe = AgentDefinition {
+            agent_id: id.to_owned(),
             version: 1,
             content_digest: String::new(),
             name: agent.name().into(),
-            description: agent.description().into(),
+            purpose: agent.description().into(),
             status: RecipeStatus::Enabled,
+            components: Vec::new(),
+            neighbours: Vec::new(),
             source_refs: vec![SourceRef {
                 source_id: format!("native:registry:{id}"),
                 revision: "1".into(),
@@ -365,6 +406,7 @@ fn native_recipes() -> Result<BTreeMap<String, AgentRecipe>> {
             output_contract: json!({"type":"object","properties":{"answer":{"type":"string","minLength":1},"verification":{"type":"string","enum":["unverified","receipt_grounded"]},"evidence":{"type":"array","items":{"type":"string"}}},"required":["answer","verification","evidence"],"additionalProperties":false}),
             execution_role_id: None,
             required_operations: Vec::new(),
+            origin: AgentOrigin::Seed,
         };
         for seed in crate::historical_sources::HISTORICAL_SOURCES {
             if historical_contributes(seed.id, id) {
@@ -429,6 +471,89 @@ pub struct IntentSpec {
     pub source_refs: Vec<SourceRef>,
 }
 
+/// Owner-approved, credential-free inference delegation for one executor role.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ProviderDelegation {
+    pub operation: OperationBinding,
+    pub agent_alias: String,
+    pub profile: crate::inference::NativeProviderProfile,
+    pub token_quote: u32,
+    pub spend_quote_microunits: u64,
+    pub approved_by: String,
+}
+impl ProviderDelegation {
+    pub fn validate(&self) -> Result<()> {
+        self.operation.validate()?;
+        ensure!(
+            !self.agent_alias.is_empty()
+                && self.agent_alias.len() <= 128
+                && !self.agent_alias.chars().any(char::is_control),
+            "provider delegation lacks an exact native agent alias"
+        );
+        ensure!(
+            !self.profile.provider_reference.is_empty()
+                && !self.profile.model.is_empty()
+                && self.profile.http_uri.starts_with("https://")
+                && self.profile.wire_api.as_deref().is_some_and(|api| {
+                    matches!(api, "chat_completions" | "responses")
+                }),
+            "provider delegation lacks an approved native provider profile"
+        );
+        ensure!(
+            self.token_quote > 0 && self.spend_quote_microunits > 0,
+            "provider delegation needs approved token and spend quotes"
+        );
+        ensure!(
+            !self.approved_by.is_empty(),
+            "provider delegation lacks its approving owner"
+        );
+        Ok(())
+    }
+}
+
+/// Judgment delegation is a provider group plus its pinned question policy.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct JudgmentDelegation {
+    pub operation: OperationBinding,
+    pub agent_alias: String,
+    pub profile: crate::inference::NativeProviderProfile,
+    pub token_quote: u32,
+    pub spend_quote_microunits: u64,
+    pub question_policy_version: String,
+    pub approved_by: String,
+}
+impl JudgmentDelegation {
+    pub fn validate(&self) -> Result<()> {
+        self.operation.validate()?;
+        ensure!(
+            !self.agent_alias.is_empty()
+                && self.agent_alias.len() <= 128
+                && !self.agent_alias.chars().any(char::is_control),
+            "judgment delegation lacks an exact native agent alias"
+        );
+        ensure!(
+            !self.profile.provider_reference.is_empty()
+                && !self.profile.model.is_empty()
+                && self.profile.http_uri.starts_with("https://"),
+            "judgment delegation lacks an approved native provider profile"
+        );
+        ensure!(
+            self.token_quote > 0
+                && self.spend_quote_microunits > 0
+                && !self.question_policy_version.is_empty()
+                && self.question_policy_version.len() <= 128,
+            "judgment delegation lacks quotes or a pinned question policy"
+        );
+        ensure!(
+            !self.approved_by.is_empty(),
+            "judgment delegation lacks its approving owner"
+        );
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ExecutorDelegationRole {
@@ -442,8 +567,10 @@ pub struct ExecutorDelegationRole {
     pub resource_prefixes: Vec<String>,
     pub read_only: bool,
     pub operations: Vec<OperationBinding>,
-    pub inference_operation: OperationBinding,
-    pub judgment_operation: OperationBinding,
+    #[serde(default)]
+    pub inference: Option<ProviderDelegation>,
+    #[serde(default)]
+    pub judgment: Option<JudgmentDelegation>,
     pub expires_unix_ms: i64,
     pub budget: RunBudget,
     pub disclose_result: bool,
@@ -451,6 +578,50 @@ pub struct ExecutorDelegationRole {
     pub approved_by: String,
 }
 impl ExecutorDelegationRole {
+    pub fn validate(&self, now: i64) -> Result<()> {
+        self.budget.validate(now)?;
+        ensure!(
+            !self.role_id.is_empty()
+                && !self.approved_by.is_empty()
+                && !self.executor_principal_id.is_empty()
+                && !self.container_id.is_empty()
+                && !self.requestor_principal_id.is_empty()
+                && !self.project_id.is_empty(),
+            "delegation lacks owner, requestor or actual executor binding"
+        );
+        ensure!(
+            self.version > 0
+                && self.enabled
+                && self.expires_unix_ms > now
+                && self.expires_unix_ms >= self.budget.deadline_unix_ms,
+            "delegation disabled, expired, or shorter than the task deadline"
+        );
+        ensure!(
+            self.inference.is_some() == self.judgment.is_some(),
+            "inference and judgment delegation must be supplied together or not at all"
+        );
+        if let Some(inference) = &self.inference {
+            inference.validate()?;
+            ensure!(
+                inference.approved_by == self.approved_by,
+                "provider delegation approver differs from the role approver"
+            );
+        }
+        if let Some(judgment) = &self.judgment {
+            judgment.validate()?;
+            ensure!(
+                judgment.approved_by == self.approved_by,
+                "judgment delegation approver differs from the role approver"
+            );
+        }
+        for operation in &self.operations {
+            operation.validate()?;
+        }
+        for prefix in &self.resource_prefixes {
+            validate_resource_selector(prefix)?;
+        }
+        Ok(())
+    }
     pub fn permits_intent(&self, principal: &str, intent: &IntentSpec, now: i64) -> Result<()> {
         self.budget.validate(now)?;
         intent.budget.validate(now)?;
@@ -460,8 +631,26 @@ impl ExecutorDelegationRole {
                 && !self.container_id.is_empty(),
             "delegation lacks owner or actual executor binding"
         );
-        self.inference_operation.validate()?;
-        self.judgment_operation.validate()?;
+        // Provider groups are approved data, coupled all-or-none. A
+        // deterministic operation-only role carries neither.
+        ensure!(
+            self.inference.is_some() == self.judgment.is_some(),
+            "inference and judgment delegation must be supplied together or not at all"
+        );
+        if let Some(inference) = &self.inference {
+            inference.validate()?;
+            ensure!(
+                inference.approved_by == self.approved_by,
+                "provider delegation approver differs from the role approver"
+            );
+        }
+        if let Some(judgment) = &self.judgment {
+            judgment.validate()?;
+            ensure!(
+                judgment.approved_by == self.approved_by,
+                "judgment delegation approver differs from the role approver"
+            );
+        }
         for operation in &self.operations {
             operation.validate()?;
         }

@@ -200,7 +200,7 @@ impl PersistentCore {
             LedgerAction::State { orchestration, .. } => {
                 if let Some((delta, version)) = orchestration
                     .as_ref()
-                    .filter(|delta| delta.domain == "workstacks")
+                    .filter(|delta| delta.domain == "agents")
                     .and_then(|delta| delta.version.as_ref().map(|version| (delta, version)))
                 {
                     let kind = if delta.key.starts_with("role:") {
@@ -217,7 +217,7 @@ impl PersistentCore {
                             .iter()
                             .find(|publication| {
                                 publication.scope == record.owner
-                                    && publication.plugin_id == "workstacks"
+                                    && publication.plugin_id == "agents"
                             })
                             .context("immutable definition has no original publication")?;
                         self.validate_definition_delta(
@@ -396,7 +396,7 @@ impl PersistentCore {
             _ => anyhow::bail!("unknown native owner definition mutation"),
         };
         ensure!(
-            state.plugin_id == "workstacks" && state.method == expected,
+            state.plugin_id == "agents" && state.method == expected,
             "definition requires its original exact admitted management method"
         );
         Ok((
@@ -425,7 +425,7 @@ impl PersistentCore {
             _ => anyhow::bail!("unknown native owner definition kind"),
         };
         ensure!(
-            state.plugin_id == "workstacks"
+            state.plugin_id == "agents"
                 && methods.contains(&state.method.as_str())
                 && state.terminal.is_none()
                 && state.schema_hash == schema_hash
@@ -456,7 +456,7 @@ impl PersistentCore {
             _ => anyhow::bail!("unknown owner definition kind"),
         };
         ensure!(
-            state.plugin_id == "workstacks"
+            state.plugin_id == "agents"
                 && (state.method == methods[0] || head && state.method == methods[1]),
             "owner definition management approval remains unverified; needs review"
         );
@@ -513,7 +513,7 @@ impl PersistentCore {
         };
         ensure!(
             matches!(&operation.owner, StateScope::Private { principal_id, .. } if principal_id == owner)
-                && state.plugin_id == "workstacks"
+                && state.plugin_id == "agents"
                 && methods.contains(&state.method.as_str()),
             "management read requires actual canonical-owner actor and exact native management method"
         );

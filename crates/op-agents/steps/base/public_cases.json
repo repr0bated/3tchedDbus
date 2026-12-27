@@ -1,0 +1,76 @@
+{
+  "schema": "op-agents-step-public-cases-v1",
+  "step": "agents/step_base",
+  "cases": [
+    {
+      "name": "empty_state_first_request_studies",
+      "rule": 2,
+      "input": {"kind": "request", "state": "empty", "needs_study": true, "component_owned": false},
+      "expected_status": 0,
+      "expected_action": {"kind": "study", "flags": 4}
+    },
+    {
+      "name": "unowned_component_asks_owner",
+      "rule": 3,
+      "input": {"kind": "request", "state": "studied", "component_owned": false, "owner_agent_offered": true},
+      "expected_status": 0,
+      "expected_action": {"kind": "ask", "budget_share": "half_remaining"}
+    },
+    {
+      "name": "unowned_component_without_owner_needs_review",
+      "rule": 3,
+      "input": {"kind": "request", "state": "studied", "component_owned": false, "owner_agent_offered": false},
+      "expected_status": 0,
+      "expected_action": {"kind": "review", "code": 1}
+    },
+    {
+      "name": "owned_component_with_evidence_finishes",
+      "rule": 5,
+      "input": {"kind": "request", "state": "studied", "component_owned": true, "evidence_satisfied": true},
+      "expected_status": 0,
+      "expected_action": {"kind": "finish", "evidence_mask": 1}
+    },
+    {
+      "name": "owned_component_without_evidence_reviews",
+      "rule": 5,
+      "input": {"kind": "request", "state": "studied", "component_owned": true, "evidence_satisfied": false},
+      "expected_status": 0,
+      "expected_action": {"kind": "review", "code": 2}
+    },
+    {
+      "name": "reply_with_evidence_replies",
+      "rule": 5,
+      "input": {"kind": "reply", "evidence_satisfied": true},
+      "expected_status": 0,
+      "expected_action": {"kind": "reply"}
+    },
+    {
+      "name": "reply_without_evidence_needs_review",
+      "rule": 5,
+      "input": {"kind": "reply", "evidence_satisfied": false},
+      "expected_status": 0,
+      "expected_action": {"kind": "review", "code": 3}
+    },
+    {
+      "name": "component_changed_studies",
+      "rule": 2,
+      "input": {"kind": "component_changed", "component_handle": 3},
+      "expected_status": 0,
+      "expected_action": {"kind": "study", "target": 3}
+    },
+    {
+      "name": "unknown_message_has_no_action",
+      "rule": 8,
+      "input": {"kind": "event"},
+      "expected_status": 0,
+      "expected_action": null
+    },
+    {
+      "name": "broken_state_form_returns_two",
+      "rule": 9,
+      "input": {"state_form": 0},
+      "expected_status": 2,
+      "expected_action": null
+    }
+  ]
+}

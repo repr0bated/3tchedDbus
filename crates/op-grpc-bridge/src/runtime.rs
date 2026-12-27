@@ -2246,6 +2246,9 @@ impl Runtime {
         if crate::runtime_execution_delegation::supports(plugin, method) {
             return crate::runtime_execution_delegation::dispatch(ctx, method, args).await;
         }
+        if crate::runtime_agents::supports(plugin, method) {
+            return crate::runtime_agents::dispatch(ctx, method, args).await;
+        }
         if crate::runtime_workspace::supports(plugin, method) {
             return crate::runtime_workspace::dispatch(ctx, plugin, method, args).await;
         }

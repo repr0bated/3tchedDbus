@@ -5,7 +5,9 @@
 use super::plugin_scaffold_helpers::method_decl_from_schemars_with_output;
 use anyhow::Result;
 use async_trait::async_trait;
-use op_agents::recipes::{ExecutorDelegationRole, OperationBinding, RunBudget};
+use op_agents::recipes::{
+    ExecutorDelegationRole, JudgmentDelegation, OperationBinding, ProviderDelegation, RunBudget,
+};
 use op_state::{ApplyResult, Checkpoint, DiffMetadata, PluginCapabilities, StateDiff, StatePlugin};
 use op_state_store::{CapabilityDecl, PluginSchema, SideEffect};
 use schemars::JsonSchema;
@@ -68,8 +70,10 @@ pub struct BindExecutorInput {
     pub read_only: bool,
     #[schemars(length(min = 1, max = 256))]
     pub operations: Vec<OperationBinding>,
-    pub inference_operation: OperationBinding,
-    pub judgment_operation: OperationBinding,
+    #[serde(default)]
+    pub inference: Option<ProviderDelegation>,
+    #[serde(default)]
+    pub judgment: Option<JudgmentDelegation>,
     pub expires_unix_ms: i64,
     pub budget: RunBudget,
     pub disclose_result: bool,

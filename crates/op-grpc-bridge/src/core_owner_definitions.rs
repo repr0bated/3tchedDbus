@@ -195,7 +195,7 @@ impl PersistentCore {
             else {
                 return Ok(());
             };
-            if delta.domain != "workstacks" {
+            if delta.domain != "agents" {
                 return Ok(());
             }
             let Some((kind, id)) = delta
@@ -209,7 +209,7 @@ impl PersistentCore {
             let publication = publications
                 .iter()
                 .find(|publication| {
-                    publication.scope == entry.owner && publication.plugin_id == "workstacks"
+                    publication.scope == entry.owner && publication.plugin_id == "agents"
                 })
                 .context("definition delta has no original publication")?;
             self.validate_definition_delta(
@@ -298,7 +298,7 @@ impl PersistentCore {
             // retain only legacy namespace markers, never fabricated approval.
             for publication in publications
                 .iter()
-                .filter(|publication| publication.plugin_id == "workstacks")
+                .filter(|publication| publication.plugin_id == "agents")
             {
                 let StateScope::Private {
                     principal_id,
@@ -528,7 +528,7 @@ impl PersistentCore {
         };
         let key = format!("{kind}:{id}");
         ensure!(
-            delta.domain == "workstacks"
+            delta.domain == "agents"
                 && delta.key == key
                 && delta.revision == locator.revision
                 && delta.operation_id == locator.writer,
@@ -537,7 +537,7 @@ impl PersistentCore {
         let publication = publications
             .into_iter()
             .find(|publication| {
-                publication.scope == source_scope && publication.plugin_id == "workstacks"
+                publication.scope == source_scope && publication.plugin_id == "agents"
             })
             .context("original owner definition publication absent")?;
         let mut state = publication
@@ -606,14 +606,14 @@ impl PersistentCore {
             let state = publications
                 .into_iter()
                 .find(|publication| {
-                    publication.scope == source_scope && publication.plugin_id == "workstacks"
+                    publication.scope == source_scope && publication.plugin_id == "agents"
                 })
                 .and_then(|publication| publication.state)
                 .context("original immutable version state absent")?;
             (version_delta, state)
         };
         ensure!(
-            version_delta.domain == "workstacks"
+            version_delta.domain == "agents"
                 && version_delta.key == key
                 && version_delta.operation_id == creator
                 && version_delta
@@ -965,7 +965,7 @@ impl BridgeCore {
             anyhow::bail!("private native definition owner required");
         };
         selector(&principal_id, project, kind, id)?;
-        let schema = owner.pin(&self.inner.catalog, "workstacks", &schema_hash)?;
+        let schema = owner.pin(&self.inner.catalog, "agents", &schema_hash)?;
         ensure!(
             schema
                 .methods
@@ -1018,7 +1018,7 @@ impl BridgeCore {
         });
         Ok(OrchestrationWriter {
             operation: operation.clone(),
-            domain: "workstacks".into(),
+            domain: "agents".into(),
             key: format!("{kind}:{id}"),
             definition_guard: Some(guard),
         })
