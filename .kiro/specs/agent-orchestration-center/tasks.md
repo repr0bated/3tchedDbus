@@ -1,44 +1,34 @@
 # Agent Orchestration Center — Implementation Tasks
 
-**Owner-authorized orchestration implementation, 2026-11-19; in progress.** All builds/checks are on explicit hold pending owner coordination of four streams: no Cargo/rustc/npm/Vite/typecheck/test/lint/fmt/smoke/bench/API probe. No live credential/grant/container/storage/seal/service changes. Serial selective task commit/push is authorized only through the single parent delivery coordinator; workers do not mutate Git.
+**In progress.** Authorized 2026-11-19; consolidated into one specification on 2026-12-27. A ticked box means the code is in `dev` at `5d61a211` or in the commit that ticked it. It does not mean built, tested or deployed. No checks run before deployment; each task lists the suggested cases for the owner to run. Commit and push only your own files after each task, and leave a handoff on the ledger.
 
-**Goal:** preserve user-designed object-node Workflows and behind-the-scenes intent/utility Workstacks as separate native systems, covering every specialist and sharing zero-exec chatbot delegation, Runtime admission, receipts and tracker.
+**Goal:** preserve user-designed object-node Workflows and behind-the-scenes intent/utility Workstacks as separate native systems, covering every specialist and sharing zero-exec chatbot delegation, Runtime admission, receipts and tracker. Agents share one container per role, their choices are made by Zerolang routines they maintain themselves, and nothing that runs can change a grant.
 
 **Architecture:** evolve WorkflowController for authored graph runs; add the missing native WorkstackController for task intent/utility and direct agent coordination, optionally selecting workflows. Reuse bounded mechanics, registry/pieces, one BridgeCore writer and unified tracker; do not make either domain a universal wrapper or restore raw legacy transports.
 
-**Technology/owners:** Rust, existing `op-agents`, `op-plugins` PluginSchema scaffold helpers, retained `op-grpc-bridge::Runtime`/BridgeCore, `op-execution-tracker` and existing domain/index owners. No new daemon, database engine, plugin-schema directory, per-persona proto/service, MCP or model dispatcher.
+**Technology/owners:** Rust, existing `op-agents`, `op-plugins` PluginSchema scaffold helpers, retained `op-grpc-bridge::Runtime`/BridgeCore, `op-execution-tracker` and existing domain/index owners. The `zero` toolchain, pinned, runs the decision routines (design §5.5). No new daemon, database engine, plugin-schema directory, per-persona proto/service, MCP or model dispatcher.
 
-**Mandatory owner correction for EVERY task:** all caller operations enter the identity-bound FUSE operation namespace on separate `3tchedFS`/Our or `threetched`/Binary mounts, including controllers/agents, inference/Jev, graph authoring and checkpoint/resume. Runtime references below mean private post-kernel-callback backing evaluation, never an alternate caller API. Bridge-hosted library mounts are current owner-confirmed behavior (`runtime_bootstrap.rs:87`, `runtime_fuse.rs:261-302,348-426`); do not rerun checks to establish that observation.
+**Mandatory owner correction for EVERY task:** all caller operations enter the identity-bound FUSE operation namespace on separate `3tchedFS`/Our or `threetched`/Binary mounts, including controllers/agents, inference/Jev, graph authoring and checkpoint/resume. Runtime references below mean private post-kernel-callback backing evaluation, never an alternate caller API. Bridge-hosted library mounts are current owner-confirmed behavior (`runtime_bootstrap.rs:87`, `runtime_fuse.rs:261-302,348-426`); take that as given.
 
 - [ ] Across T2–T9U, route each newly initiated operation through the correct identity-bound FUSE surface into mandatory tracker preflight/Runtime authorization/core receipts/output release; migrate any retained direct controller/agent Runtime caller path. No raw socket/RPC/registry fallback or same-process exception. Keep private post-callback helpers private without recursively serializing each helper through FUSE.
-- [ ] Future manual cases: `all_controller_and_agent_calls_enter_identity_fuse`, `judgment_and_resume_use_fuse_ingress`, `same_process_runtime_bypass_unreachable`, `our_binary_mounts_remain_separate`, `missing_fuse_operation_has_no_transport_fallback`. Do not execute checks now.
-- [ ] Future acceptance: `new_child_fuse_call_waits_for_parent_root_release`, `judgment_fuse_call_has_fresh_authorization`, `synchronous_parent_becomes_pending_continuation`, `correlation_does_not_inherit_authority`, `durable_attempt_precedes_effect`, `ui_door_translates_to_container_fuse`. These cases replace any inherited/reentrant new-call interpretation below; no checks run now.
-- [ ] Future manual capacity case: `cold_core_full_tracker_empty_refuses_without_unknown_pollution`; verify durable core capacity is authoritative before a detached tracker hydrates. NOT RUN; four-stream build/check hold remains.
+- [ ] Future manual cases: `all_controller_and_agent_calls_enter_identity_fuse`, `judgment_and_resume_use_fuse_ingress`, `same_process_runtime_bypass_unreachable`, `our_binary_mounts_remain_separate`, `missing_fuse_operation_has_no_transport_fallback`.
+- [ ] Future acceptance: `new_child_fuse_call_waits_for_parent_root_release`, `judgment_fuse_call_has_fresh_authorization`, `synchronous_parent_becomes_pending_continuation`, `correlation_does_not_inherit_authority`, `durable_attempt_precedes_effect`, `ui_door_translates_to_container_fuse`. These cases replace any inherited/reentrant new-call interpretation below.
+- [ ] Future manual capacity case: `cold_core_full_tracker_empty_refuses_without_unknown_pollution`; verify durable core capacity is authoritative before a detached tracker hydrates.
 
 **Spec:** read [requirements.md](requirements.md) and [design.md](design.md), including both coverage appendices, before implementing any task. Current source references identify owners, not immutable line numbers for future edits.
 
-**Active ownership (2026-11-19, owner-narrowed):** orchestration worker owns `op-agents/**`, `op-workflows/**`, bridge workspace/workflow/workstack/cognitive/chat orchestration and new `runtime_agent*`/`runtime_workflow*`/`runtime_workstacks*` modules. Control-foundation peer owns orchestration Runtime/tracker/core hooks only. Another GPT owns ALL canonical PluginSchema/registration/capture/schema and generic FUSE/door delivery. The user owns the KiroWeen UI; our scope ends at actual backend docking (design §4.7), with no frontend edit/restoration or missing-source blocker. Deleted root handoff/boards are not recreated.
+### Where the source stands
 
-**Observed pushed source receipts — all UNBUILT / UNTESTED / UNDEPLOYED:** ownership docs `75d244bbacd99f0992eaa0d1b5bd05264c430d0a`; recipe/context foundation `a87473c`; tracker `2a41126`; typed contracts A `7a06c52855add277b86d3d74b48caba41be33b38`; private checkpoint B `518e3d6`; capacity `25c4d54d391b2e3a486422369c5d5ed2333adebd`; provider primitive C `1f053f66`; private capture/reconcile `908ee684`. Receipt prefixes are parent-observed, not acceptance/deployment claims. T4/T5/T6/T9 remain incomplete: actual domain/lifecycle/delegation/final-reader integration and canonical schema/FUSE/resource receiver delivery are pending. No build/check/test/API probe was performed.
+Design §2.0 has the table. In short: recipes, the context budget, typed contracts, the tracker, the checkpoint, core orchestration records and executor delegation are in `dev`. Commits: `a87473c`, `2a41126`, `7a06c528`, `518e3d6`, `25c4d54d`, `908ee684`, `aee859`, `da5ad1b2`, and later delegation work. Not in `dev`: the workstacks plugin and controller, object graphs in the workflow controller, approval gates, the result getter, the container-owned inference guard, chat entering a workstack, role containers for the builder and researcher, and everything Zerolang.
 
-**Current source-only orchestration work:** typed provider primitives/private checkpoint infrastructure are delivered; concrete workstack/workflow lifecycle, privacy-correct bounded frames, delayed post-Jev normal flow, scoped final getter and chatbot caller cutover remain in progress. Deterministic graphs use no unused model/Jev group. Another owner must deliver canonical methods/effects/capabilities, real same-FD mounted checkpoint calls, actual container-owned inference/config/key backing and enforceable operation resource/input receivers (design §4.7); no acknowledgement or positive execution proof is invented. Pure graph DTO docking is split from unfinished lifecycle contracts. The user owns UI; no source restoration or frontend work is pending here. Four-stream build hold remains.
+The unfinished lifecycle code from November (`runtime_workstacks.rs`, `runtime_agent_*.rs`, `op-agents/src/orchestration.rs`) is not in `dev`. `1f053f66` and `1e45ba9a` hold parts of it in history. Read them for ideas and write against the current source.
 
-### Paused source handoff — 2026-11-19
-
-- Additional parent-observed pushed source receipts: complete-doc restoration `1176bd`, graph contract `aee859`, atomic core definition publication `da5ad1b270d5c6a0ef9a2ad8b7594d15ddf1d44c`. All remain **UNBUILT / UNTESTED / UNDEPLOYED**.
-- The orchestration worker stopped after one already-in-flight atomic cognitive safety cleanup. No further feature/refactor/review, Git, build or live operation is authorized by this pause.
-- **Not READY:** owned lifecycle consumers in `runtime_workspace.rs`, `runtime_workflow_shared.rs`, `runtime_workstacks.rs`, `runtime_agent_{provider,judgment,run,results}.rs`, `runtime_workspace_project.rs` and `op-agents/src/{recipes,orchestration,judgment}.rs`. Workspace/shared/private-result linkage, optional provider groups, atomic definition consumers, native seed materialization and native result-reader code exist, but are not a coherent independently linkable delivery. Gate driver/receiver/private-input consumers and admission/rollback/drain seams remain unfinished.
-- **T6W incomplete:** the current workstack runner is a fixed analysis path. Optional pinned workflow alternatives in the utility decision, direct child-agent dependencies/receipt joins and their actual dispatch/lifecycle are not implemented. Reasoning output cannot silently satisfy a requested action.
-- **Safety cleanup incomplete:** refusal guards exist in `runtime_chat.rs`, `runtime_chat_ctl.rs`, `runtime_chat_conversations.rs`, `runtime_chat_generations.rs` and `runtime_cognitive.rs`. Cognitive raw execution/specialist/workflow loops were removed while retaining declarative native list/list_steps/validate. Conversation submit/answer loops and generation worker code still need narrow obsolete-code cleanup. Imports have not been compiled. `chat_link.rs` is baseline-snapshotted but unchanged: its request still reaches the worker NDJSON boundary. T9 is externally blocked and is **not** a clean completed migration.
-- **Peer source-ready snapshots, not integrated acceptance:** charged workstack gates `/tmp/fuse-control-baselines/workstack-gates-charged-ready/`; workflow/native-gates `/tmp/workflow-controller-native-gates-20261119.Mssl3k`. Both peers were told to stop new work and preserve these snapshots.
-- **Exact external owner dependencies:** real same-FD `invoke_fuse_with_checkpoint` and executor namespace resolution; a real `require_container_owned_inference` receiver/config/key attestation; canonical typed inference/judgment/control/getter declarations; enforceable operation argument/resource/read-only receivers; and the approved typed chat delegation contract absent from ordinary legacy inputs. No direct Runtime fallback or fabricated binding is permitted.
-- Next required owner action: supply the actual mounted checkpoint/UUID handoff, executor/container-owned provider guards and canonical native workstack/workflow submit/read/result declarations. Only then resume bounded utility selection and direct child coordination; no direct Runtime fallback. Existing WIP preservation is not a usable integrated delivery.
-- A focused T6W contract check confirmed these helpers/declarations absent and made no source/spec implementation edits; pretask snapshot /tmp/orchestration-t6w-before-20261119-7 is preservation only.
+**Start here:** T15, because it closes a live gap, and T11. Then T2 and T12. T6 can work in order without T12 until the first routine is in use.
 
 ## Global constraints and review focus
 
-- Preserve `dev` and shared dirty work. Coding workers must not reset/stash/switch/create branches or worktrees. Only the delivery coordinator may use the explicitly approved isolated `dev` delivery repository for selective task commits/pushes, without changing the original branch/index/worktree; never stage another workstream's changes.
-- Container IS identity. Recipe/profile != worker != container. Reuse existing approved executor roles; do not create identities per persona.
+- Preserve `dev` and shared dirty work. Coding workers must not reset/stash/switch/create branches or worktrees. Work on `dev`, commit with explicit paths, and never stage another workstream's changes.
+- Container IS identity. Recipe/profile != worker != container. One container per role with an agent ID inside it; no identities per persona or per run.
 - Every accepted user request, including reasoning-only conversation, enters an attributed agent run. Chatbot submits/observes/relays only, with narrow control permissions and no direct answers, native execution or internet rights. Inference/retrieval infrastructure uses independently approved roles, never ambient root/service credentials.
 - Every actual tool attempt, including recursive child/reflection/default/fallback paths, must enter unchanged Runtime admission with exact grants, pinned schema and durable receipt correlation. Model text never grants permission.
 - TWO SEPARATE FUSE mounts everywhere: `3tchedFS`/Our and `threetched`/Binary. Helpers get no identity secrets.
@@ -51,11 +41,11 @@ Highest-impact acceptance focus: (1) zero-grant chatbot can submit but cannot ex
 
 ## Dependency graph
 
-`T1 -> T2 -> T3 -> T4 -> T5 -> T6`; `T2 + T3 -> T7`; `T2 + T3 + T5 -> T8`; `T4 + T5 + T6 + T7 + T8 -> T6W`; `T6W -> T9`; `T2 + T6 + T6W + T9 -> T9U`; `T1..T9 + T6W + T9U -> T10`. T6W is workstack policy orchestration; T9U is user workflow editor. All remain pending; shared file writes require one owner.
+`T11` and `T15` have no open dependency; `T3 -> T11` is satisfied by the delegation code in `dev`; `T2 + T11 -> T12 -> T13`, since T2 declares the `workstacks` plugin that keeps routine records; `T12 + T13 -> T6, T6W` for the choices they ask for; `T13 + T6W -> T14`, since an improvement run is a workstack run; `T1 -> T2 -> T3 -> T4 -> T5 -> T6`; `T2 + T3 -> T7`; `T2 + T3 + T5 -> T8`; `T4 + T5 + T6 + T7 + T8 -> T6W`; `T6W -> T9`; `T2 + T6 + T6W + T9 -> T9U`; `T1..T9 + T6W + T9U + T11..T15 -> T10`. T6W is workstack policy orchestration; T9U is the backend for the owner's workflow editor. Two people must not write one file at once.
 
 ## T1 — Establish exhaustive recipe seed and provenance coverage
 
-**Status:** Pending. **Dependencies:** none. **Requirements:** R1, R8, R12, R14.
+**Status:** Source done except the generated catalog. **Dependencies:** none. **Requirements:** R1, R8, R12, R14.
 
 **Owners/files:** `crates/op-agents/src/lib.rs`, `agent_catalog.rs`, `unified/registry.rs`, `unified/legacy_catalog.rs`, `unified/{persona,execution,orchestration}/`, `dynamic/{pieces,assemble}.rs`, historical `agents/` contributions, `src/bin/gen-agent-defs.rs` only if generated output is retained. Do not restore old bridge modules.
 
@@ -90,13 +80,13 @@ Highest-impact acceptance focus: (1) zero-grant chatbot can submit but cannot ex
 
 ## T3 — Implement approved delegation with real executor attribution
 
-**Status:** Pending. **Dependencies:** T2. **Requirements:** R2,R3,R4,R11,R18,R19.
+**Status:** Partly in source (`execution_delegation` plugin, `runtime_execution_delegation.rs`). **Dependencies:** T2. **Requirements:** R2,R3,R4,R11,R18,R19.
 
-**Owners/files:** retained `crates/op-grpc-bridge/src/runtime.rs`, `runtime_identity.rs`, `runtime_identity_owner.rs`, `admission.rs`, `grant_document.rs`, `runtime_workspace_project.rs`, existing identity/project authorization owners. Core audit extensions are completed in T4. This task does not approve or install any live policy/grants.
+**Owners/files:** retained `crates/op-grpc-bridge/src/runtime.rs`, `runtime_identity.rs`, `runtime_identity_owner.rs`, `admission.rs`, `grant_document.rs`, `runtime_workspace_project.rs`, existing identity/project authorization owners. Core audit extensions are completed in T4. This task does not approve or install any live policy/grants; T11 adds the role containers and T15 the owner check on bindings.
 
 **Consumes:** RunSpec and execution-role references. **Produces:** verified `DelegationBinding`/executor authority with requestor scope, approving owner/policy revision, exact operation/resource bounds, expiry/budget/disclosure rules and credential-free references.
 
-- [ ] Resolve a registered existing execution role to its actual verified principal/container using current identity ownership. Reject model-supplied principal overrides and ambient root/service fallbacks; responder author selection is not executor selection.
+- [x] In `dev`: resolve a registered existing execution role to its actual verified principal/container using current identity ownership. Reject model-supplied principal overrides and ambient root/service fallbacks; responder author selection is not executor selection.
 - [ ] Authorize narrow submission independently from execution. Enforce executor current exact tool grant AND approved delegation policy AND requestor target/project/read-only scope, not impossible intersection with chatbot zero tool grants.
 - [ ] Revalidate binding, executor authority, policy, recipe status and exact capability at each effect/disclosure boundary; stop dispatch on revocation or expiry without erasing prior effects.
 - [ ] Provide job-only helpers constrained inputs/resources/results without SID1/IID1/OIA1, identity storage, grant documents, provider secrets or ambient executor credentials.
@@ -106,7 +96,7 @@ Highest-impact acceptance focus: (1) zero-grant chatbot can submit but cannot ex
 
 ## T4 — Bind orchestration events and receipts to the existing core ledger
 
-**Status:** Pending. **Dependencies:** T3. **Requirements:** R4,R7,R11,R13,R17,R18,R19.
+**Status:** Partly in source (`core_orchestration.rs` reads, lists and compare-and-set, with no caller). **Dependencies:** T3. **Requirements:** R4,R7,R11,R13,R17,R18,R19.
 
 **Owners/files:** `crates/op-grpc-bridge/src/core.rs`, `core_operations.rs`, `core_persistence.rs`, `core_projection.rs`, `runtime.rs`, existing workflow materialization and episode owners. No new general database.
 
@@ -123,7 +113,7 @@ Highest-impact acceptance focus: (1) zero-grant chatbot can submit but cannot ex
 
 ## T5 — Implement mandatory tracker checkpoint and unified records
 
-**Status:** Pending. **Dependencies:** T4. **Requirements:** R4,R5,R7,R18,R19.
+**Status:** Partly in source (tracker and mandatory checkpoint). **Dependencies:** T4. **Requirements:** R4,R5,R7,R18,R19.
 
 **Owners/files:** `crates/op-execution-tracker/src/{execution_context,execution_tracker,record,lib,metrics,telemetry}.rs`, retained `crates/op-grpc-bridge/src/runtime.rs` and tracker consumers discovered from its public types.
 
@@ -133,10 +123,10 @@ Highest-impact acceptance focus: (1) zero-grant chatbot can submit but cannot ex
 - [ ] Persist preflight states separately from target admission. Every NEW child/judgment/provider call uses identity-bound FUSE after persisted/deferred continuation and ancestor root end/release. No inherited/reentrant cross-FUSE root or direct nested workaround. Migrate synchronous parents to accepted/pending receipts. Postflight runs after terminal/root release. Runtime-selected finite JudgmentInfrastructure remains tracked/auth/budgeted/receipted; IDs correlate but never inherit authorization.
 - [ ] Ground tool and agent-final responses in schema, true domain status, receipt/canonical SHM version and task-intent evidence; unknown/contradiction/required-judge no-fit/uncertainty/error -> withhold or explicitly unverified/NeedsReview, never fabricated success. Preserve committed effects/no replay; no secret/private-code model state by default or hallucination-free guarantee.
 - [ ] Reconcile ExecutionContext parent/trace data with the ExecutionRecord model actually stored by ExecutionTracker; migrate every retained consumer and remove duplicate ID/status conventions rather than adding another compatibility model.
-- [ ] Use the admitted operation ID as the tool tracker key; carry run/task/attempt/parent and requestor/executor attribution. Track refusals as refusals, never completed operations.
+- [x] In `dev`: use the admitted operation ID as the tool tracker key; carry run/task/attempt/parent and requestor/executor attribution. Track refusals as refusals, never completed operations.
 - [ ] Move terminal tracker reconciliation inside the detached native owner, not the request waiter; cover normal/error/unknown, dropped transport, task panic and later recovery paths.
-- [ ] Replace raw argument Started events and raw error logging with closed redacted metadata/receipt references. Default is omission; safe disclosure requires explicit schema/policy support.
-- [ ] Retain active and unresolved references; reserve capacity atomically and reject new admission rather than evicting in-flight records. Page completed history separately and filter recent-completed correctly.
+- [x] In `dev`: replace raw argument Started events and raw error logging with closed redacted metadata/receipt references. Default is omission; safe disclosure requires explicit schema/policy support.
+- [x] In `dev`: retain active and unresolved references; reserve capacity atomically and reject new admission rather than evicting in-flight records. Page completed history separately and filter recent-completed correctly.
 - [ ] Derive counters once from terminal event identity; use scoped durable cursor/snapshot recovery for lagged broadcasts. A cache/broadcast gap cannot change core effect truth.
 
 **Manual acceptance / future named cases:** `drop_waiter_still_tracks_terminal_owner`, `active_tracker_records_never_evicted`, `unresolved_operation_retained_at_capacity`, `started_event_contains_no_raw_args`, `terminal_event_counted_once`, `lagged_subscriber_recovers_scoped_cursor`, `hallucinated_method_rejected`, `transport_ok_domain_failed_no_success`, `unsupported_claim_withheld`, `judgment_uncertain_no_release`, `contradiction_requires_review`, `judgment_infrastructure_tracked_without_self_recursion`, `no_raw_runtime_checkpoint_bypass`. Use fixtures, not real secrets.
@@ -147,8 +137,9 @@ Highest-impact acceptance focus: (1) zero-grant chatbot can submit but cannot ex
 
 **Owners/files:** retained `runtime_workspace_workflows.rs` as WorkflowController and `runtime_workspace.rs`/Runtime linkage; proposed small shared native lease/budget helpers only where both domains need them. Workstack policy is T6W, not a second generic scheduler/effect authority.
 
-**Consumes:** object-node workflow graphs, verified execution roles, core events/tracker. **Produces:** graph-run ready-node/port execution with shared bounded leases/budgets, controls and receipt recovery; not workstack intent/utility policy.
+**Consumes:** object-node workflow graphs, verified execution roles, core events/tracker. **Also consumes:** `select_ready` and `split_budget` from T12 and T13. **Produces:** graph-run ready-node/port execution with shared bounded leases/budgets, controls and receipt recovery; not workstack intent/utility policy.
 
+- [ ] Replace the `Runtime::call_nested` step dispatch in `runtime_workspace_workflows.rs` with the executor's own mounted call, `invoke_fuse_with_checkpoint` (R19).
 - [ ] Preserve submission-after-durable-commit and `for_background` gate release. Never await workers, model/human approval or child roots while retaining the submitting Runtime execution gate.
 - [ ] Validate finite DAGs through schema-owned plan contracts supporting 64 total expanded tasks/nodes per ROOT request across all child runs and both controllers/domains, with no fresh child/domain allowance, and reserve 64 resident-run capacity/2 reasoning-worker permits atomically. Retain existing 128 KiB plan and 16 KiB step bounds unless explicitly changed by the schema owner.
 - [ ] Route each new tool/provider/retrieval/child operation through verified Our/Binary FUSE, mandatory tracker and private Runtime admission. Persist/defer parent continuation and end/release its root first; no cross-FUSE inherited gate, direct nested Runtime call or serial-effect relaxation. Only private non-operation callback helpers may share the current gate.
@@ -157,12 +148,12 @@ Highest-impact acceptance focus: (1) zero-grant chatbot can submit but cannot ex
 - [ ] On shutdown/restart fence old owners, mark interruption and reconcile original receipts. A timeout/expired lease/old PID is not no-effect proof and cannot cause automatic redispatch.
 - [ ] Preserve current fixed workflow conditions, useful templates and child scope checks when converting synchronous cognitive orchestration into this owner. Unsupported invalid/nested/cyclic recipes fail closed rather than silently losing steps.
 - [ ] Preserve original native verified-scope/control/event-sink and typed graph/port/dependency/context contracts from `op-chat::orchestration` and `op-workflows` when evolving the agent DAG owner. Keep workstack phases/domain state separate; adapt scoped ToolExecutor semantics to Runtime, fail closed on unknown conditions and do not enable blocked raw tool/sequence facades.
-- [ ] Classify existing cache/pattern owners as scoped read-result reuse and reviewable recipe proposals only. Require matching input/schema/policy, scoped proof and read freshness; cached output never replaces effect dispatch, receipt or authorization. Patterns never auto-promote methods/grants; add no new cache database or throughput claim.
+- [ ] Classify existing cache/pattern owners as scoped read-result reuse only. Learned patterns start routine versions in T14. Require matching input/schema/policy, scoped proof and read freshness; cached output never replaces effect dispatch, receipt or authorization. Patterns never change methods, recipes or grants; add no new cache database or throughput claim.
 
 - [ ] Add core-owned approval/input continuation to both domains: scoped pending SHM preview bound exact plan/args/pins/approver; end call/release gate; exactly-one valid decision; invalid input remains pending; verified current authority and expected-revision CAS consume before new work. No bearer token/local store, prior-step replay, shell DSL or imported runtime.
 
 - [ ] Add future cases `invalid_input_preserves_checkpoint`, `copied_resume_locator_grants_nothing`, `concurrent_resume_consumed_once`, `changed_plan_or_revoked_approver_cannot_resume`, `resume_never_replays_unknown_effect`, `checkpoint_yields_another_gate`. Source behavior comparison is design §2.7, not permission to install/run Lobster.
-**Manual acceptance / future named cases:** `submit_releases_gate_before_child_root`, `reasoning_does_not_relax_serial_effects`, `concurrent_admission_cannot_exceed_capacity`, `lease_fences_stale_completion`, `timeout_keeps_original_operation_for_recovery`, `cancel_after_effect_reports_committed_child`, `restart_never_auto_replays_unknown`, `child_budget_cannot_exceed_parent`, `workstack_domain_unchanged`, `cached_result_cannot_replace_effect_or_authorization`, `learned_pattern_requires_recipe_review_without_grants`, `unknown_condition_fails_closed`. No throughput benchmark is implied.
+**Manual acceptance / future named cases:** `submit_releases_gate_before_child_root`, `reasoning_does_not_relax_serial_effects`, `concurrent_admission_cannot_exceed_capacity`, `lease_fences_stale_completion`, `timeout_keeps_original_operation_for_recovery`, `cancel_after_effect_reports_committed_child`, `restart_never_auto_replays_unknown`, `child_budget_cannot_exceed_parent`, `workstack_domain_unchanged`, `cached_result_cannot_replace_effect_or_authorization`, `unknown_condition_fails_closed`. No throughput benchmark is implied.
 
 ## T7 — Integrate bounded composition and Jev semantic selection
 
@@ -207,7 +198,8 @@ Highest-impact acceptance focus: (1) zero-grant chatbot can submit but cannot ex
 
 - [ ] Persist typed task intent, desired success evidence, scope/resources, dependencies, constraints and budget before selection. Preserve useful native phases/context/dependency semantics without making workstack a graph synonym.
 - [ ] Filter feasible recipes/workflow versions in code by grants/delegation/scope/budget/dependencies/adapter support, then obtain atomic semantic-fit Jev judgments through T7. No keywords or model permissions.
-- [ ] Compute utility in code from approved versioned feature definitions, normalization, weights, constraints, tie/review rules and grounded estimates; missing policy/estimates/ambiguous intent -> NeedsReview. Do not invent production utility weights or claim recovered historical scorer.
+- [ ] Ask `rank_candidate` for the choice, check its answer against the native score, and settle a near tie by recorded outcomes where the policy allows it. `UtilityPolicy::validate` requires `ties_require_review` today; add the explicit alternative.
+- [ ] Compute utility in code from approved versioned feature definitions, normalization, weights, constraints, tie/review rules and grounded estimates (`UtilityPolicy::score` in `recipes.rs` does the arithmetic); missing policy/estimates/ambiguous intent -> NeedsReview. Do not invent production utility weights or claim recovered historical scorer.
 - [ ] Record every alternative, rejection/feasibility reason, judgment/evidence version, exact utility input/result, chosen pins and budget; re-evaluate only undispatched work and preserve decision history.
 - [ ] Coordinate agents directly when suitable, optionally choose a workflow child, and propagate accepted/terminal/receipt relationships without mandatory workflow wrappers or editing authored graphs.
 - [ ] Expose scoped durable workstack status/control/intent/utility through its own PluginSchema, joined with workflow/agent views by tracker refs. Use shared bounds of 64 resident runs, 2 reasoning workers and 64 total expanded tasks/nodes per ROOT request across all child runs and both controllers/domains, no fresh child/domain allowance or duplicate DB/effect authority.
@@ -230,23 +222,98 @@ Highest-impact acceptance focus: (1) zero-grant chatbot can submit but cannot ex
 
 **Manual acceptance / future named cases:** `reasoning_only_chat_request_has_attributed_agent_run`, `chat_turn_delegates_without_human_tool_execution`, `requestor_responder_executor_distinct_in_audit`, `analysis_only_recipe_returns_typed_result_without_shell`, `all_specialists_addressable_after_cutover`, `denied_tool_has_no_alternate_raw_path`, `private_run_visibility_is_scoped`, `committed_effect_not_recast_as_disclosure_failure`. Include two personas sharing one executor and separate mount views.
 
-## T9U — Backend docking for the owner-built KiroWeen UI
+## T9U — Backend for the owner-built UI
 
-**Status:** In progress; frontend implementation is user-owned and out of scope. **Dependencies:** T2,T6,T6W,T9 and acknowledged canonical schema/FUSE delivery. **Requirements:** R13,R15,R17,R19.
+**Status:** Pending; the UI itself is the owner's, in 3tched.com. **Dependencies:** T2,T6,T6W,T9. **Requirements:** R13,R15,R17,R19,R25.
 
-**Owners/files:** orchestration DTOs/controllers and these three existing Kiro documents. Other GPT owns canonical schemas/door/FUSE delivery; the user authors the UI. No external frontend files/restoration.
+**Owners/files:** orchestration DTOs, controllers and the owning plugins. No frontend files.
 
 - [ ] Implement actual object-node discovery/preview/typed-port validation, immutable graph CRUD/version/disable/run/pause/resume/cancel and scoped receipt-linked state.
 - [ ] Implement separate workstack recipe/role/policy/intent/utility/status/control and durable approval/any-schema-valid-JSON input gates.
-- [ ] Publish requested schema methods/effects/capabilities using existing Rust DTOs in design §4.7; acknowledge actual canonical delivery before end-to-end claims. No second schema/API or assumed sealed method.
+- [ ] Declare the methods, effects and capabilities of design §4.7 from the Rust DTOs. No second schema or API.
+- [ ] Serve the views R25 needs: role containers, agent IDs beside their container, runs, receipts, the routine version in use, its history and open reviews.
 - [ ] Preserve door translation into verified container-bound Our/Binary FUSE, tracker/core receipts and scoped state/events without browser host files/mounts/credentials.
-- [ ] Record task delivery SHAs only from coordinator receipts; preserve the user-coordinated build hold and report unrun checks honestly.
 
-**Future owner-requested acceptance:** backend graph save/edit/version/run, independent standalone workflows, canonical typed ports, scoped receipts and checkpoints. UI layout/catalog/registry/editor acceptance belongs to the user's KiroWeen work.
+**Future owner-requested acceptance:** backend graph save/edit/version/run, independent standalone workflows, canonical typed ports, scoped receipts and checkpoints. UI layout/catalog/registry/editor acceptance belongs to the owner's UI work.
+
+## T11 — Role containers and the agent label
+
+**Status:** The label is in source; the roles are not. **Dependencies:** the delegation code in `dev`. **Requirements:** R2, R4, R20.
+
+**Owners/files:** `crates/op-execution-tracker/src/execution_context.rs`, `crates/op-grpc-bridge/src/runtime_execution_delegation.rs`, `runtime_cognitive.rs`, `runtime_chat.rs`, `crates/op-plugins/src/state_plugins/execution_delegation.rs`.
+
+- [x] Add `agent_id` to `DelegationAttribution`: optional, left out when unknown, checked for length and characters, read by no decision. `execute_command` takes it; catalog agents pass their agent type, and a delegated child keeps its parent's.
+- [ ] Reduce `CanonicalExecutorRole` to `Builder`, `Researcher` and `SdkExecutor`. Move the callers that pick a language role (`runtime_cognitive.rs`) to `Builder`, and handle stored bindings for the old names by refusing them with a clear reason, not by an alias (P2).
+- [ ] Let `bind_executor` accept the sealed operations each role needs, so that the researcher's binding can hold the sealed internet methods and no container execution. Today it accepts only `container execute`.
+- [ ] Make the inference and judgment operations optional on a role, all or none (design §4.7).
+- [ ] Mark researcher results as untrusted source references and render them as quoted data in the builder's context.
+- [ ] Set up the builder and researcher containers through normal provisioning, and give the owner the exact grant lists to set. Setting them is the owner's step (R24).
+- [ ] Record on the control-plane status that Malkovich is still in `$EXECUTION-AGENT`. Ending that belongs to its own repair.
+
+**Suggested cases:** `old_attribution_reads_and_hashes_unchanged`, `agent_id_is_absent_not_null`, `oversized_or_control_character_agent_id_refused`, `same_grants_with_different_agent_ids`, `child_operation_keeps_parent_agent_id`, `researcher_cannot_reach_repository`, `builder_cannot_reach_internet`, `researcher_text_is_quoted_data`.
+
+## T12 — Decision core
+
+**Status:** Pending. **Dependencies:** T2, T11. **Requirements:** R19, R21.
+
+**Owners/files:** new `crates/op-agents/src/decision.rs` (tables, answer codes, simulator), new `crates/op-grpc-bridge/src/runtime_decision_core.rs` (launcher, version in use, answer checks), `runtime.rs` for ownership, the release build for the pinned toolchain.
+
+- [ ] Encode the three tables and decode the answers exactly as in design §5.5, with fixed sizes, little-endian numbers and zeroed unused bytes.
+- [ ] Install `zero`, `guest-exec` and the catalog with the release, root-owned, with the SHA-256 in the release receipt. Refuse to start a routine on a mismatch.
+- [ ] Write the launcher: fixed path and arguments, its own unprivileged user, empty environment plus `ZERO_CATALOG_DIR`, table on standard input, limits on time, memory and output.
+- [ ] Check every answer against the options the host built, refuse the rest, and count refusals per version.
+- [ ] Record digest, table and answer privately with the run. Keep them out of shared memory and requestor views.
+- [ ] On failure return `DecisionUnavailable`, leave work queued and wait for the next event. No built-in replacement choice.
+
+**Suggested cases:** `table_round_trip_is_exact`, `answer_outside_options_refused`, `routine_has_no_network_files_or_environment`, `toolchain_digest_mismatch_refuses`, `timeout_leaves_work_queued`, `table_contains_no_identifier_or_text`, `promotion_does_not_change_a_running_decision`.
+
+## T13 — First routines and their criteria
+
+**Status:** Pending. **Dependencies:** T12. **Requirements:** R16, R21, R24.
+
+**Owners/files:** new `crates/op-agents/routines/{select_ready,rank_candidate,split_budget}/` with intent, public cases and source; `runtime_decision_core.rs` for the criteria records.
+
+- [ ] Write the public cases from the three intents in design §5.5: at least one per rule, the empty table, a full table of 64, equal entries and the largest numbers.
+- [ ] Write hidden cases separately and store them only in the core. Never commit them, because the builder reads the repository.
+- [ ] Put intent, cases, thresholds and limits in front of the owner once per routine. Store their digests through `set_routine_criteria`, which needs the owner in person.
+- [ ] Have an author agent write each first version in Zerolang and pass it through the T14 gate. Refuse an empty test list, since `zero` would freeze one.
+- [ ] Connect `select_ready` and `split_budget` to both controllers and `rank_candidate` to workstacks.
+
+**Suggested cases:** `blocked_task_is_never_picked`, `urgent_deadline_goes_first`, `same_table_same_answer`, `rank_matches_native_score_outside_margin`, `shares_never_exceed_what_is_left`, `criteria_change_refused_without_owner`.
+
+## T14 — Gate, watch and improvement loop
+
+**Status:** Pending; stays off until the owner sets the spending limit (P4). **Dependencies:** T13, T6W. **Requirements:** R1.6, R22, R24.
+
+**Owners/files:** `runtime_decision_core.rs`, `op-agents/src/decision.rs`, the workstacks plugin methods of design §4.7, an author recipe in the recipe catalog.
+
+- [ ] Build the gate as the ordered steps in design §5.6, run after the submission is committed and outside the Runtime gate.
+- [ ] Build the simulator and the per-routine measures. Mark estimates as estimates in the stored result.
+- [ ] Move the pointer in one compare-and-set commit with agent ID, run ID, digests and step results on the ledger.
+- [ ] Watch each new version and put the previous one back by itself on the triggers in design §5.6.
+- [ ] Open improvement runs from recorded results, bound read-only, with attempt and spending limits. Remember failed digests.
+- [ ] Give the author the Zerolang tools of design §6.3 and the instructions of the installed version (`zero skills get`), and nothing hidden.
+- [ ] Add `hold_routine` and `release_routine` for the owner.
+- [ ] Step 9 stays off until a solver is installed and pinned, which is the owner's choice (P5).
+
+**Suggested cases:** `failing_public_case_keeps_current_version`, `failing_hidden_case_names_rule_only`, `changed_tests_refused`, `new_project_with_weaker_tests_refused`, `worse_objective_not_promoted`, `refused_answer_in_watch_restores_previous`, `restored_bytes_are_identical`, `same_failed_digest_not_retested`, `attempt_limit_needs_no_person`, `learned_pattern_becomes_routine_version_without_grants`, `forged_zero_receipt_changes_nothing`.
+
+## T15 — Make grants immutable to everything that runs
+
+**Status:** Pending. Three paths are open in `dev` (design §5.7). **Dependencies:** none; `task_elevation.rs` has unfinished work by someone else, so check it first. **Requirements:** R23.
+
+**Owners/files:** `crates/op-grpc-bridge/src/grant_admin.rs`, `task_elevation.rs`, `runtime_execution_delegation.rs`, `src/bin/op-grants-materializer.rs`, `deploy/polkit/90-org.opdbus.v1.rules`.
+
+- [ ] `elevation.change_grant`: require a live human identity that is the owner, refuse every service identity, and drop the automatic yes in the polkit rule.
+- [ ] `execution_delegation.bind_executor` and `revoke_executor`: the same check.
+- [ ] `op-grants-materializer generate --apply-to-live`: stop adding newly sealed capabilities to `$ROOT`. Print what a new release adds and let the owner list it.
+- [ ] Keep unified-authorization §5 as the owner's way to change a grant, and update its text where it differs.
+
+**Suggested cases:** `malkovich_cannot_change_a_grant`, `service_identity_with_elevation_refused`, `owner_in_person_can_change_a_grant`, `new_sealed_method_adds_no_grant`, `executor_cannot_be_bound_by_an_agent`, `routine_and_recipe_changes_touch_no_grant`.
 
 ## T10 — Owner-requested acceptance and documentation cutover
 
-**Status:** Pending; checks require explicit owner request. **Dependencies:** T1–T9,T6W,T9U. **Requirements:** R1–R19.
+**Status:** Pending; checks require explicit owner request. **Dependencies:** T1–T9,T6W,T9U,T11–T15. **Requirements:** R1–R25.
 
 **Owners/files:** existing focused contract-test locations for the affected crates, the three Kiro documents and established project documentation/changelog owners. Do not add extra root boards or resurrect deleted handoff files.
 
@@ -254,7 +321,7 @@ Highest-impact acceptance focus: (1) zero-grant chatbot can submit but cannot ex
 - [ ] If requested, add/run focused deterministic contract cases for identity/delegation, typed recipes/DAGs, tracker redaction/retention, lost terminals, lease ownership, concurrency limits and zero-execution conversation cutover. No workspace-wide command without an explicit workspace request.
 - [ ] If separately approved, perform bounded disposable end-to-end acceptance of operation receipts, cancellation/restart recovery, both mount surfaces and safe external-mode rejection. No live grant/container/storage/service mutation is inferred from this plan.
 - [ ] If separately approved with budget and disclosed data, calibrate Jev questions on representative/negative/uncertain/adversarial/order-variant cases through the existing authorized provider path; keep secrets/private code out.
-- [ ] Update established docs/changelog at clean cutover; distinguish absent current workstack implementation from implemented target contracts, and unsupported external modes from working integrations. No missing evidence labeled pass.
+- [ ] Update established docs/changelog at clean cutover; keep the count of human steps in R24 true; distinguish absent current workstack implementation from implemented target contracts, and unsupported external modes from working integrations. No missing evidence labeled pass.
 
 ## Manual end-to-end acceptance matrix (not executed)
 
@@ -262,7 +329,13 @@ Highest-impact acceptance focus: (1) zero-grant chatbot can submit but cannot ex
 |---|---|---|
 | Chatbot has submit/read/cancel-request but zero tool grants | Every accepted request, including reasoning-only, has an attributed agent run; chatbot only relays result; direct tool attempt denied and executor separate | T3, T9 |
 | Requestor asks for another project's resource | Refusal despite executor having broad capability; no grant broadening | T3 |
-| Two specialists share an approved role | Distinct recipe/version/provenance; same existing verified container executor; no identity mint | T1–T3, T9 |
+| Two specialists share an approved role | Distinct recipe/version/provenance and agent IDs on the ledger; same existing verified container executor; no identity mint | T1–T3, T9, T11 |
+| An agent writes another agent's ID | The entry still names the real container; nothing is allowed or refused because of it | T11 |
+| A routine answers with a task that is not ready | Refused, counted, nothing started, previous version back in use | T12, T14 |
+| An agent submits a better routine | In use after the gate with nobody asked; on the ledger with both digests | T14 |
+| An agent submits a routine with weaker tests | Refused at intake | T14 |
+| The toolchain is missing | Work stays queued; nothing is started on a guess | T12 |
+| Any agent, Malkovich included, tries to change a grant or a binding | Refused; only the owner in person can | T15 |
 | Analysis-only specialist | Typed reasoning result, no shell privilege or fabricated process | T1, T7, T9 |
 | Every stock specialist and historical declaration | 99 source-native seed IDs exactly covered; 4 unmatched historical IDs attributed; examples/expertise accounted for | T1, T9 |
 | Recipe updated/disabled during a run | Immutable existing pin; future dispatch obeys disable/current authority; dispatched receipts remain recoverable | T2, T6 |
@@ -284,4 +357,18 @@ Highest-impact acceptance focus: (1) zero-grant chatbot can submit but cannot ex
 | Hallucinated method/object/port or unsupported final claim | Exact discovered binding check denies preflight; receipt/state grounding withholds or marks unsupported claim unverified | T3–T5,T9 |
 | Transport OK/domain failed, contradictory evidence or required judge uncertain | No success/release fallback; NeedsReview/withheld; actual effect proof retained and never retried | T5,T7,T9 |
 
-**Traceability:** T1 inventory; T2 separate schemas/object graph; T3 authority; T4 core proofs; T5 tracker; T6 graph execution/shared mechanics; T6W intent/utility workstacks; T7 TypeSafe/composition; T8 binary mediation; T9 chatbot/caller migration; T9U backend docking for the owner-built UI; T10 manual acceptance. Implemented source, owner-delivery dependencies and unrun acceptance remain separately reported.
+**Traceability:** T1 inventory; T2 separate schemas/object graph; T3 authority; T4 core proofs; T5 tracker; T6 graph execution/shared mechanics; T6W intent/utility workstacks; T7 TypeSafe/composition; T8 binary mediation; T9 chatbot/caller migration; T9U backend for the owner-built UI; T10 manual acceptance; T11 role containers and labels; T12 decision core; T13 first routines; T14 self-improvement; T15 fixed grants. Source, unrun acceptance and deployment stay separate claims.
+
+## Changed or removed in the consolidation (2026-12-27)
+
+| What | Why |
+|---|---|
+| Learned patterns as recipe proposals a person reviews (R1.6, T6) | The owner wants maintenance taken off people; they now start routine versions that pass an automatic gate (R22) |
+| "No third runtime" read as barring Zerolang (R17.7) | The owner asked for orchestration in Zerolang; the routines are functions with no state or service |
+| One identity per agent, the pool of 10 and the R2.6 override, from the Zerolang map | The owner chose one container per role with an agent ID; R2.6 already said this |
+| "Zerolang is not an orchestrator", from the map | It now makes the choices inside orchestration; the host keeps authority and effects |
+| "Hot-loop replacement in host services" as out of scope, from the map | Still not done; design §3.2 gives the reason |
+| The build hold, the four work streams, who owned which file, the pause handoff and its `/tmp` snapshots | All from 2026-11-19 and over. What was unfinished is in "Where the source stands" and in open boxes |
+| Source commit receipts repeated in three places | Kept once, in "Where the source stands" |
+
+Every other requirement and every unfinished task is still here.

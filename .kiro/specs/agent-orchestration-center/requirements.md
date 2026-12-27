@@ -2,16 +2,19 @@
 
 ## Status and scope
 
-**Owner-authorized orchestration implementation, 2026-11-19; in progress.** This workstream owns recipes/pieces, native workflow/workstack orchestration, delegation/caller cutover, tracker/core integration and backend docking contracts. Another GPT owns canonical PluginSchema/FUSE/schema delivery. The user owns the KiroWeen UI; no frontend edits or restoration belong here. Source is not build/deployment evidence. All builds/checks are on explicit hold pending owner coordination of four streams: no Cargo/rustc/npm/Vite/typecheck/test/lint/fmt/smoke/bench/API probe. No live credential/grant/container/storage/seal/service mutations. Serial selective task commit/push is authorized through the single parent delivery coordinator only.
+**This is the one specification for agent orchestration** (owner, 2026-12-27: "consolidate. there should be one spec"). It takes in what the Zerolang capability map held; that map is archived at `.archive/specs/zerolang-agent-orchestration/`. [design.md](design.md) says how each requirement is met and [tasks.md](tasks.md) records what is in source and what is left.
+
+Implementation was authorized on 2026-11-19 and is partly in `dev`. R20 to R25 were added on 2026-12-27 from the owner's words that day: one container per role with an agent ID inside it, orchestration done in Vercel Zerolang, FUSE as the only way in, agents that improve their own code with no person maintaining it, and grants that are set and immutable. Answers the owner has not given are written in as proposals and listed under [Proposed answers](#proposed-answers).
+
+Source, tests and deployment are three separate claims. This document proves none of them. No checks run before deployment; the owner runs tests, and the tasks list the suggested ones. The specification itself changes no live grant, credential, container, seal or service.
 
 The center coordinates TWO SEPARATE native systems: **Workflows**, user-authored object-node graphs, and **Workstacks**, behind-the-scenes task intent/utility orchestration selecting and coordinating agents. A workstack may choose a workflow as one task implementation, but neither system is a mandatory wrapper or synonym for the other. They share the agent registry/pieces, verified execution roles, Runtime admission, core receipts and tracker, not one universal policy scheduler. Reuse useful original 3tched design and safe threetched reasoning concepts without copying raw tool execution.
 
 **Owner correction — mandatory call ingress:** every caller operation uses its identity-bound FUSE `operations/<plugin>/<method>/call` namespace, including workstack/workflow/agent, inference/judgment, graph management and checkpoint/resume operations. The bridge hosts the upgraded FUSE library with TWO SEPARATE mounts, `3tchedFS`/Our and `threetched`/Binary. Runtime is private callback backing/admission, not an alternative same-process caller API. All later references to Runtime calls/admission mean this private post-FUSE checkpoint path, never permission to bypass FUSE or add a raw client/socket.
 
-**Current integration clarifications, 2026-11-19:** deterministic operation-only workflows SHALL NOT require unused inference/Jev groups, grants, routes or model budgets. Optional provider groups are coupled approved data; the actual pinned operation/semantic policy determines which are required. Inference is an external network/cost operation, never a harmless Read merely because state is unchanged. Its actual mounted receiver MUST prove container-owned or explicitly authorized identity-scoped provider/config/key backing; host read-only mirrors cannot execute it. A zero-tool chatbot may submit/read/cancel through its own narrow native admission; final-result readers are not impersonated as the source executor or required to hold provider rights. Final reasoning stays explicitly unverified rather than claiming factual proof.
+**Integration clarifications, 2026-11-19:** deterministic operation-only workflows SHALL NOT require unused inference/Jev groups, grants, routes or model budgets. Optional provider groups are coupled approved data; the actual pinned operation/semantic policy determines which are required. Inference is an external network/cost operation, never a harmless Read merely because state is unchanged. Its actual mounted receiver MUST prove container-owned or explicitly authorized identity-scoped provider/config/key backing; host read-only mirrors cannot execute it. A zero-tool chatbot may submit/read/cancel through its own narrow native admission; final-result readers are not impersonated as the source executor or required to hold provider rights. Final reasoning stays explicitly unverified rather than claiming factual proof.
 
-Private executor/Jev arguments, raw output and their content-derived hashes SHALL NOT enter requestor SHM/projection. Exact content bindings stay in the private native frame/core attempt. A pending `arguments_binding_id` is an opaque non-bearer UUID, never a content hash or authority. Loss of a private original response frame requires `NeedsReview`, not reconstructed receipts, replay or a new inference request. The final getter is its own actual scoped read/checkpoint; original provider completion is not reclassified as agent-final success. See design §4.7 for requested canonical declarations and explicit undelivered owner hooks; no schema/FUSE-owner acknowledgement is assumed.
-
+Private executor/Jev arguments, raw output and their content-derived hashes SHALL NOT enter requestor SHM/projection. Exact content bindings stay in the private native frame/core attempt. A pending `arguments_binding_id` is an opaque non-bearer UUID, never a content hash or authority. Loss of a private original response frame requires `NeedsReview`, not reconstructed receipts, replay or a new inference request. The final getter is its own actual scoped read/checkpoint; original provider completion is not reclassified as agent-final success. See design §4.7 for the canonical declarations still to be made.
 
 ## Terms
 
@@ -20,6 +23,12 @@ Private executor/Jev arguments, raw output and their content-derived hashes SHAL
 - **Agent definition/persona:** reusable behavior, knowledge, examples and declared capability needs; not an identity or container.
 - **Execution role:** registered binding identifying which independently authorized executor may perform an agent run's operations.
 - **Executor:** actual verified principal, anchored to its existing container identity, authorized under an explicit delegation policy.
+- **Role container:** the container of one executor role. It is the identity: its own key, grants and sled. Several agents can work in it.
+- **Agent ID:** a name for the agent that did the work, written beside the run ID on every ledger entry. It is a label, never an identity or a permission.
+- **Grant:** a capability held by a container identity. The owner sets grants; nothing that runs can change them (R23).
+- **Decision routine:** a small Zerolang program that makes one orchestration choice. It reads a table of numbers and returns one number.
+- **Criteria:** what a decision routine must do: its written intent, its public and hidden test cases, and the measure that says which of two versions is better.
+- **Gate:** the fixed code that decides whether a new version of a decision routine goes into use.
 - **Helper job container:** job-only system container, not an identity and never a recipient of identity secrets.
 - **Operation:** one effect or read admitted by shared Runtime ExecutionAdmission with a canonical operation ID and durable BridgeCore proof.
 - **Run/task/attempt:** orchestration work and its bounded scheduling attempts; none replaces a native operation receipt.
@@ -34,7 +43,7 @@ Private executor/Jev arguments, raw output and their content-derived hashes SHAL
 3. WHEN behind-the-scenes tasks are orchestrated, THE center SHALL use WorkstackController to own task intent, utility, agent coordination and its own lifecycle, sharing bounded run/lease primitives, Runtime admission, core receipts and tracker with WorkflowController rather than competing effect authorities.
 4. WHERE an old file is unlinked from the retained module graph, THE implementation SHALL NOT restore it solely to satisfy historical architecture descriptions.
 5. WHEN evolving orchestration, THE center SHALL preserve useful original native 3tched contracts for verified scope/control, attributed event delivery, typed graph ports/dependencies, scoped variable/context flow and tracker-centered observation, while adapting effect dispatch to retained Runtime and keeping workstack domain ownership separate.
-6. WHERE existing intermediate-result or learned-pattern infrastructure is reused, THE center SHALL require scoped proof, matching input/schema/policy and valid read freshness for result reuse, SHALL NOT replace effect admission/receipts with cached output, and SHALL treat learned patterns only as reviewable recipe proposals rather than automatic method or authority promotion.
+6. WHERE existing intermediate-result or learned-pattern infrastructure is reused, THE center SHALL require scoped proof, matching input/schema/policy and valid read freshness for result reuse, SHALL NOT replace effect admission/receipts with cached output, and SHALL use a learned pattern only as the start of a new decision-routine version, which goes into use without a person when it passes the gate in R22. A learned pattern SHALL NOT change a method, recipe, role, grant, criterion or the gate.
 
 ## R2 — Zero-execution chatbot and explicit delegation
 
@@ -43,7 +52,7 @@ Private executor/Jev arguments, raw output and their content-derived hashes SHAL
 3. WHEN any chatbot user request is accepted, including reasoning-only conversation, THE center SHALL submit it to behind-the-scenes workstack task-intent orchestration and create an attributed agent run under an approved execution role; the chatbot SHALL submit, observe and relay only, without direct answering or the executor's tool grants.
 4. WHEN a delegated operation is authorized, THE system SHALL enforce the executor's current exact method capability AND the policy's allowed operation, requestor resource/project scope, duration and budget.
 5. WHEN no valid policy/executor binding exists, THE center SHALL return a scoped refusal or approval-required outcome without minting identities, borrowing a service/root caller or broadening grants.
-6. WHEN two personas use the same authorized execution role, THE center SHALL permit reuse of the existing executor/container; it SHALL NOT require a new identity or container per persona or run.
+6. WHEN two personas use the same authorized execution role, THE center SHALL permit reuse of the existing executor/container; it SHALL NOT require a new identity or container per persona or run. R20 defines the role containers and tells the agents inside them apart by label.
 7. WHEN inference, retrieval or embedding infrastructure supports a conversation, THE system SHALL perform that work through its independently authorized agent execution role and shared admission, not by secretly giving the chatbot execution rights.
 8. WHEN model output recommends an agent, tool or policy change, THE system SHALL treat it as untrusted data, never as a grant or authorization decision.
 
@@ -58,7 +67,7 @@ Private executor/Jev arguments, raw output and their content-derived hashes SHAL
 ## R4 — Durable receipt-linked run state
 
 1. WHEN a run/task changes durable phase, THE center SHALL record that change through the existing BridgeCore ledger owner before publishing its scoped materialization.
-2. WHEN an operation is dispatched, THE center SHALL link its admitted operation ID to run ID, task ID, attempt ID, requestor, executor, delegation policy revision and sealed schema hash.
+2. WHEN an operation is dispatched, THE center SHALL link its admitted operation ID to run ID, task ID, attempt ID, agent ID where one is known, requestor, executor, delegation policy revision and sealed schema hash.
 3. WHEN a native operation succeeds, THE center SHALL require its attributed terminal receipt and authoritative observation; an agent success boolean or model assertion SHALL NOT suffice.
 4. IF a terminal receipt is missing, a timeout occurs after dispatch, or an owner is lost, THEN THE center SHALL retain the operation as unresolved/outcome-unknown and SHALL NOT automatically replay its effects.
 5. WHEN recovery is requested, THE center SHALL reconcile the original operation by its scoped receipt rather than allocating another operation ID for the same uncertain effect.
@@ -138,7 +147,8 @@ Private executor/Jev arguments, raw output and their content-derived hashes SHAL
 
 1. WHEN reporting this workstream, THE authors SHALL distinguish reviewed source, proposed changes, implemented behavior and deployed behavior.
 2. WHEN implementation is reported, THE task list SHALL distinguish source implementation, schema/FUSE-owner handoff dependencies and separately requested manual acceptance; pending checks SHALL NOT be called passing.
-3. WHILE the owner-coordinated build hold remains, THE workstream SHALL run no build/check/test/lint/format/benchmark/smoke/API experiment or operational mutation. Selective source commit/push is separately authorized only through the delivery coordinator.
+3. WHEN a task is finished, THE workstream SHALL commit and push only its own files, list the suggested checks in its handoff and run none before deployment; the owner runs them.
+4. WHEN a design choice adds a step that waits for a person, THE authors SHALL add it to the table in R24 with its reason.
 
 ## R13 — Workstacks are distinct from workflows
 
@@ -147,7 +157,7 @@ Private executor/Jev arguments, raw output and their content-derived hashes SHAL
 3. WHERE the current workstack control owner is absent or unlinked, THE implementation SHALL provide the proposed native WorkstackController and its typed plugin-owned contract; it SHALL NOT revive the old raw gRPC/tool engine or alias workstack state into workflow storage.
 4. WHEN workstack state is observed or changed, THE center SHALL preserve its verified owner-defined ordering and control semantics; workflow DAG scheduling SHALL NOT silently override them.
 5. WHEN a user designs a workflow, THE system SHALL expose node discovery, preview, validate, create/save, edit/new immutable version, list/get, disable and run/pause/resume/cancel through canonical plugin methods; graph authoring SHALL NOT imply execution authority.
-6. WHEN the user builds the KiroWeen workflow editor, THE backend docking contract SHALL provide canonical schema-derived nodes/ports, graph management/run/control, scoped state/events/receipts and approval/input gates through the existing identity door translated to verified container-bound FUSE. The user owns UI implementation. This workstream SHALL NOT edit/restore frontend source, add another renderer/API, or expose browser host filesystem/mounts or identity secrets.
+6. WHEN the owner builds the workflow editor in the 3tched.com repository, THE backend docking contract SHALL provide canonical schema-derived nodes/ports, graph management/run/control, scoped state/events/receipts and approval/input gates through the existing identity door translated to verified container-bound FUSE. The owner owns UI implementation; R25 says what that UI may show and do. The backend work SHALL NOT edit frontend source, add another renderer/API, or expose browser host filesystem/mounts or identity secrets.
 7. WHEN WorkstackController chooses an implementation, THE system SHALL allow either direct agent-task coordination or an explicitly referenced workflow run; it SHALL NOT force every task through a workflow or require every authored workflow to be wrapped in a workstack.
 
 ## R14 — Exhaustive specialist coverage and runnable recipes
@@ -176,11 +186,12 @@ Private executor/Jev arguments, raw output and their content-derived hashes SHAL
 
 1. WHEN a workstack task is accepted, THE controller SHALL persist IntentSpec containing desired outcome, typed success evidence, requestor/project/resource scope, constraints, dependencies, budget and provenance before selecting an agent or workflow implementation.
 2. WHEN evaluating alternatives, THE controller SHALL first filter exact capability/policy/resource/dependency/budget feasibility in code, then obtain only needed atomic semantic-fit Jev judgments over the authorized candidates.
-3. WHEN ranking feasible alternatives, THE controller SHALL compute utility deterministically from a scoped versioned owner-approved UtilityPolicy with explicit feature meanings, weights, normalization, constraints and tie/uncertainty rules; it SHALL NOT invent production weights or ask a model to grant authority.
-4. WHEN recording a choice, THE controller SHALL persist alternatives considered/rejected, feasibility reasons, semantic evidence, exact utility inputs/result, policy revision, chosen recipe/workflow pins, budget allocation and parent/child receipt links.
-5. IF intent, required evidence, utility policy, cost/risk estimates or semantic fit is unresolved, THEN THE controller SHALL return NeedsReview or an explicit infeasible/unavailable outcome without silent heuristic fallback, grant expansion or effect dispatch.
-6. WHEN a task's outcome or budget changes, THE workstack SHALL re-evaluate only eligible undispatched work under its pinned/explicitly revised policy and SHALL NOT replay uncertain prior effects or rewrite user workflow definitions.
-7. WHEN the center exposes status/control, THE system SHALL keep workstack task/intent/utility state and workflow graph/run state distinct while joining them through typed references in one authorized durable management/tracker view.
+3. WHEN ranking feasible alternatives, THE controller SHALL compute utility deterministically from a scoped versioned owner-approved UtilityPolicy with explicit feature meanings, weights, normalization, constraints and tie/uncertainty rules, evaluated by the `rank_candidate` routine (R21) and checked against the native score; it SHALL NOT invent production weights or ask a model to grant authority.
+4. WHERE the policy allows it, THE controller SHALL settle a score within the policy's margin by recorded outcomes; where outcomes do not separate the candidates either, R16.6 applies.
+5. WHEN recording a choice, THE controller SHALL persist alternatives considered/rejected, feasibility reasons, semantic evidence, exact utility inputs/result, policy revision, chosen recipe/workflow pins, budget allocation and parent/child receipt links.
+6. IF intent, required evidence, utility policy, cost/risk estimates or semantic fit is unresolved, THEN THE controller SHALL return NeedsReview or an explicit infeasible/unavailable outcome without silent heuristic fallback, grant expansion or effect dispatch.
+7. WHEN a task's outcome or budget changes, THE workstack SHALL re-evaluate only eligible undispatched work under its pinned/explicitly revised policy and SHALL NOT replay uncertain prior effects or rewrite user workflow definitions.
+8. WHEN the center exposes status/control, THE system SHALL keep workstack task/intent/utility state and workflow graph/run state distinct while joining them through typed references in one authorized durable management/tracker view.
 
 ## R17 — Resumable native approval and structured-input gates
 
@@ -190,7 +201,7 @@ Private executor/Jev arguments, raw output and their content-derived hashes SHAL
 4. IF input JSON/schema is invalid, THEN THE checkpoint SHALL remain pending without consumption; concurrent duplicate, stale, changed-plan or revoked-authority resumes SHALL refuse without redispatching prior steps.
 5. WHEN a resume locator is used, THE locator SHALL confer no bearer authority; pending gates SHALL be discoverable through authorized canonical scoped state rather than requiring possession of a secret token.
 6. WHEN a continuation resumes, THE owner SHALL preserve prior receipts and may yield another gate, but SHALL NOT replay completed or unknown effects.
-7. WHEN borrowing OpenClaw Lobster patterns, THE design SHALL retain native object graphs/PluginSchema and core persistence, not install a third DSL/runtime/service/state directory or permit arbitrary shell/env/token execution.
+7. WHEN borrowing OpenClaw Lobster patterns, THE design SHALL retain native object graphs/PluginSchema and core persistence, not install a third DSL/runtime/service/state directory or permit arbitrary shell/env/token execution. The Zerolang decision routines of R21 are not such a runtime: the existing controllers call them as functions, and they hold no script, state, service or credential.
 
 ## R18 — Mandatory tracker-mediated appropriateness and authorization checkpoint
 
@@ -213,3 +224,82 @@ Private executor/Jev arguments, raw output and their content-derived hashes SHAL
 2. WHEN the FUSE callback dispatches an operation inside the bridge, THE private backing coordinator SHALL reuse Runtime's authoritative evaluator/core receipts; private helper calls SHALL NOT recursively serialize through FUSE unless initiating another caller operation.
 3. WHEN a caller runs in the bridge process, THE system SHALL NOT permit direct Runtime::call, raw registry/tool, socket/RPC or database dispatch as an alternate ingress.
 4. WHERE FUSE is instantiated in the bridge or elsewhere, THE system SHALL preserve separate Our and Binary mounts and the verified container identity; absent/denied operation SHALL fail closed, not trigger another transport.
+
+## R20 — One container per role, an agent label inside it
+
+1. WHEN an executor role is set up, THE center SHALL give it one container, and that container SHALL be its identity: its own key, grants and sled. The first three are the control plane (Malkovich), which delegates and holds no execution right; the **builder**, which has the repository and a shell; and the **researcher**, which reaches the internet and has no repository.
+2. WHEN an agent works in a role container, THE center SHALL write its agent ID and run ID on the ledger entry of every operation it causes.
+3. WHEN any grant, admission, delegation, recovery or disclosure decision is made, THE system SHALL ignore the agent ID. Every agent in a container shares that container's key, so the label can be wrong and proves nothing.
+4. WHEN deciding whether an agent needs its own container, THE center SHALL split only where that agent needs different grants or secrets, or reads untrusted input. It SHALL NOT split per persona, per run or for speed.
+5. WHILE the researcher works, THE system SHALL reach the internet only through the sealed network methods granted to its identity, since containers have no network card of their own. What it brings back SHALL be stored and passed on as data with its source, never as instructions, and SHALL NOT reach the author of a decision routine.
+6. THE builder SHALL hold no grant for the internet, for grants or bindings, or for changing criteria.
+7. IF no agent ID is known for an operation, THEN THE center SHALL leave it out rather than invent one.
+8. THE center SHALL NOT let a recipe, label, browser or UI mint an identity, and SHALL NOT copy a user's or container's SID1 or OIA1 to an agent.
+9. WHILE the exception of 2026-12-22 keeps Malkovich in `$EXECUTION-AGENT` for its repair, THE status SHALL say so. Ending it is the last step of that repair, and no report SHALL claim R2.2 for Malkovich before then.
+
+## R21 — Orchestration decisions are made in Zerolang
+
+1. WHEN a controller has to choose which ready task starts next, which feasible candidate does a task, or how much of the remaining budget a task may use, THE center SHALL take the answer from the decision routine in use for that question.
+2. WHEN a routine is called, THE host SHALL give it one table of numbers in a fixed layout, 4,096 bytes at most, and take back one 64-bit number. The table SHALL hold no name, identifier, text, key or credential.
+3. WHEN a routine answers, THE host SHALL check the answer against the same dependency, feasibility, budget, lease and grant rules that made the options. An answer outside them SHALL be refused and counted, never corrected by a guess. A bad routine can therefore choose badly among allowed options and can do nothing else.
+4. THE host SHALL keep these in its own code and SHALL NOT hand them to a routine: grants and admission, leases, cancellation, recovery, whether an effect may be repeated, and what may be disclosed.
+5. WHEN any routine bytes run, new or in use, THE host SHALL run them only inside Zerolang's isolated guest, with no network, files, credentials or mounts. It SHALL NOT load them into the bridge, start them as a program in a role container, or run them directly on the host. Zerolang's own documentation says a program started directly "runs with the caller's normal OS privileges and is not sandboxed".
+6. WHEN a decision is made, THE center SHALL record the routine's digest, the table and the answer with the run, privately, so that it can be explained and replayed. A new version SHALL affect only later decisions.
+7. WHEN Zerolang is used, THE host SHALL pin the `zero` release by version and SHA-256 and pass its catalog directory explicitly.
+8. IF a routine or the toolchain fails or times out, THEN THE controller SHALL leave the work queued, start nothing on a guess, and try again at the next scheduling event.
+9. THE center SHALL NOT use `zero mcp`, WebAssembly targets, Zerolang programs with system calls or networking, or the old graph-era `zero` skill. `threetched` is a different product and SHALL NOT be changed for this.
+
+## R22 — Routines improve themselves; no person maintains them
+
+1. WHEN the recorded results of a routine cross the threshold in its criteria, THE center SHALL start an improvement run in the builder container without asking anyone.
+2. WHEN an author agent starts, THE center SHALL give it the routine's source, intent, public cases, the recorded tables where it did badly and the tool output on its own attempts. It SHALL NOT give it the hidden cases or any researcher text.
+3. WHEN a new version is submitted, THE gate SHALL run every step of design §5.6 in order and stop at the first failure, and the author SHALL get the failing step back to fix it.
+4. WHEN a version passes every step, does no worse on any hard measure and does better on the routine's objective, THE center SHALL put it into use without a person.
+5. WHILE a new version is in its watch period, THE center SHALL put the previous one back by itself on a refused answer, crash, timeout, digest mismatch or a worse objective.
+6. THE author SHALL NOT be able to change the criteria, thresholds, gate, toolchain pin, host code, roles or grants, or start a new routine to get easier tests. Zerolang freezes tests only within one project, so the center SHALL compare every submission with its own stored digests of the intent and tests.
+7. WHEN an improvement run is opened, THE center SHALL hold it to the attempt and spending limits in the criteria and SHALL NOT test the same failed bytes twice. At the limit, the version in use stays and no person is needed.
+8. WHEN a version is submitted, refused, put into use or taken back, THE center SHALL write that on the ledger with the agent ID, run ID, both digests and the result of each step.
+9. WHERE a check is experimental in Zerolang (coverage and SMT proof), THE gate SHALL say which ran. A proof counts only when a pinned solver returned it; a run with no solver is not a proof.
+10. WHERE the owner wants to stop improvement for a routine, THE center SHALL let them hold it at one version. That is a choice, never a step the system waits for.
+
+## R23 — Grants are set and immutable
+
+1. THE owner SHALL set grants, and nothing that runs SHALL change them: no agent, service identity, Malkovich, routine, recipe, learned pattern or improvement run.
+2. WHEN a grant, capability group, role or executor binding has to change, THE system SHALL accept it only from the owner in person, on a live human identity. It SHALL refuse a service identity even where that identity holds an elevation or binding capability.
+3. WHEN a release seals new methods, THE deployment SHALL add none of them to an existing grant by itself.
+4. THE system SHALL NOT read a new routine version, a rollback, a recipe change or the choice of a role as approval for a grant.
+5. WHILE the source still has a path that breaks this rule, THE status in tasks.md SHALL name it as open. Three are open today (design §5.7).
+
+## R24 — The steps a person still takes
+
+1. THE center SHALL wait for a person only in these four cases:
+
+| # | Step | How often | Why a machine cannot do it |
+|---|---|---|---|
+| 1 | Say what good means: each routine's intent, tests and limits, the utility weights and the spending limits, live TypeSafe test calls included | Once, then only to change them | Zerolang never reads the intent. It can prove that bytes pass the tests, not that the tests ask for the right thing, and an agent that sets its own tests can pass anything |
+| 2 | Set grants, roles and containers | Once per role, then only to change them | R23 |
+| 3 | Approve the `zero` release, and a solver if proofs are wanted | On a version change | The toolchain is what checks everything else |
+| 4 | Answer a `NeedsReview` | Only when it happens | The request is unclear, or an effect may have happened and repeating it could do harm |
+
+2. THE center SHALL NOT wait for a person to review, test, publish, watch or roll back a routine version, or to restart improvement after a failure.
+3. WHERE an author puts an approval or input gate in their own workflow (R17), THE center SHALL honor it; it adds none of its own.
+
+## R25 — What the UI shows
+
+1. WHEN 3tched.com shows orchestration, THE UI SHALL show role containers, agent IDs, runs, receipts, the routine version in use, its history and any open review, from the scoped views of R11, in Svelte and json-render only.
+2. THE UI SHALL mint no credential, send no identity header, and run no routine bytes. Chat keeps posting a conversation UUID to `/api/chat`.
+3. WHEN the UI shows an agent ID, THE UI SHALL show the container that vouches for the entry beside it.
+
+## Proposed answers
+
+The owner has not settled these. The recommended answer is written into the requirements and design; a different answer changes only the parts named.
+
+| # | Question | Proposed answer | Where |
+|---|---|---|---|
+| P1 | Keep the idea of 10 ready identities? | No. Role containers stay running, so no call waits for a new identity | R20 |
+| P2 | How do the first three roles fit the six in source? | `builder` replaces the Python, Rust, JavaScript, Go and shell roles, `researcher` is new, and `sdk-executor` stays apart because it holds provider credentials | Design §4.3, T11 |
+| P3 | Which decisions go to Zerolang first? | Next task, best candidate, and budget share | Design §5.5, T12, T13 |
+| P4 | When is a version better, and what may an improvement run spend? | The measures in design §5.6 and three attempts a day per routine. The spending limit has no proposed figure; improvement stays off until the owner sets one | R22, T14 |
+| P5 | Require mathematical proofs from the start? | No. Tests, replay and fuzzing first; proofs once a solver is installed and pinned | R22.9 |
+| P6 | How are the open grant paths closed? | Every change needs the owner in person, and service identities are refused | R23, T15 |
+| P7 | Who settles a near tie between two candidates? | The recorded outcomes, and a person only if those are even too | R16.4 |
