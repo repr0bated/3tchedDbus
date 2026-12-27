@@ -92,14 +92,14 @@ native_tools = false
 [agents.dashboard]
 runtime_profile = "chatbot_500"
 enabled = true
-model_provider = "opencode.go_dashboard"
+model_provider = "custom.cheaper_inference"
 risk_profile = "identity_mcp_only"
 skill_bundles = []
 
 [agents.control_plane]
 runtime_profile = "chatbot_500"
 enabled = true
-model_provider = "opencode.go_control_plane"
+model_provider = "custom.cheaper_inference"
 risk_profile = "identity_mcp_only"
 skill_bundles = []
 
@@ -113,7 +113,7 @@ backend = "none"
 [agents.accountability]
 runtime_profile = "chatbot_500"
 enabled = true
-model_provider = "opencode.go_accountability"
+model_provider = "custom.cheaper_inference"
 risk_profile = "identity_mcp_only"
 skill_bundles = []
 
@@ -160,7 +160,7 @@ open_skills_enabled = false
 [agents.cp_route_grok_47]
 runtime_profile = "chatbot_500"
 enabled = true
-model_provider = "opencode.go_cp_route_grok_47"
+model_provider = "custom.cheaper_inference"
 risk_profile = "control_plane"
 skill_bundles = ["default"]
 
@@ -174,7 +174,7 @@ backend = "none"
 [agents.cp_route_deepseek_v41_flash]
 runtime_profile = "chatbot_500"
 enabled = true
-model_provider = "opencode.go_cp_route_deepseek_v41_flash"
+model_provider = "custom.cheaper_inference"
 risk_profile = "control_plane"
 skill_bundles = ["default"]
 
@@ -188,7 +188,7 @@ backend = "none"
 [agents.cp_route_glm_53_flash]
 runtime_profile = "chatbot_500"
 enabled = true
-model_provider = "opencode.go_cp_route_glm_53_flash"
+model_provider = "custom.cheaper_inference"
 risk_profile = "control_plane"
 skill_bundles = ["default"]
 
@@ -202,7 +202,7 @@ backend = "none"
 [agents.cp_route_qwen38_flash]
 runtime_profile = "chatbot_500"
 enabled = true
-model_provider = "anthropic.go_cp_route_qwen38_flash"
+model_provider = "custom.cheaper_inference"
 risk_profile = "control_plane"
 skill_bundles = ["default"]
 
@@ -216,7 +216,7 @@ backend = "none"
 [agents.cp_route_gpt6_luna]
 runtime_profile = "chatbot_500"
 enabled = true
-model_provider = "opencode.go_cp_route_gpt6_luna"
+model_provider = "custom.cheaper_inference"
 risk_profile = "control_plane"
 skill_bundles = ["default"]
 
@@ -230,7 +230,7 @@ backend = "none"
 [agents.cp_route_claude_fable_51]
 runtime_profile = "chatbot_500"
 enabled = true
-model_provider = "anthropic.go_cp_route_claude_fable_51"
+model_provider = "custom.cheaper_inference"
 risk_profile = "control_plane"
 skill_bundles = ["default"]
 
