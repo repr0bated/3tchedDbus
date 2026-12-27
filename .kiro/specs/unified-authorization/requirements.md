@@ -4,7 +4,7 @@
 
 ## Objective
 
-A human signs in once and gets the same access in a browser alone or through XFCE. The bridge decides whether an operation is allowed. An administrator can explain why, change a direct assignment and see the result without a new login. PAM verifies knowledge of the credential, not human presence; it never creates permission.
+A human signs in once and gets the same access in a browser alone or through XFCE. The bridge decides whether an operation is allowed. An administrator can explain why, change a direct assignment and see the result without a new login. PAM verifies knowledge of each participant's own password, not human presence; it never creates permission.
 
 Assumptions: retain existing identity, session, grant and catalog authorities. This complements [Browser Desktop](../browser-desktop/requirements.md) and [Identity Chat Interface](../identity-chat-interface/requirements.md); neither a desktop session nor a chat turn proves approval.
 
@@ -47,19 +47,21 @@ Assumptions: retain existing identity, session, grant and catalog authorities. T
 
 **Acceptance criteria**
 
-1. WHEN an otherwise authorized protected request needs confirmation THEN the bridge SHALL require a direct, live human action and fresh PAM verification in either interface. IF the caller is a service, chat, nested, delegated, checkpointed or replayed request THEN it SHALL NOT obtain an approval.
-2. IF PAM fails, times out, is unavailable or the user cancels THEN the bridge SHALL issue no ticket and execute no protected effect.
-3. WHEN approval succeeds THEN the ticket SHALL expire 60 seconds after issuance and SHALL be valid only for the same principal, login, container instance, protected action, plugin, method and exact arguments. A mismatch SHALL NOT execute the operation or spend another request's approval.
-4. WHEN the matching operation is admitted THEN the bridge SHALL consume the ticket once before the effect, even across concurrent attempts. IF the deadline has been reached, identity changed, the container restarted, access was revoked or the policy no longer permits the request THEN it SHALL reject the ticket without execution.
-5. WHERE a native Linux resource requires polkit THEN the system SHALL respect that native check without maintaining parallel application rules. Native approval SHALL NOT replace bridge authorization or PAM; a required native check that fails or remains unresolved SHALL block the effect.
+1. WHEN a protected action requires confirmation THEN each participant SHALL explicitly confirm in their own live browser interaction and verify their own password through PAM against the account mapped to their verified human identity. The bridge SHALL reject caller-selected usernames, root or shared credentials and fallback authentication.
+2. IF a mapping is absent or ambiguous, PAM fails, times out or is unavailable, or anyone cancels THEN the bridge SHALL issue no ticket and execute no effect. Services, agents, chat, nested, delegated, checkpointed and replayed requests SHALL NOT supply a human confirmation.
+3. WHEN a human requests ROOT authority THEN the bridge SHALL require two distinct authorized humans total: the requester and one independent approver. Both SHALL explicitly confirm the same exact action, target, scope, plugin, method and arguments under separate verified identities. Another tab, account or login of the same person SHALL NOT count. IF independence or either participant's current authority cannot be established THEN the bridge SHALL deny.
+4. WHEN collecting confirmations THEN the bridge SHALL bind each person to their own original browser interaction, login and container instance. The two people SHALL NOT share an interaction. WHEN all required confirmations succeed THEN only the requester's initiating browser SHALL be able to spend the matching ticket once, before the effect, even under concurrent attempts. The ticket SHALL expire 60 seconds after issuance.
+5. IF either participant disconnects, changes identity or session, loses authority or experiences a container restart, or the bridge restarts, approval expires or policy ceases to permit the action THEN the bridge SHALL invalidate pending confirmations and outstanding approval before execution. A mismatched request SHALL NOT execute or spend another request's ticket.
+6. WHILE OD-119 applies, Malkovich SHALL remain the sole standing `$ROOT`. Two confirmations SHALL NOT mint a role, grant membership, enable self-elevation or bypass current grants. IF no authorized human ROOT path exists THEN the bridge SHALL deny the request.
+7. WHERE a native Linux resource requires polkit THEN the system SHALL respect that native check without maintaining parallel application rules. Native approval SHALL NOT replace bridge authorization or PAM; a required native check that fails or remains unresolved SHALL block the effect.
 
 ### 5. grant-administration
 
-**User story:** As a ROOT or SUPERADMIN human, I want to change a specific direct grant without accidentally changing membership or escalating privileges.
+**User story:** As a SUPERADMIN human, I want to change a specific direct grant without accidentally changing membership or escalating privileges.
 
 **Acceptance criteria**
 
-1. WHEN grants are inspected or changed THEN the bridge SHALL require a direct live human with current `$ROOT` or `$SUPERADMIN` membership and the required elevation read and authorization capabilities. Role or capability alone SHALL NOT suffice.
+1. WHEN grants are inspected or changed THEN the bridge SHALL require a direct live `$SUPERADMIN` human with the required elevation read and authorization capabilities. Standing `$ROOT` is not a human administration channel. The two-human requirement applies to exercising ROOT authority, not ordinary non-ROOT edits.
 2. WHEN an eligible administrator delegates access THEN the bridge SHALL accept only a declared, delegable capability the actor holds for an existing editable subject. A change SHALL affect only the selected direct assignment, preserving memberships, inherited access, resource bindings and unrelated entries.
 3. IF an edit targets the actor, their own groups, privileged or execution-agent subjects, or attempts to delegate administrative authority THEN the bridge SHALL reject it without mutation.
 4. IF the displayed generation is stale or the actor loses authority before commit THEN the bridge SHALL reject the edit and require refresh. IF publication fails THEN it SHALL NOT report success or authorize from divergent copies.
@@ -102,7 +104,7 @@ fn privileged(group: &str) -> bool {
 
 ## Testing strategy
 
-For later verification, use Rust unit cases for malformed policy, inheritance, deadlines and replay; integration cases for interrupted publication, concurrent edits and revocation between approval and execution. Compare the same allowed and denied operations in browser-only and XFCE sessions. Check that denials produce no effect and Snowball contains no sensitive inputs.
+For later verification, cover malformed policy, inheritance, interrupted publication and concurrent edits. Compare browser-only and XFCE outcomes. Reject missing mappings, supplied usernames, root or shared passwords, one-person ROOT attempts across logins, agent approval, changed scope and spend by the approver or another browser. Check disconnect, revocation, restart, the 60-second boundary and concurrent replay. Denials must leave no effect or membership change and Snowball must contain no sensitive inputs.
 
 ## Boundaries
 
@@ -115,6 +117,7 @@ For later verification, use Rust unit cases for malformed policy, inheritance, d
 - Membership and resource-binding administration remain with their current owners; V1 edits direct assignments only.
 - Bulk delegation and long-lived approvals are excluded to keep each change explicit and reviewable.
 
-## Open question
+## Open questions
 
-Should every grant edit require fresh PAM step-up in addition to direct administrator admission? Resolve before enabling mutation; this document does not authorize a bypass.
+- Should human ROOT requests use per-action approval only? This proposal does not authorize temporary ROOT membership. Unsupported paths remain denied.
+- Which ordinary non-ROOT grant edits, if any, require fresh PAM verification beyond direct administrator admission? Resolve before enabling mutation; no bypass is authorized.
