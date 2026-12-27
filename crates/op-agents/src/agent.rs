@@ -644,6 +644,8 @@ pub struct WorkstackRecord {
     pub ask_refs: Vec<String>,
     #[serde(default)]
     pub decision: Option<WorkstackDecision>,
+    #[serde(default)]
+    pub decision_history: Vec<WorkstackDecision>,
     pub created_at_unix_ms: i64,
     pub updated_at_unix_ms: i64,
     pub revision: u64,
@@ -670,7 +672,8 @@ impl WorkstackRecord {
         ensure!(
             self.phases.len() <= MAX_WORKSTACK_PHASES
                 && self.agents_asked.len() <= MAX_WORKSTACK_AGENTS
-                && self.evidence.len() <= MAX_WORKSTACK_EVIDENCE,
+                && self.evidence.len() <= MAX_WORKSTACK_EVIDENCE
+                && self.decision_history.len() <= 16,
             "workstack bounds exceeded"
         );
         ensure!(

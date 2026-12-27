@@ -30,7 +30,7 @@ use op_agents::step::{
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 const METHODS: &[&str] = &[
@@ -687,25 +687,35 @@ impl<'a> AgentController<'a> {
         }))
     }
 
-    fn deterministic_lead_candidates(
+    fn deterministic_candidates_with_rejections(
         &self,
         scope: &StateScope,
         intent: &op_agents::recipes::IntentSpec,
-    ) -> Result<Vec<String>, RuntimeError> {
+    ) -> Result<(Vec<String>, Vec<SelectionRejection>), RuntimeError> {
         let owners = self
             .core()
             .orchestration_list(scope, AGENT_DOMAIN, "owner:", None, 256)
             .map_err(RuntimeError::before_effect)?;
         let goal = intent.goal.to_ascii_lowercase();
         let mut candidates = BTreeSet::new();
+        let mut rejected = Vec::new();
         for (key, record) in owners {
+            let component = key.strip_prefix("owner:").unwrap_or(&key);
+            let Some(agent_id) = record.value.get("agent_id").and_then(Value::as_str) else {
+                rejected.push(SelectionRejection {
+                    candidate_id: component.to_owned(),
+                    feasibility_reason: "availability:owner_agent_id_missing".into(),
+                });
+                continue;
+            };
             if record.value.get("retired").and_then(Value::as_bool) == Some(true) {
+                rejected.push(SelectionRejection {
+                    candidate_id: agent_id.to_owned(),
+                    feasibility_reason: "status:component_retired".into(),
+                });
                 continue;
             }
-            let component = key.strip_prefix("owner:").unwrap_or(&key);
-            let (kind, name) = component
-                .split_once(':')
-                .unwrap_or(("", component));
+            let (kind, name) = component.split_once(':').unwrap_or(("", component));
             let name = name.to_ascii_lowercase();
             let matches = match kind {
                 "crate" => intent.resources.iter().any(|resource| {
@@ -723,22 +733,188 @@ impl<'a> AgentController<'a> {
                 _ => false,
             };
             if !matches {
+                rejected.push(SelectionRejection {
+                    candidate_id: agent_id.to_owned(),
+                    feasibility_reason: "scope:component_not_requested".into(),
+                });
                 continue;
             }
-            let Some(agent_id) = record.value.get("agent_id").and_then(Value::as_str) else {
-                continue;
-            };
             let Some(agent) = self.load_agent(scope, agent_id)? else {
+                rejected.push(SelectionRejection {
+                    candidate_id: agent_id.to_owned(),
+                    feasibility_reason: "availability:agent_record_missing".into(),
+                });
                 continue;
             };
-            if agent.accepts_new_messages()
-                && agent.status == AgentStatus::Active
-                && agent.definition_version > 0
+            if agent.status != AgentStatus::Active {
+                rejected.push(SelectionRejection {
+                    candidate_id: agent_id.to_owned(),
+                    feasibility_reason: format!("status:{}", agent.status.as_str()),
+                });
+                continue;
+            }
+            if !agent.accepts_new_messages() {
+                rejected.push(SelectionRejection {
+                    candidate_id: agent_id.to_owned(),
+                    feasibility_reason: "availability:not_accepting_messages".into(),
+                });
+                continue;
+            }
+            if agent.definition_version == 0
+                || self
+                    .load_agent_version(scope, agent_id, agent.definition_version)?
+                    .is_none()
             {
-                candidates.insert(agent.agent_id);
+                rejected.push(SelectionRejection {
+                    candidate_id: agent_id.to_owned(),
+                    feasibility_reason: "capability:definition_or_operation_unavailable".into(),
+                });
+                continue;
+            }
+            if intent.read_only && agent.role != "researcher" && agent.role != "builder" {
+                rejected.push(SelectionRejection {
+                    candidate_id: agent_id.to_owned(),
+                    feasibility_reason: "policy:read_only_role_mismatch".into(),
+                });
+                continue;
+            }
+            if intent.resources.is_empty() && !component.is_empty() {
+                rejected.push(SelectionRejection {
+                    candidate_id: agent_id.to_owned(),
+                    feasibility_reason: "scope:resource_scope_missing".into(),
+                });
+                continue;
+            }
+            candidates.insert(agent.agent_id);
+        }
+        Ok((candidates.into_iter().collect(), rejected))
+    }
+
+    fn deterministic_lead_candidates(
+        &self,
+        scope: &StateScope,
+        intent: &op_agents::recipes::IntentSpec,
+    ) -> Result<Vec<String>, RuntimeError> {
+        self.deterministic_candidates_with_rejections(scope, intent)
+            .map(|(candidates, _)| candidates)
+    }
+
+    fn utility_score_for_agent(
+        &self,
+        policy: &UtilityPolicy,
+        agent: &AgentRecord,
+    ) -> Option<(BTreeMap<String, i64>, i64)> {
+        let mut inputs = BTreeMap::new();
+        for feature in &policy.features {
+            let value = match feature.name.as_str() {
+                "finished_requests" => {
+                    i64::try_from(agent.results.finished_requests).unwrap_or(i64::MAX)
+                }
+                "failed_requests" => {
+                    i64::try_from(agent.results.failed_requests).unwrap_or(i64::MAX)
+                }
+                "reviews_asked" => {
+                    i64::try_from(agent.results.reviews_asked).unwrap_or(i64::MAX)
+                }
+                "replies_sent_back" => {
+                    i64::try_from(agent.results.replies_sent_back).unwrap_or(i64::MAX)
+                }
+                "open_past_deadline" => {
+                    i64::try_from(agent.results.open_past_deadline).unwrap_or(i64::MAX)
+                }
+                "average_cost_microunits" => {
+                    i64::try_from(agent.results.average_cost_microunits).unwrap_or(i64::MAX)
+                }
+                "open_requests" => i64::from(agent.open_request_count),
+                _ => return None,
+            };
+            if value < feature.minimum || value > feature.maximum {
+                return None;
+            }
+            inputs.insert(feature.name.clone(), value);
+        }
+        let (score, _) = policy.score(&inputs).ok()?;
+        Some((inputs, score))
+    }
+
+    fn load_project_policy(
+        &self,
+        scope: &StateScope,
+        project_id: &str,
+    ) -> Option<(UtilityPolicyView, UtilityPolicy)> {
+        let page = PageInput {
+            after: None,
+            limit: DEFAULT_PAGE,
+            kind: None,
+        };
+        let rows = self.page(scope, "policy:", &page).ok()?;
+        let mut matching = Vec::new();
+        for (key, _) in rows {
+            let id = key.strip_prefix("policy:").unwrap_or(&key);
+            if let Ok(Some((view, _))) = self.load_policy_view(scope, id) {
+                if view.enabled && !view.disabled && view.project_id == project_id {
+                    matching.push(view);
+                }
             }
         }
-        Ok(candidates.into_iter().collect())
+        if matching.len() != 1 {
+            return None;
+        }
+        let view = matching.remove(0);
+        let body = self
+            .load_definition_body(scope, "policy", &view.policy_id, view.version)
+            .ok()??;
+        let policy = serde_json::from_value::<UtilityPolicy>(body).ok()?;
+        Some((view, policy))
+    }
+
+    fn measured_tie_break(
+        &self,
+        scope: &StateScope,
+        intent: &op_agents::recipes::IntentSpec,
+        candidates: &[String],
+        decision: &mut WorkstackDecision,
+    ) -> Option<String> {
+        let (view, policy) = self.load_project_policy(scope, &intent.project_id)?;
+        if view.tie_break != op_agents::recipes::TieBreakPolicy::MeasuredResults {
+            return None;
+        }
+        let mut scored = Vec::new();
+        for candidate in candidates {
+            let agent = self.load_agent(scope, candidate).ok().flatten()?;
+            let (inputs, score) = self.utility_score_for_agent(&policy, &agent)?;
+            if score < policy.minimum_score {
+                continue;
+            }
+            scored.push((candidate.clone(), score, inputs, agent));
+        }
+        if scored.is_empty() {
+            return None;
+        }
+        let top_score = scored.iter().map(|(_, score, _, _)| *score).max()?;
+        let margin = i64::try_from(policy.minimum_margin).unwrap_or(i64::MAX);
+        let near: Vec<_> = scored
+            .into_iter()
+            .filter(|(_, score, _, _)| top_score.saturating_sub(*score) <= margin)
+            .collect();
+        near.sort_by(|a, b| {
+            b.3.results
+                .finished_requests
+                .cmp(&a.3.results.finished_requests)
+                .then_with(|| a.3.results.failed_requests.cmp(&b.3.results.failed_requests))
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        let (chosen, score, inputs, _) = near.into_iter().next()?;
+        decision.policy_revision = Some(view.version);
+        decision.utility_inputs = Some(inputs);
+        decision.utility_result = Some(score);
+        decision.outcome = "selected_measured_tie_break".into();
+        decision.chosen_agent_id = Some(chosen.clone());
+        decision.chosen_pins = vec![format!("agent:{chosen}")];
+        decision
+            .child_receipts
+            .push(format!("utility:measured_tie_break:{score}"));
+        Some(chosen)
     }
 
     fn apply_utility_policy(
@@ -821,7 +997,8 @@ impl<'a> AgentController<'a> {
         scope: &StateScope,
         intent: &op_agents::recipes::IntentSpec,
     ) -> Result<(Option<String>, WorkstackDecision), RuntimeError> {
-        let candidates = self.deterministic_lead_candidates(scope, intent)?;
+        let (candidates, deterministic_rejected) =
+            self.deterministic_candidates_with_rejections(scope, intent)?;
         let mut decision = WorkstackDecision {
             decision_revision: 1,
             outcome: "no_authorized_candidate".into(),
@@ -840,35 +1017,7 @@ impl<'a> AgentController<'a> {
             parent_receipts: Vec::new(),
             child_receipts: Vec::new(),
         };
-        if let Ok(owners) = self
-            .core()
-            .orchestration_list(scope, AGENT_DOMAIN, "owner:", None, 256)
-        {
-            for (_, record) in owners {
-                let Some(agent_id) = record.value.get("agent_id").and_then(Value::as_str) else {
-                    continue;
-                };
-                if candidates.iter().any(|candidate| candidate == agent_id) {
-                    continue;
-                }
-                let reason = if record.value.get("retired").and_then(Value::as_bool) == Some(true) {
-                    "component_retired"
-                } else if self
-                    .load_agent(scope, agent_id)
-                    .ok()
-                    .flatten()
-                    .is_none()
-                {
-                    "owner_record_unavailable"
-                } else {
-                    "scope_status_capability_filtered"
-                };
-                decision.rejected.push(SelectionRejection {
-                    candidate_id: agent_id.to_owned(),
-                    feasibility_reason: reason.to_owned(),
-                });
-            }
-        }
+        decision.rejected.extend(deterministic_rejected);
         if candidates.is_empty() {
             return Ok((None, decision));
         }
@@ -936,6 +1085,8 @@ impl<'a> AgentController<'a> {
                     .into_iter()
                     .filter(|candidate| ids.contains(&candidate.id))
                     .collect();
+                let shortlist_ids: Vec<String> =
+                    shortlist.iter().map(|candidate| candidate.id.clone()).collect();
                 let stage2 = judgment::selection_request(&intent.goal, &shortlist, true)
                     .map_err(RuntimeError::before_effect)?;
                 decision.stage2_request_digest = BridgeCore::method_value_digest(
@@ -965,8 +1116,14 @@ impl<'a> AgentController<'a> {
                         Ok((None, decision))
                     }
                     SelectionOutcome::NeedsReview => {
-                        decision.outcome = "needs_review".into();
-                        Ok((None, decision))
+                        if let Some(candidate) =
+                            self.measured_tie_break(scope, intent, &shortlist_ids, &mut decision)
+                        {
+                            Ok((Some(candidate), decision))
+                        } else {
+                            decision.outcome = "needs_review".into();
+                            Ok((None, decision))
+                        }
                     }
                     SelectionOutcome::JudgmentUnavailable => {
                         decision.outcome = "judgment_unavailable".into();
@@ -2468,6 +2625,605 @@ impl<'a> AgentController<'a> {
         Ok(Some(agent_id))
     }
 
+    fn agent_request_history(
+        &self,
+        scope: &StateScope,
+        agent_id: &str,
+        limit: usize,
+    ) -> Vec<WorkstackRecord> {
+        let mut rows = self
+            .core()
+            .orchestration_list(scope, AGENT_DOMAIN, "workstack:", None, 256)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(_, record)| serde_json::from_value::<WorkstackRecord>(record.value).ok())
+            .filter(|ws| {
+                ws.lead_agent_id.as_deref() == Some(agent_id)
+                    || ws.agents_asked.iter().any(|asked| asked == agent_id)
+                    || ws.named_agent_id.as_deref() == Some(agent_id)
+            })
+            .collect::<Vec<_>>();
+        rows.sort_by_key(|ws| (ws.created_at_unix_ms, ws.updated_at_unix_ms));
+        rows.reverse();
+        rows.truncate(limit);
+        rows
+    }
+
+    fn split_measurements(
+        &self,
+        scope: &StateScope,
+        agent: &AgentRecord,
+    ) -> (bool, String, Vec<String>, String) {
+        let history = self.agent_request_history(scope, &agent.agent_id, 100);
+        let version = self
+            .load_agent_version(scope, &agent.agent_id, agent.definition_version)
+            .ok()
+            .flatten();
+        let piece_pressure = version.as_ref().is_some_and(|version| {
+            let lower = version.changed.to_ascii_lowercase();
+            lower.contains("split measurement pending") || lower.contains("80% budget")
+        });
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for ws in &history {
+            let module = ws
+                .component_id
+                .clone()
+                .or_else(|| {
+                    ws.intent.resources.iter().find_map(|resource| {
+                        let normalized = resource.trim_start_matches('/');
+                        let rest = normalized
+                            .strip_prefix("srv/git/3tchedDbus/crates/")
+                            .or_else(|| normalized.strip_prefix("crates/"))?;
+                        let crate_name = rest.split('/').next()?;
+                        Some(format!("crate:{crate_name}"))
+                    })
+                })
+                .unwrap_or_else(|| "root".into());
+            *counts.entry(module).or_default() += 1;
+        }
+        let total = history.len();
+        let distinct = counts.len();
+        let max_count = counts.values().copied().max().unwrap_or(0);
+        let sharing = if total == 0 || distinct <= 1 {
+            1.0
+        } else {
+            max_count as f64 / total as f64
+        };
+        let module_criterion = total >= 100 && distinct >= 2 && sharing < 0.90;
+        let mut ranked: Vec<(String, usize)> = counts.into_iter().collect();
+        ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        let detail = format!(
+            "requests={total} distinct_modules={distinct} largest_share={sharing:.3} piece_pressure={piece_pressure}"
+        );
+        let keep = ranked.first().map(|(module, _)| module.clone()).unwrap_or_default();
+        let moved = ranked
+            .into_iter()
+            .skip(1)
+            .map(|(module, _)| module)
+            .collect::<Vec<_>>();
+        (
+            (piece_pressure || module_criterion) && distinct >= 2 && !moved.is_empty(),
+            detail,
+            moved,
+            keep,
+        )
+    }
+
+    fn daily_marker_available(&self, scope: &StateScope, key: &str) -> bool {
+        let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+        self.core()
+            .orchestration_get(scope, AGENT_DOMAIN, key)
+            .ok()
+            .flatten()
+            .and_then(|record| record.value.get("date").and_then(Value::as_str).map(str::to_owned))
+            .map_or(true, |date| date != today)
+    }
+
+    fn perform_split_action(
+        &self,
+        ctx: &BackendContext<'_>,
+        agent_id: &str,
+    ) -> Result<(bool, String), RuntimeError> {
+        let scope = private_scope(ctx);
+        let Some(parent) = self.load_agent(&scope, agent_id)? else {
+            return Ok((false, "split:parent_unavailable".into()));
+        };
+        let marker_key = format!("split_day:{agent_id}");
+        if !self.daily_marker_available(&scope, &marker_key) {
+            return Ok((false, "split:daily_limit_reached".into()));
+        }
+        let (criteria, detail, moved_modules, keep_module) =
+            self.split_measurements(&scope, &parent);
+        if !criteria {
+            return Ok((false, format!("split:criteria_not_met:{detail}")));
+        }
+        let Some(parent_version) = self
+            .load_agent_version(&scope, agent_id, parent.definition_version)?
+        else {
+            return Ok((false, "split:parent_version_missing".into()));
+        };
+        let module_token = |module: &str| -> String {
+            module
+                .chars()
+                .map(|ch| if ch.is_ascii_alphanumeric() { ch.to_ascii_lowercase() } else { '_' })
+                .collect::<String>()
+                .trim_matches('_')
+                .to_owned()
+        };
+        let moved_tokens: Vec<String> = moved_modules.iter().map(|module| module_token(module)).filter(|token| !token.is_empty()).collect();
+        if moved_tokens.is_empty() || parent.components.len() < 2 {
+            return Ok((false, "split:component_edges_unavailable_for_single_component".into()));
+        }
+        let (moved_components, kept_components): (Vec<String>, Vec<String>) = parent
+            .components
+            .iter()
+            .cloned()
+            .partition(|component| {
+                let lower = component.to_ascii_lowercase();
+                moved_tokens.iter().any(|token| lower.contains(token))
+                    || !lower.contains(&module_token(&keep_module).to_ascii_lowercase())
+            });
+        if moved_components.is_empty() || kept_components.is_empty() {
+            return Ok((false, "split:no_component_partition".into()));
+        }
+        let new_agent_id = format!("{agent_id}/{}", moved_tokens[0]);
+        if new_agent_id.len() > MAX_AGENT_ID_BYTES
+            || self.load_agent(&scope, &new_agent_id)?.is_some()
+        {
+            return Ok((false, "split:new_agent_id_unavailable_or_reused".into()));
+        }
+        let component_moved = |locator: &str| -> bool {
+            let lower = locator.to_ascii_lowercase();
+            moved_components.iter().any(|component| lower.contains(&component.to_ascii_lowercase()))
+        };
+        let (moved_pieces, kept_pieces): (Vec<PieceRef>, Vec<PieceRef>) = parent_version
+            .piece_refs
+            .iter()
+            .cloned()
+            .partition(|piece| component_moved(&piece.source.source_id));
+        let (moved_sources, kept_sources): (Vec<SourceRef>, Vec<SourceRef>) = parent_version
+            .source_refs
+            .iter()
+            .cloned()
+            .partition(|source| component_moved(&source.source_id));
+        let (moved_notes, kept_notes): (Vec<StudyNoteRecord>, Vec<StudyNoteRecord>) = parent
+            .notes
+            .iter()
+            .cloned()
+            .partition(|note| component_moved(&note.source_locator));
+        let now = now_ms();
+        let next_parent_version = parent.definition_version.saturating_add(1);
+        let mut parent_definition = AgentDefinition {
+            agent_id: parent.agent_id.clone(),
+            version: next_parent_version,
+            content_digest: String::new(),
+            name: parent_version.name.clone(),
+            purpose: parent_version.purpose.clone(),
+            status: RecipeStatus::Enabled,
+            components: kept_components.clone(),
+            neighbours: parent_version.neighbours.clone(),
+            source_refs: kept_sources.clone(),
+            piece_refs: kept_pieces.clone(),
+            input_contract: parent_version.input_contract.clone(),
+            output_contract: parent_version.output_contract.clone(),
+            execution_role_id: parent_version.execution_role_id.clone(),
+            required_operations: parent_version.required_operations.clone(),
+            origin: AgentOrigin::SplitFrom,
+        };
+        parent_definition.seal().map_err(RuntimeError::before_effect)?;
+        let parent_version_record = AgentVersion::from_definition(
+            &parent_definition,
+            Some(parent.definition_version),
+            "split keeps largest module part",
+        );
+        let mut new_definition = AgentDefinition {
+            agent_id: new_agent_id.clone(),
+            version: 1,
+            content_digest: String::new(),
+            name: format!("{} {}", parent_version.name, moved_tokens[0]),
+            purpose: format!("{} (split from {})", parent_version.purpose, agent_id),
+            status: RecipeStatus::Enabled,
+            components: moved_components.clone(),
+            neighbours: parent_version.neighbours.clone(),
+            source_refs: moved_sources,
+            piece_refs: moved_pieces,
+            input_contract: parent_version.input_contract.clone(),
+            output_contract: parent_version.output_contract.clone(),
+            execution_role_id: parent_version.execution_role_id.clone(),
+            required_operations: parent_version.required_operations.clone(),
+            origin: AgentOrigin::SplitFrom,
+        };
+        new_definition.seal().map_err(RuntimeError::before_effect)?;
+        let new_version = AgentVersion::from_definition(
+            &new_definition,
+            Some(parent.definition_version),
+            "split from parent",
+        );
+        let mut new_agent = AgentRecord {
+            agent_id: new_agent_id.clone(),
+            components: moved_components.clone(),
+            role: parent.role.clone(),
+            status: AgentStatus::Active,
+            definition_version: 1,
+            step_digest: parent.step_digest.clone(),
+            previous_step_digest: parent.previous_step_digest.clone(),
+            revision: 1,
+            results: MeasuredResults::default(),
+            origin: AgentOriginRecord {
+                kind: AgentOrigin::SplitFrom,
+                detail: Some(format!("split_from:{agent_id}")),
+            },
+            held_version: None,
+            open_request_count: 0,
+            notes_revision: if moved_notes.is_empty() { 0 } else { 1 },
+            notes: moved_notes,
+            next_message_sequence: 1,
+            next_activity_sequence: 1,
+            step_goals: None,
+            last_input_digest: None,
+            last_actions: Vec::new(),
+            updated_at_unix_ms: now,
+        };
+        new_agent.validate().map_err(RuntimeError::before_effect)?;
+        let mut updated_parent = parent.clone();
+        updated_parent.components = kept_components;
+        updated_parent.notes = kept_notes;
+        updated_parent.notes_revision = updated_parent.notes_revision.saturating_add(1);
+        updated_parent.definition_version = next_parent_version;
+        updated_parent.revision = updated_parent.revision.saturating_add(1);
+        updated_parent.updated_at_unix_ms = now;
+        updated_parent.validate().map_err(RuntimeError::before_effect)?;
+        let writer = self
+            .core()
+            .orchestration_writer(ctx.operation, AGENT_DOMAIN, &agent_key(&new_agent_id))
+            .map_err(RuntimeError::before_effect)?;
+        let mut updates = vec![
+            OrchestrationRecordUpdate {
+                key: agent_key(&new_agent_id),
+                expected_revision: None,
+                value: serde_json::to_value(&new_agent)
+                    .map_err(|e| RuntimeError::before_effect(e.into()))?,
+            },
+            OrchestrationRecordUpdate {
+                key: agent_version_key(&new_agent_id, 1),
+                expected_revision: None,
+                value: serde_json::to_value(&new_version)
+                    .map_err(|e| RuntimeError::before_effect(e.into()))?,
+            },
+            OrchestrationRecordUpdate {
+                key: agent_key(agent_id),
+                expected_revision: Some(parent.revision),
+                value: serde_json::to_value(&updated_parent)
+                    .map_err(|e| RuntimeError::before_effect(e.into()))?,
+            },
+            OrchestrationRecordUpdate {
+                key: agent_version_key(agent_id, next_parent_version),
+                expected_revision: None,
+                value: serde_json::to_value(&parent_version_record)
+                    .map_err(|e| RuntimeError::before_effect(e.into()))?,
+            },
+        ];
+        let existing_marker = self
+            .core()
+            .orchestration_get(&scope, AGENT_DOMAIN, &marker_key)
+            .map_err(RuntimeError::before_effect)?;
+        updates.push(OrchestrationRecordUpdate {
+            key: marker_key,
+            expected_revision: existing_marker.map(|record| record.revision),
+            value: json!({
+                "date": chrono::Utc::now().format("%Y-%m-%d").to_string(),
+                "agent_id": agent_id,
+                "new_agent_id": new_agent_id,
+                "measurements": detail,
+            }),
+        });
+        for component in &moved_components {
+            let key = owner_key(component);
+            if let Some(record) = self
+                .core()
+                .orchestration_get(&scope, AGENT_DOMAIN, &key)
+                .map_err(RuntimeError::before_effect)?
+            {
+                let mut value = record.value.clone();
+                if let Some(map) = value.as_object_mut() {
+                    map.insert("agent_id".into(), json!(new_agent_id));
+                    map.insert("updated_at_unix_ms".into(), json!(now));
+                }
+                updates.push(OrchestrationRecordUpdate {
+                    key,
+                    expected_revision: Some(record.revision),
+                    value,
+                });
+            }
+        }
+        let moved_set: BTreeSet<_> = moved_components.into_iter().collect();
+        for (key, record) in self
+            .core()
+            .orchestration_list(&scope, AGENT_DOMAIN, "workstack:", None, 256)
+            .map_err(RuntimeError::before_effect)?
+        {
+            let Ok(mut ws) = serde_json::from_value::<WorkstackRecord>(record.value) else {
+                continue;
+            };
+            if ws.is_terminal() || ws.lead_agent_id.as_deref() != Some(agent_id) {
+                continue;
+            }
+            if !ws
+                .component_id
+                .as_ref()
+                .is_some_and(|component| moved_set.contains(component))
+            {
+                continue;
+            }
+            ws.lead_agent_id = Some(new_agent_id.clone());
+            ws.updated_at_unix_ms = now;
+            ws.revision = ws.revision.saturating_add(1);
+            updates.push(OrchestrationRecordUpdate {
+                key,
+                expected_revision: Some(record.revision),
+                value: serde_json::to_value(&ws)
+                    .map_err(|e| RuntimeError::before_effect(e.into()))?,
+            });
+        }
+        self.core()
+            .orchestration_cas_records(&writer, updates)
+            .map_err(RuntimeError::before_effect)?;
+        let draft = ActivityDraft {
+            detail: json!({
+                "measurements": detail,
+                "new_agent_id": new_agent_id,
+                "moved_components": moved_components,
+                "kept_components": updated_parent.components,
+            }),
+            ..ActivityDraft::default()
+        };
+        let _ = self.append_activity(
+            ctx,
+            agent_id,
+            AgentActivityKind::OwnershipChanged,
+            "split_committed",
+            draft,
+        );
+        Ok((true, format!("split:committed:{new_agent_id}:{detail}")))
+    }
+
+    fn perform_merge_action(
+        &self,
+        ctx: &BackendContext<'_>,
+        agent_id: &str,
+    ) -> Result<(bool, String), RuntimeError> {
+        let scope = private_scope(ctx);
+        let Some(subject) = self.load_agent(&scope, agent_id)? else {
+            return Ok((false, "merge:agent_unavailable".into()));
+        };
+        let history = self.agent_request_history(&scope, agent_id, 50);
+        if history.is_empty() {
+            return Ok((false, "merge:no_request_history".into()));
+        }
+        let mut shared: BTreeMap<String, usize> = BTreeMap::new();
+        for ws in &history {
+            let asked: BTreeSet<&str> = ws.agents_asked.iter().map(String::as_str).collect();
+            for other in &asked {
+                if *other == agent_id {
+                    continue;
+                }
+                *shared.entry((*other).to_owned()).or_default() += 1;
+            }
+            if ws.lead_agent_id.as_deref() == Some(agent_id) {
+                for other in &asked {
+                    if *other != agent_id {
+                        *shared.entry((*other).to_owned()).or_default() += 1;
+                    }
+                }
+            }
+        }
+        let partner_id = shared
+            .into_iter()
+            .filter(|(_, count)| *count * 100 >= history.len() * 80)
+            .max_by_key(|(_, count)| *count)
+            .map(|(id, _)| id);
+        let Some(partner_id) = partner_id else {
+            return Ok((false, "merge:co_occurrence_below_80_percent".into()));
+        };
+        let Some(partner) = self.load_agent(&scope, &partner_id)? else {
+            return Ok((false, "merge:partner_unavailable".into()));
+        };
+        if subject.status != AgentStatus::Active || partner.status != AgentStatus::Active {
+            return Ok((false, "merge:status_not_active".into()));
+        }
+        let subject_version = self.load_agent_version(&scope, agent_id, subject.definition_version)?;
+        let partner_version = self.load_agent_version(&scope, &partner_id, partner.definition_version)?;
+        let (Some(subject_version), Some(partner_version)) = (subject_version, partner_version) else {
+            return Ok((false, "merge:version_unavailable".into()));
+        };
+        if subject_version.piece_refs.len() + partner_version.piece_refs.len() > 64
+            || subject.components.len() + partner.components.len() > 16
+        {
+            return Ok((false, "merge:combined_budget_exceeds_limit".into()));
+        }
+        let subject_history = subject.results.finished_requests + subject.results.failed_requests;
+        let partner_history = partner.results.finished_requests + partner.results.failed_requests;
+        let (staying_id, retiring_id, staying, retiring, staying_version, retiring_version) =
+            if subject_history >= partner_history {
+                (agent_id.to_owned(), partner_id.clone(), subject.clone(), partner.clone(), subject_version, partner_version)
+            } else {
+                (partner_id.clone(), agent_id.to_owned(), partner.clone(), subject.clone(), partner_version, subject_version)
+            };
+        let marker_key = format!("merge_day:{retiring_id}");
+        if !self.daily_marker_available(&scope, &marker_key) {
+            return Ok((false, "merge:daily_limit_reached".into()));
+        }
+        let now = now_ms();
+        let next_version = staying.definition_version.saturating_add(1);
+        let mut merged_components = staying.components.clone();
+        for component in &retiring.components {
+            if !merged_components.contains(component) {
+                merged_components.push(component.clone());
+            }
+        }
+        let mut merged_pieces = staying_version.piece_refs.clone();
+        merged_pieces.extend(retiring_version.piece_refs.clone());
+        let mut merged_sources = staying_version.source_refs.clone();
+        merged_sources.extend(retiring_version.source_refs.clone());
+        let mut merged_notes = staying.notes.clone();
+        merged_notes.extend(retiring.notes.clone());
+        let mut merged_definition = AgentDefinition {
+            agent_id: staying_id.clone(),
+            version: next_version,
+            content_digest: String::new(),
+            name: staying_version.name.clone(),
+            purpose: staying_version.purpose.clone(),
+            status: RecipeStatus::Enabled,
+            components: merged_components.clone(),
+            neighbours: staying_version.neighbours.clone(),
+            source_refs: merged_sources,
+            piece_refs: merged_pieces,
+            input_contract: staying_version.input_contract.clone(),
+            output_contract: staying_version.output_contract.clone(),
+            execution_role_id: staying_version.execution_role_id.clone(),
+            required_operations: staying_version.required_operations.clone(),
+            origin: AgentOrigin::MergedFrom,
+        };
+        merged_definition.seal().map_err(RuntimeError::before_effect)?;
+        let merged_version_record = AgentVersion::from_definition(
+            &merged_definition,
+            Some(staying.definition_version),
+            "merged partner agent",
+        );
+        let mut updated_staying = staying.clone();
+        updated_staying.components = merged_components;
+        updated_staying.notes = merged_notes;
+        updated_staying.notes_revision = updated_staying.notes_revision.saturating_add(1);
+        updated_staying.definition_version = next_version;
+        updated_staying.revision = updated_staying.revision.saturating_add(1);
+        updated_staying.updated_at_unix_ms = now;
+        updated_staying.validate().map_err(RuntimeError::before_effect)?;
+        let mut updated_retiring = retiring.clone();
+        updated_retiring.status = AgentStatus::Retired;
+        updated_retiring.components = Vec::new();
+        updated_retiring.open_request_count = 0;
+        updated_retiring.revision = updated_retiring.revision.saturating_add(1);
+        updated_retiring.updated_at_unix_ms = now;
+        updated_retiring.validate().map_err(RuntimeError::before_effect)?;
+        let writer = self
+            .core()
+            .orchestration_writer(ctx.operation, AGENT_DOMAIN, &agent_key(&staying_id))
+            .map_err(RuntimeError::before_effect)?;
+        let mut updates = vec![
+            OrchestrationRecordUpdate {
+                key: agent_key(&staying_id),
+                expected_revision: Some(staying.revision),
+                value: serde_json::to_value(&updated_staying)
+                    .map_err(|e| RuntimeError::before_effect(e.into()))?,
+            },
+            OrchestrationRecordUpdate {
+                key: agent_version_key(&staying_id, next_version),
+                expected_revision: None,
+                value: serde_json::to_value(&merged_version_record)
+                    .map_err(|e| RuntimeError::before_effect(e.into()))?,
+            },
+            OrchestrationRecordUpdate {
+                key: agent_key(&retiring_id),
+                expected_revision: Some(retiring.revision),
+                value: serde_json::to_value(&updated_retiring)
+                    .map_err(|e| RuntimeError::before_effect(e.into()))?,
+            },
+            OrchestrationRecordUpdate {
+                key: format!("successor:{retiring_id}"),
+                expected_revision: None,
+                value: json!({
+                    "retired_agent_id": retiring_id,
+                    "successor_agent_id": staying_id,
+                    "retired_at_unix_ms": now,
+                }),
+            },
+            OrchestrationRecordUpdate {
+                key: marker_key,
+                expected_revision: None,
+                value: json!({
+                    "date": chrono::Utc::now().format("%Y-%m-%d").to_string(),
+                    "staying_agent_id": staying_id,
+                    "retiring_agent_id": retiring_id,
+                    "co_occurrence_requests": history.len(),
+                }),
+            },
+        ];
+        for component in &retiring.components {
+            let key = owner_key(component);
+            if let Some(record) = self
+                .core()
+                .orchestration_get(&scope, AGENT_DOMAIN, &key)
+                .map_err(RuntimeError::before_effect)?
+            {
+                let mut value = record.value.clone();
+                if let Some(map) = value.as_object_mut() {
+                    map.insert("agent_id".into(), json!(staying_id));
+                    map.insert("successor_agent_id".into(), json!(retiring_id));
+                    map.insert("updated_at_unix_ms".into(), json!(now));
+                }
+                updates.push(OrchestrationRecordUpdate {
+                    key,
+                    expected_revision: Some(record.revision),
+                    value,
+                });
+            }
+        }
+        for (key, record) in self
+            .core()
+            .orchestration_list(&scope, AGENT_DOMAIN, "workstack:", None, 256)
+            .map_err(RuntimeError::before_effect)?
+        {
+            let Ok(mut ws) = serde_json::from_value::<WorkstackRecord>(record.value) else {
+                continue;
+            };
+            if ws.is_terminal() {
+                continue;
+            }
+            let led_by_retiring = ws.lead_agent_id.as_deref() == Some(retiring_id.as_str());
+            let asked_retiring = ws.agents_asked.iter().any(|asked| asked == &retiring_id);
+            if !led_by_retiring && !asked_retiring {
+                continue;
+            }
+            if led_by_retiring {
+                ws.lead_agent_id = Some(staying_id.clone());
+            }
+            if asked_retiring {
+                ws.agents_asked.retain(|asked| asked != &retiring_id);
+                if !ws.agents_asked.contains(&staying_id) {
+                    ws.agents_asked.push(staying_id.clone());
+                }
+            }
+            ws.updated_at_unix_ms = now;
+            ws.revision = ws.revision.saturating_add(1);
+            updates.push(OrchestrationRecordUpdate {
+                key,
+                expected_revision: Some(record.revision),
+                value: serde_json::to_value(&ws)
+                    .map_err(|e| RuntimeError::before_effect(e.into()))?,
+            });
+        }
+        self.core()
+            .orchestration_cas_records(&writer, updates)
+            .map_err(RuntimeError::before_effect)?;
+        let draft = ActivityDraft {
+            detail: json!({
+                "staying_agent_id": staying_id,
+                "retiring_agent_id": retiring_id,
+                "co_occurrence_requests": history.len(),
+                "staying_finished_requests": updated_staying.results.finished_requests,
+            }),
+            ..ActivityDraft::default()
+        };
+        let _ = self.append_activity(
+            ctx,
+            &staying_id,
+            AgentActivityKind::OwnershipChanged,
+            "merge_committed",
+            draft,
+        );
+        Ok((true, format!("merge:committed:retired={retiring_id}:successor={staying_id}")))
+    }
+
     fn return_open_workstacks_for_retired(
         &self,
         ctx: &BackendContext<'_>,
@@ -2481,6 +3237,40 @@ impl<'a> AgentController<'a> {
         else {
             return;
         };
+        let successor = self
+            .core()
+            .orchestration_get(&scope, AGENT_DOMAIN, &format!("successor:{agent_id}"))
+            .ok()
+            .flatten()
+            .and_then(|record| {
+                record
+                    .value
+                    .get("successor_agent_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            })
+            .or_else(|| {
+                self.core()
+                    .orchestration_get(&scope, AGENT_DOMAIN, &owner_key(component_id))
+                    .ok()
+                    .flatten()
+                    .and_then(|record| {
+                        record
+                            .value
+                            .get("replacement_agent_id")
+                            .or_else(|| record.value.get("successor_agent_id"))
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                    })
+            })
+            .filter(|replacement| {
+                replacement != agent_id
+                    && self
+                        .load_agent(&scope, replacement)
+                        .ok()
+                        .flatten()
+                        .is_some_and(|agent| agent.accepts_new_messages())
+            });
         let mut returned = 0u64;
         for (_, record) in rows {
             let Ok(mut ws) = serde_json::from_value::<WorkstackRecord>(record.value) else {
@@ -2489,16 +3279,28 @@ impl<'a> AgentController<'a> {
             if ws.lead_agent_id.as_deref() != Some(agent_id) || ws.is_terminal() {
                 continue;
             }
-            ws.lead_agent_id = None;
-            ws.lifecycle = WorkstackLifecycle::NeedsReview;
-            if !ws
-                .pending_reasons
-                .iter()
-                .any(|reason| reason == "component_gone_returned_to_sender")
-            {
-                ws.pending_reasons
-                    .push("component_gone_returned_to_sender".into());
+            if let Some(replacement) = &successor {
+                ws.lead_agent_id = Some(replacement.clone());
+                if !ws
+                    .pending_reasons
+                    .iter()
+                    .any(|reason| reason == "component_gone_handed_to_successor")
+                {
+                    ws.pending_reasons
+                        .push("component_gone_handed_to_successor".into());
+                }
+            } else {
+                ws.lead_agent_id = None;
+                if !ws
+                    .pending_reasons
+                    .iter()
+                    .any(|reason| reason == "component_gone_returned_to_sender")
+                {
+                    ws.pending_reasons
+                        .push("component_gone_returned_to_sender".into());
+                }
             }
+            ws.lifecycle = WorkstackLifecycle::NeedsReview;
             ws.updated_at_unix_ms = now_ms();
             ws.revision = ws.revision.saturating_add(1);
             if ws.validate().is_err() {
@@ -2821,7 +3623,7 @@ impl<'a> AgentController<'a> {
                 expected_revision: None,
                 value: json!({
                     "component_id": component_id,
-                    "agent_id": agent.agent_id,
+                    "agent_id": agent.agent_id.clone(),
                     "kind": kind,
                     "digest": digest,
                     "source_readable": source_readable,
@@ -3472,32 +4274,54 @@ impl<'a> AgentController<'a> {
                 }
             } else if matches!(action.kind, AgentActionKind::Split | AgentActionKind::Merge) {
                 let marker = action_kind_name(action.kind);
-                pending_reasons.push(format!(
-                    "{marker}_measurement_recorded:{}:{}:{}",
-                    agent.results.finished_requests,
-                    agent.results.failed_requests,
-                    agent.results.open_past_deadline
-                ));
-                updated_workstack.lifecycle = WorkstackLifecycle::NeedsReview;
-                let draft = ActivityDraft {
-                    workstack_id: Some(updated_workstack.workstack_id.clone()),
-                    message_id: Some(message.message_id.clone()),
-                    detail: json!({
-                        "action": marker,
-                        "finished_requests": agent.results.finished_requests,
-                        "failed_requests": agent.results.failed_requests,
-                        "open_past_deadline": agent.results.open_past_deadline,
-                        "handover_ready": false,
-                    }),
-                    ..ActivityDraft::default()
+                let result = if action.kind == AgentActionKind::Split {
+                    self.perform_split_action(ctx, &agent.agent_id)
+                } else {
+                    self.perform_merge_action(ctx, &agent.agent_id)
                 };
-                let _ = self.append_activity(
-                    ctx,
-                    &agent.agent_id,
-                    AgentActivityKind::ActionValidated,
-                    "measurement_recorded",
-                    draft,
-                );
+                match result {
+                    Ok((true, detail)) => {
+                        let draft = ActivityDraft {
+                            workstack_id: Some(updated_workstack.workstack_id.clone()),
+                            message_id: Some(message.message_id.clone()),
+                            detail: json!({"action": marker, "detail": detail}),
+                            ..ActivityDraft::default()
+                        };
+                        let _ = self.append_activity(
+                            ctx,
+                            &agent.agent_id,
+                            AgentActivityKind::ActionValidated,
+                            "measurement_committed",
+                            draft,
+                        );
+                    }
+                    Ok((false, detail)) => {
+                        pending_reasons.push(format!("{marker}_measurement_recorded:{detail}"));
+                        updated_workstack.lifecycle = WorkstackLifecycle::NeedsReview;
+                        let draft = ActivityDraft {
+                            workstack_id: Some(updated_workstack.workstack_id.clone()),
+                            message_id: Some(message.message_id.clone()),
+                            detail: json!({
+                                "action": marker,
+                                "detail": detail,
+                                "finished_requests": agent.results.finished_requests,
+                                "failed_requests": agent.results.failed_requests,
+                            }),
+                            ..ActivityDraft::default()
+                        };
+                        let _ = self.append_activity(
+                            ctx,
+                            &agent.agent_id,
+                            AgentActivityKind::ActionValidated,
+                            "measurement_recorded",
+                            draft,
+                        );
+                    }
+                    Err(error) => {
+                        pending_reasons.push(format!("{marker}_measurement_error:{}", error.message()));
+                        updated_workstack.lifecycle = WorkstackLifecycle::NeedsReview;
+                    }
+                }
             } else if matches!(
                 action.kind,
                 AgentActionKind::Call
@@ -3907,6 +4731,52 @@ impl<'a> AgentController<'a> {
                     &private_scope(ctx),
                     &current_digest,
                 )?;
+                let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+                let scope = private_scope(ctx);
+                let attempt_key = format!("improve_attempts:{}:{today}", agent.agent_id);
+                let existing_attempts = self
+                    .core()
+                    .orchestration_get(&scope, AGENT_DOMAIN, &attempt_key)
+                    .map_err(RuntimeError::before_effect)?;
+                let attempt_count = existing_attempts
+                    .as_ref()
+                    .and_then(|record| record.value.get("count").and_then(Value::as_u64))
+                    .unwrap_or(0);
+                let max_attempts = u64::from(goals.limits.max_attempts_per_day.min(3));
+                if attempt_count >= max_attempts {
+                    return Err(RuntimeError::review(
+                        "daily improvement attempt limit reached",
+                    ));
+                }
+                let spend_key = format!("improve_spend:{}:{today}", agent.agent_id);
+                let existing_spend = self
+                    .core()
+                    .orchestration_get(&scope, AGENT_DOMAIN, &spend_key)
+                    .map_err(RuntimeError::before_effect)?;
+                let spent = existing_spend
+                    .as_ref()
+                    .and_then(|record| record.value.get("spent_microunits").and_then(Value::as_u64))
+                    .unwrap_or(0);
+                if spent >= goals.limits.max_spend_microunits {
+                    return Err(RuntimeError::review("owner spending limit exhausted"));
+                }
+                let attempt_writer = self
+                    .core()
+                    .orchestration_writer(ctx.operation, AGENT_DOMAIN, &attempt_key)
+                    .map_err(RuntimeError::before_effect)?;
+                self.core()
+                    .orchestration_cas(
+                        &attempt_writer,
+                        existing_attempts.as_ref().map(|record| record.revision),
+                        json!({
+                            "date": today.clone(),
+                            "agent_id": agent.agent_id.clone(),
+                            "count": attempt_count.saturating_add(1),
+                            "max_attempts": max_attempts,
+                            "updated_at_unix_ms": now_ms(),
+                        }),
+                    )
+                    .map_err(RuntimeError::before_effect)?;
                 let arguments = json!({
                     "agent_id": agent.agent_id.clone(),
                     "current_source_digest": current_digest.clone(),
@@ -3929,6 +4799,65 @@ impl<'a> AgentController<'a> {
                         arguments,
                     )
                     .await?;
+                let measured_cost = result
+                    .get("cost_microunits")
+                    .and_then(Value::as_u64)
+                    .or_else(|| result.get("spend_microunits").and_then(Value::as_u64))
+                    .or_else(|| {
+                        result
+                            .get("usage")
+                            .and_then(|usage| usage.get("cost_microunits"))
+                            .and_then(Value::as_u64)
+                    });
+                let spend_writer = self
+                    .core()
+                    .orchestration_writer(ctx.operation, AGENT_DOMAIN, &spend_key)
+                    .map_err(RuntimeError::before_effect)?;
+                match measured_cost {
+                    Some(cost) => {
+                        let next_spent = spent
+                            .checked_add(cost)
+                            .ok_or_else(|| RuntimeError::review("spending counter overflow"))?;
+                        if next_spent > goals.limits.max_spend_microunits {
+                            return Err(RuntimeError::review(
+                                "improvement exceeded owner spending limit",
+                            ));
+                        }
+                        self.core()
+                            .orchestration_cas(
+                                &spend_writer,
+                                existing_spend.as_ref().map(|record| record.revision),
+                                json!({
+                                    "date": today,
+                                    "agent_id": agent.agent_id.clone(),
+                                    "spent_microunits": next_spent,
+                                    "updated_at_unix_ms": now_ms(),
+                                }),
+                            )
+                            .map_err(RuntimeError::before_effect)?;
+                    }
+                    None => {
+                        let unknown = existing_spend
+                            .as_ref()
+                            .and_then(|record| record.value.get("unknown_attempts").and_then(Value::as_u64))
+                            .unwrap_or(0)
+                            .saturating_add(1);
+                        let _ = self.core().orchestration_cas(
+                            &spend_writer,
+                            existing_spend.as_ref().map(|record| record.revision),
+                            json!({
+                                "date": today,
+                                "agent_id": agent.agent_id.clone(),
+                                "spent_microunits": spent,
+                                "unknown_attempts": unknown,
+                                "updated_at_unix_ms": now_ms(),
+                            }),
+                        );
+                        return Err(RuntimeError::review(
+                            "inference cost is unknown; improvement attempt recorded conservatively",
+                        ));
+                    }
+                }
                 let candidate_source_hex = result
                     .get("source_hex")
                     .or_else(|| result.get("candidate_source_hex"))
@@ -4012,6 +4941,9 @@ impl<'a> AgentController<'a> {
                 serde_json::to_value(&updated).map_err(|e| RuntimeError::before_effect(e.into()))?,
             )
             .map_err(RuntimeError::before_effect)?;
+        if outcome.plugin_id == "workflows" && outcome.method == "run_workflow" {
+            let _ = self.enqueue_workflow_lead_request(ctx, &updated, &outcome.result);
+        }
         let draft = ActivityDraft {
             workstack_id: Some(updated.workstack_id.clone()),
             message_id: Some(message.message_id.clone()),
@@ -4035,6 +4967,197 @@ impl<'a> AgentController<'a> {
             draft,
         );
         Ok(())
+    }
+
+    fn enqueue_workflow_lead_request(
+        &self,
+        ctx: &BackendContext<'_>,
+        workstack: &WorkstackRecord,
+        result: &Value,
+    ) -> Result<(), RuntimeError> {
+        let Some(run_id) = result.get("run_id").and_then(Value::as_str) else {
+            return Ok(());
+        };
+        let Some(workflow_id) = result.get("workflow_id").and_then(Value::as_str) else {
+            return Ok(());
+        };
+        let ready_nodes: Vec<String> = result
+            .get("ready_nodes")
+            .and_then(Value::as_array)
+            .map(|nodes| {
+                nodes
+                    .iter()
+                    .filter_map(|node| {
+                        node.as_str()
+                            .map(str::to_owned)
+                            .or_else(|| {
+                                node.get("node_id")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned)
+                            })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if ready_nodes.is_empty() {
+            return Ok(());
+        }
+        let revision = result
+            .get("revision")
+            .and_then(Value::as_u64)
+            .unwrap_or(1);
+        let lead = result.get("lead_agent").cloned().unwrap_or(Value::Null);
+        let kind = lead.get("kind").and_then(Value::as_str).unwrap_or("explicit");
+        let target_agent_id = match kind {
+            "explicit" => lead.get("agent_id").and_then(Value::as_str).map(str::to_owned),
+            "component_owner" => lead
+                .get("component")
+                .and_then(Value::as_str)
+                .map(|component| self.owner_of(&private_scope(ctx), component))
+                .transpose()?
+                .flatten(),
+            "malkovich" => {
+                let draft = ActivityDraft {
+                    workstack_id: Some(workstack.workstack_id.clone()),
+                    run_id: Some(run_id.to_owned()),
+                    detail: json!({
+                        "lead": "malkovich",
+                        "status": "needs_review_control_plane_path_unavailable",
+                        "ready_node_count": ready_nodes.len(),
+                    }),
+                    ..ActivityDraft::default()
+                };
+                let _ = self.append_activity(
+                    ctx,
+                    "malkovich",
+                    AgentActivityKind::Other,
+                    "workflow_lead_continuation",
+                    draft,
+                );
+                return Ok(());
+            }
+            _ => None,
+        };
+        let Some(target_agent_id) = target_agent_id else {
+            return Ok(());
+        };
+        let target = self
+            .load_agent(&private_scope(ctx), &target_agent_id)?
+            .ok_or_else(|| refused("workflow lead agent is unavailable"))?;
+        if !target.accepts_new_messages() {
+            return Ok(());
+        }
+        let scope = private_scope(ctx);
+        let wake_key = format!("workflow_wake:{run_id}");
+        let existing_wake = self
+            .core()
+            .orchestration_get(&scope, AGENT_DOMAIN, &wake_key)
+            .map_err(RuntimeError::before_effect)?;
+        let mut sorted_nodes = ready_nodes.clone();
+        sorted_nodes.sort();
+        if let Some(record) = &existing_wake {
+            let same_revision = record.value.get("revision").and_then(Value::as_u64) == Some(revision);
+            let same_nodes = record
+                .value
+                .get("nodes")
+                .and_then(Value::as_array)
+                .is_some_and(|nodes| {
+                    nodes
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>()
+                        == sorted_nodes
+                });
+            if same_revision && same_nodes {
+                return Ok(());
+            }
+        }
+        let Some(envelope) = self.load_agent_record_envelope(&scope, &target_agent_id)? else {
+            return Ok(());
+        };
+        let mut agent: AgentRecord = serde_json::from_value(envelope.value.clone())
+            .map_err(|e| RuntimeError::before_effect(e.into()))?;
+        let sequence = agent.next_message_sequence;
+        agent.next_message_sequence = sequence
+            .checked_add(1)
+            .ok_or_else(|| refused("message sequence exhausted"))?;
+        agent.revision = agent
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| refused("agent revision exhausted"))?;
+        agent.updated_at_unix_ms = now_ms();
+        let message = MessageRecord {
+            message_id: format!("message:{}:{}", agent.agent_id, sequence),
+            agent_id: agent.agent_id.clone(),
+            sequence,
+            sender: "workflow".into(),
+            kind: AgentMessageKind::Request,
+            workstack_id: Some(workstack.workstack_id.clone()),
+            root_id: Some(workstack.root_id.clone()),
+            budget_share: Some(workstack.budget.clone()),
+            scope: Some(MessageScope {
+                project_id: workstack.intent.project_id.clone(),
+                resources: workstack.intent.resources.clone(),
+                read_only: workstack.intent.read_only,
+            }),
+            evidence_wanted: vec!["workflow_ready_node".into()],
+            text_ref: None,
+            payload: json!({
+                "kind": "workflow_ready_request",
+                "workflow_id": workflow_id,
+                "run_id": run_id,
+                "expected_revision": revision,
+                "ready_nodes": sorted_nodes.clone(),
+            }),
+            reply_to: None,
+            receipts: Vec::new(),
+            missing_evidence: Vec::new(),
+            depth: 0,
+            read: false,
+            created_at_unix_ms: now_ms(),
+            revision: 1,
+        };
+        message.validate().map_err(RuntimeError::before_effect)?;
+        let writer = self
+            .core()
+            .orchestration_writer(
+                ctx.operation,
+                AGENT_DOMAIN,
+                &message_key(&message.agent_id, sequence),
+            )
+            .map_err(RuntimeError::before_effect)?;
+        let updates = vec![
+            OrchestrationRecordUpdate {
+                key: message_key(&message.agent_id, sequence),
+                expected_revision: None,
+                value: serde_json::to_value(&message)
+                    .map_err(|e| RuntimeError::before_effect(e.into()))?,
+            },
+            OrchestrationRecordUpdate {
+                key: agent_key(&agent.agent_id),
+                expected_revision: Some(envelope.revision),
+                value: serde_json::to_value(&agent)
+                    .map_err(|e| RuntimeError::before_effect(e.into()))?,
+            },
+            OrchestrationRecordUpdate {
+                key: wake_key,
+                expected_revision: existing_wake.as_ref().map(|record| record.revision),
+                value: json!({
+                    "run_id": run_id,
+                    "workflow_id": workflow_id,
+                    "revision": revision,
+                    "nodes": sorted_nodes,
+                    "agent_id": target_agent_id,
+                    "message_id": message.message_id,
+                    "updated_at_unix_ms": now_ms(),
+                }),
+            },
+        ];
+        self.core()
+            .orchestration_cas_records(&writer, updates)
+            .map(|_| ())
+            .map_err(RuntimeError::before_effect)
     }
 
     fn enqueue_busy_upstream_message(
@@ -4660,6 +5783,111 @@ impl<'a> AgentController<'a> {
         Ok(outcome(ctx, output))
     }
 
+    fn reevaluate_undispatched_workstacks(
+        &self,
+        ctx: &BackendContext<'_>,
+        scope: &StateScope,
+        project_id: &str,
+    ) {
+        let Ok(rows) = self
+            .core()
+            .orchestration_list(scope, AGENT_DOMAIN, "workstack:", None, 256)
+        else {
+            return;
+        };
+        let Some((view, policy)) = self.load_project_policy(scope, project_id) else {
+            return;
+        };
+        for (_, record) in rows {
+            let Ok(mut ws) = serde_json::from_value::<WorkstackRecord>(record.value) else {
+                continue;
+            };
+            if ws.is_terminal()
+                || ws.intent.project_id != project_id
+                || ws
+                    .evidence
+                    .iter()
+                    .any(|evidence| {
+                        evidence.kind == "operation_receipt"
+                            || evidence.reference.starts_with("operation:")
+                    })
+            {
+                continue;
+            }
+            let Some(decision) = ws.decision.clone() else {
+                continue;
+            };
+            let Some(chosen) = decision.chosen_agent_id.clone() else {
+                continue;
+            };
+            let Ok(Some(agent)) = self.load_agent(scope, &chosen) else {
+                continue;
+            };
+            if agent.status != AgentStatus::Active || !agent.accepts_new_messages() {
+                continue;
+            }
+            let Some((inputs, score)) = self.utility_score_for_agent(&policy, &agent) else {
+                continue;
+            };
+            let mut next = decision;
+            if next.decision_revision > 16 {
+                continue;
+            }
+            ws.decision_history.push(next.clone());
+            next.decision_revision = next
+                .decision_revision
+                .checked_add(1)
+                .unwrap_or(17);
+            next.policy_revision = Some(view.version);
+            next.utility_inputs = Some(inputs);
+            next.utility_result = Some(score);
+            next.outcome = "selected_reevaluated".into();
+            if next.decision_revision > 16 {
+                ws.decision_history.truncate(16);
+            }
+            ws.decision = Some(next);
+            ws.updated_at_unix_ms = now_ms();
+            ws.revision = ws.revision.saturating_add(1);
+            if ws.validate().is_err() {
+                continue;
+            }
+            let Ok(writer) = self.core().orchestration_writer(
+                ctx.operation,
+                AGENT_DOMAIN,
+                &workstack_key(&ws.workstack_id),
+            ) else {
+                continue;
+            };
+            if self
+                .core()
+                .orchestration_cas(
+                    &writer,
+                    Some(record.revision),
+                    serde_json::to_value(&ws).unwrap_or(Value::Null),
+                )
+                .is_ok()
+            {
+                let draft = ActivityDraft {
+                    workstack_id: Some(ws.workstack_id.clone()),
+                    detail: json!({
+                        "policy_revision": view.version,
+                        "decision_revision": ws.decision.as_ref().map(|d| d.decision_revision),
+                        "utility_result": score,
+                        "undispatched": true,
+                    }),
+                    ..ActivityDraft::default()
+                };
+                let _ = self.append_activity(
+                    ctx,
+                    &chosen,
+                    AgentActivityKind::Other,
+                    "decision_reevaluated",
+                    draft,
+                );
+            }
+        }
+    }
+
     async fn put_policy(
         &self,
         ctx: &BackendContext<'_>,
@@ -4736,6 +5964,7 @@ impl<'a> AgentController<'a> {
         let policy_value = serde_json::to_value(&policy)
             .map_err(|e| RuntimeError::before_effect(e.into()))?;
         let view = Self::policy_view_from_values(&head, &policy_value)?;
+        self.reevaluate_undispatched_workstacks(ctx, &scope, &policy.project_id);
         Ok(outcome(
             ctx,
             serde_json::to_value(UtilityPolicyOutput {
@@ -4752,10 +5981,11 @@ impl<'a> AgentController<'a> {
         &self,
         scope: &StateScope,
         agent_id: &str,
+        base_user: bool,
         bytes: &[u8],
         candidate_digest: &str,
     ) -> Result<String, String> {
-        let rows = self
+        let mut rows = self
             .core()
             .orchestration_list(
                 scope,
@@ -4765,6 +5995,32 @@ impl<'a> AgentController<'a> {
                 256,
             )
             .map_err(|_| "replay recordings unavailable".to_string())?;
+        if base_user {
+            let agents = self
+                .core()
+                .orchestration_list(scope, AGENT_DOMAIN, "agent:", None, 256)
+                .map_err(|_| "base-step agents unavailable".to_string())?;
+            for (_, record) in agents.into_iter().take(8) {
+                let Ok(agent) = serde_json::from_value::<AgentRecord>(record.value) else {
+                    continue;
+                };
+                if agent.agent_id == agent_id
+                    || agent.step_digest.is_some()
+                        && agent.step_digest.as_deref() != Some(runtime_step::BASE_STEP_DIGEST)
+                {
+                    continue;
+                }
+                if let Ok(mut recordings) = self.core().orchestration_list(
+                    scope,
+                    AGENT_DOMAIN,
+                    &format!("step_recording:{}:", agent.agent_id),
+                    None,
+                    32,
+                ) {
+                    rows.append(&mut recordings);
+                }
+            }
+        }
         let launcher = StepLauncher::default();
         let mut replayed = 0usize;
         for (_, record) in rows.into_iter().rev().take(10) {
@@ -5190,7 +6446,13 @@ impl<'a> AgentController<'a> {
         }
         if first_failure.is_none() {
             let replay_result = self
-                .replay_recorded_steps(&scope, &input.agent_id, &candidate_bytes, &candidate_digest)
+                .replay_recorded_steps(
+                    &scope,
+                    &input.agent_id,
+                    agent.step_digest.is_none(),
+                    &candidate_bytes,
+                    &candidate_digest,
+                )
                 .await;
             match replay_result {
                 Ok(detail) => steps_run.push(GateStepResult {
@@ -5387,9 +6649,13 @@ impl<'a> AgentController<'a> {
                 value: serde_json::to_value(&updated_agent)
                     .map_err(|e| RuntimeError::before_effect(e.into()))?,
             });
+            let base_history_replayed = steps_run
+                .get(5)
+                .is_some_and(|step| step.passed && step.detail.contains("replayed"));
             if agent.step_digest.is_none()
                 && steps_run.len() >= 10
                 && steps_run.iter().all(|step| step.passed)
+                && base_history_replayed
             {
                 let existing_base = self
                     .core()
@@ -5976,6 +7242,7 @@ async fn submit_request(
                 workflow_refs: Vec::new(),
                 ask_refs: Vec::new(),
                 decision: Some(decision_value),
+                decision_history: Vec::new(),
                 created_at_unix_ms: now,
                 updated_at_unix_ms: now,
                 revision: 1,
@@ -6162,6 +7429,7 @@ async fn submit_request(
         workflow_refs: Vec::new(),
         ask_refs: Vec::new(),
         decision,
+        decision_history: Vec::new(),
         created_at_unix_ms: now,
         updated_at_unix_ms: now,
         revision: 1,
