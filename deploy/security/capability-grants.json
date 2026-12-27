@@ -2170,6 +2170,7 @@
       "cap.storage.fuse.ll.unlink@v1",
       "cap.storage.fuse.ll.write@v1",
       "cap.storage.fuse.ll.write_buf@v1",
+      "cap.ui.proposal.decide@v1",
       "chat.context",
       "chat.control_plane",
       "chat_response.read",
