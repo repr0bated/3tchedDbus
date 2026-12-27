@@ -331,6 +331,12 @@ impl StepVersionInput {
             !self.source_hex.is_empty() && self.source_hex.len() <= crate::agent::MAX_STEP_SOURCE_BYTES * 3,
             "step source is empty or exceeds its bound"
         );
+        for digest in [&self.intent_digest, &self.public_cases_digest, &self.hidden_cases_digest]
+            .into_iter()
+            .flatten()
+        {
+            crate::agent::validate_hex_digest(digest)?;
+        }
         Ok(())
     }
 }
@@ -390,6 +396,9 @@ pub struct StepGoalsInput {
     pub intent: String,
     #[serde(default)]
     pub public_cases: Vec<StepCase>,
+    /// Owner-only hidden cases; stored in core private state and never echoed.
+    #[serde(default)]
+    pub hidden_cases: Vec<StepCase>,
     #[serde(default)]
     pub measures: Vec<String>,
     pub limits: StepLimits,
@@ -408,7 +417,9 @@ impl StepGoalsInput {
             "step goals need an intent within 16 KiB"
         );
         ensure!(
-            self.public_cases.len() <= 256 && self.measures.len() <= 32,
+            self.public_cases.len() <= 256
+                && self.hidden_cases.len() <= 256
+                && self.measures.len() <= 32,
             "step goals exceed their bounds"
         );
         ensure!(

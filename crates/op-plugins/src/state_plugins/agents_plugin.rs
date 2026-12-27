@@ -103,7 +103,20 @@ impl StatePlugin for AgentsPlugin {
         "1.0.0"
     }
     fn schema(&self) -> Option<PluginSchema> {
-        Some(agents_schema())
+        Some(agents_schema().subsidiary(|capability| {
+            [
+                READ_CAPABILITY,
+                SUBMIT_CAPABILITY,
+                OBSERVE_CAPABILITY,
+                CONTROL_CAPABILITY,
+                WORK_CAPABILITY,
+                OWN_CAPABILITY,
+                POLICY_READ_CAPABILITY,
+                POLICY_MANAGE_CAPABILITY,
+                RESULT_READ_CAPABILITY,
+            ]
+            .contains(&capability)
+        }))
     }
     async fn calculate_diff(&self, _current: &Value, _desired: &Value) -> Result<StateDiff> {
         Ok(StateDiff {
@@ -478,7 +491,7 @@ pub(crate) fn agents_schema() -> PluginSchema {
     declare_capability(
         &mut schema,
         READ_CAPABILITY,
-        "Grants: list_agents, get_agent, find_owner.",
+        "Grants: list_agents, get_agent, find_owner, get_agent_activity.",
     );
     declare_capability(
         &mut schema,
@@ -488,12 +501,12 @@ pub(crate) fn agents_schema() -> PluginSchema {
     declare_capability(
         &mut schema,
         OBSERVE_CAPABILITY,
-        "Grants: get_workstack, list_workstacks, list_pending_checkpoints.",
+        "Grants: get_workstack, list_workstacks, list_pending_checkpoints, list_agent_activity.",
     );
     declare_capability(
         &mut schema,
         CONTROL_CAPABILITY,
-        "Grants: pause_workstack, resume_workstack, cancel_workstack, resume_checkpoint (plus exact approver).",
+        "Grants: pause_workstack, resume_workstack, cancel_workstack, resume_checkpoint (plus exact approver), sync_component_owners.",
     );
     declare_capability(
         &mut schema,

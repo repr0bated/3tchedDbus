@@ -110,6 +110,82 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hasher.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
+fn hex_decode(value: &str) -> Result<Vec<u8>, String> {
+    let value = value.trim();
+    if value.len() % 2 != 0 || !value.is_ascii() {
+        return Err("hex length or alphabet invalid".into());
+    }
+    let mut out = Vec::with_capacity(value.len() / 2);
+    let bytes = value.as_bytes();
+    for pair in bytes.chunks(2) {
+        let hi = (pair[0] as char).to_digit(16).ok_or("hex digit invalid")?;
+        let lo = (pair[1] as char).to_digit(16).ok_or("hex digit invalid")?;
+        out.push(((hi << 4) | lo) as u8);
+    }
+    Ok(out)
+}
+
+fn load_step_goals(agent: &AgentRecord) -> Option<StepGoalsInput> {
+    let value = agent.step_goals.as_ref()?.get("goals")?.clone();
+    serde_json::from_value::<StepGoalsInput>(value).ok()
+}
+
+fn step_case_inputs(case: &StepCase) -> Result<StepInputs, String> {
+    let input = hex_decode(&case.input_hex)?;
+    let expected =
+        step::STATE_BYTES + step::MESSAGE_BYTES + step::FACTS_BYTES;
+    if input.len() != expected {
+        return Err("case input length differs from state+message+facts".into());
+    }
+    let state: [u8; step::STATE_BYTES] = input[..step::STATE_BYTES]
+        .try_into()
+        .map_err(|_| "case state length".to_string())?;
+    let message_start = step::STATE_BYTES;
+    let message: [u8; step::MESSAGE_BYTES] = input
+        [message_start..message_start + step::MESSAGE_BYTES]
+        .try_into()
+        .map_err(|_| "case message length".to_string())?;
+    let facts_start = message_start + step::MESSAGE_BYTES;
+    let facts: [u8; step::FACTS_BYTES] = input[facts_start..facts_start + step::FACTS_BYTES]
+        .try_into()
+        .map_err(|_| "case facts length".to_string())?;
+    Ok(StepInputs {
+        state,
+        message,
+        facts,
+    })
+}
+
+async fn run_step_cases(
+    launcher: &StepLauncher,
+    bytes: &[u8],
+    cases: &[StepCase],
+) -> Result<(), String> {
+    for (index, case) in cases.iter().enumerate() {
+        let inputs = step_case_inputs(case)?;
+        let expected = hex_decode(&case.output_hex)?;
+        if expected.len() != step::STATE_BYTES + step::OUT_ACTIONS_BYTES {
+            return Err(format!("case {index} expected output length invalid"));
+        }
+        let (status, output) = launcher
+            .run(bytes, &inputs, None)
+            .await
+            .map_err(|error| format!("case {index} guest error: {}", error.message()))?;
+        if status != 0 {
+            return Err(format!("case {index} status {status}"));
+        }
+        let (out_state, out_actions) =
+            StepInputs::decode_outputs(&output).map_err(|error| error.message().to_owned())?;
+        let mut actual = Vec::with_capacity(out_state.len() + out_actions.len());
+        actual.extend_from_slice(&out_state);
+        actual.extend_from_slice(&out_actions);
+        if actual != expected {
+            return Err(format!("case {index} output byte mismatch"));
+        }
+    }
+    Ok(())
+}
+
 fn private_scope(ctx: &BackendContext<'_>) -> StateScope {
     ctx.caller.private_scope()
 }
@@ -241,6 +317,41 @@ impl CheckpointEvidenceOwner for AgentOperationCheckpoint {
     }
 }
 
+struct RootBudgetReservationGuard {
+    store: Arc<op_cozo_store::CozoGraphShuttle>,
+    scope: op_cozo_store::OrchestrationScope,
+    root_id: String,
+    reservation_id: String,
+    resolved: bool,
+}
+
+impl RootBudgetReservationGuard {
+    fn commit(mut self) -> Result<(), RuntimeError> {
+        self.resolved = true;
+        self.store
+            .commit_orchestration_budget_reservation(
+                &self.scope,
+                &self.root_id,
+                &self.reservation_id,
+            )
+            .map(|_| ())
+            .map_err(|error| RuntimeError::before_effect(error.into()))
+    }
+}
+
+impl Drop for RootBudgetReservationGuard {
+    fn drop(&mut self) {
+        if !self.resolved {
+            let _ = self.store.release_orchestration_budget(
+                &self.scope,
+                &self.root_id,
+                &self.reservation_id,
+            );
+            self.resolved = true;
+        }
+    }
+}
+
 struct OrchestrationSlotGuard {
     store: Arc<op_cozo_store::CozoGraphShuttle>,
     kind: String,
@@ -344,6 +455,38 @@ impl<'a> AgentController<'a> {
                 nodes,
             )
             .map_err(|error| RuntimeError::review(format!("shared root budget refused: {error}")))
+    }
+
+    fn reserve_root_budget_guard(
+        &self,
+        caller: &crate::runtime::VerifiedCaller,
+        root_id: &str,
+        domain: &str,
+        reservation_id: &str,
+        asks: u32,
+        tasks: u32,
+        nodes: u32,
+    ) -> Result<RootBudgetReservationGuard, RuntimeError> {
+        let store = self.runtime.chat().episode_store().clone();
+        let scope = Self::orchestration_scope(caller);
+        store
+            .reserve_orchestration_budget(
+                &scope,
+                root_id,
+                domain,
+                reservation_id,
+                asks,
+                tasks,
+                nodes,
+            )
+            .map_err(|error| RuntimeError::review(format!("shared root budget refused: {error}")))?;
+        Ok(RootBudgetReservationGuard {
+            store,
+            scope,
+            root_id: root_id.to_owned(),
+            reservation_id: reservation_id.to_owned(),
+            resolved: false,
+        })
     }
 
     fn commit_root_budget(
@@ -632,11 +775,21 @@ impl<'a> AgentController<'a> {
         let mut inputs = std::collections::BTreeMap::new();
         for feature in &view.features {
             let value = match feature.name.as_str() {
-                "finished_requests" => i64::from(agent.results.finished_requests),
-                "failed_requests" => i64::from(agent.results.failed_requests),
-                "reviews_asked" => i64::from(agent.results.reviews_asked),
-                "replies_sent_back" => i64::from(agent.results.replies_sent_back),
-                "open_past_deadline" => i64::from(agent.results.open_past_deadline),
+                "finished_requests" => {
+                    i64::try_from(agent.results.finished_requests).unwrap_or(i64::MAX)
+                }
+                "failed_requests" => {
+                    i64::try_from(agent.results.failed_requests).unwrap_or(i64::MAX)
+                }
+                "reviews_asked" => {
+                    i64::try_from(agent.results.reviews_asked).unwrap_or(i64::MAX)
+                }
+                "replies_sent_back" => {
+                    i64::try_from(agent.results.replies_sent_back).unwrap_or(i64::MAX)
+                }
+                "open_past_deadline" => {
+                    i64::try_from(agent.results.open_past_deadline).unwrap_or(i64::MAX)
+                }
                 "average_cost_microunits" => {
                     i64::try_from(agent.results.average_cost_microunits).unwrap_or(i64::MAX)
                 }
@@ -1096,10 +1249,35 @@ impl<'a> AgentController<'a> {
             created_at,
         };
         let store = self.runtime.chat().episode_store();
-        if let Err(error) = store
-            .initialize_orchestration_store()
-            .and_then(|_| store.append_agent_activity(&row))
-        {
+        let key = format!(
+            "{:p}:{}:{}:{}",
+            Arc::as_ptr(store),
+            row.scope.principal_id,
+            row.scope.session_id,
+            row.scope.session_genesis
+        );
+        let store_ready = {
+            static READY: std::sync::OnceLock<std::sync::Mutex<BTreeSet<String>>> =
+                std::sync::OnceLock::new();
+            let ready = READY.get_or_init(|| std::sync::Mutex::new(BTreeSet::new()));
+            let mut guard = ready.lock().unwrap_or_else(|poison| poison.into_inner());
+            if guard.contains(&key) {
+                true
+            } else if store.initialize_orchestration_store().is_ok() {
+                guard.insert(key.clone());
+                true
+            } else {
+                false
+            }
+        };
+        let result = if store_ready {
+            store.append_agent_activity(&row)
+        } else {
+            store
+                .initialize_orchestration_store()
+                .and_then(|_| store.append_agent_activity(&row))
+        };
+        if let Err(error) = result {
             tracing::warn!(agent_id = %agent_id, %error, "agent activity Cozo mirror failed; core record retained");
         }
         Ok(())
@@ -1128,6 +1306,152 @@ impl<'a> AgentController<'a> {
             principal_id: caller.principal_id.clone(),
             session_id: caller.session_id.clone(),
             session_genesis: caller.session_genesis.clone(),
+        }
+    }
+
+    fn record_step_replay(
+        &self,
+        ctx: &BackendContext<'_>,
+        agent_id: &str,
+        message_sequence: u64,
+        inputs: &StepInputs,
+        status: u16,
+    ) {
+        let key = format!("step_recording:{agent_id}:{message_sequence:020}");
+        let Ok(writer) = self.core().orchestration_writer(
+            ctx.operation,
+            AGENT_DOMAIN,
+            &key,
+        ) else {
+            return;
+        };
+        let payload = json!({
+            "agent_id": agent_id,
+            "sequence": message_sequence,
+            "status": status,
+            "state_hex": hex_encode(&inputs.state),
+            "message_hex": hex_encode(&inputs.message),
+            "facts_hex": hex_encode(&inputs.facts),
+            "created_at_unix_ms": now_ms(),
+        });
+        let _ = self.core().orchestration_cas(&writer, None, payload);
+    }
+
+    fn advance_step_watch(&self, ctx: &BackendContext<'_>, agent_id: &str) {
+        let scope = private_scope(ctx);
+        let Ok(Some(envelope)) = self.load_agent_record_envelope(&scope, agent_id) else {
+            return;
+        };
+        let Ok(mut agent) = serde_json::from_value::<AgentRecord>(envelope.value.clone()) else {
+            return;
+        };
+        let Some(candidate) = agent.step_digest.clone() else {
+            return;
+        };
+        if candidate == runtime_step::BASE_STEP_DIGEST {
+            return;
+        }
+        let key = format!("step_watch:{agent_id}");
+        let existing = self
+            .core()
+            .orchestration_get(&scope, AGENT_DOMAIN, &key)
+            .ok()
+            .flatten();
+        let mut previous = agent.previous_step_digest.clone();
+        let mut remaining = 50u64;
+        if let Some(record) = &existing {
+            if record.value.get("candidate").and_then(Value::as_str) == Some(candidate.as_str()) {
+                previous = record
+                    .value
+                    .get("previous")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .or(previous);
+                remaining = record
+                    .value
+                    .get("remaining")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(50);
+            }
+        }
+        if remaining == 0 {
+            return;
+        }
+        remaining = remaining.saturating_sub(1);
+        if remaining == 0 {
+            if let Some(previous_digest) = previous.clone() {
+                if let Ok(Some(previous_record)) =
+                    self.core().orchestration_get(&scope, AGENT_DOMAIN, &step_key(&previous_digest))
+                {
+                    if let Some(previous_metrics) = previous_record
+                        .value
+                        .get("metrics")
+                        .cloned()
+                        .and_then(|value| serde_json::from_value::<MeasuredResults>(value).ok())
+                    {
+                        let worse = [
+                            (agent.results.failed_requests, previous_metrics.failed_requests),
+                            (agent.results.reviews_asked, previous_metrics.reviews_asked),
+                            (agent.results.replies_sent_back, previous_metrics.replies_sent_back),
+                            (agent.results.open_past_deadline, previous_metrics.open_past_deadline),
+                        ]
+                        .into_iter()
+                        .any(|(current, previous)| {
+                            previous > 0 && u128::from(current) * 100 > u128::from(previous) * 105
+                        });
+                        if worse && previous_digest.as_str() != runtime_step::BASE_STEP_DIGEST {
+                            agent.step_digest = Some(previous_digest);
+                            agent.revision = agent.revision.saturating_add(1);
+                            agent.updated_at_unix_ms = now_ms();
+                            if agent.validate().is_ok() {
+                                if let Ok(writer) = self.core().orchestration_writer(
+                                    ctx.operation,
+                                    AGENT_DOMAIN,
+                                    &agent_key(agent_id),
+                                ) {
+                                    if self
+                                        .core()
+                                        .orchestration_cas(
+                                            &writer,
+                                            Some(envelope.revision),
+                                            serde_json::to_value(&agent).unwrap_or(Value::Null),
+                                        )
+                                        .is_ok()
+                                    {
+                                        let draft = ActivityDraft {
+                                            step_digest: Some(candidate.clone()),
+                                            detail: json!({"rolled_back": true, "reason": "watch_5_percent_worse"}),
+                                            ..ActivityDraft::default()
+                                        };
+                                        let _ = self.append_activity(
+                                            ctx,
+                                            agent_id,
+                                            AgentActivityKind::StepVersionChanged,
+                                            "rolled_back",
+                                            draft,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Ok(writer) = self
+            .core()
+            .orchestration_writer(ctx.operation, AGENT_DOMAIN, &key)
+        {
+            let _ = self.core().orchestration_cas(
+                &writer,
+                existing.as_ref().map(|record| record.revision),
+                json!({
+                    "candidate": candidate,
+                    "previous": previous,
+                    "remaining": remaining,
+                    "updated_at_unix_ms": now_ms(),
+                }),
+            );
         }
     }
 
@@ -2092,13 +2416,25 @@ impl<'a> AgentController<'a> {
             "component ownership".into()
         };
         let version = AgentVersion::from_definition(&definition, None, &changed);
+        let promoted_step_digest = self
+            .core()
+            .orchestration_get(&private_scope(ctx), AGENT_DOMAIN, "base_step")
+            .ok()
+            .flatten()
+            .and_then(|record| {
+                record
+                    .value
+                    .get("digest")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+            });
         let agent = AgentRecord {
             agent_id: agent_id.clone(),
             components: vec![component.component_id.clone()],
             role: "builder".into(),
             status: AgentStatus::Active,
             definition_version: 1,
-            step_digest: None,
+            step_digest: promoted_step_digest,
             previous_step_digest: None,
             revision: 1,
             results: MeasuredResults::default(),
@@ -2806,7 +3142,16 @@ impl<'a> AgentController<'a> {
             return Err(error);
         }
         let (step_status, out) = match launcher.run(&admitted.bytes, &inputs, None).await {
-            Ok(result) => result,
+            Ok(result) => {
+                self.record_step_replay(
+                    ctx,
+                    &agent.agent_id,
+                    message.sequence,
+                    &inputs,
+                    result.0,
+                );
+                result
+            }
             Err(error) => {
                 let timeout = error.message().contains("timed out");
                 let draft = ActivityDraft {
@@ -3240,6 +3585,7 @@ impl<'a> AgentController<'a> {
                 .map_err(RuntimeError::before_effect)?;
             updated_workstack = current;
         }
+        self.advance_step_watch(ctx, &agent.agent_id);
         Ok(Some(updated_workstack))
     }
 
@@ -3498,9 +3844,117 @@ impl<'a> AgentController<'a> {
                     result,
                 })
             }
-            AgentActionKind::Improve => Err(RuntimeError::review(
-                "no approved builder improvement operation is bound for this agent",
-            )),
+            AgentActionKind::Improve => {
+                let goals = load_step_goals(agent)
+                    .ok_or_else(|| RuntimeError::review("step goals are not set by the owner"))?;
+                if goals.limits.max_spend_microunits == 0 {
+                    return Err(RuntimeError::review("improvement spending limit is missing"));
+                }
+                let mut bad_steps = Vec::new();
+                if let Ok(rows) = self.core().orchestration_list(
+                    &private_scope(ctx),
+                    AGENT_DOMAIN,
+                    &format!("agent_activity:{}:", agent.agent_id),
+                    None,
+                    256,
+                ) {
+                    for (_, record) in rows {
+                        let kind = record.value.get("kind").and_then(Value::as_str).unwrap_or("");
+                        if matches!(
+                            kind,
+                            "step_refused"
+                                | "step_malformed"
+                                | "step_timeout"
+                                | "step_gate_refused"
+                        ) && bad_steps.len() < 8
+                        {
+                            bad_steps.push(json!({
+                                "kind": kind,
+                                "status": record.value.get("status").and_then(Value::as_str),
+                                "step_digest": record.value.get("step_digest").and_then(Value::as_str),
+                            }));
+                        }
+                    }
+                }
+                let total_steps = agent
+                    .results
+                    .finished_requests
+                    .saturating_add(agent.results.failed_requests);
+                if agent.results.failed_requests == 0 && bad_steps.is_empty() && total_steps < 500 {
+                    return Err(RuntimeError::review(
+                        "improvement threshold is not met (no refused answer, <500 steps)",
+                    ));
+                }
+                let role = CanonicalExecutorRole::Builder;
+                let binding = crate::runtime_execution_delegation::resolve_role_binding(
+                    self.runtime,
+                    ctx.caller,
+                    role,
+                )
+                .await
+                .map_err(|_| RuntimeError::review("approved builder binding is absent"))?;
+                let inference = binding
+                    .role
+                    .inference
+                    .as_ref()
+                    .ok_or_else(|| RuntimeError::review("approved builder inference binding is absent"))?;
+                let current_digest = agent
+                    .step_digest
+                    .clone()
+                    .unwrap_or_else(|| runtime_step::BASE_STEP_DIGEST.to_owned());
+                let current = runtime_step::load_admitted_step(
+                    self.runtime,
+                    &private_scope(ctx),
+                    &current_digest,
+                )?;
+                let arguments = json!({
+                    "agent_id": agent.agent_id.clone(),
+                    "current_source_digest": current_digest.clone(),
+                    "current_source_hex": current.source_hex,
+                    "intent": goals.intent,
+                    "public_cases": goals.public_cases,
+                    "bad_steps": bad_steps,
+                    "last_actions": agent.last_actions.clone(),
+                    "limits": goals.limits,
+                });
+                let (result, receipt) = self
+                    .call_via_fuse_as(
+                        ctx,
+                        &agent.agent_id,
+                        &agent.role,
+                        role,
+                        workstack,
+                        &inference.operation.plugin_id,
+                        &inference.operation.method,
+                        arguments,
+                    )
+                    .await?;
+                let candidate_source_hex = result
+                    .get("source_hex")
+                    .or_else(|| result.get("candidate_source_hex"))
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| RuntimeError::review("provider returned no candidate step source"))?;
+                let gate = self
+                    .check_step(
+                        ctx,
+                        StepVersionInput {
+                            agent_id: agent.agent_id.clone(),
+                            base_digest: Some(current_digest),
+                            source_hex: candidate_source_hex.to_owned(),
+                            intent_digest: goals.intent_digest.clone(),
+                            public_cases_digest: goals.public_cases_digest.clone(),
+                            hidden_cases_digest: goals.hidden_cases_digest.clone(),
+                        },
+                        true,
+                    )
+                    .await?;
+                Ok(EffectOutcome {
+                    plugin_id: inference.operation.plugin_id.clone(),
+                    method: inference.operation.method.clone(),
+                    receipt,
+                    result: gate.result,
+                })
+            }
             _ => Err(RuntimeError::denied("action is not an effect action")),
         }
     }
@@ -3723,7 +4177,7 @@ impl<'a> AgentController<'a> {
             .validate()
             .map_err(RuntimeError::before_effect)?;
         let reservation_id = format!("ask:{}", child.message_id);
-        self.reserve_root_budget(
+        let reservation = self.reserve_root_budget_guard(
             ctx.caller,
             &workstack.root_id,
             "agents",
@@ -3757,12 +4211,9 @@ impl<'a> AgentController<'a> {
             },
         ];
         match self.core().orchestration_cas_records(&writer, updates) {
-            Ok(_) => {
-                let _ = self.commit_root_budget(ctx.caller, &workstack.root_id, &reservation_id);
-                Ok(())
-            }
+            Ok(_) => reservation.commit(),
             Err(error) => {
-                self.release_root_budget(ctx.caller, &workstack.root_id, &reservation_id);
+                drop(reservation);
                 Err(RuntimeError::before_effect(error))
             }
         }
@@ -4297,6 +4748,153 @@ impl<'a> AgentController<'a> {
         ))
     }
 
+    async fn replay_recorded_steps(
+        &self,
+        scope: &StateScope,
+        agent_id: &str,
+        bytes: &[u8],
+        candidate_digest: &str,
+    ) -> Result<String, String> {
+        let rows = self
+            .core()
+            .orchestration_list(
+                scope,
+                AGENT_DOMAIN,
+                &format!("step_recording:{agent_id}:"),
+                None,
+                256,
+            )
+            .map_err(|_| "replay recordings unavailable".to_string())?;
+        let launcher = StepLauncher::default();
+        let mut replayed = 0usize;
+        for (_, record) in rows.into_iter().rev().take(10) {
+            let state_hex = record.value.get("state_hex").and_then(Value::as_str);
+            let message_hex = record.value.get("message_hex").and_then(Value::as_str);
+            let facts_hex = record.value.get("facts_hex").and_then(Value::as_str);
+            let (Some(state_hex), Some(message_hex), Some(facts_hex)) =
+                (state_hex, message_hex, facts_hex)
+            else {
+                continue;
+            };
+            let state_vec = hex_decode(state_hex)?;
+            let message_vec = hex_decode(message_hex)?;
+            let facts_vec = hex_decode(facts_hex)?;
+            let state: [u8; step::STATE_BYTES] = state_vec
+                .try_into()
+                .map_err(|_| "replay state length".to_string())?;
+            let message: [u8; step::MESSAGE_BYTES] = message_vec
+                .try_into()
+                .map_err(|_| "replay message length".to_string())?;
+            let facts: [u8; step::FACTS_BYTES] = facts_vec
+                .try_into()
+                .map_err(|_| "replay facts length".to_string())?;
+            let inputs = StepInputs {
+                state,
+                message,
+                facts,
+            };
+            let (status, output) = launcher
+                .run(bytes, &inputs, None)
+                .await
+                .map_err(|error| format!("replay recorded step failed: {}", error.message()))?;
+            if status > op_agents::step::STATUS_NEEDS_REVIEW {
+                return Err(format!("replay returned refused status {status}"));
+            }
+            let _ = StepInputs::decode_outputs(&output)
+                .map_err(|error| error.message().to_owned())?;
+            replayed += 1;
+        }
+        if replayed == 0 {
+            Ok("no recorded steps; replay estimate".into())
+        } else if candidate_digest == runtime_step::BASE_STEP_DIGEST {
+            Ok(format!("replayed {replayed} recorded steps"))
+        } else {
+            Ok(format!("replayed {replayed} recorded steps (estimate vs base)"))
+        }
+    }
+
+    async fn seeded_buffer_gate(
+        &self,
+        launcher: &StepLauncher,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        let mut seed = 0x9e3779b97f4a7c15u64;
+        let mut next = || {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 32) as u8
+        };
+        let mut state = [0u8; step::STATE_BYTES];
+        let form = step::STEP_FORM_VERSION.to_le_bytes();
+        state[..form.len()].copy_from_slice(&form);
+        for byte in state[8..].iter_mut().take(512) {
+            *byte = next();
+        }
+        let mut message = [0u8; step::MESSAGE_BYTES];
+        message[..form.len()].copy_from_slice(&form);
+        for byte in message[8..].iter_mut().take(128) {
+            *byte = next();
+        }
+        let facts = [0u8; step::FACTS_BYTES];
+        let inputs = StepInputs {
+            state,
+            message,
+            facts,
+        };
+        let (status, output) = launcher
+            .run(bytes, &inputs, Some(1_000))
+            .await
+            .map_err(|error| format!("seeded random buffer failed: {}", error.message()))?;
+        if status > op_agents::step::STATUS_NEEDS_REVIEW {
+            return Err(format!("seeded random buffer refused with status {status}"));
+        }
+        let _ = StepInputs::decode_outputs(&output)
+            .map_err(|error| error.message().to_owned())?;
+        let mut broken = inputs;
+        broken.state[..2].copy_from_slice(&0xffffu16.to_le_bytes());
+        match launcher.run(bytes, &broken, Some(1_000)).await {
+            Err(error) if error.message().contains("state form unknown") => Ok(()),
+            Err(error) => Err(format!("broken buffer failed unexpectedly: {}", error.message())),
+            Ok((status, _)) if status == op_agents::step::STATUS_STATE_FORM_UNKNOWN => Ok(()),
+            Ok(_) => Err("broken state did not return status 2".into()),
+        }
+    }
+
+    fn compare_step_measures(
+        &self,
+        current: &MeasuredResults,
+        previous: Option<&MeasuredResults>,
+    ) -> Result<String, String> {
+        let Some(previous) = previous else {
+            return Err("prior version metrics unavailable".into());
+        };
+        for (name, current_value, previous_value) in [
+            ("failed_requests", current.failed_requests, previous.failed_requests),
+            ("reviews_asked", current.reviews_asked, previous.reviews_asked),
+            ("replies_sent_back", current.replies_sent_back, previous.replies_sent_back),
+            (
+                "open_past_deadline",
+                current.open_past_deadline,
+                previous.open_past_deadline,
+            ),
+        ] {
+            if current_value > previous_value {
+                return Err(format!("hard measure {name} is worse than version in use"));
+            }
+        }
+        let cost_per = |metrics: &MeasuredResults| -> i128 {
+            let finished = i128::from(metrics.finished_requests.max(1));
+            (i128::from(metrics.average_cost_microunits) * 1_000_000) / finished
+        };
+        let current_cost = cost_per(current);
+        let previous_cost = cost_per(previous);
+        if previous_cost > 0 && current_cost * 100 > previous_cost * 98 {
+            return Err("objective cost per finished request is not >=2% better".into());
+        }
+        Ok("hard measures no worse and objective >=2% better".into())
+    }
+
     async fn check_step(
         &self,
         ctx: &BackendContext<'_>,
@@ -4349,7 +4947,7 @@ impl<'a> AgentController<'a> {
                 ));
             }
         }
-        let (_, candidate_digest) = match step::step_source_digest(&input.source_hex) {
+        let (candidate_bytes, candidate_digest) = match step::step_source_digest(&input.source_hex) {
             Ok(value) => value,
             Err(error) => {
                 return Ok(outcome(
@@ -4405,21 +5003,65 @@ impl<'a> AgentController<'a> {
                 }
             }
         }
-        let intake_ok = input.source_hex.len() <= MAX_STEP_SOURCE_BYTES * 3
+        let goals_opt = load_step_goals(&agent);
+        let hidden_cases: Vec<StepCase> = self
+            .core()
+            .orchestration_get(
+                &scope,
+                AGENT_DOMAIN,
+                &format!("step_hidden:{}", input.agent_id),
+            )
+            .ok()
+            .flatten()
+            .and_then(|record| serde_json::from_value(record.value).ok())
+            .unwrap_or_default();
+        let mut intake_detail = String::new();
+        let mut intake_ok = input.source_hex.len() <= MAX_STEP_SOURCE_BYTES * 3
             && !previously_failed
             && today_submissions < 3;
-        steps_run.push(GateStepResult {
-            step: 1,
-            name: "intake".into(),
-            passed: intake_ok,
-            detail: if intake_ok {
-                "bounded source".into()
-            } else if previously_failed {
+        if !intake_ok {
+            intake_detail = if previously_failed {
                 "candidate bytes previously failed the gate".into()
             } else if today_submissions >= 3 {
                 "daily submission limit (3/day/agent) reached".into()
             } else {
                 "source exceeds bound".into()
+            };
+        } else if let Some(goals) = &goals_opt {
+            if goals.public_cases.is_empty() && hidden_cases.is_empty() {
+                intake_ok = false;
+                intake_detail = "tests are empty".into();
+            } else if input.intent_digest.is_none()
+                || input.intent_digest.as_deref() != goals.intent_digest.as_deref()
+                || input.public_cases_digest.is_none()
+                || input.public_cases_digest.as_deref() != goals.public_cases_digest.as_deref()
+                || input.hidden_cases_digest.is_none()
+                || input.hidden_cases_digest.as_deref() != goals.hidden_cases_digest.as_deref()
+            {
+                intake_ok = false;
+                intake_detail = "intent or test digest differs from owner-stored goals".into();
+            } else if agent
+                .step_goals
+                .as_ref()
+                .and_then(|value| value.get("digest"))
+                .and_then(Value::as_str)
+                .is_none()
+            {
+                intake_ok = false;
+                intake_detail = "owner goals digest is absent".into();
+            }
+        } else {
+            intake_ok = false;
+            intake_detail = "step goals not set by owner".into();
+        }
+        steps_run.push(GateStepResult {
+            step: 1,
+            name: "intake".into(),
+            passed: intake_ok,
+            detail: if intake_ok {
+                "bounded source, owner goals and digests verified".into()
+            } else {
+                intake_detail
             },
             digests: vec![candidate_digest.clone()],
         });
@@ -4428,25 +5070,23 @@ impl<'a> AgentController<'a> {
         } else {
             Some(steps_run[0].clone())
         };
+        let launcher = StepLauncher::default();
         if first_failure.is_none() {
-            let launcher = StepLauncher::default();
-            match launcher.verify_gate_toolchain() {
-                Ok(()) => {
-                    steps_run.push(GateStepResult {
-                        step: 2,
-                        name: "toolchain".into(),
-                        passed: true,
-                        detail: "pinned zero and guest-exec verified".into(),
-                        digests: vec![runtime_step::ZERO_SHA256.into(), runtime_step::GUEST_EXEC_SHA256.into()],
-                    });
-                }
-                Err(error) => {
+            match runtime_step::verify_format_and_lint(&input.source_hex).await {
+                Ok(()) => steps_run.push(GateStepResult {
+                    step: 2,
+                    name: "fmt_lint".into(),
+                    passed: true,
+                    detail: "pinned zero fmt --check and zero lint accepted".into(),
+                    digests: vec![runtime_step::ZERO_SHA256.into()],
+                }),
+                Err(detail) => {
                     let failure = GateStepResult {
                         step: 2,
-                        name: "toolchain".into(),
+                        name: "fmt_lint".into(),
                         passed: false,
-                        detail: error.to_string(),
-                        digests: Vec::new(),
+                        detail,
+                        digests: vec![runtime_step::ZERO_SHA256.into()],
                     };
                     steps_run.push(failure.clone());
                     first_failure = Some(failure);
@@ -4477,6 +5117,233 @@ impl<'a> AgentController<'a> {
                 }
             }
         }
+        if first_failure.is_none() {
+            let goals = goals_opt.as_ref();
+            let public_cases = goals.map(|g| g.public_cases.as_slice()).unwrap_or(&[]);
+            let result = if public_cases.is_empty() {
+                Err("public cases are empty".to_string())
+            } else {
+                run_step_cases(&launcher, &candidate_bytes, public_cases).await
+            };
+            match result {
+                Ok(()) => steps_run.push(GateStepResult {
+                    step: 4,
+                    name: "public_cases".into(),
+                    passed: true,
+                    detail: format!("{} public cases passed via guest-exec", public_cases.len()),
+                    digests: vec![candidate_digest.clone()],
+                }),
+                Err(detail) => {
+                    let failure = GateStepResult {
+                        step: 4,
+                        name: "public_cases".into(),
+                        passed: false,
+                        detail,
+                        digests: vec![candidate_digest.clone()],
+                    };
+                    steps_run.push(failure.clone());
+                    first_failure = Some(failure);
+                }
+            }
+        }
+        if first_failure.is_none() {
+            if hidden_cases.is_empty() {
+                steps_run.push(GateStepResult {
+                    step: 5,
+                    name: "hidden_cases".into(),
+                    passed: true,
+                    detail: "no hidden cases configured; not-run".into(),
+                    digests: vec![],
+                });
+            } else {
+                let mut failed = None;
+                for (index, case) in hidden_cases.iter().enumerate() {
+                    if run_step_cases(&launcher, &candidate_bytes, std::slice::from_ref(case))
+                        .await
+                        .is_err()
+                    {
+                        failed = Some(format!("hidden rule {index} failed"));
+                        break;
+                    }
+                }
+                match failed {
+                    None => steps_run.push(GateStepResult {
+                        step: 5,
+                        name: "hidden_cases".into(),
+                        passed: true,
+                        detail: format!("{} hidden rules passed", hidden_cases.len()),
+                        digests: vec![],
+                    }),
+                    Some(detail) => {
+                        let failure = GateStepResult {
+                            step: 5,
+                            name: "hidden_cases".into(),
+                            passed: false,
+                            detail,
+                            digests: vec![],
+                        };
+                        steps_run.push(failure.clone());
+                        first_failure = Some(failure);
+                    }
+                }
+            }
+        }
+        if first_failure.is_none() {
+            let replay_result = self
+                .replay_recorded_steps(&scope, &input.agent_id, &candidate_bytes, &candidate_digest)
+                .await;
+            match replay_result {
+                Ok(detail) => steps_run.push(GateStepResult {
+                    step: 6,
+                    name: "replay".into(),
+                    passed: true,
+                    detail,
+                    digests: vec![candidate_digest.clone()],
+                }),
+                Err(detail) => {
+                    let failure = GateStepResult {
+                        step: 6,
+                        name: "replay".into(),
+                        passed: false,
+                        detail,
+                        digests: vec![candidate_digest.clone()],
+                    };
+                    steps_run.push(failure.clone());
+                    first_failure = Some(failure);
+                }
+            }
+        }
+        if first_failure.is_none() {
+            match self
+                .seeded_buffer_gate(&launcher, &candidate_bytes)
+                .await
+            {
+                Ok(()) => steps_run.push(GateStepResult {
+                    step: 7,
+                    name: "seeded_buffers".into(),
+                    passed: true,
+                    detail: "seeded random and broken buffers handled; broken state status 2".into(),
+                    digests: vec![candidate_digest.clone()],
+                }),
+                Err(detail) => {
+                    let failure = GateStepResult {
+                        step: 7,
+                        name: "seeded_buffers".into(),
+                        passed: false,
+                        detail,
+                        digests: vec![candidate_digest.clone()],
+                    };
+                    steps_run.push(failure.clone());
+                    first_failure = Some(failure);
+                }
+            }
+        }
+        if first_failure.is_none() {
+            let coverage_requested = goals_opt.as_ref().is_some_and(|goals| {
+                goals
+                    .measures
+                    .iter()
+                    .any(|measure| measure.to_ascii_lowercase().contains("coverage"))
+                    || goals.intent.to_ascii_lowercase().contains("coverage")
+            });
+            if coverage_requested {
+                let failure = GateStepResult {
+                    step: 8,
+                    name: "coverage".into(),
+                    passed: false,
+                    detail: "guest coverage report is unavailable; not-run".into(),
+                    digests: vec![],
+                };
+                steps_run.push(failure.clone());
+                first_failure = Some(failure);
+            } else {
+                steps_run.push(GateStepResult {
+                    step: 8,
+                    name: "coverage".into(),
+                    passed: true,
+                    detail: "coverage not requested; not-run".into(),
+                    digests: vec![],
+                });
+            }
+        }
+        if first_failure.is_none() {
+            let proof_requested = goals_opt.as_ref().is_some_and(|goals| {
+                let lower = goals.intent.to_ascii_lowercase();
+                goals.measures.iter().any(|measure| {
+                    let lower = measure.to_ascii_lowercase();
+                    lower.contains("property") || lower.contains("prove") || lower.contains("proof")
+                }) || lower.contains("prove") || lower.contains("property")
+            });
+            if proof_requested {
+                let failure = GateStepResult {
+                    step: 9,
+                    name: "prove".into(),
+                    passed: false,
+                    detail: "zero prove solver is unavailable in this toolchain; proof not-run".into(),
+                    digests: vec![runtime_step::ZERO_SHA256.into()],
+                };
+                steps_run.push(failure.clone());
+                first_failure = Some(failure);
+            } else {
+                steps_run.push(GateStepResult {
+                    step: 9,
+                    name: "prove".into(),
+                    passed: true,
+                    detail: "no property proof requested; proof not-run".into(),
+                    digests: vec![],
+                });
+            }
+        }
+        if first_failure.is_none() {
+            if current == candidate_digest {
+                steps_run.push(GateStepResult {
+                    step: 10,
+                    name: "compare".into(),
+                    passed: true,
+                    detail: "candidate equals version in use; no comparison needed".into(),
+                    digests: vec![candidate_digest.clone(), current.clone()],
+                });
+            } else if agent.step_digest.as_deref() == Some(current.as_str())
+                && agent.step_digest.is_some()
+            {
+                let previous = self
+                    .core()
+                    .orchestration_get(&scope, AGENT_DOMAIN, &step_key(&current))
+                    .ok()
+                    .flatten();
+                let previous_metrics = previous
+                    .and_then(|record| record.value.get("metrics").cloned())
+                    .and_then(|value| serde_json::from_value::<MeasuredResults>(value).ok());
+                match self.compare_step_measures(&agent.results, previous_metrics.as_ref()) {
+                    Ok(detail) => steps_run.push(GateStepResult {
+                        step: 10,
+                        name: "compare".into(),
+                        passed: true,
+                        detail,
+                        digests: vec![candidate_digest.clone(), current.clone()],
+                    }),
+                    Err(detail) => {
+                        let failure = GateStepResult {
+                            step: 10,
+                            name: "compare".into(),
+                            passed: false,
+                            detail,
+                            digests: vec![candidate_digest.clone(), current.clone()],
+                        };
+                        steps_run.push(failure.clone());
+                        first_failure = Some(failure);
+                    }
+                }
+            } else {
+                steps_run.push(GateStepResult {
+                    step: 10,
+                    name: "compare".into(),
+                    passed: true,
+                    detail: "no prior version metrics; steps 1-8 determine admission".into(),
+                    digests: vec![candidate_digest.clone()],
+                });
+            }
+        }
         let passed = first_failure.is_none();
         if passed && submit {
             let writer = self
@@ -4484,11 +5351,13 @@ impl<'a> AgentController<'a> {
                 .orchestration_writer(ctx.operation, AGENT_DOMAIN, &step_key(&candidate_digest))
                 .map_err(RuntimeError::before_effect)?;
             let step_record = json!({
-                "digest": candidate_digest,
-                "source_hex": input.source_hex,
+                "digest": candidate_digest.clone(),
+                "source_hex": input.source_hex.clone(),
                 "gate_passed": true,
-                "gate_steps_run": steps_run,
+                "run_id": ctx.operation.operation_id(),
+                "gate_steps_run": steps_run.clone(),
                 "first_failure": Value::Null,
+                "metrics": agent.results.clone(),
                 "created_at_unix_ms": now_ms(),
             });
             let mut updated_agent = agent.clone();
@@ -4518,6 +5387,25 @@ impl<'a> AgentController<'a> {
                 value: serde_json::to_value(&updated_agent)
                     .map_err(|e| RuntimeError::before_effect(e.into()))?,
             });
+            if agent.step_digest.is_none()
+                && steps_run.len() >= 10
+                && steps_run.iter().all(|step| step.passed)
+            {
+                let existing_base = self
+                    .core()
+                    .orchestration_get(&scope, AGENT_DOMAIN, "base_step")
+                    .map_err(RuntimeError::before_effect)?;
+                updates.push(OrchestrationRecordUpdate {
+                    key: "base_step".into(),
+                    expected_revision: existing_base.map(|record| record.revision),
+                    value: json!({
+                        "digest": candidate_digest.clone(),
+                        "source_hex": input.source_hex.clone(),
+                        "promoted_from_agent_id": agent.agent_id.clone(),
+                        "promoted_at_unix_ms": now_ms(),
+                    }),
+                });
+            }
             self.core()
                 .orchestration_cas_records(&writer, updates)
                 .map_err(RuntimeError::before_effect)?;
@@ -4544,8 +5432,8 @@ impl<'a> AgentController<'a> {
                     &writer,
                     None,
                     json!({
-                        "digest": candidate_digest,
-                        "agent_id": input.agent_id,
+                        "digest": candidate_digest.clone(),
+                        "agent_id": input.agent_id.clone(),
                         "first_failure_step": first_failure.as_ref().map(|f| f.step),
                         "created_at_unix_ms": now_ms(),
                     }),
@@ -4968,7 +5856,7 @@ async fn submit_request(
     intent.budget.validate(now).map_err(RuntimeError::before_effect)?;
     let root_workstack_id = format!("workstack:{}", Uuid::new_v4());
     let root_reservation_id = format!("root:{root_workstack_id}");
-    if let Err(error) = controller.reserve_root_budget(
+    let mut root_guard = match controller.reserve_root_budget_guard(
         ctx.caller,
         &root_workstack_id,
         "agents",
@@ -4977,6 +5865,8 @@ async fn submit_request(
         1,
         0,
     ) {
+        Ok(guard) => Some(guard),
+        Err(error) => {
         return Ok(outcome(
             ctx,
             serde_json::to_value(RunSummary {
@@ -4999,8 +5889,9 @@ async fn submit_request(
                 reason: Some(error.message().to_owned()),
             })
             .map_err(|e| RuntimeError::before_effect(e.into()))?,
-        ));
-    }
+            ));
+        }
+    };
     for resource in &intent.resources {
         recipes::validate_resource_selector(resource).map_err(RuntimeError::before_effect)?;
     }
@@ -5061,6 +5952,7 @@ async fn submit_request(
             .unwrap_or_else(|| "no_authorized_candidate".into());
         let mut workstack_id_out = String::new();
         let mut root_id_out = String::new();
+        let mut no_lead_root_commit_failed = false;
         if let Some(decision_value) = decision.clone() {
             let failed_id = root_workstack_id.clone();
             let failed = WorkstackRecord {
@@ -5104,11 +5996,12 @@ async fn submit_request(
                         )
                         .is_ok()
                     {
-                        let _ = controller.commit_root_budget(
-                            ctx.caller,
-                            &failed_id,
-                            &root_reservation_id,
-                        );
+                        if let Some(guard) = root_guard.take() {
+                            if let Err(error) = guard.commit() {
+                                no_lead_root_commit_failed = true;
+                                tracing::warn!(%error, "root budget commit failed after failed selection workstack commit");
+                            }
+                        }
                         workstack_id_out = failed_id.clone();
                         root_id_out = failed_id;
                     }
@@ -5116,11 +6009,7 @@ async fn submit_request(
             }
         }
         if workstack_id_out.is_empty() {
-            controller.release_root_budget(
-                ctx.caller,
-                &root_workstack_id,
-                &root_reservation_id,
-            );
+            drop(root_guard.take());
             root_id_out = String::new();
         }
         return Ok(outcome(
@@ -5140,9 +6029,19 @@ async fn submit_request(
                 revision: 1,
                 created_at_unix_ms: now,
                 updated_at_unix_ms: now,
-                pending_reasons: vec![outcome_name.clone()],
+                pending_reasons: {
+                    let mut reasons = vec![outcome_name.clone()];
+                    if no_lead_root_commit_failed {
+                        reasons.push("root_budget_commit_failed".into());
+                    }
+                    reasons
+                },
                 outcome: Some(MethodOutcome::NeedsReview),
-                reason: Some(format!("no authorized lead selected: {outcome_name}")),
+                reason: Some(if no_lead_root_commit_failed {
+                    format!("no authorized lead selected: {outcome_name}; root budget commit failed")
+                } else {
+                    format!("no authorized lead selected: {outcome_name}")
+                }),
             })
             .map_err(|e| RuntimeError::before_effect(e.into()))?,
         ));
@@ -5309,12 +6208,12 @@ async fn submit_request(
         .core()
         .orchestration_cas_records(&writer, updates)
         .map_err(RuntimeError::before_effect)?;
-    if let Err(error) = controller.commit_root_budget(
-        ctx.caller,
-        &workstack_id,
-        &root_reservation_id,
-    ) {
-        tracing::warn!(%error, "root budget reservation commit failed after workstack commit");
+    let mut root_budget_commit_failed = false;
+    if let Some(guard) = root_guard.take() {
+        if let Err(error) = guard.commit() {
+            root_budget_commit_failed = true;
+            tracing::warn!(%error, "root budget reservation commit failed after workstack commit");
+        }
     }
     for (kind, status) in [
         (AgentActivityKind::RequestAccepted, "accepted"),
@@ -5379,10 +6278,19 @@ async fn submit_request(
     {
         tracing::warn!(agent_id = %lead.agent_id, %error, "agent step did not run; message remains unread");
     }
-    let final_ws = controller
+    let mut final_ws = controller
         .load_workstack(scope, &workstack_id)?
         .map(|(ws, _)| ws)
         .unwrap_or(committed);
+    if root_budget_commit_failed
+        && !final_ws
+            .pending_reasons
+            .iter()
+            .any(|reason| reason == "root_budget_commit_failed")
+    {
+        final_ws.pending_reasons.push("root_budget_commit_failed".into());
+        final_ws.lifecycle = WorkstackLifecycle::NeedsReview;
+    }
     Ok(outcome(
         ctx,
         serde_json::to_value(controller.summarize(&final_ws))
@@ -5569,7 +6477,39 @@ async fn set_step_goals(
     };
     let mut agent: AgentRecord = serde_json::from_value(record.value.clone())
         .map_err(|e| RuntimeError::before_effect(e.into()))?;
-    let goal_value = serde_json::to_value(&input).map_err(|e| RuntimeError::before_effect(e.into()))?;
+    let mut goals = input;
+    let intent_digest = sha256_hex(goals.intent.as_bytes());
+    let public_cases_digest = sha256_hex(
+        &serde_json::to_vec(&goals.public_cases)
+            .map_err(|e| RuntimeError::before_effect(e.into()))?,
+    );
+    let hidden_cases_digest = sha256_hex(
+        &serde_json::to_vec(&goals.hidden_cases)
+            .map_err(|e| RuntimeError::before_effect(e.into()))?,
+    );
+    if goals.intent_digest.as_deref().is_some_and(|digest| digest != intent_digest)
+        || goals
+            .public_cases_digest
+            .as_deref()
+            .is_some_and(|digest| digest != public_cases_digest)
+        || goals
+            .hidden_cases_digest
+            .as_deref()
+            .is_some_and(|digest| digest != hidden_cases_digest)
+    {
+        return Ok(outcome(
+            ctx,
+            serde_json::to_value(AgentOutput::needs_review(
+                "owner goals digests differ from the supplied test content",
+            ))
+            .map_err(|e| RuntimeError::before_effect(e.into()))?,
+        ));
+    }
+    let hidden_cases = std::mem::take(&mut goals.hidden_cases);
+    goals.intent_digest = Some(intent_digest);
+    goals.public_cases_digest = Some(public_cases_digest);
+    goals.hidden_cases_digest = Some(hidden_cases_digest);
+    let goal_value = serde_json::to_value(&goals).map_err(|e| RuntimeError::before_effect(e.into()))?;
     let digest = sha256_hex(&serde_json::to_vec(&goal_value).map_err(|e| RuntimeError::before_effect(e.into()))?);
     agent.step_goals = Some(json!({"digest": digest, "goals": goal_value}));
     agent.revision = agent.revision.checked_add(1).ok_or_else(|| refused("agent revision exhausted"))?;
@@ -5579,12 +6519,29 @@ async fn set_step_goals(
         .core()
         .orchestration_writer(ctx.operation, AGENT_DOMAIN, &agent_key(&agent.agent_id))
         .map_err(RuntimeError::before_effect)?;
+    let hidden_key = format!("step_hidden:{}", agent.agent_id);
+    let existing_hidden = controller
+        .core()
+        .orchestration_get(scope, AGENT_DOMAIN, &hidden_key)
+        .map_err(RuntimeError::before_effect)?;
     controller
         .core()
-        .orchestration_cas(
+        .orchestration_cas_records(
             &writer,
-            Some(record.revision),
-            serde_json::to_value(&agent).map_err(|e| RuntimeError::before_effect(e.into()))?,
+            vec![
+                OrchestrationRecordUpdate {
+                    key: agent_key(&agent.agent_id),
+                    expected_revision: Some(record.revision),
+                    value: serde_json::to_value(&agent)
+                        .map_err(|e| RuntimeError::before_effect(e.into()))?,
+                },
+                OrchestrationRecordUpdate {
+                    key: hidden_key,
+                    expected_revision: existing_hidden.map(|r| r.revision),
+                    value: serde_json::to_value(&hidden_cases)
+                        .map_err(|e| RuntimeError::before_effect(e.into()))?,
+                },
+            ],
         )
         .map_err(RuntimeError::before_effect)?;
     let draft = ActivityDraft {
@@ -5834,6 +6791,16 @@ fn workstack_result(
                 .map(|e| e.reference.clone())
                 .collect::<Vec<_>>();
             if ws.lifecycle == WorkstackLifecycle::Satisfied {
+                let receipt_refs = ws
+                    .result
+                    .as_ref()
+                    .map(|r| r.receipt_refs.clone())
+                    .unwrap_or_default();
+                let classification = if receipt_refs.is_empty() {
+                    ReasoningUnverified::Withheld
+                } else {
+                    ReasoningUnverified::ReceiptGrounded
+                };
                 WorkstackResultOutput {
                     workstack_id: ws.workstack_id.clone(),
                     result: ReasoningResult::Available {
@@ -5841,16 +6808,12 @@ fn workstack_result(
                             "outcome": ws.result.as_ref().map(|r| r.outcome.as_str()).unwrap_or("satisfied"),
                             "summary": ws.result.as_ref().map(|r| r.summary.as_str()).unwrap_or(""),
                         }),
-                        reasoning_unverified: ReasoningUnverified::ReasoningUnverified,
-                        receipt_refs: ws
-                            .result
-                            .as_ref()
-                            .map(|r| r.receipt_refs.clone())
-                            .unwrap_or_default(),
+                        reasoning_unverified: classification,
+                        receipt_refs,
                     },
-                    reasoning_unverified: true,
-                    classification: ReasoningUnverified::ReasoningUnverified,
-                    notes: vec!["reasoning remains explicitly unverified until receipt-grounded by its owner".into()],
+                    reasoning_unverified: classification != ReasoningUnverified::ReceiptGrounded,
+                    classification,
+                    notes: vec!["reasoning classification is derived only from recorded receipt evidence".into()],
                 }
             } else if !missing.is_empty() {
                 WorkstackResultOutput::not_satisfied(

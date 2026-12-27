@@ -515,6 +515,64 @@ fn read_bounded(path: &Path, maximum: usize) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Gate step 2: run pinned `zero fmt --check` and `zero lint` on candidate bytes.
+pub async fn verify_format_and_lint(source_hex: &str) -> Result<(), String> {
+    let launcher = StepLauncher::default();
+    launcher
+        .verify_gate_toolchain()
+        .map_err(|error| format!("pinned toolchain refused: {error}"))?;
+    let _ = op_agents::step::step_source_digest(source_hex).map_err(|error| error.to_string())?;
+    let guest = guest_identity().map_err(|error| format!("guest identity unavailable: {error}"))?;
+    let dir = PrivateStepDir::create(guest.uid, guest.gid)
+        .map_err(|error| format!("step format directory: {error}"))?;
+    let source_path = dir.path().join("candidate.hex");
+    write_private(&source_path, source_hex.as_bytes(), guest.uid, guest.gid)
+        .map_err(|error| format!("step format staging: {error}"))?;
+    let zero = launcher.binary_dir.join("zero");
+    for arguments in [
+        vec![
+            "fmt".to_string(),
+            "--file".to_string(),
+            source_path.display().to_string(),
+            "--check".to_string(),
+        ],
+        vec![
+            "lint".to_string(),
+            "--file".to_string(),
+            source_path.display().to_string(),
+        ],
+    ] {
+        let mut command = Command::new(&zero);
+        command
+            .uid(guest.uid)
+            .gid(guest.gid)
+            .env_clear()
+            .current_dir(dir.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .args(&arguments);
+        let output = tokio::time::timeout(Duration::from_secs(10), command.output())
+            .await
+            .map_err(|_| "zero fmt/lint subprocess timed out".to_string())?
+            .map_err(|error| format!("zero fmt/lint subprocess failed: {error}"))?;
+        if !output.status.success() {
+            let mut detail = String::from_utf8_lossy(&output.stdout).into_owned();
+            if detail.len() > 1024 {
+                detail.truncate(1024);
+            }
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if !stderr.is_empty() {
+                detail.push_str(" stderr=");
+                detail.extend(stderr.chars().take(256));
+            }
+            return Err(format!("zero fmt/lint refused candidate: {detail}"));
+        }
+    }
+    Ok(())
+}
+
 /// Run the pinned Zerolang form/lint/contract checks on candidate step bytes.
 /// This is the gate's executable hook, not a full self-improvement loop.
 pub async fn verify_source_contract(source_hex: &str) -> Result<(), String> {
