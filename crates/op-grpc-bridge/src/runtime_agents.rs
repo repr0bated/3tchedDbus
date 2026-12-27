@@ -327,26 +327,41 @@ struct RootBudgetReservationGuard {
 
 impl RootBudgetReservationGuard {
     fn commit(mut self) -> Result<(), RuntimeError> {
-        self.resolved = true;
-        self.store
-            .commit_orchestration_budget_reservation(
-                &self.scope,
-                &self.root_id,
-                &self.reservation_id,
-            )
-            .map(|_| ())
-            .map_err(|error| RuntimeError::before_effect(error.into()))
+        match self.store.commit_orchestration_budget_reservation(
+            &self.scope,
+            &self.root_id,
+            &self.reservation_id,
+        ) {
+            Ok(_) => {
+                self.resolved = true;
+                Ok(())
+            }
+            Err(error) => {
+                // Leave resolved=false so Drop attempts release. If the store
+                // actually committed before returning an ambiguous error, the
+                // store refuses releasing a committed reservation; the failure
+                // is returned truthfully to the caller and logged by Drop.
+                Err(RuntimeError::before_effect(error.into()))
+            }
+        }
     }
 }
 
 impl Drop for RootBudgetReservationGuard {
     fn drop(&mut self) {
         if !self.resolved {
-            let _ = self.store.release_orchestration_budget(
+            if let Err(error) = self.store.release_orchestration_budget(
                 &self.scope,
                 &self.root_id,
                 &self.reservation_id,
-            );
+            ) {
+                tracing::warn!(
+                    %error,
+                    root_id = %self.root_id,
+                    reservation_id = %self.reservation_id,
+                    "root budget reservation release failed on drop"
+                );
+            }
             self.resolved = true;
         }
     }
@@ -2363,7 +2378,7 @@ impl<'a> AgentController<'a> {
         slug.trim_matches('_').to_owned()
     }
 
-    fn component_piece_data(component: &LiveComponent) -> ComponentData {
+    fn component_piece_data(&self, component: &LiveComponent) -> ComponentData {
         let mut data = ComponentData {
             component_id: component.component_id.clone(),
             digest: component.digest.clone(),
@@ -2450,7 +2465,7 @@ impl<'a> AgentController<'a> {
             return Ok(Some(agent_id));
         }
         let now = now_ms();
-        let data = Self::component_piece_data(component);
+        let data = self.component_piece_data(component);
         let mut library = PieceLibrary::new();
         let added = library.add_from_component(&data);
         let budget = ContextBudget {
@@ -2575,7 +2590,7 @@ impl<'a> AgentController<'a> {
         let version = AgentVersion::from_definition(&definition, None, &changed);
         let promoted_step_digest = self
             .core()
-            .orchestration_get(&private_scope(ctx), AGENT_DOMAIN, "base_step")
+            .orchestration_get(&private_scope(ctx), AGENT_DOMAIN, "base_step:current")
             .ok()
             .flatten()
             .and_then(|record| {
@@ -6659,10 +6674,10 @@ impl<'a> AgentController<'a> {
             {
                 let existing_base = self
                     .core()
-                    .orchestration_get(&scope, AGENT_DOMAIN, "base_step")
+                    .orchestration_get(&scope, AGENT_DOMAIN, "base_step:current")
                     .map_err(RuntimeError::before_effect)?;
                 updates.push(OrchestrationRecordUpdate {
-                    key: "base_step".into(),
+                    key: "base_step:current".into(),
                     expected_revision: existing_base.map(|record| record.revision),
                     value: json!({
                         "digest": candidate_digest.clone(),

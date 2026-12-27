@@ -99,6 +99,17 @@ fn allowed_record_kind(domain: &str, kind: &str) -> bool {
                 | "policy"
                 | "policy_version"
                 | "checkpoint"
+                | "step_recording"
+                | "step_watch"
+                | "step_hidden"
+                | "step_failure"
+                | "improve_attempts"
+                | "improve_spend"
+                | "split_day"
+                | "merge_day"
+                | "successor"
+                | "workflow_wake"
+                | "base_step"
         ),
         "workflows" => matches!(
             kind,

@@ -315,6 +315,12 @@ pub struct StepVersionInput {
     pub base_digest: Option<String>,
     /// Canonical Zerolang hex source.
     pub source_hex: String,
+    #[serde(default)]
+    pub intent_digest: Option<String>,
+    #[serde(default)]
+    pub public_cases_digest: Option<String>,
+    #[serde(default)]
+    pub hidden_cases_digest: Option<String>,
 }
 
 impl StepVersionInput {

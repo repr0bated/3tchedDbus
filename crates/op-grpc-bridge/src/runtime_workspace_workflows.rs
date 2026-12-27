@@ -3882,13 +3882,13 @@ impl Workflows {
             .map(activity_entry)
             .collect::<Result<Vec<_>>>()
             .map_err(RuntimeError::before_effect)?;
-        let next_run_id = if truncated {
+        let next_run_id = if truncated && input.run_id.is_none() {
             activity.last().map(|entry| entry.run_id.clone())
         } else {
             None
         };
         let next_sequence = if truncated {
-            activity.last().map(|entry| entry.sequence.saturating_add(1))
+            activity.last().map(|entry| entry.sequence)
         } else {
             None
         };
