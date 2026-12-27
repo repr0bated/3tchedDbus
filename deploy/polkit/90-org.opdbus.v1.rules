@@ -1,0 +1,29 @@
+// Privileged bridge details follow PAM for catalog tasks and role admission
+// for grant edits. Neither policy depends on a graphical seat.
+polkit.addRule(function(action, subject) {
+    if (action.id !== "org.opdbus.v1.catalog.promote" &&
+        action.id !== "org.opdbus.v1.catalog.retire" &&
+        action.id !== "org.opdbus.v1.grants.change") {
+        return polkit.Result.NOT_HANDLED;
+    }
+    if (!subject.pid || subject.pid <= 1 || !subject.user ||
+        subject.user === "root" || subject.user === "0") {
+        return polkit.Result.NO;
+    }
+    if (action.id === "org.opdbus.v1.grants.change") {
+        return action.lookup("opdbus.approval") === "grant-administrator" &&
+            action.lookup("opdbus.plugin") === "elevation" &&
+            action.lookup("opdbus.method") === "change_grant"
+            ? polkit.Result.YES : polkit.Result.NO;
+    }
+    if (action.lookup("opdbus.pam-service") !== "op-dbus-elevate" ||
+        action.lookup("opdbus.plugin") !== "json_render") {
+        return polkit.Result.NO;
+    }
+    var method = action.lookup("opdbus.method");
+    if ((action.id === "org.opdbus.v1.catalog.promote" && method === "promote_candidate") ||
+        (action.id === "org.opdbus.v1.catalog.retire" && method === "retire_catalog_entry")) {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NO;
+});

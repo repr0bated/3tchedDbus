@@ -392,11 +392,19 @@ pub(crate) async fn authorize_protected(
     method: &str,
     args: &serde_json::Value,
 ) -> Result<(), RuntimeError> {
+    use op_plugins::state_plugins::elevation::{AUTHORIZE_CAPABILITY, protected_action};
+
+    if protected_action(plugin, method, args).is_none() {
+        return Ok(());
+    }
+    runtime.require_capability(caller, AUTHORIZE_CAPABILITY).await?;
+    let scope = crate::task_elevation::ticket_scope(caller)
+        .map_err(|_| RuntimeError::denied("protected task requires the approving container session"))?;
     runtime
         .task_elevation()
         .consume(
             &caller.principal_id,
-            Some(&caller.session_id),
+            Some(&scope),
             plugin,
             method,
             args,

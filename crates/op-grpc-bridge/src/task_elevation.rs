@@ -12,8 +12,9 @@
 //! the principal out for a while. The password is never stored or logged,
 //! and `authorize_task` arguments are redacted from the chain record.
 //!
-//! The check sits behind [`SudoAuthority`] so a polkit-backed authority can
-//! replace the PAM one without touching the protected methods.
+//! PAM authenticates the existing per-task approval. The host polkit
+//! authority must independently allow that action for the bound container.
+//! Neither decision can create a capability.
 
 use std::{
     collections::HashMap,
@@ -29,13 +30,14 @@ use op_plugins::state_plugins::{
     },
     json_render::gallery::canonical_json,
 };
+use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::runtime::{Runtime, VerifiedCaller};
 
 pub(crate) const PAM_SERVICE: &str = "op-dbus-elevate";
-const TICKET_DOMAIN: &str = "opdbus.elevation.ticket.v1";
+const TICKET_DOMAIN: &str = "opdbus.elevation.ticket.v2";
 const MAX_FAILURES: u32 = 5;
 const LOCKOUT_MINUTES: i64 = 15;
 const MAX_TICKETS_PER_PRINCIPAL: usize = 16;
@@ -50,7 +52,12 @@ pub(crate) struct PamSudoAuthority;
 
 impl SudoAuthority for PamSudoAuthority {
     fn verify(&self, user: &str, password: &str) -> Result<bool> {
+        use std::os::unix::fs::MetadataExt;
         ensure!(user == "root", "elevation checks only the root password");
+        // A missing service must never silently select PAM's "other" stack.
+        let service = std::fs::symlink_metadata(format!("/etc/pam.d/{PAM_SERVICE}"))?;
+        ensure!(service.is_file() && service.uid() == 0 && service.mode() & 0o022 == 0
+            && service.nlink() == 1 && service.len() > 0, "unsafe elevation PAM service");
         crate::pam_auth::check_password(PAM_SERVICE, user, password)
     }
 }
@@ -84,6 +91,17 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 fn ticket_key(principal: &str, session: &str, plugin: &str, method: &str, args: &Value) -> String {
     let material = serde_json::json!([TICKET_DOMAIN, principal, session, plugin, method, args]);
     hex::encode(Sha256::digest(canonical_json(&material)))
+}
+
+// A restart of the identity container or a fresh login invalidates any
+// outstanding approval even if the session ID is reused.
+pub(crate) fn ticket_scope(caller: &VerifiedCaller) -> Result<String> {
+    let (pid, start) = caller.authority.approval_subject().context("bound container required")?;
+    ensure!(pid > 1 && start > 0 && !caller.session_id.is_empty() && !caller.session_genesis.is_empty(),
+        "protected task requires a live container session");
+    Ok(hex::encode(Sha256::digest(serde_json::to_vec(&(
+        &caller.session_id, &caller.session_genesis, pid, start,
+    ))?)))
 }
 
 impl TaskElevation {
@@ -216,16 +234,89 @@ pub(crate) async fn dispatch(
             ticket_ttl_seconds: TICKET_TTL_SECONDS,
         })?),
         "authorize_task" => authorize(runtime, caller, args).await,
+        op_plugins::state_plugins::elevation::INSPECT_GRANTS =>
+            crate::grant_admin::inspect(runtime, caller).await,
+        op_plugins::state_plugins::elevation::CHANGE_GRANT =>
+            crate::grant_admin::change(runtime, caller, args).await,
         other => bail!("unknown elevation method {other}"),
     }
 }
 
+fn require_polkit_allow(
+    allowed: bool,
+    challenge: bool,
+    details: &HashMap<String, String>,
+) -> Result<()> {
+    ensure!(
+        allowed && !challenge
+            && !details.contains_key("polkit.temporary_authorization_id")
+            && !details.contains_key("polkit.dismissed"),
+        "protected task refused by polkit"
+    );
+    Ok(())
+}
+
+/// The identity is its running container. Pin that exact init across the bus
+/// decision. A peer name on the plugins bus is meaningless on the system bus.
+pub(crate) async fn check_polkit(
+    caller: &VerifiedCaller, action: &str, plugin: &str, method: &str,
+) -> Result<()> {
+    use zbus::zvariant::{Fd, Value as Variant};
+
+    let (pid, start) = caller.authority.approval_subject().context("bound container required")?;
+    let init = crate::desktop_authority::pin_init(pid)?;
+    let uid = i32::try_from(crate::runtime_fuse::native_root_uid(pid)?)?;
+    ensure!(uid > 0 && start != 0 && crate::runtime_fuse::read_start_ticks(pid)? == start,
+        "invalid container policy subject");
+    caller.authority.revalidate().await?;
+    let subject = ("unix-process", HashMap::from([
+        ("pid", Variant::U32(pid)),
+        ("start-time", Variant::U64(start)),
+        ("uid", Variant::I32(uid)),
+        ("pidfd", Variant::Fd(Fd::from(init.get_ref()))),
+    ]));
+    // Nonempty details are restricted to privileged mechanisms by polkit.
+    // Never forward caller-supplied policy fields, credentials or task data.
+    let mut details = HashMap::from([("opdbus.plugin", plugin), ("opdbus.method", method)]);
+    if action == op_plugins::state_plugins::elevation::GRANT_ACTION {
+        details.insert("opdbus.approval", "grant-administrator");
+    } else {
+        details.insert("opdbus.pam-service", PAM_SERVICE);
+    }
+    let decision = async {
+        let bus = zbus::connection::Builder::address("unix:path=/run/dbus/system_bus_socket")?
+            .build().await?;
+        let response = bus.call_method(
+            Some("org.freedesktop.PolicyKit1"),
+            "/org/freedesktop/PolicyKit1/Authority",
+            Some("org.freedesktop.PolicyKit1.Authority"),
+            "CheckAuthorization",
+            &(subject, action, details, 0u32, ""),
+        ).await?;
+        let (allowed, challenge, extra): (bool, bool, HashMap<String, String>) =
+            response.body().deserialize()?;
+        require_polkit_allow(allowed, challenge, &extra)
+    };
+    tokio::select! {
+        biased;
+        _ = init.readable() => bail!("container exited during task approval"),
+        result = tokio::time::timeout(std::time::Duration::from_secs(5), decision) => {
+            result.context("polkit decision timed out")??;
+        }
+    }
+    ensure!(crate::runtime_fuse::read_start_ticks(pid)? == start, "container changed during task approval");
+    Ok(())
+}
+
 async fn authorize(runtime: &Runtime, caller: &VerifiedCaller, args: &Value) -> Result<Value> {
+    ensure!(caller.direct_user_action(),
+        "task approval requires a direct container request");
+    let scope = ticket_scope(caller)?;
     runtime
         .require_capability(caller, AUTHORIZE_CAPABILITY)
         .await?;
-    let mut input: AuthorizeTaskInput =
-        serde_json::from_value(args.clone()).context("invalid authorize_task arguments")?;
+    let mut input = AuthorizeTaskInput::deserialize(args)
+        .context("invalid authorize_task arguments")?;
     let action = validate_authorize_input(&input)?;
     // A password cannot grant an operation that the original principal lacks.
     runtime
@@ -241,8 +332,11 @@ async fn authorize(runtime: &Runtime, caller: &VerifiedCaller, args: &Value) -> 
         .context("root password check worker failed")??;
     if !accepted {
         elevation.record_failure(&caller.principal_id, now);
-        bail!("root password was not accepted");
+        return Err(crate::runtime::RuntimeError::denied("task approval failed").into());
     }
+    check_polkit(caller, action, &input.plugin, &input.method)
+        .await
+        .map_err(|_| crate::runtime::RuntimeError::denied("host policy did not approve this task"))?;
     runtime
         .require_capability(caller, AUTHORIZE_CAPABILITY)
         .await?;
@@ -251,7 +345,7 @@ async fn authorize(runtime: &Runtime, caller: &VerifiedCaller, args: &Value) -> 
         .await?;
     lock(&elevation.failures).remove(&caller.principal_id);
     let expires_at =
-        elevation.issue(&caller.principal_id, &caller.session_id, &input, Utc::now())?;
+        elevation.issue(&caller.principal_id, &scope, &input, Utc::now())?;
     Ok(serde_json::to_value(AuthorizeTaskOutput {
         action_id: action.to_string(),
         expires_at: expires_at.to_rfc3339(),

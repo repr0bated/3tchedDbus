@@ -11,9 +11,8 @@
 //! caps to other groups and never writes SHM itself.
 
 use std::collections::{BTreeSet, HashSet};
-use std::fs::{self, File, OpenOptions};
-use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -28,127 +27,15 @@ mod sealed_schema_reader;
 
 use mcp_policy::{parse_audience_policy, parse_toolset_manifest};
 
-const DEFAULT_SOURCE: &str = "/etc/opdbus/capability-grants.json";
-const DEFAULT_TARGET: &str = "/dev/shm/opdbus/capability-grants.json";
-const DEFAULT_READY: &str = "/run/opdbus/runit-ready/opdbus-grants";
+use op_grpc_bridge::grant_document;
+#[allow(dead_code)]
+#[path = "../grant_store.rs"]
+mod grant_store;
+use grant_store::*;
+
 const DEFAULT_CATALOG: &str = "/dev/shm/opdbus/plugin-blobs";
 const PERSISTED_CATALOG: &str = "/var/lib/opdbus/plugin-blobs";
 const ROOT_GROUP: &str = "$ROOT";
-const INVALID_DOCUMENT: &[u8] = b"{}\n";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ReconcileState {
-    Fresh,
-    Materialized,
-}
-
-fn validate_document(bytes: &[u8]) -> Result<()> {
-    op_grpc_bridge::grant_document::validate_grant_document(bytes)
-        .map_err(|error| anyhow::anyhow!(error))
-}
-
-fn atomic_write(path: &Path, bytes: &[u8], mode: u32) -> Result<()> {
-    let parent = path
-        .parent()
-        .with_context(|| format!("{} has no parent directory", path.display()))?;
-    fs::create_dir_all(parent)
-        .with_context(|| format!("create projection directory {}", parent.display()))?;
-
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .context("projection path has no UTF-8 file name")?;
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_nanos();
-    let temporary = parent.join(format!(".{file_name}.{}.{nonce}.tmp", std::process::id()));
-
-    let write_result = (|| -> Result<()> {
-        let mut output = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(mode)
-            .open(&temporary)
-            .with_context(|| format!("create temporary projection {}", temporary.display()))?;
-        output
-            .write_all(bytes)
-            .with_context(|| format!("write temporary projection {}", temporary.display()))?;
-        output
-            .sync_all()
-            .with_context(|| format!("sync temporary projection {}", temporary.display()))?;
-        fs::rename(&temporary, path).with_context(|| {
-            format!(
-                "atomically replace {} with {}",
-                path.display(),
-                temporary.display()
-            )
-        })?;
-        fs::set_permissions(path, fs::Permissions::from_mode(mode))
-            .with_context(|| format!("set permissions on {}", path.display()))?;
-        File::open(parent)
-            .and_then(|directory| directory.sync_all())
-            .with_context(|| format!("sync projection directory {}", parent.display()))?;
-        Ok(())
-    })();
-
-    if write_result.is_err() {
-        let _ = fs::remove_file(&temporary);
-    }
-    write_result
-}
-
-fn remove_ready(ready: &Path) {
-    match fs::remove_file(ready) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => eprintln!("grants materializer: remove {}: {error}", ready.display()),
-    }
-}
-
-fn mark_ready(ready: &Path) -> Result<()> {
-    atomic_write(ready, b"ready\n", 0o644)
-}
-
-fn read_valid_source(source: &Path) -> Result<Vec<u8>> {
-    let bytes = fs::read(source)
-        .with_context(|| format!("durable grant source unreadable: {}", source.display()))?;
-    validate_document(&bytes)?;
-    Ok(bytes)
-}
-
-fn reconcile(source: &Path, target: &Path, ready: &Path) -> Result<ReconcileState> {
-    let source_bytes = match read_valid_source(source) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            remove_ready(ready);
-            if fs::read(target).ok().as_deref() != Some(INVALID_DOCUMENT) {
-                atomic_write(target, INVALID_DOCUMENT, 0o600)
-                    .context("publish fail-closed empty grant projection")?;
-            }
-            return Err(error);
-        }
-    };
-
-    let target_fresh = fs::read(target)
-        .map(|bytes| bytes == source_bytes)
-        .unwrap_or(false);
-    let target_mode = fs::metadata(target)
-        .map(|metadata| metadata.permissions().mode() & 0o777)
-        .ok();
-    let state = if target_fresh && target_mode == Some(0o600) {
-        ReconcileState::Fresh
-    } else {
-        // Readers pair readiness with the bytes they read. Withdraw it before
-        // the projection changes, so a failed publication leaves no ready
-        // generation behind and the previous bytes authorize nothing.
-        remove_ready(ready);
-        atomic_write(target, &source_bytes, 0o600)?;
-        ReconcileState::Materialized
-    };
-    mark_ready(ready)?;
-    Ok(state)
-}
 
 fn check(source: &Path, target: &Path) -> Result<bool> {
     let source_bytes = read_valid_source(source)?;
@@ -362,6 +249,7 @@ fn restore_backup(backup: &Path, source: &Path) -> Result<()> {
 fn generate(source: &Path, catalog: Option<PathBuf>, apply: bool) -> Result<()> {
     let catalog_dir = resolve_catalog(catalog)?;
     let catalog_caps = catalog_capabilities(&catalog_dir)?;
+    let _lock = lock_source(source)?;
     let source_bytes = fs::read(source)
         .with_context(|| format!("durable grant source unreadable: {}", source.display()))?;
     let (new_bytes, report) = generate_root_grants(&source_bytes, &catalog_caps)?;

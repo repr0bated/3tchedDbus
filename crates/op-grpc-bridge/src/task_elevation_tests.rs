@@ -16,6 +16,63 @@ fn input(candidate: usize) -> AuthorizeTaskInput {
     }
 }
 
+#[test]
+fn only_an_explicit_fresh_policy_allow_is_accepted() {
+    let empty = HashMap::new();
+    assert!(require_polkit_allow(true, false, &empty).is_ok());
+    for (allowed, challenge) in [(false, false), (false, true), (true, true)] {
+        assert!(require_polkit_allow(allowed, challenge, &empty).is_err());
+    }
+    for key in ["polkit.temporary_authorization_id", "polkit.dismissed"] {
+        let details = HashMap::from([(key.to_owned(), "true".to_owned())]);
+        assert!(require_polkit_allow(true, false, &details).is_err());
+    }
+}
+
+#[test]
+fn a_new_login_or_restarted_container_cannot_spend_an_existing_approval() {
+    struct Bound(u32, u64);
+    #[async_trait::async_trait]
+    impl crate::runtime::CallerAuthority for Bound {
+        fn approval_subject(&self) -> Option<(u32, u64)> {
+            Some((self.0, self.1))
+        }
+
+        async fn revalidate(&self) -> Result<()> {
+            bail!("scope checks must not contact the host")
+        }
+    }
+
+    let mut caller = crate::runtime::caller_fixture();
+    assert!(ticket_scope(&caller).is_err());
+    caller.authority = Arc::new(Bound(123, 456));
+    let scope = ticket_scope(&caller).unwrap();
+    let elevation = TaskElevation::default();
+    let input = input(1);
+    let now = clock();
+    elevation.issue(&caller.principal_id, &scope, &input, now).unwrap();
+    let consume = |who: &VerifiedCaller| {
+        elevation.consume_at(
+            &who.principal_id,
+            Some(&ticket_scope(who)?),
+            &input.plugin,
+            &input.method,
+            &input.args,
+            now,
+        )
+    };
+    let mut changed = caller.clone();
+    changed.authority = Arc::new(Bound(123, 457));
+    assert!(consume(&changed).is_err());
+    changed.authority = Arc::new(Bound(124, 456));
+    assert!(consume(&changed).is_err());
+    changed.authority = caller.authority.clone();
+    changed.session_genesis.push('2');
+    assert!(consume(&changed).is_err());
+    consume(&caller).unwrap();
+    assert!(consume(&caller).is_err());
+}
+
 struct RejectAllSudo;
 
 impl SudoAuthority for RejectAllSudo {

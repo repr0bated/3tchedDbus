@@ -4,6 +4,21 @@ PLUGIN_BUS_STAGE=/opt/op-build/plugin-bus
 PLUGIN_BUS_BOOT=boot-run/S96-run-mounts.stage1.sh
 PLUGIN_BUS_FILES=(op-session-bus/run op-session-bus/check op-grpc-bridge/run op-grpc-bridge/check
     libexec-3tched/mount-3tchedfs-host-session "$PLUGIN_BUS_BOOT")
+BRIDGE_POLICIES=(pam/op-dbus-elevate polkit/org.opdbus.v1.policy polkit/90-org.opdbus.v1.rules)
+
+bridge_policy_target() {
+    case $1 in
+        pam/*) printf '%s/etc/pam.d/%s\n' "$ACT_PREFIX" "${1##*/}" ;;
+        polkit/*.policy) printf '%s/usr/share/polkit-1/actions/%s\n' "$ACT_PREFIX" "${1##*/}" ;;
+        polkit/*.rules) printf '%s/usr/share/polkit-1/rules.d/%s\n' "$ACT_PREFIX" "${1##*/}" ;;
+        *) return 1 ;;
+    esac
+}
+
+bridge_policy_file() {
+    [[ -s $1 && -f $1 && $(realpath -e -- "$1") == "$1" &&
+        $(stat -c %u:%g:%a:%h -- "$1") == 0:0:644:1 ]]
+}
 
 plugin_bus_script() {
     [[ -f $1 && ! -L $1 && $(realpath -e -- "$1") == "$1" && $(stat -c %u:%g:%a:%h -- "$1") == 0:0:755:1 ]]
@@ -39,7 +54,7 @@ plugin_bus_boot_owner() {
 plugin_bus_copy() {
     local src=$1 dest=$2 tmp
     tmp=$(mktemp "${dest%/*}/.golden-bus.XXXXXX") || return 1
-    install -m 0755 -- "$src" "$tmp" && mv -T -- "$tmp" "$dest" || { rm -f -- "$tmp"; return 1; }
+    install -m "${3:-0755}" -- "$src" "$tmp" && mv -T -- "$tmp" "$dest" || { rm -f -- "$tmp"; return 1; }
 }
 
 plugin_bus_build() {
@@ -53,6 +68,14 @@ plugin_bus_build() {
             $(realpath -e -- "$src") == "$src" ]] || die "invalid release input: $file"
         br_prepare_contained_parent "$WORK" "$dst" || die "unsafe staging path: $dst"
         plugin_bus_copy "$src" "$dst"
+        pins=$(jq -c --arg file "$file" --arg sha "$(act_sha "$dst")" '.[$file]=$sha' <<<"$pins")
+    done
+    for file in "${BRIDGE_POLICIES[@]}"; do
+        src=$SOURCE_REPO/deploy/$file
+        dst=$WORK$PLUGIN_BUS_STAGE/$file
+        [[ -s $src && -f $src && $(realpath -e -- "$src") == "$src" ]] || die "invalid policy: $file"
+        br_prepare_contained_parent "$WORK" "$dst" || die "unsafe policy staging path: $dst"
+        plugin_bus_copy "$src" "$dst" 0644
         pins=$(jq -c --arg file "$file" --arg sha "$(act_sha "$dst")" '.[$file]=$sha' <<<"$pins")
     done
     tmp=$(mktemp "$WORK/opt/op-build/.execution-receipt.XXXXXX")
@@ -78,6 +101,78 @@ plugin_bus_verify() {
         sha=$(jq -er --arg file "$file" '.plugin_bus[$file]' "$receipt") || die "missing script pin: $file"
         [[ $(act_sha "$path") == "$sha" ]] || die "release script changed: $file"
         [[ -z $source ]] || cmp -s -- "$source/deploy/runit/$file" "$path" || die "script source changed: $file"
+    done
+    # Older snapshots lack the entire group. Never accept partial policy pins.
+    if [[ -z $source && ! -e $root$PLUGIN_BUS_STAGE/pam && ! -e $root$PLUGIN_BUS_STAGE/polkit ]] &&
+        jq -e '.plugin_bus | keys | all(test("^(pam|polkit)/") | not)' "$receipt" >/dev/null; then
+        return 0
+    fi
+    for file in "${BRIDGE_POLICIES[@]}"; do
+        path=$root$PLUGIN_BUS_STAGE/$file
+        bridge_policy_file "$path" || die "unsafe release policy: $file"
+        sha=$(jq -er --arg file "$file" '.plugin_bus[$file]' "$receipt") || die "missing policy pin: $file"
+        [[ $(act_sha "$path") == "$sha" ]] || die "release policy changed: $file"
+        [[ -z $source ]] || cmp -s -- "$source/deploy/$file" "$path" || die "policy source changed: $file"
+    done
+}
+
+# The previous release owns installed policy. Refuse to overwrite site edits.
+# For a rollback across first installation, select the authenticated journal
+# that recorded which files were absent.
+bridge_policy_snapshot() {
+    local snapshot=$1 current file dest dir previous next prior
+    current=$(jq -er .live.path "$TXN/state.before") || die 'missing active release'
+    next=$PLUGIN_BUS_CANDIDATE
+    if [[ ! -d $next/pam ]]; then
+        [[ -d $current$PLUGIN_BUS_STAGE/pam ]] || return 0
+        prior=$(plugin_bus_prior_transaction) || die 'missing prior policy journal'
+        next=$prior/plugin-bus
+    fi
+    mkdir -m 0700 -- "$snapshot/pam" "$snapshot/polkit"
+    printf '%s\n' "$next" >"$TXN/policy-source"
+    for file in "${BRIDGE_POLICIES[@]}"; do
+        dest=$(bridge_policy_target "$file")
+        dir=${dest%/*}
+        [[ -d $dir && $(realpath -e -- "$dir") == "$dir" && $(stat -c %u:%g:%a "$dir") == 0:0:755 ]] ||
+            die "unsafe policy directory: $dir"
+        previous=$current$PLUGIN_BUS_STAGE/$file
+        if [[ -e $dest || -L $dest ]]; then
+            bridge_policy_file "$dest" && bridge_policy_file "$previous" && cmp -s -- "$dest" "$previous" ||
+                die "refusing unmanaged or changed host policy: $file"
+            cp -p -- "$dest" "$snapshot/$file"
+        else
+            bridge_policy_file "$next/$file" || die "missing staged policy: $file"
+            act_sha "$next/$file" >"$snapshot/$file.absent"
+        fi
+    done
+}
+
+bridge_policy_install() {
+    local source=$1 file dest other
+    [[ -f $TXN/policy-source ]] || return 0
+    other=$TXN/plugin-bus
+    if [[ $source == "$other" ]]; then
+        other=$(<"$TXN/policy-source")
+    else
+        source=$(<"$TXN/policy-source")
+    fi
+    for file in "${BRIDGE_POLICIES[@]}"; do
+        dest=$(bridge_policy_target "$file") || return 1
+        if [[ -e $dest || -L $dest ]]; then
+            bridge_policy_file "$dest" || return 1
+            cmp -s -- "$source/$file" "$dest" && continue
+            cmp -s -- "$other/$file" "$dest" || return 1
+        fi
+        if [[ -f $source/$file.absent ]]; then
+            [[ -e $dest ]] || continue
+            [[ $(act_sha "$dest") == "$(<"$source/$file.absent")" ]] || return 1
+            unlink -- "$dest" || return 1
+        else
+            bridge_policy_file "$source/$file" || return 1
+            plugin_bus_copy "$source/$file" "$dest" 0644 || return 1
+            bridge_policy_file "$dest" && cmp -s -- "$source/$file" "$dest" || return 1
+        fi
+        sync -f "${dest%/*}" || return 1
     done
 }
 
@@ -137,6 +232,7 @@ plugin_bus_snapshot() {
     PLUGIN_BUS_CANDIDATE_BOOT=${PLUGIN_BUS_CANDIDATE_BOOT:-$PLUGIN_BUS_CANDIDATE/$PLUGIN_BUS_BOOT}
     plugin_bus_script "$PLUGIN_BUS_CANDIDATE_BOOT" || die 'missing release or rollback boot owner'
     mkdir -m 0700 -- "$snapshot" "$snapshot/op-grpc-bridge" "$snapshot/boot-run"
+    bridge_policy_snapshot "$snapshot"
     cp -p -- "$ACT_PREFIX/etc/runit/$PLUGIN_BUS_BOOT" "$snapshot/$PLUGIN_BUS_BOOT"
     for part in run check; do
         plugin_bus_script "$bridge/$part" || die "unsafe prior bridge $part"
@@ -163,6 +259,7 @@ plugin_bus_install() {
     bridge=$(realpath -e -- "$ACT_ENABLED_DIR/op-grpc-bridge") || return 1
     [[ $bridge == "$ACT_SV_DIR/op-grpc-bridge" ]] || return 1
     plugin_bus_boot_owner && plugin_bus_script "$boot" || return 1
+    bridge_policy_install "$source" || return 1
     plugin_bus_copy "$boot" "$ACT_PREFIX/etc/runit/$PLUGIN_BUS_BOOT" || return 1
     sync -f "$ACT_PREFIX/etc/runit/boot-run" || return 1
     for part in run check; do

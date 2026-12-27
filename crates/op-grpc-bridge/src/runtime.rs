@@ -46,6 +46,11 @@ pub(crate) mod guest;
 #[async_trait::async_trait]
 pub(crate) trait CallerAuthority: Send + Sync {
     async fn revalidate(&self) -> anyhow::Result<()>;
+    /// Host PID and start ticks of the verified identity's container init.
+    /// An unbound transport or host peer cannot supply a policy subject.
+    fn approval_subject(&self) -> Option<(u32, u64)> {
+        None
+    }
     /// Only the one-use authority installed by the prepared mounted call
     /// can supply this. Neither SID1 nor an operation identifier is a ticket.
     fn take_desktop(
@@ -114,7 +119,11 @@ impl VerifiedCaller {
     }
 
     pub(crate) fn direct_cms_editorial_decision(&self) -> bool {
-        !self.requires_checkpoint && self.checkpoint.is_none()
+        self.direct_user_action()
+    }
+
+    pub(crate) fn direct_user_action(&self) -> bool {
+        !self.requires_checkpoint && self.checkpoint.is_none() && self.chat_turn.is_none()
             && self.parent_operation_id.is_none() && self.call_path.len() == 1
     }
     /// The nested plugin/method path that produced this request.

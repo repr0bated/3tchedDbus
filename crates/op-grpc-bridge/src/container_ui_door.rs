@@ -567,6 +567,13 @@ impl PluginService for UiService {
         request: Request<CallMethodRequest>,
     ) -> Result<Response<CallMethodResponse>, Status> {
         let browser = request.extensions().get::<crate::tls_door::MountedBrowser>();
+        if op_plugins::state_plugins::elevation::private_approval_method(
+            &request.get_ref().plugin_id, &request.get_ref().method_name,
+        )
+            && !same_origin(request.extensions(), request.metadata())
+        {
+            return Err(Status::permission_denied("task approval requires the same-origin shell"));
+        }
         admit_ui_call(
             &request.get_ref().plugin_id,
             &request.get_ref().method_name,
@@ -820,6 +827,9 @@ fn admit_ui_call(plugin: &str, method: &str, mounted: bool) -> Result<(), Status
     if plugin == DESKTOP_STATE && (!mounted || method != "set_mode") {
         return Err(Status::permission_denied("desktop settings require a mounted browser"));
     }
+    if op_plugins::state_plugins::elevation::private_approval_method(plugin, method) && !mounted {
+        return Err(Status::permission_denied("task approval requires a mounted browser"));
+    }
     if crate::ui_decision::is_decision(plugin, method) && !mounted {
         return Err(Status::permission_denied("a proposal decision requires the live browser connection"));
     }
@@ -866,6 +876,13 @@ fn private_desktop_selection(req: &SubscribeRequest, mounted: bool) -> Result<bo
 
 #[test]
 fn a_decision_and_its_confirmations_need_the_live_mounted_browser() {
+    assert!(admit_ui_call("elevation", "authorize_task", false).is_err());
+    assert!(admit_ui_call("elevation", "authorize_task", true).is_ok());
+    for method in ["inspect_grants", "change_grant"] {
+        assert!(admit_ui_call("elevation", method, false).is_err());
+        assert!(admit_ui_call("elevation", method, true).is_ok());
+    }
+    assert!(admit_ui_call("elevation", "list_protected_actions", false).is_ok());
     let decide = crate::ui_decision::DECIDE;
     assert!(admit_ui_call(crate::ui_decision::PLUGIN, decide, false).is_err());
     assert!(admit_ui_call(crate::ui_decision::PLUGIN, decide, true).is_ok());

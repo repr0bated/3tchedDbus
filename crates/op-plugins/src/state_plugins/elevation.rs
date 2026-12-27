@@ -9,12 +9,9 @@
 //! target plugin, method and canonical arguments. The ticket is consumed by
 //! the call it names and expires shortly after; nothing stays unlocked.
 //!
-//! Protected tasks carry polkit-style action ids so a polkit-backed authority
-//! can later replace the password check without touching the protected
-//! methods; `deploy/polkit/org.opdbus.v1.policy` declares the same ids for
-//! local D-Bus callers. This plugin is the schema of record and owns the
-//! protected-task policy; MutationEngine enforces it at its single dispatch
-//! choke point (op-grpc-bridge `task_elevation`).
+//! Host polkit must independently authorize the container. Direct grant
+//! administration uses an administrative role and its own polkit action,
+//! never a shared host password or a transferable elevation ticket.
 
 use anyhow::{Result, ensure};
 use async_trait::async_trait;
@@ -27,7 +24,57 @@ use simd_json::OwnedValue as Value;
 use super::plugin_scaffold_helpers::method_decl_from_schemars_with_output;
 
 pub const PLUGIN_ID: &str = "elevation";
-const PLUGIN_VERSION: &str = "1.0.1";
+const PLUGIN_VERSION: &str = "1.1.0";
+pub const INSPECT_GRANTS: &str = "inspect_grants";
+pub const CHANGE_GRANT: &str = "change_grant";
+pub const GRANT_ACTION: &str = "org.opdbus.v1.grants.change";
+
+pub fn private_approval_method(plugin: &str, method: &str) -> bool {
+    plugin == PLUGIN_ID && matches!(method, "authorize_task" | INSPECT_GRANTS | CHANGE_GRANT)
+}
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GrantChange {
+    pub generation: String,
+    pub catalog: String,
+    pub target: String,
+    pub capability: String,
+    pub grant: bool,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct GrantSubject {
+    pub id: String,
+    pub alias: String,
+    pub groups: Vec<String>,
+    pub direct: Vec<String>,
+    pub editable: bool,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct GrantCapability {
+    pub id: String,
+    pub plugin: String,
+    pub description: String,
+    pub purpose: String,
+    pub subsidiary: bool,
+    pub delegable: bool,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct GrantView {
+    pub generation: String,
+    pub catalog: String,
+    pub subjects: Vec<GrantSubject>,
+    pub capabilities: Vec<GrantCapability>,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct GrantResult {
+    pub generation: String,
+    pub direct: bool,
+}
 pub const AUTHORIZE_CAPABILITY: &str = "elevation.authorize";
 pub const READ_CAPABILITY: &str = "elevation.read";
 /// Seconds an unused ticket stays valid.
@@ -197,7 +244,7 @@ pub fn elevation_schema() -> PluginSchema {
     let mut schema = super::schemars_adapter::plugin_schema_from_json(
         PLUGIN_ID,
         PLUGIN_VERSION,
-        "Per-task root-password elevation for protected operations",
+        "Protected task approvals and direct capability grant administration",
         &root,
     );
     schema.category = "service".to_string();
@@ -205,6 +252,20 @@ pub fn elevation_schema() -> PluginSchema {
     let state = simd_json::serde::to_owned_value(&ElevationState::default())
         .expect("ElevationState default serializes");
     super::schemars_adapter::apply_state_defaults(&mut schema, &state);
+    schema.methods.insert(
+        INSPECT_GRANTS.into(),
+        method_decl_from_schemars_with_output::<ListProtectedActionsInput, GrantView>(
+            INSPECT_GRANTS, SideEffect::Read, true, READ_CAPABILITY,
+            "obs.service.elevation.grants.inspect@v1",
+        ),
+    );
+    schema.methods.insert(
+        CHANGE_GRANT.into(),
+        method_decl_from_schemars_with_output::<GrantChange, GrantResult>(
+            CHANGE_GRANT, SideEffect::Mutation, false, AUTHORIZE_CAPABILITY,
+            "mut.service.elevation.grant.change@v1",
+        ),
+    );
     schema.methods.insert(
         "authorize_task".to_string(),
         method_decl_from_schemars_with_output::<AuthorizeTaskInput, AuthorizeTaskOutput>(
@@ -233,7 +294,7 @@ pub fn elevation_schema() -> PluginSchema {
         op_state_store::CapabilityDecl {
             id: AUTHORIZE_CAPABILITY.to_string(),
             description:
-                "Grants: authorize_task (one protected call, verified with the root password)."
+                "Authorize a protected task with PAM and polkit or change direct grants as a policy-approved administrator."
                     .to_string(),
         },
     );
@@ -241,7 +302,7 @@ pub fn elevation_schema() -> PluginSchema {
         READ_CAPABILITY.to_string(),
         op_state_store::CapabilityDecl {
             id: READ_CAPABILITY.to_string(),
-            description: "Grants: list_protected_actions.".to_string(),
+            description: "List protected actions or inspect grants as an administrator.".to_string(),
         },
     );
     schema
@@ -468,6 +529,9 @@ mod tests {
                 .as_deref(),
             Some(READ_CAPABILITY)
         );
+        assert_eq!(schema.methods[INSPECT_GRANTS].required_capability.as_deref(), Some(READ_CAPABILITY));
+        assert_eq!(schema.methods[CHANGE_GRANT].required_capability.as_deref(), Some(AUTHORIZE_CAPABILITY));
+        assert_eq!(schema.methods[CHANGE_GRANT].side_effect, SideEffect::Mutation);
         assert!(schema.fields.contains_key("protected_actions"));
         let actions = protected_actions();
         for action in &actions {

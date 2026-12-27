@@ -60,6 +60,8 @@ mod desktop_workspace;
 pub(crate) mod exchange_point;
 pub(crate) mod gateway_chat;
 pub mod grant_document;
+mod grant_admin;
+mod grant_store;
 pub mod grpc_client;
 #[cfg(feature = "grpc-preview")]
 pub mod grpc_preview;

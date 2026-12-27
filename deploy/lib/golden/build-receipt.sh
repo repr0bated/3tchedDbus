@@ -13,6 +13,8 @@ SOURCE_MOUNT=/opt/op-build.src
 SOURCE_REQUIRED_INPUTS=(Cargo.toml Cargo.lock crates)
 SOURCE_OPTIONAL_INPUTS=(vendor .cargo rust-toolchain rust-toolchain.toml
     dev-release.sh deploy/lib/golden/golden.sh deploy/lib/golden/build-receipt.sh
+    deploy/lib/golden/plugin-bus-stage.sh deploy/pam/op-dbus-elevate
+    deploy/polkit/org.opdbus.v1.policy deploy/polkit/90-org.opdbus.v1.rules
     certs/op-dbus-ca.crt
     deploy/config/mcp-audience-policy.json
     deploy/config/mcp-toolsets.json
@@ -71,6 +73,8 @@ release_changed_packages() {
                  | select(any($files[];
                      ($dir != "" and startswith($dir)) or
                      ($name == "op-web" and . == "certs/op-dbus-ca.crt") or
+                     ($name == "op-grpc-bridge" and (startswith("deploy/pam/") or
+                       startswith("deploy/polkit/") or . == "deploy/lib/golden/plugin-bus-stage.sh")) or
                      ($name == "op-plugins" and (. == "deploy/config/model-providers.toml" or
                        startswith("deploy/config/threetched-skills/default/") or
                        startswith("vendor/xdg-desktop-portal/data/")))))

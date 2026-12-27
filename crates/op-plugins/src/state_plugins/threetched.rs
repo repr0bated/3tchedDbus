@@ -211,6 +211,7 @@ fn picker_surfaces(config: &Value) -> Result<Vec<UiSurface>> {
         seals_surface(),
         livelog_surface(),
         routing_surface(),
+        grants_surface(),
     ])
 }
 
@@ -245,6 +246,21 @@ fn livelog_surface() -> UiSurface {
             "tabs": ["live", "handoffs", "ledger"]
         })
         .to_string(),
+    }
+}
+
+fn grants_surface() -> UiSurface {
+    use super::elevation::{CHANGE_GRANT, INSPECT_GRANTS, PLUGIN_ID};
+    UiSurface {
+        path: "/admin/grants".into(),
+        name: "grants".into(),
+        schema: "elevation.grants".into(),
+        purpose: serde_json::json!({
+            "grants": 1,
+            "inspect": format!("{PLUGIN_ID}.{INSPECT_GRANTS}"),
+            "change": format!("{PLUGIN_ID}.{CHANGE_GRANT}"),
+            "entries": ["subject", "capability", "purpose"]
+        }).to_string(),
     }
 }
 

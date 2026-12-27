@@ -526,7 +526,7 @@ fn auto_specs(catalog_dir: &Path, state_dir: &str, served: &[String]) -> Result<
 }
 
 /// Host uid of the container's root, from its init's live uid map.
-fn native_root_uid(init_pid: u32) -> Result<u32> {
+pub(crate) fn native_root_uid(init_pid: u32) -> Result<u32> {
     let map = std::fs::read_to_string(format!("/proc/{init_pid}/uid_map"))?;
     let mut roots = map.lines().filter_map(|line| {
         let mut fields = line.split_ascii_whitespace();
@@ -975,6 +975,10 @@ struct ContainerAuthority {
 
 #[async_trait::async_trait]
 impl CallerAuthority for ContainerAuthority {
+    fn approval_subject(&self) -> Option<(u32, u64)> {
+        Some((self.binding.init_pid, self.binding.init_start_ticks))
+    }
+
     async fn revalidate(&self) -> Result<()> {
         let sled =
             committed_sled(&self.catalog_dir, &self.state_dir, &self.binding.session_id).await?;

@@ -526,6 +526,13 @@ struct BusCallerAuthority {
 
 #[async_trait::async_trait]
 impl CallerAuthority for BusCallerAuthority {
+    fn approval_subject(&self) -> Option<(u32, u64)> {
+        match &self.peer.binding.get()?.target {
+            Binding::Container(bound) => Some((bound.init.pid, bound.init.start_ticks)),
+            Binding::Host => None,
+        }
+    }
+
     async fn revalidate(&self) -> Result<()> {
         tokio::time::timeout(
             NEGOTIATION_TIMEOUT,

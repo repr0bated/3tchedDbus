@@ -590,6 +590,7 @@ fn excluded(plugin: &str, method: &str) -> bool {
     // on that stream can bind negotiated values to a get_connection call.
     // A chat turn holds neither context, even with the carrier capability.
     plugin == op_plugins::state_plugins::browser_desktop::PLUGIN_NAME
+        || op_plugins::state_plugins::elevation::private_approval_method(plugin, method)
         || (plugin == tls::PLUGIN_NAME && matches!(method, tls::LOGIN | tls::GET_CONNECTION))
         || crate::ui_decision::is_decision(plugin, method)
         || (plugin == "chat_sdk"
@@ -1022,6 +1023,10 @@ mod owner_tests {
 mod decision_tool_tests {
     #[test]
     fn a_proposal_decision_is_never_a_model_tool() {
+        assert!(super::excluded("elevation", "authorize_task"));
+        assert!(super::excluded("elevation", "inspect_grants"));
+        assert!(super::excluded("elevation", "change_grant"));
+        assert!(!super::excluded("elevation", "list_protected_actions"));
         assert!(super::excluded(crate::ui_decision::PLUGIN, crate::ui_decision::DECIDE));
         assert!(!super::excluded(crate::ui_decision::PLUGIN, "get_ui_workspace"));
     }
