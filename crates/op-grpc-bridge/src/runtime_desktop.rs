@@ -305,7 +305,8 @@ fn matches_job(generation: Option<&DesktopGeneration>, job: Uuid) -> bool {
 
 type Admission<T> = Result<T, DesktopRefusal>;
 const PREPARE: Duration = Duration::from_secs(10);
-const CONFIRM: Duration = Duration::from_secs(5);
+const OFFER: Duration = Duration::from_secs(5);
+const OPEN_WINDOW: Duration = Duration::from_secs(30);
 
 /// A bounded place in the root queue, NOT permission to contact the guest.
 /// The completion sender is owned solely by Runtime::call's tracker path.
@@ -387,6 +388,9 @@ impl Open {
     }
 
     async fn exchange(&mut self, ctx: &BackendContext<'_>) -> Admission<(Session, OpenDisposition)> {
+        // Bound the entire handoff from the start of Prepare. The guest
+        // still needs to read and verify the mounted receipt after fsync.
+        let open_deadline = tokio::time::Instant::now() + OPEN_WINDOW;
         let key = Key::for_owner(&self.owner).map_err(|_| DesktopRefusal::Denied)?;
         let claim = self.capacity.claim(key, ctx.operation_id)?;
         let mut authority = Authority::arm(ctx.runtime, ctx.caller, &self.binding, claim.revocation())
@@ -395,6 +399,7 @@ impl Open {
             self.rights.start = false;
         }
         let mut session = Session {
+            open_deadline,
             runtime: ctx.runtime.clone(),
             caller: ctx.caller.for_background(),
             binding: self.binding.clone(),
@@ -498,6 +503,7 @@ impl Drop for CloseGuard {
 }
 
 struct Session {
+    open_deadline: tokio::time::Instant,
     runtime: Runtime,
     caller: VerifiedCaller,
     binding: DesktopBinding,
@@ -573,7 +579,7 @@ impl Session {
         let binding = self.binding.clone();
         // Keep the original bound while the host completes the tracker and
         // checks receipt disclosure. The door cannot confirm during this work.
-        let offered = tokio::time::timeout(CONFIRM, self.await_handoff(async {
+        let offered = tokio::time::timeout(OFFER, self.await_handoff(async {
             tracked.await.ok()?;
             binding.receipt_offered().await
         })).await.map_err(|_| {
@@ -581,18 +587,25 @@ impl Session {
             DesktopRefusal::Unavailable
         })??;
 
-        let deadline = tokio::time::Instant::from_std(offered) + CONFIRM;
+        let deadline = self.open_deadline;
+        let mut stage = "guest confirmation";
         tokio::time::timeout_at(deadline, async {
             self.await_handoff(async { binding.confirmed().await.then_some(()) }).await?;
+            tracing::info!(elapsed_ms = offered.elapsed().as_millis() as u64, "desktop receipt confirmed");
+            stage = "authority refresh";
             self.refresh().await?;
+            if tokio::time::Instant::now() >= deadline {
+                return Err(DesktopRefusal::Unavailable);
+            }
             let control = self.rights.control;
             self.decide(|binding| binding.activate(control).is_ok())?;
             if disposition == OpenDisposition::Existing {
+                stage = "attachment publication";
                 self.publish_attachment().await?;
             }
             Ok(())
         }).await.map_err(|_| {
-            tracing::warn!("desktop activation timed out after the runtime offered its receipt");
+            tracing::warn!(stage, elapsed_ms = offered.elapsed().as_millis() as u64, "desktop activation timed out");
             DesktopRefusal::Unavailable
         })?
     }
