@@ -30,6 +30,11 @@ pub struct DelegationAttribution {
     pub task_id: String,
     pub attempt_id: String,
     pub root_id: String,
+    /// Which agent the executor says did the work. Every agent in a role
+    /// container shares that container's key, so this is a label for reading
+    /// the ledger and never an identity, a grant input or a proof.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
 }
 
 impl ExecutionContext {
@@ -85,7 +90,7 @@ impl ExecutionContext {
                     && attribution.policy_revision > 0,
                 "delegation executor attribution mismatch"
             );
-            for value in [
+            for value in attribution.agent_id.iter().chain([
                 &attribution.requestor_principal_id,
                 &attribution.requestor_session_id,
                 &attribution.requestor_session_genesis,
@@ -97,7 +102,7 @@ impl ExecutionContext {
                 &attribution.task_id,
                 &attribution.attempt_id,
                 &attribution.root_id,
-            ] {
+            ]) {
                 anyhow::ensure!(
                     !value.is_empty() && value.len() <= 512 && !value.chars().any(char::is_control),
                     "invalid delegation correlation"

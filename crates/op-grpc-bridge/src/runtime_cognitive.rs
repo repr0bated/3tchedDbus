@@ -1408,6 +1408,7 @@ async fn execute_agent(
     let delegated = crate::runtime_execution_delegation::execute_command(
         ctx,
         role,
+        Some(&agent.agent_type),
         crate::runtime_execution_delegation::COGNITIVE_PROJECT_ID,
         &resource,
         false,

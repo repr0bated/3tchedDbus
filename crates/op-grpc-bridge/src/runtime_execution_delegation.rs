@@ -818,9 +818,12 @@ pub(crate) struct DelegatedProcessOutput {
 /// Execute one bounded argv only through the exact committed executor identity's
 /// own mounted namespace. The requestor root is released one-way immediately
 /// before the child call; no execution gate or caller credentials cross it.
+/// `agent_id` only labels the ledger entry; a call without one keeps the label
+/// of the delegated operation it runs under.
 pub(crate) async fn execute_command(
     ctx: &BackendContext<'_>,
     role: CanonicalExecutorRole,
+    agent_id: Option<&str>,
     project_id: &str,
     resource: &str,
     read_only: bool,
@@ -879,6 +882,12 @@ pub(crate) async fn execute_command(
             .as_ref()
             .map(|attribution| attribution.root_id.clone())
             .unwrap_or_else(|| ctx.operation_id.to_string()),
+        agent_id: agent_id.map(str::to_owned).or_else(|| {
+            ctx.checkpoint_target
+                .attribution
+                .as_ref()
+                .and_then(|attribution| attribution.agent_id.clone())
+        }),
     };
     let owner = DelegatedExecutionCheckpoint {
         requestor: ctx.caller.for_background(),

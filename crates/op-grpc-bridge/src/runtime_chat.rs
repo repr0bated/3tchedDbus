@@ -212,6 +212,7 @@ impl ChatRuntime {
                 let delegated = crate::runtime_execution_delegation::execute_command(
                     ctx,
                     op_plugins::state_plugins::execution_delegation::CanonicalExecutorRole::SdkExecutor,
+                    None,
                     crate::runtime_execution_delegation::SDK_PROJECT_ID,
                     &source.binary,
                     false,
@@ -303,6 +304,7 @@ impl ChatRuntime {
                     let delegated = crate::runtime_execution_delegation::execute_command(
                         ctx,
                         op_plugins::state_plugins::execution_delegation::CanonicalExecutorRole::SdkExecutor,
+                        None,
                         crate::runtime_execution_delegation::SDK_PROJECT_ID,
                         &source.binary,
                         false,
