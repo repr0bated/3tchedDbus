@@ -136,14 +136,14 @@ if [ -n "$gnoppix_model" ]; then
         echo "identity-agent: bound Developer mode to $model"
         exit 0
     fi
-    model="google/gemma-4-26b-a4b-it:free"
-    key="$SECRET_DIR/gnoppix-api-key"
-    [ -f "$key" ] && [ ! -L "$key" ] || die "Gnoppix member key missing"
+    model=deepseek-v4.1-flash-1214
+    key="$SECRET_DIR/cheaper-inference-api-key"
+    [ -f "$key" ] && [ ! -L "$key" ] || die "Cheaper Inference key missing"
     case "$(stat -c '%u:%a:%G' "$key")" in
         0:400:*|0:600:*|0:640:opdbus-secrets) ;;
-        *) die "unprotected Gnoppix member key" ;;
+        *) die "unprotected Cheaper Inference key" ;;
     esac
-    [ "$APPLY" -eq 1 ] || { echo "identity-agent: would bind $ALIAS to $model via Gnoppix"; exit 0; }
+    [ "$APPLY" -eq 1 ] || { echo "identity-agent: would bind $ALIAS to $model via Cheaper Inference"; exit 0; }
     [ "$(id -u)" -eq 0 ] || die "--apply requires root"
     listeners=$(ss -ltnH "sport = :$PORT") || die "gateway status unavailable"
     [ -z "$listeners" ] || die "stop the gateway before binding the model"
@@ -152,10 +152,10 @@ if [ -n "$gnoppix_model" ]; then
     threetched_config init "runtime_profiles.$profile" >/dev/null || die "could not initialize the member runtime profile"
     jq -ne --rawfile key "$key" --arg profile "$profile" --arg agent "$ALIAS" --arg model "$model" '
       ($key | rtrimstr("\n") | rtrimstr("\r")) as $k |
-      if ($k | test("^sk-[A-Za-z0-9._-]+$") | not) then error("invalid member key") else
+      if ($k | test("^[!-~]+$") | not) then error("invalid Cheaper Inference key") else
         ("/providers/models/custom/" + $profile) as $p | [
           {op:"add",path:($p+"/model"),value:$model},
-          {op:"add",path:($p+"/uri"),value:"https://us.gnoppix.com/v1"},
+          {op:"add",path:($p+"/uri"),value:"https://api.cheaperinference.com/v1"},
           {op:"add",path:($p+"/wire_api"),value:"chat_completions"},
           {op:"add",path:($p+"/native_tools"),value:true},
           {op:"add",path:($p+"/api_key"),value:$k},
@@ -169,7 +169,7 @@ if [ -n "$gnoppix_model" ]; then
     threetched_config get "agents.$ALIAS.runtime_profile" --json | jq -e --arg p "$profile" '.value == $p' >/dev/null &&
         threetched_config get "runtime_profiles.$profile.max_tool_iterations" --json | jq -e '(.value|tonumber) == 10000' >/dev/null ||
         die "member tool iteration budget not confirmed"
-    echo "identity-agent: bound $ALIAS to Gnoppix $model"
+    echo "identity-agent: bound $ALIAS to Cheaper Inference $model"
     exit 0
 fi
 
