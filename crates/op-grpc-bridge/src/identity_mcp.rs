@@ -382,6 +382,7 @@ async fn requester_turn(
 /// turn and waited 20–80 s for the first token. Every other granted method
 /// stays callable through `call_method` under the same checks.
 const USER_LISTED: &[(&str, &str)] = &[
+    ("identity_sled", "get_own_identity"),
     ("json_render", "list_components"),
     ("json_render", "get_component_schema"),
     ("json_render", "build_prompt_surface"),
@@ -390,6 +391,43 @@ const USER_LISTED: &[(&str, &str)] = &[
 const FIND_TOOL: &str = "find_methods";
 const CALL_TOOL: &str = "call_method";
 const FIND_LIMIT: u64 = 20;
+
+const OWN_IDENTITY_GUIDANCE: &str = "Read my own container identity and browser desktop grants. Use this first for my identity or XFCE desktop access. Perspective login binds my container through tls.login and browser_carrier.browser_tls. Grants alone cannot confirm a live TLS connection, desktop attachment or visible frame.";
+const NATIVE_DESKTOP_GUIDANCE: &str = "These records cover the separate native app connector only. Browser XFCE runs inside my identity container and needs no connector registration. Check get_own_identity for my container and grants. Leave browser attachment status unknown without a browser receipt.";
+
+fn tool_guidance(plugin: &str, method: &str) -> Option<&'static str> {
+    match (plugin, method) {
+        ("identity_sled", "get_own_identity") => Some(OWN_IDENTITY_GUIDANCE),
+        ("identity_sled", "get_own_desktop_access" | "get_own_desktop_resources") => Some(NATIVE_DESKTOP_GUIDANCE),
+        _ => None,
+    }
+}
+
+// Keep the full receipt private. In particular, never put the sled's
+// binding identifiers or its full grant inventory into the model or canvas.
+fn chat_identity(result: &Value) -> Value {
+    use op_plugins::state_plugins::browser_desktop::{
+        CONFIGURE_CAPABILITY, CONTROL_CAPABILITY, START_CAPABILITY, VIEW_CAPABILITY,
+    };
+    let identity = &result["identity"];
+    let instance = identity["instance"].as_object().map(|instance| json!({
+        "name": instance.get("name").and_then(Value::as_str),
+        "status": instance.get("status").and_then(Value::as_str),
+    }));
+    let desktop = result["held_capabilities"].as_array().map(|grants| {
+        grants.iter().filter_map(Value::as_str)
+            .filter(|cap| matches!(*cap, VIEW_CAPABILITY | START_CAPABILITY | CONTROL_CAPABILITY | CONFIGURE_CAPABILITY))
+            .collect::<Vec<_>>()
+    });
+    json!({
+        "identity": {
+            "active": identity["active"].as_bool(),
+            "principal_kind": identity["principal_kind"].as_str(),
+            "instance": instance,
+        },
+        "held_browser_desktop_capabilities": desktop,
+    })
+}
 
 /// Whether this alias gets the short listing (a user identity's agent).
 fn short_listing(alias: &str) -> bool {
@@ -447,15 +485,21 @@ async fn tools_list(runtime: &Runtime, caller: &VerifiedCaller, alias: &str) -> 
                     .iter()
                     .any(|(plugin, method)| tool.plugin == *plugin && tool.method == *method)
         })
-        .map(|tool| json!({
-            "name": encode_tool(&tool.plugin, &tool.method),
-            "inputSchema": tool.args,
-        }))
+        .map(|tool| {
+            let mut entry = json!({
+                "name": encode_tool(&tool.plugin, &tool.method),
+                "inputSchema": tool.args,
+            });
+            if let Some(hint) = tool_guidance(&tool.plugin, &tool.method) {
+                entry["description"] = json!(hint);
+            }
+            entry
+        })
         .collect();
     if short {
         tools.push(json!({
             "name": FIND_TOOL,
-            "description": "Find the other sealed methods you may call, by words in their plugin and method names (for example \"desktop status\" or \"identity_sled\"). Returns each match's tool name, side effect and argument schema. Call a match with call_method.",
+            "description": "Find other granted methods by plugin and method name, for example identity_sled. Browser XFCE controls belong to the live browser. Desktop installation records cover native apps only. Call a match with call_method.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -519,11 +563,17 @@ async fn find_methods(runtime: &Runtime, caller: &VerifiedCaller, arguments: Opt
     let found: Vec<Value> = matches
         .into_iter()
         .take(limit)
-        .map(|(_, tool)| json!({
-            "tool": encode_tool(&tool.plugin, &tool.method),
-            "side_effect": tool.side_effect,
-            "input_schema": tool.args,
-        }))
+        .map(|(_, tool)| {
+            let mut entry = json!({
+                "tool": encode_tool(&tool.plugin, &tool.method),
+                "side_effect": tool.side_effect,
+                "input_schema": tool.args,
+            });
+            if let Some(hint) = tool_guidance(&tool.plugin, &tool.method) {
+                entry["description"] = json!(hint);
+            }
+            entry
+        })
         .collect();
     if found.is_empty() {
         return Ok(tool_result("no granted method matches; try other words", false));
@@ -648,12 +698,22 @@ async fn tools_call(
                 outcome: completed.receipt.outcome.clone(),
                 event_hash: completed.receipt.terminal_event_hash.clone(),
             };
-            let recorded = crate::chat_stream::record_call(parent, record, &completed.result);
+            let output = if plugin == "identity_sled" && method == "get_own_identity" {
+                chat_identity(&completed.result)
+            } else {
+                completed.result
+            };
+            let recorded = crate::chat_stream::record_call(parent, record, &output);
             if !recorded {
                 tracing::debug!(tool = %format!("{plugin}.{method}"), "tracked call is not drawn on its turn");
             }
-            let text = serde_json::to_string(&completed.result).unwrap_or_else(|_| "null".into());
+            let text = serde_json::to_string(&output).unwrap_or_else(|_| "null".into());
             let mut result = tool_result(&text, false);
+            if let Some(hint) = tool_guidance(&plugin, &method)
+                && let Some(parts) = result["content"].as_array_mut()
+            {
+                parts.push(json!({ "type": "text", "text": hint }));
+            }
             // A second MCP text block leaves the tracked value, judge answers
             // and SDK spec unchanged. Shared resources must remain mode-neutral.
             let rendering = matches!(
