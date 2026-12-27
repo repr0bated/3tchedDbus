@@ -1146,7 +1146,8 @@ impl Progress {
                     })
                     .unwrap_or("other");
                 tracing::warn!(code = logged, "chat gateway ended the turn with an error");
-                Step::End(End::Failed(error_text(code).into()))
+                let reason = error_text(code, frame["message"].as_str());
+                Step::End(End::Failed(reason.into()))
             }
             "aborted" => Step::End(End::Aborted),
             // `plan`, `history_trimmed` and gateway notices carry nothing for the UI.
@@ -1276,11 +1277,32 @@ fn shell_fence_without_spec(text: &str) -> bool {
     shell && !spec
 }
 
-/// A fixed text per gateway error code.
-fn error_text(code: Option<&str>) -> &'static str {
+/// Return fixed text so provider error bodies never reach the chat or receipt.
+fn error_text(code: Option<&str>, message: Option<&str>) -> &'static str {
     match code {
         Some("AUTH_ERROR") => "The model provider did not accept this agent's credentials.",
-        Some("PROVIDER_ERROR") => "The model provider could not answer this message.",
+        Some("PROVIDER_ERROR") => {
+            const GENERIC: &str = "The model provider could not answer this message.";
+            let Some(attempts) = message.and_then(|text| {
+                text.strip_prefix("All model_providers/models failed. Attempts:\n")
+            }) else {
+                return GENERIC;
+            };
+            // ZeroClaw puts one attempt per line and flattens the upstream body after the header.
+            let all_rate_limited = attempts.split('\n').all(|line| {
+                line.strip_prefix("model_provider=")
+                    .and_then(|line| line.split_once("; error="))
+                    .is_some_and(|(header, _)| header.ends_with(": rate_limited"))
+            });
+            if !all_rate_limited {
+                GENERIC
+            } else if attempts.ends_with("...") {
+                // ZeroClaw's truncation can hide later attempts with a different outcome.
+                "The model provider rate-limited an attempt. Try again later."
+            } else {
+                "The model provider rate-limited this request. Try again later."
+            }
+        }
         Some("AGENT_ERROR") => "The agent could not finish this turn.",
         Some("AGENT_INIT_FAILED") => "The agent for this mode could not start.",
         Some("NEEDS_ONBOARDING") => "The chat gateway has no model configured.",
