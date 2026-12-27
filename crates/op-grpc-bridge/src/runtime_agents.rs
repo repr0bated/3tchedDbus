@@ -241,6 +241,18 @@ impl CheckpointEvidenceOwner for AgentOperationCheckpoint {
     }
 }
 
+struct OrchestrationSlotGuard {
+    store: Arc<op_cozo_store::CozoGraphShuttle>,
+    kind: String,
+    owner_id: String,
+}
+
+impl Drop for OrchestrationSlotGuard {
+    fn drop(&mut self) {
+        let _ = self.store.release_orchestration_slot(&self.kind, &self.owner_id);
+    }
+}
+
 #[derive(Clone)]
 struct LiveComponent {
     component_id: String,
@@ -299,6 +311,81 @@ impl<'a> AgentController<'a> {
 
     fn core(&self) -> &crate::core::BridgeCore {
         self.runtime.core()
+    }
+
+    fn orchestration_scope(caller: &crate::runtime::VerifiedCaller) -> op_cozo_store::OrchestrationScope {
+        op_cozo_store::OrchestrationScope {
+            principal_id: caller.principal_id.clone(),
+            session_id: caller.session_id.clone(),
+            session_genesis: caller.session_genesis.clone(),
+        }
+    }
+
+    fn reserve_root_budget(
+        &self,
+        caller: &crate::runtime::VerifiedCaller,
+        root_id: &str,
+        domain: &str,
+        reservation_id: &str,
+        asks: u32,
+        tasks: u32,
+        nodes: u32,
+    ) -> Result<op_cozo_store::RootBudgetReservation, RuntimeError> {
+        let store = self.runtime.chat().episode_store().clone();
+        let scope = Self::orchestration_scope(caller);
+        store
+            .reserve_orchestration_budget(
+                &scope,
+                root_id,
+                domain,
+                reservation_id,
+                asks,
+                tasks,
+                nodes,
+            )
+            .map_err(|error| RuntimeError::review(format!("shared root budget refused: {error}")))
+    }
+
+    fn commit_root_budget(
+        &self,
+        caller: &crate::runtime::VerifiedCaller,
+        root_id: &str,
+        reservation_id: &str,
+    ) -> Result<(), RuntimeError> {
+        let store = self.runtime.chat().episode_store().clone();
+        let scope = Self::orchestration_scope(caller);
+        store
+            .commit_orchestration_budget_reservation(&scope, root_id, reservation_id)
+            .map(|_| ())
+            .map_err(|error| RuntimeError::before_effect(error.into()))
+    }
+
+    fn release_root_budget(
+        &self,
+        caller: &crate::runtime::VerifiedCaller,
+        root_id: &str,
+        reservation_id: &str,
+    ) {
+        let store = self.runtime.chat().episode_store().clone();
+        let scope = Self::orchestration_scope(caller);
+        let _ = store.release_orchestration_budget(&scope, root_id, reservation_id);
+    }
+
+    fn acquire_slot(
+        &self,
+        kind: &str,
+        owner_id: &str,
+        ttl_seconds: u64,
+    ) -> Result<OrchestrationSlotGuard, RuntimeError> {
+        let store = self.runtime.chat().episode_store().clone();
+        store
+            .acquire_orchestration_slot(kind, owner_id, ttl_seconds)
+            .map_err(|error| RuntimeError::review(format!("orchestration slot unavailable: {error}")))?;
+        Ok(OrchestrationSlotGuard {
+            store,
+            kind: kind.to_owned(),
+            owner_id: owner_id.to_owned(),
+        })
     }
 
     pub(crate) fn load_agent(
@@ -511,6 +598,70 @@ impl<'a> AgentController<'a> {
         Ok(candidates.into_iter().collect())
     }
 
+    fn apply_utility_policy(
+        &self,
+        scope: &StateScope,
+        intent: &op_agents::recipes::IntentSpec,
+        candidate_id: &str,
+        decision: &mut WorkstackDecision,
+    ) {
+        let page = PageInput {
+            after: None,
+            limit: DEFAULT_PAGE,
+            kind: None,
+        };
+        let Ok(rows) = self.page(scope, "policy:", &page) else {
+            return;
+        };
+        let mut matching = Vec::new();
+        for (key, _) in rows {
+            let id = key.strip_prefix("policy:").unwrap_or(&key);
+            if let Ok(Some((view, _))) = self.load_policy_view(scope, id) {
+                if view.enabled && !view.disabled && view.project_id == intent.project_id {
+                    matching.push(view);
+                }
+            }
+        }
+        if matching.len() != 1 {
+            return;
+        }
+        let view = matching.remove(0);
+        let Ok(Some(agent)) = self.load_agent(scope, candidate_id) else {
+            return;
+        };
+        let mut inputs = std::collections::BTreeMap::new();
+        for feature in &view.features {
+            let value = match feature.name.as_str() {
+                "finished_requests" => i64::from(agent.results.finished_requests),
+                "failed_requests" => i64::from(agent.results.failed_requests),
+                "reviews_asked" => i64::from(agent.results.reviews_asked),
+                "replies_sent_back" => i64::from(agent.results.replies_sent_back),
+                "open_past_deadline" => i64::from(agent.results.open_past_deadline),
+                "average_cost_microunits" => {
+                    i64::try_from(agent.results.average_cost_microunits).unwrap_or(i64::MAX)
+                }
+                "open_requests" => i64::from(agent.open_request_count),
+                _ => return,
+            };
+            if value < feature.minimum || value > feature.maximum {
+                return;
+            }
+            inputs.insert(feature.name.clone(), value);
+        }
+        let Ok(Some(body)) = self.load_definition_body(scope, "policy", &view.policy_id, view.version) else {
+            return;
+        };
+        let Ok(policy) = serde_json::from_value::<UtilityPolicy>(body) else {
+            return;
+        };
+        let Ok((score, _)) = policy.score(&inputs) else {
+            return;
+        };
+        decision.policy_revision = Some(view.version);
+        decision.utility_inputs = Some(inputs);
+        decision.utility_result = Some(score);
+    }
+
     async fn select_lead_with_jev(
         &self,
         ctx: &BackendContext<'_>,
@@ -536,6 +687,35 @@ impl<'a> AgentController<'a> {
             parent_receipts: Vec::new(),
             child_receipts: Vec::new(),
         };
+        if let Ok(owners) = self
+            .core()
+            .orchestration_list(scope, AGENT_DOMAIN, "owner:", None, 256)
+        {
+            for (_, record) in owners {
+                let Some(agent_id) = record.value.get("agent_id").and_then(Value::as_str) else {
+                    continue;
+                };
+                if candidates.iter().any(|candidate| candidate == agent_id) {
+                    continue;
+                }
+                let reason = if record.value.get("retired").and_then(Value::as_bool) == Some(true) {
+                    "component_retired"
+                } else if self
+                    .load_agent(scope, agent_id)
+                    .ok()
+                    .flatten()
+                    .is_none()
+                {
+                    "owner_record_unavailable"
+                } else {
+                    "scope_status_capability_filtered"
+                };
+                decision.rejected.push(SelectionRejection {
+                    candidate_id: agent_id.to_owned(),
+                    feasibility_reason: reason.to_owned(),
+                });
+            }
+        }
         if candidates.is_empty() {
             return Ok((None, decision));
         }
@@ -624,6 +804,7 @@ impl<'a> AgentController<'a> {
                             "jev:choice:{:.6}:{:.6}",
                             probability, coverage
                         ));
+                        self.apply_utility_policy(scope, intent, &candidate_id, &mut decision);
                         Ok((Some(candidate_id), decision))
                     }
                     SelectionOutcome::NoSemanticMatch => {
@@ -948,6 +1129,64 @@ impl<'a> AgentController<'a> {
             session_id: caller.session_id.clone(),
             session_genesis: caller.session_genesis.clone(),
         }
+    }
+
+    fn rollback_step_on_failure(
+        &self,
+        ctx: &BackendContext<'_>,
+        agent_id: &str,
+        step_digest: &str,
+        reason: &str,
+    ) {
+        if step_digest == runtime_step::BASE_STEP_DIGEST {
+            return;
+        }
+        let scope = private_scope(ctx);
+        let Ok(Some(envelope)) = self.load_agent_record_envelope(&scope, agent_id) else {
+            return;
+        };
+        let Ok(mut agent) = serde_json::from_value::<AgentRecord>(envelope.value.clone()) else {
+            return;
+        };
+        if agent.step_digest.as_deref() != Some(step_digest) {
+            return;
+        }
+        agent.step_digest = agent.previous_step_digest.take();
+        agent.revision = agent.revision.saturating_add(1);
+        agent.updated_at_unix_ms = now_ms();
+        if agent.validate().is_err() {
+            return;
+        }
+        let Ok(writer) = self.core().orchestration_writer(
+            ctx.operation,
+            AGENT_DOMAIN,
+            &agent_key(agent_id),
+        ) else {
+            return;
+        };
+        if self
+            .core()
+            .orchestration_cas(
+                &writer,
+                Some(envelope.revision),
+                serde_json::to_value(&agent).unwrap_or(Value::Null),
+            )
+            .is_err()
+        {
+            return;
+        }
+        let draft = ActivityDraft {
+            step_digest: Some(step_digest.to_owned()),
+            detail: json!({"rolled_back": true, "reason": reason}),
+            ..ActivityDraft::default()
+        };
+        let _ = self.append_activity(
+            ctx,
+            agent_id,
+            AgentActivityKind::StepVersionChanged,
+            "rolled_back",
+            draft,
+        );
     }
 
     fn study_component_for_agent(
@@ -1468,6 +1707,28 @@ impl<'a> AgentController<'a> {
             Err(error) if error.message().contains("absent") => None,
             Err(error) => return Err(error),
         };
+        let inference_operation = resolved
+            .binding
+            .role
+            .inference
+            .as_ref()
+            .is_some_and(|inference| {
+                inference.operation.plugin_id.as_str() == plugin
+                    && inference.operation.method.as_str() == method
+            });
+        let model_call = inference_operation
+            || plugin == "op_llm"
+            || method.to_ascii_lowercase().contains("infer")
+            || method.to_ascii_lowercase().contains("think");
+        let _model_slot = if model_call {
+            Some(self.acquire_slot(
+                "model",
+                &format!("model:{agent_id}:{operation_id}"),
+                600,
+            )?)
+        } else {
+            None
+        };
         match ctx
             .runtime
             .invoke_fuse_with_checkpoint(
@@ -1871,6 +2132,80 @@ impl<'a> AgentController<'a> {
         Ok(Some(agent_id))
     }
 
+    fn return_open_workstacks_for_retired(
+        &self,
+        ctx: &BackendContext<'_>,
+        agent_id: &str,
+        component_id: &str,
+    ) {
+        let scope = private_scope(ctx);
+        let Ok(rows) = self
+            .core()
+            .orchestration_list(&scope, AGENT_DOMAIN, "workstack:", None, 256)
+        else {
+            return;
+        };
+        let mut returned = 0u64;
+        for (_, record) in rows {
+            let Ok(mut ws) = serde_json::from_value::<WorkstackRecord>(record.value) else {
+                continue;
+            };
+            if ws.lead_agent_id.as_deref() != Some(agent_id) || ws.is_terminal() {
+                continue;
+            }
+            ws.lead_agent_id = None;
+            ws.lifecycle = WorkstackLifecycle::NeedsReview;
+            if !ws
+                .pending_reasons
+                .iter()
+                .any(|reason| reason == "component_gone_returned_to_sender")
+            {
+                ws.pending_reasons
+                    .push("component_gone_returned_to_sender".into());
+            }
+            ws.updated_at_unix_ms = now_ms();
+            ws.revision = ws.revision.saturating_add(1);
+            if ws.validate().is_err() {
+                continue;
+            }
+            let Ok(writer) = self.core().orchestration_writer(
+                ctx.operation,
+                AGENT_DOMAIN,
+                &workstack_key(&ws.workstack_id),
+            ) else {
+                continue;
+            };
+            if self
+                .core()
+                .orchestration_cas(
+                    &writer,
+                    Some(record.revision),
+                    serde_json::to_value(&ws).unwrap_or(Value::Null),
+                )
+                .is_ok()
+            {
+                returned += 1;
+            }
+        }
+        if returned > 0 {
+            let draft = ActivityDraft {
+                workstack_id: None,
+                detail: json!({
+                    "component_id": component_id,
+                    "returned_open_requests": returned,
+                }),
+                ..ActivityDraft::default()
+            };
+            let _ = self.append_activity(
+                ctx,
+                agent_id,
+                AgentActivityKind::OwnershipChanged,
+                "returned_to_sender",
+                draft,
+            );
+        }
+    }
+
     fn enqueue_component_event(
         &self,
         ctx: &BackendContext<'_>,
@@ -2104,6 +2439,7 @@ impl<'a> AgentController<'a> {
                         locator: String::new(),
                     },
                 );
+                self.return_open_workstacks_for_retired(ctx, &agent_id, &component_id);
             }
             output.retired += 1;
         }
@@ -2191,6 +2527,11 @@ impl<'a> AgentController<'a> {
         let scope = private_scope(ctx);
         let fresh = self.load_agent(&scope, &agent.agent_id)?;
         let agent = fresh.as_ref().unwrap_or(agent);
+        let slot_owner = format!(
+            "agent:{}:{}:{}",
+            agent.agent_id, workstack.workstack_id, message.message_id
+        );
+        let _agent_slot = self.acquire_slot("agent", &slot_owner, 300)?;
         if message.kind == AgentMessageKind::ComponentChanged {
             if let Some(component_id) = message
                 .payload
@@ -2363,6 +2704,31 @@ impl<'a> AgentController<'a> {
                 }
             }
         }
+        for reference in workstack.workflow_refs.iter().take(16) {
+            let Some(run_id) = reference.strip_prefix("run:") else {
+                continue;
+            };
+            let run_key = format!("run:{run_id}");
+            if let Ok(Some(record)) = self.core().orchestration_get(&scope, "workflows", &run_key) {
+                if let Some(nodes) = record.value.get("ready_nodes").and_then(Value::as_array) {
+                    for node in nodes.iter().take(64) {
+                        let node_id = node
+                            .as_str()
+                            .map(str::to_owned)
+                            .or_else(|| {
+                                node.get("node_id")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned)
+                            });
+                        if let Some(node_id) = node_id {
+                            if facts.offer_ready_node(run_id, node_id).is_ok() {
+                                // Ready nodes are offered as exact dispatch facts.
+                            }
+                        }
+                    }
+                }
+            }
+        }
         facts.set_evidence_required(evidence_mask);
         let ordered = facts.finish();
         let mut message_form = StepMessage {
@@ -2462,6 +2828,12 @@ impl<'a> AgentController<'a> {
                     if timeout { "timeout" } else { "refused" },
                     draft,
                 );
+                self.rollback_step_on_failure(
+                    ctx,
+                    &agent.agent_id,
+                    &step_digest,
+                    if timeout { "timeout" } else { "refused" },
+                );
                 return Err(error);
             }
         };
@@ -2484,6 +2856,12 @@ impl<'a> AgentController<'a> {
                     AgentActivityKind::StepMalformed,
                     "refused",
                     draft,
+                );
+                self.rollback_step_on_failure(
+                    ctx,
+                    &agent.agent_id,
+                    &step_digest,
+                    "step_answer_refused",
                 );
                 return Err(RuntimeError::before_effect(anyhow::anyhow!(error)));
             }
@@ -2680,13 +3058,18 @@ impl<'a> AgentController<'a> {
                                 pending_reasons.push("shared_root_limit_refused".into());
                             } else if let Some(agent_target) = self.load_agent(&scope, target)? {
                                 if agent_target.accepts_new_messages() {
-                                    let _ = self.enqueue_child_message(
+                                    if let Err(error) = self.enqueue_child_message(
                                         ctx,
                                         &agent_target,
                                         &updated_workstack,
                                         &message,
                                         &action,
-                                    )?;
+                                    ) {
+                                        pending_reasons.push("shared_root_budget_unavailable".into());
+                                        updated_workstack.lifecycle = WorkstackLifecycle::NeedsReview;
+                                        let _ = error;
+                                        continue;
+                                    }
                                     let draft = ActivityDraft {
                                         workstack_id: Some(updated_workstack.workstack_id.clone()),
                                         message_id: Some(parent.message_id.clone()),
@@ -2992,32 +3375,90 @@ impl<'a> AgentController<'a> {
                     .target
                     .and_then(|handle| ordered.binding(handle))
                     .ok_or_else(|| RuntimeError::denied("run action has no offered workflow handle"))?;
-                let step::FactBinding::Workflow { workflow_id } = binding else {
-                    return Err(RuntimeError::denied(
-                        "run action target is not an offered workflow",
-                    ));
-                };
-                if step::is_forbidden_authority_method("workflows", "run_workflow") {
-                    return Err(RuntimeError::denied("run_workflow is not offered"));
+                match binding {
+                    step::FactBinding::Workflow { workflow_id } => {
+                        if step::is_forbidden_authority_method("workflows", "run_workflow") {
+                            return Err(RuntimeError::denied("run_workflow is not offered"));
+                        }
+                        let store = self.runtime.chat().episode_store().clone();
+                        let scope = Self::orchestration_scope(ctx.caller);
+                        let remaining = store
+                            .get_orchestration_budget(&scope, &workstack.root_id)
+                            .ok()
+                            .flatten()
+                            .map(|view| view.remaining)
+                            .unwrap_or(0);
+                        if remaining == 0 {
+                            return Err(RuntimeError::review(
+                                "shared root budget has no remaining workflow capacity",
+                            ));
+                        }
+                        let arguments = json!({
+                            "workflow_id": workflow_id.clone(),
+                            "root_id": workstack.root_id.clone(),
+                            "budget_max_tasks": remaining.min(64),
+                        });
+                        let (result, receipt) = self
+                            .call_via_fuse(
+                                ctx,
+                                &agent.agent_id,
+                                &agent.role,
+                                workstack,
+                                "workflows",
+                                "run_workflow",
+                                arguments,
+                            )
+                            .await?;
+                        Ok(EffectOutcome {
+                            plugin_id: "workflows".into(),
+                            method: "run_workflow".into(),
+                            receipt,
+                            result,
+                        })
+                    }
+                    step::FactBinding::ReadyNode { workflow_id: run_id, node_id } => {
+                        if step::is_forbidden_authority_method("workflows", "run_workflow_node") {
+                            return Err(RuntimeError::denied("run_workflow_node is not offered"));
+                        }
+                        let scope = private_scope(ctx);
+                        let run_key = format!("run:{run_id}");
+                        let record = self
+                            .core()
+                            .orchestration_get(&scope, "workflows", &run_key)
+                            .map_err(RuntimeError::before_effect)?
+                            .ok_or_else(|| RuntimeError::review("workflow run is unavailable"))?;
+                        let expected_revision = record
+                            .value
+                            .get("revision")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(record.revision);
+                        let arguments = json!({
+                            "run_id": run_id.clone(),
+                            "node_id": node_id.clone(),
+                            "expected_revision": expected_revision,
+                        });
+                        let (result, receipt) = self
+                            .call_via_fuse(
+                                ctx,
+                                &agent.agent_id,
+                                &agent.role,
+                                workstack,
+                                "workflows",
+                                "run_workflow_node",
+                                arguments,
+                            )
+                            .await?;
+                        Ok(EffectOutcome {
+                            plugin_id: "workflows".into(),
+                            method: "run_workflow_node".into(),
+                            receipt,
+                            result,
+                        })
+                    }
+                    _ => Err(RuntimeError::denied(
+                        "run action target is not an offered workflow or ready node",
+                    )),
                 }
-                let arguments = json!({"workflow_id": workflow_id.clone()});
-                let (result, receipt) = self
-                    .call_via_fuse(
-                        ctx,
-                        &agent.agent_id,
-                        &agent.role,
-                        workstack,
-                        "workflows",
-                        "run_workflow",
-                        arguments,
-                    )
-                    .await?;
-                Ok(EffectOutcome {
-                    plugin_id: "workflows".into(),
-                    method: "run_workflow".into(),
-                    receipt,
-                    result,
-                })
             }
             AgentActionKind::Think => {
                 let role = Self::executor_role_for_agent(&agent.role)
@@ -3281,6 +3722,16 @@ impl<'a> AgentController<'a> {
         updated_workstack
             .validate()
             .map_err(RuntimeError::before_effect)?;
+        let reservation_id = format!("ask:{}", child.message_id);
+        self.reserve_root_budget(
+            ctx.caller,
+            &workstack.root_id,
+            "agents",
+            &reservation_id,
+            1,
+            1,
+            0,
+        )?;
         let writer = self
             .core()
             .orchestration_writer(ctx.operation, AGENT_DOMAIN, &message_key(&child.agent_id, sequence))
@@ -3305,10 +3756,16 @@ impl<'a> AgentController<'a> {
                     .map_err(|e| RuntimeError::before_effect(e.into()))?,
             },
         ];
-        self.core()
-            .orchestration_cas_records(&writer, updates)
-            .map(|_| ())
-            .map_err(RuntimeError::before_effect)
+        match self.core().orchestration_cas_records(&writer, updates) {
+            Ok(_) => {
+                let _ = self.commit_root_budget(ctx.caller, &workstack.root_id, &reservation_id);
+                Ok(())
+            }
+            Err(error) => {
+                self.release_root_budget(ctx.caller, &workstack.root_id, &reservation_id);
+                Err(RuntimeError::before_effect(error))
+            }
+        }
     }
 
     fn load_definition_head(
@@ -3918,12 +4375,52 @@ impl<'a> AgentController<'a> {
             }
         };
         let mut steps_run = Vec::new();
-        let intake_ok = input.source_hex.len() <= MAX_STEP_SOURCE_BYTES * 3;
+        let failed_key = format!("step_failure:{candidate_digest}");
+        let previously_failed = self
+            .core()
+            .orchestration_get(&scope, AGENT_DOMAIN, &failed_key)
+            .ok()
+            .flatten()
+            .is_some();
+        let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+        let mut today_submissions = 0u32;
+        if let Ok(rows) = self.core().orchestration_list(
+            &scope,
+            AGENT_DOMAIN,
+            &format!("agent_activity:{}:", input.agent_id),
+            None,
+            256,
+        ) {
+            for (_, record) in rows {
+                if record.value.get("kind").and_then(Value::as_str)
+                    == Some("step_version_changed")
+                    && record.value.get("status").and_then(Value::as_str) == Some("submitted")
+                    && record
+                        .value
+                        .get("created_at")
+                        .and_then(Value::as_str)
+                        .is_some_and(|created| created.starts_with(&today))
+                {
+                    today_submissions = today_submissions.saturating_add(1);
+                }
+            }
+        }
+        let intake_ok = input.source_hex.len() <= MAX_STEP_SOURCE_BYTES * 3
+            && !previously_failed
+            && today_submissions < 3;
         steps_run.push(GateStepResult {
             step: 1,
             name: "intake".into(),
             passed: intake_ok,
-            detail: if intake_ok { "bounded source".into() } else { "source exceeds bound".into() },
+            detail: if intake_ok {
+                "bounded source".into()
+            } else if previously_failed {
+                "candidate bytes previously failed the gate".into()
+            } else if today_submissions >= 3 {
+                "daily submission limit (3/day/agent) reached".into()
+            } else {
+                "source exceeds bound".into()
+            },
             digests: vec![candidate_digest.clone()],
         });
         let mut first_failure = if intake_ok {
@@ -4038,6 +4535,22 @@ impl<'a> AgentController<'a> {
             );
         }
         if !passed {
+            if let Ok(writer) = self.core().orchestration_writer(
+                ctx.operation,
+                AGENT_DOMAIN,
+                &failed_key,
+            ) {
+                let _ = self.core().orchestration_cas(
+                    &writer,
+                    None,
+                    json!({
+                        "digest": candidate_digest,
+                        "agent_id": input.agent_id,
+                        "first_failure_step": first_failure.as_ref().map(|f| f.step),
+                        "created_at_unix_ms": now_ms(),
+                    }),
+                );
+            }
             let draft = ActivityDraft {
                 step_digest: Some(candidate_digest.clone()),
                 detail: json!({"passed": false, "first_failure_step": first_failure.as_ref().map(|f| f.step)}),
@@ -4453,6 +4966,41 @@ async fn submit_request(
         ));
     }
     intent.budget.validate(now).map_err(RuntimeError::before_effect)?;
+    let root_workstack_id = format!("workstack:{}", Uuid::new_v4());
+    let root_reservation_id = format!("root:{root_workstack_id}");
+    if let Err(error) = controller.reserve_root_budget(
+        ctx.caller,
+        &root_workstack_id,
+        "agents",
+        &root_reservation_id,
+        1,
+        1,
+        0,
+    ) {
+        return Ok(outcome(
+            ctx,
+            serde_json::to_value(RunSummary {
+                workstack_id: String::new(),
+                root_id: String::new(),
+                requestor_principal_id: ctx.caller.principal_id.clone(),
+                requestor_session_id: ctx.caller.session_id.clone(),
+                lead_agent_id: None,
+                lifecycle: WorkstackLifecycle::NeedsReview,
+                agents_asked: Vec::new(),
+                phases: Vec::new(),
+                budget: intent.budget,
+                evidence: Vec::new(),
+                result: None,
+                revision: 1,
+                created_at_unix_ms: now,
+                updated_at_unix_ms: now,
+                pending_reasons: vec!["shared_root_budget_exhausted".into()],
+                outcome: Some(MethodOutcome::NeedsReview),
+                reason: Some(error.message().to_owned()),
+            })
+            .map_err(|e| RuntimeError::before_effect(e.into()))?,
+        ));
+    }
     for resource in &intent.resources {
         recipes::validate_resource_selector(resource).map_err(RuntimeError::before_effect)?;
     }
@@ -4511,11 +5059,75 @@ async fn submit_request(
         let outcome_name = selection_outcome
             .clone()
             .unwrap_or_else(|| "no_authorized_candidate".into());
+        let mut workstack_id_out = String::new();
+        let mut root_id_out = String::new();
+        if let Some(decision_value) = decision.clone() {
+            let failed_id = root_workstack_id.clone();
+            let failed = WorkstackRecord {
+                workstack_id: failed_id.clone(),
+                intent: intent.clone(),
+                requestor_principal_id: ctx.caller.principal_id.clone(),
+                requestor_session_id: ctx.caller.session_id.clone(),
+                lead_agent_id: None,
+                named_agent_id: input.agent_id.clone(),
+                component_id: input.component_id.clone(),
+                agents_asked: Vec::new(),
+                phases: Vec::new(),
+                budget: intent.budget.clone(),
+                evidence: Vec::new(),
+                result: None,
+                lifecycle: WorkstackLifecycle::NeedsReview,
+                root_id: failed_id.clone(),
+                depth: 0,
+                expansion_count: 0,
+                pending_reasons: vec![outcome_name.clone()],
+                workflow_refs: Vec::new(),
+                ask_refs: Vec::new(),
+                decision: Some(decision_value),
+                created_at_unix_ms: now,
+                updated_at_unix_ms: now,
+                revision: 1,
+            };
+            if failed.validate().is_ok() {
+                if let Ok(writer) = controller.core().orchestration_writer(
+                    ctx.operation,
+                    AGENT_DOMAIN,
+                    &workstack_key(&failed_id),
+                ) {
+                    if controller
+                        .core()
+                        .orchestration_cas(
+                            &writer,
+                            None,
+                            serde_json::to_value(&failed)
+                                .map_err(|e| RuntimeError::before_effect(e.into()))?,
+                        )
+                        .is_ok()
+                    {
+                        let _ = controller.commit_root_budget(
+                            ctx.caller,
+                            &failed_id,
+                            &root_reservation_id,
+                        );
+                        workstack_id_out = failed_id.clone();
+                        root_id_out = failed_id;
+                    }
+                }
+            }
+        }
+        if workstack_id_out.is_empty() {
+            controller.release_root_budget(
+                ctx.caller,
+                &root_workstack_id,
+                &root_reservation_id,
+            );
+            root_id_out = String::new();
+        }
         return Ok(outcome(
             ctx,
             serde_json::to_value(RunSummary {
-                workstack_id: String::new(),
-                root_id: String::new(),
+                workstack_id: workstack_id_out,
+                root_id: root_id_out,
                 requestor_principal_id: ctx.caller.principal_id.clone(),
                 requestor_session_id: ctx.caller.session_id.clone(),
                 lead_agent_id: None,
@@ -4580,7 +5192,7 @@ async fn submit_request(
             child_receipts: Vec::new(),
         });
     }
-    let workstack_id = format!("workstack:{}", Uuid::new_v4());
+    let workstack_id = root_workstack_id.clone();
     let mut agent_envelope = controller.load_agent_record_envelope(scope, &lead.agent_id)?;
     let mut lead_agent = controller
         .load_agent(scope, &lead.agent_id)?
@@ -4697,6 +5309,13 @@ async fn submit_request(
         .core()
         .orchestration_cas_records(&writer, updates)
         .map_err(RuntimeError::before_effect)?;
+    if let Err(error) = controller.commit_root_budget(
+        ctx.caller,
+        &workstack_id,
+        &root_reservation_id,
+    ) {
+        tracing::warn!(%error, "root budget reservation commit failed after workstack commit");
+    }
     for (kind, status) in [
         (AgentActivityKind::RequestAccepted, "accepted"),
         (AgentActivityKind::WorkstackCreated, "led"),
