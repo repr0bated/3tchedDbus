@@ -164,6 +164,11 @@ pub enum AgentOrigin {
     MergedFrom,
     Seed,
 }
+impl Default for AgentOrigin {
+    fn default() -> Self {
+        Self::Seed
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
