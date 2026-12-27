@@ -319,6 +319,8 @@ pub struct WorkflowRun {
     pub results: BTreeMap<String, Value>,
     #[serde(default)]
     pub checkpoint_inputs: BTreeMap<String, Value>,
+    #[serde(default)]
+    pub ready_nodes: Vec<String>,
     pub reason: Option<String>,
     pub owner_epoch: String,
     pub updated_at: String,

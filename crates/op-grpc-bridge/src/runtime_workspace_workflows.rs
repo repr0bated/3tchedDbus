@@ -1084,6 +1084,8 @@ impl Workflows {
                 .checked_add(1)
                 .ok_or_else(|| RuntimeError::before_effect(anyhow::anyhow!("run revision exhausted")))?;
             candidate.updated_at = now_rfc3339();
+            let ready_nodes = compute_ready_nodes(&candidate);
+            candidate.ready_nodes = ready_nodes;
             let writer = core
                 .orchestration_writer(ctx.operation, DOMAIN, &key)
                 .map_err(RuntimeError::before_effect)?;
@@ -2024,7 +2026,7 @@ impl Workflows {
             budget_max_tasks: max_tasks,
             budget_deadline: deadline,
         };
-        let run = og::WorkflowRun {
+        let mut run = og::WorkflowRun {
             run_id: run_id.clone(),
             revision: 1,
             status: og::WorkflowRunStatus::Queued,
@@ -2040,10 +2042,13 @@ impl Workflows {
             tasks,
             results: BTreeMap::new(),
             checkpoint_inputs: BTreeMap::new(),
+            ready_nodes: Vec::new(),
             reason: None,
             owner_epoch: self.inner.epoch.clone(),
             updated_at: accepted_at.clone(),
         };
+        let ready_nodes = compute_ready_nodes(&run);
+        run.ready_nodes = ready_nodes;
         let value = serde_json::to_value(&run)?;
         if serde_json::to_vec(&value)?.len() > MAX_RUN_RECORD_BYTES {
             return Err(RuntimeError::before_effect(anyhow::anyhow!(
@@ -2402,6 +2407,8 @@ impl Workflows {
         if next == og::WorkflowRunStatus::Cancelled {
             candidate.reason = Some("cancelled by verified control; effects are not undone".into());
         }
+        let ready_nodes = compute_ready_nodes(&candidate);
+    candidate.ready_nodes = ready_nodes;
         let value = serde_json::to_value(&candidate)?;
         ctx.runtime
             .core()
@@ -2701,6 +2708,8 @@ impl Workflows {
                     task.reason = Some("checkpoint cancelled".into());
                 }
             }
+            let ready_nodes = compute_ready_nodes(&run);
+            run.ready_nodes = ready_nodes;
             let writer = core
                 .orchestration_writer(ctx.operation, DOMAIN, &run_key)
                 .map_err(RuntimeError::before_effect)?;
@@ -2758,6 +2767,8 @@ impl Workflows {
         task.reason = None;
         run.status = og::WorkflowRunStatus::Queued;
         run.reason = None;
+        let ready_nodes = compute_ready_nodes(&run);
+        run.ready_nodes = ready_nodes;
         let writer = core
             .orchestration_writer(ctx.operation, DOMAIN, &run_key)
             .map_err(RuntimeError::before_effect)?;
@@ -3128,6 +3139,28 @@ impl Workflows {
                     candidate.updated_at =
                         chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
                     persist_run(runtime, execution, &mut run, candidate, true).await?;
+                    let cozo_scope = orchestration_scope(&execution.caller);
+                    if let Some(task) = run.tasks.iter().find(|task| task.node_id == node_id) {
+                        let detail = WorkflowActivityDetail {
+                            task_status: Some("denied".into()),
+                            outcome: Some("denied".into()),
+                            reason: task.reason.clone(),
+                            ..WorkflowActivityDetail::default()
+                        };
+                        append_activity_logged(
+                            runtime,
+                            &cozo_scope,
+                            &run.pins.workflow_id,
+                            &run.run_id,
+                            Some(&task.task_id),
+                            Some(node_id),
+                            "node.outcome",
+                            "denied",
+                            None,
+                            None,
+                            &detail,
+                        );
+                    }
                     return Ok(());
                 }
                 let scope = state_scope(&execution.caller);
@@ -3516,9 +3549,11 @@ async fn persist_run(
     runtime: &Runtime,
     execution: &Arc<RunExecution>,
     current: &mut og::WorkflowRun,
-    candidate: og::WorkflowRun,
+    mut candidate: og::WorkflowRun,
     in_flight_safe: bool,
 ) -> Result<()> {
+    let ready_nodes = compute_ready_nodes(&candidate);
+    candidate.ready_nodes = ready_nodes;
     let key = format!("run:{}", candidate.run_id);
     let writer = runtime
         .core()
@@ -3916,6 +3951,69 @@ fn receipt_ref(plugin: &str, method: &str, result: &RuntimeResult) -> og::Receip
     }
 }
 
+fn compute_ready_nodes(run: &og::WorkflowRun) -> Vec<String> {
+    let mut ready = Vec::new();
+    for node_id in &run.spec.workflow.topological_order {
+        let Some(task) = run.tasks.iter().find(|task| &task.node_id == node_id) else {
+            continue;
+        };
+        if !matches!(
+            task.status,
+            og::TaskStatus::PendingDependencies | og::TaskStatus::Ready
+        ) {
+            continue;
+        }
+        let dependencies: Vec<&str> = run
+            .spec
+            .workflow
+            .connections
+            .iter()
+            .filter(|edge| &edge.to_node == node_id)
+            .map(|edge| edge.from_node.as_str())
+            .collect();
+        let mut all_settled = true;
+        let mut all_succeeded = true;
+        let mut any_domain_failed = false;
+        for dependency in &dependencies {
+            let status = run
+                .tasks
+                .iter()
+                .find(|task| task.node_id == *dependency)
+                .map(|task| task.status)
+                .unwrap_or(og::TaskStatus::PendingDependencies);
+            if !status.settled() {
+                all_settled = false;
+                break;
+            }
+            if status != og::TaskStatus::Succeeded {
+                all_succeeded = false;
+            }
+            if status == og::TaskStatus::DomainFailed {
+                any_domain_failed = true;
+            }
+        }
+        if !all_settled {
+            continue;
+        }
+        let condition = run
+            .spec
+            .workflow
+            .nodes
+            .iter()
+            .find(|node| &node.node_id == node_id)
+            .and_then(|node| node.condition)
+            .unwrap_or(og::NodeCondition::AllSucceeded);
+        if match condition {
+            og::NodeCondition::AllSucceeded => all_succeeded,
+            og::NodeCondition::AnyDomainFailed => any_domain_failed,
+            og::NodeCondition::AnySettled => true,
+        } {
+            ready.push(node_id.clone());
+        }
+    }
+    ready
+}
+
 fn run_summary(
     run: &og::WorkflowRun,
     pending_checkpoints: u32,
@@ -3946,6 +4044,7 @@ fn run_summary(
         tasks: run.tasks.clone(),
         reason,
         pending_checkpoints,
+        ready_nodes: compute_ready_nodes(run),
     }
 }
 

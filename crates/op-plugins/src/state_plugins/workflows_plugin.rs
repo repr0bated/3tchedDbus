@@ -431,6 +431,9 @@ pub struct WorkflowRunSummaryOutput {
     pub tasks: Vec<op_agents::object_graph::WorkflowTask>,
     pub reason: Option<String>,
     pub pending_checkpoints: u32,
+    /// Deterministic ready-node facts for the lead step.
+    #[serde(default)]
+    pub ready_nodes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]

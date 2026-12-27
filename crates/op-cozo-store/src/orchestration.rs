@@ -925,7 +925,7 @@ impl CozoGraphShuttle {
             ep["contract_digest"] = serde_json::json!(edge.expected_contract_digest);
             inserted_edges.push(ep);
         }
-        let mut result = Ok(());
+        let mut result: Result<(), CozoError> = Ok(());
         for node_params in &inserted_nodes {
             if let Err(error) = self.run_query(
                 "?[principal_id, session_id, session_genesis, workflow_id, version, node_id, plugin_id, object_path, schema_hash, schema_version, policy_revision, binding_kind, binding_json, input_ports_json, output_ports_json, arguments_json, condition_json, checkpoint_json] <- [[$principal, $session, $genesis, $workflow, $version, $node_id, $plugin_id, $object_path, $schema_hash, $schema_version, $node_policy, $binding_kind, $binding_json, $input_ports_json, $output_ports_json, $arguments_json, $condition_json, $checkpoint_json]] :put object_graph_nodes {principal_id, session_id, session_genesis, workflow_id, version, node_id => plugin_id, object_path, schema_hash, schema_version, policy_revision, binding_kind, binding_json, input_ports_json, output_ports_json, arguments_json, condition_json, checkpoint_json}",
