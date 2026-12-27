@@ -309,8 +309,19 @@ pub(crate) async fn check_polkit(
 }
 
 async fn authorize(runtime: &Runtime, caller: &VerifiedCaller, args: &Value) -> Result<Value> {
-    ensure!(caller.direct_user_action(),
-        "task approval requires a direct container request");
+    ensure!(caller.direct_user_action(), "task approval requires a direct container request");
+    let store = runtime.identity_store().clone();
+    let session = caller.session_id.clone();
+    let genesis = caller.session_genesis.clone();
+    let principal = caller.principal_id.clone();
+    let human = tokio::task::spawn_blocking(move || -> Result<bool> {
+        Ok(store.read_identity_revision(&session)?.record.is_some_and(|r| {
+            r.active && r.principal_kind.as_deref() == Some("human")
+                && r.session_genesis == genesis
+                && op_identity::session::derive_principal_id(&r.wireguard_pubkey) == principal
+        }))
+    }).await??;
+    ensure!(human, "task approval requires a live human identity");
     let scope = ticket_scope(caller)?;
     runtime
         .require_capability(caller, AUTHORIZE_CAPABILITY)
