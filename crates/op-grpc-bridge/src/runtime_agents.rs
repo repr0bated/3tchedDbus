@@ -2195,14 +2195,9 @@ impl<'a> AgentController<'a> {
             "dispatched",
             dispatched,
         );
-        let released = ctx
+        let _held = ctx
             .runtime
-            .release_ancestor_root_for_delegation(ctx.caller, operation_id);
-        let _held = match released {
-            Ok(release) => Some(release),
-            Err(error) if error.message().contains("absent") => None,
-            Err(error) => return Err(error),
-        };
+            .release_ancestor_root_for_delegation(ctx.caller, operation_id)?;
         let inference_operation = resolved
             .binding
             .role

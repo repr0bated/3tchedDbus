@@ -183,10 +183,11 @@ impl StepLauncher {
         self.verify_toolchain().map_err(|error| {
             RuntimeError::unsupported_before_effect(format!("step toolchain refused: {error}"))
         })?;
-        ensure!(
-            !source_bytes.is_empty() && source_bytes.len() <= 64 * 1024,
-            "step code is empty or exceeds its bound"
-        );
+        if source_bytes.is_empty() || source_bytes.len() > 64 * 1024 {
+            return Err(RuntimeError::before_effect(anyhow!(
+                "step code is empty or exceeds its bound"
+            )));
+        }
         let timeout_ms = timeout_ms
             .unwrap_or(self.timeout_ms)
             .clamp(1, MAX_STEP_TIMEOUT_MS);
