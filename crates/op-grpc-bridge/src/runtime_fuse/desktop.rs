@@ -5,7 +5,6 @@ use super::*;
 use _3tched_fs::fuse_fs::DesktopExchange;
 use _3tched_fs::mounted::{DesktopCommand, DesktopDecision, DesktopRefusal, DesktopStatus};
 use op_plugins::state_plugins::browser_desktop::PLUGIN_NAME;
-use std::sync::OnceLock;
 use uuid::Uuid;
 
 const OPEN: &str = "open";
@@ -20,7 +19,9 @@ pub(super) struct Carrier {
     lease: crate::browser_route_generation::Lease,
     fingerprint: crate::browser_route_generation::ExactBindingFingerprint,
     carrier_schema: String,
-    exchange: OnceLock<DesktopExchange>,
+    // A keep-alive connection may carry successive opens. The operation
+    // and guard are single use, and only one live exchange may occupy it.
+    exchange: Mutex<Option<DesktopExchange>>,
     ended: AtomicBool,
 }
 
@@ -116,14 +117,15 @@ impl Carrier {
             lease: stream.lease.clone(),
             fingerprint: stream.fingerprint,
             carrier_schema: stream.schema_hash.clone(),
-            exchange: OnceLock::new(),
+            exchange: Mutex::new(None),
             ended: AtomicBool::new(false),
         })
     }
 
     pub(super) fn close(&self) {
         self.ended.store(true, Ordering::Release);
-        if let Some(exchange) = self.exchange.get() {
+        let current = self.exchange.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(exchange) = current {
             exchange.close();
         }
     }
@@ -140,7 +142,6 @@ impl Carrier {
         let (pinned, method) = self.runtime.pinned_method(PLUGIN_NAME, OPEN).map_err(|_| denied())?;
         if mount.key != self.mount || mount.instance != instance
             || pinned.schema_hash != schema_hash || !same_declaration(&method, declaration)
-            || self.exchange.set(exchange.clone()).is_err()
         {
             return Err(denied());
         }
@@ -164,6 +165,15 @@ impl Carrier {
             result_digest: None,
             attribution: None,
         };
+        {
+            // Serialize replacement with carrier shutdown. Each old waiter
+            // retains only its own exchange, so it cannot close a new one.
+            let mut slot = self.exchange.lock().map_err(|_| denied())?;
+            if !binding.live() || slot.as_ref().is_some_and(DesktopExchange::live) {
+                return Err(denied());
+            }
+            *slot = Some(exchange.clone());
+        }
         let mut caller = self.caller.clone();
         caller.authority = Arc::new(DesktopAuthority(binding.clone()));
         // The FUSE worker owns a short-lived Tokio runtime. Lifetime handling
