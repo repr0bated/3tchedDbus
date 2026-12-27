@@ -1582,7 +1582,7 @@ impl Workflows {
                 "checkpoint run already has an active owner"
             )));
         }
-        if og::pending_hash(&json!(run.spec.workflow.content_digest))
+        if og::pending_hash(&json!(&run.spec.workflow.content_digest))
             .map_err(|error| RuntimeError::before_effect(anyhow::anyhow!(error.to_string())))?
             != checkpoint.pending_plan_hash
         {
@@ -1600,7 +1600,7 @@ impl Workflows {
             .ok_or_else(|| {
                 RuntimeError::before_effect(anyhow::anyhow!("checkpoint node disappeared"))
             })?;
-        if og::pending_hash(&json!(node.arguments))
+        if og::pending_hash(&json!(&node.arguments))
             .map_err(|error| RuntimeError::before_effect(anyhow::anyhow!(error.to_string())))?
             != checkpoint.arguments_hash
         {
@@ -1881,7 +1881,7 @@ impl Workflows {
                     Some(snapshot) => {
                         let value = snapshot
                             .state
-                            .get(&property)
+                            .get(property.as_str())
                             .cloned()
                             .unwrap_or(Value::Null);
                         if let Err(error) = og::validate_node_output(&node, &value) {
@@ -2297,9 +2297,9 @@ async fn select_next(
                     kind,
                     response_schema,
                     pending_plan_hash: og::pending_hash(&json!(
-                        candidate.spec.workflow.content_digest
+                        &candidate.spec.workflow.content_digest
                     ))?,
-                    arguments_hash: og::pending_hash(&json!(node.arguments))?,
+                    arguments_hash: og::pending_hash(&json!(&node.arguments))?,
                     requester_scope: candidate.spec.requestor.clone(),
                     executor_delegation_ref: None,
                     approver_capability,

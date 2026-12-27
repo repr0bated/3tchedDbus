@@ -991,7 +991,7 @@ pub fn validate_workflow(
             let port = node
                 .input_ports
                 .iter()
-                .find(|port| port.name == *name)
+                .find(|port| port.name.as_str() == name.as_str())
                 .ok_or_else(|| {
                     ObjectGraphError::node_port(
                         ObjectGraphErrorKind::UnknownPort,
@@ -1321,7 +1321,7 @@ pub fn resolve_inputs(
         let value = if port.schema_pointer.is_empty() {
             Some(result)
         } else {
-            result.get(&port.name)
+            result.get(port.name.as_str())
         };
         let Some(value) = value else {
             if port.required {
@@ -1353,10 +1353,7 @@ pub fn resolve_inputs(
             }
         }
     }
-    fee_bound(
-        &json!(args),
-        MAX_STEP_BYTES,
-    )?;
+    fee_bound(&json!(&args), MAX_STEP_BYTES)?;
     Ok(args)
 }
 
@@ -1377,7 +1374,7 @@ pub fn resolve_arguments(
                 "required resolved input absent",
             ));
         }
-        if let Some(value) = args.get(&port.name) {
+        if let Some(value) = args.get(port.name.as_str()) {
             compile(&port.contract)?
                 .validate(value)
                 .map_err(|_| {
@@ -1412,7 +1409,7 @@ pub fn validate_node_output(node: &ObjectNode, result: &Value) -> Result<(), Obj
         let value = if port.schema_pointer.is_empty() {
             Some(result)
         } else {
-            result.get(&port.name)
+            result.get(port.name.as_str())
         };
         if let Some(value) = value {
             compile(&port.contract)?
