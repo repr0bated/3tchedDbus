@@ -84,7 +84,7 @@ uri = "https://opencode.ai/zen/go"
 # root-owned key from /etc/op-dbus/secrets/cheaper-inference-api-key when it
 # exists. Model ids are the gateway's (GET /v1/models, key required).
 [providers.models.custom.cheaper_inference]
-model = "gpt-5.4-mini"
+model = "deepseek-v4.1-flash-1214"
 uri = "https://api.cheaperinference.com/v1"
 wire_api = "chat_completions"
 native_tools = false

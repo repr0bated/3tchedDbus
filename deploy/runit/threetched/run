@@ -352,7 +352,7 @@ if [ -f "$CHEAPER_INFERENCE_KEY_FILE" ]; then
       elif ($key | test("^[!-~]+$") | not) then error("Cheaper Inference API key must be printable ASCII without spaces")
       else . end |
       "/providers/models/custom/cheaper_inference" as $p |
-      (if $created then [{op:"add",path:($p+"/model"),value:"gpt-5.4-mini"}] else [] end) + [
+      (if $created then [{op:"add",path:($p+"/model"),value:"deepseek-v4.1-flash-1214"}] else [] end) + [
        {op:"add",path:($p+"/uri"),value:"https://api.cheaperinference.com/v1"},
        {op:"add",path:($p+"/wire_api"),value:"chat_completions"},
        {op:"add",path:($p+"/native_tools"),value:false},
