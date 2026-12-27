@@ -89,6 +89,7 @@ fn allowed_record_kind(domain: &str, kind: &str) -> bool {
             "agent"
                 | "agent_version"
                 | "agent_state"
+                | "agent_activity"
                 | "message"
                 | "owner"
                 | "step"

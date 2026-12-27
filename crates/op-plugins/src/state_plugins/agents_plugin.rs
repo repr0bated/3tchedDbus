@@ -7,9 +7,12 @@ use super::plugin_scaffold_helpers::method_decl_from_schemars_with_output;
 use anyhow::Result;
 use async_trait::async_trait;
 use op_agents::orchestration::{
-    ComponentInput, CorrectAgentInput, IdInput, PageInput, PutRoleInput, PutUtilityPolicyInput,
-    RecordOutput, RecordPage, ResumeCheckpointInput, RevisionInput, RunSummary, StepGateOutput,
-    StepGoalsInput, StepVersionInput, StudyNotesInput, SubmitIntentInput, WorkstackResultOutput,
+    AgentActivityIdInput, AgentActivityListInput, AgentActivityOutput, AgentActivityPage,
+    AgentOutput, AgentPage, ComponentInput, CorrectAgentInput, ExecutionRoleOutput,
+    ExecutionRolePage, IdInput, PageInput, PendingCheckpointPage, PutRoleInput,
+    PutUtilityPolicyInput, ResumeCheckpointInput, RevisionInput, RunSummary, StepGateOutput,
+    StepGoalsInput, StepVersionInput, StudyNotesInput, SubmitIntentInput, UtilityPolicyOutput,
+    UtilityPolicyPage, WorkstackPage, WorkstackResultOutput,
 };
 use op_state::{ApplyResult, Checkpoint, DiffMetadata, PluginCapabilities, StateDiff, StatePlugin};
 use op_state_store::{CapabilityDecl, PluginSchema, SideEffect};
@@ -27,6 +30,23 @@ pub const POLICY_READ_CAPABILITY: &str = "cap.software.agents.policy.read@v1";
 pub const POLICY_MANAGE_CAPABILITY: &str = "cap.software.agents.policy.manage@v1";
 pub const RESULT_READ_CAPABILITY: &str = "cap.software.agents.result.read@v1";
 
+/// One materialized core orchestration record. Values stay inside this typed
+/// private envelope; individual agent/workstack APIs return structured DTOs.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MaterializedRecord {
+    pub revision: u64,
+    pub value: serde_json::Value,
+    pub owner_operation_id: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MaterializedOrchestrationRecords {
+    #[serde(default)]
+    pub records: std::collections::BTreeMap<String, MaterializedRecord>,
+}
+
 /// Plugin-owned state. `records` is the private materialized core write root
 /// for the `agents` orchestration domain; no agent or workstack state is
 /// stored in workflow records.
@@ -37,24 +57,21 @@ pub struct AgentsState {
     #[serde(default = "default_status")]
     #[schemars(extend("x-oscal-subid" = "obs.software.plugin.agents.status@v1"))]
     pub status: String,
-    #[serde(default = "default_records")]
+    #[serde(default)]
     #[schemars(extend("x-oscal-subid" = "exp.software.plugin.agents.records@v1"))]
     #[schemars(extend("x-opdbus-private" = true))]
-    pub records: serde_json::Value,
+    pub records: MaterializedOrchestrationRecords,
 }
 
 fn default_status() -> String {
     "active".to_string()
-}
-fn default_records() -> serde_json::Value {
-    serde_json::json!({})
 }
 
 impl Default for AgentsState {
     fn default() -> Self {
         Self {
             status: default_status(),
-            records: default_records(),
+            records: MaterializedOrchestrationRecords::default(),
         }
     }
 }
@@ -176,7 +193,7 @@ pub(crate) fn agents_schema() -> PluginSchema {
         .expect("AgentsState default serializes");
     super::schemars_adapter::apply_state_defaults(&mut schema, &state);
 
-    declare::<PageInput, RecordPage>(
+    declare::<PageInput, AgentPage>(
         &mut schema,
         "list_agents",
         "list_agents",
@@ -185,7 +202,7 @@ pub(crate) fn agents_schema() -> PluginSchema {
         READ_CAPABILITY,
         "obs.software.agents.list@v1",
     );
-    declare::<IdInput, RecordOutput>(
+    declare::<IdInput, AgentOutput>(
         &mut schema,
         "get_agent",
         "get_agent",
@@ -194,7 +211,7 @@ pub(crate) fn agents_schema() -> PluginSchema {
         READ_CAPABILITY,
         "obs.software.agents.get@v1",
     );
-    declare::<ComponentInput, RecordOutput>(
+    declare::<ComponentInput, AgentOutput>(
         &mut schema,
         "find_owner",
         "find_owner",
@@ -221,7 +238,7 @@ pub(crate) fn agents_schema() -> PluginSchema {
         OBSERVE_CAPABILITY,
         "obs.software.agents.workstack.get@v1",
     );
-    declare::<PageInput, RecordPage>(
+    declare::<PageInput, WorkstackPage>(
         &mut schema,
         "list_workstacks",
         "list_workstacks",
@@ -257,7 +274,7 @@ pub(crate) fn agents_schema() -> PluginSchema {
         CONTROL_CAPABILITY,
         "mut.software.agents.workstack.cancel@v1",
     );
-    declare::<StudyNotesInput, RecordOutput>(
+    declare::<StudyNotesInput, AgentOutput>(
         &mut schema,
         "add_notes",
         "add_notes",
@@ -284,7 +301,7 @@ pub(crate) fn agents_schema() -> PluginSchema {
         WORK_CAPABILITY,
         "mut.software.agents.step.submit@v1",
     );
-    declare::<StepGoalsInput, RecordOutput>(
+    declare::<StepGoalsInput, AgentOutput>(
         &mut schema,
         "set_step_goals",
         "set_step_goals",
@@ -293,7 +310,7 @@ pub(crate) fn agents_schema() -> PluginSchema {
         OWN_CAPABILITY,
         "mut.software.agents.step.goals@v1",
     );
-    declare::<RevisionInput, RecordOutput>(
+    declare::<RevisionInput, AgentOutput>(
         &mut schema,
         "hold_agent",
         "hold_agent",
@@ -302,7 +319,7 @@ pub(crate) fn agents_schema() -> PluginSchema {
         OWN_CAPABILITY,
         "mut.software.agents.hold@v1",
     );
-    declare::<RevisionInput, RecordOutput>(
+    declare::<RevisionInput, AgentOutput>(
         &mut schema,
         "release_agent",
         "release_agent",
@@ -311,7 +328,7 @@ pub(crate) fn agents_schema() -> PluginSchema {
         OWN_CAPABILITY,
         "mut.software.agents.release@v1",
     );
-    declare::<RevisionInput, RecordOutput>(
+    declare::<RevisionInput, AgentOutput>(
         &mut schema,
         "disable_agent",
         "disable_agent",
@@ -320,7 +337,7 @@ pub(crate) fn agents_schema() -> PluginSchema {
         OWN_CAPABILITY,
         "mut.software.agents.disable@v1",
     );
-    declare::<CorrectAgentInput, RecordOutput>(
+    declare::<CorrectAgentInput, AgentOutput>(
         &mut schema,
         "correct_agent",
         "correct_agent",
@@ -329,7 +346,7 @@ pub(crate) fn agents_schema() -> PluginSchema {
         OWN_CAPABILITY,
         "mut.software.agents.correct@v1",
     );
-    declare::<PageInput, RecordPage>(
+    declare::<PageInput, ExecutionRolePage>(
         &mut schema,
         "list_execution_roles",
         "list_execution_roles",
@@ -338,7 +355,7 @@ pub(crate) fn agents_schema() -> PluginSchema {
         POLICY_READ_CAPABILITY,
         "obs.software.agents.role.list@v1",
     );
-    declare::<IdInput, RecordOutput>(
+    declare::<IdInput, ExecutionRoleOutput>(
         &mut schema,
         "get_execution_role",
         "get_execution_role",
@@ -347,7 +364,7 @@ pub(crate) fn agents_schema() -> PluginSchema {
         POLICY_READ_CAPABILITY,
         "obs.software.agents.role.get@v1",
     );
-    declare::<PageInput, RecordPage>(
+    declare::<PageInput, UtilityPolicyPage>(
         &mut schema,
         "list_utility_policies",
         "list_utility_policies",
@@ -356,7 +373,7 @@ pub(crate) fn agents_schema() -> PluginSchema {
         POLICY_READ_CAPABILITY,
         "obs.software.agents.policy.list@v1",
     );
-    declare::<IdInput, RecordOutput>(
+    declare::<IdInput, UtilityPolicyOutput>(
         &mut schema,
         "get_utility_policy",
         "get_utility_policy",
@@ -365,7 +382,7 @@ pub(crate) fn agents_schema() -> PluginSchema {
         POLICY_READ_CAPABILITY,
         "obs.software.agents.policy.get@v1",
     );
-    declare::<PutRoleInput, RecordOutput>(
+    declare::<PutRoleInput, ExecutionRoleOutput>(
         &mut schema,
         "put_execution_role",
         "put_execution_role",
@@ -374,7 +391,7 @@ pub(crate) fn agents_schema() -> PluginSchema {
         POLICY_MANAGE_CAPABILITY,
         "mut.software.agents.role.put@v1",
     );
-    declare::<RevisionInput, RecordOutput>(
+    declare::<RevisionInput, ExecutionRoleOutput>(
         &mut schema,
         "disable_execution_role",
         "disable_execution_role",
@@ -383,7 +400,7 @@ pub(crate) fn agents_schema() -> PluginSchema {
         POLICY_MANAGE_CAPABILITY,
         "mut.software.agents.role.disable@v1",
     );
-    declare::<PutUtilityPolicyInput, RecordOutput>(
+    declare::<PutUtilityPolicyInput, UtilityPolicyOutput>(
         &mut schema,
         "put_utility_policy",
         "put_utility_policy",
@@ -392,7 +409,7 @@ pub(crate) fn agents_schema() -> PluginSchema {
         POLICY_MANAGE_CAPABILITY,
         "mut.software.agents.policy.put@v1",
     );
-    declare::<RevisionInput, RecordOutput>(
+    declare::<RevisionInput, UtilityPolicyOutput>(
         &mut schema,
         "disable_utility_policy",
         "disable_utility_policy",
@@ -410,7 +427,7 @@ pub(crate) fn agents_schema() -> PluginSchema {
         RESULT_READ_CAPABILITY,
         "obs.software.agents.workstack.result@v1",
     );
-    declare::<PageInput, RecordPage>(
+    declare::<PageInput, PendingCheckpointPage>(
         &mut schema,
         "list_pending_checkpoints",
         "list_pending_checkpoints",
@@ -427,6 +444,25 @@ pub(crate) fn agents_schema() -> PluginSchema {
         false,
         CONTROL_CAPABILITY,
         "mut.software.agents.checkpoint.resume@v1",
+    );
+
+    declare::<AgentActivityListInput, AgentActivityPage>(
+        &mut schema,
+        "list_agent_activity",
+        "list_agent_activity",
+        SideEffect::Read,
+        true,
+        OBSERVE_CAPABILITY,
+        "obs.software.agents.activity.list@v1",
+    );
+    declare::<AgentActivityIdInput, AgentActivityOutput>(
+        &mut schema,
+        "get_agent_activity",
+        "get_agent_activity",
+        SideEffect::Read,
+        true,
+        READ_CAPABILITY,
+        "obs.software.agents.activity.get@v1",
     );
 
     declare_capability(

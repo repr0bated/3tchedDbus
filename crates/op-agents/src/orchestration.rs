@@ -1,7 +1,14 @@
 //! Credential-free DTOs shared by the agents plugin, AgentController and the
 //! bridge's native dispatch. Every method of design §4.7 derives from these
 //! Rust types; there is no parallel schema source.
-use crate::recipes::{ExecutorDelegationRole, IntentSpec, UtilityPolicy};
+use crate::agent::{
+    AgentAction, AgentOriginRecord, AgentStatus, EvidenceRef, MeasuredResults, MessageScope,
+    StudyNoteRecord, WorkstackPhase, WorkstackResult, WorkstackLifecycle,
+};
+use crate::recipes::{
+    AgentOrigin, ExecutorDelegationRole, IntentSpec, JudgmentDelegation, OperationBinding, PieceRef,
+    ProviderDelegation, RecipeStatus, RunBudget, SourceRef, UtilityFeature, UtilityPolicy,
+};
 use anyhow::{Context, Result, ensure};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -715,3 +722,456 @@ impl PendingCheckpointRecord {
         Ok(())
     }
 }
+
+
+/// A structured, typed view of one lasting agent for API/UI consumers.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentView {
+    pub agent_id: String,
+    pub components: Vec<String>,
+    pub role: String,
+    pub status: AgentStatus,
+    pub definition_version: u64,
+    pub step_digest: Option<String>,
+    pub previous_step_digest: Option<String>,
+    pub revision: u64,
+    pub measured_results: MeasuredResults,
+    pub origin: AgentOriginRecord,
+    pub held_version: Option<u64>,
+    pub open_request_count: u32,
+    pub notes_revision: u64,
+    pub study_notes: Vec<StudyNoteRecord>,
+    pub step_goals_digest: Option<String>,
+    pub step_goals_summary: Option<String>,
+    pub last_input_digest: Option<String>,
+    pub last_actions: Vec<AgentAction>,
+    pub open_workstacks: Vec<RunSummary>,
+    pub definition: Option<AgentDefinitionView>,
+    pub step_versions: Vec<AgentStepVersionView>,
+    pub updated_at_unix_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentSummary {
+    pub agent_id: String,
+    pub components: Vec<String>,
+    pub role: String,
+    pub status: AgentStatus,
+    pub definition_version: u64,
+    pub step_digest: Option<String>,
+    pub revision: u64,
+    pub open_request_count: u32,
+    pub updated_at_unix_ms: i64,
+}
+
+impl AgentSummary {
+    pub fn from_view(view: &AgentView) -> Self {
+        Self {
+            agent_id: view.agent_id.clone(),
+            components: view.components.clone(),
+            role: view.role.clone(),
+            status: view.status,
+            definition_version: view.definition_version,
+            step_digest: view.step_digest.clone(),
+            revision: view.revision,
+            open_request_count: view.open_request_count,
+            updated_at_unix_ms: view.updated_at_unix_ms,
+        }
+    }
+}
+
+/// Immutable definition version with provenance and typed contracts.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentDefinitionView {
+    pub agent_id: String,
+    pub version: u64,
+    pub content_digest: String,
+    pub name: String,
+    pub purpose: String,
+    pub status: RecipeStatus,
+    pub components: Vec<String>,
+    pub neighbours: Vec<String>,
+    pub piece_refs: Vec<PieceRef>,
+    pub source_refs: Vec<SourceRef>,
+    pub input_contract: Value,
+    pub output_contract: Value,
+    pub execution_role_id: Option<String>,
+    pub required_operations: Vec<OperationBinding>,
+    pub origin: AgentOrigin,
+    pub parent_version: Option<u64>,
+    pub changed: String,
+}
+
+/// Safe metadata for one immutable step version record.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentStepVersionView {
+    pub digest: String,
+    pub form_version: u16,
+    pub passed_gate: bool,
+    pub steps_run: Vec<GateStepResult>,
+    pub first_failure: Option<GateStepResult>,
+    pub created_at_unix_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentOutput {
+    pub outcome: MethodOutcome,
+    pub agent: Option<AgentView>,
+    pub revision: Option<u64>,
+    pub reason: Option<String>,
+}
+
+impl AgentOutput {
+    pub fn available(agent: AgentView, revision: u64) -> Self {
+        Self {
+            outcome: MethodOutcome::Available,
+            revision: Some(revision),
+            agent: Some(agent),
+            reason: None,
+        }
+    }
+    pub fn not_found(reason: impl Into<String>) -> Self {
+        Self {
+            outcome: MethodOutcome::NotFound,
+            agent: None,
+            revision: None,
+            reason: Some(reason.into()),
+        }
+    }
+    pub fn refused(reason: impl Into<String>) -> Self {
+        Self {
+            outcome: MethodOutcome::Refused,
+            agent: None,
+            revision: None,
+            reason: Some(reason.into()),
+        }
+    }
+    pub fn needs_review(reason: impl Into<String>) -> Self {
+        Self {
+            outcome: MethodOutcome::NeedsReview,
+            agent: None,
+            revision: None,
+            reason: Some(reason.into()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentPage {
+    pub agents: Vec<AgentSummary>,
+    pub next_after: Option<String>,
+    pub truncated: bool,
+    pub outcome: MethodOutcome,
+    pub reason: Option<String>,
+}
+
+/// Durable, safe activity log entry for every agent action/transition.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentActivityRecord {
+    pub agent_id: String,
+    pub sequence: u64,
+    pub kind: AgentActivityKind,
+    #[serde(default)]
+    pub workstack_id: Option<String>,
+    #[serde(default)]
+    pub run_id: Option<String>,
+    #[serde(default)]
+    pub task_id: Option<String>,
+    #[serde(default)]
+    pub message_id: Option<String>,
+    #[serde(default)]
+    pub operation_id: Option<String>,
+    #[serde(default)]
+    pub step_digest: Option<String>,
+    #[serde(default)]
+    pub input_digest: Option<String>,
+    pub status: String,
+    #[serde(default)]
+    pub detail: Value,
+    pub created_at: String,
+}
+
+impl AgentActivityRecord {
+    pub fn validate(&self) -> Result<()> {
+        crate::agent::validate_identifier(
+            "agent",
+            &self.agent_id,
+            crate::agent::MAX_AGENT_ID_BYTES,
+        )?;
+        ensure!(self.sequence > 0, "activity sequence must be positive");
+        ensure!(
+            !self.status.is_empty() && self.status.len() <= 128,
+            "activity status is invalid"
+        );
+        let detail = serde_json::to_vec(&self.detail)?;
+        ensure!(detail.len() <= 4096, "activity detail exceeds its safe bound");
+        ensure!(
+            !self.created_at.is_empty() && self.created_at.len() <= 64,
+            "activity timestamp is invalid"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentActivityKind {
+    RequestAccepted,
+    WorkstackCreated,
+    WorkstackStateChanged,
+    MessageQueued,
+    MessageCommitted,
+    MessageRead,
+    StepStarted,
+    StepCompleted,
+    StepRefused,
+    StepMalformed,
+    StepTimeout,
+    StepGateRefused,
+    ActionPlanned,
+    ActionValidated,
+    ActionRejected,
+    OperationBound,
+    CallDispatched,
+    CallOutcome,
+    CallReceiptLinked,
+    AskCommitted,
+    ReplyDelivered,
+    RunStarted,
+    StudyNoteAdded,
+    StudyNoteDropped,
+    StepVersionChanged,
+    DefinitionVersionChanged,
+    OwnershipChanged,
+    StatusChanged,
+    Held,
+    Released,
+    Disabled,
+    Corrected,
+    CheckpointCreated,
+    CheckpointResumed,
+    Error,
+    Other,
+}
+
+impl AgentActivityKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::RequestAccepted => "request_accepted",
+            Self::WorkstackCreated => "workstack_created",
+            Self::WorkstackStateChanged => "workstack_state_changed",
+            Self::MessageQueued => "message_queued",
+            Self::MessageCommitted => "message_committed",
+            Self::MessageRead => "message_read",
+            Self::StepStarted => "step_started",
+            Self::StepCompleted => "step_completed",
+            Self::StepRefused => "step_refused",
+            Self::StepMalformed => "step_malformed",
+            Self::StepTimeout => "step_timeout",
+            Self::StepGateRefused => "step_gate_refused",
+            Self::ActionPlanned => "action_planned",
+            Self::ActionValidated => "action_validated",
+            Self::ActionRejected => "action_rejected",
+            Self::OperationBound => "operation_bound",
+            Self::CallDispatched => "call_dispatched",
+            Self::CallOutcome => "call_outcome",
+            Self::CallReceiptLinked => "call_receipt_linked",
+            Self::AskCommitted => "ask_committed",
+            Self::ReplyDelivered => "reply_delivered",
+            Self::RunStarted => "run_started",
+            Self::StudyNoteAdded => "study_note_added",
+            Self::StudyNoteDropped => "study_note_dropped",
+            Self::StepVersionChanged => "step_version_changed",
+            Self::DefinitionVersionChanged => "definition_version_changed",
+            Self::OwnershipChanged => "ownership_changed",
+            Self::StatusChanged => "status_changed",
+            Self::Held => "held",
+            Self::Released => "released",
+            Self::Disabled => "disabled",
+            Self::Corrected => "corrected",
+            Self::CheckpointCreated => "checkpoint_created",
+            Self::CheckpointResumed => "checkpoint_resumed",
+            Self::Error => "error",
+            Self::Other => "other",
+        }
+    }
+    pub fn parse(value: &str) -> Self {
+        serde_json::from_value(Value::String(value.to_owned())).unwrap_or(Self::Other)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentActivityListInput {
+    pub agent_id: String,
+    #[serde(default)]
+    pub after_sequence: Option<u64>,
+    #[serde(default = "default_page")]
+    #[schemars(range(min = 1, max = 256))]
+    pub limit: u16,
+}
+impl AgentActivityListInput {
+    pub fn validate(&self) -> Result<()> {
+        crate::agent::validate_identifier(
+            "agent",
+            &self.agent_id,
+            crate::agent::MAX_AGENT_ID_BYTES,
+        )?;
+        ensure!(
+            self.limit > 0 && self.limit <= MAX_PAGE,
+            "activity page limit must be 1..=256"
+        );
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentActivityIdInput {
+    pub agent_id: String,
+    pub sequence: u64,
+}
+impl AgentActivityIdInput {
+    pub fn validate(&self) -> Result<()> {
+        crate::agent::validate_identifier(
+            "agent",
+            &self.agent_id,
+            crate::agent::MAX_AGENT_ID_BYTES,
+        )?;
+        ensure!(self.sequence > 0, "activity sequence must be positive");
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentActivityOutput {
+    pub outcome: MethodOutcome,
+    pub activity: Option<AgentActivityRecord>,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentActivityPage {
+    pub activities: Vec<AgentActivityRecord>,
+    pub next_after: Option<u64>,
+    pub truncated: bool,
+    pub outcome: MethodOutcome,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutionRoleView {
+    pub role_id: String,
+    pub version: u64,
+    pub enabled: bool,
+    pub executor_principal_id: String,
+    pub container_id: String,
+    pub requestor_principal_id: String,
+    pub project_id: String,
+    pub resource_prefixes: Vec<String>,
+    pub read_only: bool,
+    pub operations: Vec<OperationBinding>,
+    pub inference: Option<ProviderDelegation>,
+    pub judgment: Option<JudgmentDelegation>,
+    pub expires_unix_ms: i64,
+    pub budget: RunBudget,
+    pub disclose_result: bool,
+    pub approved_by: String,
+    pub disabled: bool,
+    pub retired: Vec<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutionRoleOutput {
+    pub outcome: MethodOutcome,
+    pub role: Option<ExecutionRoleView>,
+    pub revision: Option<u64>,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutionRolePage {
+    pub roles: Vec<ExecutionRoleView>,
+    pub next_after: Option<String>,
+    pub truncated: bool,
+    pub outcome: MethodOutcome,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UtilityPolicyView {
+    pub policy_id: String,
+    pub version: u64,
+    pub project_id: String,
+    pub enabled: bool,
+    pub approved_by: String,
+    pub features: Vec<UtilityFeature>,
+    pub minimum_score: i64,
+    pub minimum_margin: u64,
+    pub ties_require_review: bool,
+    pub judgment_policy_version: String,
+    pub disabled: bool,
+    pub retired: Vec<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UtilityPolicyOutput {
+    pub outcome: MethodOutcome,
+    pub policy: Option<UtilityPolicyView>,
+    pub revision: Option<u64>,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UtilityPolicyPage {
+    pub policies: Vec<UtilityPolicyView>,
+    pub next_after: Option<String>,
+    pub truncated: bool,
+    pub outcome: MethodOutcome,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkstackPage {
+    pub workstacks: Vec<RunSummary>,
+    pub next_after: Option<String>,
+    pub truncated: bool,
+    pub outcome: MethodOutcome,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PendingCheckpointOutput {
+    pub outcome: MethodOutcome,
+    pub checkpoint: Option<PendingCheckpointRecord>,
+    pub revision: Option<u64>,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PendingCheckpointPage {
+    pub checkpoints: Vec<PendingCheckpointRecord>,
+    pub next_after: Option<String>,
+    pub truncated: bool,
+    pub outcome: MethodOutcome,
+    pub reason: Option<String>,
+}
+

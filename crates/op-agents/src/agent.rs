@@ -80,6 +80,10 @@ pub fn workstack_key(workstack_id: &str) -> String {
     format!("workstack:{workstack_id}")
 }
 
+pub fn agent_activity_key(agent_id: &str, sequence: u64) -> String {
+    format!("agent_activity:{agent_id}:{sequence:020}")
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentStatus {
@@ -190,6 +194,8 @@ pub struct AgentRecord {
     pub notes: Vec<StudyNoteRecord>,
     #[serde(default = "default_next_sequence")]
     pub next_message_sequence: u64,
+    #[serde(default = "default_next_sequence")]
+    pub next_activity_sequence: u64,
     #[serde(default)]
     pub step_goals: Option<serde_json::Value>,
     #[serde(default)]
@@ -225,8 +231,8 @@ impl AgentRecord {
         }
         self.results.validate()?;
         ensure!(
-            self.next_message_sequence > 0,
-            "agent message sequence must be positive"
+            self.next_message_sequence > 0 && self.next_activity_sequence > 0,
+            "agent message and activity sequences must be positive"
         );
         for note in &self.notes {
             ensure!(
@@ -793,6 +799,7 @@ pub fn builtin_agents() -> Vec<(AgentRecord, AgentVersion)> {
                 notes_revision: 0,
                 notes: Vec::new(),
                 next_message_sequence: 1,
+                next_activity_sequence: 1,
                 step_goals: None,
                 last_input_digest: None,
                 last_actions: Vec::new(),

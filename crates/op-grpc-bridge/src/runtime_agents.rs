@@ -11,7 +11,8 @@ use crate::runtime_step::{self, StepInputs, StepLauncher};
 use op_agents::agent::*;
 use op_agents::orchestration::*;
 use op_agents::recipes::{
-    self, AgentDefinition, OperationBinding, RecipeStatus, RunBudget, SourceRef, UtilityPolicy,
+    self, AgentDefinition, ExecutorDelegationRole, OperationBinding, RecipeStatus, RunBudget,
+    SourceRef, UtilityPolicy,
 };
 use op_agents::step::{
     self, FactsBuilder, HostStepPolicy, StepState, StepMessage, STATUS_DONE, STATUS_NEEDS_REVIEW,
@@ -50,6 +51,8 @@ const METHODS: &[&str] = &[
     "get_workstack_result",
     "list_pending_checkpoints",
     "resume_checkpoint",
+    "list_agent_activity",
+    "get_agent_activity",
 ];
 
 pub(crate) fn supports(plugin: &str, method: &str) -> bool {
@@ -97,6 +100,18 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 fn private_scope(ctx: &BackendContext<'_>) -> StateScope {
     ctx.caller.private_scope()
+}
+
+#[derive(Debug, Clone, Default)]
+struct ActivityDraft {
+    workstack_id: Option<String>,
+    run_id: Option<String>,
+    task_id: Option<String>,
+    message_id: Option<String>,
+    operation_id: Option<String>,
+    step_digest: Option<String>,
+    input_digest: Option<String>,
+    detail: Value,
 }
 
 pub(crate) struct AgentController<'a> {
@@ -290,6 +305,501 @@ impl<'a> AgentController<'a> {
         }
     }
 
+    fn agent_summary(agent: &AgentRecord) -> AgentSummary {
+        AgentSummary {
+            agent_id: agent.agent_id.clone(),
+            components: agent.components.clone(),
+            role: agent.role.clone(),
+            status: agent.status,
+            definition_version: agent.definition_version,
+            step_digest: agent.step_digest.clone(),
+            revision: agent.revision,
+            open_request_count: agent.open_request_count,
+            updated_at_unix_ms: agent.updated_at_unix_ms,
+        }
+    }
+
+    fn definition_view(version: &AgentVersion) -> AgentDefinitionView {
+        AgentDefinitionView {
+            agent_id: version.agent_id.clone(),
+            version: version.version,
+            content_digest: version.content_digest.clone(),
+            name: version.name.clone(),
+            purpose: version.purpose.clone(),
+            status: RecipeStatus::Enabled,
+            components: version.components.clone(),
+            neighbours: version.neighbours.clone(),
+            piece_refs: version.piece_refs.clone(),
+            source_refs: version.source_refs.clone(),
+            input_contract: version.input_contract.clone(),
+            output_contract: version.output_contract.clone(),
+            execution_role_id: version.execution_role_id.clone(),
+            required_operations: version.required_operations.clone(),
+            origin: version.origin.clone(),
+            parent_version: version.parent_version,
+            changed: version.changed.clone(),
+        }
+    }
+
+    fn step_view_from_record(&self, scope: &StateScope, digest: &str) -> Option<AgentStepVersionView> {
+        let record = self
+            .core()
+            .orchestration_get(scope, AGENT_DOMAIN, &step_key(digest))
+            .ok()??;
+        let value = record.value;
+        let steps_run: Vec<GateStepResult> = value
+            .get("gate_steps_run")
+            .cloned()
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default();
+        let first_failure: Option<GateStepResult> = value
+            .get("first_failure")
+            .cloned()
+            .filter(|v| !v.is_null())
+            .and_then(|v| serde_json::from_value(v).ok());
+        Some(AgentStepVersionView {
+            digest: value
+                .get("digest")
+                .and_then(Value::as_str)
+                .unwrap_or(digest)
+                .to_owned(),
+            form_version: value
+                .get("form_version")
+                .and_then(Value::as_u64)
+                .unwrap_or(1) as u16,
+            passed_gate: value
+                .get("gate_passed")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            steps_run,
+            first_failure,
+            created_at_unix_ms: value
+                .get("created_at_unix_ms")
+                .and_then(Value::as_i64)
+                .unwrap_or(0),
+        })
+    }
+
+    fn agent_view(
+        &self,
+        scope: &StateScope,
+        agent: &AgentRecord,
+    ) -> Result<AgentView, RuntimeError> {
+        let definition = self
+            .load_agent_version(scope, &agent.agent_id, agent.definition_version)?
+            .map(|version| Self::definition_view(&version));
+        let mut step_versions = Vec::new();
+        for digest in [&agent.step_digest, &agent.previous_step_digest]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(view) = self.step_view_from_record(scope, digest) {
+                step_versions.push(view);
+            }
+        }
+        let mut open_workstacks = Vec::new();
+        if let Ok(rows) = self.core().orchestration_list(
+            scope,
+            AGENT_DOMAIN,
+            "workstack:",
+            None,
+            64,
+        ) {
+            for (_, record) in rows {
+                if let Ok(ws) = serde_json::from_value::<WorkstackRecord>(record.value) {
+                    if ws.lead_agent_id.as_deref() == Some(agent.agent_id.as_str())
+                        || ws.agents_asked.iter().any(|id| id == &agent.agent_id)
+                    {
+                        if !ws.is_terminal() {
+                            open_workstacks.push(self.summarize(&ws));
+                        }
+                    }
+                }
+            }
+        }
+        let (step_goals_digest, step_goals_summary) = match &agent.step_goals {
+            Some(value) => (
+                value
+                    .get("digest")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                value
+                    .get("goals")
+                    .and_then(|g| g.get("intent"))
+                    .and_then(Value::as_str)
+                    .map(|s| s.chars().take(240).collect::<String>()),
+            ),
+            None => (None, None),
+        };
+        Ok(AgentView {
+            agent_id: agent.agent_id.clone(),
+            components: agent.components.clone(),
+            role: agent.role.clone(),
+            status: agent.status,
+            definition_version: agent.definition_version,
+            step_digest: agent.step_digest.clone(),
+            previous_step_digest: agent.previous_step_digest.clone(),
+            revision: agent.revision,
+            measured_results: agent.results.clone(),
+            origin: agent.origin.clone(),
+            held_version: agent.held_version,
+            open_request_count: agent.open_request_count,
+            notes_revision: agent.notes_revision,
+            study_notes: agent.notes.clone(),
+            step_goals_digest,
+            step_goals_summary,
+            last_input_digest: agent.last_input_digest.clone(),
+            last_actions: agent.last_actions.clone(),
+            open_workstacks,
+            definition,
+            step_versions,
+            updated_at_unix_ms: agent.updated_at_unix_ms,
+        })
+    }
+
+    fn append_activity(
+        &self,
+        ctx: &BackendContext<'_>,
+        agent_id: &str,
+        kind: AgentActivityKind,
+        status: &str,
+        draft: ActivityDraft,
+    ) -> Result<(), RuntimeError> {
+        let scope = private_scope(ctx);
+        let Some(record) = self.load_agent_record_envelope(&scope, agent_id)? else {
+            return Ok(());
+        };
+        let mut agent: AgentRecord = serde_json::from_value(record.value.clone())
+            .map_err(|e| RuntimeError::before_effect(e.into()))?;
+        let sequence = agent.next_activity_sequence;
+        agent.next_activity_sequence = sequence
+            .checked_add(1)
+            .ok_or_else(|| refused("activity sequence exhausted"))?;
+        agent.revision = agent
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| refused("agent revision exhausted"))?;
+        agent.updated_at_unix_ms = now_ms();
+        agent.validate().map_err(RuntimeError::before_effect)?;
+        let created_at = chrono::Utc::now().to_rfc3339();
+        let detail = if serde_json::to_vec(&draft.detail).map(|b| b.len()).unwrap_or(usize::MAX) > 4096 {
+            json!({"truncated": true})
+        } else {
+            draft.detail
+        };
+        let activity = AgentActivityRecord {
+            agent_id: agent_id.to_owned(),
+            sequence,
+            kind,
+            workstack_id: draft.workstack_id,
+            run_id: draft.run_id,
+            task_id: draft.task_id,
+            message_id: draft.message_id,
+            operation_id: draft.operation_id,
+            step_digest: draft.step_digest,
+            input_digest: draft.input_digest,
+            status: status.to_owned(),
+            detail,
+            created_at: created_at.clone(),
+        };
+        activity.validate().map_err(RuntimeError::before_effect)?;
+        let writer = self
+            .core()
+            .orchestration_writer(ctx.operation, AGENT_DOMAIN, &agent_activity_key(agent_id, sequence))
+            .map_err(RuntimeError::before_effect)?;
+        let updates = vec![
+            OrchestrationRecordUpdate {
+                key: agent_activity_key(agent_id, sequence),
+                expected_revision: None,
+                value: serde_json::to_value(&activity)
+                    .map_err(|e| RuntimeError::before_effect(e.into()))?,
+            },
+            OrchestrationRecordUpdate {
+                key: agent_key(agent_id),
+                expected_revision: Some(record.revision),
+                value: serde_json::to_value(&agent)
+                    .map_err(|e| RuntimeError::before_effect(e.into()))?,
+            },
+        ];
+        self.core()
+            .orchestration_cas_records(&writer, updates)
+            .map_err(RuntimeError::before_effect)?;
+        // Mirror the same safe row into the existing Cozo orchestration
+        // store. Core remains authoritative; a mirror failure is logged.
+        let row = op_cozo_store::AgentActivityRow {
+            scope: op_cozo_store::OrchestrationScope {
+                principal_id: ctx.caller.principal_id.clone(),
+                session_id: ctx.caller.session_id.clone(),
+                session_genesis: ctx.caller.session_genesis.clone(),
+            },
+            agent_id: agent_id.to_owned(),
+            sequence,
+            kind: kind.as_str().to_owned(),
+            workstack_id: activity.workstack_id.clone(),
+            run_id: activity.run_id.clone(),
+            task_id: activity.task_id.clone(),
+            message_id: activity.message_id.clone(),
+            operation_id: activity.operation_id.clone(),
+            step_digest: activity.step_digest.clone(),
+            input_digest: activity.input_digest.clone(),
+            status: activity.status.clone(),
+            detail: activity.detail.clone(),
+            created_at,
+        };
+        let store = self.runtime.chat().episode_store();
+        if let Err(error) = store
+            .initialize_orchestration_store()
+            .and_then(|_| store.append_agent_activity(&row))
+        {
+            tracing::warn!(agent_id = %agent_id, %error, "agent activity Cozo mirror failed; core record retained");
+        }
+        Ok(())
+    }
+
+    fn activity_from_row(row: op_cozo_store::AgentActivityRow) -> AgentActivityRecord {
+        AgentActivityRecord {
+            agent_id: row.agent_id,
+            sequence: row.sequence,
+            kind: AgentActivityKind::parse(&row.kind),
+            workstack_id: row.workstack_id,
+            run_id: row.run_id,
+            task_id: row.task_id,
+            message_id: row.message_id,
+            operation_id: row.operation_id,
+            step_digest: row.step_digest,
+            input_digest: row.input_digest,
+            status: row.status,
+            detail: row.detail,
+            created_at: row.created_at,
+        }
+    }
+
+    fn activity_scope(caller: &crate::runtime::VerifiedCaller) -> op_cozo_store::OrchestrationScope {
+        op_cozo_store::OrchestrationScope {
+            principal_id: caller.principal_id.clone(),
+            session_id: caller.session_id.clone(),
+            session_genesis: caller.session_genesis.clone(),
+        }
+    }
+
+    fn perform_study_action(
+        &self,
+        ctx: &BackendContext<'_>,
+        agent_id: &str,
+        workstack: &WorkstackRecord,
+        action: &step::StepAction,
+        ordered: &step::OrderedFacts,
+    ) -> Result<(), RuntimeError> {
+        let scope = private_scope(ctx);
+        let Some(record) = self.load_agent_record_envelope(&scope, agent_id)? else {
+            return Ok(());
+        };
+        let mut agent: AgentRecord = serde_json::from_value(record.value.clone())
+            .map_err(|e| RuntimeError::before_effect(e.into()))?;
+        let mut component = workstack.component_id.clone();
+        if let Some(handle) = action.target {
+            if let Some(step::FactBinding::Component { component_id, .. }) = ordered.binding(handle) {
+                component = Some(component_id.clone());
+            }
+        }
+        let Some(component) = component else {
+            return Ok(());
+        };
+        let Some(plugin_id) = component.strip_prefix("plugin:") else {
+            return Ok(());
+        };
+        let Some(entry) = self.runtime.catalog().plugin(plugin_id) else {
+            return Ok(());
+        };
+        let schema_json = entry.sealed_schema_json.clone().unwrap_or_default();
+        let digest = sha256_hex(schema_json.as_bytes());
+        let locator = format!("sealed:plugin:{plugin_id}");
+        let before = agent.notes.len();
+        agent
+            .notes
+            .retain(|note| !(note.source_locator == locator && note.digest != digest));
+        let dropped = before.saturating_sub(agent.notes.len());
+        if !agent
+            .notes
+            .iter()
+            .any(|note| note.source_locator == locator && note.digest == digest)
+        {
+            agent.notes.push(StudyNoteRecord {
+                source_locator: locator,
+                digest,
+                lines: "sealed schema".into(),
+                notes: format!(
+                    "sealed plugin {} schema hash {} ({} methods, {} bytes)",
+                    plugin_id,
+                    entry.schema_hash,
+                    entry.methods.len(),
+                    schema_json.len()
+                ),
+                added_at_unix_ms: now_ms(),
+            });
+        }
+        agent.notes_revision = agent.notes_revision.saturating_add(1);
+        agent.revision = agent
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| refused("agent revision exhausted"))?;
+        agent.updated_at_unix_ms = now_ms();
+        agent.validate().map_err(RuntimeError::before_effect)?;
+        let writer = self
+            .core()
+            .orchestration_writer(ctx.operation, AGENT_DOMAIN, &agent_key(agent_id))
+            .map_err(RuntimeError::before_effect)?;
+        self.core()
+            .orchestration_cas(
+                &writer,
+                Some(record.revision),
+                serde_json::to_value(&agent)
+                    .map_err(|e| RuntimeError::before_effect(e.into()))?,
+            )
+            .map_err(RuntimeError::before_effect)?;
+        if dropped > 0 {
+            let draft = ActivityDraft {
+                workstack_id: Some(workstack.workstack_id.clone()),
+                detail: json!({"component_id": component.clone(), "dropped_stale_notes": dropped}),
+                ..ActivityDraft::default()
+            };
+            let _ = self.append_activity(
+                ctx,
+                agent_id,
+                AgentActivityKind::StudyNoteDropped,
+                "dropped",
+                draft,
+            );
+        }
+        let draft = ActivityDraft {
+            workstack_id: Some(workstack.workstack_id.clone()),
+            detail: json!({"component_id": component.clone(), "source": locator}),
+            ..ActivityDraft::default()
+        };
+        let _ = self.append_activity(
+            ctx,
+            agent_id,
+            AgentActivityKind::StudyNoteAdded,
+            "committed",
+            draft,
+        );
+        Ok(())
+    }
+
+    fn deliver_reply_action(
+        &self,
+        ctx: &BackendContext<'_>,
+        agent_id: &str,
+        workstack: &WorkstackRecord,
+        parent: &MessageRecord,
+        action: &step::StepAction,
+        ordered: &step::OrderedFacts,
+    ) -> Result<(), RuntimeError> {
+        let scope = private_scope(ctx);
+        let target_id = if let Some(handle) = action.target {
+            match ordered.binding(handle) {
+                Some(step::FactBinding::Agent { agent_id, .. }) => Some(agent_id.clone()),
+                _ => None,
+            }
+        } else {
+            None
+        }
+        .unwrap_or_else(|| parent.sender.clone());
+        let Some(target_record) = self.load_agent_record_envelope(&scope, &target_id)? else {
+            return Ok(());
+        };
+        let mut target: AgentRecord = serde_json::from_value(target_record.value.clone())
+            .map_err(|e| RuntimeError::before_effect(e.into()))?;
+        let sequence = target.next_message_sequence;
+        target.next_message_sequence = sequence
+            .checked_add(1)
+            .ok_or_else(|| refused("message sequence exhausted"))?;
+        target.revision = target
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| refused("agent revision exhausted"))?;
+        target.updated_at_unix_ms = now_ms();
+        target.validate().map_err(RuntimeError::before_effect)?;
+        let satisfied: Vec<String> = workstack
+            .evidence
+            .iter()
+            .filter(|e| e.satisfied)
+            .map(|e| e.reference.clone())
+            .collect();
+        let missing: Vec<String> = workstack
+            .evidence
+            .iter()
+            .filter(|e| !e.satisfied)
+            .map(|e| e.reference.clone())
+            .collect();
+        let payload = json!({
+            "result": workstack.result.clone(),
+            "evidence": workstack.evidence.clone(),
+            "missing_evidence": missing.clone(),
+        });
+        let reply = MessageRecord {
+            message_id: format!("message:{}:{}", target.agent_id, sequence),
+            agent_id: target.agent_id.clone(),
+            sequence,
+            sender: agent_id.to_owned(),
+            kind: AgentMessageKind::Reply,
+            workstack_id: Some(workstack.workstack_id.clone()),
+            root_id: Some(workstack.root_id.clone()),
+            budget_share: parent.budget_share.clone(),
+            scope: parent.scope.clone(),
+            evidence_wanted: Vec::new(),
+            text_ref: None,
+            payload,
+            reply_to: Some(parent.message_id.clone()),
+            receipts: satisfied,
+            missing_evidence: missing,
+            depth: parent.depth,
+            read: false,
+            created_at_unix_ms: now_ms(),
+            revision: 1,
+        };
+        reply.validate().map_err(RuntimeError::before_effect)?;
+        let writer = self
+            .core()
+            .orchestration_writer(ctx.operation, AGENT_DOMAIN, &message_key(&reply.agent_id, sequence))
+            .map_err(RuntimeError::before_effect)?;
+        let updates = vec![
+            OrchestrationRecordUpdate {
+                key: message_key(&reply.agent_id, sequence),
+                expected_revision: None,
+                value: serde_json::to_value(&reply)
+                    .map_err(|e| RuntimeError::before_effect(e.into()))?,
+            },
+            OrchestrationRecordUpdate {
+                key: agent_key(&target.agent_id),
+                expected_revision: Some(target_record.revision),
+                value: serde_json::to_value(&target)
+                    .map_err(|e| RuntimeError::before_effect(e.into()))?,
+            },
+        ];
+        self.core()
+            .orchestration_cas_records(&writer, updates)
+            .map_err(RuntimeError::before_effect)?;
+        let draft = ActivityDraft {
+            workstack_id: Some(workstack.workstack_id.clone()),
+            message_id: Some(reply.message_id),
+            detail: json!({
+                "target_agent_id": target_id,
+                "receipts": reply.receipts.len(),
+                "missing_evidence": reply.missing_evidence.len(),
+            }),
+            ..ActivityDraft::default()
+        };
+        let _ = self.append_activity(
+            ctx,
+            agent_id,
+            AgentActivityKind::ReplyDelivered,
+            "delivered",
+            draft,
+        );
+        Ok(())
+    }
+
     fn create_agent_bundle(
         &self,
         operation: &MethodOperation,
@@ -356,12 +866,33 @@ impl<'a> AgentController<'a> {
         workstack: &WorkstackRecord,
     ) -> Result<Option<WorkstackRecord>, RuntimeError> {
         let scope = private_scope(ctx);
+        let fresh = self.load_agent(&scope, &agent.agent_id)?;
+        let agent = fresh.as_ref().unwrap_or(agent);
         let step_digest = agent
             .step_digest
             .clone()
             .unwrap_or_else(|| runtime_step::BASE_STEP_DIGEST.to_owned());
         let launcher = StepLauncher::default();
-        let admitted = runtime_step::load_admitted_step(self.runtime, &scope, &step_digest)?;
+        let admitted = match runtime_step::load_admitted_step(self.runtime, &scope, &step_digest) {
+            Ok(admitted) => admitted,
+            Err(error) => {
+                let draft = ActivityDraft {
+                    workstack_id: Some(workstack.workstack_id.clone()),
+                    message_id: Some(message.message_id.clone()),
+                    step_digest: Some(step_digest.clone()),
+                    detail: json!({"error": "step_gate_unavailable"}),
+                    ..ActivityDraft::default()
+                };
+                let _ = self.append_activity(
+                    ctx,
+                    &agent.agent_id,
+                    AgentActivityKind::StepGateRefused,
+                    "refused",
+                    draft,
+                );
+                return Err(error);
+            }
+        };
         if admitted.bytes.is_empty() {
             return Ok(None);
         }
@@ -501,20 +1032,82 @@ impl<'a> AgentController<'a> {
             message: message_bytes,
             facts: facts_bytes,
         };
-        let (step_status, out) = launcher
-            .run(&admitted.bytes, &inputs, None)
-            .await?;
+        let started = ActivityDraft {
+            workstack_id: Some(workstack.workstack_id.clone()),
+            message_id: Some(message.message_id.clone()),
+            step_digest: Some(step_digest.clone()),
+            input_digest: Some(input_digest.clone()),
+            detail: json!({"message_kind": message.kind, "depth": message.depth}),
+            ..ActivityDraft::default()
+        };
+        if let Err(error) = self.append_activity(
+            ctx,
+            &agent.agent_id,
+            AgentActivityKind::StepStarted,
+            "started",
+            started,
+        ) {
+            return Err(error);
+        }
+        let (step_status, out) = match launcher.run(&admitted.bytes, &inputs, None).await {
+            Ok(result) => result,
+            Err(error) => {
+                let timeout = error.message().contains("timed out");
+                let draft = ActivityDraft {
+                    workstack_id: Some(workstack.workstack_id.clone()),
+                    message_id: Some(message.message_id.clone()),
+                    step_digest: Some(step_digest.clone()),
+                    input_digest: Some(input_digest.clone()),
+                    detail: json!({"error": if timeout { "step_timeout" } else { "step_refused" }}),
+                    ..ActivityDraft::default()
+                };
+                let _ = self.append_activity(
+                    ctx,
+                    &agent.agent_id,
+                    if timeout {
+                        AgentActivityKind::StepTimeout
+                    } else {
+                        AgentActivityKind::StepRefused
+                    },
+                    if timeout { "timeout" } else { "refused" },
+                    draft,
+                );
+                return Err(error);
+            }
+        };
         let (out_state, out_actions) = StepInputs::decode_outputs(&out)?;
         let policy = HostStepPolicy::default();
-        let mut answer = step::validate_answer(&out_state, &out_actions, &ordered, &policy)
-            .map_err(|error| RuntimeError::before_effect(anyhow::anyhow!(error)))?;
+        let mut answer = match step::validate_answer(&out_state, &out_actions, &ordered, &policy) {
+            Ok(answer) => answer,
+            Err(error) => {
+                let draft = ActivityDraft {
+                    workstack_id: Some(workstack.workstack_id.clone()),
+                    message_id: Some(message.message_id.clone()),
+                    step_digest: Some(step_digest.clone()),
+                    input_digest: Some(input_digest.clone()),
+                    detail: json!({"error": "step_answer_refused"}),
+                    ..ActivityDraft::default()
+                };
+                let _ = self.append_activity(
+                    ctx,
+                    &agent.agent_id,
+                    AgentActivityKind::StepMalformed,
+                    "refused",
+                    draft,
+                );
+                return Err(RuntimeError::before_effect(anyhow::anyhow!(error)));
+            }
+        };
         answer.status = step_status;
         let new_state = answer.state.clone();
         let new_state_bytes = new_state
             .encode()
             .map_err(|e| RuntimeError::before_effect(anyhow::anyhow!(e)))?;
         let state_digest = sha256_hex(&new_state_bytes);
-        let mut updated_agent = agent.clone();
+        let fresh_agent = self
+            .load_agent(&scope, &agent.agent_id)?
+            .unwrap_or_else(|| agent.clone());
+        let mut updated_agent = fresh_agent;
         updated_agent.revision = updated_agent
             .revision
             .checked_add(1)
@@ -598,10 +1191,79 @@ impl<'a> AgentController<'a> {
         self.core()
             .orchestration_cas_records(&writer, updates)
             .map_err(RuntimeError::before_effect)?;
+        for (index, action) in answer.actions.iter().enumerate() {
+            let accepted = matches!(
+                action.kind,
+                AgentActionKind::Study
+                    | AgentActionKind::Ask
+                    | AgentActionKind::Reply
+                    | AgentActionKind::Finish
+                    | AgentActionKind::Wait
+                    | AgentActionKind::Review
+            );
+            let draft = ActivityDraft {
+                workstack_id: Some(workstack.workstack_id.clone()),
+                message_id: Some(message.message_id.clone()),
+                step_digest: Some(step_digest.clone()),
+                input_digest: Some(input_digest.clone()),
+                detail: json!({
+                    "action_index": index,
+                    "action_kind": action.kind,
+                    "target": action.target,
+                }),
+                ..ActivityDraft::default()
+            };
+            let _ = self.append_activity(
+                ctx,
+                &agent.agent_id,
+                if accepted {
+                    AgentActivityKind::ActionValidated
+                } else {
+                    AgentActivityKind::ActionRejected
+                },
+                if accepted { "validated" } else { "unavailable" },
+                draft,
+            );
+        }
+        for (kind, status) in [
+            (AgentActivityKind::StepCompleted, "completed"),
+            (AgentActivityKind::MessageRead, "read"),
+        ] {
+            let draft = ActivityDraft {
+                workstack_id: Some(workstack.workstack_id.clone()),
+                message_id: Some(message.message_id.clone()),
+                step_digest: Some(step_digest.clone()),
+                input_digest: Some(input_digest.clone()),
+                detail: json!({
+                    "status": status,
+                    "action_count": answer.actions.len(),
+                    "step_status": step_status,
+                }),
+                ..ActivityDraft::default()
+            };
+            let _ = self.append_activity(ctx, &agent.agent_id, kind, status, draft);
+        }
         // Guide actions that need no new effect: owner asks become committed
         // messages before anything can act on them.
         for action in next_actions.drain(..) {
-            if action.kind == AgentActionKind::Ask {
+            if action.kind == AgentActionKind::Study {
+                let _ = self.perform_study_action(
+                    ctx,
+                    &agent.agent_id,
+                    &updated_workstack,
+                    &action,
+                    &ordered,
+                );
+            } else if action.kind == AgentActionKind::Reply {
+                let _ = self.deliver_reply_action(
+                    ctx,
+                    &agent.agent_id,
+                    &updated_workstack,
+                    &message,
+                    &action,
+                    &ordered,
+                );
+            } else if action.kind == AgentActionKind::Ask {
                 if let Some(target_handle) = action.target {
                     if let Some(step::FactBinding::Agent { agent_id: target, allowed, .. }) =
                         ordered.binding(target_handle)
@@ -622,6 +1284,19 @@ impl<'a> AgentController<'a> {
                                         &message,
                                         &action,
                                     )?;
+                                    let draft = ActivityDraft {
+                                        workstack_id: Some(updated_workstack.workstack_id.clone()),
+                                        message_id: Some(parent.message_id.clone()),
+                                        detail: json!({"target_agent_id": target, "action": "ask"}),
+                                        ..ActivityDraft::default()
+                                    };
+                                    let _ = self.append_activity(
+                                        ctx,
+                                        &agent.agent_id,
+                                        AgentActivityKind::AskCommitted,
+                                        "committed",
+                                        draft,
+                                    );
                                 }
                             }
                         }
@@ -675,7 +1350,7 @@ impl<'a> AgentController<'a> {
         for action in actions {
             match action.kind {
                 AgentActionKind::Study => {
-                    pending.push("study_pending_component_reader".into());
+                    deferred.push(action.clone());
                     next.lifecycle = WorkstackLifecycle::Working;
                 }
                 AgentActionKind::Ask => {
@@ -707,7 +1382,7 @@ impl<'a> AgentController<'a> {
                     pending.push(format!("review_code_{}", action.code));
                 }
                 AgentActionKind::Reply => {
-                    pending.push("reply_requires_existing_receipts".into());
+                    deferred.push(action.clone());
                     next.lifecycle = WorkstackLifecycle::Working;
                 }
                 AgentActionKind::Wait => {
@@ -916,6 +1591,140 @@ impl<'a> AgentController<'a> {
         ))
     }
 
+    fn role_view_from_values(head: &Value, body: &Value) -> Result<ExecutionRoleView, RuntimeError> {
+        let role: ExecutorDelegationRole = serde_json::from_value(body.clone())
+            .map_err(|e| RuntimeError::before_effect(e.into()))?;
+        Ok(ExecutionRoleView {
+            role_id: role.role_id,
+            version: role.version,
+            enabled: role.enabled,
+            executor_principal_id: role.executor_principal_id,
+            container_id: role.container_id,
+            requestor_principal_id: role.requestor_principal_id,
+            project_id: role.project_id,
+            resource_prefixes: role.resource_prefixes,
+            read_only: role.read_only,
+            operations: role.operations,
+            inference: role.inference,
+            judgment: role.judgment,
+            expires_unix_ms: role.expires_unix_ms,
+            budget: role.budget,
+            disclose_result: role.disclose_result,
+            approved_by: role.approved_by,
+            disabled: head.get("disabled").and_then(Value::as_bool).unwrap_or(false),
+            retired: head
+                .get("retired")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default(),
+        })
+    }
+
+    fn policy_view_from_values(head: &Value, body: &Value) -> Result<UtilityPolicyView, RuntimeError> {
+        let policy: UtilityPolicy = serde_json::from_value(body.clone())
+            .map_err(|e| RuntimeError::before_effect(e.into()))?;
+        Ok(UtilityPolicyView {
+            policy_id: policy.policy_id,
+            version: policy.version,
+            project_id: policy.project_id,
+            enabled: policy.enabled,
+            approved_by: policy.approved_by,
+            features: policy.features,
+            minimum_score: policy.minimum_score,
+            minimum_margin: policy.minimum_margin,
+            ties_require_review: policy.ties_require_review,
+            judgment_policy_version: policy.judgment_policy_version,
+            disabled: head.get("disabled").and_then(Value::as_bool).unwrap_or(false),
+            retired: head
+                .get("retired")
+                .cloned()
+                .and_then(|v| serde_json::from_value(v).ok())
+                .unwrap_or_default(),
+        })
+    }
+
+    fn load_role_view(
+        &self,
+        scope: &StateScope,
+        id: &str,
+    ) -> Result<Option<(ExecutionRoleView, u64)>, RuntimeError> {
+        let Some((head, version)) = self.load_definition_head(scope, "role", id)? else {
+            return Ok(None);
+        };
+        let body = self
+            .load_definition_body(scope, "role", id, version)?
+            .ok_or_else(|| refused("execution role body is unavailable"))?;
+        Ok(Some((Self::role_view_from_values(&head.value, &body)?, head.revision)))
+    }
+
+    fn load_policy_view(
+        &self,
+        scope: &StateScope,
+        id: &str,
+    ) -> Result<Option<(UtilityPolicyView, u64)>, RuntimeError> {
+        let Some((head, version)) = self.load_definition_head(scope, "policy", id)? else {
+            return Ok(None);
+        };
+        let body = self
+            .load_definition_body(scope, "policy", id, version)?
+            .ok_or_else(|| refused("utility policy body is unavailable"))?;
+        Ok(Some((Self::policy_view_from_values(&head.value, &body)?, head.revision)))
+    }
+
+    fn list_role_views(
+        &self,
+        scope: &StateScope,
+        input: &PageInput,
+    ) -> Result<ExecutionRolePage, RuntimeError> {
+        let rows = self.page(scope, "role:", input)?;
+        let mut roles = Vec::new();
+        for (key, _) in &rows {
+            let id = key.strip_prefix("role:").unwrap_or(key);
+            if let Some((view, _)) = self.load_role_view(scope, id)? {
+                roles.push(view);
+            }
+        }
+        let truncated = rows.len() == usize::from(input.limit);
+        Ok(ExecutionRolePage {
+            roles,
+            next_after: if truncated {
+                rows.last().map(|(key, _)| key.clone())
+            } else {
+                None
+            },
+            truncated,
+            outcome: MethodOutcome::Available,
+            reason: None,
+        })
+    }
+
+    fn list_policy_views(
+        &self,
+        scope: &StateScope,
+        input: &PageInput,
+    ) -> Result<UtilityPolicyPage, RuntimeError> {
+        let rows = self.page(scope, "policy:", input)?;
+        let mut policies = Vec::new();
+        for (key, _) in &rows {
+            let id = key.strip_prefix("policy:").unwrap_or(key);
+            if let Some((view, _)) = self.load_policy_view(scope, id)? {
+                policies.push(view);
+            }
+        }
+        let truncated = rows.len() == usize::from(input.limit);
+        Ok(UtilityPolicyPage {
+            policies,
+            next_after: if truncated {
+                rows.last().map(|(key, _)| key.clone())
+            } else {
+                None
+            },
+            truncated,
+            outcome: MethodOutcome::Available,
+            reason: None,
+        })
+    }
+
     async fn put_role(
         &self,
         ctx: &BackendContext<'_>,
@@ -930,9 +1739,12 @@ impl<'a> AgentController<'a> {
         {
             return Ok(outcome(
                 ctx,
-                serde_json::to_value(RecordOutput::refused(
-                    "role expiry does not cover its budget deadline",
-                ))
+                serde_json::to_value(ExecutionRoleOutput {
+                    outcome: MethodOutcome::Refused,
+                    role: None,
+                    revision: None,
+                    reason: Some("role expiry does not cover its budget deadline".into()),
+                })
                 .map_err(|e| RuntimeError::before_effect(e.into()))?,
             ));
         }
@@ -948,9 +1760,12 @@ impl<'a> AgentController<'a> {
         if input.role.inference.is_some() != input.role.judgment.is_some() {
             return Ok(outcome(
                 ctx,
-                serde_json::to_value(RecordOutput::refused(
-                    "inference and judgment groups must be supplied together",
-                ))
+                serde_json::to_value(ExecutionRoleOutput {
+                    outcome: MethodOutcome::Refused,
+                    role: None,
+                    revision: None,
+                    reason: Some("inference and judgment groups must be supplied together".into()),
+                })
                 .map_err(|e| RuntimeError::before_effect(e.into()))?,
             ));
         }
@@ -967,9 +1782,12 @@ impl<'a> AgentController<'a> {
             if expected != previous_version && expected != previous_revision.unwrap_or(0) {
                 return Ok(outcome(
                     ctx,
-                    serde_json::to_value(RecordOutput::refused(
-                        "execution role revision conflict",
-                    ))
+                    serde_json::to_value(ExecutionRoleOutput {
+                        outcome: MethodOutcome::Refused,
+                        role: None,
+                        revision: None,
+                        reason: Some("execution role revision conflict".into()),
+                    })
                     .map_err(|e| RuntimeError::before_effect(e.into()))?,
                 ));
             }
@@ -984,8 +1802,13 @@ impl<'a> AgentController<'a> {
         if let Err(error) = role.validate(now) {
             return Ok(outcome(
                 ctx,
-                serde_json::to_value(RecordOutput::refused(error.to_string()))
-                    .map_err(|e| RuntimeError::before_effect(e.into()))?,
+                serde_json::to_value(ExecutionRoleOutput {
+                    outcome: MethodOutcome::Refused,
+                    role: None,
+                    revision: None,
+                    reason: Some(error.to_string()),
+                })
+                .map_err(|e| RuntimeError::before_effect(e.into()))?,
             ));
         }
         let writer = self
@@ -1012,12 +1835,17 @@ impl<'a> AgentController<'a> {
                 version_value,
             )
             .map_err(RuntimeError::before_effect)?;
+        let role_value = serde_json::to_value(&role)
+            .map_err(|e| RuntimeError::before_effect(e.into()))?;
+        let view = Self::role_view_from_values(&head, &role_value)?;
         Ok(outcome(
             ctx,
-            serde_json::to_value(RecordOutput::available(
-                json!({"role": role, "version": next_version}),
-                previous_revision.unwrap_or(0) + 1,
-            ))
+            serde_json::to_value(ExecutionRoleOutput {
+                outcome: MethodOutcome::Available,
+                role: Some(view),
+                revision: Some(previous_revision.unwrap_or(0) + 1),
+                reason: None,
+            })
             .map_err(|e| RuntimeError::before_effect(e.into()))?,
         ))
     }
@@ -1032,20 +1860,42 @@ impl<'a> AgentController<'a> {
         self.require_owner_person(ctx.caller).await?;
         let scope = private_scope(ctx);
         let Some((head, version)) = self.load_definition_head(&scope, kind, &input.id)? else {
-            return Ok(outcome(
-                ctx,
-                serde_json::to_value(RecordOutput::not_found("definition not found"))
-                    .map_err(|e| RuntimeError::before_effect(e.into()))?,
-            ));
+            let output = if kind == "role" {
+                serde_json::to_value(ExecutionRoleOutput {
+                    outcome: MethodOutcome::NotFound,
+                    role: None,
+                    revision: None,
+                    reason: Some("definition not found".into()),
+                })
+            } else {
+                serde_json::to_value(UtilityPolicyOutput {
+                    outcome: MethodOutcome::NotFound,
+                    policy: None,
+                    revision: None,
+                    reason: Some("definition not found".into()),
+                })
+            }
+            .map_err(|e| RuntimeError::before_effect(e.into()))?;
+            return Ok(outcome(ctx, output));
         };
         if head.revision != input.expected_revision {
-            return Ok(outcome(
-                ctx,
-                serde_json::to_value(RecordOutput::refused(
-                    "definition expected revision mismatch",
-                ))
-                .map_err(|e| RuntimeError::before_effect(e.into()))?,
-            ));
+            let output = if kind == "role" {
+                serde_json::to_value(ExecutionRoleOutput {
+                    outcome: MethodOutcome::Refused,
+                    role: None,
+                    revision: Some(head.revision),
+                    reason: Some("definition expected revision mismatch".into()),
+                })
+            } else {
+                serde_json::to_value(UtilityPolicyOutput {
+                    outcome: MethodOutcome::Refused,
+                    policy: None,
+                    revision: Some(head.revision),
+                    reason: Some("definition expected revision mismatch".into()),
+                })
+            }
+            .map_err(|e| RuntimeError::before_effect(e.into()))?;
+            return Ok(outcome(ctx, output));
         }
         let body = self
             .load_definition_body(&scope, kind, &input.id, version)?
@@ -1068,16 +1918,27 @@ impl<'a> AgentController<'a> {
             .map_err(RuntimeError::before_effect)?;
         let disabled_head = json!({"version": version, "disabled": true, "retired": []});
         self.core()
-            .orchestration_cas(&writer, Some(head.revision), disabled_head)
+            .orchestration_cas(&writer, Some(head.revision), disabled_head.clone())
             .map_err(RuntimeError::before_effect)?;
-        Ok(outcome(
-            ctx,
-            serde_json::to_value(RecordOutput::available(
-                json!({"id": input.id, "kind": kind, "disabled": true}),
-                head.revision + 1,
-            ))
-            .map_err(|e| RuntimeError::before_effect(e.into()))?,
-        ))
+        let output = if kind == "role" {
+            let view = Self::role_view_from_values(&disabled_head, &body)?;
+            serde_json::to_value(ExecutionRoleOutput {
+                outcome: MethodOutcome::Available,
+                role: Some(view),
+                revision: Some(head.revision + 1),
+                reason: None,
+            })
+        } else {
+            let view = Self::policy_view_from_values(&disabled_head, &body)?;
+            serde_json::to_value(UtilityPolicyOutput {
+                outcome: MethodOutcome::Available,
+                policy: Some(view),
+                revision: Some(head.revision + 1),
+                reason: None,
+            })
+        }
+        .map_err(|e| RuntimeError::before_effect(e.into()))?;
+        Ok(outcome(ctx, output))
     }
 
     async fn put_policy(
@@ -1094,9 +1955,12 @@ impl<'a> AgentController<'a> {
         {
             return Ok(outcome(
                 ctx,
-                serde_json::to_value(RecordOutput::refused(
-                    "utility policy lacks an identifier, project or features",
-                ))
+                serde_json::to_value(UtilityPolicyOutput {
+                    outcome: MethodOutcome::Refused,
+                    policy: None,
+                    revision: None,
+                    reason: Some("utility policy lacks an identifier, project or features".into()),
+                })
                 .map_err(|e| RuntimeError::before_effect(e.into()))?,
             ));
         }
@@ -1108,9 +1972,12 @@ impl<'a> AgentController<'a> {
             if expected != previous_version && expected != previous_revision.unwrap_or(0) {
                 return Ok(outcome(
                     ctx,
-                    serde_json::to_value(RecordOutput::refused(
-                        "utility policy revision conflict",
-                    ))
+                    serde_json::to_value(UtilityPolicyOutput {
+                        outcome: MethodOutcome::Refused,
+                        policy: None,
+                        revision: None,
+                        reason: Some("utility policy revision conflict".into()),
+                    })
                     .map_err(|e| RuntimeError::before_effect(e.into()))?,
                 ));
             }
@@ -1147,12 +2014,17 @@ impl<'a> AgentController<'a> {
                 version_value,
             )
             .map_err(RuntimeError::before_effect)?;
+        let policy_value = serde_json::to_value(&policy)
+            .map_err(|e| RuntimeError::before_effect(e.into()))?;
+        let view = Self::policy_view_from_values(&head, &policy_value)?;
         Ok(outcome(
             ctx,
-            serde_json::to_value(RecordOutput::available(
-                json!({"policy": policy, "version": next_version}),
-                previous_revision.unwrap_or(0) + 1,
-            ))
+            serde_json::to_value(UtilityPolicyOutput {
+                outcome: MethodOutcome::Available,
+                policy: Some(view),
+                revision: Some(previous_revision.unwrap_or(0) + 1),
+                reason: None,
+            })
             .map_err(|e| RuntimeError::before_effect(e.into()))?,
         ))
     }
@@ -1341,6 +2213,32 @@ impl<'a> AgentController<'a> {
             self.core()
                 .orchestration_cas_records(&writer, updates)
                 .map_err(RuntimeError::before_effect)?;
+            let draft = ActivityDraft {
+                step_digest: Some(candidate_digest.clone()),
+                detail: json!({"passed": passed, "gate_step_count": steps_run.len()}),
+                ..ActivityDraft::default()
+            };
+            let _ = self.append_activity(
+                ctx,
+                &agent.agent_id,
+                AgentActivityKind::StepVersionChanged,
+                "submitted",
+                draft,
+            );
+        }
+        if !passed {
+            let draft = ActivityDraft {
+                step_digest: Some(candidate_digest.clone()),
+                detail: json!({"passed": false, "first_failure_step": first_failure.as_ref().map(|f| f.step)}),
+                ..ActivityDraft::default()
+            };
+            let _ = self.append_activity(
+                ctx,
+                &agent.agent_id,
+                AgentActivityKind::StepGateRefused,
+                "refused",
+                draft,
+            );
         }
         Ok(outcome(
             ctx,
@@ -1408,7 +2306,7 @@ pub(crate) async fn dispatch(
         "list_agents" => {
             let input: PageInput = parse(args)?;
             let rows = controller.page(&scope, "agent:", &input)?;
-            let mut records = Vec::new();
+            let mut agents = Vec::new();
             let mut seen = BTreeSet::new();
             for (key, record) in &rows {
                 let id = key.strip_prefix("agent:").unwrap_or(key);
@@ -1416,18 +2314,11 @@ pub(crate) async fn dispatch(
                     .map_err(|e| RuntimeError::before_effect(e.into()))?;
                 agent.validate().map_err(RuntimeError::before_effect)?;
                 seen.insert(id.to_owned());
-                records.push(RecordOutput::available(
-                    serde_json::to_value(&agent).map_err(|e| RuntimeError::before_effect(e.into()))?,
-                    record.revision,
-                ));
+                agents.push(AgentController::agent_summary(&agent));
             }
             for (agent, _) in builtin_agents() {
                 if !seen.contains(&agent.agent_id) {
-                    records.push(RecordOutput::available(
-                        serde_json::to_value(&agent)
-                            .map_err(|e| RuntimeError::before_effect(e.into()))?,
-                        agent.revision,
-                    ));
+                    agents.push(AgentController::agent_summary(&agent));
                 }
             }
             let truncated = rows.len() == usize::from(input.limit);
@@ -1438,11 +2329,11 @@ pub(crate) async fn dispatch(
             };
             Ok(outcome(
                 ctx,
-                serde_json::to_value(RecordPage {
-                    records,
+                serde_json::to_value(AgentPage {
+                    agents,
                     next_after,
                     truncated,
-                    outcome: Some(MethodOutcome::Available),
+                    outcome: MethodOutcome::Available,
                     reason: None,
                 })
                 .map_err(|e| RuntimeError::before_effect(e.into()))?,
@@ -1452,11 +2343,11 @@ pub(crate) async fn dispatch(
             let input: IdInput = parse(args)?;
             input.validate().map_err(RuntimeError::before_effect)?;
             let output = match controller.load_agent(&scope, &input.id)? {
-                Some(agent) => RecordOutput::available(
-                    serde_json::to_value(&agent).map_err(|e| RuntimeError::before_effect(e.into()))?,
-                    agent.revision,
-                ),
-                None => RecordOutput::not_found("agent not found"),
+                Some(agent) => {
+                    let view = controller.agent_view(&scope, &agent)?;
+                    AgentOutput::available(view, agent.revision)
+                }
+                None => AgentOutput::not_found("agent not found"),
             };
             Ok(outcome(
                 ctx,
@@ -1467,24 +2358,23 @@ pub(crate) async fn dispatch(
             let input: ComponentInput = parse(args)?;
             input.validate().map_err(RuntimeError::before_effect)?;
             let output = match controller.owner_of(&scope, &input.component_id)? {
-                Some(agent_id) => {
-                    let record = controller.load_agent_record_envelope(&scope, &agent_id)?;
-                    RecordOutput::available(
-                        json!({
-                            "component_id": input.component_id,
-                            "agent_id": agent_id,
-                            "owner": record.map(|r| r.value),
-                        }),
-                        record.map(|r| r.revision).unwrap_or(1),
-                    )
-                }
+                Some(agent_id) => match controller.load_agent(&scope, &agent_id)? {
+                    Some(agent) => {
+                        let view = controller.agent_view(&scope, &agent)?;
+                        AgentOutput::available(view, agent.revision)
+                    }
+                    None => AgentOutput::not_found("owner agent record not found"),
+                },
                 None if input.component_id == "malkovich" || input.component_id == "researcher" => {
-                    RecordOutput::available(
-                        json!({"component_id": input.component_id, "agent_id": input.component_id}),
-                        1,
-                    )
+                    match controller.load_agent(&scope, &input.component_id)? {
+                        Some(agent) => {
+                            let view = controller.agent_view(&scope, &agent)?;
+                            AgentOutput::available(view, agent.revision)
+                        }
+                        None => AgentOutput::not_found("agent not found"),
+                    }
                 }
-                None => RecordOutput::not_found("component has no owner"),
+                None => AgentOutput::not_found("component has no owner"),
             };
             Ok(outcome(
                 ctx,
@@ -1526,29 +2416,25 @@ pub(crate) async fn dispatch(
         "list_workstacks" => {
             let input: PageInput = parse(args)?;
             let rows = controller.page(&scope, "workstack:", &input)?;
-            let mut records = Vec::new();
+            let mut workstacks = Vec::new();
             for (_, record) in &rows {
                 let ws: WorkstackRecord = serde_json::from_value(record.value.clone())
                     .map_err(|e| RuntimeError::before_effect(e.into()))?;
                 ws.validate().map_err(RuntimeError::before_effect)?;
-                records.push(RecordOutput::available(
-                    serde_json::to_value(controller.summarize(&ws))
-                        .map_err(|e| RuntimeError::before_effect(e.into()))?,
-                    record.revision,
-                ));
+                workstacks.push(controller.summarize(&ws));
             }
             let truncated = rows.len() == usize::from(input.limit);
             Ok(outcome(
                 ctx,
-                serde_json::to_value(RecordPage {
-                    records,
+                serde_json::to_value(WorkstackPage {
+                    workstacks,
                     next_after: if truncated {
                         rows.last().map(|(key, _)| key.clone())
                     } else {
                         None
                     },
                     truncated,
-                    outcome: Some(MethodOutcome::Available),
+                    outcome: MethodOutcome::Available,
                     reason: None,
                 })
                 .map_err(|e| RuntimeError::before_effect(e.into()))?,
@@ -1568,7 +2454,7 @@ pub(crate) async fn dispatch(
         "correct_agent" => correct_agent(ctx, &controller, &scope, parse(args)?).await,
         "list_execution_roles" => {
             let input: PageInput = parse(args)?;
-            let page = controller.list_definitions(&scope, "role", &input)?;
+            let page = controller.list_role_views(&scope, &input)?;
             Ok(outcome(
                 ctx,
                 serde_json::to_value(page).map_err(|e| RuntimeError::before_effect(e.into()))?,
@@ -1577,7 +2463,20 @@ pub(crate) async fn dispatch(
         "get_execution_role" => {
             let input: IdInput = parse(args)?;
             input.validate().map_err(RuntimeError::before_effect)?;
-            let output = controller.get_definition(&scope, "role", &input.id)?;
+            let output = match controller.load_role_view(&scope, &input.id)? {
+                Some((view, revision)) => ExecutionRoleOutput {
+                    outcome: MethodOutcome::Available,
+                    role: Some(view),
+                    revision: Some(revision),
+                    reason: None,
+                },
+                None => ExecutionRoleOutput {
+                    outcome: MethodOutcome::NotFound,
+                    role: None,
+                    revision: None,
+                    reason: Some("execution role not found".into()),
+                },
+            };
             Ok(outcome(
                 ctx,
                 serde_json::to_value(output).map_err(|e| RuntimeError::before_effect(e.into()))?,
@@ -1585,7 +2484,7 @@ pub(crate) async fn dispatch(
         }
         "list_utility_policies" => {
             let input: PageInput = parse(args)?;
-            let page = controller.list_definitions(&scope, "policy", &input)?;
+            let page = controller.list_policy_views(&scope, &input)?;
             Ok(outcome(
                 ctx,
                 serde_json::to_value(page).map_err(|e| RuntimeError::before_effect(e.into()))?,
@@ -1594,7 +2493,20 @@ pub(crate) async fn dispatch(
         "get_utility_policy" => {
             let input: IdInput = parse(args)?;
             input.validate().map_err(RuntimeError::before_effect)?;
-            let output = controller.get_definition(&scope, "policy", &input.id)?;
+            let output = match controller.load_policy_view(&scope, &input.id)? {
+                Some((view, revision)) => UtilityPolicyOutput {
+                    outcome: MethodOutcome::Available,
+                    policy: Some(view),
+                    revision: Some(revision),
+                    reason: None,
+                },
+                None => UtilityPolicyOutput {
+                    outcome: MethodOutcome::NotFound,
+                    policy: None,
+                    revision: None,
+                    reason: Some("utility policy not found".into()),
+                },
+            };
             Ok(outcome(
                 ctx,
                 serde_json::to_value(output).map_err(|e| RuntimeError::before_effect(e.into()))?,
@@ -1616,37 +2528,43 @@ pub(crate) async fn dispatch(
         "list_pending_checkpoints" => {
             let input: PageInput = parse(args)?;
             let rows = controller.page(&scope, "checkpoint:", &input)?;
-            let mut records = Vec::new();
+            let mut checkpoints = Vec::new();
             for (_, record) in &rows {
                 let checkpoint: PendingCheckpointRecord = serde_json::from_value(record.value.clone())
                     .map_err(|e| RuntimeError::before_effect(e.into()))?;
                 checkpoint.validate().map_err(RuntimeError::before_effect)?;
                 if !checkpoint.consumed {
-                    records.push(RecordOutput::available(
-                        serde_json::to_value(&checkpoint)
-                            .map_err(|e| RuntimeError::before_effect(e.into()))?,
-                        record.revision,
-                    ));
+                    checkpoints.push(checkpoint);
                 }
             }
             let truncated = rows.len() == usize::from(input.limit);
             Ok(outcome(
                 ctx,
-                serde_json::to_value(RecordPage {
-                    records,
+                serde_json::to_value(PendingCheckpointPage {
+                    checkpoints,
                     next_after: if truncated {
                         rows.last().map(|(key, _)| key.clone())
                     } else {
                         None
                     },
                     truncated,
-                    outcome: Some(MethodOutcome::Available),
+                    outcome: MethodOutcome::Available,
                     reason: None,
                 })
                 .map_err(|e| RuntimeError::before_effect(e.into()))?,
             ))
         }
         "resume_checkpoint" => resume_checkpoint(ctx, &controller, &scope, parse(args)?),
+        "list_agent_activity" => {
+            let input: AgentActivityListInput = parse(args)?;
+            input.validate().map_err(RuntimeError::before_effect)?;
+            activity_list(ctx, &controller, &input)
+        }
+        "get_agent_activity" => {
+            let input: AgentActivityIdInput = parse(args)?;
+            input.validate().map_err(RuntimeError::before_effect)?;
+            activity_get(ctx, &controller, &input)
+        }
         other => Err(RuntimeError::unsupported_before_effect(format!(
             "unknown agents method {other}"
         ))),
@@ -1742,16 +2660,22 @@ async fn submit_request(
     if !lead.accepts_new_messages() {
         return Ok(outcome(
             ctx,
-            serde_json::to_value(RecordOutput::refused("lead agent is disabled, retired or unavailable"))
-                .map_err(|e| RuntimeError::before_effect(e.into()))?,
+            serde_json::to_value(synthetic_summary(
+                ctx,
+                "lead agent is disabled, retired or unavailable",
+                MethodOutcome::Refused,
+            ))
+            .map_err(|e| RuntimeError::before_effect(e.into()))?,
         ));
     }
     if let Some(component) = &input.component_id {
         if !lead.components.iter().any(|c| c == component) {
             return Ok(outcome(
                 ctx,
-                serde_json::to_value(RecordOutput::needs_review(
+                serde_json::to_value(synthetic_summary(
+                    ctx,
                     "named component has no owning lead agent",
+                    MethodOutcome::NeedsReview,
                 ))
                 .map_err(|e| RuntimeError::before_effect(e.into()))?,
             ));
@@ -1874,6 +2798,22 @@ async fn submit_request(
         .core()
         .orchestration_cas_records(&writer, updates)
         .map_err(RuntimeError::before_effect)?;
+    for (kind, status) in [
+        (AgentActivityKind::RequestAccepted, "accepted"),
+        (AgentActivityKind::WorkstackCreated, "led"),
+        (AgentActivityKind::MessageQueued, "unread"),
+    ] {
+        let draft = ActivityDraft {
+            workstack_id: Some(workstack_id.clone()),
+            message_id: Some(message.message_id.clone()),
+            step_digest: lead_agent.step_digest.clone(),
+            detail: json!({"component_id": input.component_id.clone(), "lead_agent_id": lead.agent_id.clone()}),
+            ..ActivityDraft::default()
+        };
+        if let Err(error) = controller.append_activity(ctx, &lead.agent_id, kind, status, draft) {
+            tracing::warn!(agent_id = %lead.agent_id, %error, "agent activity append failed");
+        }
+    }
     let committed = controller
         .load_workstack(scope, &workstack_id)?
         .map(|(ws, _)| ws)
@@ -1908,22 +2848,34 @@ async fn workstack_transition(
     let Some((mut ws, _)) = controller.load_workstack(scope, &input.id)? else {
         return Ok(outcome(
             ctx,
-            serde_json::to_value(RecordOutput::not_found("workstack not found"))
-                .map_err(|e| RuntimeError::before_effect(e.into()))?,
+            serde_json::to_value(synthetic_summary(
+                ctx,
+                "workstack not found",
+                MethodOutcome::NotFound,
+            ))
+            .map_err(|e| RuntimeError::before_effect(e.into()))?,
         ));
     };
     if ws.revision != input.expected_revision {
         return Ok(outcome(
             ctx,
-            serde_json::to_value(RecordOutput::refused("workstack revision conflict"))
-                .map_err(|e| RuntimeError::before_effect(e.into()))?,
+            serde_json::to_value(synthetic_summary(
+                ctx,
+                "workstack revision conflict",
+                MethodOutcome::Refused,
+            ))
+            .map_err(|e| RuntimeError::before_effect(e.into()))?,
         ));
     }
     if ws.is_terminal() && method != "cancel_workstack" {
         return Ok(outcome(
             ctx,
-            serde_json::to_value(RecordOutput::refused("workstack is terminal"))
-                .map_err(|e| RuntimeError::before_effect(e.into()))?,
+            serde_json::to_value(synthetic_summary(
+                ctx,
+                "workstack is terminal",
+                MethodOutcome::Refused,
+            ))
+            .map_err(|e| RuntimeError::before_effect(e.into()))?,
         ));
     }
     ws.lifecycle = match method {
@@ -1953,6 +2905,20 @@ async fn workstack_transition(
             serde_json::to_value(&ws).map_err(|e| RuntimeError::before_effect(e.into()))?,
         )
         .map_err(RuntimeError::before_effect)?;
+    if let Some(agent_id) = ws.lead_agent_id.as_deref() {
+        let draft = ActivityDraft {
+            workstack_id: Some(ws.workstack_id.clone()),
+            detail: json!({"method": method, "lifecycle": ws.lifecycle.as_str()}),
+            ..ActivityDraft::default()
+        };
+        let _ = controller.append_activity(
+            ctx,
+            agent_id,
+            AgentActivityKind::WorkstackStateChanged,
+            ws.lifecycle.as_str(),
+            draft,
+        );
+    }
     Ok(outcome(
         ctx,
         serde_json::to_value(controller.summarize(&ws))
@@ -1970,7 +2936,7 @@ async fn add_notes(
     let Some(record) = controller.load_agent_record_envelope(scope, &input.agent_id)? else {
         return Ok(outcome(
             ctx,
-            serde_json::to_value(RecordOutput::not_found("agent not found"))
+            serde_json::to_value(AgentOutput::not_found("agent not found"))
                 .map_err(|e| RuntimeError::before_effect(e.into()))?,
         ));
     };
@@ -2005,13 +2971,22 @@ async fn add_notes(
             serde_json::to_value(&agent).map_err(|e| RuntimeError::before_effect(e.into()))?,
         )
         .map_err(RuntimeError::before_effect)?;
+    let draft = ActivityDraft {
+        detail: json!({"note_count": agent.notes.len(), "notes_revision": agent.notes_revision}),
+        ..ActivityDraft::default()
+    };
+    let _ = controller.append_activity(
+        ctx,
+        &agent.agent_id,
+        AgentActivityKind::StudyNoteAdded,
+        "committed",
+        draft,
+    );
+    let view = controller.agent_view(scope, &agent)?;
     Ok(outcome(
         ctx,
-        serde_json::to_value(RecordOutput::available(
-            serde_json::to_value(&agent).map_err(|e| RuntimeError::before_effect(e.into()))?,
-            agent.revision,
-        ))
-        .map_err(|e| RuntimeError::before_effect(e.into()))?,
+        serde_json::to_value(AgentOutput::available(view, agent.revision))
+            .map_err(|e| RuntimeError::before_effect(e.into()))?,
     ))
 }
 
@@ -2026,7 +3001,7 @@ async fn set_step_goals(
     let Some(agent_id) = input.agent_id.clone() else {
         return Ok(outcome(
             ctx,
-            serde_json::to_value(RecordOutput::needs_review(
+            serde_json::to_value(AgentOutput::needs_review(
                 "set_step_goals requires an explicit agent_id in this profile",
             ))
             .map_err(|e| RuntimeError::before_effect(e.into()))?,
@@ -2035,7 +3010,7 @@ async fn set_step_goals(
     let Some(record) = controller.load_agent_record_envelope(scope, &agent_id)? else {
         return Ok(outcome(
             ctx,
-            serde_json::to_value(RecordOutput::not_found("agent not found"))
+            serde_json::to_value(AgentOutput::not_found("agent not found"))
                 .map_err(|e| RuntimeError::before_effect(e.into()))?,
         ));
     };
@@ -2059,13 +3034,22 @@ async fn set_step_goals(
             serde_json::to_value(&agent).map_err(|e| RuntimeError::before_effect(e.into()))?,
         )
         .map_err(RuntimeError::before_effect)?;
+    let draft = ActivityDraft {
+        detail: json!({"kind": "step_goals", "digest": digest}),
+        ..ActivityDraft::default()
+    };
+    let _ = controller.append_activity(
+        ctx,
+        &agent.agent_id,
+        AgentActivityKind::Other,
+        "goals_set",
+        draft,
+    );
+    let view = controller.agent_view(scope, &agent)?;
     Ok(outcome(
         ctx,
-        serde_json::to_value(RecordOutput::available(
-            serde_json::to_value(&agent).map_err(|e| RuntimeError::before_effect(e.into()))?,
-            agent.revision,
-        ))
-        .map_err(|e| RuntimeError::before_effect(e.into()))?,
+        serde_json::to_value(AgentOutput::available(view, agent.revision))
+            .map_err(|e| RuntimeError::before_effect(e.into()))?,
     ))
 }
 
@@ -2081,7 +3065,7 @@ async fn agent_status_transition(
     let Some(record) = controller.load_agent_record_envelope(scope, &input.id)? else {
         return Ok(outcome(
             ctx,
-            serde_json::to_value(RecordOutput::not_found("agent not found"))
+            serde_json::to_value(AgentOutput::not_found("agent not found"))
                 .map_err(|e| RuntimeError::before_effect(e.into()))?,
         ));
     };
@@ -2090,7 +3074,7 @@ async fn agent_status_transition(
     if agent.revision != input.expected_revision {
         return Ok(outcome(
             ctx,
-            serde_json::to_value(RecordOutput::refused("agent revision conflict"))
+            serde_json::to_value(AgentOutput::refused("agent revision conflict"))
                 .map_err(|e| RuntimeError::before_effect(e.into()))?,
         ));
     }
@@ -2123,13 +3107,21 @@ async fn agent_status_transition(
             serde_json::to_value(&agent).map_err(|e| RuntimeError::before_effect(e.into()))?,
         )
         .map_err(RuntimeError::before_effect)?;
+    let (kind, status) = match method {
+        "hold_agent" => (AgentActivityKind::Held, "held"),
+        "release_agent" => (AgentActivityKind::Released, "released"),
+        _ => (AgentActivityKind::Disabled, "disabled"),
+    };
+    let draft = ActivityDraft {
+        detail: json!({"status": agent.status.as_str(), "held_version": agent.held_version}),
+        ..ActivityDraft::default()
+    };
+    let _ = controller.append_activity(ctx, &agent.agent_id, kind, status, draft);
+    let view = controller.agent_view(scope, &agent)?;
     Ok(outcome(
         ctx,
-        serde_json::to_value(RecordOutput::available(
-            serde_json::to_value(&agent).map_err(|e| RuntimeError::before_effect(e.into()))?,
-            agent.revision,
-        ))
-        .map_err(|e| RuntimeError::before_effect(e.into()))?,
+        serde_json::to_value(AgentOutput::available(view, agent.revision))
+            .map_err(|e| RuntimeError::before_effect(e.into()))?,
     ))
 }
 
@@ -2144,7 +3136,7 @@ async fn correct_agent(
     let Some(record) = controller.load_agent_record_envelope(scope, &input.agent_id)? else {
         return Ok(outcome(
             ctx,
-            serde_json::to_value(RecordOutput::not_found("agent not found"))
+            serde_json::to_value(AgentOutput::not_found("agent not found"))
                 .map_err(|e| RuntimeError::before_effect(e.into()))?,
         ));
     };
@@ -2153,7 +3145,7 @@ async fn correct_agent(
     if agent.revision != input.expected_revision {
         return Ok(outcome(
             ctx,
-            serde_json::to_value(RecordOutput::refused("agent revision conflict"))
+            serde_json::to_value(AgentOutput::refused("agent revision conflict"))
                 .map_err(|e| RuntimeError::before_effect(e.into()))?,
         ));
     }
@@ -2243,13 +3235,22 @@ async fn correct_agent(
             ],
         )
         .map_err(RuntimeError::before_effect)?;
+    let draft = ActivityDraft {
+        detail: json!({"definition_version": next_version, "reason_present": !input.reason.is_empty()}),
+        ..ActivityDraft::default()
+    };
+    let _ = controller.append_activity(
+        ctx,
+        &agent.agent_id,
+        AgentActivityKind::DefinitionVersionChanged,
+        "corrected",
+        draft,
+    );
+    let view = controller.agent_view(scope, &agent)?;
     Ok(outcome(
         ctx,
-        serde_json::to_value(RecordOutput::available(
-            serde_json::to_value(&agent).map_err(|e| RuntimeError::before_effect(e.into()))?,
-            agent.revision,
-        ))
-        .map_err(|e| RuntimeError::before_effect(e.into()))?,
+        serde_json::to_value(AgentOutput::available(view, agent.revision))
+            .map_err(|e| RuntimeError::before_effect(e.into()))?,
     ))
 }
 
@@ -2334,8 +3335,12 @@ fn resume_checkpoint(
     let Some(record) = record else {
         return Ok(outcome(
             ctx,
-            serde_json::to_value(RecordOutput::not_found("checkpoint not found"))
-                .map_err(|e| RuntimeError::before_effect(e.into()))?,
+            serde_json::to_value(synthetic_summary(
+                ctx,
+                "checkpoint not found",
+                MethodOutcome::NotFound,
+            ))
+            .map_err(|e| RuntimeError::before_effect(e.into()))?,
         ));
     };
     let checkpoint: PendingCheckpointRecord = serde_json::from_value(record.value.clone())
@@ -2347,8 +3352,10 @@ fn resume_checkpoint(
     {
         return Ok(outcome(
             ctx,
-            serde_json::to_value(RecordOutput::refused(
+            serde_json::to_value(synthetic_summary(
+                ctx,
                 "checkpoint is consumed, stale or lacks its approver binding",
+                MethodOutcome::Refused,
             ))
             .map_err(|e| RuntimeError::before_effect(e.into()))?,
         ));
@@ -2368,12 +3375,169 @@ fn resume_checkpoint(
                 .map_err(|e| RuntimeError::before_effect(e.into()))?,
         )
         .map_err(RuntimeError::before_effect)?;
+    let summary = match controller.load_workstack(scope, &consumed.run_id)? {
+        Some((ws, _)) => controller.summarize(&ws),
+        None => synthetic_summary(
+            ctx,
+            "checkpoint consumed; owning workstack is unavailable",
+            MethodOutcome::NeedsReview,
+        ),
+    };
     Ok(outcome(
         ctx,
-        serde_json::to_value(RecordOutput::available(
-            json!({"checkpoint": consumed, "decision": input.decision, "response": input.response}),
-            input.expected_revision + 1,
-        ))
-        .map_err(|e| RuntimeError::before_effect(e.into()))?,
+        serde_json::to_value(summary).map_err(|e| RuntimeError::before_effect(e.into()))?,
+    ))
+}
+
+fn synthetic_summary(
+    ctx: &BackendContext<'_>,
+    reason: &str,
+    outcome: MethodOutcome,
+) -> RunSummary {
+    RunSummary {
+        workstack_id: String::new(),
+        root_id: String::new(),
+        requestor_principal_id: ctx.caller.principal_id.clone(),
+        requestor_session_id: ctx.caller.session_id.clone(),
+        lead_agent_id: None,
+        lifecycle: WorkstackLifecycle::OutcomeUnknown,
+        agents_asked: Vec::new(),
+        phases: Vec::new(),
+        budget: RunBudget {
+            max_context_bytes: 1,
+            reserved_output_bytes: 0,
+            reserved_tool_bytes: 0,
+            max_output_tokens: 1,
+            max_cost_microunits: 1,
+            max_tool_calls: 1,
+            max_transitions: 1,
+            deadline_unix_ms: now_ms(),
+        },
+        evidence: Vec::new(),
+        result: None,
+        revision: 1,
+        created_at_unix_ms: now_ms(),
+        updated_at_unix_ms: now_ms(),
+        pending_reasons: vec![reason.to_owned()],
+        outcome: Some(outcome),
+        reason: Some(reason.to_owned()),
+    }
+}
+
+fn activity_list(
+    ctx: &BackendContext<'_>,
+    controller: &AgentController<'_>,
+    input: &AgentActivityListInput,
+) -> Result<BackendOutcome, RuntimeError> {
+    let scope = AgentController::activity_scope(ctx.caller);
+    let store = ctx.runtime.chat().episode_store();
+    let cozo = store.list_agent_activity(
+        &scope,
+        &input.agent_id,
+        input.after_sequence,
+        usize::from(input.limit),
+    );
+    let (mut activities, source) = match cozo {
+        Ok(rows) if !rows.is_empty() => (
+            rows.into_iter()
+                .map(AgentController::activity_from_row)
+                .collect::<Vec<_>>(),
+            "cozo",
+        ),
+        Ok(_) => (Vec::new(), "empty"),
+        Err(error) => {
+            tracing::warn!(agent_id = %input.agent_id, %error, "Cozo agent activity read failed; using core");
+            (Vec::new(), "error")
+        }
+    };
+    if activities.is_empty() {
+        let private = ctx.caller.private_scope();
+        let prefix = format!("agent_activity:{}:", input.agent_id);
+        let after_key = input
+            .after_sequence
+            .map(|sequence| agent_activity_key(&input.agent_id, sequence));
+        let rows = controller
+            .core()
+            .orchestration_list(
+                &private,
+                AGENT_DOMAIN,
+                &prefix,
+                after_key.as_deref(),
+                usize::from(input.limit),
+            )
+            .map_err(RuntimeError::before_effect)?;
+        activities = rows
+            .into_iter()
+            .filter_map(|(_, record)| {
+                serde_json::from_value::<AgentActivityRecord>(record.value).ok()
+            })
+            .collect();
+    }
+    activities.sort_by_key(|a| a.sequence);
+    let truncated = activities.len() == usize::from(input.limit);
+    let next_after = if truncated {
+        activities.last().map(|a| a.sequence)
+    } else {
+        None
+    };
+    let page = AgentActivityPage {
+        activities,
+        next_after,
+        truncated,
+        outcome: MethodOutcome::Available,
+        reason: if source == "error" {
+            Some("Cozo mirror unavailable; served from authoritative core records".into())
+        } else {
+            None
+        },
+    };
+    Ok(outcome(
+        ctx,
+        serde_json::to_value(page).map_err(|e| RuntimeError::before_effect(e.into()))?,
+    ))
+}
+
+fn activity_get(
+    ctx: &BackendContext<'_>,
+    controller: &AgentController<'_>,
+    input: &AgentActivityIdInput,
+) -> Result<BackendOutcome, RuntimeError> {
+    let scope = AgentController::activity_scope(ctx.caller);
+    let store = ctx.runtime.chat().episode_store();
+    let mut activity = match store.get_agent_activity(&scope, &input.agent_id, input.sequence) {
+        Ok(Some(row)) => Some(AgentController::activity_from_row(row)),
+        Ok(None) => None,
+        Err(error) => {
+            tracing::warn!(agent_id = %input.agent_id, %error, "Cozo agent activity lookup failed; using core");
+            None
+        }
+    };
+    if activity.is_none() {
+        let private = ctx.caller.private_scope();
+        activity = controller
+            .core()
+            .orchestration_get(
+                &private,
+                AGENT_DOMAIN,
+                &agent_activity_key(&input.agent_id, input.sequence),
+            )
+            .map_err(RuntimeError::before_effect)?
+            .and_then(|record| serde_json::from_value(record.value).ok());
+    }
+    let output = match activity {
+        Some(activity) => AgentActivityOutput {
+            outcome: MethodOutcome::Available,
+            activity: Some(activity),
+            reason: None,
+        },
+        None => AgentActivityOutput {
+            outcome: MethodOutcome::NotFound,
+            activity: None,
+            reason: Some("agent activity record not found".into()),
+        },
+    };
+    Ok(outcome(
+        ctx,
+        serde_json::to_value(output).map_err(|e| RuntimeError::before_effect(e.into()))?,
     ))
 }
