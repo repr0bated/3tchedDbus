@@ -121,7 +121,10 @@ It starts the tunnel if needed, signs in at the Decoy, then calls
 own sled record must name Gnoppix and carry the session the Decoy derived from
 the key. Otherwise nothing opens. It holds no password, SID1 or session ID.
 
-The screen travels over the workspace's existing authenticated WebSocket, not
-VNC, RDP or gRPC, and opening it still needs the identity's desktop grants.
+The screen travels in the workspace's streaming HTTPS chat response, and replies
+return as HTTPS POSTs. It is not a WebSocket, VNC, RDP or gRPC. The client reaches
+the host over WireGuard; the host passes the still-encrypted connection into the
+container as the 3tchedFS stream `browser_carrier/browser_tls`, so the container
+needs no network address. Opening it still needs the identity's desktop grants.
 Chrome, Chromium, Brave or Edge gives an app window; otherwise the default
 browser opens. `--check` reports the tunnel without signing in.
