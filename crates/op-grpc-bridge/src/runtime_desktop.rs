@@ -213,8 +213,8 @@ fn state_of(policy: Option<&DesktopPolicy>, attached: bool) -> BrowserDesktopSta
         DesktopPhase::StopPending
     } else {
         match policy.generation {
+            Some(_) if attached => DesktopPhase::Attached,
             Some(DesktopGeneration::Starting(_)) => DesktopPhase::Starting,
-            Some(DesktopGeneration::Running(_)) if attached => DesktopPhase::Attached,
             Some(DesktopGeneration::Running(_)) => DesktopPhase::Running,
             None => DesktopPhase::Inactive,
         }
@@ -364,6 +364,7 @@ impl Open {
         let result = tokio::time::timeout(PREPARE, self.exchange(ctx)).await
             .unwrap_or(Err(DesktopRefusal::Unavailable));
         let (session, disposition) = result.map_err(|reason| {
+            tracing::warn!(?reason, submitted = self.submitted, "desktop preparation refused");
             self.binding.refuse(reason);
             if self.submitted {
                 RuntimeError::unknown(anyhow::anyhow!("desktop job outcome unknown"))
@@ -375,7 +376,7 @@ impl Open {
         let access = if session.rights.control { DesktopAccess::ControlPermitted } else { DesktopAccess::View };
         let (complete, tracked) = oneshot::channel();
         self.completion = Some(complete);
-        tokio::spawn(session.monitor(tracked));
+        tokio::spawn(session.monitor(tracked, disposition));
         Ok(BackendOutcome {
             result: serde_json::to_value(OpenDesktopOutput { disposition, access })?,
             state: BackendStateUpdate::Replace(serde_json::to_value(state)?),
@@ -446,6 +447,17 @@ impl Open {
                     match session.policy.generation.as_ref() {
                         None => session.observe(running).await?,
                         Some(current) if current == &running => {}
+                        Some(DesktopGeneration::Starting(_)) => {
+                            // A lost confirmation can leave a start charged even
+                            // after XFCE is live. Existing is a fresh guest proof
+                            // for this viewer only. It cannot settle the old job,
+                            // authorize another start or establish a logout target.
+                            let init = session.binding.host_init().map_err(|_| DesktopRefusal::Unavailable)?;
+                            if session.policy.host_init.as_ref() != Some(&init) {
+                                return Err(DesktopRefusal::Unavailable);
+                            }
+                            tracing::info!("verified existing desktop with an outstanding start");
+                        }
                         _ => return Err(DesktopRefusal::Unavailable),
                     }
                     Some(OpenDisposition::Existing)
@@ -557,7 +569,7 @@ impl Session {
         }
     }
 
-    async fn activate(&mut self, tracked: oneshot::Receiver<()>) -> Admission<()> {
+    async fn activate(&mut self, tracked: oneshot::Receiver<()>, disposition: OpenDisposition) -> Admission<()> {
         let binding = self.binding.clone();
         // Keep the original bound while the host completes the tracker and
         // checks receipt disclosure. The door cannot confirm during this work.
@@ -575,7 +587,7 @@ impl Session {
             self.refresh().await?;
             let control = self.rights.control;
             self.decide(|binding| binding.activate(control).is_ok())?;
-            if matches!(self.policy.generation, Some(DesktopGeneration::Running(_))) {
+            if disposition == OpenDisposition::Existing {
                 self.publish_attachment().await?;
             }
             Ok(())
@@ -617,7 +629,7 @@ impl Session {
             self.clean().await?;
             let decision = match request.command {
                 DesktopCommand::Ready { job, generation }
-                    if matches_job(self.policy.generation.as_ref(), job) =>
+                    if self.attached_state.is_none() && matches_job(self.policy.generation.as_ref(), job) =>
                 {
                     self.ready = Some(generation);
                     self.observe(DesktopGeneration::Running(generation.to_string())).await?;
@@ -632,9 +644,7 @@ impl Session {
                     }
                     DesktopDecision::Allowed
                 }
-                DesktopCommand::Check(right, revision)
-                    if matches!(self.policy.generation, Some(DesktopGeneration::Running(_))) =>
-                {
+                DesktopCommand::Check(right, revision) if self.attached_state.is_some() => {
                     let current = self.binding.status();
                     if permits(current.phase, self.rights, right, current.revision, revision) {
                         DesktopDecision::Allowed
@@ -662,7 +672,7 @@ impl Session {
         }
     }
 
-    async fn monitor(mut self, tracked: oneshot::Receiver<()>) {
+    async fn monitor(mut self, tracked: oneshot::Receiver<()>, disposition: OpenDisposition) {
         let guard = CloseGuard(self.binding.clone());
         let mut revoked = self.claim.revocation();
         if !*revoked.borrow() {
@@ -671,7 +681,7 @@ impl Session {
                 _ = revoked.changed() => {}
                 _ = guard.0.closed() => {}
                 _ = async {
-                    match self.activate(tracked).await {
+                    match self.activate(tracked, disposition).await {
                         Ok(()) => { let _ = self.active().await; }
                         Err(reason) => tracing::warn!(?reason, "desktop activation did not finish"),
                     }
