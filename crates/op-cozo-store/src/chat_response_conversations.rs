@@ -186,6 +186,16 @@ fn principal_params(principal_id: &str) -> Params {
     BTreeMap::from([("principal".into(), DataValue::Str(principal_id.into()))])
 }
 
+fn exchange_params(principal: &str, chat: &str, operation: &str) -> std::result::Result<Params, CozoError> {
+    validate_principal(principal)?;
+    validate_id(chat)?;
+    validate_id(operation)?;
+    let mut args = principal_params(principal);
+    args.insert("chat".into(), marker_string(chat));
+    args.insert("operation".into(), marker_string(operation));
+    Ok(args)
+}
+
 fn as_u64(value: &DataValue) -> std::result::Result<u64, CozoError> {
     match value {
         DataValue::Num(Num::Int(value)) if *value >= 0 => Ok(*value as u64),
@@ -535,6 +545,7 @@ impl CozoGraphShuttle {
                 principal_id: String, turn_id: String
                 => conversation_id: String, turn_index: Int
             }"#,
+            ":create chat_sdk_exchanges {principal_id: String, chat_id: String, operation_id: String}",
         ] {
             if let Err(error) =
                 self.db
@@ -591,6 +602,7 @@ impl CozoGraphShuttle {
             "?[principal_id, conversation_id, turn_count, head_turn_hash, revision, conversation_json] := *chat_response_conversations{principal_id, conversation_id, turn_count, head_turn_hash, revision, conversation_json} :limit 0",
             "?[principal_id, conversation_id, turn_index, turn_id, prev_turn_hash, turn_hash, content_hash, revision, turn_json, vectorized_at, cleared_at] := *chat_response_turns{principal_id, conversation_id, turn_index, turn_id, prev_turn_hash, turn_hash, content_hash, revision, turn_json, vectorized_at, cleared_at} :limit 0",
             "?[principal_id, turn_id, conversation_id, turn_index] := *chat_response_turn_ids{principal_id, turn_id, conversation_id, turn_index} :limit 0",
+            "?[principal_id, chat_id, operation_id] := *chat_sdk_exchanges{principal_id, chat_id, operation_id} :limit 0",
         ] {
             self.db
                 .run_script(probe, BTreeMap::new(), ScriptMutability::Immutable)
@@ -819,6 +831,51 @@ impl CozoGraphShuttle {
         let row = get_conversation(&tx, principal_id, conversation_id)?;
         commit_checked(&tx)?;
         Ok(row)
+    }
+
+    /// Reserve one exchange before dispatch. Completed exchanges keep their
+    /// slot. The tracker gives each admitted operation a unique ID.
+    pub fn reserve_chat_exchange(
+        &self, principal: &str, chat: &str, operation: &str, limit: u32,
+    ) -> std::result::Result<bool, CozoError> {
+        let args = exchange_params(principal, chat, operation)?;
+        let _guard = self.episode_transaction.lock().map_err(|_| error("chat owner is poisoned"))?;
+        self.runtime_document_preflight()?;
+        let tx = self.db.multi_transaction(true);
+        let counted = tx.run_script(
+            "?[count(operation_id)] := *chat_sdk_exchanges{principal_id: $principal, chat_id: $chat, operation_id}",
+            args.clone(),
+        ).map_err(|err| error(&format!("count chat exchanges: {err}")))?;
+        let count = match counted.rows.as_slice() {
+            [row] if row.len() == 1 => as_u64(&row[0])?,
+            [] => 0,
+            _ => return Err(error("invalid chat exchange count")),
+        };
+        if count >= u64::from(limit) {
+            return Ok(false);
+        }
+        tx.run_script(
+            "?[principal_id, chat_id, operation_id] <- [[$principal, $chat, $operation]] :insert chat_sdk_exchanges {principal_id, chat_id, operation_id}",
+            args,
+        ).map_err(|err| error(&format!("reserve chat exchange: {err}")))?;
+        commit_checked(&tx)?;
+        self.sync_runtime_document_store()?;
+        Ok(true)
+    }
+
+    pub fn release_chat_exchange(
+        &self, principal: &str, chat: &str, operation: &str,
+    ) -> std::result::Result<(), CozoError> {
+        let args = exchange_params(principal, chat, operation)?;
+        let _guard = self.episode_transaction.lock().map_err(|_| error("chat owner is poisoned"))?;
+        self.runtime_document_preflight()?;
+        let tx = self.db.multi_transaction(true);
+        tx.run_script(
+            "?[principal_id, chat_id, operation_id] <- [[$principal, $chat, $operation]] :rm chat_sdk_exchanges {principal_id, chat_id, operation_id}",
+            args,
+        ).map_err(|err| error(&format!("release chat exchange: {err}")))?;
+        commit_checked(&tx)?;
+        self.sync_runtime_document_store()
     }
 
     /// The committed turn for `turn_id` in the principal scope, if any.

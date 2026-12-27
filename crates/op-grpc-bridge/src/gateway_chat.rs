@@ -149,6 +149,19 @@ static HTTP: LazyLock<Result<reqwest::Client, String>> = LazyLock::new(|| {
         .map_err(|error| error.to_string())
 });
 
+/// The operator may limit individual principals. Account across all modes
+/// of the browser chat, independent of the model's rolling context window.
+fn exchange_limit(principal: &str) -> Result<Option<u32>> {
+    let configured = match std::env::var("OP_CHAT_CONVERSATION_EXCHANGE_LIMITS") {
+        Ok(raw) => raw,
+        Err(std::env::VarError::NotPresent) => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let limits: std::collections::BTreeMap<String, std::num::NonZeroU32> =
+        serde_json::from_str(&configured).context("invalid chat conversation exchange limits")?;
+    Ok(limits.get(principal).map(|limit| limit.get()))
+}
+
 /// `chat_sdk.Turn`: one user message to the caller's own agent.
 pub(crate) async fn turn(
     ctx: &BackendContext<'_>,
@@ -193,6 +206,8 @@ pub(crate) async fn turn(
     let mut progress = Progress::default();
     let mut fresh_session = None;
     let mut answering_agent = None;
+    let limit_for_chat = exchange_limit(&ctx.caller.principal_id).map_err(RuntimeError::before_effect)?;
+    let mut reserved = false;
     let end = match target(ctx, &input, chat).await {
         Err(reason) => End::Failed(reason.into()),
         Ok((gateway, agent, session)) => {
@@ -200,12 +215,25 @@ pub(crate) async fn turn(
                 fresh_session = Some((gateway, session.clone()));
             }
             let outcome = match crate::jev::admit(ctx, "user message", &input.message).await {
-                Ok(crate::jev::Verdict::Admit) => {
+                Ok(crate::jev::Verdict::Admit) => 'admitted: {
                     ctx.caller
                         .authority
                         .revalidate()
                         .await
                         .map_err(RuntimeError::before_effect)?;
+                    if let Some(max) = limit_for_chat {
+                        let store = ctx.runtime.chat().conversation_store();
+                        let principal = ctx.caller.principal_id.clone();
+                        let operation = ctx.operation_id.to_string();
+                        reserved = crate::runtime_chat::blocking(move || {
+                            Ok(store.reserve_chat_exchange(&principal, &chat.to_string(), &operation, max)?)
+                        }).await.map_err(RuntimeError::before_effect)?;
+                        if !reserved {
+                            break 'admitted End::Refused(format!(
+                                "This conversation has reached its limit of {max} exchanges. Start a new chat to continue."
+                            ));
+                        }
+                    }
                     live.bind_gateway(&session, &agent);
                     let _exchange = forma::chat(&agent, input.mode, ctx.operation_id);
                     // The gateway receives text, not the browser's mode. Give the
@@ -265,6 +293,14 @@ pub(crate) async fn turn(
         );
     }
     let mut output = progress.finish(end, &live);
+    if reserved && output.status != TurnStatus::Complete {
+        let store = ctx.runtime.chat().conversation_store();
+        let principal = ctx.caller.principal_id.clone();
+        let operation = ctx.operation_id.to_string();
+        crate::runtime_chat::blocking(move || {
+            Ok(store.release_chat_exchange(&principal, &chat.to_string(), &operation)?)
+        }).await.map_err(RuntimeError::unknown)?;
+    }
     // The turn returns what the tracker ran for it: the record of each tracked
     // call and, for a complete answer, the canvas drawn from their results.
     let calls = live.calls();

@@ -90,6 +90,7 @@ if [ "$gnoppix_model" = true ]; then
     [ -z "$listeners" ] || die "stop the gateway before binding the model"
     threetched_config get "providers.models.$ref.model" --json >/dev/null 2>&1 ||
         threetched_config init "providers.models.$ref" >/dev/null
+    threetched_config init "runtime_profiles.$profile" >/dev/null || die "could not initialize the member runtime profile"
     jq -ne --rawfile key "$key" --arg profile "$profile" --arg agent "$ALIAS" --arg model "$model" '
       ($key | rtrimstr("\n") | rtrimstr("\r")) as $k |
       if ($k | test("^sk-[A-Za-z0-9._-]+$") | not) then error("invalid member key") else
@@ -99,11 +100,16 @@ if [ "$gnoppix_model" = true ]; then
           {op:"add",path:($p+"/wire_api"),value:"chat_completions"},
           {op:"add",path:($p+"/native_tools"),value:true},
           {op:"add",path:($p+"/api_key"),value:$k},
-          {op:"add",path:("/agents/"+$agent+"/model_provider"),value:("custom."+$profile)}
+          {op:"add",path:("/agents/"+$agent+"/model_provider"),value:("custom."+$profile)},
+          {op:"add",path:("/runtime_profiles/"+$profile+"/max_tool_iterations"),value:10000},
+          {op:"add",path:("/agents/"+$agent+"/runtime_profile"),value:$profile}
         ] end' | threetched_config patch - >/dev/null || die "member model patch failed"
     setfacl -m m::rw "$CONFIG_DIR/config.toml"
     threetched_config get "agents.$ALIAS.model_provider" --json | jq -e --arg ref "$ref" '.value == $ref' >/dev/null ||
         die "member model binding not confirmed"
+    threetched_config get "agents.$ALIAS.runtime_profile" --json | jq -e --arg p "$profile" '.value == $p' >/dev/null &&
+        threetched_config get "runtime_profiles.$profile.max_tool_iterations" --json | jq -e '(.value|tonumber) == 10000' >/dev/null ||
+        die "member tool iteration budget not confirmed"
     echo "identity-agent: bound $ALIAS to Gnoppix $model"
     exit 0
 fi
@@ -116,10 +122,15 @@ threetched_config get risk_profiles.identity_mcp_only.allowed_tools --json |
     jq -e '.value | (if type == "string" then fromjson else . end) == ["__opdbus_no_builtin__"]' >/dev/null ||
     die "risk profile identity_mcp_only is missing or offers built-in tools; run identity-gateway-config.sh first"
 EXISTING_AGENT=false
+RUNTIME_PROFILE=chatbot_500
 threetched_config get "agents.$ALIAS.enabled" --json >/dev/null 2>&1 && EXISTING_AGENT=true
 if [ "$EXISTING_AGENT" = true ]; then
     existing=$(threetched_config get "agents.$ALIAS.model_provider" --json | jq -r '.value')
-    [ "$existing" != "custom.gnoppix_$ALIAS" ] || PROVIDER="$existing"
+    if [ "$existing" = "custom.gnoppix_$ALIAS" ]; then
+        PROVIDER="$existing"
+        current_runtime=$(threetched_config get "agents.$ALIAS.runtime_profile" --json | jq -er .value)
+        [ "$current_runtime" != "gnoppix_$ALIAS" ] || RUNTIME_PROFILE="$current_runtime"
+    fi
 fi
 
 echo "identity-agent: $ALIAS (provider $PROVIDER, risk identity_mcp_only, mcp $SERVER, existing=$EXISTING_AGENT)" >&2
@@ -225,8 +236,8 @@ threetched_config get "mcp.servers.$SERVER.url" --json | jq -e --arg url "$MCP_U
 for section in "agents.$ALIAS" "agents.$ALIAS.a2a" "agents.$ALIAS.memory"; do
     threetched_config init "$section" >/dev/null
 done
-jq -n --arg a "/agents/$ALIAS" --arg server "$SERVER" --arg provider "$PROVIDER" '[
-  {op:"add", path:($a + "/runtime_profile"), value:"chatbot_500"},
+jq -n --arg a "/agents/$ALIAS" --arg server "$SERVER" --arg provider "$PROVIDER" --arg runtime "$RUNTIME_PROFILE" '[
+  {op:"add", path:($a + "/runtime_profile"), value:$runtime},
   {op:"add", path:($a + "/model_provider"), value:$provider},
   {op:"add", path:($a + "/risk_profile"), value:"identity_mcp_only"},
   {op:"add", path:($a + "/skill_bundles"), value:[]},

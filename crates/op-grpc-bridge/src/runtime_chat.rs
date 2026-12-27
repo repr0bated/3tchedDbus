@@ -81,6 +81,10 @@ impl ChatRuntime {
         self.chatbot.store.clone()
     }
 
+    pub(crate) fn conversation_store(&self) -> Arc<CozoGraphShuttle> {
+        self.conversations.store.clone()
+    }
+
     pub(crate) fn ensure_distinct_from(&self, store: &CozoGraphShuttle) -> Result<()> {
         self.registry.ensure_distinct_from(store)?;
         self.chatbot.store.ensure_distinct_from(store)?;

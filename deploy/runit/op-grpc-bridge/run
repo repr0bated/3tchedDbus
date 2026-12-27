@@ -87,9 +87,9 @@ set +a
 # identity from the kernel pid the bus daemon reports.
 export OPDBUS_PLUGIN_BUS_ADDRESS=unix:path=/run/opdbus/bus/plugins.sock
 export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/opdbus/session-bus.sock
-# Preserve the host's receipt-pinned login upgrade selection. These settings
-# do not authenticate the caller; the signed carrier and login owner do.
-for name in OP_BROWSER_LOGIN_UPGRADE_SESSION_ID OP_BROWSER_LOGIN_UPGRADE_RECEIPT_SHA256 OP_COMPLIANCE_STATIC_DIR; do
+# Read the operator's protected settings, including any per-principal chat
+# limits. The signed carrier and login owner authenticate the caller.
+for name in OP_BROWSER_LOGIN_UPGRADE_SESSION_ID OP_BROWSER_LOGIN_UPGRADE_RECEIPT_SHA256 OP_COMPLIANCE_STATIC_DIR OP_CHAT_CONVERSATION_EXCHANGE_LIMITS; do
     setting=/etc/op-dbus/env/$name
     if [ -e "$setting" ] || [ -L "$setting" ]; then
         [ -f "$setting" ] && [ ! -L "$setting" ] &&
