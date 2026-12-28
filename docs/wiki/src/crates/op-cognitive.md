@@ -7,7 +7,7 @@
 | Path | `crates/op-cognitive` |
 | Package | `op-cognitive` |
 | Workspace member | yes |
-| Source lines | 12339 |
+| Source lines | 12726 |
 | Entry | `crates/op-cognitive/src/lib.rs` |
 
 ## Crate documentation
@@ -33,9 +33,9 @@ Provides tools for:
 - `op-chain-vectors`
 - `op-cog-admin`
 
-## Top-level modules (26)
+## Top-level modules (27)
 
-`activity_filter`, `agent_tools`, `blob_catalog_tool`, `blob_vectors_tool`, `chain_vectors`, `code_tools`, `cognitive_tools`, `context_awareness`, `cozo_shuttle`, `dbus_interface`, `doctor`, `gemini_fallback`, `generator_retrieval`, `grpc_service`, `interceptor`, `memory_store`, `qdrant_shuttle`, `quota`, `rag_pipeline`, `semantic_search`, `server`, `session`, `soul_memory`, `tool_profiles`, `typed_tools`, `voyage`
+`activity_filter`, `agent_tools`, `blob_catalog_tool`, `blob_vectors_tool`, `chain_vectors`, `code_tools`, `cognitive_tools`, `context_awareness`, `corpus_search`, `cozo_shuttle`, `dbus_interface`, `doctor`, `gemini_fallback`, `generator_retrieval`, `grpc_service`, `interceptor`, `memory_store`, `qdrant_shuttle`, `quota`, `rag_pipeline`, `semantic_search`, `server`, `session`, `soul_memory`, `tool_profiles`, `typed_tools`, `voyage`
 
 ## Source files
 
@@ -52,6 +52,7 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-cognitive/src/code_tools.rs`: Code-Context MCP Tools Public: fn `register_code_tools`, struct `CodeSearchTool`, struct `CodeContextTool`, struct `CodeIndexTool`.
 - `crates/op-cognitive/src/cognitive_tools.rs`: Cognitive Tools for MCP Public: struct `CognitiveToolRegistry`, struct `GeminiQueryTool`, struct `MemoryTool`.
 - `crates/op-cognitive/src/context_awareness.rs`: Context Awareness & Proactive Knowledge Pushing Public: enum `PushTrigger`, struct `KnowledgePush`, enum `KnowledgeContent`, struct `SessionActivity`, enum `ActivityType`, struct `ContextAwarenessConfig`, struct `ContextAwarenessEngine`, struct `ActivityEvent`.
+- `crates/op-cognitive/src/corpus_search.rs`: Search over the corpora the compliance pipeline fills. Public: MAX_HITS `u64`, enum `Corpus`, struct `CorpusLink`, struct `CorpusEvidence`, struct `CorpusHit`, struct `CorpusSearch`.
 - `crates/op-cognitive/src/cozo_shuttle.rs`: Re-exports the shared CozoDB shuttle from the `op-cozo-store` crate.
 - `crates/op-cognitive/src/dbus_interface.rs`: D-Bus interface for the Cognitive tool registry. Public: struct `CognitiveInterface`.
 - `crates/op-cognitive/src/doctor.rs`: 🛷 Doctor Diagnostics — R15 Public: struct `DiagnosticReport`, struct `ComponentStatus`, fn `run_diagnostics`, fn `get_query_history`.
@@ -59,7 +60,7 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-cognitive/src/generator_retrieval.rs`: Canvas references are data, not routes. The offline indexer and this reader Public: GENERATOR_REFERENCE_COLLECTION `&str`, GENERATOR_EMBEDDING_MODEL `&str`, GENERATOR_EMBEDDING_DIMS `u32`, struct `GeneratorChunk`, struct `GeneratorHit`, struct `ReferenceCorpus`, struct `GenerationRetrieval`, fn `retrieve_generator_context`, fn `corpus_manifest`.
 - `crates/op-cognitive/src/grpc_service.rs`: CognitiveToolService compatibility implementation. Public: struct `CognitiveGrpcService`.
 - `crates/op-cognitive/src/interceptor.rs`: Public: struct `GhostbridgeIdentity`, fn `ghostbridge_interceptor`.
-- `crates/op-cognitive/src/lib.rs`: Embedded cognitive runtime for `op-grpc-bridge`. Public: mod `activity_filter`, mod `agent_tools`, mod `blob_catalog_tool`, mod `blob_vectors_tool`, mod `chain_vectors`, mod `code_tools`, mod `cognitive_tools`, mod `context_awareness`, mod `cozo_shuttle`, mod `dbus_interface`, mod `doctor`, mod `gemini_fallback`, and 15 more.
+- `crates/op-cognitive/src/lib.rs`: Embedded cognitive runtime for `op-grpc-bridge`. Public: mod `activity_filter`, mod `agent_tools`, mod `blob_catalog_tool`, mod `blob_vectors_tool`, mod `chain_vectors`, mod `code_tools`, mod `cognitive_tools`, mod `context_awareness`, mod `corpus_search`, mod `cozo_shuttle`, mod `dbus_interface`, mod `doctor`, and 16 more.
 - `crates/op-cognitive/src/memory_store.rs`: Cognitive Memory Store Public: enum `NamespaceKind`, struct `MemoryNamespace`, struct `MemoryEntry`, struct `EntryQuery`, struct `MemoryStats`, struct `CognitiveMemoryStore`.
 - `crates/op-cognitive/src/qdrant_shuttle.rs`: Public: struct `SessionTraceContext`, struct `QdrantSemanticShuttle`, struct `RefreshBlobVectorsSummary`.
 - `crates/op-cognitive/src/quota.rs`: Quota Awareness Layer (R11) Public: struct `QuotaTier`, struct `QuotaManager`.

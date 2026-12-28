@@ -7,7 +7,7 @@
 | Path | `crates/op-agents` |
 | Package | `op-agents` |
 | Workspace member | yes |
-| Source lines | 36405 |
+| Source lines | 36418 |
 | Entry | `crates/op-agents/src/lib.rs` |
 
 ## Crate documentation
@@ -33,7 +33,7 @@ Agents are domain-specific AI assistants that can be invoked via D-Bus or MCP.
 ## Source files
 
 Each file's first `//!` line and its top-level `pub` items, read from the source.
-The first 60 of 156 files, in path order.
+The first 60 of 155 files, in path order.
 
 - `crates/op-agents/src/agent_catalog.rs`: Agent catalog for tool registration. Public: struct `AgentDescriptor`, fn `builtin_agent_descriptors`.
 - `crates/op-agents/src/agent_registry.rs`: Agent registry for dynamic agent management Public: struct `AgentSpec`, enum `RestartPolicy`, struct `HealthCheck`, struct `AgentInstance`, enum `AgentStatus`, trait `AgentFactory`, enum `AgentBackend`, struct `AgentHandle`, struct `InProcessAgentFactory`, struct `ProcessAgentFactory`, struct `AgentRegistry`, fn `load_default_specs`.
