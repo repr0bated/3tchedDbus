@@ -90,6 +90,8 @@ struct MountRecord {
     surface: Surface,
     binding: ContainerBinding,
     detached: tokio::sync::watch::Sender<bool>,
+    /// Set for a pair mounted before its container started.
+    startup: std::sync::Weak<self_start::Startup>,
 }
 struct PreparedCall {
     mount: uuid::Uuid,
@@ -338,6 +340,25 @@ impl FuseCalls {
                 .find(|mount| mount.key == key)
                 .map(|mount| mount.binding.clone())
         })
+    }
+
+    /// The primary mount of every identity except the configured chatbot,
+    /// which mounts its own view and has its own rebinding below.
+    fn container_mounts(&self) -> Vec<MountRecord> {
+        let chatbot = crate::identity_binding::control_plane_chatbot_session_id();
+        self.mounts
+            .lock()
+            .map(|mounts| {
+                mounts
+                    .iter()
+                    .filter(|mount| {
+                        mount.surface == Surface::Our
+                            && chatbot.as_deref() != Some(mount.binding.session_id.as_str())
+                    })
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     fn mounts_for_session(&self, session_id: &str) -> Vec<MountRecord> {
@@ -3150,6 +3171,7 @@ async fn start_identity_mounts(runtime: Arc<Runtime>, spec: &FuseMountSpec) -> R
             surface,
             binding: binding.clone(),
             detached,
+            startup: startup.as_ref().map(Arc::downgrade).unwrap_or_default(),
         })?;
         if surface == Surface::Our {
             watch_desktop_teardown(&runtime, &binding, &caller.principal_id, detached_rx)?;
@@ -3347,9 +3369,25 @@ async fn rebind_stale_chatbot_mounts(
     {
         return false;
     }
-    let removed = runtime
-        .fuse_calls()
-        .unregister_session(&expected.session_id);
+    let old_names = detach_session_mounts(runtime, &expected.session_id, points, served);
+    tracing::info!(
+        from = %old_names.join(","),
+        to = %expected.native_name,
+        stopped = expected.init_pid == 0,
+        "bridge-hosted FUSE remounting configured chatbot after status or name change"
+    );
+    true
+}
+
+/// Detach one identity's pair and forget it, so a later pass mounts it again.
+/// Returns the container names the pair was served under.
+fn detach_session_mounts(
+    runtime: &Runtime,
+    session_id: &str,
+    points: &mut Vec<PathBuf>,
+    served: &mut Vec<String>,
+) -> Vec<String> {
+    let removed = runtime.fuse_calls().unregister_session(session_id);
     let mut old_names = Vec::new();
     let mut old_paths = Vec::new();
     for mount in &removed {
@@ -3363,13 +3401,85 @@ async fn rebind_stale_chatbot_mounts(
     }
     served.retain(|name| !old_names.contains(name));
     points.retain(|point| !old_paths.contains(point));
-    tracing::info!(
-        from = %old_names.join(","),
-        to = %expected.native_name,
-        stopped = expected.init_pid == 0,
-        "bridge-hosted FUSE remounting configured chatbot after status or name change"
-    );
-    true
+    old_names
+}
+
+/// Wait until one mounted container's init exits.
+async fn mounted_init_exit(runtime: &Runtime) {
+    let mut inits = Vec::new();
+    for mount in runtime.fuse_calls().container_mounts() {
+        if mount.binding.init_pid != 0
+            && let Ok(init) = crate::desktop_authority::pin_init(mount.binding.init_pid)
+            && mount.binding.init_is_live().is_ok()
+        {
+            inits.push(init);
+        }
+    }
+    if inits.is_empty() {
+        return std::future::pending().await;
+    }
+    let _ = futures::future::select_all(inits.iter().map(|init| Box::pin(init.readable()))).await;
+}
+
+/// Follow containers that runit starts and stops without `touch_session`.
+///
+/// A pair whose pinned init has exited is detached at once. The next start
+/// then binds the plain directory and receives the new pair by propagation; a
+/// container that binds the old pair instead can never see its replacement.
+///
+/// A pair mounted before its container started is start-only until the
+/// lifecycle owner commits Running. When runit did the start, commit what
+/// Incus reports from the sled volume, as startup does, and let the pair's own
+/// startup authority adopt the live binding. `starting` holds the containers
+/// seen running on the previous pass: a `touch_session` in flight commits its
+/// own revision first.
+async fn follow_container_lifecycle(
+    runtime: &Runtime,
+    points: &mut Vec<PathBuf>,
+    served: &mut Vec<String>,
+    starting: &mut Vec<String>,
+) -> Result<bool> {
+    let mut detached = false;
+    let mut seen = Vec::new();
+    let mut started = Vec::new();
+    for mount in runtime.fuse_calls().container_mounts() {
+        let binding = &mount.binding;
+        if binding.init_pid != 0 {
+            if crate::desktop_authority::init_ended(&binding.desktop_init()?)? {
+                let names = detach_session_mounts(runtime, &binding.session_id, points, served);
+                tracing::info!(container = %names.join(","), "bridge-hosted FUSE mounts detached: container stopped");
+                detached = true;
+            }
+            continue;
+        }
+        let Some(startup) = mount.startup.upgrade() else { continue };
+        let Ok((metadata, _)) = IncusRootRepairBackend::local().instance(&binding.native_name).await else {
+            continue;
+        };
+        let current = IncusPlugin::instance_from_native_metadata(metadata)?;
+        if current.status != "Running" || instance_uuid(&current)? != binding.native_uuid {
+            continue;
+        }
+        if starting.contains(&binding.session_id) {
+            started.push((binding.native_name.clone(), startup));
+        }
+        seen.push(binding.session_id.clone());
+    }
+    *starting = seen;
+    if !started.is_empty() {
+        if crate::runtime_identity_owner::adopt_identity_volumes(runtime.identity_store().clone()).await? > 0 {
+            crate::runtime_identity::recover_startup(
+                runtime.identity_store().clone(),
+                runtime.catalog_dir().to_path_buf(),
+            )
+            .await?;
+        }
+        for (container, startup) in started {
+            startup.revalidate().await?;
+            tracing::info!(%container, live = startup.live.get().is_some(), "bridge-hosted FUSE mounts follow the started container");
+        }
+    }
+    Ok(detached)
 }
 
 /// Start every bridge-hosted mount pair: explicit `OP_FUSE_LOCAL_MOUNTS`
@@ -3380,8 +3490,7 @@ async fn rebind_stale_chatbot_mounts(
 /// a container started or provisioned after the bridge gets its mounts
 /// without a bridge restart. The configured chatbot is remounted when its
 /// native status or committed name no longer matches the served binding.
-/// Known gap: another container that restarts keeps its
-/// (now failing-revalidation) mounts until bridge restart.
+/// Every other container is followed by `follow_container_lifecycle`.
 pub(crate) async fn start_local_mounts(runtime: Arc<Runtime>) -> Result<LocalMounts> {
     let mut guard = LocalMounts::empty(runtime.fuse_calls().clone());
     if local_mounts_disabled() {
@@ -3408,10 +3517,25 @@ pub(crate) async fn start_local_mounts(runtime: Arc<Runtime>) -> Result<LocalMou
         let mut interval = tokio::time::interval(RECONCILE_INTERVAL);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         interval.tick().await;
+        let mut starting = Vec::<String>::new();
         loop {
-            interval.tick().await;
+            tokio::select! {
+                _ = interval.tick() => {}
+                () = mounted_init_exit(&task_runtime) => {}
+            }
+            let mut rebound = match follow_container_lifecycle(
+                &task_runtime, &mut points, &mut served, &mut starting,
+            )
+            .await
+            {
+                Ok(detached) => detached,
+                Err(error) => {
+                    tracing::warn!(error = %format!("{error:#}"), "FUSE reconciler: container lifecycle not followed; will retry");
+                    false
+                }
+            };
             let specs = current_specs(&task_runtime, &served).await;
-            let rebound =
+            rebound |=
                 rebind_stale_chatbot_mounts(&task_runtime, &mut points, &mut served).await;
             if !rebound && specs.iter().all(|spec| served.contains(&spec.container)) {
                 continue;
