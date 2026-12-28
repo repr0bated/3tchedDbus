@@ -1,4 +1,7 @@
 
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
 use anyhow::{Context, Result, bail};
 use serde::Serialize;
 use serde_json::Value;
@@ -441,8 +444,91 @@ pub async fn authorize_transport(
             return executor.authorize(plugin, method, declaration);
         }
     };
+    granted(
+        ask_authorizer(&connection, plugin, method, capability).await?,
+        capability,
+    )
+}
+
+fn granted(allowed: bool, capability: &str) -> Result<(), CallError> {
+    if !allowed {
+        return Err(CallError::Refused(format!(
+            "required_capability={capability}"
+        )));
+    }
+    Ok(())
+}
+
+/// The mount's own bound connection for `AuthorizeMethod`, and the runtime that
+/// drives it. One call opens its file several times and each open asks, so
+/// binding a new connection for every question made one call log in a dozen
+/// times. The bridge still checks the bound caller on every question.
+struct Authorizer {
+    runtime: tokio::runtime::Runtime,
+    bound: tokio::sync::Mutex<HashMap<(String, String), zbus::Connection>>,
+}
+
+static AUTHORIZER: LazyLock<std::io::Result<Authorizer>> = LazyLock::new(|| {
+    Ok(Authorizer {
+        runtime: tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name("3tchedfs-grants")
+            .enable_all()
+            .build()?,
+        bound: Default::default(),
+    })
+});
+
+/// `authorize_transport` for the mount's own threads, on the kept connection.
+/// A question it cannot answer, such as after a bridge restart or a new login,
+/// is asked once more on a connection bound afresh, and that answer stands.
+pub(crate) fn authorize_mounted(
+    route: &crate::fuse_fs::CallRoute,
+    plugin: &str,
+    method: &str,
+    declaration: &MethodDecl,
+) -> Result<(), CallError> {
+    let (address, session) = match route {
+        crate::fuse_fs::CallRoute::Bus { address, session } => (address, session),
+        crate::fuse_fs::CallRoute::Local(executor) => {
+            return executor.authorize(plugin, method, declaration);
+        }
+    };
+    let capability = declaration
+        .required_capability
+        .as_deref()
+        .filter(|cap| !cap.is_empty())
+        .ok_or_else(|| {
+            CallError::Refused("sealed method has no exact required capability".into())
+        })?;
+    let authorizer = AUTHORIZER
+        .as_ref()
+        .map_err(|error| CallError::Transport(format!("authorizer runtime: {error}")))?;
+    let key = (address.clone(), session.clone());
+    let allowed = authorizer.runtime.block_on(async {
+        let kept = authorizer.bound.lock().await.get(&key).cloned();
+        if let Some(connection) = kept
+            && let Ok(allowed) = ask_authorizer(&connection, plugin, method, capability).await
+        {
+            return Ok(allowed);
+        }
+        let connection = bind_bus(address, session).await?;
+        let allowed = ask_authorizer(&connection, plugin, method, capability).await?;
+        authorizer.bound.lock().await.insert(key, connection);
+        Ok::<_, CallError>(allowed)
+    })?;
+    granted(allowed, capability)
+}
+
+/// Ask the bridge whether the identity bound to `connection` holds the grant.
+async fn ask_authorizer(
+    connection: &zbus::Connection,
+    plugin: &str,
+    method: &str,
+    capability: &str,
+) -> Result<bool, CallError> {
     let proxy = Proxy::new(
-        &connection,
+        connection,
         PLUGIN_BUS_NAME,
         format!("/org/opdbus/v1/plugins/{plugin}"),
         PLUGIN_INTERFACE,
@@ -453,7 +539,7 @@ pub async fn authorize_transport(
             "current authorizer unavailable; required_capability={capability}"
         ))
     })?;
-    let allowed: bool = tokio::time::timeout(
+    tokio::time::timeout(
         NEGOTIATION_TIMEOUT,
         proxy.call("AuthorizeMethod", &(method, capability)),
     )
@@ -467,13 +553,7 @@ pub async fn authorize_transport(
         CallError::Refused(format!(
             "current exact grant refused; required_capability={capability}"
         ))
-    })?;
-    if !allowed {
-        return Err(CallError::Refused(format!(
-            "required_capability={capability}"
-        )));
-    }
-    Ok(())
+    })
 }
 
 /// Send a mounted operation over an already established plugins connection.

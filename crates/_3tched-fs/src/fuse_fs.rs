@@ -1271,24 +1271,7 @@ fn authorize_node(
             "authorizer missing; required_capability={capability}"
         ))
     })?;
-    let outcome = match route {
-        CallRoute::Local(executor) => executor.authorize(plugin_id, method, &declaration),
-        _ => tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|_| {
-                CallError::Refused(format!(
-                    "authorizer unavailable; required_capability={capability}"
-                ))
-            })?
-            .block_on(dispatch::authorize_transport(
-                route,
-                plugin_id,
-                method,
-                &declaration,
-            )),
-    };
-    outcome.map_err(|_| {
+    dispatch::authorize_mounted(route, plugin_id, method, &declaration).map_err(|_| {
         CallError::Refused(format!(
             "current exact grant refused; required_capability={capability}"
         ))
@@ -2947,6 +2930,88 @@ mod tests {
         assert_eq!(fs.open_handle(ino, libc::O_RDWR, owner.wrapping_add(1)).err(), Some(EACCES));
         fs.refresh_namespace().unwrap();
         assert_eq!(fs.namespace.local_call_owner_uid, Some(owner));
+    }
+    #[derive(Clone, Default)]
+    struct Logins {
+        senders: Arc<Mutex<std::collections::HashSet<String>>>,
+        count: Arc<std::sync::atomic::AtomicUsize>,
+    }
+    struct GrantCaller(Logins);
+    #[zbus::interface(name = "org.opdbus.v1.CallerV1")]
+    impl GrantCaller {
+        async fn bind_current_container(
+            &self,
+            #[zbus(header)] header: zbus::message::Header<'_>,
+        ) -> bool {
+            self.0.count.fetch_add(1, Ordering::SeqCst);
+            self.0.senders.lock().insert(header.sender().unwrap().to_string())
+        }
+    }
+    struct GrantBridge(Logins);
+    #[zbus::interface(name = "org.opdbus.v1.PluginV1")]
+    impl GrantBridge {
+        async fn authorize_method(
+            &self,
+            _method: String,
+            capability: String,
+            #[zbus(header)] header: zbus::message::Header<'_>,
+        ) -> zbus::fdo::Result<bool> {
+            if !self.0.senders.lock().contains(header.sender().unwrap().as_str()) {
+                return Err(zbus::fdo::Error::AccessDenied("caller is not bound".into()));
+            }
+            Ok(capability == "demo.read")
+        }
+    }
+    #[test]
+    fn grant_questions_share_one_login_and_survive_a_bridge_restart() {
+        let bus = TestBus::start();
+        let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let route = CallRoute::Bus { address: bus.address.clone(), session: String::new() };
+        let (_fixture, fs) = call_fixture_with(route.clone());
+        let mut allowed =
+            dispatch::method_decl(&fs.store, &fs.namespace.target, "demo", "record_event").unwrap();
+        allowed.required_capability = Some("demo.read".into());
+        let mut denied = allowed.clone();
+        denied.required_capability = Some("demo.write".into());
+        for bridge in 1..=2 {
+            // A new bridge knows none of the senders bound to the one before.
+            let logins = Logins { count: count.clone(), ..Default::default() };
+            let (ready, ready_rx) = std::sync::mpsc::channel();
+            let (stop, stop_rx) = tokio::sync::oneshot::channel::<()>();
+            let address = bus.address.clone();
+            let server = std::thread::spawn(move || {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(async move {
+                        let _connection = zbus::connection::Builder::address(address.as_str())
+                            .unwrap()
+                            .name(dispatch::PLUGIN_BUS_NAME)
+                            .unwrap()
+                            .serve_at(dispatch::CALLER_OBJECT_PATH, GrantCaller(logins.clone()))
+                            .unwrap()
+                            .serve_at("/org/opdbus/v1/plugins/demo", GrantBridge(logins))
+                            .unwrap()
+                            .build()
+                            .await
+                            .unwrap();
+                        ready.send(()).unwrap();
+                        let _ = stop_rx.await;
+                    });
+            });
+            ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            for _ in 0..3 {
+                dispatch::authorize_mounted(&route, "demo", "record_event", &allowed).unwrap();
+                assert!(matches!(
+                    dispatch::authorize_mounted(&route, "demo", "record_event", &denied),
+                    Err(CallError::Refused(_))
+                ));
+            }
+            assert_eq!(count.load(Ordering::SeqCst), bridge);
+            stop.send(()).unwrap();
+            server.join().unwrap();
+        }
     }
     #[test]
     fn bus_binding_refusal_is_terminal_before_plugin_execution() {
