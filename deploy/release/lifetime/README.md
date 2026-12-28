@@ -1,11 +1,14 @@
 # Host XanMod kernel configuration
 
-This directory defines the custom kernel for the headless application host.
-The profile below is configured in the build recipe; it is not evidence that a
-kernel has been compiled, installed or booted. Build and installation receipts
-belong in `HANDOFF.md`. Ordinary OverlayFS and Btrfs send/receive work with stock
-XanMod. The downstream checked-delete ABI is the reason this release controller
-needs a custom kernel.
+The current host recipe and build receipt are in
+[3tched XanMod 7.3.10](3tched-7.3.10/README.md). The
+[release launcher](../op-release-launch) checks the exact release and SHA-256
+of the kernel's BTF data. Both host builds implement the same checked-delete ABI.
+
+## Fallback build for XanMod 6.18.57
+
+The recipe below reproduces the previous kernel. Keep its source pin, patch
+and configuration together for recovery.
 
 ## Inputs and provenance
 

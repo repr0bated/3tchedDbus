@@ -86,9 +86,13 @@ verify_release_kit() {
         fail 'approved release-kit digest mismatch'
     # Existing approval policy data only. New kernels/BTF require separate
     # review; successful hashing or a lifetime feature does not confer approval.
+    # 2026-11-17: owner approved the running 6.18.57 BTF 9fb5a752…. The older
+    # 418e74eb… pair for that release name stays approved.
     btf=$(sha256sum /sys/kernel/btf/vmlinux) || fail 'kernel BTF is unavailable'
     kernel=$(uname -r) || fail 'kernel release is unavailable'
     case "$kernel ${btf%% *}" in
+        '7.3.10-x64v3-3tched-lifetime2-xanmod2 fd95930799bb2b47811f05696c9769292072dc556c8b917953efd7a1be503cad' | \
+        '6.18.57-x64v3-op-release-lifetime1-xanmod1 9fb5a752d2ec1556ca3181d921dec75651e13880a7a6041ace26cd6d0207f475' | \
         '6.18.57-x64v3-op-release-lifetime1-xanmod1 418e74eb9598f5747b4039d3934d77f244b1d9e7ba0f64d729c21a6ddebdb975' | \
         '6.18.56-x64v3-xanmod1 488c010609b5e98244ddf062cd7bcaf86b17b2a32bc70b369ca3c2a4efd59cb2' | \
         '6.12.111+deb13-amd64 117c3da349bc97db5eb4c0627b7b12afc9a3f83686e35c2b28d6031e13767018') ;;
