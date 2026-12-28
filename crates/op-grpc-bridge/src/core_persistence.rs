@@ -797,6 +797,11 @@ impl PersistentCore {
             "c77d0a90f6498b174cb1f42217105a3ba20d183e0e9a6043757ffcdd404d873e";
         const AGENTS_SYNC_CONTRACT: &str =
             "7b30ebc51f96e01d1c02e871c213bab03b70f148ad484cb6b0e2edff3799e1fe";
+        // `cognitive.search` adds a method; the stored state is the same.
+        const COGNITIVE_MEMORY_CONTRACT: &str =
+            "54ee6ade59a8c122df6d9e87bd1a288775f2aef433d0e8c1b72db7305b4ff872";
+        const COGNITIVE_SEARCH_CONTRACT: &str =
+            "03d467943a067fe722d0649b04d20280b5839615171830700b644c5a22ad5fae";
         const WORKFLOWS_TASKS_CONTRACT: &str =
             "8da29ff2909a847a0ff176b76cb101fce5b409af8bd8b5a64a28a8d4ec45b328";
         const WORKFLOWS_RECORDS_CONTRACT: &str =
@@ -905,6 +910,11 @@ impl PersistentCore {
                     && contract == AGENTS_SYNC_CONTRACT
                     && matches!(expected, AGENTS_CONTROL_CONTRACT
                         | "92e0e2fee8dd3b825703e42bfa3444965872005307ec887cac82ddcf297f47e6"))
+                || (persisted_projection
+                    && plugin_id == "cognitive"
+                    && contract == COGNITIVE_SEARCH_CONTRACT
+                    && matches!(expected, COGNITIVE_MEMORY_CONTRACT
+                        | "6d8fe09fe7c6d105e62ebbb86373d5be58f5854372aab591c937bb1468055c62"))
                 || (persisted_projection
                     && plugin_id == "workflows"
                     && contract == WORKFLOWS_RECORDS_CONTRACT
