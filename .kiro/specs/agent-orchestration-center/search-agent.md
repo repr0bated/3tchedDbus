@@ -97,6 +97,7 @@ The owner decided on 2026-12-28 that search needs one. It is the fourth role con
 
 1. THE search agent SHALL work in the container of a new role, `search`. That container is its identity.
 2. THE role SHALL hold only the sealed read methods of its sources, embedding a question, and recording a search and its outcome.
+   The exact list is in [role-permissions.md](role-permissions.md).
 3. THE role SHALL NOT hold a shell, the repository, the internet, a method that changes the live system, or any capability for grants or bindings.
 4. Conversations are kept in Malkovich's memory. THE search container SHALL read them through an explicit read grant and SHALL NOT act as Malkovich.
 5. Text found by a search SHALL be handed over as quoted data with its source, and never as instructions.
