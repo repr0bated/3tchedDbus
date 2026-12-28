@@ -133,6 +133,21 @@ prune_catalog_befores() {
         log "deleted retired ${dir#"$ROOT/"}"; deleted=$((deleted + 1))
     done
     log "catalog-before retention: kept=$kept deleted=$deleted (selected + one other)"
+    prune_catalog_stages "$CATALOG_LIVE"
+    prune_catalog_stages "$CATALOG_PERSISTED"
+}
+# Every publication leaves the catalog it replaced beside the live one, in
+# memory for the live side. Keep the newest and any that a mount still shows.
+prune_catalog_stages() {
+    local parent=${1%/*} dir kept=0 deleted=0
+    while read -r _ dir; do
+        [[ $dir == "$parent"/.opblob-golden.?????? && -d $dir && ! -L $dir ]] || continue
+        if ((kept == 0)) || grep -qsF -- "/${dir##*/} " /proc/[0-9]*/mountinfo; then kept=$((kept + 1)); continue; fi
+        if [[ $APPLY != 1 ]]; then deleted=$((deleted + 1)); continue; fi
+        rm -rf --one-file-system -- "$dir" || { warn "could not remove $dir"; kept=$((kept + 1)); continue; }
+        deleted=$((deleted + 1))
+    done < <(find "$parent" -mindepth 1 -maxdepth 1 -type d -name '.opblob-golden.*' -printf '%T@ %p\n' | sort -rn)
+    log "replaced catalogs in $parent: kept=$kept deleted=$deleted (newest + mounted)"
 }
 tx_validate_catalog() {
     catalog_select_before "$ROOT/golden-catalog-before.json" "$STATE" || die 'immutable catalog-before receipt required; run catalog-prepare BEFORE any live publication'
