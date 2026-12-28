@@ -29,7 +29,7 @@ The unfinished lifecycle code from November (`runtime_workstacks.rs`, `runtime_a
 
 - Preserve `dev` and shared dirty work. Coding workers must not reset/stash/switch/create branches or worktrees. Work on `dev`, commit with explicit paths, and never stage another workstream's changes.
 - Container IS identity. Agent != worker != container. One container per role with an agent ID inside it; no identities per agent or per run. Creating an agent never creates a grant.
-- Every accepted user request, including reasoning-only conversation, goes to an agent. Chatbot submits/observes/relays only, with narrow control permissions and no direct answers, native execution or internet rights. Inference/retrieval infrastructure uses independently approved roles, never ambient root/service credentials.
+- The chatbot thinks and answers for itself and is the authority in its conversation (R2.3, owner, 2026-12-28). It gives work that needs an effect to an agent, with narrow control permissions and no native execution or internet rights. What assistants return is advice. Inference/retrieval infrastructure uses independently approved roles, never ambient root/service credentials.
 - Every actual tool attempt, including recursive child/reflection/default/fallback paths, must enter unchanged Runtime admission with exact grants, pinned schema and durable receipt correlation. Model text never grants permission.
 - TWO SEPARATE FUSE mounts everywhere: `3tchedFS`/Our and `threetched`/Binary. Helpers get no identity secrets.
 - Tool effects remain serialized by the existing global Runtime gate. Reasoning concurrency does not authorize relaxing effect locking or bypassing inference admission.
@@ -370,7 +370,7 @@ T1, T3 ─► TA2 ─► TA3 ─► TA4 ─► T7
 
 | Case | Expected observable result | Owning task |
 |---|---|---|
-| Chatbot has submit/read/cancel-request but zero tool grants | Every accepted request, including reasoning-only, has a lead agent; chatbot only relays result; direct tool attempt denied and executor separate | T3, T9 |
+| Chatbot has submit/read/cancel-request but zero tool grants | The chatbot answers by itself; every request it hands over has a lead agent; assistants only advise; direct tool attempt denied and executor separate | T3, T9 |
 | A new plugin is sealed | Its specialist exists after the graph refresh, with its methods as pieces, no person and no new container or grant | TA3, TA4 |
 | A component changes | Its agent stays, drops the notes that no longer match and studies those parts | TA3, TA4 |
 | A request touches two components | The owner of the first leads and asks the owner of the second; both agent IDs on the ledger | TA5 |

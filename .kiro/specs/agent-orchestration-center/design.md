@@ -410,7 +410,7 @@ Docs remove shared Tasks/TaskFlow and bundled OpenProse `/prose` (v2026.8.1); do
 
 ```mermaid
 flowchart TD
-    H["Human/session"] --> C["Chatbot: submit, observe, relay only"]
+    H["Human/session"] --> C["Chatbot: thinks, decides, answers; asks agents for work"]
     C -->|"every request"| L["Lead agent: owner of the component"]
     H -->|"author / validate / save / edit / run"| F["WorkflowController: object-node graphs"]
     F -->|"ready nodes"| L
