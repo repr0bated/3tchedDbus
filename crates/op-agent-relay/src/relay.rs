@@ -14,6 +14,7 @@ use tokio::sync::mpsc;
 use tokio_stream::wrappers::{ReceiverStream, UnixListenerStream};
 use tonic::{Request, Response, Status};
 
+use crate::memory::{self, Said};
 use crate::proto::{self, plugin_service_server as server};
 
 pub const PLUGIN: &str = "agent_relay";
@@ -22,6 +23,9 @@ const MAX_DOING: usize = 200;
 const MAX_QUEUE: usize = 100;
 const MAX_AGENTS: usize = 256;
 const MAX_BUILDS: usize = 64;
+/// How many of the user's messages a new agent is given, and one waits for.
+const MAX_SAID: usize = 25;
+const MAX_SAID_TEXT: usize = 400;
 const MAX_WARNINGS: usize = 500;
 /// An agent silent this long is no longer listed or sent broadcasts.
 const PRESENT: Duration = Duration::from_secs(2 * 60 * 60);
@@ -36,6 +40,9 @@ struct Agent {
     introduced: bool,
     seen: Instant,
     queue: VecDeque<Value>,
+    /// What the user typed to others since this agent last reported in. It
+    /// waits here for the next hook and never wakes the agent.
+    heard: VecDeque<Said>,
     /// Set while the agent holds a live stream.
     live: Option<mpsc::Sender<Result<proto::Signal, Status>>>,
 }
@@ -125,6 +132,8 @@ pub struct Relay {
     builds: Arc<Mutex<Builds>>,
     agents: Arc<Mutex<BTreeMap<String, Agent>>>,
     snowball: Option<mpsc::Sender<Record>>,
+    /// What the user typed lately, in any session. Held in memory only.
+    said: Arc<Mutex<VecDeque<Said>>>,
 }
 
 fn field<'a>(args: &'a Value, name: &str, limit: usize) -> Result<&'a str, Status> {
@@ -139,6 +148,20 @@ fn cut(text: &str, limit: usize) -> String {
         .take_while(|(at, c)| at + c.len_utf8() <= limit)
         .map(|(_, c)| if c.is_control() { ' ' } else { c })
         .collect()
+}
+
+/// How long ago, in the largest whole unit.
+pub fn ago(at_ms: i64) -> String {
+    let minutes = (memory::now_ms() - at_ms).max(0) / 60_000;
+    match minutes {
+        0..60 => format!("{minutes}m"),
+        60..2880 => format!("{}h", minutes / 60),
+        _ => format!("{}d", minutes / 1440),
+    }
+}
+
+fn shown(said: &Said) -> Value {
+    json!({"ago": ago(said.at_ms), "to": said.who, "text": said.text})
 }
 
 fn signal(id: &str, message: &Value) -> proto::Signal {
@@ -212,6 +235,7 @@ impl Relay {
                     introduced: false,
                     seen: Instant::now(),
                     queue: VecDeque::new(),
+                    heard: VecDeque::new(),
                     live: None,
                 },
             );
@@ -232,9 +256,74 @@ impl Relay {
         }
         let new = !std::mem::replace(&mut agent.introduced, true);
         let messages: Vec<Value> = agent.queue.drain(..).collect();
+        let mut heard: Vec<Said> = agent.heard.drain(..).collect();
+        if new {
+            heard = self
+                .said()?
+                .iter()
+                .filter(|said| said.who != id)
+                .cloned()
+                .collect();
+        }
+        let said: Vec<Value> = heard.iter().map(shown).collect();
         let others = Self::list(&agents, id);
         drop(agents);
-        Ok(json!({"new": new, "messages": messages, "others": others, "builds": self.line()?}))
+        Ok(
+            json!({"new": new, "messages": messages, "others": others, "builds": self.line()?, "said": said}),
+        )
+    }
+
+    fn said(&self) -> Result<MutexGuard<'_, VecDeque<Said>>, Status> {
+        self.said
+            .lock()
+            .map_err(|_| Status::internal("shared memory is poisoned"))
+    }
+
+    /// Keep what the user just typed, and hold it for every other agent.
+    /// Messages of one or two words say nothing outside their own session.
+    fn hear(&self, new: Vec<Said>, first: bool) -> Result<(), Status> {
+        let mut agents = self.agents()?;
+        let mut recent = self.said()?;
+        for mut said in new {
+            if said.text.split_whitespace().nth(2).is_none() {
+                continue;
+            }
+            said.text = cut(&memory::redact(&said.text), MAX_SAID_TEXT);
+            for (_, agent) in agents
+                .iter_mut()
+                .filter(|(id, agent)| !first && agent.introduced && **id != said.who)
+            {
+                if agent.heard.len() == MAX_SAID {
+                    agent.heard.pop_front();
+                }
+                agent.heard.push_back(said.clone());
+            }
+            if recent.len() == MAX_SAID {
+                recent.pop_front();
+            }
+            recent.push_back(said);
+        }
+        Ok(())
+    }
+
+    async fn follow_sessions(self, home: PathBuf) {
+        let mut watch = memory::Watch::new(home);
+        let mut first = true;
+        loop {
+            let read = tokio::task::spawn_blocking(move || {
+                let said = watch.poll();
+                (watch, said)
+            });
+            let Ok((back, said)) = read.await else {
+                eprintln!("session memory stopped: reading the sessions failed");
+                return;
+            };
+            watch = back;
+            if let Err(error) = self.hear(said, std::mem::take(&mut first)) {
+                eprintln!("session memory: {error}");
+            }
+            tokio::time::sleep(memory::POLL).await;
+        }
     }
 
     /// Tell every agent but `except`.
@@ -681,6 +770,8 @@ pub async fn serve(socket: &Path, snowball: Option<PathBuf>, quiet: Duration) ->
     }
     relay.builds()?.quiet = quiet;
     tokio::spawn(relay.clone().watch_idle(dir.to_owned()));
+    let home = std::env::var_os("HOME").context("HOME is not set")?;
+    tokio::spawn(relay.clone().follow_sessions(home.into()));
     println!("agent relay listening on {}", socket.display());
     tonic::transport::Server::builder()
         .add_service(server::PluginServiceServer::new(relay))
@@ -761,6 +852,34 @@ mod tests {
                 .send(&json!({"from": "omp-1", "to": "codex", "text": "x"}))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn what_the_user_types_reaches_every_other_agent_once() {
+        let relay = Relay::default();
+        let said = |who: &str, text: &str| Said {
+            at_ms: memory::now_ms(),
+            who: who.into(),
+            user: true,
+            text: text.into(),
+        };
+        hello(&relay, "omp-1", "omp");
+        hello(&relay, "claude-1", "claude");
+        relay
+            .hear(
+                vec![
+                    said("omp-1", "put the desktop on hold"),
+                    said("omp-1", "yes"),
+                ],
+                false,
+            )
+            .unwrap();
+        let heard = hello(&relay, "claude-1", "claude")["said"].clone();
+        assert_eq!(heard.as_array().unwrap().len(), 1);
+        assert_eq!(heard[0]["text"], "put the desktop on hold");
+        assert_eq!(hello(&relay, "claude-1", "claude")["said"], json!([]));
+        assert_eq!(hello(&relay, "omp-1", "omp")["said"], json!([]));
+        assert_eq!(hello(&relay, "grok-1", "grok")["said"][0]["to"], "omp-1");
     }
 
     fn event(signal: Option<Result<proto::Signal, Status>>) -> Value {
