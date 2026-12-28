@@ -13,7 +13,7 @@ HANDOFF to Duet. State at 12:15 EST Dec 28: site up, both containers running, no
 - Found 2026-12-28 12:30 EST: Gnoppix serves `start.eTuQ9I9e.js`, Malkovich `start.B19GroeD.js`, so they run different GUI builds. The host page answers on `127.0.0.1:8081`; `10.0.0.2:8080` answers 404.
 - Releases use the GUI pinned at 4d198aa. The GUI repository is at c7286ca, which registers legacy dashboard element names and is not in the pin. It also has 18 unsaved files from its own session: keep them.
 - The container overlay (step 2) is what makes both containers show the same GUI from one release.
-- claude-55ddcd18 started the release of origin/dev itself. Check `/tmp/claude-1001/s/734135348236/scratchpad/release6.exit` before starting another.
+- claude-55ddcd18 started the release of origin/dev itself. Check it with the sassysally MCP tool `release_status` (`wait_seconds` up to 50) before starting another.
 
 ## Steps
 
