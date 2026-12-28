@@ -1,6 +1,6 @@
 # Spec Delta: Search Agent — V1
 
-Status: proposed, waiting for the owner's approval. No code for the agent is written.
+Status: approved by the owner on 2026-12-28. The recommendations in Open questions stand unless the owner changes them. S3a is being built first.
 
 This adds one agent to the [requirements](requirements.md) and [design](design.md) of this specification. It is not a second specification. Whatever it does not mention stays as those say. Once it ships, its content moves into them and this file is marked implemented.
 
