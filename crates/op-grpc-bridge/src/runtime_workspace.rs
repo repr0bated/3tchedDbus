@@ -306,6 +306,31 @@ fn generator_context() -> Result<GeneratorContext> {
     Ok(serde_json::from_slice::<Projection>(bytes)?.generator_context)
 }
 
+/// Only count validated, saved drawings. Reusable definitions and explicit
+/// private home copies are not new drawings. Never read a different gallery.
+fn observe_drawing(candidate: &Value) -> Result<Option<GeneratorContext>> {
+    if candidate["description"] != "" { return Ok(None); }
+    let spec = &candidate["spec"];
+    let Some(elements) = spec["elements"].as_object() else { return Ok(None) };
+    let mut current = generator_context()?;
+    let metrics = &mut current.metrics;
+    metrics.drawings = metrics.drawings.saturating_add(1);
+    metrics.elements = metrics.elements.saturating_add(elements.len() as u64);
+    let mut groups = 0;
+    let mut interactive = false;
+    for element in elements.values() {
+        let kind = element["type"].as_str().context("missing component type")?;
+        let count = metrics.usage.entry(kind.to_owned()).or_default();
+        *count = count.saturating_add(1);
+        if element["children"].as_array().is_some_and(|kids| !kids.is_empty()) { groups += 1; }
+        interactive |= element["on"].as_object().is_some_and(|events| !events.is_empty());
+    }
+    metrics.interactive = metrics.interactive.saturating_add(u64::from(interactive));
+    metrics.with_state = metrics.with_state.saturating_add(u64::from(spec.get("state").is_some()));
+    metrics.single_group = metrics.single_group.saturating_add(u64::from(groups <= 1));
+    Ok(Some(current))
+}
+
 fn write_generator_context(ctx: &BackendContext<'_>, args: &Value) -> Result<BackendOutcome, RuntimeError> {
     use op_cognitive::generator_retrieval::ReferenceCorpus;
     if crate::identity_binding::control_plane_chatbot_session_id().as_deref() != Some(ctx.caller.session_id.as_str()) {
@@ -318,7 +343,7 @@ fn write_generator_context(ctx: &BackendContext<'_>, args: &Value) -> Result<Bac
     }
     let mut current = generator_context().map_err(RuntimeError::before_effect)?;
     if current.reference_version != update.reference_version {
-        current = GeneratorContext { reference_version: update.reference_version, ..Default::default() };
+        current = GeneratorContext { reference_version: update.reference_version, metrics: current.metrics, ..Default::default() };
     }
     match (update.reference_ids, update.advice) {
         (Some(mut ids), None) => {
@@ -387,6 +412,14 @@ pub(crate) async fn dispatch(
             Ok(outcome(value.output, state, StateScope::Public))
         }
         "json_render" => {
+            if method == "get_generator_context" {
+                let mut current = generator_context().map_err(RuntimeError::before_effect)?;
+                if crate::identity_binding::control_plane_chatbot_session_id().as_deref() != Some(ctx.caller.session_id.as_str()) {
+                    current.metrics = Default::default();
+                }
+                return Ok(outcome(serde_json::to_value(current)?, BackendStateUpdate::Unchanged, StateScope::Public));
+            }
+            if method == "set_generator_context" { return write_generator_context(ctx, args); }
             let result =
                 if op_plugins::state_plugins::json_render::gallery::is_gallery_method(method) {
                     gallery::dispatch(ctx, method, args).await?
@@ -399,8 +432,17 @@ pub(crate) async fn dispatch(
                 };
             let mut state = owner.json_state().await.map_err(|error| domain_error(error, mutation))?;
             // Never replace live generator choices with the contract's defaults.
-            if let Some(fields) = state.as_object_mut() { fields.remove("generator_context"); }
-            Ok(outcome(result, BackendStateUpdate::Merge(state), StateScope::Public))
+            if let Some(fields) = state.as_object_mut() {
+                fields.remove("generator_context");
+                if method == "save_candidate" {
+                    match observe_drawing(&result["candidate"]) {
+                        Ok(Some(context)) => { fields.insert("generator_context".into(), serde_json::to_value(context)?); }
+                        Ok(None) => {}
+                        Err(error) => tracing::warn!(%error, "drawing saved without aggregate layout counts"),
+                    }
+                }
+            }
+            Ok(outcome(result, BackendStateUpdate::Fields(state), StateScope::Public))
         }
         "oscal_subid_registry" => {
             let caller = OscalInvocationContext {

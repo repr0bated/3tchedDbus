@@ -50,8 +50,20 @@ const PLUGIN_DESCRIPTION: &str = "json-render catalog projection — schema, spe
 const PLUGIN_DISPLAY_NAME: &str = "GB.JsonRender";
 const JSON_RENDER_SOURCE_COMMIT: &str = "e2d00faeaabe2871ca18a4594a9ec39a245f9b6c";
 
-/// The sole live generator selection on this renderer. Contents are structural
-/// ids and one approved design hint, never a copy of prompts or judgments.
+/// Aggregate layout evidence only. No account ids, element ids, prop values,
+/// state contents, timestamps, prompts or raw tool results.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct RenderMetrics {
+    pub drawings: u64,
+    pub elements: u64,
+    pub interactive: u64,
+    pub with_state: u64,
+    pub single_group: u64,
+    pub usage: std::collections::BTreeMap<String, u64>,
+}
+
+/// SHM-owned selection, design guidance and aggregate usage.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct GeneratorContext {
@@ -59,6 +71,7 @@ pub struct GeneratorContext {
     pub reference_ids: Vec<String>,
     pub advice: String,
     pub reviewed_at: i64,
+    pub metrics: RenderMetrics,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -1294,6 +1307,8 @@ mod tests {
         for method in [
             "get_config",
             "set_config",
+            "get_generator_context",
+            "set_generator_context",
             "get_health",
             "list_tools",
             "list_packages",

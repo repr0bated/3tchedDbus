@@ -101,6 +101,10 @@ impl Search {
             .and_then(|value| Ok(serde_json::from_value::<op_plugins::state_plugins::json_render::GeneratorContext>(value)?));
         match current {
             Ok(context) => {
+                if context.reference_version != corpus.repo || context.reference_ids.is_empty() {
+                    tracing::warn!(expected = %corpus.repo, active = %context.reference_version,
+                        "renderer SHM reference selection missing or stale; run scripts/embed-generator-reference-corpus.sh --index");
+                }
                 corpus.select(&context.reference_version, &context.reference_ids);
                 if context.reference_version == corpus.repo && !context.advice.is_empty()
                     && (0..=172_800).contains(&chrono::Utc::now().timestamp().saturating_sub(context.reviewed_at)) {

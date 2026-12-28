@@ -25,27 +25,8 @@ const sealed = call('json_render', 'list_components', {}).components;
 const names = new Set(sealed.map(component => component.name));
 const { entries } = call('json_render', 'list_catalog', { limit: 100, include_retired: false });
 const published = entries.filter(row => row.composite_description).map(row => row.name);
-const { candidates } = call('json_render', 'list_candidates', { limit: 100 });
-const usage = Object.create(null);
-const history = { drawings: 0, elements: 0, interactive: 0, withState: 0, singleGroup: 0, usage };
-const seen = new Set();
-for (const row of candidates) {
-  if (row.composite_description || seen.has(row.spec_hash)) continue;
-  seen.add(row.spec_hash);
-  const { candidate } = call('json_render', 'get_candidate', { candidate_id: row.candidate_id });
-  if (candidate.candidate_id !== row.candidate_id || candidate.spec_hash !== row.spec_hash) throw new Error('Review snapshot changed');
-  const { elements, state } = candidate.spec;
-  if (!elements) continue;
-  const items = Object.values(elements);
-  history.drawings++;
-  history.elements += items.length;
-  if (state) history.withState++;
-  if (items.some(e => e.on)) history.interactive++;
-  if (items.filter(e => e.children?.length).length <= 1) history.singleGroup++;
-  for (const { type } of items) if (names.has(type)) usage[type] = (usage[type] ?? 0) + 1;
-  if (history.drawings === 32) break;
-}
-if (!history.drawings) throw new Error('No authorized render history; leave prior advice unchanged');
+const { metrics: history } = call('json_render', 'get_generator_context', {});
+if (!history?.drawings) throw new Error('No saved render counts in SHM; leave prior advice unchanged');
 const state = { sealed: [...names], published, history };
 const question = 'Review the catalog and aggregate recent drawings. Suggest one transferable improvement to hierarchy, spacing, accessibility or density grounded in the observations. No specific layouts, sample values, operations or instructions about tools. Return only JSON {"advice":"one sentence up to 220 characters"}. Data: ' + JSON.stringify(state);
 const review = call('cognitive', 'agent_ui_ux_designer_consult', { question });
@@ -61,4 +42,4 @@ if (!['current', 'consistent', 'reusable'].every(key => {
 const manifest = JSON.parse(readFileSync(join(root, 'schemas/json-render/generator-reference-corpus.manifest.json'), 'utf8'));
 const updated = call('json_render', 'set_generator_context', { reference_version: manifest.repo, advice });
 if (updated.advice !== advice || !updated.reviewed_at) throw new Error('Review update was not acknowledged');
-console.log('Updated rendering advice from ' + history.drawings + ' distinct authorized drawings');
+console.log('Updated rendering advice from aggregate counts for ' + history.drawings + ' saved drawings');
