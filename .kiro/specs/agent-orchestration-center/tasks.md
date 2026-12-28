@@ -64,7 +64,7 @@ T1, T3 ─► TA2 ─► TA3 ─► TA4 ─► T7
 - [ ] Reduce `CanonicalExecutorRole` to `Builder`, `Researcher` and `SdkExecutor`. Move the callers that pick a language role to `Builder`, and refuse stored bindings for the old names with a clear reason, not an alias (P3).
 - [ ] Let `bind_executor` accept the sealed operations each role needs, so that the researcher's binding can hold the sealed internet methods and no container execution. Today it accepts only `container execute`. Who may call it does not change.
 - [ ] Make the inference and judgment operations optional on a role, all or none (design §4.7).
-- [ ] Set up the builder and researcher containers through normal provisioning. Give the owner the exact grant lists; they hold no capability for elevation, grants or bindings.
+- [ ] Set up the one agents' container (role `builder`) through normal provisioning, with the permissions of [role-permissions.md](role-permissions.md). The owner left the lists to the author on 2026-12-28 and runs `bind_executor` in person.
 - [ ] Mark researcher results as untrusted source references and render them as quoted data.
 - [ ] Record on the control-plane status that Malkovich is still in `$EXECUTION-AGENT`. Ending that belongs to its own repair.
 
@@ -87,19 +87,24 @@ T1, T3 ─► TA2 ─► TA3 ─► TA4 ─► T7
 
 ## TA3 — Components and ownership
 
-**Status:** Pending. The graph and its refresh are in `dev`. **Dependencies:** TA2. **Requirements:** A2, A3.1, A3.6, A7.3.
+**Status:** In progress. **Dependencies:** TA2. **Requirements:** A2, A3.1, A3.6, A7.3.
 
 **Owners/files:** `runtime_agents.rs`, `crates/op-grpc-bridge/src/system_graph_auto.rs`, `scripts/crate-graph.sh` and the crate graph as input.
 
-- [ ] Read plugin, crate and service nodes with their edges and digests: schema hash, git tree, run file. No list of components of its own.
-- [ ] After a refresh commits, compare components with owner records. Create, tell the owner of a change, follow a rename, and send `component_gone`, as in design §1.3. Push only; no watcher and no polling.
+- [x] Read plugin, crate and service nodes with their edges and digests: schema hash, git tree, run file. No list of components of its own. The bridge sees no source folder, so `source_graph.rs` compiles the crate graph in; the direct reads of `/etc/service` and source files are gone.
+- [x] Put crates, source files and services into the live graph `runtime:public`, so that there is one graph. It renews itself at bridge start and after calls that change something.
+- [x] Keep the crate graph current: after each commit, and before a release if it is out of date (`scripts/crate-graph.sh --check`).
+- [ ] Add the files of a release (type, size, owner, permissions, link target, hash, and which service uses them). `system_graph_inventory --prepared` collects them for client delivery only. A dev release holds a whole operating system, so it needs a mode limited to our own folders, and a sealed way into the live graph.
+- [ ] After a refresh commits, compare components with owner records. Tell the owner of a change, follow a rename, and send `component_gone`, as in design §1.3. Push only; no watcher and no polling.
 - [ ] Give every module to the plugin it defines, else to its crate, and write ownership in the same commit as the agent.
-- [ ] Answer `find_owner` for a component, path, method or object. For a component in the graph with no owner, create the specialist first.
+- [ ] Answer `find_owner` for a component, path, method or object. It only reads. `submit_request` creates the specialist of a component that has none (A3.1).
 - [ ] Report components in the graph whose source cannot be read, instead of creating an agent that knows nothing.
 
 **Suggested cases:** `every_live_component_has_one_owner`, `retired_service_gets_no_agent`, `new_plugin_gets_agent_without_a_person`, `rename_keeps_agent_id_and_history`, `two_refreshes_create_one_agent`, `unknown_component_creates_nothing`, `ownership_and_agent_commit_together`.
 
 ## TA4 — Composing specialists
+
+**Found 2026-12-28:** the parts of a specialist are chosen and pinned, but their text never reaches its model: `create_component_specialist` assembles the prompt and drops it, and a think action sends only the text its step offers. Until the assembled parts go with every think action, a specialist knows its notes only. Do this on top of the Grok change to the same code.
 
 **Status:** Pending. The assembler and budget are in `dev`. **Dependencies:** TA3, T1. **Requirements:** A3, R8, R14.
 

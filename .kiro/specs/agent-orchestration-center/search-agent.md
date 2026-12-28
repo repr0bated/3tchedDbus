@@ -156,6 +156,16 @@ caller ─► cognitive.search ─► request to agent `search`
 
 **Entry.** One new method, `cognitive.search`, on the plugin that already owns search. No new plugin, service or protocol. It sends an ordinary request to the agent `search`. A second small method, `cognitive.search_outcome`, lets a caller say which hit it used.
 
+| Field | Content |
+|---|---|
+| Request | `query`; optional `source` (`compliance`, `code`, `conversations`, `plugins`, …), `context`, `limit` |
+| `hits[]` | `source`, `place` (what opens it), `text`, `score`, `links[]` (`relation`, `target`), `evidence` |
+| `hits[].evidence` | `source_uri` and `source_sha256`; for compliance also `framework` and `control_id`. A value the source does not have is absent, never guessed |
+| `looked_in[]` | Each source asked, with `answered`, `empty`, `failed` or `too_slow` (S1.4) |
+| `search_id` | What `cognitive.search_outcome` names |
+
+The CMS (`omp`) is the first caller of `source: compliance` and needs `evidence`.
+
 **Sources are operations.** Each source is an operation the agent is offered, using the facts table as it is. A row holds:
 
 | Number | From |

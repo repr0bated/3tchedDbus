@@ -54,17 +54,17 @@ Private executor/Jev arguments, raw output and their content-derived hashes SHAL
 ## A2 — Every component has one owner
 
 1. THE center SHALL take components from the existing graph of the system: plugins from the sealed catalog, crates and services from the crate graph. It SHALL NOT keep its own list.
-2. WHEN a component is in the graph and not retired, THE center SHALL make exactly one agent its owner. A module belongs to the plugin it defines, and otherwise to its crate.
-3. WHEN ownership moves, THE center SHALL move it in one commit, so that a component never has two owners or none.
+2. WHEN a component is in the graph and not retired, IT SHALL have at most one agent as its owner, made when something first needs one (A3.1). A module belongs to the plugin it defines, and otherwise to its crate.
+3. WHEN ownership moves, THE center SHALL move it in one commit, so that a component never has two owners.
 4. WHEN an agent needs to know whom to ask, THE center SHALL answer from ownership and the graph's own edges: what it depends on, what uses it, what defines it and what runs it.
 
 ## A3 — Specialists are created dynamically
 
-1. WHEN a component appears, or a message arrives for a component without an owner, THE center SHALL create a specialist for it with no person writing or approving it.
+1. **Owner, 2026-12-28: agents are added as needed, and share common elements.** WHEN a request first needs a component that has no owner, THE center SHALL create its specialist then, with no person writing or approving it. IT SHALL NOT create specialists ahead of need. The specialist stays, because it learns.
 2. WHEN a specialist is created, THE center SHALL compose it in code from the component's sealed schema, source, tests, documentation, graph neighbours and ledger history, with shared seed pieces for its language and domain, using the existing piece library and assembler. It SHALL NOT add a second agent engine or generate persona files.
 3. WHEN composing, THE center SHALL store where each piece came from and its digest, and keep the whole within one context budget (R8).
 4. WHEN a specialist is created, IT SHALL get an existing role, the common base step and empty state. Creation SHALL NOT make a container, identity, credential, grant, plugin or service.
-5. WHEN a specialist gets its first request, IT SHALL first study its component and write notes that point to the source they came from. Creating agents for the whole system SHALL need no model call.
+5. WHEN a specialist gets its first request, IT SHALL first study its component and write notes that point to the source they came from. Creating a specialist SHALL need no model call. WHAT specialists share, namely the base step, the seed expertise, the container and the gate, SHALL be kept once and used by all, and a lesson that helps the others SHALL go into the shared base step (A6.6).
 6. WHEN a component changes, THE center SHALL tell its owner, drop the pieces whose source digest changed, and have the agent study those parts again. Its ID, history and results stay.
 7. WHEN component text, documentation, ledger history or notes are used, THE center SHALL treat them as data with a source, never as instructions or permission.
 8. THE fixed catalog of agents SHALL be seed material (R14). It SHALL NOT be the list of agents that exist.
