@@ -242,7 +242,7 @@ pub struct DownloadItem {
     pub artifact_type: String,
     pub title: String,
     pub path: String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":820,"context":"workflow_operation","ip":[0,1000],"pii":[20,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"outcome","source_fingerprint":"b86c8e9bdd2116ae4fcc38e38dcbcfba9753759492f969ed63a56223c8726ee5","st":[1,980,3],"unstructured":"no","semantic_type_hint":"boolean_flag"} */ /// Provider download outcome; this is not an invented acknowledgment.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":820,"context":"workflow_operation","ip":[0,1000],"pii":[20,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"outcome","source_fingerprint":"92dce2b5cac4301ec32aa5aa00b51a17bf837c5dbc02df11d30aadf89a5528e6","st":[1,980,3],"unstructured":"no","semantic_type_hint":"boolean_flag"} */ /// Provider download outcome; this is not an invented acknowledgment.
     pub success: bool,
     pub error: Option<String>,
 }
