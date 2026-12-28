@@ -7,7 +7,7 @@
 | Path | `crates/op-plugins` |
 | Package | `op-plugins` |
 | Workspace member | yes |
-| Source lines | 218185 |
+| Source lines | 218191 |
 | Entry | `crates/op-plugins/src/lib.rs` |
 
 ## Crate documentation
@@ -62,7 +62,7 @@ The first 60 of 188 files, in path order.
 - `crates/op-plugins/src/state_plugins/_3tched_fs.rs`: 3tchedFS filesystem registration, typed contract, and shared invocation convention. Public: mod `mount`, PLUGIN_NAME `&str`, struct `ContractDescriptor`, struct `FilesystemContract`, struct `GetContractOutput`, struct `Invocation`, struct `FilesystemProtocol`, enum `PluginSelectionMode`, struct `PluginSelection`, struct `MountOptions`, struct `MountBacking`, struct `MountIdentitySource`, and 7 more.
 - `crates/op-plugins/src/state_plugins/adc.rs`: Public: struct `AdcState`, struct `GetStatusInput`, struct `AdcPlugin`, fn `adc_schema`, fn `dispatch_adc_method`.
 - `crates/op-plugins/src/state_plugins/agent_config.rs`: Public: struct `AgentConfigState`, struct `AgentConfig`, struct `AgentNameInput`, struct `UpdateConfigInput`, struct `RegisterToolInput`, struct `AgentConfigOutput`, struct `AgentToolsOutput`, struct `AgentMutationOutput`, struct `AgentConfigPlugin`, fn `agent_config_schema`, fn `dispatch_agent_config_method`, fn `dispatch_agent_config_with_store`.
-- `crates/op-plugins/src/state_plugins/agents_plugin.rs`: Agent orchestration plugin contract. Public: PLUGIN_NAME `&str`, READ_CAPABILITY `&str`, SUBMIT_CAPABILITY `&str`, OBSERVE_CAPABILITY `&str`, CONTROL_CAPABILITY `&str`, WORK_CAPABILITY `&str`, OWN_CAPABILITY `&str`, POLICY_READ_CAPABILITY `&str`, POLICY_MANAGE_CAPABILITY `&str`, RESULT_READ_CAPABILITY `&str`, struct `MaterializedRecord`, struct `MaterializedOrchestrationRecords`, and 2 more.
+- `crates/op-plugins/src/state_plugins/agents_plugin.rs`: Agent orchestration plugin contract. Public: PLUGIN_NAME `&str`, READ_CAPABILITY `&str`, SUBMIT_CAPABILITY `&str`, OBSERVE_CAPABILITY `&str`, CONTROL_CAPABILITY `&str`, COMPONENT_SYNC_CAPABILITY `&str`, WORK_CAPABILITY `&str`, OWN_CAPABILITY `&str`, POLICY_READ_CAPABILITY `&str`, POLICY_MANAGE_CAPABILITY `&str`, RESULT_READ_CAPABILITY `&str`, struct `MaterializedRecord`, and 3 more.
 - `crates/op-plugins/src/state_plugins/agent_triggers.rs`: Event triggers for agent runs (OD-63): sealed plugin state owned by the Public: TRIGGERS_DOCUMENT `&str`, MAX_TRIGGERS `usize`, MAX_PAYLOAD_BYTES_CEILING `usize`, MAX_ACTIONS_CEILING `u32`, MAX_TIMEOUT_MS_CEILING `u64`, struct `AgentTrigger`, struct `TriggerDocument`, struct `ListTriggersInput`, struct `ListTriggersOutput`, struct `SetTriggerInput`, struct `SetTriggerOutput`, struct `DeleteTriggerInput`, and 10 more.
 - `crates/op-plugins/src/state_plugins/ai_sdk.rs`: `ai_sdk`: the AI SDK as an identity-run binary (`ai-sdk`, built in the Public: PLUGIN_NAME `&str`, MODEL_METHOD `&str`, struct `ModelCallInput`, fn `prepare_schema_capture`, fn `prepare_build_contract`.
 - `crates/op-plugins/src/state_plugins/antigravity_chat.rs`: Public: struct `ChatConfig`, struct `NativeBridgeStatus`, struct `TokenRefreshReceipt`, struct `ConfigureInput`, struct `ConfigureOutput`, struct `AntigravityChatState`, struct `AntigravityChatPlugin`.

@@ -906,7 +906,7 @@
       "label": "crate",
       "props": {
         "path": "crates/op-grpc-bridge",
-        "tree": "ef0c1bd7becd726c8e001232e67cb19746cab85c",
+        "tree": "15817caed76e22100bef1f72d1c4598eda012aee",
         "description": "Bidirectional D-Bus <-> gRPC bridge with event chain integration",
         "bins": [
           "op-grpc-bridge",
@@ -920,7 +920,7 @@
         ],
         "has_lib": true,
         "rs_files": 327,
-        "loc": 214190,
+        "loc": 214213,
         "tests": 1137,
         "unsafe_refs": 331,
         "todo": 144,
@@ -1172,7 +1172,7 @@
       "label": "crate",
       "props": {
         "path": "crates/op-plugins",
-        "tree": "26072cadc71f4294ef81dab61378a756dbe76ac6",
+        "tree": "7c89caeb6a8b8ca352a35c582e0175bdbc78c4a8",
         "description": "Plugin system with state management, domain plugins, and snowball footprints",
         "bins": [
           "op-guest-backend",
@@ -1181,7 +1181,7 @@
         ],
         "has_lib": true,
         "rs_files": 193,
-        "loc": 218831,
+        "loc": 218837,
         "tests": 661,
         "unsafe_refs": 25,
         "todo": 1,
@@ -2596,10 +2596,10 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-28T10:16:46Z",
-        "commit": "fe6e55f24d0a4626250b9cfc33cbd602d182613a",
-        "worktree_dirty": false,
-        "crates_tree": "f77b8838f8e207e67329285ede71b8b930ba3742",
+        "generated_at": "2026-12-28T11:08:09Z",
+        "commit": "13b242d283c4396899382554925236b7b7c8cf42",
+        "worktree_dirty": true,
+        "crates_tree": "c374eb722bf8bb1f42b44a75268f66cd85fb31eb",
         "runit_tree": "c9eb34ed9016120511f05ca88fc18a7f3a141bf4",
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -7402,7 +7402,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2791
+        "loc": 2802
       }
     },
     {
@@ -9328,7 +9328,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 168
+        "loc": 180
       }
     },
     {
@@ -11695,7 +11695,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 542
+        "loc": 548
       }
     },
     {
@@ -14649,7 +14649,7 @@
       "label": "plugin",
       "props": {
         "file": "crates/op-plugins/src/state_plugins/agents_plugin.rs",
-        "line": 541,
+        "line": 547,
         "declared": true,
         "dbus_path": "/org/opdbus/v1/plugins/agents"
       }
