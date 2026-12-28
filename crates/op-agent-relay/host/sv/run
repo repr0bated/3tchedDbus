@@ -8,4 +8,5 @@ exec /usr/bin/setpriv --reuid=jeremy --regid=jeremy --init-groups /usr/bin/env -
   HOME=/home/jeremy USER=jeremy LOGNAME=jeremy LANG=C.UTF-8 PATH=/home/jeremy/.local/bin:/usr/local/bin:/usr/bin:/bin \
   /home/jeremy/.local/bin/op-agent-relay serve \
   --snowball /srv/git/3tchedDbus/deploy/scripts/3tchedfs-invoke.sh \
-  --index-since 2026-12-24
+  --index-since 2026-12-24 \
+  --test-repo /srv/git/3tchedDbus
