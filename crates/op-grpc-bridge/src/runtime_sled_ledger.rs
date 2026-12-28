@@ -391,7 +391,25 @@ pub(crate) fn entry_for(
     } else if crate::runtime_desktop::policy::is_settings(plugin, method) {
         crate::runtime_desktop::policy::audit_arguments(args)
     } else {
-        args.clone()
+        let mut args = args.clone();
+        // This text is already kept in Cozo with its own vector. Kept here
+        // too, every passage would be stored and embedded twice.
+        let field = match (plugin, method) {
+            ("cognitive", "code_index") => Some("content"),
+            ("cognitive", "memory_store")
+                if args["key"]
+                    .as_str()
+                    .is_some_and(|key| key.starts_with("conversation/")) =>
+            {
+                Some("value")
+            }
+            _ => None,
+        };
+        if let Some(text) = field.and_then(|field| args.get_mut(field)) {
+            let bytes = text.as_str().map_or(0, str::len);
+            *text = format!("[{bytes} bytes indexed]").into();
+        }
+        args
     };
     let schema: Value =
         simd_json::serde::from_owned_value(declaration.args.clone()).unwrap_or_default();
