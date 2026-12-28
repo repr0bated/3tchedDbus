@@ -18,15 +18,17 @@ fn main() {
 fn run() -> anyhow::Result<()> {
     let db = std::env::var("IDENTITY_SLED_COZO_DB_PATH")
         .unwrap_or_else(|_| "/var/lib/op-dbus/identity-cozo".to_string());
-    let keep_raw = std::env::var("IDENTITY_SLED_KEEP_SESSIONS").unwrap_or_else(|_| {
-        "b0c777e3-0955-cd8b-3d01-ca12998cae28,f036f8d8-aabb-c5f2-49c9-18dac19f41ea".to_string()
-    });
+    // Every session not named here is deleted, so there is no default list.
+    let keep_raw = std::env::var("IDENTITY_SLED_KEEP_SESSIONS").map_err(|_| {
+        anyhow::anyhow!("set IDENTITY_SLED_KEEP_SESSIONS; every session it does not name is deleted")
+    })?;
     let keep: HashSet<String> = keep_raw
         .split(',')
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .collect();
+    anyhow::ensure!(!keep.is_empty(), "IDENTITY_SLED_KEEP_SESSIONS names no session");
     let overlay_dir = PathBuf::from(
         std::env::var("IDENTITY_SLED_BIND_OVERLAY")
             .unwrap_or_else(|_| "/run/opdbus/identity-sled-bind".to_string()),
