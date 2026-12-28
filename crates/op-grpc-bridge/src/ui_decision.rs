@@ -129,12 +129,30 @@ pub(crate) struct UiDecisionProof {
     pub(crate) carrier: Arc<DecisionCarrier>,
 }
 
+fn has_live_carrier(caller: &VerifiedCaller, operation: Uuid) -> bool {
+    caller.ui_decision.as_ref().is_some_and(|proof| {
+        proof.operation == operation && proof.carrier.live() && proof.carrier.same_caller(caller)
+    })
+}
+
 /// Reject before admission any decision that did not arrive on a carrier.
 pub(crate) fn require_carrier(caller: &VerifiedCaller, operation: Uuid) -> Result<(), RuntimeError> {
-    let bound = caller.ui_decision.as_ref().is_some_and(|proof| {
-        proof.operation == operation && proof.carrier.live() && proof.carrier.same_caller(caller)
-    });
-    if !bound || !caller.call_path().is_empty() {
+    if !has_live_carrier(caller, operation) || !caller.call_path().is_empty() {
+        return Err(RuntimeError::denied(
+            "a proposal decision requires the live browser connection that received it",
+        ));
+    }
+    Ok(())
+}
+
+/// Verify inside native dispatch that the decision is still bound to its live
+/// connection and is running as the single top-level call.
+pub(crate) fn require_dispatched_carrier(caller: &VerifiedCaller, operation: Uuid) -> Result<(), RuntimeError> {
+    let top_level = matches!(
+        caller.call_path(),
+        [(plugin, method)] if plugin == PLUGIN && method == DECIDE
+    );
+    if !has_live_carrier(caller, operation) || !top_level {
         return Err(RuntimeError::denied(
             "a proposal decision requires the live browser connection that received it",
         ));
@@ -144,7 +162,7 @@ pub(crate) fn require_carrier(caller: &VerifiedCaller, operation: Uuid) -> Resul
 
 /// Accept or decline one delivered, still-pending proposal revision.
 pub(crate) async fn decide(ctx: &BackendContext<'_>, args: &Value) -> Result<BackendOutcome, RuntimeError> {
-    require_carrier(ctx.caller, ctx.operation_id)?;
+    require_dispatched_carrier(ctx.caller, ctx.operation_id)?;
     let proof = ctx.caller.ui_decision.as_ref().expect("checked above");
     let input: UiDecideProposalInput = serde_json::from_value(args.clone())
         .map_err(|error| RuntimeError::before_effect(error.into()))?;
@@ -378,8 +396,22 @@ mod tests {
         forged.ui_decision = Some(UiDecisionProof { operation, carrier: foreign });
         assert!(require_carrier(&forged, operation).is_err());
 
+        // Dispatch requires the exact single top-level call path pushed by runtime::call.
+        assert!(require_dispatched_carrier(&bound, operation).is_err());
+        let dispatched = bound.clone().with_call_path(vec![(PLUGIN.into(), DECIDE.into())]);
+        assert!(require_carrier(&dispatched, operation).is_err());
+        assert!(require_dispatched_carrier(&dispatched, operation).is_ok());
+        let wrong = bound.clone().with_call_path(vec![(PLUGIN.into(), "other".into())]);
+        assert!(require_dispatched_carrier(&wrong, operation).is_err());
+        let nested = bound.clone().with_call_path(vec![
+            ("outer".into(), "call".into()),
+            (PLUGIN.into(), DECIDE.into()),
+        ]);
+        assert!(require_dispatched_carrier(&nested, operation).is_err());
+
         // An ended connection cannot decide.
         carrier.end();
         assert!(require_carrier(&bound, operation).is_err());
+        assert!(require_dispatched_carrier(&dispatched, operation).is_err());
     }
 }

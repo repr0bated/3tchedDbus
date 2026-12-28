@@ -136,6 +136,11 @@ impl VerifiedCaller {
     pub(crate) fn call_path(&self) -> &[(String, String)] {
         &self.call_path
     }
+    #[cfg(test)]
+    pub(crate) fn with_call_path(mut self, call_path: Vec<(String, String)>) -> Self {
+        self.call_path = call_path;
+        self
+    }
     /// The running chat turn this call was made under, if any.
     pub(crate) fn parent_operation_id(&self) -> Option<&str> {
         self.parent_operation_id.as_deref()

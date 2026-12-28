@@ -123,14 +123,34 @@ pub(crate) struct ProviderProof {
     pub(crate) carrier: Arc<DecisionCarrier>,
 }
 
+fn live_carrier(caller: &VerifiedCaller, operation: Uuid) -> Option<Arc<DecisionCarrier>> {
+    caller.provider_attachment.as_ref()
+        .filter(|proof| proof.operation == operation && proof.carrier.live() && proof.carrier.same_caller(caller))
+        .map(|proof| proof.carrier.clone())
+}
+
 /// Reject before admission any attachment step that did not arrive on the
 /// live connection it attaches.
 pub(crate) fn require_carrier(caller: &VerifiedCaller, operation: Uuid) -> Result<Arc<DecisionCarrier>, RuntimeError> {
-    let carrier = caller.provider_attachment.as_ref()
-        .filter(|proof| proof.operation == operation && proof.carrier.live() && proof.carrier.same_caller(caller))
-        .map(|proof| proof.carrier.clone());
-    match carrier {
+    match live_carrier(caller, operation) {
         Some(carrier) if caller.call_path().is_empty() => Ok(carrier),
+        _ => Err(RuntimeError::denied("a provider attachment requires the live connection that carries it")),
+    }
+}
+
+/// Verify inside native dispatch that the attachment step is still bound to
+/// its live connection and is running as the single top-level call.
+pub(crate) fn require_dispatched_carrier(
+    caller: &VerifiedCaller,
+    operation: Uuid,
+    method: &str,
+) -> Result<Arc<DecisionCarrier>, RuntimeError> {
+    let top_level = matches!(
+        caller.call_path(),
+        [(plugin, called)] if plugin == PLUGIN && called == method && is_attachment(plugin, called)
+    );
+    match live_carrier(caller, operation) {
+        Some(carrier) if top_level => Ok(carrier),
         _ => Err(RuntimeError::denied("a provider attachment requires the live connection that carries it")),
     }
 }
@@ -442,7 +462,7 @@ pub(crate) fn revoke_connector(carrier: &DecisionCarrier, pair: (u64, u64)) {
 /// `browser_carrier.begin_provider_attachment` and
 /// `browser_carrier.complete_provider_attachment`.
 pub(crate) async fn dispatch(ctx: &BackendContext<'_>, method: &str, args: &Value) -> Result<BackendOutcome, RuntimeError> {
-    let carrier = require_carrier(ctx.caller, ctx.operation_id)?;
+    let carrier = require_dispatched_carrier(ctx.caller, ctx.operation_id, method)?;
     let result = match method {
         BEGIN => begin(ctx, &carrier, args).await?,
         COMPLETE => complete(ctx, &carrier, args).await?,
@@ -1771,6 +1791,49 @@ mod tests {
 
         fn floor_fields((local, remote): (u64, u64)) -> Map<String, Value> {
             object(json!({ "local_floor": local.to_string(), "remote_floor": remote.to_string() }))
+        }
+
+        #[test]
+        fn dispatched_attachment_requires_exact_top_level_call_path_and_live_carrier() {
+            let routes = crate::browser_route_generation::Registry::new();
+            let base = caller();
+            let lease = routes
+                .replace(&base.session_id, crate::browser_route_generation::ExactBindingFingerprint::from_bytes([7; 32]), i64::MAX)
+                .unwrap();
+            let operation = Uuid::new_v4();
+            let carrier = DecisionCarrier::new(&base, lease.clone());
+            let mut bound = base.clone();
+            bound.provider_attachment = Some(ProviderProof { operation, carrier: carrier.clone() });
+
+            // Pre-admission requires an empty call path; dispatch rejects empty.
+            assert!(require_carrier(&bound, operation).is_ok());
+            assert!(require_dispatched_carrier(&bound, operation, BEGIN).is_err());
+
+            // Dispatched top-level attachment call is accepted; pre-admission rejects non-empty.
+            let dispatched = bound.clone().with_call_path(vec![(PLUGIN.into(), BEGIN.into())]);
+            assert!(require_carrier(&dispatched, operation).is_err());
+            assert!(require_dispatched_carrier(&dispatched, operation, BEGIN).is_ok());
+
+            // Wrong method, wrong plugin, non-attachment method, or nested call path are all rejected.
+            assert!(require_dispatched_carrier(&dispatched, operation, COMPLETE).is_err());
+            let wrong_plugin = bound.clone().with_call_path(vec![("other".into(), BEGIN.into())]);
+            assert!(require_dispatched_carrier(&wrong_plugin, operation, BEGIN).is_err());
+            let nested = bound.clone().with_call_path(vec![
+                ("outer".into(), "call".into()),
+                (PLUGIN.into(), BEGIN.into()),
+            ]);
+            assert!(require_dispatched_carrier(&nested, operation, BEGIN).is_err());
+
+            // Wrong operation ID, foreign caller, or ended carrier are rejected.
+            assert!(require_dispatched_carrier(&dispatched, Uuid::new_v4(), BEGIN).is_err());
+            let mut stranger = base.clone();
+            stranger.session_id = Uuid::new_v4().to_string();
+            let foreign = DecisionCarrier::new(&stranger, lease);
+            let mut forged = dispatched.clone();
+            forged.provider_attachment = Some(ProviderProof { operation, carrier: foreign });
+            assert!(require_dispatched_carrier(&forged, operation, BEGIN).is_err());
+            carrier.end();
+            assert!(require_dispatched_carrier(&dispatched, operation, BEGIN).is_err());
         }
 
         #[test]
