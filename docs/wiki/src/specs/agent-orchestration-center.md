@@ -1,6 +1,6 @@
 # Agent Orchestration Center — Requirements
 
-Spec `agent-orchestration-center`, source `.kiro/specs/agent-orchestration-center/` (design.md, requirements.md, tasks.md).
+Spec `agent-orchestration-center`, source `.kiro/specs/agent-orchestration-center/` (design.md, requirements.md, search-agent.md, tasks.md).
 
 ## Design sections
 
