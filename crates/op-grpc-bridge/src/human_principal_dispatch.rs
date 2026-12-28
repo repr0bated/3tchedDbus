@@ -239,6 +239,7 @@ async fn revoke_key(args: &JsonValue) -> anyhow::Result<JsonValue> {
         .await
         .map_err(|error| anyhow!("revoke_key join: {error}"))?
         .map_err(|error| anyhow!("revoke_key persist: {error}"))?;
+    crate::identity_receiver::principal_revoked();
     let updated = get_strict(&existing.principal_id)
         .await?
         .ok_or_else(|| anyhow!("principal vanished after revoke"))?;

@@ -180,9 +180,9 @@ struct PinnedBinding {
     identity: RwLock<VerifiedSid1>,
 }
 
-/// One connection binds once. Every operation rechecks the pinned native term,
-/// private identity projection and unrevoked principal registry, including at
-/// Runtime's effect boundary through CallerAuthority.
+/// One connection binds once: that is its login, and it proves the container
+/// and its identity. The bus closes the connection with its process, so later
+/// calls only notice a changed login record (`identity_receiver::Login`).
 pub(super) struct CallerIdentity {
     peer: ProcessIdentity,
     peer_lifetime: PeerLifetime,
@@ -192,6 +192,7 @@ pub(super) struct CallerIdentity {
     /// The Cozo index derived from identity sled volumes.
     identity_store: Arc<op_cozo_store::CozoGraphShuttle>,
     binding: OnceLock<PinnedBinding>,
+    login: crate::identity_receiver::Login,
     bootstrap: tokio::sync::Mutex<()>,
 }
 
@@ -231,6 +232,7 @@ impl CallerIdentity {
             state_dir,
             identity_store,
             binding: OnceLock::new(),
+            login: Default::default(),
             bootstrap: tokio::sync::Mutex::new(()),
         }))
     }
@@ -498,9 +500,13 @@ impl CallerIdentity {
                 == expected.claims(),
             "bound caller authority changed"
         );
-        // One call checks its caller dozens of times, so a live container is
-        // proven without asking Incus. Anything else gets the full check,
-        // which alone may refuse.
+        if self.login.stands(&self.state_dir, expected.claims().expires_at) {
+            return Ok(());
+        }
+        // The login records changed. A live container is found again without
+        // asking Incus; anything else gets the full check, which alone may
+        // refuse.
+        let stamp = crate::identity_receiver::Login::stamp(&self.state_dir)?;
         let live = match &pinned.target {
             Binding::Container(binding) => self.revalidate_live_container(binding).await.is_ok(),
             Binding::Host => false,
@@ -515,7 +521,9 @@ impl CallerIdentity {
             current.claims() == expected.claims(),
             "bound identity term changed"
         );
-        self.revalidate_peer()
+        self.revalidate_peer()?;
+        self.login.proven(stamp);
+        Ok(())
     }
 
     async fn accept_refresh(

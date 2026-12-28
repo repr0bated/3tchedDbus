@@ -83,6 +83,7 @@ pub(super) async fn dispatch(
                             let revoked_at = now();
                             lifetime.effect.store(true, Ordering::Release);
                             cozo.revoke_human_principal(&existing.principal_id, revoked_at)?;
+                            crate::identity_receiver::principal_revoked();
                             cozo.sync_runtime_document_store()?;
                             let actual = cozo
                                 .get_human_principal(&existing.principal_id)?

@@ -295,7 +295,7 @@ impl BackendContext<'_> {
         use op_plugins::state_plugins::{ai_sdk, chat_sdk};
         if !matches!((plugin, method),
             ("json_render", "get_generator_context" | "list_catalog" | "list_candidates" | "get_catalog_entry" | "get_candidate" | "save_candidate" | "promote_candidate")
-            | ("cognitive", "code_search" | "agent_ui_ux_designer_consult") | ("jev", "judge") | ("agents", "submit_request")) {
+            | ("cognitive", "code_search") | ("jev", "judge") | ("agents", "submit_request")) {
             return Err(RuntimeError::denied("unsupported canvas operation"));
         }
         let (mut actor, agent) = match self.caller.call_path.as_slice() {
@@ -1241,7 +1241,7 @@ impl Runtime {
             .map_err(|_| RuntimeError::denied("identity authority is no longer valid"))?;
         let principal = caller.principal_id.clone();
         tokio::task::spawn_blocking(move || {
-            let snapshot = crate::admission::read_grant_snapshot()?;
+            let snapshot = crate::admission::current_grant_snapshot()?;
             Ok((
                 crate::grant_document::effective_grants_for_principal(
                     &snapshot.document,

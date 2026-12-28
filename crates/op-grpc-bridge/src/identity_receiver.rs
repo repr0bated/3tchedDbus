@@ -3,6 +3,10 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{
+    Mutex,
+    atomic::{AtomicU64, Ordering},
+};
 
 use base64::Engine as _;
 use op_identity::sealed_id::SealedId;
@@ -11,6 +15,66 @@ use op_state_store::FieldSchema;
 use serde::Deserialize;
 
 use crate::catalog::Catalog;
+
+/// Revocations are kept in the principal registry, not in the identity
+/// projection, so each one counts as a change of every login record.
+static REVOCATIONS: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn principal_revoked() {
+    REVOCATIONS.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Names one published version of the private identity projection without
+/// reading it. A replacement has another inode, and a write in place moves
+/// its change time.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LoginStamp {
+    device: u64,
+    inode: u64,
+    bytes: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+    revocations: u64,
+}
+
+/// Identity is proven once, at login (AGENTS.md). Afterwards a call only looks
+/// whether the login records changed since that proof; a logout, a rebinding
+/// or a revocation changes them, and only then is the login looked up again.
+#[derive(Default)]
+pub(crate) struct Login(Mutex<Option<LoginStamp>>);
+
+impl Login {
+    /// Read before the proof it will stand for, so that a change during the
+    /// proof is noticed by the next call.
+    pub(crate) fn stamp(state_dir: &str) -> anyhow::Result<LoginStamp> {
+        use std::os::unix::fs::MetadataExt as _;
+        let revocations = REVOCATIONS.load(Ordering::SeqCst);
+        let path =
+            op_core::projection_shm::credential_projection_file_path_in(state_dir, "identity_sled");
+        let metadata = std::fs::symlink_metadata(path)?;
+        anyhow::ensure!(metadata.is_file(), "identity projection is not a file");
+        Ok(LoginStamp {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+            bytes: metadata.len(),
+            modified: (metadata.mtime(), metadata.mtime_nsec()),
+            changed: (metadata.ctime(), metadata.ctime_nsec()),
+            revocations,
+        })
+    }
+
+    pub(crate) fn proven(&self, stamp: LoginStamp) {
+        if let Ok(mut held) = self.0.lock() {
+            *held = Some(stamp);
+        }
+    }
+
+    pub(crate) fn stands(&self, state_dir: &str, expires_at: i64) -> bool {
+        let held = self.0.lock().ok().and_then(|held| *held);
+        (expires_at == 0 || expires_at > chrono::Utc::now().timestamp())
+            && held.is_some_and(|held| Self::stamp(state_dir).is_ok_and(|now| now == held))
+    }
+}
 
 /// SID1 verified against committed state, its binding and the active principal registry.
 #[derive(Clone)]
@@ -626,5 +690,36 @@ mod tests {
             .write(&op_blob::blobify_plugin_schema("identity_sled", schema))
             .unwrap();
         assert!(verify_in(&catalog_dir, state_dir, &unrelated_wire, "grpc", 150).is_err());
+    }
+
+    #[test]
+    fn a_login_stands_until_its_records_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let state_dir = dir.path().to_str().unwrap();
+        let path =
+            op_core::projection_shm::credential_projection_file_path_in(state_dir, "identity_sled");
+        std::fs::create_dir_all(Path::new(&path).parent().unwrap()).unwrap();
+        std::fs::write(&path, "one").unwrap();
+        let login = Login::default();
+        assert!(!login.stands(state_dir, 0), "nothing is proven yet");
+        login.proven(Login::stamp(state_dir).unwrap());
+        assert!(login.stands(state_dir, 0));
+        assert!(!login.stands(state_dir, 1), "the term has ended");
+
+        std::fs::write(format!("{path}.new"), "two").unwrap();
+        std::fs::rename(format!("{path}.new"), &path).unwrap();
+        assert!(
+            !login.stands(state_dir, 0),
+            "a logout publishes new records"
+        );
+        let stamp = Login::stamp(state_dir).unwrap();
+        principal_revoked();
+        login.proven(stamp);
+        assert!(
+            !login.stands(state_dir, 0),
+            "a revocation counts as a change"
+        );
+        std::fs::remove_file(&path).unwrap();
+        assert!(!login.stands(state_dir, 0));
     }
 }

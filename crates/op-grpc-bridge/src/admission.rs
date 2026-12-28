@@ -158,6 +158,28 @@ pub(crate) fn read_grant_snapshot() -> anyhow::Result<GrantSnapshot> {
     read_grant_projection_at(&path, &ready)
 }
 
+/// The published grants, parsed once for each published version. Every use
+/// looks whether that version still is the published one.
+pub(crate) fn current_grant_snapshot() -> anyhow::Result<std::sync::Arc<GrantSnapshot>> {
+    static HELD: std::sync::Mutex<Option<(GrantStamp, std::sync::Arc<GrantSnapshot>)>> =
+        std::sync::Mutex::new(None);
+    let (path, ready) = grant_projection_paths();
+    let stamp = grant_stamp_at(&path, &ready)?;
+    let mut held = HELD
+        .lock()
+        .map_err(|_| anyhow::anyhow!("grant snapshot owner poisoned"))?;
+    if let Some((held_stamp, snapshot)) = held.as_ref()
+        && *held_stamp == stamp
+    {
+        return Ok(snapshot.clone());
+    }
+    let snapshot = std::sync::Arc::new(read_grant_projection_at(&path, &ready)?);
+    if grant_stamp_at(&path, &ready)? == stamp {
+        *held = Some((stamp, snapshot.clone()));
+    }
+    Ok(snapshot)
+}
+
 /// Read the materializer's protected authority document, never a caller path.
 /// The held descriptor prevents a pathname swap after the ownership check.
 pub(crate) fn read_grant_document() -> anyhow::Result<serde_json::Value> {

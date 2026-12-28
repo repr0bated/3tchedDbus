@@ -381,7 +381,7 @@ async fn owner_resources(
             let principal = owner.principal_id.clone();
             tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
                 let resources = store.read_desktop_resources(&owner)?;
-                let snapshot = crate::admission::read_grant_snapshot()?;
+                let snapshot = crate::admission::current_grant_snapshot()?;
                 Ok((
                     resources,
                     Some(crate::grant_document::effective_grants_for_principal(

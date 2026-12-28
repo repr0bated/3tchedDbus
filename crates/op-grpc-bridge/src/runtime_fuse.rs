@@ -961,6 +961,10 @@ pub(crate) async fn admit_stopped_chatbot_call(
     plugin: &str,
     method: &str,
 ) -> Result<()> {
+    // A caller that logged in from a running container is not a stopped one.
+    if caller.authority.approval_subject().is_some_and(|(pid, _)| pid != 0) {
+        return Ok(());
+    }
     let state_dir = op_core::projection_shm::shm_state_dir();
     let chatbot_session = crate::identity_binding::control_plane_chatbot_session_id();
     let caller_is_chatbot = chatbot_session.as_deref() == Some(caller.session_id.as_str());
@@ -1011,8 +1015,9 @@ async fn authored_identity(
     crate::identity_receiver::verify_bound_registry(bound).await
 }
 
-/// Per-call authority: the pinned container binding must still be the live
-/// binding, and the authored identity term must be unchanged. This is the
+/// The login of a container the bridge serves itself. The binding and the
+/// authored identity are proven once; later calls only notice a changed login
+/// record or a container that is no longer running. This is the
 /// `BusCallerAuthority` contract without a bus peer.
 struct ContainerAuthority {
     identity_store: Arc<op_cozo_store::CozoGraphShuttle>,
@@ -1020,6 +1025,15 @@ struct ContainerAuthority {
     state_dir: String,
     binding: ContainerBinding,
     identity: VerifiedSid1,
+    login: crate::identity_receiver::Login,
+}
+
+impl ContainerAuthority {
+    fn login_stands(&self) -> bool {
+        self.binding.init_pid != 0
+            && self.login.stands(&self.state_dir, self.identity.claims().expires_at)
+            && self.binding.init_is_live().is_ok()
+    }
 }
 
 #[async_trait::async_trait]
@@ -1029,10 +1043,9 @@ impl CallerAuthority for ContainerAuthority {
     }
 
     async fn revalidate(&self) -> Result<()> {
-        // One call checks its caller dozens of times. While the init process
-        // Incus named at admission lives, the committed sled, the authored
-        // identity and that process prove the binding without asking Incus.
-        // Anything else gets the full check below, which alone may refuse.
+        // While the init process Incus named at login lives, a changed login
+        // record is looked up without asking Incus. Anything else gets the
+        // full check below, which alone may refuse.
         if self.binding.init_pid != 0 && self.revalidate_stream().await.is_ok() {
             return Ok(());
         }
@@ -1076,6 +1089,10 @@ impl CallerAuthority for ContainerAuthority {
         if self.binding.init_pid == 0 {
             return self.revalidate().await;
         }
+        if self.login_stands() {
+            return Ok(());
+        }
+        let stamp = crate::identity_receiver::Login::stamp(&self.state_dir)?;
         let sled =
             committed_sled(&self.catalog_dir, &self.state_dir, &self.binding.session_id).await?;
         self.binding.matches_sled(&sled)?;
@@ -1085,7 +1102,9 @@ impl CallerAuthority for ContainerAuthority {
             identity.claims() == self.identity.claims(),
             "bound identity term changed"
         );
-        self.binding.init_is_live()
+        self.binding.init_is_live()?;
+        self.login.proven(stamp);
+        Ok(())
     }
 }
 
@@ -1171,6 +1190,7 @@ async fn resolve_sled(
         state_dir: state_dir.to_owned(),
         binding: binding.clone(),
         identity: identity.clone(),
+        login: Default::default(),
     });
     authority.revalidate().await?;
     Ok((VerifiedCaller::new(&identity, authority), binding))
@@ -1207,6 +1227,7 @@ async fn resolve_stopped_chatbot(
         state_dir: state_dir.to_owned(),
         binding: binding.clone(),
         identity: identity.clone(),
+        login: Default::default(),
     });
     authority.revalidate().await?;
     Ok((VerifiedCaller::new(&identity, authority), binding))
