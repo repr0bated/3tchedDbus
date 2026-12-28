@@ -1,5 +1,5 @@
-//! Whole-application SvelteKit contract authored in the UI repository and imported verbatim.
-//! Static gallery and legacy workspace profiles remain separate consumers.
+//! Whole-application SvelteKit contract generated with the chat catalog.
+//! This consumer also requires pinned targets for backend actions.
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -53,7 +53,7 @@ pub struct ApplicationValidator {
     props: BTreeMap<String, jsonschema::Validator>,
     actions: BTreeMap<String, jsonschema::Validator>,
 }
-fn compile(schema: &Value) -> Result<jsonschema::Validator> {
+pub(super) fn compile(schema: &Value) -> Result<jsonschema::Validator> {
     super::validation_bounds::check_json(
         schema,
         super::validation_bounds::JsonLimits {
@@ -67,7 +67,7 @@ fn compile(schema: &Value) -> Result<jsonschema::Validator> {
         match value {
             Value::Object(object) => {
                 ensure!(
-                    !object.contains_key("$ref") && !object.contains_key("$dynamicRef"),
+                    !object.keys().any(|key| matches!(key.as_str(), "$ref" | "$dynamicRef" | "$recursiveRef")),
                     "application schemas must be inline"
                 );
                 pending.extend(object.values());
@@ -187,7 +187,8 @@ impl ApplicationValidator {
         );
         let empty = serde_json::json!({});
         let state = object.get("state").unwrap_or(&empty);
-        ensure!(state.is_object(), "application state must be an object");
+        validate_state(state)?;
+        let mut budget = BindingBudget::new();
         if let Some(pins) = object.get("target_contracts") {
             let pins = pins.as_object().context("target pins must be an object")?;
             ensure!(
@@ -201,7 +202,7 @@ impl ApplicationValidator {
         }
         for (id, element) in elements {
             ensure!(
-                !id.is_empty()
+                safe_key(id)
                     && id.len() <= 80
                     && id
                         .bytes()
@@ -226,11 +227,13 @@ impl ApplicationValidator {
                 .find(|component| component.name == name)
                 .context("undeclared application component")?;
             let props = element.get("props").context("component props missing")?;
-            let resolved = resolve(props, state)?;
+            check_bindable_props(props, &declaration.props_schema, state)?;
+            let resolved = resolve(props, state, true, &mut budget)?;
             ensure!(
                 props.is_object() && self.props[name].is_valid(&resolved),
                 "application props rejected"
             );
+            check_values(name, &resolved)?;
             for (items, selectors) in &declaration.string_item_fields {
                 let items = resolved
                     .get(items)
@@ -281,7 +284,9 @@ impl ApplicationValidator {
                         "invalid action binding fields"
                     );
                     let action = binding["action"].as_str().context("action name missing")?;
-                    let params = resolve(&binding["params"], state)?;
+                    let raw = &binding["params"];
+                    validate_action_fields(name, event, action, raw)?;
+                    let params = resolve(raw, state, false, &mut budget)?;
                     ensure!(
                         self.actions
                             .get(action)
@@ -289,9 +294,7 @@ impl ApplicationValidator {
                         "undeclared or invalid application action"
                     );
                     match action {
-                        "setState" => {
-                            pointer(params["statePath"].as_str().context("state path missing")?)?
-                        }
+                        "setState" => {}
                         "invokePlugin" => {
                             let plugin =
                                 params["plugin"].as_str().context("target plugin missing")?;
@@ -305,11 +308,6 @@ impl ApplicationValidator {
                                 .and_then(Value::as_str)
                                 .context("target plugin pin missing")?;
                             target(plugin, method, hash, capability, &params["arguments"])?;
-                            if let Some(path) =
-                                params.get("resultStatePath").and_then(Value::as_str)
-                            {
-                                pointer(path)?;
-                            }
                         }
                         _ => anyhow::bail!("unsupported application action"),
                     }
@@ -340,9 +338,156 @@ impl ApplicationValidator {
         Ok(())
     }
 }
-fn pointer(path: &str) -> Result<()> {
+/// Live state is provided by the identity's subscription, never by the spec.
+pub(super) fn validate_state(state: &Value) -> Result<()> {
+    ensure!(state.is_object() && state.get("plugins").is_none(), "state must be an object without plugins");
+    check_data(state)
+}
+
+pub(super) fn safe_key(key: &str) -> bool {
+    !matches!(key, "__proto__" | "constructor" | "prototype")
+        && !key.is_empty()
+        && !key.chars().any(char::is_control)
+}
+
+pub(super) fn check_field(key: &str, value: &Value) -> Result<()> {
     ensure!(
-        path.starts_with('/') && path.len() <= 1024,
+        safe_key(key) && !key.starts_with('$')
+            && !matches!(key, "html" | "innerHTML" | "dangerouslySetInnerHTML" | "script" | "style" | "css")
+            && (key != "className" || value.is_null()),
+        "unsafe or unsupported data field: {key}"
+    );
+    Ok(())
+}
+
+pub(super) fn check_data(value: &Value) -> Result<()> {
+    match value {
+        Value::Object(object) => {
+            for (key, child) in object {
+                check_field(key, child)?;
+                check_data(child)?;
+            }
+        }
+        Value::Array(values) => {
+            for child in values {
+                check_data(child)?;
+            }
+        }
+        Value::String(text) if text.contains('<') => {
+            ensure!(
+                !text.as_bytes().windows(7).any(|s| s.eq_ignore_ascii_case(b"<script"))
+                    && !text.as_bytes().windows(6).any(|s| s.eq_ignore_ascii_case(b"<style")),
+                "executable markup and styles are not allowed"
+            );
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+pub(super) fn check_bindable_props(props: &Value, schema: &Value, state: &Value) -> Result<()> {
+    for (key, prop) in props.as_object().context("props must be an object")? {
+        check_field(key, prop)?;
+        let field = &schema["properties"][key];
+        let binding = prop.get("$bindState");
+        ensure!(
+            field["x-required-binding"] != true || binding.is_some(),
+            "props.{key} requires a writable state binding"
+        );
+        if let Some(path) = binding {
+            ensure!(field["x-bindable"] == true, "props.{key} is not writable");
+            local_pointer(path.as_str().context("binding must be a pointer")?)?;
+        }
+        if key == "openPath" {
+            let path = prop.as_str().context("openPath must be a literal pointer")?;
+            local_pointer(path)?;
+            ensure!(state.pointer(path).is_some_and(Value::is_boolean), "openPath requires a local boolean");
+        }
+    }
+    Ok(())
+}
+
+/// Relational constraints the individual JSON Schema fields cannot encode.
+pub(super) fn check_values(name: &str, props: &Value) -> Result<()> {
+    match name {
+        "Table" | "dashboardTable" => {
+            let count = props["columns"].as_array().context("columns must be an array")?.len();
+            for row in props["rows"].as_array().context("rows must be an array")? {
+                let cells = if name == "Table" { row } else { &row["cells"] };
+                ensure!(cells.as_array().is_some_and(|cells| cells.len() == count),
+                    "each table row requires exactly {count} cells");
+            }
+        }
+        "ToggleGroup" if !props["value"].is_null() => {
+            ensure!(
+                props["value"].is_array() == (props["type"] == "multiple"),
+                "multiple selection requires a list; single selection requires a string"
+            );
+        }
+        "Slider" => {
+            let min = props["min"].as_f64().unwrap_or(0.0);
+            let max = props["max"].as_f64().unwrap_or(100.0);
+            ensure!(
+                min < max && props["value"].as_f64().is_none_or(|value| (min..=max).contains(&value)),
+                "slider must have an increasing range containing its value"
+            );
+        }
+        "Progress" => {
+            let max = props["max"].as_f64().unwrap_or(100.0);
+            ensure!(props["value"].as_f64().is_some_and(|v| v <= max), "progress exceeds its maximum");
+        }
+        "Pagination" => {
+            ensure!(
+                props["page"].as_u64().unwrap_or(1) <= props["totalPages"].as_u64().unwrap_or(0),
+                "page exceeds totalPages"
+            );
+        }
+        "applicationSelect" => {
+            let mut ids = BTreeSet::new();
+            for item in props["options"].as_array().context("options must be an array")? {
+                let id = item["id"].as_str().context("option id missing")?;
+                ensure!(ids.insert(id), "duplicate option id");
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+pub(super) fn validate_action_fields(name: &str, event: &str, action: &str, params: &Value) -> Result<()> {
+    match action {
+        "setState" => local_pointer(params["statePath"].as_str().context("setState requires a literal statePath")?),
+        "invokePlugin" => {
+            ensure!(
+                matches!(name, "Button" | "applicationButton") && event == "press",
+                "invokePlugin requires an explicit button press"
+            );
+            ensure!(
+                params["plugin"].as_str().is_some_and(safe_key)
+                    && params["method"].as_str().is_some_and(safe_key)
+                    && params.get("capability").is_none_or(Value::is_string)
+                    && params["arguments"].as_object().is_some_and(|args| {
+                        args.keys().all(|key| !key.starts_with('$'))
+                    }),
+                "invokePlugin requires a literal target and object arguments"
+            );
+            if let Some(path) = params.get("resultStatePath") {
+                local_pointer(path.as_str().context("resultStatePath must be a literal pointer")?)?;
+            }
+            Ok(())
+        }
+        _ => anyhow::bail!("unsupported action: {action}"),
+    }
+}
+
+pub(super) fn local_pointer(path: &str) -> Result<()> {
+    ensure!(path != "/plugins" && !path.starts_with("/plugins/"), "/plugins is read-only");
+    pointer(path)
+}
+
+pub(super) fn pointer(path: &str) -> Result<()> {
+    ensure!(
+        path.starts_with('/') && path.len() <= 512,
         "invalid application state pointer"
     );
     for segment in path[1..].split('/') {
@@ -355,46 +500,82 @@ fn pointer(path: &str) -> Result<()> {
                 );
             }
         }
-        let decoded = segment.replace("~1", "/").replace("~0", "~");
-        ensure!(
-            !decoded.is_empty()
-                && !decoded.chars().any(char::is_control)
-                && !matches!(decoded.as_str(), "__proto__" | "prototype" | "constructor"),
-            "unsafe application state pointer"
-        );
+        // Decoding ~0 and ~1 cannot produce a reserved name or a control byte.
+        ensure!(safe_key(segment), "unsafe application state pointer");
     }
     Ok(())
 }
-fn resolve(value: &Value, state: &Value) -> Result<Value> {
+
+/// Many short pointers can all refer to the same large subtree. Charge the
+/// total expanded payload before cloning it, not just the input document.
+pub(super) struct BindingBudget(usize);
+
+impl BindingBudget {
+    pub(super) fn new() -> Self {
+        Self(4 * 1024 * 1024)
+    }
+
+    fn charge(&mut self, size: usize) -> Result<()> {
+        self.0 = self.0.checked_sub(size).context("resolved bindings exceed the Canvas data limit")?;
+        Ok(())
+    }
+
+    fn account(&mut self, value: &Value) -> Result<()> {
+        self.charge(std::mem::size_of::<Value>())?;
+        match value {
+            Value::String(text) => self.charge(text.len())?,
+            Value::Object(object) => {
+                for (key, child) in object {
+                    self.charge(key.len())?;
+                    self.account(child)?;
+                }
+            }
+            Value::Array(values) => {
+                for child in values {
+                    self.account(child)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub(super) fn copy(&mut self, value: &Value) -> Result<Value> {
+        self.account(value)?;
+        Ok(value.clone())
+    }
+}
+
+fn resolve(value: &Value, state: &Value, props: bool, budget: &mut BindingBudget) -> Result<Value> {
     match value {
         Value::Object(object) => {
             if let Some(path) = object.get("$state").or_else(|| object.get("$bindState")) {
-                ensure!(object.len() == 1, "invalid application binding");
+                ensure!(
+                    object.len() == 1 && (props || !object.contains_key("$bindState")),
+                    "invalid application binding"
+                );
                 let path = path.as_str().context("binding path must be a string")?;
-                pointer(path)?;
-                return state
-                    .pointer(path)
-                    .cloned()
-                    .context("application binding state is absent");
+                local_pointer(path)?;
+                return budget.copy(state.pointer(path).context("application binding state is absent")?);
             }
-            ensure!(
-                object.keys().all(|key| !key.starts_with('$')),
-                "unsupported application expression"
-            );
-            Ok(Value::Object(
-                object
-                    .iter()
-                    .map(|(key, value)| Ok((key.clone(), resolve(value, state)?)))
-                    .collect::<Result<_>>()?,
-            ))
+            let mut resolved = serde_json::Map::new();
+            for (key, child) in object {
+                check_field(key, child)?;
+                let writable = props && child.get("$bindState").is_some();
+                resolved.insert(key.clone(), resolve(child, state, writable, budget)?);
+            }
+            Ok(Value::Object(resolved))
         }
         Value::Array(values) => Ok(Value::Array(
             values
                 .iter()
-                .map(|value| resolve(value, state))
+                .map(|value| resolve(value, state, false, budget))
                 .collect::<Result<_>>()?,
         )),
-        _ => Ok(value.clone()),
+        _ => {
+            check_data(value)?;
+            Ok(value.clone())
+        }
     }
 }
 

@@ -3,7 +3,7 @@ import type { SealedComponent } from '../sealed-catalog';
 
 export const POPART_CATALOG_ID = '3tched-chat-canvas-v1' as const;
 export const POPART_STYLE = 'pop-art' as const;
-export const POPART_CATALOG_SHA256 = '47666144221315fd2eab4c825199e7ab0a28aaff8354e3354f81cd47f9d731d5' as const;
+export const POPART_CATALOG_SHA256 = '2a1f0e2d4ce7f1899b40b400f0b09b6c5c1f8b686615c2e13b0e83c6434cc63f' as const;
 
 export type PopartComponent = SealedComponent & { kind?: 'primitive' | 'composite' };
 
@@ -11,7 +11,7 @@ export const popartCatalogComponents: PopartComponent[] = [
   {
     "name": "Accordion",
     "category": "layout",
-    "description": "Collapsible sections. Items as [{title, content}]. Type 'single' (default) or 'multiple'.",
+    "description": "Collapsible sections. Items as [{title, content}]. Type 'single' (default) or 'multiple'. Let readers scan questions and expand answers.",
     "slots": [],
     "events": [],
     "props_schema": {
@@ -24,10 +24,12 @@ export const popartCatalogComponents: PopartComponent[] = [
             "type": "object",
             "properties": {
               "title": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 4000
               },
               "content": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 4000
               }
             },
             "required": [
@@ -35,7 +37,9 @@ export const popartCatalogComponents: PopartComponent[] = [
               "content"
             ],
             "additionalProperties": false
-          }
+          },
+          "maxItems": 128,
+          "minItems": 1
         },
         "type": {
           "anyOf": [
@@ -44,7 +48,8 @@ export const popartCatalogComponents: PopartComponent[] = [
               "enum": [
                 "single",
                 "multiple"
-              ]
+              ],
+              "maxLength": 4000
             },
             {
               "type": "null"
@@ -53,17 +58,18 @@ export const popartCatalogComponents: PopartComponent[] = [
         }
       },
       "required": [
-        "items",
-        "type"
+        "items"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Collapsible sections. Items as [{title, content}]. Type 'single' (default) or 'multiple'.",
+      "x-when": "Let readers scan questions and expand answers."
     },
     "kind": "primitive"
   },
   {
     "name": "Alert",
     "category": "feedback",
-    "description": "Alert banner",
+    "description": "Alert banner Explain a problem or consequence and what to do next.",
     "slots": [],
     "events": [],
     "props_schema": {
@@ -71,13 +77,15 @@ export const popartCatalogComponents: PopartComponent[] = [
       "type": "object",
       "properties": {
         "title": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 4000
         },
         "message": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "maxLength": 4000
         },
         "type": {
           "anyOf": [
@@ -88,7 +96,8 @@ export const popartCatalogComponents: PopartComponent[] = [
                 "success",
                 "warning",
                 "error"
-              ]
+              ],
+              "maxLength": 4000
             },
             {
               "type": "null"
@@ -97,18 +106,18 @@ export const popartCatalogComponents: PopartComponent[] = [
         }
       },
       "required": [
-        "title",
-        "message",
-        "type"
+        "title"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Alert banner",
+      "x-when": "Explain a problem or consequence and what to do next."
     },
     "kind": "primitive"
   },
   {
     "name": "applicationButton",
     "category": "application",
-    "description": "Application action button (maps to Button).",
+    "description": "Explicit user action. Run one labeled local change or granted operation on press.",
     "slots": [],
     "events": [
       "press"
@@ -118,12 +127,381 @@ export const popartCatalogComponents: PopartComponent[] = [
       "type": "object",
       "properties": {
         "label": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
         },
         "variant": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "primary",
+                "secondary",
+                "danger"
+              ],
+              "maxLength": 4000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "disabled": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "additionalProperties": false,
+      "description": "Explicit user action.",
+      "x-when": "Run one labeled local change or granted operation on press."
+    },
+    "kind": "primitive"
+  },
+  {
+    "name": "applicationInput",
+    "category": "application",
+    "description": "Labeled local text editor. Bind a query or form value to writable local state.",
+    "slots": [],
+    "events": [
+      "change",
+      "submit",
+      "focus",
+      "blur"
+    ],
+    "props_schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
+        },
+        "placeholder": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 400
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 4000,
+          "x-bindable": true,
+          "x-required-binding": true
+        }
+      },
+      "required": [
+        "label",
+        "value"
+      ],
+      "additionalProperties": false,
+      "description": "Labeled local text editor.",
+      "x-when": "Bind a query or form value to writable local state."
+    },
+    "kind": "primitive"
+  },
+  {
+    "name": "applicationOverlay",
+    "category": "application",
+    "description": "Collapsible group of application controls. Keep a supporting panel within reach of the main task.",
+    "slots": [
+      "default"
+    ],
+    "events": [
+      "open",
+      "close"
+    ],
+    "props_schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
+        },
+        "panel": {
+          "type": "string",
+          "enum": [
+            "chat",
+            "models"
+          ],
+          "maxLength": 4000
+        },
+        "collapsed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "additionalProperties": false,
+      "description": "Collapsible group of application controls.",
+      "x-when": "Keep a supporting panel within reach of the main task."
+    },
+    "kind": "primitive"
+  },
+  {
+    "name": "applicationSelect",
+    "category": "application",
+    "description": "Labeled choice from structured options. Choose an id from a list of named records.",
+    "slots": [],
+    "events": [
+      "change"
+    ],
+    "props_schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 400,
+          "x-bindable": true,
+          "x-required-binding": true
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 400,
+                "pattern": "\\S"
+              },
+              "name": {
+                "type": "string",
+                "maxLength": 400,
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "id",
+              "name"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 4096
+        },
+        "valueField": {
+          "const": "id"
+        },
+        "labelField": {
+          "const": "name"
+        }
+      },
+      "required": [
+        "label",
+        "value",
+        "options",
+        "valueField",
+        "labelField"
+      ],
+      "additionalProperties": false,
+      "description": "Labeled choice from structured options.",
+      "x-when": "Choose an id from a list of named records."
+    },
+    "kind": "primitive"
+  },
+  {
+    "name": "Avatar",
+    "category": "data",
+    "description": "User avatar with fallback initials Identify a person or team alongside their name.",
+    "slots": [],
+    "events": [],
+    "props_schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "src": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 1024,
+              "pattern": "^(/[^/\\\\\\s]|#)[^\\\\\\s]*$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
+        },
+        "size": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "sm",
+                "md",
+                "lg"
+              ],
+              "maxLength": 4000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "description": "User avatar with fallback initials",
+      "x-when": "Identify a person or team alongside their name."
+    },
+    "kind": "primitive"
+  },
+  {
+    "name": "Badge",
+    "category": "data",
+    "description": "Status badge Mark a short category or state beside the subject.",
+    "slots": [],
+    "events": [],
+    "props_schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
+        },
+        "variant": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "default",
+                "secondary",
+                "destructive",
+                "outline"
+              ],
+              "maxLength": 4000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tone": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "default",
+                "ok",
+                "warn",
+                "danger",
+                "info"
+              ],
+              "maxLength": 4000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false,
+      "description": "Status badge",
+      "x-when": "Mark a short category or state beside the subject."
+    },
+    "kind": "primitive"
+  },
+  {
+    "name": "Burst",
+    "category": "feedback",
+    "description": "A comic burst for one real backend event. Never shown without the event. Emphasize a real event, not an invented result.",
+    "slots": [],
+    "events": [],
+    "props_schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "maxLength": 4000
+        }
+      },
+      "required": [
+        "event"
+      ],
+      "additionalProperties": false,
+      "description": "A comic burst for one real backend event. Never shown without the event.",
+      "x-when": "Emphasize a real event, not an invented result."
+    },
+    "kind": "primitive"
+  },
+  {
+    "name": "Button",
+    "category": "action",
+    "description": "Clickable button. Bind on.press for handler. Trigger one explicit action; label it with the outcome.",
+    "slots": [],
+    "events": [
+      "press"
+    ],
+    "props_schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
+        },
+        "variant": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "primary",
+                "secondary",
+                "danger"
+              ],
+              "maxLength": 4000
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "disabled": {
@@ -136,320 +514,16 @@ export const popartCatalogComponents: PopartComponent[] = [
       "required": [
         "label"
       ],
-      "additionalProperties": false
-    },
-    "kind": "composite"
-  },
-  {
-    "name": "applicationInput",
-    "category": "application",
-    "description": "Application text input (maps to Input).",
-    "slots": [],
-    "events": [
-      "submit",
-      "focus",
-      "blur"
-    ],
-    "props_schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "type": "object",
-      "properties": {
-        "label": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "placeholder": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "value": {
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "label",
-        "name"
-      ],
-      "additionalProperties": false
-    },
-    "kind": "composite"
-  },
-  {
-    "name": "applicationOverlay",
-    "category": "application",
-    "description": "Overlay panel as Card over Stack.",
-    "slots": [
-      "default"
-    ],
-    "events": [],
-    "props_schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "type": "object",
-      "properties": {
-        "title": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "title"
-      ],
-      "additionalProperties": false
-    },
-    "kind": "composite"
-  },
-  {
-    "name": "applicationSelect",
-    "category": "application",
-    "description": "Application select (maps to Select).",
-    "slots": [],
-    "events": [
-      "change"
-    ],
-    "props_schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "type": "object",
-      "properties": {
-        "label": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "options": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "id",
-              "name"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "value": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "valueField": {
-          "type": "string"
-        },
-        "labelField": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "label",
-        "name",
-        "options",
-        "value",
-        "valueField",
-        "labelField"
-      ],
-      "additionalProperties": false
-    },
-    "kind": "composite"
-  },
-  {
-    "name": "Avatar",
-    "category": "data",
-    "description": "User avatar with fallback initials",
-    "slots": [],
-    "events": [],
-    "props_schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "type": "object",
-      "properties": {
-        "src": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "name": {
-          "type": "string"
-        },
-        "size": {
-          "anyOf": [
-            {
-              "type": "string",
-              "enum": [
-                "sm",
-                "md",
-                "lg"
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "src",
-        "name",
-        "size"
-      ],
-      "additionalProperties": false
-    },
-    "kind": "primitive"
-  },
-  {
-    "name": "badge",
-    "category": "composite",
-    "description": "Legacy lowercase badge → Badge.",
-    "slots": [],
-    "events": [],
-    "props_schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "type": "object",
-      "properties": {
-        "text": {
-          "type": "string",
-          "maxLength": 400
-        },
-        "variant": {
-          "type": "string",
-          "enum": [
-            "default",
-            "secondary",
-            "destructive",
-            "outline"
-          ]
-        }
-      },
-      "required": [
-        "text"
-      ],
-      "additionalProperties": false
-    },
-    "kind": "composite"
-  },
-  {
-    "name": "Badge",
-    "category": "data",
-    "description": "Status badge",
-    "slots": [],
-    "events": [],
-    "props_schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "type": "object",
-      "properties": {
-        "text": {
-          "type": "string"
-        },
-        "variant": {
-          "anyOf": [
-            {
-              "type": "string",
-              "enum": [
-                "default",
-                "secondary",
-                "destructive",
-                "outline"
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "text",
-        "variant"
-      ],
-      "additionalProperties": false
-    },
-    "kind": "primitive"
-  },
-  {
-    "name": "Burst",
-    "category": "feedback",
-    "description": "A comic burst for one real backend event. Never shown without the event.",
-    "slots": [],
-    "events": [],
-    "props_schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "type": "object",
-      "properties": {
-        "event": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "event"
-      ],
-      "additionalProperties": false
-    },
-    "kind": "primitive"
-  },
-  {
-    "name": "Button",
-    "category": "action",
-    "description": "Clickable button. Bind on.press for handler.",
-    "slots": [],
-    "events": [
-      "press"
-    ],
-    "props_schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "type": "object",
-      "properties": {
-        "label": {
-          "type": "string"
-        },
-        "variant": {
-          "anyOf": [
-            {
-              "type": "string",
-              "enum": [
-                "primary",
-                "secondary",
-                "danger"
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "disabled": {
-          "type": [
-            "boolean",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "label",
-        "variant",
-        "disabled"
-      ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Clickable button. Bind on.press for handler.",
+      "x-when": "Trigger one explicit action; label it with the outcome."
     },
     "kind": "primitive"
   },
   {
     "name": "ButtonGroup",
     "category": "action",
-    "description": "Segmented button group. Use { $bindState } on selected for selected value.",
+    "description": "Segmented button group. Use { $bindState } on selected for selected value. Switch between mutually exclusive views.",
     "slots": [],
     "events": [
       "change"
@@ -464,10 +538,12 @@ export const popartCatalogComponents: PopartComponent[] = [
             "type": "object",
             "properties": {
               "label": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 4000
               },
               "value": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 4000
               }
             },
             "required": [
@@ -475,27 +551,32 @@ export const popartCatalogComponents: PopartComponent[] = [
               "value"
             ],
             "additionalProperties": false
-          }
+          },
+          "maxItems": 128,
+          "minItems": 1
         },
         "selected": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "x-bindable": true,
+          "maxLength": 4000
         }
       },
       "required": [
-        "buttons",
-        "selected"
+        "buttons"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Segmented button group. Use { $bindState } on selected for selected value.",
+      "x-when": "Switch between mutually exclusive views."
     },
     "kind": "primitive"
   },
   {
     "name": "Card",
     "category": "layout",
-    "description": "Container card for content sections. Use for forms/content boxes, NOT for page headers.",
+    "description": "Container card for content sections. Use for forms/content boxes, NOT for page headers. Group related details and actions under a short title.",
     "slots": [
       "default"
     ],
@@ -508,13 +589,15 @@ export const popartCatalogComponents: PopartComponent[] = [
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "maxLength": 4000
         },
         "description": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "maxLength": 4000
         },
         "maxWidth": {
           "anyOf": [
@@ -525,7 +608,8 @@ export const popartCatalogComponents: PopartComponent[] = [
                 "md",
                 "lg",
                 "full"
-              ]
+              ],
+              "maxLength": 4000
             },
             {
               "type": "null"
@@ -539,28 +623,38 @@ export const popartCatalogComponents: PopartComponent[] = [
           ]
         },
         "className": {
-          "description": "Additional CSS classes",
-          "type": [
-            "string",
-            "null"
+          "type": "null"
+        },
+        "tone": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "default",
+                "ok",
+                "warn",
+                "danger",
+                "info"
+              ],
+              "maxLength": 4000
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
-      "required": [
-        "title",
-        "description",
-        "maxWidth",
-        "centered",
-        "className"
-      ],
-      "additionalProperties": false
+      "required": [],
+      "additionalProperties": false,
+      "description": "Container card for content sections. Use for forms/content boxes, NOT for page headers.",
+      "x-when": "Group related details and actions under a short title."
     },
     "kind": "primitive"
   },
   {
     "name": "Carousel",
     "category": "layout",
-    "description": "Horizontally scrollable carousel of cards.",
+    "description": "Horizontally scrollable carousel of cards. Browse a small ordered collection one item at a time.",
     "slots": [],
     "events": [],
     "props_schema": {
@@ -576,13 +670,15 @@ export const popartCatalogComponents: PopartComponent[] = [
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "maxLength": 4000
               },
               "description": {
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "maxLength": 4000
               }
             },
             "required": [
@@ -590,20 +686,41 @@ export const popartCatalogComponents: PopartComponent[] = [
               "description"
             ],
             "additionalProperties": false
-          }
+          },
+          "maxItems": 128,
+          "minItems": 1
         }
       },
       "required": [
         "items"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Horizontally scrollable carousel of cards.",
+      "x-when": "Browse a small ordered collection one item at a time."
+    },
+    "kind": "primitive"
+  },
+  {
+    "name": "catalogIndex",
+    "category": "content",
+    "description": "Index of available catalog components. Discover the rendering vocabulary of this session.",
+    "slots": [],
+    "events": [],
+    "props_schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false,
+      "description": "Index of available catalog components.",
+      "x-when": "Discover the rendering vocabulary of this session."
     },
     "kind": "primitive"
   },
   {
     "name": "Checkbox",
     "category": "form",
-    "description": "Checkbox input. Use { $bindState } on checked for binding. Use checks for validation. validateOn controls timing (default: change).",
+    "description": "Select independent options in a form. Select independent options in a form.",
     "slots": [],
     "events": [
       "change"
@@ -613,81 +730,43 @@ export const popartCatalogComponents: PopartComponent[] = [
       "type": "object",
       "properties": {
         "label": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
         },
         "name": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
         },
         "checked": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "x-bindable": true
         },
         "checks": {
-          "anyOf": [
-            {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "type": {
-                    "type": "string"
-                  },
-                  "message": {
-                    "type": "string"
-                  },
-                  "args": {
-                    "type": "object",
-                    "propertyNames": {
-                      "type": "string"
-                    },
-                    "additionalProperties": {}
-                  }
-                },
-                "required": [
-                  "type",
-                  "message"
-                ],
-                "additionalProperties": false
-              }
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": "null"
         },
         "validateOn": {
-          "anyOf": [
-            {
-              "type": "string",
-              "enum": [
-                "change",
-                "blur",
-                "submit"
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": "null"
         }
       },
       "required": [
         "label",
-        "name",
-        "checked",
-        "checks",
-        "validateOn"
+        "name"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Select independent options in a form.",
+      "x-when": "Select independent options in a form."
     },
     "kind": "primitive"
   },
   {
     "name": "Collapsible",
     "category": "layout",
-    "description": "Collapsible section with trigger. Children render inside.",
+    "description": "Collapsible section with trigger. Children render inside. Hide secondary content until requested.",
     "slots": [
       "default"
     ],
@@ -697,7 +776,8 @@ export const popartCatalogComponents: PopartComponent[] = [
       "type": "object",
       "properties": {
         "title": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 4000
         },
         "defaultOpen": {
           "type": [
@@ -707,17 +787,18 @@ export const popartCatalogComponents: PopartComponent[] = [
         }
       },
       "required": [
-        "title",
-        "defaultOpen"
+        "title"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Collapsible section with trigger. Children render inside.",
+      "x-when": "Hide secondary content until requested."
     },
     "kind": "primitive"
   },
   {
     "name": "container",
-    "category": "composite",
-    "description": "Layout container as Stack.",
+    "category": "layout",
+    "description": "Vertical layout. Stack sections in reading order.",
     "slots": [
       "default"
     ],
@@ -727,20 +808,20 @@ export const popartCatalogComponents: PopartComponent[] = [
       "type": "object",
       "properties": {
         "className": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "null"
         }
       },
-      "additionalProperties": false
+      "required": [],
+      "additionalProperties": false,
+      "description": "Vertical layout.",
+      "x-when": "Stack sections in reading order."
     },
     "kind": "composite"
   },
   {
     "name": "dashboardBarChart",
-    "category": "composite",
-    "description": "Illustrative bar chart as stacked Progress rows (static).",
+    "category": "content",
+    "description": "Labeled percentage bars. Compare proportions on a common scale.",
     "slots": [],
     "events": [],
     "props_schema": {
@@ -749,18 +830,23 @@ export const popartCatalogComponents: PopartComponent[] = [
       "properties": {
         "title": {
           "type": "string",
-          "maxLength": 400
+          "maxLength": 400,
+          "pattern": "\\S"
         },
-        "series": {
+        "bars": {
           "type": "array",
           "items": {
             "type": "object",
             "properties": {
               "label": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 400,
+                "pattern": "\\S"
               },
               "value": {
-                "type": "number"
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
               }
             },
             "required": [
@@ -768,47 +854,59 @@ export const popartCatalogComponents: PopartComponent[] = [
               "value"
             ],
             "additionalProperties": false
-          }
+          },
+          "minItems": 0,
+          "maxItems": 30
         }
       },
       "required": [
         "title",
-        "series"
+        "bars"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Labeled percentage bars.",
+      "x-when": "Compare proportions on a common scale."
     },
-    "kind": "composite"
+    "kind": "primitive"
   },
   {
     "name": "dashboardCode",
-    "category": "composite",
-    "description": "Code block as Text variant=code.",
+    "category": "content",
+    "description": "Escaped, non-executable text. Show a configuration excerpt or structured output.",
     "slots": [],
     "events": [],
     "props_schema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
       "properties": {
-        "code": {
+        "title": {
           "type": "string",
-          "maxLength": 8000
+          "maxLength": 400,
+          "pattern": "\\S"
         },
         "language": {
           "type": "string",
-          "maxLength": 40
+          "maxLength": 400
+        },
+        "code": {
+          "type": "string",
+          "maxLength": 20000
         }
       },
       "required": [
+        "title",
         "code"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Escaped, non-executable text.",
+      "x-when": "Show a configuration excerpt or structured output."
     },
-    "kind": "composite"
+    "kind": "primitive"
   },
   {
     "name": "dashboardDisclosure",
-    "category": "composite",
-    "description": "Expandable region as Collapsible.",
+    "category": "layout",
+    "description": "Expandable details. Keep secondary evidence or long explanations nearby.",
     "slots": [
       "default"
     ],
@@ -819,7 +917,8 @@ export const popartCatalogComponents: PopartComponent[] = [
       "properties": {
         "title": {
           "type": "string",
-          "maxLength": 400
+          "maxLength": 400,
+          "pattern": "\\S"
         },
         "summary": {
           "type": "string",
@@ -832,54 +931,17 @@ export const popartCatalogComponents: PopartComponent[] = [
       "required": [
         "title"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Expandable details.",
+      "x-when": "Keep secondary evidence or long explanations nearby."
     },
-    "kind": "composite"
+    "kind": "primitive"
   },
   {
     "name": "dashboardEventLog",
-    "category": "composite",
-    "description": "Event log as Table.",
+    "category": "content",
+    "description": "Chronological events. Explain what happened, when and in what order.",
     "slots": [],
-    "events": [],
-    "props_schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "type": "object",
-      "properties": {
-        "events": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "time": {
-                "type": "string"
-              },
-              "message": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "time",
-              "message"
-            ],
-            "additionalProperties": false
-          }
-        }
-      },
-      "required": [
-        "events"
-      ],
-      "additionalProperties": false
-    },
-    "kind": "composite"
-  },
-  {
-    "name": "dashboardFormPreview",
-    "category": "composite",
-    "description": "Form preview shell as Card + Stack.",
-    "slots": [
-      "default"
-    ],
     "events": [],
     "props_schema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -887,57 +949,197 @@ export const popartCatalogComponents: PopartComponent[] = [
       "properties": {
         "title": {
           "type": "string",
-          "maxLength": 400
+          "maxLength": 400,
+          "pattern": "\\S"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "time": {
+                "type": "string",
+                "maxLength": 400,
+                "pattern": "\\S"
+              },
+              "title": {
+                "type": "string",
+                "maxLength": 400,
+                "pattern": "\\S"
+              },
+              "detail": {
+                "type": "string",
+                "maxLength": 20000
+              },
+              "tone": {
+                "type": "string",
+                "enum": [
+                  "neutral",
+                  "info",
+                  "success",
+                  "warning",
+                  "danger"
+                ],
+                "maxLength": 4000
+              }
+            },
+            "required": [
+              "time",
+              "title"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 100
         }
       },
       "required": [
-        "title"
+        "title",
+        "entries"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Chronological events.",
+      "x-when": "Explain what happened, when and in what order."
     },
-    "kind": "composite"
+    "kind": "primitive"
   },
   {
-    "name": "dashboardKeyValues",
-    "category": "composite",
-    "description": "Key/value list as a Table.",
+    "name": "dashboardFormPreview",
+    "category": "content",
+    "description": "Read-only form illustration. Explain field choices, not collect or submit input.",
     "slots": [],
     "events": [],
     "props_schema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
       "properties": {
-        "pairs": {
+        "title": {
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
+        },
+        "fields": {
           "type": "array",
           "items": {
             "type": "object",
             "properties": {
-              "key": {
-                "type": "string"
+              "id": {
+                "type": "string",
+                "maxLength": 80,
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$"
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 400,
+                "pattern": "\\S"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "text",
+                  "email",
+                  "number",
+                  "textarea",
+                  "select",
+                  "toggle"
+                ],
+                "maxLength": 4000
               },
               "value": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 400
+              },
+              "options": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 400
+                },
+                "minItems": 0,
+                "maxItems": 30
+              },
+              "checked": {
+                "type": "boolean"
+              },
+              "help": {
+                "type": "string",
+                "maxLength": 400
               }
             },
             "required": [
-              "key",
-              "value"
+              "id",
+              "label",
+              "type"
             ],
             "additionalProperties": false
-          }
+          },
+          "minItems": 0,
+          "maxItems": 30
         }
       },
       "required": [
-        "pairs"
+        "title",
+        "fields"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Read-only form illustration.",
+      "x-when": "Explain field choices, not collect or submit input."
     },
-    "kind": "composite"
+    "kind": "primitive"
+  },
+  {
+    "name": "dashboardKeyValues",
+    "category": "content",
+    "description": "Labeled facts. Summarize configuration or identity fields.",
+    "slots": [],
+    "events": [],
+    "props_schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "maxLength": 400,
+                "pattern": "\\S"
+              },
+              "value": {
+                "type": "string",
+                "maxLength": 20000
+              }
+            },
+            "required": [
+              "label",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 100
+        }
+      },
+      "required": [
+        "rows"
+      ],
+      "additionalProperties": false,
+      "description": "Labeled facts.",
+      "x-when": "Summarize configuration or identity fields."
+    },
+    "kind": "primitive"
   },
   {
     "name": "dashboardMetric",
-    "category": "composite",
-    "description": "Metric label/value as Heading + Text + Badge.",
+    "category": "content",
+    "description": "Metric with explanatory detail. Highlight a single reading with its context.",
     "slots": [],
     "events": [],
     "props_schema": {
@@ -946,7 +1148,8 @@ export const popartCatalogComponents: PopartComponent[] = [
       "properties": {
         "label": {
           "type": "string",
-          "maxLength": 400
+          "maxLength": 400,
+          "pattern": "\\S"
         },
         "value": {
           "type": "string",
@@ -964,21 +1167,24 @@ export const popartCatalogComponents: PopartComponent[] = [
             "success",
             "warning",
             "danger"
-          ]
+          ],
+          "maxLength": 4000
         }
       },
       "required": [
         "label",
         "value"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Metric with explanatory detail.",
+      "x-when": "Highlight a single reading with its context."
     },
-    "kind": "composite"
+    "kind": "primitive"
   },
   {
     "name": "dashboardPanel",
-    "category": "composite",
-    "description": "Titled panel composed of Card + Heading + Stack children.",
+    "category": "layout",
+    "description": "Titled dashboard section. Organize related controls or reports beneath a shared explanation.",
     "slots": [
       "default"
     ],
@@ -989,7 +1195,8 @@ export const popartCatalogComponents: PopartComponent[] = [
       "properties": {
         "title": {
           "type": "string",
-          "maxLength": 400
+          "maxLength": 400,
+          "pattern": "\\S"
         },
         "subtitle": {
           "type": "string",
@@ -1003,20 +1210,23 @@ export const popartCatalogComponents: PopartComponent[] = [
             "success",
             "warning",
             "danger"
-          ]
+          ],
+          "maxLength": 4000
         }
       },
       "required": [
         "title"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Titled dashboard section.",
+      "x-when": "Organize related controls or reports beneath a shared explanation."
     },
-    "kind": "composite"
+    "kind": "primitive"
   },
   {
     "name": "dashboardProgress",
-    "category": "composite",
-    "description": "Progress composite.",
+    "category": "content",
+    "description": "Labeled percentage. Show completion or utilization on a 0–100 scale.",
     "slots": [],
     "events": [],
     "props_schema": {
@@ -1025,27 +1235,33 @@ export const popartCatalogComponents: PopartComponent[] = [
       "properties": {
         "label": {
           "type": "string",
-          "maxLength": 400
+          "maxLength": 400,
+          "pattern": "\\S"
         },
         "value": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
         },
-        "max": {
-          "type": "number"
+        "detail": {
+          "type": "string",
+          "maxLength": 400
         }
       },
       "required": [
         "label",
         "value"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Labeled percentage.",
+      "x-when": "Show completion or utilization on a 0–100 scale."
     },
-    "kind": "composite"
+    "kind": "primitive"
   },
   {
     "name": "dashboardStatus",
-    "category": "composite",
-    "description": "Status line as Badge + Text.",
+    "category": "content",
+    "description": "Health or state label. Make a status explicit without relying on color.",
     "slots": [],
     "events": [],
     "props_schema": {
@@ -1054,9 +1270,10 @@ export const popartCatalogComponents: PopartComponent[] = [
       "properties": {
         "label": {
           "type": "string",
-          "maxLength": 400
+          "maxLength": 400,
+          "pattern": "\\S"
         },
-        "status": {
+        "detail": {
           "type": "string",
           "maxLength": 400
         },
@@ -1068,21 +1285,24 @@ export const popartCatalogComponents: PopartComponent[] = [
             "success",
             "warning",
             "danger"
-          ]
+          ],
+          "maxLength": 4000
         }
       },
       "required": [
         "label",
-        "status"
+        "tone"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Health or state label.",
+      "x-when": "Make a status explicit without relying on color."
     },
-    "kind": "composite"
+    "kind": "primitive"
   },
   {
     "name": "dashboardTable",
-    "category": "composite",
-    "description": "Data table composite wrapping Table.",
+    "category": "content",
+    "description": "Captioned table with identified rows. Compare records with named columns and a meaningful empty state.",
     "slots": [],
     "events": [],
     "props_schema": {
@@ -1091,125 +1311,404 @@ export const popartCatalogComponents: PopartComponent[] = [
       "properties": {
         "caption": {
           "type": "string",
-          "maxLength": 400
+          "maxLength": 400,
+          "pattern": "\\S"
         },
         "columns": {
           "type": "array",
           "items": {
-            "type": "string"
-          }
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 80,
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$"
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 400,
+                "pattern": "\\S"
+              }
+            },
+            "required": [
+              "id",
+              "label"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 16
         },
         "rows": {
           "type": "array",
           "items": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 400,
+                "pattern": "\\S"
+              },
+              "cells": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "maxLength": 400
+                },
+                "minItems": 0,
+                "maxItems": 16
+              }
+            },
+            "required": [
+              "id",
+              "cells"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 500
+        },
+        "emptyLabel": {
+          "type": "string",
+          "maxLength": 400
         }
       },
       "required": [
+        "caption",
         "columns",
         "rows"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Captioned table with identified rows.",
+      "x-when": "Compare records with named columns and a meaningful empty state."
     },
-    "kind": "composite"
+    "kind": "primitive"
   },
   {
     "name": "dashboardTabs",
-    "category": "composite",
-    "description": "Tabs composite.",
-    "slots": [
-      "default"
-    ],
+    "category": "content",
+    "description": "Labeled text tabs. Let readers switch between short peer explanations.",
+    "slots": [],
     "events": [],
     "props_schema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
       "properties": {
+        "label": {
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
+        },
+        "initialTab": {
+          "type": "string",
+          "maxLength": 400
+        },
         "tabs": {
           "type": "array",
           "items": {
             "type": "object",
             "properties": {
-              "label": {
-                "type": "string"
+              "id": {
+                "type": "string",
+                "maxLength": 400,
+                "pattern": "\\S"
               },
-              "value": {
-                "type": "string"
+              "label": {
+                "type": "string",
+                "maxLength": 400,
+                "pattern": "\\S"
+              },
+              "content": {
+                "type": "string",
+                "maxLength": 20000
               }
             },
             "required": [
+              "id",
               "label",
-              "value"
+              "content"
             ],
             "additionalProperties": false
-          }
-        },
-        "defaultValue": {
-          "type": [
-            "string",
-            "null"
-          ]
+          },
+          "minItems": 1,
+          "maxItems": 12
         }
       },
       "required": [
+        "label",
         "tabs"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Labeled text tabs.",
+      "x-when": "Let readers switch between short peer explanations."
     },
-    "kind": "composite"
+    "kind": "primitive"
   },
   {
     "name": "dashboardTopology",
-    "category": "composite",
-    "description": "Topology outline as Text list.",
+    "category": "content",
+    "description": "Labeled nodes and connections. Compare linked resources rather than a strict hierarchy.",
     "slots": [],
     "events": [],
     "props_schema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
       "properties": {
-        "summary": {
+        "title": {
           "type": "string",
-          "maxLength": 2000
+          "maxLength": 400,
+          "pattern": "\\S"
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "maxLength": 400,
+                "pattern": "\\S"
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 400,
+                "pattern": "\\S"
+              },
+              "detail": {
+                "type": "string",
+                "maxLength": 400
+              },
+              "x": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "y": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              }
+            },
+            "required": [
+              "id",
+              "label",
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 100
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string",
+                "maxLength": 400,
+                "pattern": "\\S"
+              },
+              "to": {
+                "type": "string",
+                "maxLength": 400,
+                "pattern": "\\S"
+              },
+              "label": {
+                "type": "string",
+                "maxLength": 400
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 200
         }
       },
       "required": [
-        "summary"
+        "title",
+        "nodes",
+        "edges"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Labeled nodes and connections.",
+      "x-when": "Compare linked resources rather than a strict hierarchy."
     },
-    "kind": "composite"
+    "kind": "primitive"
   },
   {
     "name": "dashboardTree",
-    "category": "composite",
-    "description": "Tree outline as Text.",
+    "category": "content",
+    "description": "Nested resource hierarchy. Explain parent and child relationships.",
     "slots": [],
     "events": [],
     "props_schema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
       "properties": {
-        "outline": {
+        "title": {
           "type": "string",
-          "maxLength": 4000
+          "maxLength": 400,
+          "pattern": "\\S"
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string",
+                "maxLength": 400,
+                "pattern": "\\S"
+              },
+              "detail": {
+                "type": "string",
+                "maxLength": 400
+              },
+              "children": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "label": {
+                      "type": "string",
+                      "maxLength": 400,
+                      "pattern": "\\S"
+                    },
+                    "detail": {
+                      "type": "string",
+                      "maxLength": 400
+                    },
+                    "children": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "label": {
+                            "type": "string",
+                            "maxLength": 400,
+                            "pattern": "\\S"
+                          },
+                          "detail": {
+                            "type": "string",
+                            "maxLength": 400
+                          },
+                          "children": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "label": {
+                                  "type": "string",
+                                  "maxLength": 400,
+                                  "pattern": "\\S"
+                                },
+                                "detail": {
+                                  "type": "string",
+                                  "maxLength": 400
+                                },
+                                "children": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "label": {
+                                        "type": "string",
+                                        "maxLength": 400,
+                                        "pattern": "\\S"
+                                      },
+                                      "detail": {
+                                        "type": "string",
+                                        "maxLength": 400
+                                      },
+                                      "children": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "label": {
+                                              "type": "string",
+                                              "maxLength": 400,
+                                              "pattern": "\\S"
+                                            },
+                                            "detail": {
+                                              "type": "string",
+                                              "maxLength": 400
+                                            }
+                                          },
+                                          "required": [
+                                            "label"
+                                          ],
+                                          "additionalProperties": false
+                                        },
+                                        "minItems": 0,
+                                        "maxItems": 100
+                                      }
+                                    },
+                                    "required": [
+                                      "label"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "minItems": 0,
+                                  "maxItems": 100
+                                }
+                              },
+                              "required": [
+                                "label"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "minItems": 0,
+                            "maxItems": 100
+                          }
+                        },
+                        "required": [
+                          "label"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "minItems": 0,
+                      "maxItems": 100
+                    }
+                  },
+                  "required": [
+                    "label"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 0,
+                "maxItems": 100
+              }
+            },
+            "required": [
+              "label"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 100
         }
       },
       "required": [
-        "outline"
+        "title",
+        "nodes"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Nested resource hierarchy.",
+      "x-when": "Explain parent and child relationships."
     },
-    "kind": "composite"
+    "kind": "primitive"
   },
   {
     "name": "Dialog",
     "category": "overlay",
-    "description": "Modal dialog. Set openPath to a boolean state path. Use setState to toggle.",
+    "description": "Modal dialog. Set openPath to a boolean state path. Use setState to toggle. Focus attention on a short decision or form.",
     "slots": [
       "default"
     ],
@@ -1219,31 +1718,36 @@ export const popartCatalogComponents: PopartComponent[] = [
       "type": "object",
       "properties": {
         "title": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 4000
         },
         "description": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "maxLength": 4000
         },
         "openPath": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 512,
+          "pattern": "^/[^/]"
         }
       },
       "required": [
         "title",
-        "description",
         "openPath"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Modal dialog. Set openPath to a boolean state path. Use setState to toggle.",
+      "x-when": "Focus attention on a short decision or form."
     },
     "kind": "primitive"
   },
   {
     "name": "Drawer",
     "category": "overlay",
-    "description": "Bottom sheet drawer. Set openPath to a boolean state path. Use setState to toggle.",
+    "description": "Bottom sheet drawer. Set openPath to a boolean state path. Use setState to toggle. Show secondary controls without replacing the main view.",
     "slots": [
       "default"
     ],
@@ -1253,31 +1757,36 @@ export const popartCatalogComponents: PopartComponent[] = [
       "type": "object",
       "properties": {
         "title": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 4000
         },
         "description": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "maxLength": 4000
         },
         "openPath": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 512,
+          "pattern": "^/[^/]"
         }
       },
       "required": [
         "title",
-        "description",
         "openPath"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Bottom sheet drawer. Set openPath to a boolean state path. Use setState to toggle.",
+      "x-when": "Show secondary controls without replacing the main view."
     },
     "kind": "primitive"
   },
   {
     "name": "DropdownMenu",
     "category": "action",
-    "description": "Dropdown menu with trigger button and selectable items. Use { $bindState } on value for selected item binding.",
+    "description": "Dropdown menu with trigger button and selectable items. Use { $bindState } on value for selected item binding. Offer a compact list of secondary choices.",
     "slots": [],
     "events": [
       "select"
@@ -1287,7 +1796,9 @@ export const popartCatalogComponents: PopartComponent[] = [
       "type": "object",
       "properties": {
         "label": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
         },
         "items": {
           "type": "array",
@@ -1295,10 +1806,12 @@ export const popartCatalogComponents: PopartComponent[] = [
             "type": "object",
             "properties": {
               "label": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 4000
               },
               "value": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 4000
               }
             },
             "required": [
@@ -1306,28 +1819,33 @@ export const popartCatalogComponents: PopartComponent[] = [
               "value"
             ],
             "additionalProperties": false
-          }
+          },
+          "maxItems": 128,
+          "minItems": 1
         },
         "value": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "x-bindable": true,
+          "maxLength": 4000
         }
       },
       "required": [
         "label",
-        "items",
-        "value"
+        "items"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Dropdown menu with trigger button and selectable items. Use { $bindState } on value for selected item binding.",
+      "x-when": "Offer a compact list of secondary choices."
     },
     "kind": "primitive"
   },
   {
     "name": "Grid",
     "category": "layout",
-    "description": "Grid layout (1-6 columns)",
+    "description": "Grid layout (1-6 columns) Compare peer records in responsive columns.",
     "slots": [
       "default"
     ],
@@ -1337,9 +1855,15 @@ export const popartCatalogComponents: PopartComponent[] = [
       "type": "object",
       "properties": {
         "columns": {
-          "type": [
-            "number",
-            "null"
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 6
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "gap": {
@@ -1351,7 +1875,8 @@ export const popartCatalogComponents: PopartComponent[] = [
                 "md",
                 "lg",
                 "xl"
-              ]
+              ],
+              "maxLength": 4000
             },
             {
               "type": "null"
@@ -1359,57 +1884,20 @@ export const popartCatalogComponents: PopartComponent[] = [
           ]
         },
         "className": {
-          "description": "Additional CSS classes",
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "null"
         }
       },
-      "required": [
-        "columns",
-        "gap",
-        "className"
-      ],
-      "additionalProperties": false
+      "required": [],
+      "additionalProperties": false,
+      "description": "Grid layout (1-6 columns)",
+      "x-when": "Compare peer records in responsive columns."
     },
     "kind": "primitive"
   },
   {
-    "name": "heading",
-    "category": "composite",
-    "description": "Legacy lowercase heading → Heading.",
-    "slots": [],
-    "events": [],
-    "props_schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "type": "object",
-      "properties": {
-        "text": {
-          "type": "string",
-          "maxLength": 400
-        },
-        "level": {
-          "type": "string",
-          "enum": [
-            "h1",
-            "h2",
-            "h3",
-            "h4"
-          ]
-        }
-      },
-      "required": [
-        "text"
-      ],
-      "additionalProperties": false
-    },
-    "kind": "composite"
-  },
-  {
     "name": "Heading",
     "category": "typography",
-    "description": "Heading text (h1-h4)",
+    "description": "Heading text (h1-h4) Introduce a section; preserve heading order.",
     "slots": [],
     "events": [],
     "props_schema": {
@@ -1417,7 +1905,9 @@ export const popartCatalogComponents: PopartComponent[] = [
       "type": "object",
       "properties": {
         "text": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
         },
         "level": {
           "anyOf": [
@@ -1428,7 +1918,8 @@ export const popartCatalogComponents: PopartComponent[] = [
                 "h2",
                 "h3",
                 "h4"
-              ]
+              ],
+              "maxLength": 4000
             },
             {
               "type": "null"
@@ -1437,17 +1928,18 @@ export const popartCatalogComponents: PopartComponent[] = [
         }
       },
       "required": [
-        "text",
-        "level"
+        "text"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Heading text (h1-h4)",
+      "x-when": "Introduce a section; preserve heading order."
     },
     "kind": "primitive"
   },
   {
     "name": "Image",
     "category": "media",
-    "description": "Image component. Renders an img tag when src is provided, otherwise a placeholder.",
+    "description": "Image component. Renders an img tag when src is provided, otherwise a placeholder. Show a local image with a meaningful text alternative.",
     "slots": [],
     "events": [],
     "props_schema": {
@@ -1455,56 +1947,74 @@ export const popartCatalogComponents: PopartComponent[] = [
       "type": "object",
       "properties": {
         "src": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string",
+          "maxLength": 1024,
+          "pattern": "^(/[^/\\\\\\s]|#)[^\\\\\\s]*$"
         },
         "alt": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
         },
         "width": {
-          "type": [
-            "number",
-            "null"
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "height": {
-          "type": [
-            "number",
-            "null"
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4096
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
       "required": [
-        "src",
         "alt",
-        "width",
-        "height"
+        "src"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Image component. Renders an img tag when src is provided, otherwise a placeholder.",
+      "x-when": "Show a local image with a meaningful text alternative."
     },
     "kind": "primitive"
   },
   {
     "name": "Input",
     "category": "form",
-    "description": "Text input field. Use { $bindState } on value for two-way binding. Use checks for validation (e.g. required, email, minLength). validateOn controls timing (default: blur).",
+    "description": "Collect a single line of local input. Collect a single line of local input.",
     "slots": [],
     "events": [
       "submit",
       "focus",
-      "blur"
+      "blur",
+      "change"
     ],
     "props_schema": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "type": "object",
       "properties": {
         "label": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
         },
         "name": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
         },
         "type": {
           "anyOf": [
@@ -1513,9 +2023,9 @@ export const popartCatalogComponents: PopartComponent[] = [
               "enum": [
                 "text",
                 "email",
-                "password",
                 "number"
-              ]
+              ],
+              "maxLength": 4000
             },
             {
               "type": "null"
@@ -1526,80 +2036,84 @@ export const popartCatalogComponents: PopartComponent[] = [
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "maxLength": 4000
         },
         "value": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "x-bindable": true,
+          "maxLength": 4000
         },
         "checks": {
-          "anyOf": [
-            {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "type": {
-                    "type": "string"
-                  },
-                  "message": {
-                    "type": "string"
-                  },
-                  "args": {
-                    "type": "object",
-                    "propertyNames": {
-                      "type": "string"
-                    },
-                    "additionalProperties": {}
-                  }
-                },
-                "required": [
-                  "type",
-                  "message"
-                ],
-                "additionalProperties": false
-              }
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": "null"
         },
         "validateOn": {
-          "anyOf": [
-            {
-              "type": "string",
-              "enum": [
-                "change",
-                "blur",
-                "submit"
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": "null"
         }
       },
       "required": [
         "label",
-        "name",
-        "type",
-        "placeholder",
-        "value",
-        "checks",
-        "validateOn"
+        "name"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Collect a single line of local input.",
+      "x-when": "Collect a single line of local input."
+    },
+    "kind": "primitive"
+  },
+  {
+    "name": "kv",
+    "category": "content",
+    "description": "One labeled value. Present a field in a record or detail panel.",
+    "slots": [],
+    "events": [],
+    "props_schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
+        },
+        "value": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ],
+          "maxLength": 4000
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "schema",
+            "number",
+            "identity",
+            "datetime",
+            "locale",
+            "text"
+          ],
+          "maxLength": 4000
+        }
+      },
+      "required": [
+        "label",
+        "value"
+      ],
+      "additionalProperties": false,
+      "description": "One labeled value.",
+      "x-when": "Present a field in a record or detail panel."
     },
     "kind": "primitive"
   },
   {
     "name": "Link",
     "category": "navigation",
-    "description": "Anchor link. Bind on.press for click handler.",
+    "description": "Anchor link. Bind on.press for click handler. Navigate to a local destination, never execute a command.",
     "slots": [],
     "events": [
       "press"
@@ -1609,24 +2123,30 @@ export const popartCatalogComponents: PopartComponent[] = [
       "type": "object",
       "properties": {
         "label": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
         },
         "href": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 1024,
+          "pattern": "^(/[^/\\\\\\s]|#)[^\\\\\\s]*$"
         }
       },
       "required": [
         "label",
         "href"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Anchor link. Bind on.press for click handler.",
+      "x-when": "Navigate to a local destination, never execute a command."
     },
     "kind": "primitive"
   },
   {
     "name": "notebookHeader",
-    "category": "composite",
-    "description": "Notebook header as Heading + Text.",
+    "category": "content",
+    "description": "Notebook title and source count. Identify the collection being explored.",
     "slots": [],
     "events": [],
     "props_schema": {
@@ -1635,24 +2155,38 @@ export const popartCatalogComponents: PopartComponent[] = [
       "properties": {
         "title": {
           "type": "string",
-          "maxLength": 400
+          "maxLength": 400,
+          "pattern": "\\S"
         },
-        "subtitle": {
+        "sourceCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000
+        },
+        "url": {
           "type": "string",
-          "maxLength": 400
+          "maxLength": 400,
+          "pattern": "^https://[^\\\\\\s]+$"
+        },
+        "emoji": {
+          "type": "string",
+          "maxLength": 16
         }
       },
       "required": [
-        "title"
+        "title",
+        "sourceCount"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Notebook title and source count.",
+      "x-when": "Identify the collection being explored."
     },
-    "kind": "composite"
+    "kind": "primitive"
   },
   {
     "name": "notebookSourceList",
-    "category": "composite",
-    "description": "Source list as Table.",
+    "category": "content",
+    "description": "Read-only source list. Identify the documents behind a notebook.",
     "slots": [],
     "events": [],
     "props_schema": {
@@ -1664,31 +2198,40 @@ export const popartCatalogComponents: PopartComponent[] = [
           "items": {
             "type": "object",
             "properties": {
-              "title": {
-                "type": "string"
+              "id": {
+                "type": "string",
+                "maxLength": 400,
+                "pattern": "\\S"
               },
-              "href": {
-                "type": "string"
+              "title": {
+                "type": "string",
+                "maxLength": 400,
+                "pattern": "\\S"
               }
             },
             "required": [
+              "id",
               "title"
             ],
             "additionalProperties": false
-          }
+          },
+          "minItems": 0,
+          "maxItems": 200
         }
       },
       "required": [
         "sources"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Read-only source list.",
+      "x-when": "Identify the documents behind a notebook."
     },
-    "kind": "composite"
+    "kind": "primitive"
   },
   {
-    "name": "pageHeader",
-    "category": "composite",
-    "description": "Page header as Heading + Text.",
+    "name": "notesPanel",
+    "category": "content",
+    "description": "Titled list of notes. Explain steps, dependencies or policy in a compact block.",
     "slots": [],
     "events": [],
     "props_schema": {
@@ -1697,24 +2240,88 @@ export const popartCatalogComponents: PopartComponent[] = [
       "properties": {
         "title": {
           "type": "string",
-          "maxLength": 400
+          "maxLength": 400,
+          "pattern": "\\S"
         },
         "subtitle": {
           "type": "string",
           "maxLength": 400
+        },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "maxLength": 400,
+                "pattern": "\\S"
+              },
+              "desc": {
+                "type": "string",
+                "maxLength": 4000
+              }
+            },
+            "required": [
+              "title",
+              "desc"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 64
+        }
+      },
+      "required": [
+        "title",
+        "notes"
+      ],
+      "additionalProperties": false,
+      "description": "Titled list of notes.",
+      "x-when": "Explain steps, dependencies or policy in a compact block."
+    },
+    "kind": "primitive"
+  },
+  {
+    "name": "pageHeader",
+    "category": "content",
+    "description": "Page title and context. Introduce the main task once, above its sections.",
+    "slots": [],
+    "events": [],
+    "props_schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
+        },
+        "subtitle": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 1200
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "title"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Page title and context.",
+      "x-when": "Introduce the main task once, above its sections."
     },
-    "kind": "composite"
+    "kind": "primitive"
   },
   {
     "name": "Pagination",
     "category": "navigation",
-    "description": "Page navigation. Use { $bindState } on page for current page number.",
+    "description": "Page navigation. Use { $bindState } on page for current page number. Navigate a long result set one page at a time.",
     "slots": [],
     "events": [
       "change"
@@ -1724,27 +2331,37 @@ export const popartCatalogComponents: PopartComponent[] = [
       "type": "object",
       "properties": {
         "totalPages": {
-          "type": "number"
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
         },
         "page": {
-          "type": [
-            "number",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-bindable": true
         }
       },
       "required": [
-        "totalPages",
-        "page"
+        "totalPages"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Page navigation. Use { $bindState } on page for current page number.",
+      "x-when": "Navigate a long result set one page at a time."
     },
     "kind": "primitive"
   },
   {
     "name": "Popover",
     "category": "overlay",
-    "description": "Popover that appears on click of trigger.",
+    "description": "Popover that appears on click of trigger. Offer optional context on explicit activation.",
     "slots": [],
     "events": [],
     "props_schema": {
@@ -1752,24 +2369,28 @@ export const popartCatalogComponents: PopartComponent[] = [
       "type": "object",
       "properties": {
         "trigger": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 4000
         },
         "content": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 4000
         }
       },
       "required": [
         "trigger",
         "content"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Popover that appears on click of trigger.",
+      "x-when": "Offer optional context on explicit activation."
     },
     "kind": "primitive"
   },
   {
     "name": "Progress",
     "category": "feedback",
-    "description": "Progress bar (value 0-100)",
+    "description": "Progress bar (value 0-100) Show measurable progress toward a known total.",
     "slots": [],
     "events": [],
     "props_schema": {
@@ -1777,34 +2398,40 @@ export const popartCatalogComponents: PopartComponent[] = [
       "type": "object",
       "properties": {
         "value": {
-          "type": "number"
+          "type": "number",
+          "minimum": 0
         },
         "max": {
-          "type": [
-            "number",
-            "null"
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "label": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
         }
       },
       "required": [
         "value",
-        "max",
         "label"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Progress bar (value 0-100)",
+      "x-when": "Show measurable progress toward a known total."
     },
     "kind": "primitive"
   },
   {
     "name": "Radio",
     "category": "form",
-    "description": "Radio button group. Use { $bindState } on value for binding. Use checks for validation. validateOn controls timing (default: change).",
+    "description": "Choose one of a few visible alternatives. Choose one of a few visible alternatives.",
     "slots": [],
     "events": [
       "change"
@@ -1814,88 +2441,54 @@ export const popartCatalogComponents: PopartComponent[] = [
       "type": "object",
       "properties": {
         "label": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
         },
         "name": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
         },
         "options": {
           "type": "array",
           "items": {
-            "type": "string"
-          }
+            "type": "string",
+            "maxLength": 4000
+          },
+          "maxItems": 128,
+          "minItems": 1
         },
         "value": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "x-bindable": true,
+          "maxLength": 4000
         },
         "checks": {
-          "anyOf": [
-            {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "type": {
-                    "type": "string"
-                  },
-                  "message": {
-                    "type": "string"
-                  },
-                  "args": {
-                    "type": "object",
-                    "propertyNames": {
-                      "type": "string"
-                    },
-                    "additionalProperties": {}
-                  }
-                },
-                "required": [
-                  "type",
-                  "message"
-                ],
-                "additionalProperties": false
-              }
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": "null"
         },
         "validateOn": {
-          "anyOf": [
-            {
-              "type": "string",
-              "enum": [
-                "change",
-                "blur",
-                "submit"
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": "null"
         }
       },
       "required": [
         "label",
         "name",
-        "options",
-        "value",
-        "checks",
-        "validateOn"
+        "options"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Choose one of a few visible alternatives.",
+      "x-when": "Choose one of a few visible alternatives."
     },
     "kind": "primitive"
   },
   {
     "name": "ReceiptCard",
     "category": "content",
-    "description": "A stamped receipt. Capability fields are stripped before rendering.",
+    "description": "A stamped receipt. Capability fields are stripped before rendering. Show an actual operation receipt, never simulate success.",
     "slots": [],
     "events": [],
     "props_schema": {
@@ -1904,7 +2497,7 @@ export const popartCatalogComponents: PopartComponent[] = [
       "properties": {
         "receipt": {
           "type": "object",
-          "additionalProperties": true
+          "maxProperties": 64
         },
         "anchored": {
           "type": [
@@ -1916,14 +2509,16 @@ export const popartCatalogComponents: PopartComponent[] = [
       "required": [
         "receipt"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "A stamped receipt. Capability fields are stripped before rendering.",
+      "x-when": "Show an actual operation receipt, never simulate success."
     },
     "kind": "primitive"
   },
   {
     "name": "row",
-    "category": "composite",
-    "description": "Horizontal row as Stack.",
+    "category": "layout",
+    "description": "Wrapping horizontal layout. Place related labels or controls side by side.",
     "slots": [
       "default"
     ],
@@ -1933,20 +2528,37 @@ export const popartCatalogComponents: PopartComponent[] = [
       "type": "object",
       "properties": {
         "className": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "null"
         }
       },
-      "additionalProperties": false
+      "required": [],
+      "additionalProperties": false,
+      "description": "Wrapping horizontal layout.",
+      "x-when": "Place related labels or controls side by side."
     },
     "kind": "composite"
   },
   {
+    "name": "schemaRenderer",
+    "category": "content",
+    "description": "Schema renderer projection. Inspect the schema renderer state exposed to this identity.",
+    "slots": [],
+    "events": [],
+    "props_schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false,
+      "description": "Schema renderer projection.",
+      "x-when": "Inspect the schema renderer state exposed to this identity."
+    },
+    "kind": "primitive"
+  },
+  {
     "name": "Select",
     "category": "form",
-    "description": "Dropdown select input. Use { $bindState } on value for binding. Use checks for validation. validateOn controls timing (default: change).",
+    "description": "Choose one option from a list of strings. Choose one option from a list of strings.",
     "slots": [],
     "events": [
       "change"
@@ -1956,95 +2568,61 @@ export const popartCatalogComponents: PopartComponent[] = [
       "type": "object",
       "properties": {
         "label": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
         },
         "name": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
         },
         "options": {
           "type": "array",
           "items": {
-            "type": "string"
-          }
+            "type": "string",
+            "maxLength": 4000
+          },
+          "maxItems": 128,
+          "minItems": 1
         },
         "placeholder": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "maxLength": 4000
         },
         "value": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "x-bindable": true,
+          "maxLength": 4000
         },
         "checks": {
-          "anyOf": [
-            {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "type": {
-                    "type": "string"
-                  },
-                  "message": {
-                    "type": "string"
-                  },
-                  "args": {
-                    "type": "object",
-                    "propertyNames": {
-                      "type": "string"
-                    },
-                    "additionalProperties": {}
-                  }
-                },
-                "required": [
-                  "type",
-                  "message"
-                ],
-                "additionalProperties": false
-              }
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": "null"
         },
         "validateOn": {
-          "anyOf": [
-            {
-              "type": "string",
-              "enum": [
-                "change",
-                "blur",
-                "submit"
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": "null"
         }
       },
       "required": [
         "label",
         "name",
-        "options",
-        "placeholder",
-        "value",
-        "checks",
-        "validateOn"
+        "options"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Choose one option from a list of strings.",
+      "x-when": "Choose one option from a list of strings."
     },
     "kind": "primitive"
   },
   {
     "name": "Separator",
     "category": "layout",
-    "description": "Visual separator line",
+    "description": "Visual separator line Mark a change of topic within a section.",
     "slots": [],
     "events": [],
     "props_schema": {
@@ -2058,7 +2636,8 @@ export const popartCatalogComponents: PopartComponent[] = [
               "enum": [
                 "horizontal",
                 "vertical"
-              ]
+              ],
+              "maxLength": 4000
             },
             {
               "type": "null"
@@ -2066,17 +2645,17 @@ export const popartCatalogComponents: PopartComponent[] = [
           ]
         }
       },
-      "required": [
-        "orientation"
-      ],
-      "additionalProperties": false
+      "required": [],
+      "additionalProperties": false,
+      "description": "Visual separator line",
+      "x-when": "Mark a change of topic within a section."
     },
     "kind": "primitive"
   },
   {
     "name": "Skeleton",
     "category": "feedback",
-    "description": "Loading placeholder skeleton",
+    "description": "Loading placeholder skeleton Reserve space while specific data is loading.",
     "slots": [],
     "events": [],
     "props_schema": {
@@ -2084,16 +2663,10 @@ export const popartCatalogComponents: PopartComponent[] = [
       "type": "object",
       "properties": {
         "width": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "null"
         },
         "height": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "null"
         },
         "rounded": {
           "type": [
@@ -2102,19 +2675,17 @@ export const popartCatalogComponents: PopartComponent[] = [
           ]
         }
       },
-      "required": [
-        "width",
-        "height",
-        "rounded"
-      ],
-      "additionalProperties": false
+      "required": [],
+      "additionalProperties": false,
+      "description": "Loading placeholder skeleton",
+      "x-when": "Reserve space while specific data is loading."
     },
     "kind": "primitive"
   },
   {
     "name": "Slider",
     "category": "form",
-    "description": "Range slider input. Use { $bindState } on value for binding.",
+    "description": "Range slider input. Use { $bindState } on value for binding. Explore a bounded numeric range.",
     "slots": [],
     "events": [
       "change"
@@ -2124,10 +2695,9 @@ export const popartCatalogComponents: PopartComponent[] = [
       "type": "object",
       "properties": {
         "label": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
         },
         "min": {
           "type": [
@@ -2142,33 +2712,37 @@ export const popartCatalogComponents: PopartComponent[] = [
           ]
         },
         "step": {
-          "type": [
-            "number",
-            "null"
+          "anyOf": [
+            {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "value": {
           "type": [
             "number",
             "null"
-          ]
+          ],
+          "x-bindable": true
         }
       },
       "required": [
-        "label",
-        "min",
-        "max",
-        "step",
-        "value"
+        "label"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Range slider input. Use { $bindState } on value for binding.",
+      "x-when": "Explore a bounded numeric range."
     },
     "kind": "primitive"
   },
   {
     "name": "SpeechBalloon",
     "category": "content",
-    "description": "The identity's own voice in a speech balloon.",
+    "description": "The identity's own voice in a speech balloon. Attribute a short quote to its speaker.",
     "slots": [],
     "events": [],
     "props_schema": {
@@ -2176,26 +2750,30 @@ export const popartCatalogComponents: PopartComponent[] = [
       "type": "object",
       "properties": {
         "text": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 4000
         },
         "speaker": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "maxLength": 4000
         }
       },
       "required": [
         "text"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "The identity's own voice in a speech balloon.",
+      "x-when": "Attribute a short quote to its speaker."
     },
     "kind": "primitive"
   },
   {
     "name": "Spinner",
     "category": "feedback",
-    "description": "Loading spinner indicator",
+    "description": "Loading spinner indicator Announce work whose duration is unknown.",
     "slots": [],
     "events": [],
     "props_schema": {
@@ -2210,7 +2788,8 @@ export const popartCatalogComponents: PopartComponent[] = [
                 "sm",
                 "md",
                 "lg"
-              ]
+              ],
+              "maxLength": 4000
             },
             {
               "type": "null"
@@ -2218,24 +2797,52 @@ export const popartCatalogComponents: PopartComponent[] = [
           ]
         },
         "label": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
         }
       },
       "required": [
-        "size",
         "label"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Loading spinner indicator",
+      "x-when": "Announce work whose duration is unknown."
+    },
+    "kind": "primitive"
+  },
+  {
+    "name": "splitPane",
+    "category": "layout",
+    "description": "Two complementary regions. Place an overview beside a detail view.",
+    "slots": [
+      "default"
+    ],
+    "events": [],
+    "props_schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "direction": {
+          "type": "string",
+          "enum": [
+            "vertical",
+            "horizontal"
+          ],
+          "maxLength": 4000
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "description": "Two complementary regions.",
+      "x-when": "Place an overview beside a detail view."
     },
     "kind": "primitive"
   },
   {
     "name": "Stack",
     "category": "layout",
-    "description": "Flex container for layouts",
+    "description": "Flex container for layouts Arrange a sequence with explicit spacing or alignment.",
     "slots": [
       "default"
     ],
@@ -2251,7 +2858,8 @@ export const popartCatalogComponents: PopartComponent[] = [
               "enum": [
                 "horizontal",
                 "vertical"
-              ]
+              ],
+              "maxLength": 4000
             },
             {
               "type": "null"
@@ -2268,7 +2876,8 @@ export const popartCatalogComponents: PopartComponent[] = [
                 "md",
                 "lg",
                 "xl"
-              ]
+              ],
+              "maxLength": 4000
             },
             {
               "type": "null"
@@ -2284,7 +2893,8 @@ export const popartCatalogComponents: PopartComponent[] = [
                 "center",
                 "end",
                 "stretch"
-              ]
+              ],
+              "maxLength": 4000
             },
             {
               "type": "null"
@@ -2301,7 +2911,8 @@ export const popartCatalogComponents: PopartComponent[] = [
                 "end",
                 "between",
                 "around"
-              ]
+              ],
+              "maxLength": 4000
             },
             {
               "type": "null"
@@ -2309,28 +2920,20 @@ export const popartCatalogComponents: PopartComponent[] = [
           ]
         },
         "className": {
-          "description": "Additional CSS classes",
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "null"
         }
       },
-      "required": [
-        "direction",
-        "gap",
-        "align",
-        "justify",
-        "className"
-      ],
-      "additionalProperties": false
+      "required": [],
+      "additionalProperties": false,
+      "description": "Flex container for layouts",
+      "x-when": "Arrange a sequence with explicit spacing or alignment."
     },
     "kind": "primitive"
   },
   {
     "name": "stat",
-    "category": "composite",
-    "description": "Stat as Badge.",
+    "category": "content",
+    "description": "Compact metric with unit and trend. Compare a few key quantities or status values.",
     "slots": [],
     "events": [],
     "props_schema": {
@@ -2339,25 +2942,144 @@ export const popartCatalogComponents: PopartComponent[] = [
       "properties": {
         "label": {
           "type": "string",
-          "maxLength": 400
+          "maxLength": 400,
+          "pattern": "\\S"
         },
         "value": {
+          "type": [
+            "string",
+            "number"
+          ],
+          "maxLength": 400
+        },
+        "sub": {
           "type": "string",
           "maxLength": 400
+        },
+        "variant": {
+          "type": "string",
+          "enum": [
+            "default",
+            "ok",
+            "warn",
+            "danger",
+            "info"
+          ],
+          "maxLength": 4000
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 400
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "trend": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "up",
+                "down",
+                "flat"
+              ],
+              "maxLength": 4000
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "label",
         "value"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Compact metric with unit and trend.",
+      "x-when": "Compare a few key quantities or status values."
     },
-    "kind": "composite"
+    "kind": "primitive"
+  },
+  {
+    "name": "statusBanner",
+    "category": "content",
+    "description": "Titled status message. Explain the scope or freshness of a whole view.",
+    "slots": [],
+    "events": [],
+    "props_schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "tone": {
+          "type": "string",
+          "enum": [
+            "default",
+            "ok",
+            "warn",
+            "danger",
+            "info"
+          ],
+          "maxLength": 4000
+        }
+      },
+      "required": [
+        "title",
+        "message"
+      ],
+      "additionalProperties": false,
+      "description": "Titled status message.",
+      "x-when": "Explain the scope or freshness of a whole view."
+    },
+    "kind": "primitive"
+  },
+  {
+    "name": "streamObject",
+    "category": "content",
+    "description": "Read-only object from the mounted state feed. Inspect data already disclosed by a plugin.",
+    "slots": [],
+    "events": [],
+    "props_schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "pluginId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*$"
+        },
+        "member": {
+          "type": "string",
+          "maxLength": 512,
+          "minLength": 1
+        }
+      },
+      "required": [
+        "pluginId"
+      ],
+      "additionalProperties": false,
+      "description": "Read-only object from the mounted state feed.",
+      "x-when": "Inspect data already disclosed by a plugin."
+    },
+    "kind": "primitive"
   },
   {
     "name": "Switch",
     "category": "form",
-    "description": "Toggle switch. Use { $bindState } on checked for binding. Use checks for validation. validateOn controls timing (default: change).",
+    "description": "Toggle a local setting immediately. Toggle a local setting immediately.",
     "slots": [],
     "events": [
       "change"
@@ -2367,81 +3089,43 @@ export const popartCatalogComponents: PopartComponent[] = [
       "type": "object",
       "properties": {
         "label": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
         },
         "name": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
         },
         "checked": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "x-bindable": true
         },
         "checks": {
-          "anyOf": [
-            {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "type": {
-                    "type": "string"
-                  },
-                  "message": {
-                    "type": "string"
-                  },
-                  "args": {
-                    "type": "object",
-                    "propertyNames": {
-                      "type": "string"
-                    },
-                    "additionalProperties": {}
-                  }
-                },
-                "required": [
-                  "type",
-                  "message"
-                ],
-                "additionalProperties": false
-              }
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": "null"
         },
         "validateOn": {
-          "anyOf": [
-            {
-              "type": "string",
-              "enum": [
-                "change",
-                "blur",
-                "submit"
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "type": "null"
         }
       },
       "required": [
         "label",
-        "name",
-        "checked",
-        "checks",
-        "validateOn"
+        "name"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Toggle a local setting immediately.",
+      "x-when": "Toggle a local setting immediately."
     },
     "kind": "primitive"
   },
   {
     "name": "Table",
     "category": "data",
-    "description": "Data table. columns: header labels. rows: 2D array of cell strings, e.g. [[\"Alice\",\"admin\"],[\"Bob\",\"user\"]].",
+    "description": "Data table. columns: header labels. rows: 2D array of cell strings, e.g. [[\"Alice\",\"admin\"],[\"Bob\",\"user\"]]. Compare uniform rows under simple column headings.",
     "slots": [],
     "events": [],
     "props_schema": {
@@ -2451,23 +3135,31 @@ export const popartCatalogComponents: PopartComponent[] = [
         "columns": {
           "type": "array",
           "items": {
-            "type": "string"
-          }
+            "type": "string",
+            "maxLength": 400,
+            "pattern": "\\S"
+          },
+          "minItems": 1,
+          "maxItems": 16
         },
         "rows": {
           "type": "array",
           "items": {
             "type": "array",
             "items": {
-              "type": "string"
-            }
-          }
+              "type": "string",
+              "maxLength": 4000
+            },
+            "minItems": 0,
+            "maxItems": 16
+          },
+          "minItems": 0,
+          "maxItems": 500
         },
         "caption": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
         }
       },
       "required": [
@@ -2475,14 +3167,16 @@ export const popartCatalogComponents: PopartComponent[] = [
         "rows",
         "caption"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Data table. columns: header labels. rows: 2D array of cell strings, e.g. [[\"Alice\",\"admin\"],[\"Bob\",\"user\"]].",
+      "x-when": "Compare uniform rows under simple column headings."
     },
     "kind": "primitive"
   },
   {
     "name": "Tabs",
     "category": "layout",
-    "description": "Tab navigation. Use { $bindState } on value for active tab binding.",
+    "description": "Tab navigation. Use { $bindState } on value for active tab binding. Switch between peer views using a shared selection.",
     "slots": [
       "default"
     ],
@@ -2499,10 +3193,12 @@ export const popartCatalogComponents: PopartComponent[] = [
             "type": "object",
             "properties": {
               "label": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 4000
               },
               "value": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 4000
               }
             },
             "required": [
@@ -2510,34 +3206,39 @@ export const popartCatalogComponents: PopartComponent[] = [
               "value"
             ],
             "additionalProperties": false
-          }
+          },
+          "maxItems": 128,
+          "minItems": 1
         },
         "defaultValue": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "maxLength": 4000
         },
         "value": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "x-bindable": true,
+          "maxLength": 4000
         }
       },
       "required": [
-        "tabs",
-        "defaultValue",
-        "value"
+        "tabs"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Tab navigation. Use { $bindState } on value for active tab binding.",
+      "x-when": "Switch between peer views using a shared selection."
     },
     "kind": "primitive"
   },
   {
-    "name": "text",
-    "category": "composite",
-    "description": "Legacy lowercase text → Text.",
+    "name": "Text",
+    "category": "typography",
+    "description": "Paragraph text Explain a result or give short instructions.",
     "slots": [],
     "events": [],
     "props_schema": {
@@ -2549,37 +3250,6 @@ export const popartCatalogComponents: PopartComponent[] = [
           "maxLength": 4000
         },
         "variant": {
-          "type": "string",
-          "enum": [
-            "body",
-            "caption",
-            "muted",
-            "lead",
-            "code"
-          ]
-        }
-      },
-      "required": [
-        "text"
-      ],
-      "additionalProperties": false
-    },
-    "kind": "composite"
-  },
-  {
-    "name": "Text",
-    "category": "typography",
-    "description": "Paragraph text",
-    "slots": [],
-    "events": [],
-    "props_schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "type": "object",
-      "properties": {
-        "text": {
-          "type": "string"
-        },
-        "variant": {
           "anyOf": [
             {
               "type": "string",
@@ -2589,7 +3259,8 @@ export const popartCatalogComponents: PopartComponent[] = [
                 "muted",
                 "lead",
                 "code"
-              ]
+              ],
+              "maxLength": 4000
             },
             {
               "type": "null"
@@ -2598,113 +3269,18 @@ export const popartCatalogComponents: PopartComponent[] = [
         }
       },
       "required": [
-        "text",
-        "variant"
+        "text"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Paragraph text",
+      "x-when": "Explain a result or give short instructions."
     },
     "kind": "primitive"
   },
   {
     "name": "Textarea",
     "category": "form",
-    "description": "Multi-line text input. Use { $bindState } on value for binding. Use checks for validation. validateOn controls timing (default: blur).",
-    "slots": [],
-    "events": [],
-    "props_schema": {
-      "$schema": "http://json-schema.org/draft-07/schema#",
-      "type": "object",
-      "properties": {
-        "label": {
-          "type": "string"
-        },
-        "name": {
-          "type": "string"
-        },
-        "placeholder": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "rows": {
-          "type": [
-            "number",
-            "null"
-          ]
-        },
-        "value": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "checks": {
-          "anyOf": [
-            {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "type": {
-                    "type": "string"
-                  },
-                  "message": {
-                    "type": "string"
-                  },
-                  "args": {
-                    "type": "object",
-                    "propertyNames": {
-                      "type": "string"
-                    },
-                    "additionalProperties": {}
-                  }
-                },
-                "required": [
-                  "type",
-                  "message"
-                ],
-                "additionalProperties": false
-              }
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "validateOn": {
-          "anyOf": [
-            {
-              "type": "string",
-              "enum": [
-                "change",
-                "blur",
-                "submit"
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "label",
-        "name",
-        "placeholder",
-        "rows",
-        "value",
-        "checks",
-        "validateOn"
-      ],
-      "additionalProperties": false
-    },
-    "kind": "primitive"
-  },
-  {
-    "name": "Toggle",
-    "category": "form",
-    "description": "Toggle button. Use { $bindState } on pressed for state binding.",
+    "description": "Edit a longer note or description. Edit a longer note or description.",
     "slots": [],
     "events": [
       "change"
@@ -2714,13 +3290,82 @@ export const popartCatalogComponents: PopartComponent[] = [
       "type": "object",
       "properties": {
         "label": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
+        },
+        "placeholder": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "maxLength": 4000
+        },
+        "rows": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 30
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-bindable": true,
+          "maxLength": 4000
+        },
+        "checks": {
+          "type": "null"
+        },
+        "validateOn": {
+          "type": "null"
+        }
+      },
+      "required": [
+        "label",
+        "name"
+      ],
+      "additionalProperties": false,
+      "description": "Edit a longer note or description.",
+      "x-when": "Edit a longer note or description."
+    },
+    "kind": "primitive"
+  },
+  {
+    "name": "Toggle",
+    "category": "form",
+    "description": "Toggle button. Use { $bindState } on pressed for state binding. Switch a single pressed state.",
+    "slots": [],
+    "events": [
+      "change"
+    ],
+    "props_schema": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "maxLength": 400,
+          "pattern": "\\S"
         },
         "pressed": {
           "type": [
             "boolean",
             "null"
-          ]
+          ],
+          "x-bindable": true
         },
         "variant": {
           "anyOf": [
@@ -2729,7 +3374,8 @@ export const popartCatalogComponents: PopartComponent[] = [
               "enum": [
                 "default",
                 "outline"
-              ]
+              ],
+              "maxLength": 4000
             },
             {
               "type": "null"
@@ -2738,18 +3384,18 @@ export const popartCatalogComponents: PopartComponent[] = [
         }
       },
       "required": [
-        "label",
-        "pressed",
-        "variant"
+        "label"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Toggle button. Use { $bindState } on pressed for state binding.",
+      "x-when": "Switch a single pressed state."
     },
     "kind": "primitive"
   },
   {
     "name": "ToggleGroup",
     "category": "form",
-    "description": "Group of toggle buttons. Type 'single' (default) or 'multiple'. Use { $bindState } on value.",
+    "description": "Group of toggle buttons. Type 'single' (default) or 'multiple'. Use { $bindState } on value. Select related modes from a compact group.",
     "slots": [],
     "events": [
       "change"
@@ -2764,10 +3410,12 @@ export const popartCatalogComponents: PopartComponent[] = [
             "type": "object",
             "properties": {
               "label": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 4000
               },
               "value": {
-                "type": "string"
+                "type": "string",
+                "maxLength": 4000
               }
             },
             "required": [
@@ -2775,7 +3423,9 @@ export const popartCatalogComponents: PopartComponent[] = [
               "value"
             ],
             "additionalProperties": false
-          }
+          },
+          "maxItems": 128,
+          "minItems": 1
         },
         "type": {
           "anyOf": [
@@ -2784,7 +3434,8 @@ export const popartCatalogComponents: PopartComponent[] = [
               "enum": [
                 "single",
                 "multiple"
-              ]
+              ],
+              "maxLength": 4000
             },
             {
               "type": "null"
@@ -2792,25 +3443,42 @@ export const popartCatalogComponents: PopartComponent[] = [
           ]
         },
         "value": {
-          "type": [
-            "string",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "type": [
+                "string",
+                "null"
+              ],
+              "maxLength": 4000
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 400,
+                "pattern": "\\S"
+              },
+              "minItems": 0,
+              "maxItems": 128,
+              "uniqueItems": true
+            }
+          ],
+          "x-bindable": true
         }
       },
       "required": [
-        "items",
-        "type",
-        "value"
+        "items"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Group of toggle buttons. Type 'single' (default) or 'multiple'. Use { $bindState } on value.",
+      "x-when": "Select related modes from a compact group."
     },
     "kind": "primitive"
   },
   {
     "name": "Tooltip",
     "category": "overlay",
-    "description": "Hover tooltip. Shows content on hover over text.",
+    "description": "Hover tooltip. Shows content on hover over text. Supplement a visible label with nonessential help.",
     "slots": [],
     "events": [],
     "props_schema": {
@@ -2818,17 +3486,21 @@ export const popartCatalogComponents: PopartComponent[] = [
       "type": "object",
       "properties": {
         "content": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 4000
         },
         "text": {
-          "type": "string"
+          "type": "string",
+          "maxLength": 4000
         }
       },
       "required": [
         "content",
         "text"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "description": "Hover tooltip. Shows content on hover over text.",
+      "x-when": "Supplement a visible label with nonessential help."
     },
     "kind": "primitive"
   }

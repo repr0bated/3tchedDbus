@@ -18,6 +18,8 @@ pub mod application;
 pub mod authoring;
 #[path = "json_render_canvas_profile.rs"]
 pub mod canvas_profile;
+// Import source for the generator, not the live component allowlist.
+#[cfg(test)]
 #[path = "json_render_catalog_v019.rs"]
 mod catalog_v019;
 #[path = "json_render_chat_canvas.rs"]
@@ -63,14 +65,14 @@ pub struct JsonRenderState {
     #[serde(default)]
     #[schemars(extend("x-oscal-subid" = "exp.software.plugin.json-render.canvas-profile@v3"))]
     pub canvas_profile: canvas_profile::CanvasProfile,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":870,"context":"code_schema","ip":[140,870],"pii":[50,950]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"437da937e3db41f0d5273f240c8d6160e5d6579ae0a1341631ee98a75912b9ed","st":[65,980,3],"unstructured":"yes","semantic_type_hint":"structured_record"} */ /// The 3tched chat Canvas contract imported from the UI's own export:
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":870,"context":"code_schema","ip":[140,870],"pii":[50,950]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"437da937e3db41f0d5273f240c8d6160e5d6579ae0a1341631ee98a75912b9ed","st":[65,980,3],"unstructured":"yes","semantic_type_hint":"structured_record"} */ /// The generated 3tched chat Canvas contract:
     /// what chat canvases, gallery candidates and promoted catalog entries
-    /// are composed from. Static compositions only; no deployment claim.
+    /// are composed from. Local state and explicit actions; no deployment claim.
     #[serde(default)]
     #[schemars(extend("x-oscal-subid" = "exp.software.plugin.json-render.chat-canvas-profile@v1"))]
     pub chat_canvas_profile: chat_canvas::ChatCanvasProfile,
     /* x-3tched-field-context: {"direct_pii":"no","domain":"unresolved","evidence":[{"chunk_id":"chk_ver_fd9a0b4cef798d0217e1701d_structured-v3_0","chunk_sha256":"fe23c19dc201f3ba66b7c8859cf74f920f89b2cf7a059521d593935efc6f17aa","source_sha256":"9dabcd5445380d403372eca035563a4d76b407f59658489ad4d057d78a074e90","source_uri":"https://raw.githubusercontent.com/usnistgov/oscal-tools/3bce753b76b5e200777697021a77f8dee42b2300/docs/content/demos/csx/baseline-reviewer/catalog-with-profile-ui.sef.json","version_id":"ver_fd9a0b4cef798d0217e1701d"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"jev-1.16.0","proprietary_ip":"no","restricted":"no","review_required":true,"routing":{"confidence":830,"context":"code_schema"},"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"unresolved","source_fingerprint":"44d5c909d717c6ca24d1a6fcfe2dccfd04cc53f5b00560a1546ffe049ed7bbfd","st":[65,970,3],"unstructured":"yes","semantic_type_hint":"structured_record"} */ /// Whole-application generator profile (UiRender / response_mode=application).
-    /// Same pop-art catalog as chat_canvas_profile plus application* composites.
+    /// Same components as chat_canvas_profile with target-pinned application actions.
     #[serde(default)]
     #[schemars(extend("x-oscal-subid" = "exp.software.plugin.json-render.application-profile@v1"))]
     pub application_profile: application::ApplicationProfile,
@@ -102,11 +104,11 @@ pub struct JsonRenderState {
     #[serde(default)]
     #[schemars(extend("x-oscal-subid" = "exp.software.plugin.json-render.renderers@v2"))]
     pub renderers: Vec<RendererSurface>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":890,"context":"code_schema","ip":[30,970],"pii":[20,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"5f5778cd51481444e975846a053f72604fd51a6771b93ec5917bbc66c1d31939","st":[3,990,3],"unstructured":"yes","semantic_type_hint":"collection"} */ /// Catalog component declarations from the shadcn catalog exemplar.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":890,"context":"code_schema","ip":[30,970],"pii":[20,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"5f5778cd51481444e975846a053f72604fd51a6771b93ec5917bbc66c1d31939","st":[3,990,3],"unstructured":"yes","semantic_type_hint":"collection"} */ /// Discoverable component declarations from the sealed chat Canvas.
     #[serde(default)]
     #[schemars(extend("x-oscal-subid" = "exp.software.plugin.json-render.components@v2"))]
     pub components: Vec<ComponentDecl>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":720,"context":"code_schema","ip":[30,970],"pii":[20,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"action","source_fingerprint":"7f8d22f3ba486a38a3fb2e1d97031c00890c887086a04c4898749d00ce65832f","st":[3,990,3],"unstructured":"yes","semantic_type_hint":"collection"} */ /// Built-in runtime actions exposed by the SvelteKit action provider.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":720,"context":"code_schema","ip":[30,970],"pii":[20,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"action","source_fingerprint":"7f8d22f3ba486a38a3fb2e1d97031c00890c887086a04c4898749d00ce65832f","st":[3,990,3],"unstructured":"yes","semantic_type_hint":"collection"} */ /// Actions exposed by the SvelteKit chat Canvas.
     #[serde(default)]
     #[schemars(extend("x-oscal-subid" = "exp.software.plugin.json-render.actions@v2"))]
     pub actions: Vec<ActionDecl>,
@@ -268,7 +270,6 @@ impl Default for SpecContract {
                 "visible".to_string(),
                 "on".to_string(),
                 "repeat".to_string(),
-                "watch".to_string(),
             ],
             patch_ops: vec![
                 "add".to_string(),
@@ -349,7 +350,7 @@ pub struct RendererSurface {
 }
 
 /// Catalog component declaration.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[schemars(extend("x-oscal-subid" = "exp.software.plugin.json-render.component.schema@v2"))]
 pub struct ComponentDecl {
     /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":660,"context":"code_schema","ip":[30,970],"pii":[50,960]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"5ba2c1c6b5520cbb6cb4e5555d983615a4cd6316e6a31c687596afdc0e0d922d","st":[57,790,3],"unstructured":"yes","semantic_type_hint":"resource_identifier"} */ /// Component name.
@@ -364,7 +365,7 @@ pub struct ComponentDecl {
     #[serde(default)]
     #[schemars(extend("x-oscal-subid" = "exp.software.plugin.json-render.component-props@v2"))]
     pub props: Vec<String>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":970,"context":"code_schema","ip":[60,960],"pii":[60,950]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"bf201f9ffb0d478b689d002853c86299685400571656c6a78f31fec9d7a07a29","st":[58,390,3],"unstructured":"yes","semantic_type_hint":"unknown"} */ /// Exact Draft 7 schema extracted once from the pinned upstream Zod
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":970,"context":"code_schema","ip":[60,960],"pii":[60,950]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"bf201f9ffb0d478b689d002853c86299685400571656c6a78f31fec9d7a07a29","st":[58,390,3],"unstructured":"yes","semantic_type_hint":"unknown"} */ /// Exact Draft 7 schema generated from the component
     /// declaration. This structured value is the validation/export authority.
     pub props_schema: JsonValue,
     /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":700,"context":"code_schema","ip":[30,980],"pii":[30,970]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"container","source_fingerprint":"fb78ea94fbc86672422ad7749fe5068e96aa44dc27f61c90da1a86b4d9721c71","st":[3,1000,3],"unstructured":"yes","semantic_type_hint":"collection"} */ /// Named child slots accepted by the component.
@@ -381,7 +382,7 @@ pub struct ComponentDecl {
 }
 
 /// Runtime action declaration.
-#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[schemars(extend("x-oscal-subid" = "exp.software.plugin.json-render.action.schema@v2"))]
 pub struct ActionDecl {
     /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":430,"context":"code_schema","ip":[30,970],"pii":[40,970]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"action","source_fingerprint":"095d54a1bc8ba1311bf2cfea4feee40398fa5d88423028690e4709ad8ac190e6","st":[57,530,3],"unstructured":"yes","semantic_type_hint":"unknown"} */ /// Action name.
@@ -589,10 +590,13 @@ pub struct PromptSurfaceOutput {
 
 impl Default for JsonRenderState {
     fn default() -> Self {
+        let chat_canvas_profile = chat_canvas::ChatCanvasProfile::default();
         Self {
             ui_authoring: authoring::UiAuthoring::default(),
             canvas_profile: canvas_profile::CanvasProfile::default(),
-            chat_canvas_profile: chat_canvas::ChatCanvasProfile::default(),
+            components: chat_canvas_profile.components.clone(),
+            actions: chat_canvas_profile.actions.clone(),
+            chat_canvas_profile,
             application_profile: application::ApplicationProfile::default(),
             status: "catalog_snapshot".to_string(),
             source: JsonRenderSource::default(),
@@ -601,8 +605,6 @@ impl Default for JsonRenderState {
             packages: default_packages(),
             core_exports: default_core_exports(),
             renderers: default_renderers(),
-            components: default_components(),
-            actions: default_actions(),
             validation_checks: default_validation_checks(),
             directives: default_directives(),
             catalog_revision: 0,
@@ -715,11 +717,9 @@ pub(crate) fn json_render_schema() -> PluginSchema {
     let state = simd_json::serde::to_owned_value(&JsonRenderState::default())
         .expect("JsonRenderState default serializes");
     super::schemars_adapter::apply_state_defaults(&mut schema, &state);
-    schema
-        .fields
-        .get_mut("ui_authoring")
-        .expect("UI authoring is a declared schema field")
-        .read_only = true;
+    for field in ["ui_authoring", "chat_canvas_profile", "application_profile", "components", "actions"] {
+        schema.fields.get_mut(field).expect("declared rendering contract").read_only = true;
+    }
 
     // Add methods
     schema.methods.insert(
@@ -1151,55 +1151,6 @@ fn default_renderers() -> Vec<RendererSurface> {
     .collect()
 }
 
-fn default_components() -> Vec<ComponentDecl> {
-    catalog_v019::components()
-}
-
-fn default_actions() -> Vec<ActionDecl> {
-    [
-        (
-            "setState",
-            vec!["statePath", "value"],
-            true,
-            "Set a state value by JSON Pointer path.",
-            vec![RendererTarget::SvelteKit],
-        ),
-        (
-            "pushState",
-            vec!["statePath", "value", "clearStatePath"],
-            true,
-            "Append an item to an array in state.",
-            vec![RendererTarget::SvelteKit],
-        ),
-        (
-            "removeState",
-            vec!["statePath", "index"],
-            true,
-            "Remove an array item by index.",
-            vec![RendererTarget::SvelteKit],
-        ),
-        (
-            "validateForm",
-            vec!["statePath"],
-            true,
-            "Run registered validation and write the result to state.",
-            vec![RendererTarget::SvelteKit],
-        ),
-    ]
-    .into_iter()
-    .map(
-        |(name, params, mutates_state, description, renderers)| ActionDecl {
-            name: name.to_string(),
-            params: params.into_iter().map(str::to_string).collect(),
-            params_schema: runtime_contract::builtin_action_params_schema(name),
-            renderers,
-            mutates_state,
-            description: description.to_string(),
-        },
-    )
-    .collect()
-}
-
 fn default_validation_checks() -> Vec<NamedCapability> {
     [
         ("required", "validation", "Require non-empty values."),
@@ -1250,35 +1201,10 @@ fn default_directives() -> Vec<NamedCapability> {
             "Resolve a value from the current repeat item.",
         ),
         (
-            "$index",
-            "built-in-prop",
-            "Resolve the current repeat index.",
-        ),
-        (
             "$bindState",
             "built-in-prop",
             "Create a two-way state binding.",
         ),
-        (
-            "$bindItem",
-            "built-in-prop",
-            "Create a repeat item binding.",
-        ),
-        ("$cond", "built-in-prop", "Conditional prop expression."),
-        ("$computed", "built-in-prop", "Computed prop expression."),
-        (
-            "$template",
-            "built-in-prop",
-            "Template string prop expression.",
-        ),
-        ("$format", "directive-pack", "Locale-aware formatting."),
-        ("$math", "directive-pack", "Math expression helper."),
-        ("$concat", "directive-pack", "Concatenate values."),
-        ("$count", "directive-pack", "Count collection values."),
-        ("$truncate", "directive-pack", "Truncate text."),
-        ("$pluralize", "directive-pack", "Pluralize labels."),
-        ("$join", "directive-pack", "Join collections."),
-        ("$t", "directive-pack", "i18n translation lookup."),
     ]
     .into_iter()
     .map(|(name, category, description)| NamedCapability {

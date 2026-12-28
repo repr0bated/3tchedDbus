@@ -1,5 +1,6 @@
-//! Durable method adapter for the manifest-pinned json-render reference catalog.
+//! Durable method adapter for the manifest-pinned chat Canvas catalog.
 
+#[cfg(test)]
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -8,9 +9,9 @@ use op_state_store::{PluginSchema, SideEffect};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::runtime_contract;
+use super::{chat_canvas::ChatCanvasValidator, runtime_contract};
 use super::{
-    ActionsOutput, ComponentDecl, ComponentLookupInput, ComponentOutput, ComponentsOutput,
+    ComponentDecl, ComponentLookupInput, ComponentOutput,
     ConfigOutput, CoreExportsOutput, EmptyJsonRenderInput, HealthOutput, JsonRenderConfig,
     JsonRenderState, JsonSchemaMode, MethodSurface, PLUGIN_NAME, PackageLookupInput, PackageOutput,
     PackagesOutput, PromptMode, PromptSurfaceInput, PromptSurfaceOutput, RenderersOutput,
@@ -19,7 +20,6 @@ use super::{
 };
 use crate::state_plugins::runtime_documents::RuntimeDocuments;
 
-const MAX_SPEC_BYTES: usize = 4 * 1024 * 1024;
 const MAX_ELEMENTS: usize = 4096;
 const MAX_GRAPH_EDGES: usize = 16_384;
 const MAX_GRAPH_DEPTH: usize = 128;
@@ -33,6 +33,7 @@ struct StoredPolicy {
 
 pub struct JsonRenderMethods {
     snapshot: Arc<JsonRenderState>,
+    canvas: ChatCanvasValidator,
     schema: Arc<PluginSchema>,
     documents: Arc<RuntimeDocuments>,
 }
@@ -60,44 +61,19 @@ impl JsonRenderMethods {
         for (key, method) in &schema.methods {
             ensure!(key == &method.name, "json_render method key/name mismatch");
         }
-        let mut component_names = BTreeSet::new();
-        for component in &snapshot.components {
-            ensure!(
-                component_names.insert(component.name.as_str()),
-                "duplicate json_render component"
-            );
-            jsonschema::validator_for(&component.props_schema)
-                .with_context(|| format!("invalid {} props schema", component.name))?;
-        }
-        drop(component_names);
-        let renderer_ids: BTreeSet<_> = snapshot
-            .renderers
-            .iter()
-            .map(|item| item.id.as_str())
-            .collect();
-        let mut action_names = BTreeSet::new();
-        for action in &snapshot.actions {
-            ensure!(
-                action_names.insert(action.name.as_str()),
-                "duplicate json_render action"
-            );
-            jsonschema::validator_for(&action.params_schema)
-                .with_context(|| format!("invalid {} parameter schema", action.name))?;
-            ensure!(
-                !action.renderers.is_empty(),
-                "action has no backing renderer"
-            );
-            for renderer in &action.renderers {
-                let renderer = serde_json::to_value(renderer)?;
-                ensure!(
-                    renderer_ids.contains(renderer.as_str().context("invalid renderer")?),
-                    "action references an absent renderer"
-                );
-            }
-        }
-        drop((renderer_ids, action_names));
+        ensure!(
+            snapshot.components == snapshot.chat_canvas_profile.components
+                && snapshot.actions == snapshot.chat_canvas_profile.actions,
+            "discovery declarations differ from sealed chat Canvas"
+        );
+        ensure!(
+            snapshot.renderers.iter().any(|renderer| renderer.id == "sveltekit"),
+            "chat Canvas requires the SvelteKit renderer"
+        );
+        let canvas = ChatCanvasValidator::new(snapshot.chat_canvas_profile.clone())?;
         Ok(Self {
             snapshot: Arc::new(snapshot),
+            canvas,
             schema: Arc::new(schema),
             documents,
         })
@@ -122,7 +98,7 @@ impl JsonRenderMethods {
                     component_count: self.snapshot.components.len(),
                     action_count: self.snapshot.actions.len(),
                     source_commit: self.snapshot.source.commit.clone(),
-                    catalog_kind: "manifest_pinned_upstream_reference".into(),
+                    catalog_kind: "manifest_pinned_chat_canvas".into(),
                 })
             }
             "list_tools" => {
@@ -155,9 +131,7 @@ impl JsonRenderMethods {
             "list_components" => {
                 parse::<EmptyJsonRenderInput>(args, method)?;
                 self.require_catalog().await?;
-                encode(ComponentsOutput {
-                    components: self.snapshot.components.clone(),
-                })
+                Ok(json!({"components": self.snapshot.components}))
             }
             "get_component_schema" => {
                 let input = parse::<ComponentLookupInput>(args, method)?;
@@ -170,16 +144,7 @@ impl JsonRenderMethods {
             "list_actions" => {
                 parse::<EmptyJsonRenderInput>(args, method)?;
                 self.require_catalog().await?;
-                let (config, _) = self.config().await?;
-                encode(ActionsOutput {
-                    actions: runtime_contract::renderer_actions(
-                        &self.snapshot.actions,
-                        config.default_renderer,
-                    )
-                    .into_iter()
-                    .cloned()
-                    .collect(),
-                })
+                Ok(json!({"actions": self.snapshot.actions}))
             }
             "list_core_exports" => {
                 parse::<EmptyJsonRenderInput>(args, method)?;
@@ -208,7 +173,7 @@ impl JsonRenderMethods {
                 let input = parse::<SpecValidationInput>(args, method)?;
                 let (config, _) = self.config().await?;
                 ensure!(config.expose_catalog, "catalog exposure is disabled");
-                self.validate_spec(&input.spec, config.schema_mode, config.default_renderer)
+                self.validate_spec(input.spec)
             }
             "export_json_schema" => {
                 let input = parse::<SchemaExportInput>(args, method)?;
@@ -329,110 +294,22 @@ impl JsonRenderMethods {
         tools
     }
 
-    fn validate_spec(
-        &self,
-        spec: &Value,
-        mode: JsonSchemaMode,
-        renderer: super::RendererTarget,
-    ) -> Result<Value> {
-        super::validation_bounds::check_json(
-            spec,
-            super::validation_bounds::JsonLimits {
-                max_depth: 128,
-                max_nodes: 262_144,
-                max_bytes: MAX_SPEC_BYTES,
-            },
-        )?;
+    fn validate_spec(&self, mut spec: Value) -> Result<Value> {
         let mut issues = Vec::new();
-        let runtime_schema = self.export_schema(mode, renderer);
-        if let Err(error) = jsonschema::validate(&runtime_schema, spec) {
-            issues.push(format!("runtime schema: {error}"));
-        }
-        let Some(object) = spec.as_object() else {
-            return encode(ValidationResultOutput {
-                valid: false,
-                issues: vec!["spec must be an object".into()],
-                checked_elements: 0,
-            });
-        };
-        if matches!(mode, JsonSchemaMode::Strict) {
-            let allowed: BTreeSet<_> = ["root", "elements", "state"].into_iter().collect();
-            for field in object.keys().filter(|key| !allowed.contains(key.as_str())) {
-                issues.push(format!("unsupported top-level field '{field}'"));
+        if let Err(error) = self.canvas.normalize(&mut spec).and_then(|_| self.canvas.validate(&spec)) {
+            issues.push(format!("{error:#}"));
+            // Include independent graph failures in the same repair response.
+            if let Some(elements) = spec["elements"].as_object().filter(|elements| {
+                elements.values().all(|element| element.get("children").is_some())
+            }) {
+                self.validate_graph(spec["root"].as_str(), elements, &mut issues);
             }
         }
-        let root = object.get("root").and_then(Value::as_str);
-        if root.is_none_or(str::is_empty) {
-            issues.push("root must be a non-empty string".into());
-        }
-        let Some(elements) = object.get("elements").and_then(Value::as_object) else {
-            issues.push("elements must be an object".into());
-            return encode(ValidationResultOutput {
-                valid: false,
-                issues,
-                checked_elements: 0,
-            });
-        };
-        ensure!(elements.len() <= MAX_ELEMENTS, "spec exceeds 4096 elements");
-        if let Some(root) = root {
-            if !elements.contains_key(root) {
-                issues.push(format!("root element '{root}' does not exist"));
-            }
-        }
-        for (key, element) in elements {
-            self.validate_element(key, element, elements, &mut issues);
-        }
-        self.validate_graph(root, elements, &mut issues);
-        issues.sort();
-        issues.dedup();
         encode(ValidationResultOutput {
             valid: issues.is_empty(),
             issues,
-            checked_elements: elements.len(),
+            checked_elements: spec["elements"].as_object().map_or(0, |elements| elements.len()),
         })
-    }
-
-    fn validate_element(
-        &self,
-        key: &str,
-        element: &Value,
-        elements: &serde_json::Map<String, Value>,
-        issues: &mut Vec<String>,
-    ) {
-        let Some(object) = element.as_object() else {
-            issues.push(format!("element '{key}' must be an object"));
-            return;
-        };
-        let Some(kind) = object.get("type").and_then(Value::as_str) else {
-            issues.push(format!("element '{key}' type must be a string"));
-            return;
-        };
-        let Some(component) = self.component(kind) else {
-            issues.push(format!("element '{key}' uses unknown component '{kind}'"));
-            return;
-        };
-        match object.get("children") {
-            Some(Value::Array(children)) => {
-                if component.slots.is_empty() && !children.is_empty() {
-                    issues.push(format!(
-                        "element '{key}' component '{kind}' has no child slot"
-                    ));
-                }
-                for child in children {
-                    match child.as_str() {
-                        Some(child) if elements.contains_key(child) => {}
-                        Some(child) => issues.push(format!(
-                            "element '{key}' references missing child '{child}'"
-                        )),
-                        None => issues.push(format!(
-                            "element '{key}' children must contain only strings"
-                        )),
-                    }
-                }
-            }
-            Some(_) => issues.push(format!("element '{key}' children must be an array")),
-            None => issues.push(format!("element '{key}' is missing children")),
-        }
     }
 
     /// Validate the exact flat `children` graph accepted by the pinned runtime
@@ -487,15 +364,16 @@ impl JsonRenderMethods {
         }
         let mode = input.mode.unwrap_or(PromptMode::Standalone);
         let mut lines = vec![
-            "You are a UI generator. Prefer promoted active-catalog compositions when the caller supplies them; otherwise use the manifest-pinned json-render reference catalog.".to_string(),
+            "Compose a view for the user's task from the sealed chat Canvas. Choose hierarchy, grouping and density for this request.".to_string(),
             format!("Renderer target: {}.", serde_json::to_value(config.default_renderer)?.as_str().unwrap_or("unknown")),
-            "Host is SvelteKit on Svelte 5 with @json-render/svelte. Emit json-render specs only (not JSX/React). When scaffolding app files, use SvelteKit layout: routes/+page.svelte and components under src/lib.".into(),
+            "Host is SvelteKit on Svelte 5 with @json-render/svelte. Emit json-render specs only (not JSX/React). No code, HTML or styling.".into(),
             match mode {
                 PromptMode::Standalone => "Return RFC 6902 JSON Patch as JSONL without prose.".into(),
                 PromptMode::Inline => "Respond briefly, then place RFC 6902 JSON Patch JSONL in a spec code fence.".into(),
             },
-            "Every element requires type, props, and children. Every root and child key must resolve.".into(),
-            "Reference component declarations and exact prop schemas (active catalog projection is OD-93 follow-up):".into(),
+            "Use one reachable root. Each element has type, props and optional child IDs. Label controls; never present sample data as live.".into(),
+            "Read $state, write local $bindState, repeat children with {statePath,key} and read $item fields. Never seed or write /plugins. Use on.event {action,params}; invokePlugin only on explicit button press.".into(),
+            "Sealed components (look up exact fields with get_component_schema):".into(),
         ];
         if self.snapshot.catalog_revision > 0 {
             lines.push(format!(
@@ -503,17 +381,14 @@ impl JsonRenderMethods {
                 self.snapshot.catalog_revision,
                 self.snapshot.active_catalog_entry_names.len()
             ));
-            for name in &self.snapshot.active_catalog_entry_names {
-                lines.push(format!("- catalog entry: {name}"));
-            }
         }
         for component in &self.snapshot.components {
             lines.push(format!(
                 "- {}: props={} slots={} events={}",
                 component.name,
-                serde_json::to_string(&component.props_schema)?,
-                serde_json::to_string(&component.slots)?,
-                serde_json::to_string(&component.events)?
+                component.props.join(","),
+                component.slots.join(","),
+                component.events.join(",")
             ));
         }
         lines.push("Available actions:".into());
@@ -527,12 +402,6 @@ impl JsonRenderMethods {
                 action.description
             ));
         }
-        lines.push(format!(
-            "Runtime JSON Schema: {}",
-            serde_json::to_string(
-                &self.export_schema(config.schema_mode, config.default_renderer)
-            )?
-        ));
         lines.extend(input.custom_rules);
         encode(PromptSurfaceOutput {
             mode,
@@ -693,7 +562,7 @@ mod tests {
         assert_eq!(health["status"], "catalog_snapshot");
         assert_eq!(health["package_count"], packages.len());
         assert_eq!(health["component_count"], components.len());
-        assert_eq!(health["catalog_kind"], "manifest_pinned_upstream_reference");
+        assert_eq!(health["catalog_kind"], "manifest_pinned_chat_canvas");
         assert_eq!(outputs["validate_spec"]["valid"], true);
         assert_eq!(outputs["validate_spec"]["checked_elements"], 1);
         assert_eq!(outputs["validate_spec"]["issues"], json!([]));
@@ -715,7 +584,7 @@ mod tests {
         assert!(prompt.contains("SvelteKit on Svelte 5"));
         assert!(prompt.contains("Emit json-render specs only (not JSX/React)"));
         assert!(prompt.contains("Button: props="));
-        assert!(prompt.contains("Runtime JSON Schema:"));
+        assert!(prompt.contains("invokePlugin only on explicit button press"));
         for action in actions {
             assert!(prompt.contains(&format!("- {}(", action["name"].as_str().unwrap())));
         }
@@ -751,7 +620,7 @@ mod tests {
         assert!(
             issues
                 .iter()
-                .any(|issue| issue.as_str().unwrap().contains("missing child"))
+                .any(|issue| issue.as_str().unwrap().contains("child references missing element"))
         );
     }
 
@@ -803,7 +672,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn graph_bounds_expanded_dag_cost_but_allows_bounded_shared_children() {
+    async fn graph_rejects_shared_children_and_bounds_expansion_cost() {
         let service = service(CozoGraphShuttle::new_in_memory().unwrap());
         let shared = serde_json::Map::from_iter([
             ("root".into(), card(vec!["left".into(), "right".into()])),
@@ -812,7 +681,8 @@ mod tests {
             ("leaf".into(), button()),
         ]);
         let output = validate_elements(&service, "root", shared).await;
-        assert_eq!(output["valid"], true);
+        assert_eq!(output["valid"], false);
+        assert!(has_issue(&output, "shared child"));
 
         // Each pair points to both nodes in the next layer. The serialized DAG
         // stays tiny while the number of render occurrences doubles per layer.
@@ -834,14 +704,13 @@ mod tests {
     async fn runtime_fields_share_exported_validation_and_renderer_actions() {
         let service = service(CozoGraphShuttle::new_in_memory().unwrap());
         let valid = json!({"spec":{
-            "root":"root","state":{"saving":false},"elements":{
+            "root":"root","state":{"saving":false,"allowed":true},"elements":{
                 "root":{
                     "type":"Button",
-                    "props":{"label":{"$template":"Save ${/name}"},"variant":null,"disabled":{"$state":"/saving"}},
+                    "props":{"label":"Save","variant":null,"disabled":{"$state":"/saving"}},
                     "children":[],
                     "visible":{"$state":"/allowed","eq":true},
-                    "on":{"press":{"action":"setState","params":{"statePath":"/saving","value":true}}},
-                    "watch":{"/saving":{"action":"validateForm"}}
+                    "on":{"press":{"action":"setState","params":{"statePath":"/saving","value":true}}}
                 }
             }
         }});
@@ -1003,17 +872,14 @@ mod tests {
             snapshot.source.commit,
             super::super::JSON_RENDER_SOURCE_COMMIT
         );
-        assert_eq!(snapshot.components.len(), 36);
+        assert_eq!(snapshot.components, snapshot.chat_canvas_profile.components);
         let button = snapshot
             .components
             .iter()
             .find(|item| item.name == "Button")
             .unwrap();
         assert_eq!(button.props_schema["additionalProperties"], false);
-        assert_eq!(
-            button.props_schema["required"],
-            json!(["label", "variant", "disabled"])
-        );
+        assert!(jsonschema::validate(&button.props_schema, &json!({"label":" "})).is_err());
         JsonRenderMethods::new(
             snapshot,
             schema,
@@ -1039,7 +905,7 @@ mod tests {
             .unwrap();
         let projected = service.projection_state().await.unwrap();
         assert!(!projected.config.expose_catalog);
-        assert_eq!(projected.components.len(), 36);
+        assert_eq!(projected.components, projected.chat_canvas_profile.components);
         assert_eq!(
             projected.source.commit,
             super::super::JSON_RENDER_SOURCE_COMMIT

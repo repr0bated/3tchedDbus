@@ -1,17 +1,10 @@
 //! The 3tched chat Canvas contract: the components a chat reply's canvas, a
 //! saved gallery candidate and a promoted catalog entry are composed from.
 //!
-//! The UI owns its Canvas catalog and exports it; the importer embeds that
-//! exact export in `json_render_chat_canvas_contract.rs`, and this module
-//! turns it into the sealed `chat_canvas_profile` field and its validator.
-//! It is distinct from `canvas_profile`, the interactive Gemma workspace
-//! profile, and it admits no actions, events or writable state. The one dynamic
-//! form it admits is a read-only live-state binding: a prop value may be
-//! `{"$state": "/plugins/<plugin_id>/<object_path>"}` (owner, 2026-12-01: a view
-//! served from schema needs state to be accurate). It resolves against the
-//! chatbot's own feed, which holds only what the mount discloses to the
-//! identity, so a binding can show nothing that is not already there.
-use super::ComponentDecl;
+//! Generated declarations are sealed once. A drawing can own local state,
+//! never seed or write the mounted feed, and only request a plugin operation
+//! on an explicit press. Authorization still belongs to the mounted door.
+use super::{ActionDecl, ComponentDecl, RendererTarget, application, validation_bounds};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -45,6 +38,7 @@ pub struct ChatCanvasProfile {
     pub id: String,
     pub evidence: ChatCanvasEvidence,
     pub components: Vec<ComponentDecl>,
+    pub actions: Vec<ActionDecl>,
     /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":600,"context":"application_component","ip":[20,990],"pii":[10,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"0967af24f01e83f64dff12bb3b53e9d2048c8cb4350930b0ef9a90655d9d6304","st":[62,920,3],"unstructured":"no","semantic_type_hint":"size"} */ /// Largest serialized canvas.
     pub max_bytes: u64,
     pub max_elements: u64,
@@ -58,6 +52,7 @@ struct ExportDocument {
     format: String,
     limits: ExportLimits,
     components: Vec<ExportComponent>,
+    actions: Vec<application::Action>,
 }
 
 #[derive(Deserialize)]
@@ -72,6 +67,8 @@ struct ExportLimits {
 #[serde(deny_unknown_fields)]
 struct ExportComponent {
     name: String,
+    category: String,
+    events: Vec<String>,
     description: String,
     slots: Vec<String>,
     props_schema: Value,
@@ -96,10 +93,10 @@ impl ChatCanvasProfile {
                     .map(|properties| properties.keys().cloned().collect())
                     .unwrap_or_default(),
                 name: component.name,
-                category: "chat_canvas".into(),
+                category: component.category,
                 props_schema: component.props_schema,
                 slots: component.slots,
-                events: vec![],
+                events: component.events,
                 description: component.description,
             })
             .collect();
@@ -112,6 +109,15 @@ impl ChatCanvasProfile {
                 assurance: "source_checked".into(),
             },
             components,
+            actions: document.actions.into_iter().map(|action| Ok(ActionDecl {
+                params: action.params_schema["properties"].as_object()
+                    .context("action parameters must be declared")?.keys().cloned().collect(),
+                name: action.name,
+                params_schema: action.params_schema,
+                description: action.description,
+                renderers: vec![RendererTarget::SvelteKit],
+                mutates_state: true,
+            })).collect::<Result<_>>()?,
             max_bytes: document.limits.max_bytes,
             max_elements: document.limits.max_elements,
             max_depth: document.limits.max_depth,
@@ -129,7 +135,8 @@ impl Default for ChatCanvasProfile {
 /// in the manifest-pinned json_render blob.
 pub struct ChatCanvasValidator {
     profile: ChatCanvasProfile,
-    props: BTreeMap<String, jsonschema::Validator>,
+    props: BTreeMap<String, (usize, jsonschema::Validator)>,
+    actions: BTreeMap<String, jsonschema::Validator>,
 }
 
 impl ChatCanvasValidator {
@@ -140,9 +147,9 @@ impl ChatCanvasValidator {
             "invalid chat Canvas evidence kind"
         );
         ensure!(
-            (1..=1024 * 1024).contains(&profile.max_bytes)
-                && (1..=4096).contains(&profile.max_elements)
-                && (1..=64).contains(&profile.max_depth),
+            (1..=200_000).contains(&profile.max_bytes)
+                && (1..=256).contains(&profile.max_elements)
+                && (1..=20).contains(&profile.max_depth),
             "invalid chat Canvas bounds"
         );
         ensure!(
@@ -150,55 +157,35 @@ impl ChatCanvasValidator {
             "invalid chat Canvas component set"
         );
         let mut props = BTreeMap::new();
-        for component in &profile.components {
+        let mut names = BTreeSet::new();
+        for (index, component) in profile.components.iter().enumerate() {
             ensure!(
                 !HOST_COMPONENTS.contains(&component.name.as_str()),
                 "host control cannot appear in a chat Canvas"
             );
             ensure!(
-                component.events.is_empty(),
-                "chat Canvas components carry no events"
+                names.insert(component.name.to_ascii_lowercase()),
+                "duplicate chat Canvas component: {}", component.name
             );
             ensure!(
                 component.slots.iter().all(|slot| slot == "default"),
                 "unsupported chat Canvas slot"
             );
-            super::validation_bounds::check_json(
-                &component.props_schema,
-                super::validation_bounds::JsonLimits {
-                    max_depth: 32,
-                    max_nodes: 4096,
-                    max_bytes: 65_536,
-                },
-            )?;
-            // Inline schemas only: no reference may become an I/O or
-            // expansion source while the validator is built.
-            let mut pending = vec![&component.props_schema];
-            while let Some(value) = pending.pop() {
-                match value {
-                    Value::Object(object) => {
-                        ensure!(
-                            !object.contains_key("$ref") && !object.contains_key("$dynamicRef"),
-                            "chat Canvas props must not contain schema references"
-                        );
-                        pending.extend(object.values());
-                    }
-                    Value::Array(array) => pending.extend(array),
-                    _ => {}
-                }
-            }
+            let validator = application::compile(&component.props_schema)
+                .with_context(|| format!("invalid props schema for {}", component.name))?;
+            props.insert(component.name.clone(), (index, validator));
+        }
+        let mut actions = BTreeMap::new();
+        for action in &profile.actions {
             ensure!(
-                component.props_schema.get("additionalProperties") == Some(&Value::Bool(false)),
-                "chat Canvas props must be closed"
-            );
-            let validator = jsonschema::validator_for(&component.props_schema)
-                .map_err(|_| anyhow::anyhow!("invalid chat Canvas props schema"))?;
-            ensure!(
-                props.insert(component.name.clone(), validator).is_none(),
-                "duplicate chat Canvas component"
+                matches!(action.name.as_str(), "setState" | "invokePlugin")
+                    && action.renderers.contains(&RendererTarget::SvelteKit)
+                    && actions.insert(action.name.clone(), application::compile(&action.params_schema)?).is_none(),
+                "unsupported or duplicate chat Canvas action: {}", action.name
             );
         }
-        Ok(Self { profile, props })
+        ensure!(actions.len() == 2, "incomplete chat Canvas action declarations");
+        Ok(Self { profile, props, actions })
     }
 
     /// The validator for the profile sealed in a manifest-pinned json_render
@@ -228,9 +215,61 @@ impl ChatCanvasValidator {
         &self.profile
     }
 
-    /// The UI's own admission rule: exactly `{root, elements}`, flat element
-    /// IDs, closed declared props, children by ID, and one tree reachable
-    /// from the root with no cycle, shared child or orphan.
+    /// Normalize only documented legacy spellings, before lookup, validation
+    /// or streaming. Unknown names remain available to component discovery.
+    pub fn normalize(&self, spec: &mut Value) -> Result<()> {
+        self.check_size(spec)?;
+        let elements = spec.get_mut("elements").and_then(Value::as_object_mut)
+            .context("Canvas elements must be an object")?;
+        for (id, element) in elements {
+            let Some(name) = element.get("type").and_then(Value::as_str) else { continue };
+            let canonical = match name {
+                "heading" | "Heading" => "Heading",
+                "text" => "Text",
+                "badge" | "Badge" => "Badge",
+                "card" | "cardEl" | "Card" => "Card",
+                "grid" => "Grid",
+                "statCard" => "stat",
+                _ => continue,
+            };
+            ensure!(self.props.contains_key(canonical), "component {canonical} not sealed");
+            if name != canonical {
+                element["type"] = Value::from(canonical);
+            }
+            let Some(props) = element.get_mut("props").and_then(Value::as_object_mut) else { continue };
+            if canonical == "Heading" {
+                if let Some(level @ 1..=4) = props.get("level").and_then(Value::as_u64) {
+                    props.insert("level".into(), Value::from(format!("h{level}")));
+                }
+            }
+            let rename = match canonical {
+                "Card" => Some(("subtitle", "description")),
+                "Badge" => Some(("label", "text")),
+                _ => None,
+            };
+            if let Some((old, new)) = rename {
+                if let Some(value) = props.remove(old) {
+                    if !value.is_null() {
+                        ensure!(
+                            props.get(new).is_none_or(|current| current.is_null() || current == &value),
+                            "{id}.props: conflicting {old} and {new}"
+                        );
+                        props.insert(new.into(), value);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn check_size(&self, spec: &Value) -> Result<()> {
+        validation_bounds::check_json(spec, validation_bounds::JsonLimits {
+            max_depth: 64, max_nodes: 32_768, max_bytes: self.profile.max_bytes as usize,
+        })
+    }
+
+    /// Require one reachable tree with closed props, bounded repeats, typed
+    /// state bindings and only explicitly declared event/action pairs.
     pub fn validate(&self, spec: &Value) -> Result<()> {
         self.validate_with_pending(spec, &super::pending::PendingCompositeLayer::default())
     }
@@ -242,160 +281,289 @@ impl ChatCanvasValidator {
         spec: &Value,
         pending: &super::pending::PendingCompositeLayer,
     ) -> Result<()> {
+        self.check_size(spec)?;
         let mut pending_props = BTreeMap::new();
-        let sealed: BTreeSet<String> = self.props.keys().cloned().collect();
-        let allowed = super::pending::admitted_names(sealed, pending);
-        for entry in pending.list() {
-            ensure!(
-                entry.review_flag == super::pending::PENDING_REVIEW_FLAG,
-                "pending composite missing pending-review flag"
-            );
-            super::pending::validate_expansion(&entry.expansion, &allowed)?;
-            let validator = jsonschema::validator_for(&entry.props_schema)
-                .map_err(|_| anyhow::anyhow!("invalid pending composite props schema"))?;
-            pending_props.insert(entry.name.clone(), validator);
+        if !pending.entries.is_empty() {
+            let allowed = super::pending::admitted_names(self.props.keys().cloned(), pending);
+            for (name, entry) in &pending.entries {
+                ensure!(
+                    entry.review_flag == super::pending::PENDING_REVIEW_FLAG
+                        && &entry.name == name && !self.props.contains_key(name)
+                        && !HOST_COMPONENTS.contains(&name.as_str()),
+                    "invalid pending component: {name}"
+                );
+                super::pending::validate_expansion(&entry.expansion, &allowed)?;
+                pending_props.insert(name.as_str(), application::compile(&entry.props_schema)?);
+            }
         }
-
-        let root_object = spec.as_object().context("Canvas must be an object")?;
+        let object = spec.as_object().context("Canvas must be an object")?;
         ensure!(
-            root_object.len() == 2
-                && root_object.contains_key("root")
-                && root_object.contains_key("elements"),
-            "Canvas must contain only root and elements"
+            object.keys().all(|key| matches!(key.as_str(), "root" | "elements" | "state")),
+            "Canvas supports only root, elements and state"
         );
-        ensure!(
-            serde_json::to_vec(spec)?.len() as u64 <= self.profile.max_bytes,
-            "Canvas exceeds its size limit"
-        );
-        let root = root_object["root"]
-            .as_str()
-            .context("Canvas root must be a string")?;
-        let elements = root_object["elements"]
-            .as_object()
-            .context("Canvas elements must be an object")?;
+        let root = spec["root"].as_str().context("Canvas root must be a string")?;
+        let elements = spec["elements"].as_object().context("Canvas elements must be an object")?;
         ensure!(
             !elements.is_empty() && elements.len() as u64 <= self.profile.max_elements,
-            "Canvas exceeds its size limit"
+            "Canvas must contain 1–{} elements", self.profile.max_elements
         );
-        for (id, element) in elements {
-            valid_id(id)?;
-            let object = element
-                .as_object()
-                .context("Canvas elements must be static presentation elements")?;
-            ensure!(
-                object.contains_key("type")
-                    && object.contains_key("props")
-                    && object
-                        .keys()
-                        .all(|key| matches!(key.as_str(), "type" | "props" | "children")),
-                "Canvas elements must be static presentation elements"
-            );
-            let name = object["type"]
-                .as_str()
-                .context("Canvas elements must be static presentation elements")?;
-            let validator = self
-                .props
-                .get(name)
-                .or_else(|| pending_props.get(name))
-                .with_context(|| format!("Invalid Canvas component: {name}"))?;
-            ensure!(
-                props_valid(validator, &object["props"])?,
-                "Invalid Canvas component: {name}"
-            );
-            if let Some(children) = object.get("children") {
-                let children = children
-                    .as_array()
-                    .context("Canvas children must be element IDs")?;
-                ensure!(
-                    children.iter().all(Value::is_string),
-                    "Canvas children must be element IDs"
-                );
-            }
-        }
+        let empty = Value::Object(Default::default());
+        let state = object.get("state").unwrap_or(&empty);
+        application::validate_state(state)?;
+        let mut budget = application::BindingBudget::new();
+
         let mut seen = BTreeSet::new();
-        let mut walk = vec![(root, 0u64)];
-        while let Some((id, depth)) = walk.pop() {
-            ensure!(
-                depth <= self.profile.max_depth && seen.insert(id) && elements.contains_key(id),
-                "Canvas graph is missing a child, cyclic, shared, or too deep"
-            );
-            if let Some(children) = elements[id].get("children").and_then(Value::as_array) {
-                walk.extend(
-                    children
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .map(|child| (child, depth + 1)),
+        // A repeat scopes its children, not its own props. Only the innermost
+        // item is visible; count outer repetitions without allocating copies.
+        let mut walk = vec![(root, 0u64, None::<&[Value]>, 1usize)];
+        let mut expanded = 0usize;
+        while let Some((id, depth, rows, factor)) = walk.pop() {
+            valid_id(id)?;
+            ensure!(depth <= self.profile.max_depth, "Canvas depth exceeded at {id}");
+            ensure!(seen.insert(id), "Canvas cycle or shared child at {id}");
+            expanded += factor;
+            ensure!(expanded <= MAX_EXPANDED, "Canvas exceeds {MAX_EXPANDED} expanded elements");
+            let element = elements.get(id).and_then(Value::as_object)
+                .with_context(|| format!("missing child or invalid element: {id}"))?;
+            for key in element.keys() {
+                ensure!(
+                    matches!(key.as_str(), "type" | "props" | "children" | "on" | "repeat" | "visible"),
+                    "{id}: unsupported field {key}"
                 );
             }
+            let name = element.get("type").and_then(Value::as_str)
+                .with_context(|| format!("{id}: component type missing"))?;
+            let (schema, validator, slots, events): (&Value, &jsonschema::Validator, &[String], &[String]) =
+                if let Some((index, validator)) = self.props.get(name) {
+                    let component = &self.profile.components[*index];
+                    (&component.props_schema, validator, &component.slots, &component.events)
+                } else {
+                    let entry = pending.get(name).with_context(|| format!("{id}: unknown Canvas component {name}"))?;
+                    (&entry.props_schema, &pending_props[name], &entry.slots, &[])
+                };
+            let props = element.get("props").with_context(|| format!("{id}: props missing"))?;
+            application::check_bindable_props(props, schema, state)
+                .with_context(|| format!("{id} ({name})"))?;
+            let mut validate_row = |item| -> Result<()> {
+                let scope = Scope { state, item };
+                scope.props(name, props, schema, validator, &mut budget)?;
+                if let Some(visible) = element.get("visible") {
+                    scope.visibility(visible)?;
+                }
+                if let Some(on) = element.get("on") {
+                    for (event, binding) in on.as_object().context("on must be an object")? {
+                        ensure!(events.contains(event), "undeclared event on.{event}");
+                        let action = binding.get("action").and_then(Value::as_str)
+                            .context("event requires an action")?;
+                        ensure!(
+                            binding.as_object().is_some_and(|b| b.len() == 2 && b.contains_key("params")),
+                            "events support only action and params"
+                        );
+                        let params = &binding["params"];
+                        application::validate_action_fields(name, event, action, params)?;
+                        let action_validator = self.actions.get(action).context("unsealed action")?;
+                        validate_schema(action_validator, params, &[], "params")?;
+                        scope.arguments(params)?;
+                    }
+                }
+                Ok(())
+            };
+            match rows {
+                None => validate_row(Item::Outside).with_context(|| format!("{id} ({name})"))?,
+                Some([]) => validate_row(Item::Empty).with_context(|| format!("{id} ({name})"))?,
+                Some(items) => {
+                    for (index, row) in items.iter().enumerate() {
+                        validate_row(Item::Row(row)).with_context(|| format!("{id} ({name}), item {index}"))?;
+                    }
+                }
+            }
+            let children = match element.get("children") {
+                Some(children) => children.as_array().with_context(|| format!("{id}: children must be an array"))?.as_slice(),
+                None => &[],
+            };
+            ensure!(children.is_empty() || !slots.is_empty(), "{id}: {name} has no child slot");
+            ensure!(name != "splitPane" || children.len() == 2, "{id}: splitPane requires two children");
+            let (rows, factor) = if let Some(repeat) = element.get("repeat") {
+                ensure!(!children.is_empty(), "{id}: repeat requires children");
+                let items = repeat_rows(state, repeat).with_context(|| format!("{id}.repeat"))?;
+                (Some(items), factor * items.len().max(1))
+            } else {
+                (rows, factor)
+            };
+            for child in children {
+                let key = child.as_str().with_context(|| format!("{id}: children must be IDs"))?;
+                walk.push((key, depth + 1, rows, factor));
+            }
         }
-        ensure!(
-            seen.len() == elements.len(),
-            "Canvas has unreachable elements"
-        );
+        ensure!(seen.len() == elements.len(), "Canvas has unreachable elements");
         Ok(())
     }
 }
 
-/// Root of every read-only binding: the chatbot's feed tree.
 pub const STATE_BINDING_ROOT: &str = "/plugins/";
-const MAX_STATE_POINTER: usize = 512;
+const MAX_EXPANDED: usize = 2048;
 
-/// Props are valid against the component's sealed schema, where each
-/// read-only binding stands for whatever value the feed holds: schema errors
-/// located exactly at a binding are not the composition's errors.
-fn props_valid(validator: &jsonschema::Validator, props: &Value) -> Result<bool> {
-    if !props.is_object() {
-        return Ok(false);
+fn repeat_rows<'a>(state: &'a Value, repeat: &Value) -> Result<&'a [Value]> {
+    let fields = repeat.as_object().context("repeat must be an object")?;
+    ensure!(
+        fields.keys().all(|key| matches!(key.as_str(), "statePath" | "key")),
+        "repeat supports only statePath and key"
+    );
+    let path = repeat["statePath"].as_str().context("repeat requires statePath")?;
+    application::local_pointer(path)?;
+    let rows = state.pointer(path).and_then(Value::as_array).context("repeat requires a local array")?;
+    ensure!(rows.len() <= 128, "repeat exceeds 128 items");
+    if let Some(key) = fields.get("key") {
+        let key = key.as_str().filter(|key| application::safe_key(key)).context("invalid repeat key")?;
+        let mut keys = BTreeSet::new();
+        for row in rows {
+            let value = row.get(key).context("repeat key absent from row")?;
+            ensure!(
+                (value.is_number() || value.as_str().is_some_and(|s| !s.is_empty()))
+                    && keys.insert(value.to_string()),
+                "repeat keys must be unique strings or numbers"
+            );
+        }
     }
-    let mut probe = props.clone();
-    let mut bound = BTreeSet::new();
-    collect_bindings(&mut probe, String::new(), &mut bound)?;
-    if bound.is_empty() {
-        return Ok(validator.is_valid(props));
-    }
-    Ok(validator
-        .iter_errors(&probe)
-        .all(|error| bound.contains(&error.instance_path.to_string())))
+    Ok(rows)
 }
 
-fn collect_bindings(value: &mut Value, at: String, bound: &mut BTreeSet<String>) -> Result<()> {
-    match value {
-        Value::Object(map) => {
-            if map.keys().any(|key| key.starts_with('$')) {
-                let pointer = map.get("$state").and_then(Value::as_str);
+#[derive(Clone, Copy)]
+enum Item<'a> {
+    Outside,
+    Empty,
+    Row(&'a Value),
+}
+
+struct Scope<'a> {
+    state: &'a Value,
+    item: Item<'a>,
+}
+
+impl<'a> Scope<'a> {
+    /// None means a live value or an empty repeat has no local sample. Never
+    /// treat an absent local pointer or an undeclared prop as deferred.
+    fn read(&self, key: &str, path: &Value) -> Result<Option<&'a Value>> {
+        let path = path.as_str().context("binding must be a string")?;
+        match key {
+            "$state" | "$bindState" => {
+                application::pointer(path)?;
+                if key == "$state" && path.starts_with(STATE_BINDING_ROOT) {
+                    return Ok(None);
+                }
+                Ok(Some(self.state.pointer(path).with_context(|| format!("state path absent: {path}"))?))
+            }
+            "$item" => {
+                ensure!(application::safe_key(path) && !path.starts_with('$'), "invalid item field");
+                match self.item {
+                    Item::Outside => anyhow::bail!("$item outside a repeat"),
+                    Item::Empty => Ok(None),
+                    Item::Row(row) => Ok(Some(row.get(path).with_context(|| format!("item field absent: {path}"))?)),
+                }
+            }
+            _ => anyhow::bail!("unsupported expression {key}"),
+        }
+    }
+
+    fn props(
+        &self,
+        name: &str,
+        props: &Value,
+        schema: &Value,
+        validator: &jsonschema::Validator,
+        budget: &mut application::BindingBudget,
+    ) -> Result<()> {
+        let mut resolved = std::borrow::Cow::Borrowed(props);
+        let mut deferred = Vec::new();
+        for (key, value) in props.as_object().context("props must be an object")? {
+            let expression = value.as_object().and_then(|object| object.iter().find(|(k, _)| k.starts_with('$')));
+            if let Some((kind, path)) = expression {
                 ensure!(
-                    map.len() == 1 && pointer.is_some_and(valid_state_pointer),
-                    "Canvas props may only bind read-only live state ({{\"$state\": \"/plugins/...\"}})"
+                    value.as_object().is_some_and(|o| o.len() == 1)
+                        && schema["properties"].get(key).is_some()
+                        && !matches!(key.as_str(), "className" | "openPath" | "src" | "href" | "url" | "pluginId" | "member"),
+                    "invalid binding for props.{key}"
                 );
-                *value = Value::Null;
-                bound.insert(at);
-                return Ok(());
-            }
-            for (key, child) in map.iter_mut() {
-                let segment = key.replace('~', "~0").replace('/', "~1");
-                collect_bindings(child, format!("{at}/{segment}"), bound)?;
-            }
-        }
-        Value::Array(items) => {
-            for (index, child) in items.iter_mut().enumerate() {
-                collect_bindings(child, format!("{at}/{index}"), bound)?;
+                match self.read(kind, path)? {
+                    Some(bound) => resolved.to_mut()[key] = budget.copy(bound)?,
+                    None => {
+                        deferred.push(key.as_str());
+                        resolved.to_mut()[key] = Value::Null;
+                    }
+                }
+            } else {
+                application::check_data(value)?;
             }
         }
-        _ => {}
+        validate_schema(validator, &resolved, &deferred, "props")?;
+        if deferred.is_empty() {
+            application::check_values(name, &resolved)?;
+        }
+        Ok(())
+    }
+
+    fn visibility(&self, value: &Value) -> Result<()> {
+        if value.is_boolean() {
+            return Ok(());
+        }
+        let condition = value.as_object().context("visible must be boolean or a condition")?;
+        let (key, path) = condition.iter().find(|(key, _)| matches!(key.as_str(), "$state" | "$item"))
+            .context("visible requires $state or $item")?;
+        self.read(key, path)?;
+        ensure!(condition.len() <= 2, "visible supports one comparison");
+        for (op, operand) in condition {
+            if op != key {
+                application::check_data(operand)?;
+                ensure!(
+                    (op == "not" && operand == true)
+                        || (matches!(op.as_str(), "eq" | "neq") && !operand.is_object() && !operand.is_array()),
+                    "invalid visibility comparison: {op}"
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn arguments(&self, value: &Value) -> Result<()> {
+        match value {
+            Value::Object(fields) => {
+                for (key, child) in fields {
+                    if key.starts_with('$') {
+                        ensure!(fields.len() == 1 && key != "$bindState", "invalid action expression");
+                        self.read(key, child)?;
+                    } else {
+                        application::check_field(key, child)?;
+                        self.arguments(child)?;
+                    }
+                }
+                Ok(())
+            }
+            Value::Array(items) => items.iter().try_for_each(|child| self.arguments(child)),
+            _ => application::check_data(value),
+        }
+    }
+}
+
+fn validate_schema(
+    validator: &jsonschema::Validator,
+    value: &Value,
+    deferred: &[&str],
+    field: &str,
+) -> Result<()> {
+    for error in validator.iter_errors(value) {
+        let path = error.instance_path.to_string();
+        if !path.strip_prefix('/').is_some_and(|key| deferred.contains(&key)) {
+            // A schema error can include the entire offending value; keep the
+            // repair message bounded even for a large array or nested object.
+            anyhow::bail!("invalid {field}{path} ({}): {:.320}", error.schema_path, error.to_string());
+        }
     }
     Ok(())
 }
 
-fn valid_state_pointer(pointer: &str) -> bool {
-    pointer.len() > STATE_BINDING_ROOT.len()
-        && pointer.len() <= MAX_STATE_POINTER
-        && pointer.starts_with(STATE_BINDING_ROOT)
-        && !pointer.chars().any(char::is_control)
-}
-
 fn valid_id(id: &str) -> Result<()> {
     ensure!(
-        !id.is_empty()
+        application::safe_key(id)
             && id.len() <= 80
             && id
                 .bytes()
@@ -433,7 +601,7 @@ mod tests {
         assert!(!profile.evidence.source_revision.contains("modified"));
         for name in [
             "container",
-            "heading",
+            "Heading",
             "stat",
             "dashboardPanel",
             "dashboardTable",
@@ -462,7 +630,7 @@ mod tests {
     }
 
     #[test]
-    fn admits_read_only_live_state_bindings_only() {
+    fn live_state_is_read_only_and_local_bindings_must_exist() {
         let validator = validator();
         let (id, prop) = sample()["elements"]
             .as_object()
@@ -500,7 +668,7 @@ mod tests {
         let validator = validator();
         let mut cases = Vec::new();
         let mut extra = sample();
-        extra["state"] = json!({});
+        extra["state"] = json!({"plugins":{}});
         cases.push(extra);
         let mut action = sample();
         action["elements"]["title"]["on"] = json!({"press": {"action": "setState"}});
@@ -513,7 +681,7 @@ mod tests {
         cases.push(unknown);
         let mut orphan = sample();
         orphan["elements"]["loose"] =
-            json!({"type": "text", "props": {"text": "x", "className": null}});
+            json!({"type": "Text", "props": {"text": "x"}});
         cases.push(orphan);
         let mut cycle = sample();
         cycle["elements"]["metric"]["children"] = json!(["page"]);
