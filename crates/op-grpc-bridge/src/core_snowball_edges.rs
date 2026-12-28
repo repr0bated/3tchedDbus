@@ -330,14 +330,16 @@ pub(crate) fn fold_identity_row(rows: &mut IdentityRows, edge: &SnowballEdge) ->
             head: edge_genesis_hash(),
         },
     });
-    let head = sha256_hex(format!("{}{}", row.extra.head, edge.extra.edge_hash).as_bytes());
-    row.extra.edges.push(EdgeRef {
+    // Only the new reference is filtered: the ones before it already were, and
+    // an identity has tens of thousands.
+    let reference = filtered(&EdgeRef {
         edge_id: edge.id.clone(),
         edge_hash: edge.extra.edge_hash.clone(),
         event_id: edge.extra.event_id,
         point_id: edge.extra.point_id.clone(),
         actor_id: edge.extra.actor_id.clone(),
-    });
+    })?;
+    let head = sha256_hex(format!("{}{}", row.extra.head, edge.extra.edge_hash).as_bytes());
     row.extra.edge_count += 1;
     row.extra.head = head.clone();
     row.version_id = head;
@@ -348,8 +350,11 @@ pub(crate) fn fold_identity_row(rows: &mut IdentityRows, edge: &SnowballEdge) ->
         .clone()
         .or_else(|| identity.instance_name.clone())
         .unwrap_or_else(|| edge.extra.actor_id.clone());
-    *row = filtered(row)?;
-    Ok(())
+    let edges = std::mem::take(&mut row.extra.edges);
+    let kept = filtered(&*row).map(|kept| *row = kept);
+    row.extra.edges = edges;
+    row.extra.edges.push(reference);
+    kept
 }
 
 /// Recompute a row's rolling head from its edge refs (consistency check).
