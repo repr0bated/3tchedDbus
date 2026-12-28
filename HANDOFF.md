@@ -8,6 +8,13 @@ Written 2026-12-28 12:15 EST at the owner's request. The Live log and session le
 
 HANDOFF to Duet. State at 12:15 EST Dec 28: site up, both containers running, no release in progress. Full session: /home/jeremy/.claude/projects/-srv-git-3tchedDbus/a0b15556-7aae-4624-8329-cda455ddcd18.jsonl (its last compaction summary has every path and command). Read AGENTS.md first. Search all sessions: op-agent-relay recall. Live release is still 549896793dd0; release the tip of origin/dev. Duet starts at the first todo.
 
+## Owner's priority: get the GUI all in line
+
+- Found 2026-12-28 12:30 EST: Gnoppix serves `start.eTuQ9I9e.js`, Malkovich `start.B19GroeD.js`, so they run different GUI builds. The host page answers on `127.0.0.1:8081`; `10.0.0.2:8080` answers 404.
+- Releases use the GUI pinned at 4d198aa. The GUI repository is at c7286ca, which registers legacy dashboard element names and is not in the pin. It also has 18 unsaved files from its own session: keep them.
+- The container overlay (step 2) is what makes both containers show the same GUI from one release.
+- claude-55ddcd18 started the release of origin/dev itself. Check `/tmp/claude-1001/s/734135348236/scratchpad/release6.exit` before starting another.
+
 ## Steps
 
 - **done:** Live grants list: only Malkovich and Gnoppix remain, both in $ROOT and $SUPERADMIN (owner). Old control-plane-chatbot, two Jeremy entries and one unnamed entry removed. Root holds all 1085 method capabilities the catalog requires. Backups: /etc/opdbus/capability-grants.json.bak-20261228-*. Gnoppix keeps this access until the owner says Jeremy is provisioned.
@@ -30,7 +37,7 @@ The grants script cannot run until /etc/opdbus/grant-approvers holds two people'
 
 ## Needs the owner
 
-Who is the second person who approves grants? Provisioning the agents' container identity.
+Grant approvers will be Gnoppix and Jeremy, once Jeremy is provisioned (owner); their public keys then go in /etc/opdbus/grant-approvers. Provisioning the agents' container identity.
 
 ## Next
 
