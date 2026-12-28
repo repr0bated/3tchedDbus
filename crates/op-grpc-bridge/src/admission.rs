@@ -260,6 +260,36 @@ pub(crate) fn check_sid1_method_in(
     Ok((identity, method, hash))
 }
 
+/// How long one identity's repeated refusal of one method stays quiet.
+const REFUSAL_QUIET: std::time::Duration = std::time::Duration::from_secs(60);
+/// Distinct refusals remembered before the finished quiet periods are dropped.
+const REFUSALS_REMEMBERED: usize = 4096;
+
+/// Log a refused call. Refusals before execution reach the caller only as
+/// "permission denied" (a mount reports `EACCES`), so without this line a
+/// missing grant looks like a fault in the feature that needed it.
+pub(crate) fn record_refusal(principal: &str, target: &str, method: &str, capability: &str, reason: &str) {
+    use std::{collections::HashMap, sync::{LazyLock, Mutex}, time::Instant};
+    type Refusal = (String, String, String);
+    static QUIET: LazyLock<Mutex<HashMap<Refusal, Instant>>> = LazyLock::new(Default::default);
+    let now = Instant::now();
+    {
+        let mut quiet = QUIET.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let key = (principal.to_owned(), target.to_owned(), method.to_owned());
+        if quiet.get(&key).is_some_and(|last| now.duration_since(*last) < REFUSAL_QUIET) {
+            return;
+        }
+        if quiet.len() >= REFUSALS_REMEMBERED {
+            quiet.retain(|_, last| now.duration_since(*last) < REFUSAL_QUIET);
+        }
+        if quiet.len() < REFUSALS_REMEMBERED {
+            quiet.insert(key, now);
+        }
+    }
+    tracing::warn!(principal_id = %principal, plugin = %target, method = %method,
+        required_capability = %capability, reason = %reason, "call refused before execution");
+}
+
 /// Verify SID1 and check the protected grant projection against the pinned method.
 /// The caller must compare the returned method against its compiled handler,
 /// validate arguments, and revalidate authorization at the backend effect boundary.
@@ -285,7 +315,16 @@ pub async fn check_sid1_method_grant(
             &canonical_method,
             requested_capability.as_deref(),
             &grants,
-        )?;
+        )
+        .inspect_err(|error| {
+            record_refusal(
+                &identity.claims().principal_id,
+                &plugin_id,
+                &canonical_method,
+                requested_capability.as_deref().unwrap_or_default(),
+                &error.to_string(),
+            )
+        })?;
         Ok((identity, method, hash))
     })
     .await?

@@ -1405,7 +1405,8 @@ impl Runtime {
     ) -> Result<(), RuntimeError> {
         let (_, declaration) = self.pinned_duplex_stream(plugin, stream)?;
         self.require_capability(caller, &declaration.required_capability)
-            .await?;
+            .await
+            .inspect_err(|error| self.log_refusal(caller, plugin, stream, error))?;
         crate::runtime_fuse::admit_stopped_chatbot_call(self.catalog_dir(), caller, plugin, stream)
             .await
             .map_err(|_| {
@@ -1449,7 +1450,31 @@ impl Runtime {
         Ok(declaration)
     }
 
+    fn log_refusal(&self, caller: &VerifiedCaller, plugin: &str, method: &str, error: &RuntimeError) {
+        let required = self
+            .pinned_method(plugin, method)
+            .ok()
+            .and_then(|(_, declaration)| declaration.required_capability)
+            .or_else(|| {
+                let (_, stream) = self.pinned_duplex_stream(plugin, method).ok()?;
+                Some(stream.required_capability)
+            })
+            .unwrap_or_default();
+        crate::admission::record_refusal(&caller.principal_id, plugin, method, &required, &error.message);
+    }
+
     pub(crate) async fn authorize_nested(
+        &self,
+        caller: &VerifiedCaller,
+        plugin: &str,
+        method: &str,
+    ) -> Result<(), RuntimeError> {
+        self.check_nested(caller, plugin, method)
+            .await
+            .inspect_err(|error| self.log_refusal(caller, plugin, method, error))
+    }
+
+    async fn check_nested(
         &self,
         caller: &VerifiedCaller,
         plugin: &str,
@@ -1487,7 +1512,9 @@ impl Runtime {
     ) -> Result<(), RuntimeError> {
         self.authorize_nested(caller, plugin, method).await?;
         if plugin == op_plugins::state_plugins::linux_desktop::PLUGIN {
-            crate::desktop_resources::authorize_mounted_installation(self, caller, method).await?;
+            crate::desktop_resources::authorize_mounted_installation(self, caller, method)
+                .await
+                .inspect_err(|error| self.log_refusal(caller, plugin, method, error))?;
         }
         Ok(())
     }
