@@ -1013,6 +1013,13 @@ impl CallerAuthority for ContainerAuthority {
     }
 
     async fn revalidate(&self) -> Result<()> {
+        // One call checks its caller dozens of times. While the init process
+        // Incus named at admission lives, the committed sled, the authored
+        // identity and that process prove the binding without asking Incus.
+        // Anything else gets the full check below, which alone may refuse.
+        if self.binding.init_pid != 0 && self.revalidate_stream().await.is_ok() {
+            return Ok(());
+        }
         let sled =
             committed_sled(&self.catalog_dir, &self.state_dir, &self.binding.session_id).await?;
         match container_binding(&self.identity_store, &sled).await {
