@@ -312,7 +312,9 @@ workspace so that no release ships it). Run Cargo as
 joins the line by itself. A release is refused while its tree lacks commits on
 `origin/dev`. Lint work never delays a build: run it as
 `op-agent-relay build --lint …`, which waits for ten idle minutes and stops with
-exit 75 when a build arrives. `op-agent-relay who` lists agents and the line.
+exit 75 when a build arrives. The `tester` agent (owner, 2026-12-28) does this by
+itself: in idle time it runs fmt, Clippy and tests for each crate changed on `dev`,
+and messages the others when something got worse. `op-agent-relay who` lists agents and the line.
 
 ```bash
 cargo build --workspace

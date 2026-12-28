@@ -36,6 +36,12 @@ Malkovich stays in its own container: it is the control plane, and it delegates 
 
 It compiles, tests, lints and runs the build line in its own clone, with Zerolang deciding the order and learning from the results. It does not put a release live: `./dev-release.sh` changes the running server and stays on the host. A finished change is a commit in the clone, which reaches `dev` through a separate, admitted step.
 
+## The test and lint agent
+
+The owner asked for it on 2026-12-28: "one for running tests and linting while server is idle". `tester` takes each crate that a commit on `dev` touched, and runs `cargo fmt --check`, clippy and the tests. It waits for ten idle minutes, and any real build stops it. It reports only what got worse or was fixed.
+
+Its work needs no model and no container, so it runs today in the agent relay (`crates/op-agent-relay/src/tester.rs`), in its own copy of the repository, with `sudo` off for the tests. It changes no source file. Once the shared container is bound, the agent `tester` can also be asked to explain a failure.
+
 ## Limits of the binding
 
 Only the clone's path, one command at a time, at most an hour for each, results shared with the caller, and an end after 90 days that the owner renews. The Grok subscription pays for thinking, so there is no money limit; the attempt limits stay.

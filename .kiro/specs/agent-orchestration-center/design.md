@@ -35,7 +35,7 @@ There is no scheduler above the agents. A request goes to the owner of what it t
 | `step:<digest>` | Immutable step version: source, author agent, parent, gate results |
 | `workstack:<id>` | One request: intent, requestor, lead, agents asked, phases, evidence, result |
 
-The agent ID is the component it was created for: `plugin:incus`, `crate:op-cozo-store`, `service:incusd`. After a split it adds the part: `crate:op-grpc-bridge/runtime_identity`. The ID stays when the component is renamed. Agents without a component have plain names: `malkovich`, `researcher`, `builder`, `search` and `chatbot`.
+The agent ID is the component it was created for: `plugin:incus`, `crate:op-cozo-store`, `service:incusd`. After a split it adds the part: `crate:op-grpc-bridge/runtime_identity`. The ID stays when the component is renamed. Agents without a component have plain names: `malkovich`, `researcher`, `builder`, `tester`, `search` and `chatbot`.
 
 Status is `active`, `held` (the owner fixed its version), `disabled` or `retired`. There is no idle status, because an agent with no messages is only a record.
 

@@ -819,6 +819,11 @@ pub fn builtin_agents() -> Vec<(AgentRecord, AgentVersion)> {
             "Compiles, tests, lints and runs the build line in its own clone.",
         ),
         (
+            "tester",
+            "builder",
+            "Tests and lints what changed while the server is idle, and reports what got worse.",
+        ),
+        (
             "search",
             "builder",
             "Finds what is known: chooses the sources for a question and follows their links.",
