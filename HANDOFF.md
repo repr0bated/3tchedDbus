@@ -6,14 +6,14 @@ Written 2026-12-28 12:15 EST at the owner's request. The Live log and session le
 
 ## State
 
-HANDOFF to Duet. State at 12:15 EST Dec 28: site up, both containers running, no release in progress. Full session: /home/jeremy/.claude/projects/-srv-git-3tchedDbus/a0b15556-7aae-4624-8329-cda455ddcd18.jsonl (its last compaction summary has every path and command). Read AGENTS.md first. Search all sessions: op-agent-relay recall. Live release is still 549896793dd0; origin/dev is c6c66cd1. claude-55ddcd18 only finishes the grants script commit, then stops; Duet starts at the first todo.
+HANDOFF to Duet. State at 12:15 EST Dec 28: site up, both containers running, no release in progress. Full session: /home/jeremy/.claude/projects/-srv-git-3tchedDbus/a0b15556-7aae-4624-8329-cda455ddcd18.jsonl (its last compaction summary has every path and command). Read AGENTS.md first. Search all sessions: op-agent-relay recall. Live release is still 549896793dd0; release the tip of origin/dev. Duet starts at the first todo.
 
 ## Steps
 
 - **done:** Live grants list: only Malkovich and Gnoppix remain, both in $ROOT and $SUPERADMIN (owner). Old control-plane-chatbot, two Jeremy entries and one unnamed entry removed. Root holds all 1085 method capabilities the catalog requires. Backups: /etc/opdbus/capability-grants.json.bak-20261228-*. Gnoppix keeps this access until the owner says Jeremy is provisioned.
 - **done:** agents.sync_component_owners works as Malkovich (it failed on every try before the 35 missing capabilities were added).
 - **done:** Pushed, compiled, not tested, not live: 743ec357 identity-sled-bind refuses to run without a keep list; 666ff1f5 logs calls refused before execution with principal, method and capability; c6c66cd1 grants file matches live; 527c8a65 container release overlay.
-- **working:** claude-55ddcd18: op-grants-materializer generate changes no grant; it writes a root-only script that needs two people's signatures. Uncommitted in /var/tmp/labels-dbus, compiling now (/tmp/claude-1001/s/734135348236/scratchpad/chk5.log). To check after commit: run the generated script against a throwaway copy, never the live file.
+- **done:** Pushed, tried on a throwaway copy, not live: op-grants-materializer generate changes no grant; it writes a root-only script under /var/lib/opdbus/grant-scripts that runs only with two people's signatures. claude-55ddcd18 has stopped.
 - **todo:** 1. Release origin/dev with ./dev-release.sh --apply from a clean clone (used so far: /var/tmp/qdrant-dbus, fast-forward it first). Do not edit that folder while it builds: the last release was refused for exactly that. About 20-25 min, 75 s outage. Push any wiki commit it makes.
 - **todo:** 2. Publish that release's container volume with deploy/provisioning/15-publish-guest-runtime.sh and select it, then attach it with 19-attach-guest-release.sh. The attach script has never been run. Malkovich first (container stopped, short restart), check services, UI and calls, undo with detach if bad; then Gnoppix. Goal: an overlay on an unmodified Ubuntu or Debian seed.
 - **todo:** 3. Send one real agents.submit_request to chatbot as Malkovich. Never tried since the capabilities were added.
