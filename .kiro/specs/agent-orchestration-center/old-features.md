@@ -1,6 +1,6 @@
 # Old Orchestration Features, Carried by Zerolang — V1
 
-Status: proposed, waiting for the owner's approval. No code is written.
+Status: approved by the owner on 2026-12-28. No code is written.
 
 Annex to [requirements A11](requirements.md). The owner asked on 2026-12-28: "make sure that the orchestration includes all of the old code features" and "try to integrate old features with zerolang".
 

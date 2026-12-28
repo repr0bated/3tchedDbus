@@ -1,6 +1,6 @@
 # Spec Delta: The Chatbot Learns — V1
 
-Status: proposed, waiting for the owner's approval. No code is written.
+Status: approved by the owner on 2026-12-28. No code is written.
 
 A delta of [agent orchestration](requirements.md). It inherits every rule there and states only what is new. The owner asked for it on 2026-12-28: "yes add chatbot in all ways".
 
@@ -72,7 +72,7 @@ A model does its thinking and Zerolang cannot change a model. What can improve i
    | Handing over | The agent finished with its evidence | It was refused, failed or sent back | Still open |
 
 3. THE hard measures, which a new version may never make worse, SHALL be failed turns, stopped answers and time to the first word. The objective SHALL be fewer repeats and repairs for each finished turn.
-4. A thumbs-up or -down, WHERE the interface offers one, SHALL outrank everything in the table.
+4. A thumbs-up or -down, which the interface SHALL offer, SHALL outrank everything in the table.
 5. BECAUSE only the chosen plan's result is known, THE host SHALL include one item that the plan left out in 1 of 20 turns, within the same byte limit and only from sources the turn may use. It SHALL mark that turn, so it is not counted against the version.
 6. THE routine SHALL improve through the gate, watch and rollback of A6, with no learning code of its own. Its improvement runs in `builder` on the owner's Grok subscription with no spending limit, and at most three attempts a day.
 7. WHERE one kind of turn gets worse while the total gets better, such as talk for drawing, THE gate SHALL refuse the version.
@@ -147,7 +147,7 @@ Rust unit tests beside the code, run only when the owner asks: `first_version_eq
 ## Boundaries
 
 - **Always:** the chatbot answers; the fixed values are there when the routine is not.
-- **Ask first:** changing a hard measure; recording anything beyond C5.2; showing a rating button.
+- **Ask first:** changing a hard measure; recording anything beyond C5.2; anything a rating button records beyond up or down.
 - **Never:** the model, persona, grants or an answer changed by the routine; a personal turn recorded.
 
 ## Out of scope for V1
@@ -156,9 +156,9 @@ Rust unit tests beside the code, run only when the owner asks: `first_version_eq
 - Rewriting the chatbot's prompt or persona by itself.
 - A separate routine for each user.
 
-## Open questions for the owner
+## Decided by the owner, 2026-12-28
 
-| | Question | Recommendation |
+| | Question | Answer |
 |---|---|---|
 | CQ1 | May all chatbots, Gnoppix's included, teach one routine with numbers only? | Yes. One user alone gives too few results to learn from |
 | CQ2 | Is including one left-out item in 1 of 20 turns acceptable? | Yes. The model still decides what to use |
