@@ -225,7 +225,7 @@ Proposed figures.
 ## Boundaries
 
 - **Always:** use the existing methods; read as the caller; name the source of every hit; commit and push each part alone.
-- **Ask first:** spending limits, any model call per search, filling in the 6,400 collected older conversations, new grants.
+- **Ask first:** any paid model for improvement, any model call per search, filling in the 6,400 collected older conversations, new grants.
 - **Never:** change `threetched`; keep a copy of sealed state; store personal-mode content; let the agent judge its own answers; edit files another agent holds (today `identity_mcp.rs`, `runtime_workspace_gallery.rs`, `chat_components/search.rs`; in the corpus repository `voyage.ts` and `index.ts` have someone's unsaved changes).
 
 ## Out of scope for V1
@@ -241,8 +241,8 @@ Proposed figures.
 
 | # | Question | Recommended |
 |---|---|---|
-| Q1 | What may improving the step cost per day? It stays off until this is set | Set it when T5 works, so there is a real figure to go by |
-| Q2 | Which model rewrites the step? | `deepseek-v4.1-flash-1214` on Cheaper Inference, the owner's default |
+| Q1 | What may improving the step cost per day? | **Decided by the owner, 2026-12-28:** no spending limit, because it runs on the Grok subscription. `max_spend_microunits` is a required field, so it is set too high to stop anything. The limit of three attempts per agent per day in `improve_step` stays |
+| Q2 | Which model rewrites the step? | **Decided by the owner, 2026-12-28:** `grok-4.7` on the subscription, the live `xai.grok_47` route that `agents.orchestration` uses. `improve_step` reads the model from the `builder` role, so that role must be bound to this route. The binding must not fall back to the key-billed Grok routes |
 | Q3 | Who may search whose conversations? | Agents on this server share all sessions, as the owner asked. Other identities, such as Gnoppix, see only their own |
 | Q4 | Is trying one unchosen source in 1 of 20 searches acceptable? | Yes. Without it the step never learns that another source was better |
 
