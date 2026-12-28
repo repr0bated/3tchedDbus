@@ -288,6 +288,12 @@ pub fn count(results: &mut MeasuredResults, turn: Turn, now_unix_ms: i64) {
     results.updated_at_unix_ms = now_unix_ms;
 }
 
+/// Failures in a row after which an agent gets no more than one trial request.
+pub const FAILURES_BEFORE_PAUSE: u32 = 5;
+const PAUSE_MS: i64 = 60_000;
+/// A trial that never reports back stops blocking the next one after this.
+const TRIAL_MS: i64 = 600_000;
+
 /// One agent's results per step version (`step_progress:<agent>`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StepProgress {
@@ -301,6 +307,12 @@ pub struct StepProgress {
     pub steps_since_attempt: u64,
     /// Why an attempt is due, until one is made.
     pub due: Option<String>,
+    #[serde(default)]
+    pub failures_in_a_row: u32,
+    #[serde(default)]
+    pub last_failure_unix_ms: i64,
+    #[serde(default)]
+    pub last_trial_unix_ms: i64,
 }
 
 impl StepProgress {
@@ -324,6 +336,14 @@ impl StepProgress {
             return None;
         }
         self.steps_since_attempt = self.steps_since_attempt.saturating_add(1);
+        match turn {
+            Turn::Failed | Turn::Refused => {
+                self.failures_in_a_row = self.failures_in_a_row.saturating_add(1);
+                self.last_failure_unix_ms = now_unix_ms;
+            }
+            Turn::Finished | Turn::Review => self.failures_in_a_row = 0,
+            Turn::Open { .. } | Turn::SentBack => {}
+        }
         if turn == Turn::Refused {
             self.due = Some("the host refused an answer".into());
         }
@@ -340,6 +360,20 @@ impl StepProgress {
             .then(|| worse(&self.results, &self.previous))
             .flatten()
             .map(|measure| format!("more {measure} over {WATCH_STEPS} watched steps"))
+    }
+
+    /// On trial: it failed too often to be given work freely.
+    pub fn on_trial(&self) -> bool {
+        self.failures_in_a_row >= FAILURES_BEFORE_PAUSE
+    }
+
+    /// Whether a new request may go to this agent now. One that keeps failing
+    /// rests, then gets a single request at a time until one succeeds.
+    pub fn takes_requests(&self, now_unix_ms: i64) -> bool {
+        !self.on_trial()
+            || (now_unix_ms.saturating_sub(self.last_failure_unix_ms) >= PAUSE_MS
+                && (self.last_trial_unix_ms <= self.last_failure_unix_ms
+                    || now_unix_ms.saturating_sub(self.last_trial_unix_ms) >= TRIAL_MS))
     }
 
     pub fn attempted(&mut self) {
@@ -459,12 +493,12 @@ pub fn standard_inputs(hidden: bool) -> Result<Vec<(&'static str, Vec<u8>)>> {
             FactsBuilder::new(1_000 + i64::from(n), &budget, budget.max_cost_microunits);
         facts.set_depth(n as u8);
         for extra in 0..n {
-            facts.offer_agent(format!("other-{extra}"), false, false)?;
+            facts.offer_agent(format!("other-{extra}"), false, false, None)?;
         }
         let workstack = facts.offer_workstack("request", 9_000, false, !studied, n)?;
         facts.offer_component("component", owned, !studied)?;
         if owner {
-            facts.offer_agent("owner", true, false)?;
+            facts.offer_agent("owner", true, false, None)?;
         }
         if evidence {
             facts.offer_evidence("evidence", true)?;
@@ -552,6 +586,22 @@ mod tests {
             reviews_asked: reviews,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn an_agent_that_keeps_failing_gets_one_trial_at_a_time() {
+        let mut progress = StepProgress::default();
+        for at in 1..=5 {
+            assert!(progress.takes_requests(at));
+            progress.record("d", Turn::Failed, at);
+        }
+        assert!(!progress.takes_requests(6));
+        let later = 5 + PAUSE_MS;
+        assert!(progress.takes_requests(later));
+        progress.last_trial_unix_ms = later;
+        assert!(!progress.takes_requests(later + PAUSE_MS));
+        progress.record("d", Turn::Finished, later + 1);
+        assert!(progress.takes_requests(later + 2));
     }
 
     #[test]

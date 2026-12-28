@@ -893,6 +893,13 @@ impl<'a> AgentController<'a> {
                 });
                 continue;
             }
+            if !self.takes_requests(scope, agent_id)? {
+                rejected.push(SelectionRejection {
+                    candidate_id: agent_id.to_owned(),
+                    feasibility_reason: "availability:keeps_failing".into(),
+                });
+                continue;
+            }
             if agent.definition_version == 0
                 || self
                     .load_agent_version(scope, agent_id, agent.definition_version)?
@@ -1691,6 +1698,35 @@ impl<'a> AgentController<'a> {
             ),
             None => (StepProgress::default(), None),
         })
+    }
+
+    /// Whether a new request may go to this agent, or it failed too often and rests.
+    fn takes_requests(&self, scope: &StateScope, agent_id: &str) -> Result<bool, RuntimeError> {
+        Ok(self.step_progress(scope, agent_id)?.0.takes_requests(now_ms()))
+    }
+
+    /// Work went to an agent on trial: nothing more goes to it until this ends.
+    fn begin_trial(&self, ctx: &BackendContext<'_>, agent_id: &str) {
+        let started = self
+            .step_progress(&private_scope(ctx), agent_id)
+            .and_then(|(mut progress, revision)| {
+                if !progress.on_trial() {
+                    return Ok(());
+                }
+                progress.last_trial_unix_ms = now_ms();
+                let update = Self::progress_update(agent_id, &progress, revision)?;
+                let writer = self
+                    .core()
+                    .orchestration_writer(ctx.operation, AGENT_DOMAIN, &update.key)
+                    .map_err(RuntimeError::before_effect)?;
+                self.core()
+                    .orchestration_cas_records(&writer, vec![update])
+                    .map_err(RuntimeError::before_effect)
+                    .map(|_| ())
+            });
+        if let Err(error) = started {
+            tracing::warn!(%agent_id, %error, "agent trial was not recorded");
+        }
     }
 
     fn progress_update(
@@ -4029,9 +4065,19 @@ impl<'a> AgentController<'a> {
         let owner_handle = if let Some(component) = &workstack.component_id {
             if let Some(owner) = self.owner_of(&scope, component)? {
                 if owner != agent.agent_id {
+                    let (progress, known) = self.step_progress(&scope, &owner)?;
+                    let standing = known.map(|_| {
+                        let since = now.saturating_sub(progress.last_failure_unix_ms) / 1000;
+                        (progress.failures_in_a_row, u32::try_from(since).unwrap_or(u32::MAX))
+                    });
                     Some(
                         facts
-                            .offer_agent(owner.clone(), true, false)
+                            .offer_agent(
+                                owner.clone(),
+                                progress.takes_requests(now),
+                                false,
+                                standing,
+                            )
                             .map_err(|e| RuntimeError::before_effect(anyhow::anyhow!(e)))?,
                     )
                 } else {
@@ -4462,6 +4508,7 @@ impl<'a> AgentController<'a> {
             };
             let _ = self.append_activity(ctx, &agent.agent_id, kind, status, draft);
         }
+        let mut effect_failed = false;
         // Guide actions that need no new effect: owner asks become committed
         // messages before anything can act on them.
         for action in next_actions.drain(..) {
@@ -4532,6 +4579,7 @@ impl<'a> AgentController<'a> {
                                         let _ = error;
                                         continue;
                                     }
+                                    self.begin_trial(ctx, target);
                                     let draft = ActivityDraft {
                                         workstack_id: Some(updated_workstack.workstack_id.clone()),
                                         message_id: Some(message.message_id.clone()),
@@ -4686,6 +4734,7 @@ impl<'a> AgentController<'a> {
                             "{}:{status}",
                             action_kind_name(action.kind)
                         ));
+                        effect_failed |= !error.is_denied();
                         updated_workstack.lifecycle = WorkstackLifecycle::NeedsReview;
                         let draft = ActivityDraft {
                             workstack_id: Some(updated_workstack.workstack_id.clone()),
@@ -4739,6 +4788,7 @@ impl<'a> AgentController<'a> {
         let turn = match updated_workstack.lifecycle {
             WorkstackLifecycle::Satisfied => Turn::Finished,
             WorkstackLifecycle::Failed => Turn::Failed,
+            WorkstackLifecycle::NeedsReview if effect_failed => Turn::Failed,
             WorkstackLifecycle::NeedsReview => Turn::Review,
             _ => Turn::Open {
                 past_deadline: updated_workstack.budget.deadline_unix_ms <= now_ms(),
@@ -7641,6 +7691,17 @@ async fn submit_request(
             .map_err(|e| RuntimeError::before_effect(e.into()))?,
         ));
     }
+    if !controller.takes_requests(scope, &lead.agent_id)? {
+        return Ok(outcome(
+            ctx,
+            serde_json::to_value(synthetic_summary(
+                ctx,
+                "the agent failed five times in a row and rests; it gets one trial request at a time",
+                MethodOutcome::Refused,
+            ))
+            .map_err(|e| RuntimeError::before_effect(e.into()))?,
+        ));
+    }
     if let Some(component) = &input.component_id {
         if !lead.components.iter().any(|c| c == component) {
             return Ok(outcome(
@@ -7851,6 +7912,7 @@ async fn submit_request(
     {
         tracing::warn!(agent_id = %lead.agent_id, %error, "agent did not study its component");
     }
+    controller.begin_trial(ctx, &lead.agent_id);
     // Steps run only against committed state.
     let served = controller
         .serve_messages(ctx, &workstack_id, &lead.agent_id, &message)

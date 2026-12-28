@@ -1,6 +1,6 @@
 # Old Orchestration Features, Carried by Zerolang — V1
 
-Status: approved by the owner on 2026-12-28. No code is written.
+Status: approved by the owner on 2026-12-28. Built so far: the cut-off for a failing agent, its floor and its facts (part of OF1).
 
 Annex to [requirements A11](requirements.md). The owner asked on 2026-12-28: "make sure that the orchestration includes all of the old code features" and "try to integrate old features with zerolang".
 
@@ -19,7 +19,7 @@ Read from source on 2026-12-28. "Deleted" means removed in `88c8f033`, 2026-09-1
 | Old feature, and where | What Zerolang decides | What the host gives and guards |
 |---|---|---|
 | **Ways of working together:** in turn, side by side, first good answer wins, pipeline, voting with a threshold, all must agree (`coordinator.rs`, deleted) | Which way suits this request, whom to ask, when enough answers are in | Facts: replies as typed codes, votes, cost. Asks stay within the shared limits. A vote or agreement is never a permission |
-| **Cut-off for a failing agent:** open after 5 failures, try again after 60 s (`grpc_pool.rs`) | Whether to ask it, wait, or ask another; when to try it again | Facts: failures in a row, time since the last, last code. Floor: at 5 the host offers it for one trial request at a time until one succeeds |
+| **Cut-off for a failing agent:** open after 5 failures, try again after 60 s (`grpc_pool.rs`) | Whether to ask it, wait, or ask another; when to try it again | Facts: failures in a row, seconds since the last (`FACT_FLAG_MEASURED`). Floor: at 5 it rests 60 s, then gets one trial request at a time until one succeeds (`StepProgress::takes_requests`) |
 | **Retry:** 3 tries, growing delay from 100 ms, per-error advice (`grpc_pool.rs`, `error.rs`) | Whether and when to try again, by `wait` | Facts: error code, whether it may be repeated, tries so far. Never offered when the outcome is unknown |
 | **Health checks:** healthy, degraded, unhealthy, unknown (`grpc_pool.rs`, `dbus_orchestrator.rs`, deleted) | What to do about a degraded agent or role container | Facts from results already recorded. Nothing polls; no results means unknown |
 | **At most 10 requests at once for one agent, batches** (`grpc_pool.rs`) | What to send together and what to hold back | Free slots in the facts; the limits of R6.2 |

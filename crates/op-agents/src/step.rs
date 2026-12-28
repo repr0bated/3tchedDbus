@@ -55,6 +55,8 @@ pub const FACT_FLAG_REQUESTED: u16 = 1 << 6;
 pub const FACT_FLAG_DEADLINE_MISSED: u16 = 1 << 7;
 pub const FACT_FLAG_NEEDS_STUDY: u16 = 1 << 8;
 pub const FACT_FLAG_UNKNOWN_OPERATION: u16 = 1 << 9;
+/// The row's numbers were measured; without it they are unknown, not zero.
+pub const FACT_FLAG_MEASURED: u16 = 1 << 10;
 
 // Message flags.
 pub const MSG_FLAG_READ: u16 = 1 << 0;
@@ -715,11 +717,14 @@ impl FactsBuilder {
         Ok(self.bindings.len() as u32)
     }
 
+    /// `standing` is what is known of its results: failures in a row, and
+    /// seconds since the last one. Without it the row is not marked measured.
     pub fn offer_agent(
         &mut self,
         agent_id: impl Into<String>,
         allowed: bool,
         owned: bool,
+        standing: Option<(u32, u32)>,
     ) -> Result<u32, StepError> {
         let agent_id = agent_id.into();
         let mut flags = 0;
@@ -729,6 +734,10 @@ impl FactsBuilder {
         if owned {
             flags |= FACT_FLAG_OWNED;
         }
+        if standing.is_some() {
+            flags |= FACT_FLAG_MEASURED;
+        }
+        let (failures, since) = standing.unwrap_or_default();
         self.push(
             FACT_AGENT,
             flags,
@@ -736,8 +745,8 @@ impl FactsBuilder {
                 kind: 0,
                 flags: 0,
                 id: 0,
-                value1: 0,
-                value2: 0,
+                value1: failures.into(),
+                value2: since.into(),
                 value3: 0,
                 count: 0,
                 depth: 0,
