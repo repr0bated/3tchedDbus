@@ -9,8 +9,8 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 | [_3tched-fs](_3tched-fs.md) | yes | 23241 | Schema-driven FUSE projection over authoritative typed OP-DBUS blobs |
 | [ai-sdk](ai-sdk.md) | yes | 1711 | Rust port of the Vercel AI SDK (`ai` v7) UI message stream: UIMessageChunk wire types, a stream writer, and the reader that folds chunks int |
 | [cozo-ublk](cozo-ublk.md) | yes | 947 | (no description in Cargo.toml) |
-| [op-agent-relay](op-agent-relay.md) | no | 1632 | Local gRPC messages, presence and build turns for the coding agents on this machine |
-| [op-agents](op-agents.md) | yes | 35756 | Secure agent registry and D-Bus agent implementations for op-dbus-v2 |
+| [op-agent-relay](op-agent-relay.md) | no | 2507 | Local gRPC messages, presence and build turns for the coding agents on this machine |
+| [op-agents](op-agents.md) | yes | 36405 | Secure agent registry and D-Bus agent implementations for op-dbus-v2 |
 | [op-assistant-grpc](op-assistant-grpc.md) | yes | 2962 | gRPC gateway for Malkovich integration with D-Bus first transport and RPC fallback |
 | [op-blob](op-blob.md) | yes | 4335 | Schema-driven plugin object blobs: schemars struct -> PluginSchema (single source of truth) -> sealed zero-copy blob (schema + D-Bus/gRPC id |
 | [op-cache](op-cache.md) | yes | 11833 | BTRFS-based caching with NUMA awareness and gRPC services |
@@ -28,13 +28,13 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 | [op-dynamic-loader](op-dynamic-loader.md) | yes | 409 | Dynamic Tool Loading Enhancement - Complements existing MCP tool loading with intelligent caching and execution tracking |
 | [op-execution-tracker](op-execution-tracker.md) | yes | 959 | Scoped receipt-linked execution control records and core-proof materialization |
 | [op-gateway](op-gateway.md) | yes | 1877 | MCP Gateway with WireGuard authentication and smart routing |
-| [op-grpc-bridge](op-grpc-bridge.md) | yes | 203540 | Bidirectional D-Bus <-> gRPC bridge with event chain integration |
+| [op-grpc-bridge](op-grpc-bridge.md) | yes | 203961 | Bidirectional D-Bus <-> gRPC bridge with event chain integration |
 | [op-http](op-http.md) | yes | 1040 | Central HTTP/TLS server for all op-dbus modules |
 | [op-identity](op-identity.md) | yes | 8371 | (no description in Cargo.toml) |
 | [op-inspector](op-inspector.md) | yes | 2342 | Inspector Gadget - Universal object inspector with AI gap-filling and Proxmox introspection |
 | [op-introspection](op-introspection.md) | yes | 1476 | DBus introspection capabilities for op-dbus-v2 |
 | [op-jsonrpc](op-jsonrpc.md) | yes | 1225 | JSON-RPC server with OVSDB and NonNet database support for op-dbus-v2 |
-| [op-linux-desktop](op-linux-desktop.md) | yes | 5711 | Transport-only provider wire shared by the bridge, the desktop connector and the protected executor |
+| [op-linux-desktop](op-linux-desktop.md) | yes | 5724 | Transport-only provider wire shared by the bridge, the desktop connector and the protected executor |
 | [op-llm](op-llm.md) | yes | 8617 | LLM provider integration with dynamic model discovery for HuggingFace |
 | [op-mcp-aggregator](op-mcp-aggregator.md) | yes | 5029 | MCP Server Aggregator - proxies and aggregates multiple MCP servers behind a single endpoint |
 | [op-mcp-door](op-mcp-door.md) | yes | 6444 | TLS-only MCP Streamable HTTP endpoint on the door; every tool call is a 3tchedFS call-file write |
@@ -42,7 +42,7 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 | [op-network](op-network.md) | yes | 20927 | Native networking: OpenFlow (all versions, pure Rust), OVSDB JSON-RPC, rtnetlink, Proxmox API, container networking |
 | [op-oscal-subid](op-oscal-subid.md) | yes | 426 | OSCAL subid registry taxonomy: the single source of truth for subid categories, component types and subid validation |
 | [op-plugin-lint](op-plugin-lint.md) | yes | 5039 | Static audit of plugin .rs files against PLUGIN-RENDER-CONTRACT.md |
-| [op-plugins](op-plugins.md) | yes | 218165 | Plugin system with state management, domain plugins, and snowball footprints |
+| [op-plugins](op-plugins.md) | yes | 218174 | Plugin system with state management, domain plugins, and snowball footprints |
 | [op-runit-systemctl](op-runit-systemctl.md) | yes | 1186 | D-Bus service for systemctl-to-runit command mapping on Artix Linux |
 | [op-services](op-services.md) | yes | 1429 | System-wide runit service manager |
 | [op-snowball](op-snowball.md) | yes | 5241 | Streaming snowball ledger; timing, vectors, and state are ordinary directories |

@@ -1,6 +1,6 @@
 # Private Registration and WireGuard Identity Issuance V1
 
-Spec `registration-wg-identity`, source `.kiro/specs/registration-wg-identity/` (HANDOFF.md, design.md, requirements.md, tasks.md).
+Spec `registration-wg-identity`, source `.kiro/specs/registration-wg-identity/` (design.md, HANDOFF.md, requirements.md, tasks.md).
 
 ## Introduction
 
