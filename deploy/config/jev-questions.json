@@ -36,6 +36,13 @@
         "Directly helps the intended task.",
         "Essential to fulfilling this request."
       ]
+    },
+    "shortlist": {
+      "type": "choice",
+      "instructions": "Which item most helps achieve the intent of request under design? Rank by meaning; a design example teaches visual structure, not the subject.",
+      "criteria": {
+        "none": "All of the available items are unrelated."
+      }
     }
   },
   "canvas_reuse": {

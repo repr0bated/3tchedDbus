@@ -2,7 +2,6 @@
 //! share one manifest. The chat runtime supplies its admitted, receipted
 //! `cognitive.code_search` call; this module owns no service clients or grants.
 
-use std::{future::Future, sync::LazyLock};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -33,18 +32,21 @@ pub struct GeneratorHit {
 }
 
 #[derive(Deserialize)]
-struct ReferenceCorpus {
-    repo: String,
-    chunks: Vec<GeneratorChunk>,
+pub struct ReferenceCorpus {
+    pub repo: String,
+    pub chunks: Vec<GeneratorChunk>,
 }
 
-static CORPUS: LazyLock<ReferenceCorpus> = LazyLock::new(|| {
-    serde_json::from_str(MANIFEST).expect("generated canvas reference manifest")
-});
+impl ReferenceCorpus {
+    pub fn current() -> Self {
+        serde_json::from_str(MANIFEST).expect("generated canvas reference manifest")
+    }
 
-/// The same curated local candidates, for relevance judgment without network I/O.
-pub fn static_reference_corpus() -> Vec<GeneratorChunk> {
-    CORPUS.chunks.clone()
+    /// Admit only the current SHM membership, for vector and local search alike.
+    pub fn select(&mut self, version: &str, ids: &[String]) {
+        if version != self.repo { self.chunks.clear(); return; }
+        self.chunks.retain(|chunk| ids.binary_search(&chunk.id).is_ok());
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -56,6 +58,7 @@ pub struct GenerationRetrieval {
 /// ingest, select by keyword, or supply an unrelated top-k. The caller owns its
 /// local relevance pass and can distinguish an unavailable search from no hits.
 pub async fn retrieve_generator_context<E, F, Fut>(
+    corpus: &ReferenceCorpus,
     query: &str,
     top_k: usize,
     generation: GenerationRetrieval,
@@ -65,10 +68,9 @@ where
     F: FnOnce(Value) -> Fut,
     Fut: Future<Output = Result<Value, E>>,
 {
-    if !generation.semantic_search || query.trim().is_empty() || top_k == 0 {
+    if !generation.semantic_search || query.trim().is_empty() || top_k == 0 || corpus.chunks.is_empty() {
         return Ok(Vec::new());
     }
-    let corpus = &*CORPUS;
     let limit = top_k.min(16);
     // `repo` scopes the existing RAG filter to this exact design and corpus.
     // Non-fused search preserves semantic ranking and distinct component chunks.

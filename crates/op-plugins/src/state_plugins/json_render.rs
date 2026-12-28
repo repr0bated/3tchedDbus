@@ -44,11 +44,32 @@ pub mod validation_bounds;
 // =============================================================================
 
 const PLUGIN_NAME: &str = "json_render";
-const PLUGIN_VERSION: &str = "3.2.0";
+const PLUGIN_VERSION: &str = "3.3.0";
 const PLUGIN_CATEGORY: &str = "software";
 const PLUGIN_DESCRIPTION: &str = "json-render catalog projection — schema, specs, catalogs, renderers, actions, validation, and upstream API inventory";
 const PLUGIN_DISPLAY_NAME: &str = "GB.JsonRender";
 const JSON_RENDER_SOURCE_COMMIT: &str = "e2d00faeaabe2871ca18a4594a9ec39a245f9b6c";
+
+/// The sole live generator selection on this renderer. Contents are structural
+/// ids and one approved design hint, never a copy of prompts or judgments.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct GeneratorContext {
+    pub reference_version: String,
+    pub reference_ids: Vec<String>,
+    pub advice: String,
+    pub reviewed_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GeneratorUpdate {
+    pub reference_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference_ids: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub advice: Option<String>,
+}
 
 /// Runtime projection for the json-render generative UI framework.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -131,6 +152,9 @@ pub struct JsonRenderState {
         extend("x-oscal-subid" = "obs.software.plugin.json-render.active-catalog-names@v1")
     )]
     pub active_catalog_entry_names: Vec<String>,
+    #[serde(default)]
+    #[schemars(extend("x-oscal-subid" = "obs.software.plugin.json-render.generator-context@v1"))]
+    pub generator_context: GeneratorContext,
 }
 
 /// Source provenance for this plugin's curated json-render model.
@@ -609,6 +633,7 @@ impl Default for JsonRenderState {
             directives: default_directives(),
             catalog_revision: 0,
             active_catalog_entry_names: Vec::new(),
+            generator_context: GeneratorContext::default(),
         }
     }
 }
@@ -717,7 +742,7 @@ pub(crate) fn json_render_schema() -> PluginSchema {
     let state = simd_json::serde::to_owned_value(&JsonRenderState::default())
         .expect("JsonRenderState default serializes");
     super::schemars_adapter::apply_state_defaults(&mut schema, &state);
-    for field in ["ui_authoring", "chat_canvas_profile", "application_profile", "components", "actions"] {
+    for field in ["ui_authoring", "chat_canvas_profile", "application_profile", "components", "actions", "generator_context"] {
         schema.fields.get_mut(field).expect("declared rendering contract").read_only = true;
     }
 
@@ -873,19 +898,33 @@ pub(crate) fn json_render_schema() -> PluginSchema {
         ),
     );
 
+    schema.methods.insert(
+        "get_generator_context".into(),
+        method_decl_from_schemars_with_output::<EmptyJsonRenderInput, GeneratorContext>(
+            "get_generator_context", SideEffect::Read, true, "json_render.read",
+            "obs.software.plugin.json-render.generator.get@v1",
+        ),
+    );
+    schema.methods.insert(
+        "set_generator_context".into(),
+        method_decl_from_schemars_with_output::<GeneratorUpdate, GeneratorContext>(
+            "set_generator_context", SideEffect::Mutation, false, "json_render.invoke",
+            "mut.software.plugin.json-render.generator.set@v1",
+        ),
+    );
     gallery::declare_methods(&mut schema);
     schema.capabilities.insert(
         "json_render.read".to_string(),
         op_state_store::CapabilityDecl {
             id: "json_render.read".to_string(),
-            description: "Grants: get_config, get_health, list_tools, list_packages, get_package, list_components, get_component_schema, list_actions, list_core_exports, list_renderers, get_spec_schema, validate_spec, export_json_schema, build_prompt_surface.".to_string(),
+            description: "Grants: get_config, get_generator_context, get_health, list_tools, list_packages, get_package, list_components, get_component_schema, list_actions, list_core_exports, list_renderers, get_spec_schema, validate_spec, export_json_schema, build_prompt_surface.".to_string(),
         },
     );
     schema.capabilities.insert(
         "json_render.invoke".to_string(),
         op_state_store::CapabilityDecl {
             id: "json_render.invoke".to_string(),
-            description: "Grants: set_config.".to_string(),
+            description: "Grants: set_config, set_generator_context (bound control-plane service only).".to_string(),
         },
     );
 

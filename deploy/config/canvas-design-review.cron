@@ -1,0 +1,2 @@
+# Host /etc/cron.d/canvas-design-review — run only from the operator-owned deployed checkout.
+41 3 * * * root /usr/bin/flock -n /run/lock/canvas-design-review.lock /usr/bin/node /usr/local/libexec/op-dbus/canvas-review/scripts/review-canvas.mjs

@@ -12,7 +12,7 @@ use op_plugins::state_plugins::{
         UiAccessContext, UiEmptyInput, UiWorkspaceMethods, UiWorkspaceOutput, UiWorkspaceRecovery,
     },
     json_render::{
-        JsonRenderState, canvas_profile::PinnedCanvasValidator, methods::JsonRenderMethods,
+        GeneratorContext, GeneratorUpdate, JsonRenderState, canvas_profile::PinnedCanvasValidator, methods::JsonRenderMethods,
     },
     oscal_field_classification::{AssessFieldsInput, FieldSource, FieldSourcePin},
     oscal_subid_registry_methods::{
@@ -221,6 +221,8 @@ pub(crate) fn supports(plugin: &str, method: &str) -> bool {
                 method,
                 "get_config"
                     | "set_config"
+                    | "get_generator_context"
+                    | "set_generator_context"
                     | "get_health"
                     | "list_tools"
                     | "list_packages"
@@ -289,6 +291,55 @@ pub(crate) fn domain_error(error: anyhow::Error, mutation: bool) -> RuntimeError
     }
 }
 
+/// This runs only inside an admitted json_render operation. Read the committed
+/// blob on every invocation, not the schema seed or a process snapshot.
+fn generator_context() -> Result<GeneratorContext> {
+    #[derive(serde::Deserialize)]
+    struct Projection {
+        #[serde(default)]
+        generator_context: GeneratorContext,
+    }
+    let state = op_core::projection_shm::read_projection_snapshot_in(
+        &op_core::projection_shm::shm_state_dir(), &["json_render".to_owned()],
+    )?;
+    let bytes = state.states.get("json_render").context("json_render SHM unavailable")?;
+    Ok(serde_json::from_slice::<Projection>(bytes)?.generator_context)
+}
+
+fn write_generator_context(ctx: &BackendContext<'_>, args: &Value) -> Result<BackendOutcome, RuntimeError> {
+    use op_cognitive::generator_retrieval::ReferenceCorpus;
+    if crate::identity_binding::control_plane_chatbot_session_id().as_deref() != Some(ctx.caller.session_id.as_str()) {
+        return Err(RuntimeError::denied("only the bound control-plane service may submit design reviews"));
+    }
+    let update: GeneratorUpdate = serde_json::from_value(args.clone())?;
+    let corpus = ReferenceCorpus::current();
+    if update.reference_version != corpus.repo {
+        return Err(RuntimeError::denied("generator reference version changed"));
+    }
+    let mut current = generator_context().map_err(RuntimeError::before_effect)?;
+    if current.reference_version != update.reference_version {
+        current = GeneratorContext { reference_version: update.reference_version, ..Default::default() };
+    }
+    match (update.reference_ids, update.advice) {
+        (Some(mut ids), None) => {
+            ids.sort_unstable();
+            ids.dedup();
+            if ids.len() > corpus.chunks.len() || ids.iter().any(|id| !corpus.chunks.iter().any(|chunk| chunk.id == *id)) {
+                return Err(RuntimeError::denied("unrecognized reference id"));
+            }
+            current.reference_ids = ids;
+        }
+        (None, Some(advice)) if !advice.trim().is_empty() && advice.chars().count() <= 220
+            && !advice.chars().any(|c| c.is_control() || matches!(c, '<' | '>' | '{' | '}' | '`')) => {
+            current.advice = advice;
+            current.reviewed_at = chrono::Utc::now().timestamp();
+        }
+        _ => return Err(RuntimeError::denied("submit one index selection or one short review")),
+    }
+    let result = serde_json::to_value(current)?;
+    Ok(outcome(result.clone(), BackendStateUpdate::Merge(serde_json::json!({"generator_context": result})), StateScope::Public))
+}
+
 pub(crate) async fn dispatch(
     ctx: &BackendContext<'_>,
     plugin: &str,
@@ -346,15 +397,10 @@ pub(crate) async fn dispatch(
                         .await
                         .map_err(|error| domain_error(error, mutation))?
                 };
-            let state = owner
-                .json_state()
-                .await
-                .map_err(|error| domain_error(error, mutation))?;
-            Ok(outcome(
-                result,
-                BackendStateUpdate::Replace(state),
-                StateScope::Public,
-            ))
+            let mut state = owner.json_state().await.map_err(|error| domain_error(error, mutation))?;
+            // Never replace live generator choices with the contract's defaults.
+            if let Some(fields) = state.as_object_mut() { fields.remove("generator_context"); }
+            Ok(outcome(result, BackendStateUpdate::Merge(state), StateScope::Public))
         }
         "oscal_subid_registry" => {
             let caller = OscalInvocationContext {

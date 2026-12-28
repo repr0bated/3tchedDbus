@@ -13,8 +13,7 @@ unset OP_3TCHEDFS_MOUNT
 exec node --input-type=module - "$root" "${1:---manifest-only}" <<'NODE'
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const [, , root, mode] = process.argv;
@@ -160,29 +159,14 @@ function index() {
     }
     return [id, { type: q.type, instructions: q.instructions, criteria: q.criteria }];
   }));
-  const cache = join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), '3tched', 'canvas-index');
-  mkdirSync(cache, { recursive: true, mode: 0o700 });
+  const accepted = [];
   let before = 0, after = 0, indexed = 0;
   for (const chunk of manifest.chunks) {
     before += tokens(chunk.text);
-    const key = hash([manifest.design_hash, questions, chunk]);
-    const path = join(cache, `${key}.json`);
-    let answers;
-    try {
-      answers = read(path);
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
-    }
-    const cached = answers !== undefined;
-    if (!cached) answers = call('jev', 'judge', { state: { chunk, design }, questions }).answers;
+    const answers = call('jev', 'judge', { state: { chunk, design }, questions }).answers;
     for (const id of ids) {
       const score = answers?.[id]?.noul;
       if (!Number.isFinite(score) || score < 0 || score > 1) throw new Error(`Invalid ${id} Noul for ${chunk.id}`);
-    }
-    if (!cached) {
-      const tmp = `${path}.${process.pid}.tmp`;
-      writeFileSync(tmp, JSON.stringify(answers), { mode: 0o600, flag: 'wx' });
-      renameSync(tmp, path);
     }
     // Same NO_BELOW as op_agents::judgment. Unsettled is not rejection.
     const failed = ids.filter(id => answers[id].noul < 0.3);
@@ -196,8 +180,15 @@ function index() {
     if (result.collection !== collection || result.errors !== 0 || result.chunks_created !== 1 || result.chunks_upserted !== 1) {
       throw new Error(`Index receipt did not confirm one ${chunk.id} point`);
     }
+    accepted.push(chunk.id);
     after += tokens(chunk.text);
     indexed++;
+  }
+  const updated = call('json_render', 'set_generator_context', {
+    reference_version: manifest.repo, reference_ids: accepted,
+  });
+  if (updated.reference_version !== manifest.repo || updated.reference_ids?.length !== indexed) {
+    throw new Error('Renderer SHM index selection was not acknowledged');
   }
   console.log(`${collection}: ${indexed}/${manifest.chunks.length} indexed; estimated content tokens ${before} -> ${after}`);
 }

@@ -471,6 +471,12 @@ pub(super) fn validate_action_fields(name: &str, event: &str, action: &str, para
                     }),
                 "invokePlugin requires a literal target and object arguments"
             );
+            ensure!(
+                !matches!((params["plugin"].as_str(), params["method"].as_str()),
+                    (Some("elevation"), Some("change_grant")) |
+                    (Some("json_render"), Some("promote_candidate" | "get_generator_context" | "set_generator_context"))),
+                "generated controls cannot change grants, publish or manage generator context"
+            );
             if let Some(path) = params.get("resultStatePath") {
                 local_pointer(path.as_str().context("resultStatePath must be a literal pointer")?)?;
             }
