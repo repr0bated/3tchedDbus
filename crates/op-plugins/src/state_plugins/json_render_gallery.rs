@@ -8,8 +8,9 @@
 //! human can read, and the normal chat modes compose from it. Promotion
 //! copies the validated canvas; the candidate keeps a link to its entry.
 //! Retiring an entry removes it from the active catalog without deleting its
-//! record. Promotion adds compositions of existing Canvas components; a new
-//! component type still needs UI code and a profile import.
+//! record. Reusable composites are data-only definitions; a replacement
+//! version links its predecessor so retiring the replacement can restore it.
+//! Native types still need UI code and a profile import.
 //!
 //! This module is the contract: typed inputs and outputs, their checks and
 //! the method declarations. MutationEngine owns identity, grants, the
@@ -58,7 +59,7 @@ pub fn is_gallery_method(method: &str) -> bool {
 pub struct SaveCandidateInput {
     pub name: String,
     pub description: String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":940,"context":"code_schema","ip":[160,850],"pii":[120,880]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"5a297218938df7b10fa8819a4a58dfbc2a490d5e04cd953bc89508b1e4ed6356","st":[65,840,3],"unstructured":"yes","semantic_type_hint":"structured_record"} */ /// A json-render spec: `{root, elements}`.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":940,"context":"code_schema","ip":[160,850],"pii":[120,880]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"5a297218938df7b10fa8819a4a58dfbc2a490d5e04cd953bc89508b1e4ed6356","st":[65,840,3],"unstructured":"yes","semantic_type_hint":"structured_record"} */ /// A canvas `{root, elements}` or a reusable `{name, description, props_schema, expansion, slots:["default"]}` matching the envelope. Reusable definitions require empty source and compiled output, and no relations.
     pub spec: Value,
     pub svelte_source: String,
     pub compiled_output: String,
@@ -141,6 +142,9 @@ pub struct Candidate {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CandidateSummary {
+    /// Present only on reusable definitions. Ordinary gallery copy is not search context.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub composite_description: Option<String>,
     /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":590,"context":"structural_metadata","ip":[10,990],"pii":[40,970]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"identifier","source_fingerprint":"7cba2bcb19a2e5933d4b3ffb1bbd0b24817ce479213cd8678023e530e74a851c","st":[57,870,3],"unstructured":"yes","semantic_type_hint":"resource_identifier"} */ pub candidate_id: String,
     /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":590,"context":"code_schema","ip":[60,950],"pii":[580,430]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"612a954a451b481c38cb6d1dda243ef6b8306f56a0a4f75ba7a56db628b506de","st":[66,910,3],"unstructured":"yes","semantic_type_hint":"text"} */ pub name: String,
     /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":580,"context":"structural_metadata","ip":[20,980],"pii":[30,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"evidence","source_fingerprint":"18f61508b43e63db9fd1d11260f00a57ec749c221999cda63f3b5c1aa5d16343","st":[26,1000,3],"unstructured":"yes","semantic_type_hint":"hash_digest"} */ pub content_hash: String,
@@ -155,6 +159,7 @@ impl From<&Candidate> for CandidateSummary {
         Self {
             candidate_id: candidate.candidate_id.clone(),
             name: candidate.name.clone(),
+            composite_description: is_definition(&candidate.spec).then(|| candidate.description.clone()),
             content_hash: candidate.content_hash.clone(),
             spec_hash: candidate.spec_hash.clone(),
             created_at: candidate.created_at.clone(),
@@ -190,6 +195,9 @@ pub struct DeletedOutput {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CatalogEntry {
+    /// The version displaced by this publication; assigned by the gallery owner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_entry_id: Option<String>,
     /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":540,"context":"structural_metadata","ip":[20,990],"pii":[40,970]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"identifier","source_fingerprint":"8b227e4c073ec302952442671a33a0aa1026d208a07ef354cbb44b1c15a80f7d","st":[57,910,3],"unstructured":"yes","semantic_type_hint":"resource_identifier"} */ pub entry_id: String,
     /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":610,"context":"code_schema","ip":[50,960],"pii":[310,670]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"c50f6f55cd2fe8a56caf337dc91373d73c856bf34473a33dffa6054d4af84b6a","st":[66,890,3],"unstructured":"yes","semantic_type_hint":"text"} */ pub name: String,
     /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":440,"context":"code_schema","ip":[90,920],"pii":[200,810]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"content","source_fingerprint":"acd9326afc8a333417f0c3944c0656b858d0a301cf657055c9f5d6b4460d24be","st":[14,960,1],"unstructured":"yes","semantic_type_hint":"description"} */ pub description: String,
@@ -217,6 +225,9 @@ pub struct CatalogEntry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CatalogEntrySummary {
+    /// Present only on reusable definitions, never on ordinary gallery canvases.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub composite_description: Option<String>,
     /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":470,"context":"code_schema","ip":[30,980],"pii":[40,960]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"identifier","source_fingerprint":"5acadbf22bae7257ad2d02bda836eb358b24920e97bd429c81f2391ed259627e","st":[57,840,3],"unstructured":"yes","semantic_type_hint":"resource_identifier"} */ pub entry_id: String,
     /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":610,"context":"code_schema","ip":[70,940],"pii":[100,910]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"f6763d647a47a86b84c3521c69bc65fd95b7793eb24072e782302affe6a9bd43","st":[66,770,3],"unstructured":"yes","semantic_type_hint":"text"} */ pub name: String,
     /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":520,"context":"code_schema","ip":[100,910],"pii":[170,840]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"content","source_fingerprint":"d38143fd8e9e7926ae75112ff30401b0b06e178454e73c02663013c9c677e030","st":[14,960,1],"unstructured":"yes","semantic_type_hint":"description"} */ pub description: String,
@@ -230,6 +241,7 @@ impl From<&CatalogEntry> for CatalogEntrySummary {
         Self {
             entry_id: entry.entry_id.clone(),
             name: entry.name.clone(),
+            composite_description: is_definition(&entry.spec).then(|| entry.description.clone()),
             description: entry.description.clone(),
             spec_hash: entry.spec_hash.clone(),
             promoted_at: entry.promoted_at.clone(),
@@ -388,8 +400,121 @@ pub fn content_hash(
     }))
 }
 
-fn validate_element_source(what: &str, value: &str) -> Result<()> {
-    text(what, value, 1, 1_048_576, true)
+fn is_definition(spec: &Value) -> bool {
+    spec.get("expansion").is_some()
+}
+
+/// Dispatch on the spec, not on whether source happens to be empty. A plain
+/// canvas cannot opt out of ordinary source or sealed profile requirements.
+pub fn validate_gallery_spec(
+    validator: &super::chat_canvas::ChatCanvasValidator,
+    spec: &Value,
+) -> Result<()> {
+    if is_definition(spec) {
+        super::pending::validate_definition(validator, spec)
+    } else {
+        validator.validate(spec)
+    }
+}
+
+fn validate_content(
+    name: &str,
+    description: &str,
+    spec: &Value,
+    svelte_source: &str,
+    compiled_output: &str,
+    has_relations: bool,
+) -> Result<()> {
+    validate_name(name)?;
+    validate_description(description)?;
+    if is_definition(spec) {
+        ensure!(
+            super::pending::definition_metadata(spec)? == (name, description),
+            "gallery name and description must match the composite"
+        );
+        ensure!(
+            svelte_source.is_empty() && compiled_output.is_empty() && !has_relations,
+            "a composite requires empty source and compiled output, and no backend relations"
+        );
+    } else {
+        text("svelte source", svelte_source, 1, 1_048_576, true)?;
+        text("compiled output", compiled_output, 1, 1_048_576, true)?;
+    }
+    Ok(())
+}
+
+impl SaveCandidateInput {
+    /// Identity, time, IDs and hashes come from the admitted call, not the model.
+    pub fn into_candidate(
+        self,
+        validator: &super::chat_canvas::ChatCanvasValidator,
+        principal_id: String,
+    ) -> Result<Candidate> {
+        ensure!(
+            !principal_id.is_empty() && principal_id.len() <= 512,
+            "invalid candidate principal"
+        );
+        validate_hash("profile_sha256", &validator.profile().evidence.profile_sha256)?;
+        validate_gallery_spec(validator, &self.spec)?;
+        validate_content(
+            &self.name,
+            &self.description,
+            &self.spec,
+            &self.svelte_source,
+            &self.compiled_output,
+            self.cozo_relations.is_some(),
+        )?;
+        let candidate = Candidate {
+            candidate_id: uuid::Uuid::now_v7().to_string(),
+            principal_id,
+            content_hash: content_hash(
+                &self.name,
+                &self.description,
+                &self.spec,
+                &self.svelte_source,
+                &self.compiled_output,
+                &self.cozo_relations,
+            ),
+            spec_hash: spec_hash(&self.spec),
+            name: self.name,
+            description: self.description,
+            spec: self.spec,
+            svelte_source: self.svelte_source,
+            compiled_output: self.compiled_output,
+            cozo_relations: self.cozo_relations,
+            profile_sha256: validator.profile().evidence.profile_sha256.clone(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+            promoted_entry_id: None,
+        };
+        Ok(candidate)
+    }
+}
+
+impl Candidate {
+    /// Called on the owner's validated durable row inside the promotion transaction.
+    pub fn into_entry(self, validator: &super::chat_canvas::ChatCanvasValidator) -> Result<CatalogEntry> {
+        validate_gallery_spec(validator, &self.spec)?;
+        Ok(CatalogEntry {
+            entry_id: uuid::Uuid::now_v7().to_string(),
+            previous_entry_id: None,
+            name: self.name,
+            description: self.description,
+            spec: self.spec,
+            svelte_source: self.svelte_source,
+            compiled_output: self.compiled_output,
+            content_hash: self.content_hash,
+            spec_hash: self.spec_hash,
+            cozo_relations: self.cozo_relations,
+            profile_sha256: validator.profile().evidence.profile_sha256.clone(),
+            from_candidate_id: self.candidate_id,
+            promoted_by: self.principal_id,
+            promoted_at: chrono::Utc::now().to_rfc3339(),
+            status: "active".into(),
+            retired_at: None,
+            retired_by: None,
+            retire_reason: None,
+        })
+    }
 }
 
 /// Structural checks of a stored candidate; the canvas itself is checked
@@ -400,10 +525,14 @@ pub fn validate_candidate(candidate: &Candidate) -> Result<()> {
         !candidate.principal_id.is_empty() && candidate.principal_id.len() <= 512,
         "invalid candidate principal"
     );
-    validate_name(&candidate.name)?;
-    validate_description(&candidate.description)?;
-    validate_element_source("svelte source", &candidate.svelte_source)?;
-    validate_element_source("compiled output", &candidate.compiled_output)?;
+    validate_content(
+        &candidate.name,
+        &candidate.description,
+        &candidate.spec,
+        &candidate.svelte_source,
+        &candidate.compiled_output,
+        candidate.cozo_relations.is_some(),
+    )?;
     validate_hash("content_hash", &candidate.content_hash)?;
     ensure!(
         content_hash(
@@ -432,10 +561,21 @@ pub fn validate_candidate(candidate: &Candidate) -> Result<()> {
 pub fn validate_entry(entry: &CatalogEntry) -> Result<()> {
     validate_uuid_v7("entry_id", &entry.entry_id)?;
     validate_uuid_v7("from_candidate_id", &entry.from_candidate_id)?;
-    validate_name(&entry.name)?;
-    validate_description(&entry.description)?;
-    validate_element_source("svelte source", &entry.svelte_source)?;
-    validate_element_source("compiled output", &entry.compiled_output)?;
+    validate_content(
+        &entry.name,
+        &entry.description,
+        &entry.spec,
+        &entry.svelte_source,
+        &entry.compiled_output,
+        entry.cozo_relations.is_some(),
+    )?;
+    if let Some(previous) = &entry.previous_entry_id {
+        validate_uuid_v7("previous_entry_id", previous)?;
+        ensure!(
+            is_definition(&entry.spec) && previous != &entry.entry_id,
+            "only a new composite version can reference a predecessor"
+        );
+    }
     validate_hash("content_hash", &entry.content_hash)?;
     ensure!(
         content_hash(
@@ -653,6 +793,7 @@ mod tests {
         let candidate = candidate();
         let mut entry = CatalogEntry {
             entry_id: uuid::Uuid::now_v7().to_string(),
+            previous_entry_id: None,
             name: candidate.name.clone(),
             description: candidate.description.clone(),
             spec: candidate.spec.clone(),

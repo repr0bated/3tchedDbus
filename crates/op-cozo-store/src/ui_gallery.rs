@@ -6,6 +6,9 @@
 //! (candidate IDs are UUIDv7). Catalog entries are system-wide; an active
 //! entry's name is unique. Promotion and retirement are single transactions:
 //! a candidate is promoted once, and its row records the entry it became.
+//! Only a changed composite from the same owner can supersede an active
+//! version. Retiring it restores the exact displaced entry, not an arbitrary
+//! earlier row with the same name.
 //! Every stored document must agree with its key columns; the json_render
 //! plugin owns the typed contract.
 
@@ -136,10 +139,15 @@ fn validate_candidate(row: &UiCandidateRecord) -> std::result::Result<(), CozoEr
     }
     if row.backend_relations.len() > MAX_UI_GALLERY_DOCUMENT_BYTES
         || row.backend_relations.chars().any(char::is_control)
+        || (!row.backend_relations.is_empty() && is_composite(&row.candidate))
     {
         return Err(error("staged backend relations are invalid"));
     }
     Ok(())
+}
+
+fn is_composite(document: &Value) -> bool {
+    document["spec"].get("expansion").is_some()
 }
 
 fn validate_entry(row: &UiCatalogRecord) -> std::result::Result<(), CozoError> {
@@ -368,7 +376,11 @@ fn apply_backend(
         return Err(error("staged backend is not a relation map"));
     };
     for (name, body) in relations {
-        if !valid_relation_name(name) {
+        if !valid_relation_name(name)
+            || name.starts_with("ui_catalog_")
+            || name.starts_with("ui_gallery_")
+            || name == "ui_candidate_backends"
+        {
             return Err(error("staged backend relation name is invalid"));
         }
         let Some(rows) = body.as_array() else {
@@ -560,6 +572,19 @@ fn name_owner(tx: &MultiTransaction, name: &str) -> std::result::Result<Option<S
         },
         _ => Err(error("corrupt ui catalog name row")),
     }
+}
+
+fn claim_name(tx: &MultiTransaction, entry: &UiCatalogRecord) -> std::result::Result<(), CozoError> {
+    run(
+        tx,
+        "?[name, entry_id] <- [[$name, $entry]] :put ui_catalog_names {name => entry_id}",
+        BTreeMap::from([
+            ("name".into(), text(&entry.name)),
+            ("entry".into(), text(&entry.entry_id)),
+        ]),
+        "catalog name write",
+    )?;
+    Ok(())
 }
 
 fn page_limit(limit: usize) -> std::result::Result<usize, CozoError> {
@@ -805,30 +830,45 @@ impl CozoGraphShuttle {
             if candidate.promoted_entry_id.is_some() {
                 return Err(error("ui gallery candidate is already promoted"));
             }
-            let entry = build(&candidate)?;
+            let mut entry = build(&candidate)?;
             if entry.status != "active"
                 || entry.from_principal != principal_id
                 || entry.from_candidate_id != candidate_id
                 || entry.spec_hash != candidate.spec_hash
+                || entry.entry.get("previous_entry_id").is_some()
+                || entry.entry.get("spec") != candidate.candidate.get("spec")
+                || entry.entry.get("content_hash") != candidate.candidate.get("content_hash")
+                || (is_composite(&candidate.candidate) && !candidate.backend_relations.is_empty())
             {
                 return Err(error("promoted entry differs from its candidate"));
             }
             if get_entry(tx, &entry.entry_id)?.is_some() {
                 return Err(error("ui catalog entry already exists"));
             }
-            if name_owner(tx, &entry.name)?.is_some() {
-                return Err(error("an active catalog entry already has this name"));
+            let previous = name_owner(tx, &entry.name)?;
+            if let Some(previous_id) = &previous {
+                let mut displaced = get_entry(tx, previous_id)?
+                    .ok_or_else(|| error("active catalog name has no entry"))?;
+                if !is_composite(&entry.entry)
+                    || !is_composite(&displaced.entry)
+                    || displaced.status != "active"
+                    || displaced.name != entry.name
+                    || displaced.from_principal != principal_id
+                    || displaced.spec_hash == entry.spec_hash
+                {
+                    return Err(error("an active catalog entry already has this name"));
+                }
+                displaced.status = "retired".into();
+                displaced.entry["status"] = Value::String(displaced.status.clone());
+                displaced.entry["retired_at"] = entry.entry["promoted_at"].clone();
+                displaced.entry["retired_by"] = Value::String(principal_id.into());
+                displaced.entry["retire_reason"] = Value::String("Superseded by a new version".into());
+                write_entry(tx, &displaced)?;
+                entry.entry["previous_entry_id"] = Value::String(displaced.entry_id);
             }
             apply_backend(tx, &candidate.candidate_id, &candidate.backend_relations)?;
-            run(
-                tx,
-                "?[name, entry_id] <- [[$name, $entry]] :put ui_catalog_names {name => entry_id}",
-                BTreeMap::from([
-                    ("name".into(), text(&entry.name)),
-                    ("entry".into(), text(&entry.entry_id)),
-                ]),
-                "catalog name write",
-            )?;
+            write_entry(tx, &entry)?;
+            claim_name(tx, &entry)?;
             let mut promoted = candidate;
             promoted.promoted_entry_id = Some(entry.entry_id.clone());
             promoted.candidate["promoted_entry_id"] = Value::String(entry.entry_id.clone());
@@ -840,7 +880,7 @@ impl CozoGraphShuttle {
                     .checked_add(1)
                     .ok_or_else(|| error("ui catalog revision exhausted"))?,
                 active
-                    .checked_add(1)
+                    .checked_add(u64::from(previous.is_none()))
                     .ok_or_else(|| error("ui catalog count exhausted"))?,
                 total
                     .checked_add(1)
@@ -898,12 +938,15 @@ impl CozoGraphShuttle {
         })
     }
 
-    /// Retire an active entry: it leaves the active catalog and frees its
-    /// name, and its record stays. `build` returns the retired document.
+    /// Retire the active version. `build` validates the optional restored
+    /// version against the current seal before either change can commit.
     pub fn retire_ui_catalog_entry(
         &self,
         entry_id: &str,
-        build: &dyn Fn(&UiCatalogRecord) -> std::result::Result<UiCatalogRecord, CozoError>,
+        build: &dyn Fn(
+            &UiCatalogRecord,
+            Option<&UiCatalogRecord>,
+        ) -> std::result::Result<UiCatalogRecord, CozoError>,
     ) -> std::result::Result<UiCatalogRecord, CozoError> {
         self.ui_gallery_write(|tx| {
             let entry =
@@ -911,7 +954,30 @@ impl CozoGraphShuttle {
             if entry.status != "active" {
                 return Err(error("ui catalog entry is already retired"));
             }
-            let retired = build(&entry)?;
+            if name_owner(tx, &entry.name)?.as_deref() != Some(entry_id) {
+                return Err(error("active catalog entry does not own its name"));
+            }
+            let restore = if let Some(id) = field(&entry.entry, "previous_entry_id") {
+                let mut previous = get_entry(tx, id)?
+                    .ok_or_else(|| error("catalog predecessor is missing"))?;
+                if previous.status != "retired"
+                    || !is_composite(&previous.entry)
+                    || !is_composite(&entry.entry)
+                    || previous.name != entry.name
+                    || previous.from_principal != entry.from_principal
+                {
+                    return Err(error("catalog predecessor does not match the active version"));
+                }
+                previous.status = "active".into();
+                previous.entry["status"] = Value::String(previous.status.clone());
+                for key in ["retired_at", "retired_by", "retire_reason"] {
+                    previous.entry[key] = Value::Null;
+                }
+                Some(previous)
+            } else {
+                None
+            };
+            let retired = build(&entry, restore.as_ref())?;
             if retired.status != "retired"
                 || retired.entry_id != entry.entry_id
                 || retired.name != entry.name
@@ -922,7 +988,10 @@ impl CozoGraphShuttle {
                 return Err(error("retired entry differs from the active entry"));
             }
             write_entry(tx, &retired)?;
-            if name_owner(tx, &entry.name)?.as_deref() == Some(entry_id) {
+            if let Some(previous) = &restore {
+                write_entry(tx, previous)?;
+                claim_name(tx, previous)?;
+            } else {
                 run(
                     tx,
                     "?[name] <- [[$name]] :rm ui_catalog_names {name}",
@@ -937,7 +1006,7 @@ impl CozoGraphShuttle {
                     .checked_add(1)
                     .ok_or_else(|| error("ui catalog revision exhausted"))?,
                 active
-                    .checked_sub(1)
+                    .checked_sub(u64::from(restore.is_none()))
                     .ok_or_else(|| error("ui catalog count is inconsistent"))?,
                 total,
             )?;
@@ -1090,7 +1159,8 @@ mod tests {
         assert_eq!((page.total, page.revision, page.entries.len()), (1, 1, 1));
 
         let retired = store
-            .retire_ui_catalog_entry(&entry.entry_id, &|row| {
+            .retire_ui_catalog_entry(&entry.entry_id, &|row, previous| {
+                assert!(previous.is_none());
                 let mut retired = row.clone();
                 retired.status = "retired".into();
                 retired.entry["status"] = json!("retired");
@@ -1109,7 +1179,7 @@ mod tests {
         assert_eq!((all.total, all.revision), (1, 2));
         assert!(
             store
-                .retire_ui_catalog_entry(&entry.entry_id, &|row| Ok(row.clone()))
+                .retire_ui_catalog_entry(&entry.entry_id, &|row, _| Ok(row.clone()))
                 .is_err()
         );
 

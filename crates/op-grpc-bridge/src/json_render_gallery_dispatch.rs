@@ -16,8 +16,7 @@ use op_plugins::state_plugins::json_render::{
         Candidate, CandidateOutput, CandidatePage, CandidateRefInput, CandidateSummary,
         CatalogEntry, CatalogEntryOutput, CatalogEntryRefInput, CatalogEntrySummary, CatalogPage,
         CatalogPageInput, DeletedOutput, PageInput, PromoteInput, RetireInput, SaveCandidateInput,
-        page_limit, spec_hash, content_hash, validate_candidate, validate_description, validate_entry,
-        validate_mode, validate_name, validate_prompt, validate_reason, validate_title,
+        page_limit, validate_candidate, validate_entry, validate_gallery_spec, validate_reason,
         validate_uuid_v7,
     },
 };
@@ -44,13 +43,6 @@ struct Caller {
     principal_id: String,
 }
 
-/// The sealed chat Canvas validator and its profile digest, from the blob
-/// the admitted schema must be.
-struct Seal {
-    validator: ChatCanvasValidator,
-    profile_sha256: String,
-}
-
 async fn blocking<T: Send + 'static>(
     operation: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
@@ -59,7 +51,7 @@ async fn blocking<T: Send + 'static>(
         .context("json_render gallery worker failed")?
 }
 
-fn pin(admitted: &PluginSchema) -> Result<Seal> {
+fn pin(admitted: &PluginSchema) -> Result<ChatCanvasValidator> {
     let pinned = read_manifest_pinned_schema_document(&blob_catalog_dir_from_env(), PLUGIN)
         .context("json_render is absent from the sealed catalog")?;
     method_contract_admission::admit_compiled_state_contract(&pinned, PLUGIN)?;
@@ -67,12 +59,7 @@ fn pin(admitted: &PluginSchema) -> Result<Seal> {
         serde_json::to_value(&pinned.schema)? == serde_json::to_value(admitted)?,
         "admitted json_render schema differs from the current sealed plugin"
     );
-    let validator = ChatCanvasValidator::from_pinned_schema_json(&pinned.blob.schema_json)?;
-    let profile_sha256 = validator.profile().evidence.profile_sha256.clone();
-    Ok(Seal {
-        validator,
-        profile_sha256,
-    })
+    ChatCanvasValidator::from_pinned_schema_json(&pinned.blob.schema_json)
 }
 
 fn required_capability<'a>(schema: &'a PluginSchema, method: &str) -> Result<&'a str> {
@@ -195,7 +182,7 @@ pub(crate) async fn dispatch(
             .await?;
             serde_json::to_value(DeletedOutput { deleted })?
         }
-        "promote_candidate" => promote(&caller, &seal, store, args(arguments)?).await?,
+        "promote_candidate" => promote(&caller, seal, store, args(arguments)?).await?,
         "list_catalog" => list_catalog(store, args(arguments)?).await?,
         "get_catalog_entry" => {
             let input: CatalogEntryRefInput = args(arguments)?;
@@ -207,7 +194,7 @@ pub(crate) async fn dispatch(
                 entry: decode_entry(&row)?,
             })?
         }
-        "retire_catalog_entry" => retire(&caller, store, args(arguments)?).await?,
+        "retire_catalog_entry" => retire(&caller, seal, store, args(arguments)?).await?,
         _ => unreachable!("gallery methods are matched above"),
     };
     validate_output(admitted, method, &output)?;
@@ -216,40 +203,13 @@ pub(crate) async fn dispatch(
 
 async fn save(
     caller: &Caller,
-    seal: &Seal,
+    validator: &ChatCanvasValidator,
     store: std::sync::Arc<op_cozo_store::CozoGraphShuttle>,
     input: SaveCandidateInput,
 ) -> Result<Value> {
-    validate_name(&input.name)?;
-    validate_description(&input.description)?;
-    seal.validator
-        .validate(&input.spec)
+    let candidate = input
+        .into_candidate(validator, caller.principal_id.clone())
         .context("canvas rejected by the sealed chat Canvas profile; nothing was saved")?;
-    let spec_hash = spec_hash(&input.spec);
-    let content_hash = content_hash(
-        &input.name,
-        &input.description,
-        &input.spec,
-        &input.svelte_source,
-        &input.compiled_output,
-        &input.cozo_relations,
-    );
-    let candidate = Candidate {
-        candidate_id: uuid::Uuid::now_v7().to_string(),
-        principal_id: caller.principal_id.clone(),
-        name: input.name,
-        description: input.description,
-        spec: input.spec,
-        svelte_source: input.svelte_source,
-        compiled_output: input.compiled_output,
-        content_hash,
-        spec_hash,
-        cozo_relations: input.cozo_relations,
-        profile_sha256: seal.profile_sha256.clone(),
-        created_at: chrono::Utc::now().to_rfc3339(),
-        promoted_entry_id: None,
-    };
-    validate_candidate(&candidate)?;
     let row = UiCandidateRecord {
         principal_id: candidate.principal_id.clone(),
         candidate_id: candidate.candidate_id.clone(),
@@ -302,77 +262,22 @@ async fn list_candidates(
 
 async fn promote(
     caller: &Caller,
-    seal: &Seal,
+    validator: ChatCanvasValidator,
     store: std::sync::Arc<op_cozo_store::CozoGraphShuttle>,
     input: PromoteInput,
 ) -> Result<Value> {
     validate_uuid_v7("candidate_id", &input.candidate_id)?;
     let principal = caller.principal_id.clone();
-    let candidate_id = input.candidate_id.clone();
-    // The candidate is re-read and re-validated inside the promotion
-    // transaction; a canvas the current profile rejects is not promoted.
-    let (validator_check, cozo_relations) = {
-        let row = {
-            let store = store.clone();
-            let principal = principal.clone();
-            let candidate_id = candidate_id.clone();
-            blocking(move || {
-                store
-                    .get_ui_candidate(&principal, &candidate_id)
-                    .map_err(cozo)
-            })
-            .await?
-            .context("candidate not found")?
-        };
-        let candidate = decode_candidate(&row, &principal)?;
-        seal.validator.validate(&candidate.spec).context(
-            "the candidate's canvas no longer passes the sealed chat Canvas profile; it cannot be promoted",
-        )?;
-        (candidate.spec_hash, candidate.cozo_relations.clone())
-    };
-    let entry_id = uuid::Uuid::now_v7().to_string();
-    let promoted_at = chrono::Utc::now().to_rfc3339();
-    let profile_sha256 = seal.profile_sha256.clone();
-
     let (record, _) = blocking(move || {
-        let build = |row: &UiCandidateRecord| -> std::result::Result<UiCatalogRecord, CozoError> {
-            let candidate = decode_candidate(row, &principal)
-                .map_err(|error| CozoError::Other(error.to_string()))?;
-            if candidate.spec_hash != validator_check {
-                return Err(CozoError::Other(
-                    "candidate changed while it was being promoted".into(),
-                ));
-            }
-            let entry = CatalogEntry {
-                entry_id: entry_id.clone(),
-                name: candidate.name.clone(),
-                description: candidate.description.clone(),
-                spec: candidate.spec.clone(),
-                svelte_source: candidate.svelte_source.clone(),
-                compiled_output: candidate.compiled_output.clone(),
-                content_hash: candidate.content_hash.clone(),
-                spec_hash: candidate.spec_hash.clone(),
-                cozo_relations: candidate.cozo_relations.clone(),
-                profile_sha256: profile_sha256.clone(),
-                from_candidate_id: candidate.candidate_id,
-                promoted_by: principal.clone(),
-                promoted_at: promoted_at.clone(),
-                status: "active".into(),
-                retired_at: None,
-                retired_by: None,
-                retire_reason: None,
-            };
-            entry_record(&entry).map_err(|error| CozoError::Other(error.to_string()))
+        let build = |row: &UiCandidateRecord| {
+            decode_candidate(row, &principal)
+                .and_then(|value| value.into_entry(&validator))
+                .and_then(|value| entry_record(&value))
+                .map_err(|error| CozoError::Other(format!("{error:#}")))
         };
-        let record = store
-            .promote_ui_candidate(&principal, &candidate_id, &build)
-            .map_err(cozo)?;
-        // Import cozo relations atomically after the promotion; reject the publish on failure.
-        if let Some(relations) = &cozo_relations {
-            store.import_relations(relations)
-                .map_err(|e| CozoError::Other(format!("cozo import failed: {e}")))?;
-        }
-        record
+        store
+            .promote_ui_candidate(&principal, &input.candidate_id, &build)
+            .map_err(cozo)
     })
     .await?;
     Ok(serde_json::to_value(CatalogEntryOutput {
@@ -412,6 +317,7 @@ async fn list_catalog(
 
 async fn retire(
     caller: &Caller,
+    validator: ChatCanvasValidator,
     store: std::sync::Arc<op_cozo_store::CozoGraphShuttle>,
     input: RetireInput,
 ) -> Result<Value> {
@@ -420,7 +326,12 @@ async fn retire(
     let retired_by = caller.principal_id.clone();
     let retired_at = chrono::Utc::now().to_rfc3339();
     let record = blocking(move || {
-        let build = |row: &UiCatalogRecord| -> std::result::Result<UiCatalogRecord, CozoError> {
+        let build = |row: &UiCatalogRecord, restore: Option<&UiCatalogRecord>| {
+            if let Some(previous) = restore {
+                decode_entry(previous)
+                    .and_then(|value| validate_gallery_spec(&validator, &value.spec))
+                    .map_err(|error| CozoError::Other(format!("{error:#}")))?;
+            }
             let mut entry =
                 decode_entry(row).map_err(|error| CozoError::Other(error.to_string()))?;
             entry.status = "retired".into();
