@@ -297,11 +297,26 @@ pub(crate) const DASHBOARD_SUBJECT: &str = "dashboard.subject";
 /// than a route. Only the current SHM selection can contribute a subject.
 fn dashboard_surfaces(context: &GeneratorContext, surfaces: &mut Vec<CanvasSurface>) {
     if context.reference_ids.is_empty() { return; }
+    // Never duplicate a subject already projected from sealed ui_surfaces.
+    let sealed_names: std::collections::BTreeSet<String> = surfaces.iter().map(|s| s.name.clone()).collect();
+    let covered = |id: &str| -> bool {
+        if sealed_names.contains(id) { return true; }
+        match id {
+            "chat" => true,
+            "gallery" => true,
+            "logs" => true,
+            "accountability" => sealed_names.contains("seals"),
+            "cron" => sealed_names.contains("schedules"),
+            "data-stores" => sealed_names.contains("data.inventory"),
+            _ => false,
+        }
+    };
     let mut corpus = op_cognitive::generator_retrieval::ReferenceCorpus::current();
     corpus.select(&context.reference_version, &context.reference_ids);
     for chunk in corpus.chunks {
         if chunk.kind != "page" { continue; }
         let Some(id) = chunk.id.strip_prefix("page:") else { continue };
+        if covered(id) { continue; }
         let Some(facts) = chunk.text.strip_prefix("Subject structure only: ")
             .and_then(|body| serde_json::from_str::<Value>(body).ok()) else { continue };
         let (Some(label), Some(section)) = (facts["label"].as_str(), facts["section"].as_str()) else { continue };

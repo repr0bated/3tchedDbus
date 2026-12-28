@@ -193,7 +193,7 @@ fn picker_surfaces(config: &Value) -> Result<Vec<UiSurface>> {
             "select": format!("{PLUGIN_NAME}.{PICKER_SELECT}")
         }
     });
-    Ok(vec![
+    let mut surfaces = vec![
         UiSurface {
             path: "/chat".into(),
             name: "chat.picker".into(),
@@ -230,7 +230,134 @@ fn picker_surfaces(config: &Value) -> Result<Vec<UiSurface>> {
             "Compare available providers and models without changing the selection",
             &["provider → available models and their capabilities"],
             &["model_registry.list_providers", "model_registry.list_models"]),
-    ])
+    ];
+    surfaces.extend(dashboard_canvas_surfaces());
+    Ok(surfaces)
+}
+
+/// Sealed purpose contracts for the distinct active subjects from
+/// operation-dashboard-ui-07 not already covered by an existing sealed surface
+/// (chat.picker, gallery, seals, livelog, workflows, schedules, data.inventory,
+/// models). Semantic structure and verified read methods only — no visual design.
+fn dashboard_canvas_surfaces() -> Vec<UiSurface> {
+    vec![
+        canvas_surface("catalog", "json_render.catalog",
+            "Inspect the sealed UI component catalog, prop schemas, actions and packages",
+            &["component → name, status, props schema, slots and events", "packages and declared actions"],
+            &["json_render.list_components", "json_render.get_component_schema", "json_render.list_actions", "json_render.list_packages"]),
+        canvas_surface("generate", "json_render.generate",
+            "Inspect the UI spec schema, prompt surface, renderers and validation contract",
+            &["spec schema → validated tree", "prompt surface and available renderers"],
+            &["json_render.get_spec_schema", "json_render.validate_spec", "json_render.build_prompt_surface", "json_render.list_renderers"]),
+        canvas_surface("overview", "system.overview",
+            "Summarize host resources, gateway access, components, events and connected peers",
+            &["resources → CPU, memory, load, uptime and network devices", "components → status", "peers → client, protocol, duration and streams"],
+            &["procfs.get_cpuinfo", "procfs.get_meminfo", "procfs.get_loadavg", "procfs.get_uptime", "procfs.get_net_dev", "full_system.capture_state"]),
+        canvas_surface("orchestration", "agents.orchestration",
+            "Inspect agent execution workstacks, task ledger entries and executors",
+            &["workstack → nodes, status and result", "task ledger → task ID, agent, status, duration and time"],
+            &["agents.list_workstacks", "agents.get_workstack", "agents.get_workstack_result", "execution_delegation.list_executors"]),
+        canvas_surface("llm", "llm.routing",
+            "Inspect LLM model assignments and chat routing providers",
+            &["assignment → name, provider, model and status", "available providers and models"],
+            &["threetched.PickerOptions", "threetched.PickerModels", "threetched.PickerSelection", "model_registry.list_providers", "model_registry.list_models"]),
+        canvas_surface("agents", "agents.registry",
+            "Inspect registered agents, their models, risk profiles, roles and policies",
+            &["agent → status, model, risk profile, source, sessions and memory", "execution roles and utility policies"],
+            &["agents.list_agents", "agents.get_agent", "agents.list_execution_roles", "agents.list_utility_policies", "agent_config.get_config"]),
+        canvas_surface("tools", "agents.tools",
+            "Browse the sealed tool catalog and inspect tool capabilities and argument schemas",
+            &["tool → name, description, capability and JSON arguments schema"],
+            &["agent_config.list_tools", "cognitive.list_tools", "json_render.list_tools"]),
+        canvas_surface("security", "security.audit",
+            "Inspect security posture, TLS profiles, audit chain integrity, jail status and protected actions",
+            &["audit chain → Snowball ledger verification and events", "TLS profile, fail2ban jails and protected actions"],
+            &["snowball.verify_chain", "snowball.query_events", "tls.get_profile", "fail2ban.get_jail_status", "elevation.list_protected_actions"]),
+        canvas_surface("skills", "cognitive.skills",
+            "Inspect cognitive skills, persona identity, triggers and health",
+            &["skill → name, description, enabled state", "persona identity and triggers"],
+            &["cognitive.get_health", "cognitive.list_tools", "persona.get_identity", "persona.list_triggers"]),
+        canvas_surface("knowledge", "cognitive.knowledge",
+            "Search semantic memory and vector collections and inspect store details",
+            &["vector search → semantic matches and collections", "memory → namespaces and statistics"],
+            &["cognitive.memory_stats", "cognitive.memory_list_namespaces", "cognitive.memory_query", "cognitive.search", "qdrant.list_collections", "qdrant.search_points"]),
+        canvas_surface("embedding", "embedding_model.pipeline",
+            "Inspect embedding provider, model configuration, dimensions and vector collection roles",
+            &["embedding config → provider, model and dimensions", "vector collections"],
+            &["embedding_model.get_config", "embedding_model.list_models", "qdrant.list_collections"]),
+        canvas_surface("containers", "incus.containers",
+            "Inspect Incus container instances, state, resources, configuration and devices",
+            &["container → name, state, CPU, memory, disk and network", "system vs user facets, config and devices"],
+            &[]),
+        canvas_surface("privacy-network", "privacy_routes.network",
+            "Inspect privacy routes, WireGuard, Xray and tunnel status",
+            &["privacy routes and obfuscation level", "WireGuard, Xray and tunnel status"],
+            &["privacy_routes.list_routes", "wg_opdbus.get_status", "xray.get_stats", "tunnel.status"]),
+        canvas_surface("ovs", "ovsdb_bridge.switches",
+            "Inspect Open vSwitch bridges, ports, VLANs, controllers and OVSDB schemas",
+            &["bridge → name, ports, VLAN, controller and status", "OVSDB databases and schemas"],
+            &["ovsdb_bridge.list_dbs", "ovsdb_bridge.get_schema", "rovs_commands.list_ports"]),
+        canvas_surface("openflow", "openflow.tables",
+            "Inspect OpenFlow datapath health, global configuration and flow tables",
+            &["flow → table, priority, match, actions, packets and bytes", "datapath health"],
+            &["openflow.get_datapath_health"]),
+        canvas_surface("btrfs", "btrfs.storage",
+            "Inspect BTRFS subvolumes, snapshots, scrub and balance status, and filesystem usage",
+            &["subvolume → modified, parent, last sent and transferred", "scrub, balance, recovery order and filesystem usage"],
+            &["btrfs.list_subvolumes", "btrfs.scrub_status", "btrfs.balance_status", "btrfs.filesystem_df", "btrfs.filesystem_usage"]),
+        canvas_surface("gateway", "threetched.gateway",
+            "Inspect gateway routes, protocols, endpoint and 3tchedFS status",
+            &["gateway → route, protocol, endpoint and status"],
+            &["endpoint.get_endpoint", "_3tched_fs.status"]),
+        canvas_surface("channels", "threetched.channels",
+            "Inspect configured messaging channels, kinds and enabled status",
+            &["channel → name, kind, enabled state and status"],
+            &[]),
+        canvas_surface("integrations", "threetched.integrations",
+            "Inspect configured external integrations, categories and status",
+            &["integration → name, category and status"],
+            &[]),
+        canvas_surface("hardware", "hardware.devices",
+            "Inspect connected hardware devices, PCI inventory and device statistics",
+            &["device → name, type, vendor and state", "hardware stats and PCI enumeration"],
+            &["hardware.list_devices", "hardware.get_device", "hardware.get_stats", "pcidecl.enumerate_devices"]),
+        canvas_surface("config", "config.settings",
+            "Inspect active configuration values and agent configuration settings",
+            &["setting → key and committed value"],
+            &["config.get_value", "agent_config.get_config"]),
+        canvas_surface("inspector", "dbus.inspector",
+            "Inspect plugin object trees, properties, methods, signals and rendered schemas",
+            &["object tree → properties (name, type, value)", "methods (name, input, output, capability) and signals"],
+            &["schema_renderer.render_schema", "schema_renderer.validate_schema", "cognitive.schema_read"]),
+        canvas_surface("state", "system.state",
+            "Inspect live committed state snapshots and state changes across plugins",
+            &["plugin state → keys, changed values and new values"],
+            &["full_system.capture_state", "datastore.list_objects", "datastore.get_object"]),
+        canvas_surface("estop", "system.estop",
+            "Inspect emergency stop status and active safety halt state",
+            &["emergency stop → active status and halt reason"],
+            &[]),
+        canvas_surface("grpc", "grpc.diagnostics",
+            "Inspect gRPC diagnostics, event counts by type, projected state keys and protocol status",
+            &["unary RPCs, server streams and store inspector", "method → status and event counts"],
+            &["_3tched_fs.status", "_3tched_fs.get_protocol", "snowball.query_events"]),
+        canvas_surface("explorer", "grpc.explorer",
+            "Inspect streaming contracts, methods and filtered JSON frames",
+            &["streaming method → name, state and frames"],
+            &["_3tched_fs.get_contract", "_3tched_fs.get_protocol"]),
+        canvas_surface("invoke", "grpc.invoke",
+            "Inspect sealed method contracts, request JSON shapes and responses",
+            &["method → filter, request JSON contract and response shape"],
+            &["cognitive.schema_read", "_3tched_fs.get_contract"]),
+        canvas_surface("blobs", "op_blob.sealed",
+            "Inspect sealed plugin blobs, schema hashes, versions, methods and OSCAL categories",
+            &["blob → plugin, schema hash, version and methods"],
+            &["datastore.list_objects", "datastore.get_stats", "oscal_subid_registry.list_by_category"]),
+        canvas_surface("plugins", "plugins.stream",
+            "Inspect active plugins, versions, schema hashes, live state and system graphs",
+            &["plugin → name, version, schema hash and state", "system graphs"],
+            &["datastore.list_objects", "datastore.get_object", "cozo.list_system_graphs"]),
+    ]
 }
 
 // Seal the plugin's read vocabulary, not a second list of CMS operations.
@@ -1725,6 +1852,54 @@ esac
             );
         }
         assert!(validate_config_selector(&serde_json::json!({"-c":["/var/lib/threetched"], "--config-dir":["/var/lib/threetched"]}), root, &spellings).is_err());
+    }
+
+    #[test]
+    fn sealed_dashboard_ui_surfaces_are_unique_design_free_and_well_formed() {
+        let mut names = std::collections::BTreeSet::new();
+        let mut schemas = std::collections::BTreeSet::new();
+        let mut paths = std::collections::BTreeSet::new();
+        let forbidden_ids = [
+            "services", "netmaker", "antigravity-llm", "tched-router-config", "assistant",
+            "dreams", "reflections", "observability", "live-trace",
+        ];
+        let design_tokens = ["css", "style", "color", "font", "layout", "theme", "px", "flexbox"];
+        let surfaces = dashboard_canvas_surfaces();
+        assert_eq!(surfaces.len(), 29);
+        let all: Vec<UiSurface> = [
+            seals_surface(),
+            livelog_surface(),
+            routing_surface(),
+            grants_surface(),
+            desktop_surface(),
+            cms_surface(),
+        ]
+        .into_iter()
+        .chain(surfaces)
+        .collect();
+        for s in &all {
+            assert!(names.insert(s.name.as_str()), "duplicate surface name: {}", s.name);
+            assert!(schemas.insert(s.schema.as_str()), "duplicate surface schema: {}", s.schema);
+            assert!(paths.insert(s.path.as_str()), "duplicate surface path: {}", s.path);
+            assert!(!forbidden_ids.contains(&s.name.as_str()), "retired or placeholder surface sealed: {}", s.name);
+            assert!(s.path.starts_with('/'), "path must start with '/': {}", s.path);
+            if s.path.starts_with("/canvas/") {
+                let p: Value = serde_json::from_str(&s.purpose).expect("valid canvas purpose JSON");
+                assert_eq!(p["canvas"], 1);
+                let goal = p["goal"].as_str().expect("goal string");
+                assert!(!goal.trim().is_empty());
+                let structure = p["structure"].as_array().expect("structure array");
+                assert!(!structure.is_empty());
+                let lower = s.purpose.to_lowercase();
+                for token in design_tokens {
+                    assert!(!lower.contains(token), "visual design token '{token}' in surface {}", s.name);
+                }
+                for r in p["reads"].as_array().expect("reads array") {
+                    let read = r.as_str().expect("read string");
+                    assert!(read.contains('.'), "read must be plugin.method: {read}");
+                }
+            }
+        }
     }
 
     #[test]
