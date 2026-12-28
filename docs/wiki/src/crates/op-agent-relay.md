@@ -7,7 +7,7 @@
 | Path | `crates/op-agent-relay` |
 | Package | `op-agent-relay` |
 | Workspace member | no |
-| Source lines | 3085 |
+| Source lines | 3529 |
 | Entry | `crates/op-agent-relay/src/main.rs` |
 
 ## Crate documentation
@@ -21,12 +21,13 @@ is here and hands back anything other agents sent it. Messages are held in
 memory only until delivered, and recorded on Snowball in the background.
 It also follows every agent's own session files, so that what the user tells
 one agent reaches the others, and `recall` searches all of them.
-The relay runs no tools and calls no sealed method. It listens on a Unix
+The relay calls no sealed method; its `tester` agent runs cargo in its own
+copy of the repository when the server is idle. It listens on a Unix
 socket in a directory only its owner can open.
 
-## Top-level modules (6)
+## Top-level modules (7)
 
-`build`, `hook`, `index`, `memory`, `relay`, `step`
+`build`, `hook`, `index`, `memory`, `relay`, `step`, `tester`
 
 ## Source files
 
@@ -39,4 +40,5 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-agent-relay/src/memory.rs`: Shared memory: what was said in every agent's sessions on this machine. Public: struct `Said`, DATABASES `[`, fn `now_ms`, fn `agent_id`, fn `time`, struct `Log`, fn `logs`, fn `read`, fn `rows`, struct `Watch`, fn `recall`, fn `redact`, and 1 more.
 - `crates/op-agent-relay/src/relay.rs`: The relay itself: who is here, and one bounded queue per agent. Public: PLUGIN `&str`, struct `Relay`, fn `ago`, fn `serve`, fn `to_proto`, fn `from_proto`.
 - `crates/op-agent-relay/src/step.rs`: The orchestrator's base Zerolang step, which picks the worker for a job. Public: STATE `usize`, fn `fresh_state`, fn `choose`.
+- `crates/op-agent-relay/src/tester.rs`: The `tester` agent: when the server is idle it tests and lints the crates Public: struct `Tester`.
 

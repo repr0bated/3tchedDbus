@@ -549,7 +549,7 @@
       "label": "crate",
       "props": {
         "path": "crates/op-agents",
-        "tree": "edf1116dad578c9643cdc14929e94d29525d812d",
+        "tree": "ff9fb47c329b9729e238abebc89cbd6184079a21",
         "description": "Secure agent registry and D-Bus agent implementations for op-dbus-v2",
         "bins": [
           "dbus-agent",
@@ -558,7 +558,7 @@
         ],
         "has_lib": true,
         "rs_files": 155,
-        "loc": 36418,
+        "loc": 36423,
         "tests": 57,
         "unsafe_refs": 0,
         "todo": 2,
@@ -2596,10 +2596,10 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-28T12:48:47Z",
-        "commit": "cbd3da151990f2f774b1e964cbd12a9067920792",
+        "generated_at": "2026-12-28T12:25:00Z",
+        "commit": "952d272f7337d52529de865b35bc2f3288124c1f",
         "worktree_dirty": true,
-        "crates_tree": "488d21e82d2311574a7c3fb87afaf5a9d57a7114",
+        "crates_tree": "62ad18d947492d9ac49188371981ff38dea10fce",
         "runit_tree": "c9eb34ed9016120511f05ca88fc18a7f3a141bf4",
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -3055,7 +3055,7 @@
       "props": {
         "crate": "op-agents",
         "kind": "src",
-        "loc": 912
+        "loc": 917
       }
     },
     {

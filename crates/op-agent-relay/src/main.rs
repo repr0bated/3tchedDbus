@@ -5,7 +5,8 @@
 //! memory only until delivered, and recorded on Snowball in the background.
 //! It also follows every agent's own session files, so that what the user tells
 //! one agent reaches the others, and `recall` searches all of them.
-//! The relay runs no tools and calls no sealed method. It listens on a Unix
+//! The relay calls no sealed method; its `tester` agent runs cargo in its own
+//! copy of the repository when the server is idle. It listens on a Unix
 //! socket in a directory only its owner can open.
 
 mod build;
@@ -14,6 +15,7 @@ mod index;
 mod memory;
 mod relay;
 mod step;
+mod tester;
 
 #[allow(clippy::all)]
 pub mod proto {
@@ -60,6 +62,12 @@ enum Command {
         /// How long no build may run before lint work starts.
         #[arg(long, default_value_t = 600)]
         idle_seconds: u64,
+        /// Test and lint what changed on this checkout's `dev` in idle time.
+        #[arg(long)]
+        test_repo: Option<PathBuf>,
+        /// Where the tester keeps its copy, build target, logs and results.
+        #[arg(long, default_value = "/var/tmp/op-tester")]
+        test_dir: PathBuf,
     },
     /// List the agents that are here and what they are doing.
     Who,
@@ -166,7 +174,13 @@ async fn main() -> Result<()> {
             index_since,
             index_history,
             idle_seconds,
+            test_repo,
+            test_dir,
         } => {
+            if let Some(repo) = test_repo {
+                let (socket, dir) = (args.socket.clone(), test_dir);
+                tokio::spawn(tester::Tester { socket, repo, dir }.run());
+            }
             if let (Some(invoke), Some(since)) = (&snowball, index_since) {
                 let home = std::env::var_os("HOME").context("HOME is not set")?;
                 let since = since.and_time(chrono::NaiveTime::MIN).and_utc();
