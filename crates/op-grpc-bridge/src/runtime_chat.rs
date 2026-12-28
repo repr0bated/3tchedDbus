@@ -66,6 +66,7 @@ impl ChatRuntime {
             conversations.ensure_distinct_from(&shared)?;
             registry.initialize_model_registry_store()?;
             episodes.initialize_chatbot_episode_store()?;
+            episodes.initialize_orchestration_store()?;
             conversations.initialize_chat_response_store()?;
             Ok((registry, episodes, conversations))
         })

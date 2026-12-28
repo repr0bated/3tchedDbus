@@ -4189,8 +4189,10 @@ impl<'a> AgentController<'a> {
             }
         }
         if workstack.result.is_none() && self.thinker(ctx, agent).await.is_some() {
+            // Answering is what the request asks for. A step calls only what is
+            // owned or requested, so without that mark it never thinks.
             facts
-                .offer_operation(THINK.0, THINK.1, "", "", true, false, false)
+                .offer_operation(THINK.0, THINK.1, "", "", true, true, false)
                 .map_err(|e| RuntimeError::before_effect(anyhow::anyhow!(e)))?;
         }
         facts.set_evidence_required(evidence_mask);
