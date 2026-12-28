@@ -1,0 +1,3 @@
+# Two checkouts can each add their own commits to the generated half of the
+# changelog. Keep both sides; scripts/changelog.sh rewrites it after a commit.
+CHANGELOG.md merge=union

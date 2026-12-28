@@ -1,6 +1,6 @@
 #!/bin/sh
-# scripts/docs-refresh.sh — keep the wiki and the crate graph current after
-# every commit on dev (owner, 2026-12-14: "it needs to be automatically
+# scripts/docs-refresh.sh — keep the wiki, the crate graph and the changelog
+# current after every commit on dev (owner, 2026-12-14: "it needs to be automatically
 # updated if any revisions are made"; "anything that's changed needs to be
 # updated in the graph. If there's no graph, none needs to be generated").
 #
@@ -14,11 +14,13 @@
 #   2. regenerates the crate graph (scripts/crate-graph.sh) when crates,
 #      Cargo manifests, deploy/runit or the graph script changed, and only if
 #      docs/crate-graph/crate-graph.json already exists;
-#   3. records any changed generated files as one follow-up commit
+#   3. adds the commit to the generated half of CHANGELOG.md
+#      (scripts/changelog.sh), whatever it changed;
+#   4. records any changed generated files as one follow-up commit
 #      "docs(wiki): refresh generated pages for <sha>" on dev, built from a
 #      detached worktree and fast-forwarded onto dev when Git can preserve
 #      the developer's index and working files;
-#   4. rebuilds the HTML book (mdbook build) into docs/wiki/build/ (ignored).
+#   5. rebuilds the HTML book (mdbook build) into docs/wiki/build/ (ignored).
 # Log: .git/docs-refresh.log. Off switch: DOCS_REFRESH=0 in the environment.
 #
 # Scope: this is the repository's file graph. The live Cozo system graph
@@ -59,7 +61,7 @@ echo "$(ts) start $short"
 changed=$(git diff-tree --no-commit-id --name-only -r --root "$sha")
 wiki_re='^(crates/|Cargo\.toml$|Cargo\.lock$|\.kiro/specs/|docs/wiki/(gen\.sh|SUMMARY\.in\.md)$|[A-Z_-]+\.md$)'
 graph_re='^(crates/|deploy/runit/|Cargo\.toml$|Cargo\.lock$|scripts/crate-graph\.sh$)'
-gen_paths='docs/wiki/src/crates docs/wiki/src/specs docs/wiki/src/SUMMARY.md docs/wiki/src/library/repo docs/crate-graph/crate-graph.cozo docs/crate-graph/crate-graph.json'
+gen_paths='docs/wiki/src/crates docs/wiki/src/specs docs/wiki/src/SUMMARY.md docs/wiki/src/library/repo docs/crate-graph/crate-graph.cozo docs/crate-graph/crate-graph.json CHANGELOG.md'
 
 # Pulled commits do not run the hook, so also renew a graph that is out of date.
 graph_stale=0
@@ -67,7 +69,7 @@ if [ -f docs/crate-graph/crate-graph.json ] && ! bash scripts/crate-graph.sh --c
     graph_stale=1
 fi
 
-if [ "$graph_stale" = 1 ] || echo "$changed" | grep -Eq "$wiki_re|$graph_re"; then
+if [ "$graph_stale" = 1 ] || [ -f CHANGELOG.md ] || echo "$changed" | grep -Eq "$wiki_re|$graph_re"; then
     base=$(git rev-parse refs/heads/dev)
     git merge-base --is-ancestor "$sha" "$base" || exit 0
     scratch=$(mktemp -d)
@@ -82,6 +84,11 @@ if [ "$graph_stale" = 1 ] || echo "$changed" | grep -Eq "$wiki_re|$graph_re"; th
     if [ -f docs/crate-graph/crate-graph.json ] && { [ "$graph_stale" = 1 ] || echo "$changed" | grep -Eq "$graph_re"; }; then
         CARGO_NET_OFFLINE=true bash scripts/crate-graph.sh docs/crate-graph
         echo "$(ts) crate graph regenerated"
+    fi
+    if [ -f CHANGELOG.md ]; then
+        sh scripts/changelog.sh \
+            && echo "$(ts) changelog regenerated" \
+            || echo "$(ts) changelog FAILED (run: sh scripts/changelog.sh)"
     fi
     # All staged bytes come from the committed snapshot or its generators.
     # shellcheck disable=SC2086
