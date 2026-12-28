@@ -38,6 +38,8 @@ pub struct ChatCanvasProfile {
     pub id: String,
     pub evidence: ChatCanvasEvidence,
     pub components: Vec<ComponentDecl>,
+    // A persisted static profile predates actions. Never infer any grants.
+    #[serde(default)]
     pub actions: Vec<ActionDecl>,
     /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":600,"context":"application_component","ip":[20,990],"pii":[10,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"0967af24f01e83f64dff12bb3b53e9d2048c8cb4350930b0ef9a90655d9d6304","st":[62,920,3],"unstructured":"no","semantic_type_hint":"size"} */ /// Largest serialized canvas.
     pub max_bytes: u64,
