@@ -6,29 +6,29 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 
 | Crate | Member | Lines | Description |
 |---|---|---:|---|
-| [_3tched-fs](_3tched-fs.md) | yes | 23453 | Schema-driven FUSE projection over authoritative typed OP-DBUS blobs |
+| [_3tched-fs](_3tched-fs.md) | yes | 23463 | Schema-driven FUSE projection over authoritative typed OP-DBUS blobs |
 | [ai-sdk](ai-sdk.md) | yes | 1711 | Rust port of the Vercel AI SDK (`ai` v7) UI message stream: UIMessageChunk wire types, a stream writer, and the reader that folds chunks int |
 | [cozo-ublk](cozo-ublk.md) | yes | 947 | (no description in Cargo.toml) |
-| [op-agent-relay](op-agent-relay.md) | no | 3613 | Local gRPC messages, presence and build turns for the coding agents on this machine |
+| [op-agent-relay](op-agent-relay.md) | no | 3619 | Local gRPC messages, presence and build turns for the coding agents on this machine |
 | [op-agents](op-agents.md) | yes | 36423 | Secure agent registry and D-Bus agent implementations for op-dbus-v2 |
 | [op-assistant-grpc](op-assistant-grpc.md) | yes | 2962 | gRPC gateway for Malkovich integration with D-Bus first transport and RPC fallback |
-| [op-blob](op-blob.md) | yes | 4335 | Schema-driven plugin object blobs: schemars struct -> PluginSchema (single source of truth) -> sealed zero-copy blob (schema + D-Bus/gRPC id |
+| [op-blob](op-blob.md) | yes | 4369 | Schema-driven plugin object blobs: schemars struct -> PluginSchema (single source of truth) -> sealed zero-copy blob (schema + D-Bus/gRPC id |
 | [op-cache](op-cache.md) | yes | 11833 | BTRFS-based caching with NUMA awareness and gRPC services |
 | [op-chat-interface](op-chat-interface.md) | yes | 1532 | Container chat Chat_Route (Rust). Headless chat-route binary woken by op-chat-responder; browser UI stays in 3tched.com. |
 | [op-chat-responder](op-chat-responder.md) | yes | 796 | Out-of-band chat responder service for OP-DBUS chatbot |
 | [op-chat](op-chat.md) | yes | 21676 | Chat functionality and LLM integration for op-dbus-v2 |
-| [op-cognitive](op-cognitive.md) | yes | 12726 | (no description in Cargo.toml) |
+| [op-cognitive](op-cognitive.md) | yes | 12727 | (no description in Cargo.toml) |
 | [op-compliance](op-compliance.md) | yes | 324 | (no description in Cargo.toml) |
-| [op-container](op-container.md) | yes | 2110 | Container storage: new Incus containers as writable CoW snapshots of the shared read-only seed |
+| [op-container](op-container.md) | yes | 2118 | Container storage: new Incus containers as writable CoW snapshots of the shared read-only seed |
 | [op-core](op-core.md) | yes | 5147 | Core types and utilities for op-dbus-v2 |
-| [op-cozo-store](op-cozo-store.md) | yes | 31444 | (no description in Cargo.toml) |
+| [op-cozo-store](op-cozo-store.md) | yes | 31553 | (no description in Cargo.toml) |
 | [op-dbus-cli](op-dbus-cli.md) | yes | 3341 | CLI tool for introspecting the org.opdbus.v1.plugins D-Bus tree |
 | [op-dbus-model](op-dbus-model.md) | yes | 113 | (no description in Cargo.toml) |
 | [op-deployment](op-deployment.md) | yes | 8613 | Container and image deployment management |
 | [op-dynamic-loader](op-dynamic-loader.md) | yes | 409 | Dynamic Tool Loading Enhancement - Complements existing MCP tool loading with intelligent caching and execution tracking |
 | [op-execution-tracker](op-execution-tracker.md) | yes | 959 | Scoped receipt-linked execution control records and core-proof materialization |
 | [op-gateway](op-gateway.md) | yes | 1877 | MCP Gateway with WireGuard authentication and smart routing |
-| [op-grpc-bridge](op-grpc-bridge.md) | yes | 205681 | Bidirectional D-Bus <-> gRPC bridge with event chain integration |
+| [op-grpc-bridge](op-grpc-bridge.md) | yes | 205823 | Bidirectional D-Bus <-> gRPC bridge with event chain integration |
 | [op-http](op-http.md) | yes | 1040 | Central HTTP/TLS server for all op-dbus modules |
 | [op-identity](op-identity.md) | yes | 8371 | (no description in Cargo.toml) |
 | [op-inspector](op-inspector.md) | yes | 2342 | Inspector Gadget - Universal object inspector with AI gap-filling and Proxmox introspection |
@@ -46,7 +46,7 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 | [op-runit-systemctl](op-runit-systemctl.md) | yes | 1186 | D-Bus service for systemctl-to-runit command mapping on Artix Linux |
 | [op-services](op-services.md) | yes | 1429 | System-wide runit service manager |
 | [op-snowball](op-snowball.md) | yes | 5241 | Streaming snowball ledger; timing, vectors, and state are ordinary directories |
-| [op-state-store](op-state-store.md) | yes | 10891 | MCP Execution State Store - Persistent job ledger and state tracking |
+| [op-state-store](op-state-store.md) | yes | 11135 | MCP Execution State Store - Persistent job ledger and state tracking |
 | [op-state](op-state.md) | yes | 2034 | State management system with plugin infrastructure, crypto, and schema validation |
 | [op-tools](op-tools.md) | yes | 11870 | Tool registry and execution for op-dbus-v2 |
 | [op-tunnel-mux](op-tunnel-mux.md) | yes | 656 | Door tunnel: host door spliced into the door-owning container over a shared socket |

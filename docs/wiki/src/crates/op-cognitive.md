@@ -7,7 +7,7 @@
 | Path | `crates/op-cognitive` |
 | Package | `op-cognitive` |
 | Workspace member | yes |
-| Source lines | 12726 |
+| Source lines | 12727 |
 | Entry | `crates/op-cognitive/src/lib.rs` |
 
 ## Crate documentation
