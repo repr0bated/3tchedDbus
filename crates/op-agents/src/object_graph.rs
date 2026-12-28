@@ -593,7 +593,7 @@ fn field_contract(field_type: &op_state_store::FieldType) -> Value {
             value
         }
         T::Map(inner) => json!({"type": "object", "additionalProperties": field_contract(inner)}),
-        T::JsonSchema(schema) => schema.as_ref().clone(),
+        T::JsonSchema(schema) => serde_json::to_value(schema.as_ref()).unwrap_or(Value::Null),
         T::Enum(values) => json!({"type": "string", "enum": values}),
         T::OneOf(branches) => {
             json!({"oneOf": branches.iter().map(field_contract).collect::<Vec<_>>()})
