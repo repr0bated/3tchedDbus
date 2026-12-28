@@ -39,6 +39,13 @@ if ((apply)) && [[ -z ${OP_BUILD_TURN:-} ]] && op-agent-relay who >/dev/null 2>&
         --from "${OP_AGENT_ID:-release-$$}" -- "$repo/dev-release.sh" "${given[@]}"
 fi
 
+# The bridge carries the crate graph of the source it is built from: finish a
+# refresh that is still running, or make one, before anything is compared.
+if ((apply)) && ! bash scripts/crate-graph.sh --check; then
+    sh scripts/docs-refresh.sh "$(git rev-parse HEAD)" >>"$(git rev-parse --absolute-git-dir)/docs-refresh.log" 2>&1 || true
+    bash scripts/crate-graph.sh --check || echo "warning: the crate graph is out of date; see .git/docs-refresh.log" >&2
+fi
+
 if live_commit=$(sudo -n jq -er '.live.commit' "$state"); then
     since=${since:-$live_commit}
     git merge-base --is-ancestor "$since" "$live_commit" ||

@@ -61,7 +61,13 @@ wiki_re='^(crates/|Cargo\.toml$|Cargo\.lock$|\.kiro/specs/|docs/wiki/(gen\.sh|SU
 graph_re='^(crates/|deploy/runit/|Cargo\.toml$|Cargo\.lock$|scripts/crate-graph\.sh$)'
 gen_paths='docs/wiki/src/crates docs/wiki/src/specs docs/wiki/src/SUMMARY.md docs/wiki/src/library/repo docs/crate-graph/crate-graph.cozo docs/crate-graph/crate-graph.json'
 
-if echo "$changed" | grep -Eq "$wiki_re|$graph_re"; then
+# Pulled commits do not run the hook, so also renew a graph that is out of date.
+graph_stale=0
+if [ -f docs/crate-graph/crate-graph.json ] && ! bash scripts/crate-graph.sh --check; then
+    graph_stale=1
+fi
+
+if [ "$graph_stale" = 1 ] || echo "$changed" | grep -Eq "$wiki_re|$graph_re"; then
     base=$(git rev-parse refs/heads/dev)
     git merge-base --is-ancestor "$sha" "$base" || exit 0
     scratch=$(mktemp -d)
@@ -73,7 +79,7 @@ if echo "$changed" | grep -Eq "$wiki_re|$graph_re"; then
         sh docs/wiki/gen.sh
         echo "$(ts) wiki pages regenerated"
     fi
-    if [ -f docs/crate-graph/crate-graph.json ] && echo "$changed" | grep -Eq "$graph_re"; then
+    if [ -f docs/crate-graph/crate-graph.json ] && { [ "$graph_stale" = 1 ] || echo "$changed" | grep -Eq "$graph_re"; }; then
         CARGO_NET_OFFLINE=true bash scripts/crate-graph.sh docs/crate-graph
         echo "$(ts) crate graph regenerated"
     fi

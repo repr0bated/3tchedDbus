@@ -12,6 +12,7 @@
 #                                 runs_bin                                        runit_service -> bin
 #
 # Usage: scripts/crate-graph.sh [out-dir]   (default docs/crate-graph)
+#        scripts/crate-graph.sh --check     fails when the graph is out of date
 # scripts/docs-refresh.sh (from .githooks/post-commit) runs this in the background
 # after a dev commit that changes crates, manifests or deploy/runit.
 # The legacy .cozo export is additive; do not use it to refresh a live graph.
@@ -20,6 +21,16 @@
 # Offline verification: cargo run -p op-cozo-store --example load_crate_graph -- SNAPSHOT.json
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
+# What the graph is built from. --check says whether the committed one is current.
+crates_tree=$(git rev-parse HEAD:crates) runit_tree=$(git rev-parse HEAD:deploy/runit)
+if [ "${1:-}" = --check ]; then
+  jq -e --arg c "$crates_tree" --arg r "$runit_tree" \
+    'any(.nodes[]; .label == "meta" and .props.crates_tree == $c and .props.runit_tree == $r)' \
+    docs/crate-graph/crate-graph.json >/dev/null
+  exit
+fi
+# The default toolchain of this host can lack cargo; use the workspace's own.
+cargo --version >/dev/null 2>&1 || export RUSTUP_TOOLCHAIN=1.97.1-x86_64-unknown-linux-gnu
 OUT="${1:-docs/crate-graph}"
 mkdir -p "$OUT"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
@@ -52,7 +63,8 @@ jq -r '.packages[] | [.name, (.manifest_path | rtrimstr("/Cargo.toml")), (.descr
     node "crate:$name" crate "$(jq -cn --arg p "$rel" --arg d "$desc" --arg b "$bins" \
         --argjson files "$files" --argjson loc "$loc" --argjson tests "$tests" \
         --argjson unsafe "$unsafe" --argjson todo "$todo" --argjson unwrap "$unwrap" --argjson lib "$haslib" \
-        '{path:$p, description:$d, bins:($b|split(",")|map(select(.!=""))), has_lib:($lib>0),
+        --arg tree "$(git rev-parse "HEAD:$rel" 2>/dev/null || true)" \
+        '{path:$p, tree:$tree, description:$d, bins:($b|split(",")|map(select(.!=""))), has_lib:($lib>0),
           rs_files:$files, loc:$loc, tests:$tests, unsafe_refs:$unsafe, todo:$todo, unwrap_expect:$unwrap}')"
     # binaries
     for b in ${bins//,/ }; do
@@ -140,7 +152,7 @@ for run in deploy/runit/*/run; do
   if grep -qx "$svc" <<<"$retired"; then rt=true; fi
   for b in $bins; do
     if grep -vE 'wait-ready|runit-ready-signal|^\s*#' "$run" | grep -E "(exec|chpst|/usr/local/bin/|/opt/op-dbus/|target/release/)[^#]*(^|[[:space:]/\"'])$b([[:space:]\"']|$)" >/dev/null 2>&1; then
-      node "runit:$svc" runit_service "$(jq -cn --arg r "$run" --argjson e "$en" --argjson t "$rt" '{run:$r, enabled:$e, retired:$t}')"
+      node "runit:$svc" runit_service "$(jq -cn --arg r "$run" --argjson e "$en" --argjson t "$rt" --arg d "$(git rev-parse "HEAD:$run" 2>/dev/null || true)" '{run:$r, enabled:$e, retired:$t, tree:$d}')"
       edge "runit:$svc" runs_bin "bin:$b"
     fi
   done
@@ -150,8 +162,8 @@ done
 worktree_dirty=false
 [ -z "$(git status --porcelain --untracked-files=normal)" ] || worktree_dirty=true
 node "meta:crate-graph" meta "$(jq -cn --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg c "$(git rev-parse HEAD)" \
-  --argjson dirty "$worktree_dirty" \
-  '{generated_at:$t, commit:$c, worktree_dirty:$dirty, generator:"scripts/crate-graph.sh", relations:["graph_node","graph_edge"]}')"
+  --argjson dirty "$worktree_dirty" --arg ct "$crates_tree" --arg rt "$runit_tree" \
+  '{generated_at:$t, commit:$c, worktree_dirty:$dirty, crates_tree:$ct, runit_tree:$rt, generator:"scripts/crate-graph.sh", relations:["graph_node","graph_edge"]}')"
 
 # ---------- emit -------------------------------------------------------------
 sort -u "$NODES" > "$TMP/nodes.u"; sort -u "$EDGES" > "$TMP/edges.u"

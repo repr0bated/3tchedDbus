@@ -11,7 +11,7 @@ SOURCE_MOUNT=/opt/op-build.src
 # adapter's root-executed unit/lifecycle declaration staged into the release.
 # Any directory named target or target-* (any depth) and .git are excluded.
 SOURCE_REQUIRED_INPUTS=(Cargo.toml Cargo.lock crates)
-SOURCE_OPTIONAL_INPUTS=(vendor .cargo rust-toolchain rust-toolchain.toml
+SOURCE_OPTIONAL_INPUTS=(vendor docs/crate-graph/crate-graph.json .cargo rust-toolchain rust-toolchain.toml
     .kiro/specs/chat-canvas-ui/current-design.md
     schemas/json-render/generator-reference-corpus.manifest.json
     dev-release.sh deploy/lib/golden/golden.sh deploy/lib/golden/build-receipt.sh
@@ -76,7 +76,7 @@ release_changed_packages() {
                      ($dir != "" and startswith($dir)) or
                      ($name == "op-web" and . == "certs/op-dbus-ca.crt") or
                      ($name == "op-cognitive" and . == "schemas/json-render/generator-reference-corpus.manifest.json") or
-                     ($name == "op-grpc-bridge" and (. == ".kiro/specs/chat-canvas-ui/current-design.md" or
+                     ($name == "op-grpc-bridge" and (. == ".kiro/specs/chat-canvas-ui/current-design.md" or . == "docs/crate-graph/crate-graph.json" or
                        startswith("deploy/pam/") or startswith("deploy/polkit/") or . == "deploy/lib/golden/plugin-bus-stage.sh")) or
                      ($name == "op-plugins" and (. == "deploy/config/model-providers.toml" or
                        startswith("deploy/config/threetched-skills/default/") or
