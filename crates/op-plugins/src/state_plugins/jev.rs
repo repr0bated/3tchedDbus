@@ -81,7 +81,16 @@ pub fn prepare_build_contract() {
 }
 
 pub async fn dispatch(method: &str, value: &Value, source: &SdkCliState) -> Result<Value> {
-    let judgment = super::sdk_cli::dispatch(method, value, source, &KIND).await?;
+    let mut judgment = super::sdk_cli::dispatch(method, value, source, &KIND).await?;
+    if let Some(assets) = value.get("assets").and_then(Value::as_object).filter(|a| !a.is_empty()) {
+        // Older binaries silently dropped images. Never accept text-only scores
+        // for an image request or expose internal transport fields to callers.
+        let sent = judgment.as_object_mut().and_then(|output| output.remove("assets_sent"));
+        anyhow::ensure!(
+            sent.as_ref().and_then(Value::as_u64) == Some(assets.len() as u64),
+            "pinned Jev client did not confirm image submission; discard visual scores"
+        );
+    }
     anyhow::ensure!(
         judgment
             .get("model")
