@@ -3,6 +3,7 @@
 //! This module performs no I/O. State must already have passed both the private
 //! state boundary and the sealed schema's public-state policy. Even then, only
 //! explicitly selected infrastructure fields are retained here.
+use crate::source_graph::SOURCE_GRAPH;
 use op_cozo_store::{
     GraphAssertion, GraphEdge, GraphEvidence, GraphNode, GraphProvenance, GraphSnapshot,
 };
@@ -130,11 +131,15 @@ pub fn project_system_graph(
         }
     }
     graph.source_declarations(plugins);
+    if let Some(commit) = graph.source_components() {
+        provenance.source_commit = commit;
+    }
     graph.resolve_container_references();
     provenance.coverage.extend([
         "sealed_plugin_methods_capabilities_taxonomy".into(),
         "allowlisted_public_infrastructure_state".into(),
         "source_declared_subsystems_separate_from_observations".into(),
+        "crates_source_files_and_services_of_the_build_commit".into(),
     ]);
     provenance.limitations.extend(graph.limitations);
     provenance.coverage.sort();
@@ -769,6 +774,31 @@ impl Projection {
                 );
             }
         }
+    }
+
+    /// Crates, source files and services, under the same ids as the plugins they
+    /// define. A plugin that source declares and the catalog lacks is left out:
+    /// only the sealed catalog says that a plugin exists. Returns the commit.
+    fn source_components(&mut self) -> Option<String> {
+        let mut commit = None;
+        for node in &SOURCE_GRAPH.nodes {
+            match node.label.as_str() {
+                "meta" => commit = node.props["commit"].as_str().map(str::to_owned),
+                "plugin" => {}
+                kind => {
+                    let mut attributes = node.props.clone();
+                    attributes["authority"] = json!("source_declaration");
+                    self.node(&node.id, kind, &node.id, attributes);
+                }
+            }
+        }
+        for edge in &SOURCE_GRAPH.edges {
+            if self.nodes.contains_key(&edge.src) && self.nodes.contains_key(&edge.dst) {
+                let evidence = declared("scripts/crate-graph.sh", "source_graph");
+                self.edge(&edge.src, &edge.rel, &edge.dst, evidence);
+            }
+        }
+        commit
     }
 
     fn source_declarations(&mut self, plugins: &BTreeMap<String, GraphPluginProjection>) {

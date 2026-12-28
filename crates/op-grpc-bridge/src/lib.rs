@@ -158,6 +158,7 @@ pub mod service;
 pub mod sid1_checks;
 #[allow(dead_code)] // The reader is not mounted until request admission is wired.
 pub(crate) mod state_reader;
+pub(crate) mod source_graph;
 #[path = "system_graph_auto.rs"]
 pub(crate) mod system_graph_auto;
 #[path = "task_elevation.rs"]
