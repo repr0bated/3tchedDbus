@@ -783,6 +783,9 @@ impl PersistentCore {
             "45ef22872d59ac4c3eee65d4a4b5db6b95d6cec58d050ccb4f87d087c4fb9292";
         const JSON_RENDER_CANVAS_CONTRACT: &str =
             "d40a31c264212f14ff71499e7884df21bc4c8a2a4a6460f30df2a48621e199c3";
+        // Only the read-only UI authoring instructions changed.
+        const JSON_RENDER_AUTHORING_CONTRACT: &str =
+            "3ac1c21554e7269658411df12260bb09d66084de2318d6263e88dc141bf66017";
         const THREETCHED_CANVAS_CONTRACT: &str =
             "8351d1c52c370ddcf8a3ef4319b8637b4d366c222e8ca004585622d574f28d95";
         const WORKFLOWS_TASKS_CONTRACT: &str =
@@ -874,8 +877,10 @@ impl PersistentCore {
                         | "21c39a3db296eee76a3db72d3945c07b92cb04e82d9632b497db0d438a32ad6f"))
                 || (persisted_projection
                     && plugin_id == "json_render"
-                    && contract == JSON_RENDER_CANVAS_CONTRACT
-                    && matches!(expected, JSON_RENDER_STATIC_CONTRACT
+                    && contract == JSON_RENDER_AUTHORING_CONTRACT
+                    && matches!(expected, JSON_RENDER_CANVAS_CONTRACT
+                        | "669ab9be0b504de9cac471d777a8f488cc2d01eae63c259a3cdd1b2559788700"
+                        | JSON_RENDER_STATIC_CONTRACT
                         | "4e3843c873a5567904e8a05a8f560d59b256774f5756f565ff4f0100ac9d3c87"))
                 || (persisted_projection
                     && plugin_id == "threetched"
