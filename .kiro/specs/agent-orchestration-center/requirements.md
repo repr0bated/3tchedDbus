@@ -6,7 +6,7 @@
 
 **The agent is the thing this specification is about** (owner, 2026-12-27: "should be agent centric, especially when it comes to dynamically creating specialist agents for components"). An agent lasts. It owns a component of the system, knows it, keeps its own state, decides its own next step in Zerolang, and improves that code itself. Requests and events come to agents. Runs, tasks, operations and receipts are the record of what agents did.
 
-Part 1 (A1 to A9) says what agents are and do. Part 2 (R1 to R19) says what they stand on: ingress, delegation, admission, the ledger, the tracker, workflows and checks. Part 3 lists the steps a person still takes and the answers the owner has not given.
+Part 1 (A1 to A12) says what agents are and do. Part 2 (R1 to R19) says what they stand on: ingress, delegation, admission, the ledger, the tracker, workflows and checks. Part 3 lists the steps a person still takes and the answers the owner has not given.
 
 Implementation was authorized on 2026-11-19 and is partly in `dev`. Source, tests and deployment are three separate claims, and this document proves none of them. No checks run before deployment; the owner runs tests, and the tasks list the suggested ones. The specification itself changes no live grant, credential, container, seal or service.
 
@@ -144,6 +144,21 @@ Asked for by the owner on 2026-12-28. The chatbot already asks `cognitive.agent_
 5. IF a review fails or is not settled, THEN the last approved advice SHALL stay, and the failure SHALL be visible to the owner. It SHALL NOT look like a review that found nothing.
 6. IF no agent owns the asked specialty, THEN `cognitive` SHALL say so. It SHALL NOT hand a design question to `researcher`.
 7. THE agent's results SHALL be measured by what followed: whether the drawing passed its checks, needed repair, and was kept or changed by the user.
+
+## A11 — The old features, carried by Zerolang
+
+Asked for by the owner on 2026-12-28. The full list, with the source of each feature, is in [old-features.md](old-features.md).
+
+1. THE center SHALL carry every feature of the old orchestration code, or name it there as not brought back, with the reason.
+2. WHERE an old feature decides something, THE decision SHALL be made in Zerolang: in an agent's step, the lead choice or the chatbot's plan. The old fixed value SHALL be the first version's value, and it improves under A6.
+3. WHERE an old feature does or protects something, IT SHALL stay in the host. No version of a step can loosen it.
+4. THE center SHALL NOT bring back an old scheduler, pool or registry beside the agents.
+5. EVERY carried feature SHALL have a test case, so that an improved version cannot lose it unnoticed.
+6. WHEN a feature is carried and no caller is left, THE old file SHALL be removed.
+
+## A12 — The chatbot learns too
+
+Asked for by the owner on 2026-12-28: "yes add chatbot in all ways". The chatbot keeps its own thinking and authority (R2.3). A Zerolang routine chooses what it is given, whom it may ask and what happens after a failed drawing, and improves under A6. It never touches the model, an answer, a grant or a personal turn. See [chatbot-agent.md](chatbot-agent.md).
 
 # Part 2 — What agents stand on
 
