@@ -304,6 +304,15 @@ another. Workspace-wide builds, checks or tests require an explicit workspace
 request. The native target remains `x86_64-unknown-linux-gnu`; do not install
 binaries or restart services as part of a Cargo run.
 
+**Coordinated builds (owner, 2026-12-27).** On antix1 all agents share one build
+line, kept by the local agent relay (`crates/op-agent-relay`, its own Cargo
+workspace so that no release ships it). Run Cargo as
+`op-agent-relay build --from <agent id> -- <command>`; `./dev-release.sh --apply`
+joins the line by itself. A release is refused while its tree lacks commits on
+`origin/dev`. Lint work never delays a build: run it as
+`op-agent-relay build --lint …`, which waits for ten idle minutes and stops with
+exit 75 when a build arrives. `op-agent-relay who` lists agents and the line.
+
 ```bash
 cargo build --workspace
 cargo check -p <crate>

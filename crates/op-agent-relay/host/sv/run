@@ -1,0 +1,10 @@
+#!/bin/sh
+# gRPC messages and presence between the coding agents on this machine.
+# Runs as jeremy; the socket directory is private to that account.
+exec 2>&1
+set -eu
+install -d -m 0700 -o jeremy -g jeremy /run/op-agent-relay
+exec /usr/bin/setpriv --reuid=jeremy --regid=jeremy --init-groups /usr/bin/env -i \
+  HOME=/home/jeremy USER=jeremy LOGNAME=jeremy LANG=C.UTF-8 PATH=/home/jeremy/.local/bin:/usr/local/bin:/usr/bin:/bin \
+  /home/jeremy/.local/bin/op-agent-relay serve \
+  --snowball /srv/git/3tchedDbus/deploy/scripts/3tchedfs-invoke.sh
