@@ -12,7 +12,7 @@ use op_plugins::state_plugins::{
         UiAccessContext, UiEmptyInput, UiWorkspaceMethods, UiWorkspaceOutput, UiWorkspaceRecovery,
     },
     json_render::{
-        GeneratorContext, GeneratorUpdate, JsonRenderState, canvas_profile::PinnedCanvasValidator, methods::JsonRenderMethods,
+        CanvasSurface, GeneratorContext, GeneratorRead, GeneratorUpdate, JsonRenderState, canvas_profile::PinnedCanvasValidator, methods::JsonRenderMethods,
     },
     oscal_field_classification::{AssessFieldsInput, FieldSource, FieldSourcePin},
     oscal_subid_registry_methods::{
@@ -291,6 +291,77 @@ pub(crate) fn domain_error(error: anyhow::Error, mutation: bool) -> RuntimeError
     }
 }
 
+/// Project content contracts inside the receipted generator read. The shell's
+/// private controls, paths and raw purpose documents never go to the model.
+async fn canvas_surfaces(ctx: &BackendContext<'_>) -> Result<Vec<CanvasSurface>> {
+    use op_plugins::state_plugins::threetched::{PICKER_OPTIONS, PLUGIN_NAME};
+    use crate::sealed_schema_reader::read_manifest_pinned_schema_document;
+    use std::collections::BTreeMap;
+    use simd_json::prelude::{ValueAsContainer, ValueAsScalar};
+
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Purpose {
+        canvas: u8,
+        goal: String,
+        structure: Vec<String>,
+        reads: Vec<String>,
+    }
+
+    let grants = ctx.runtime.current_grants(ctx.caller).await?;
+    let (pinned, picker) = ctx.runtime.pinned_method_document(PLUGIN_NAME, PICKER_OPTIONS)?;
+    if !picker.required_capability.as_ref().is_some_and(|cap| grants.contains(cap)) {
+        return Ok(Vec::new());
+    }
+    let subsidiary = crate::runtime::subsidiary::resolve(ctx).await?.is_some();
+    let Some(rows) = pinned.schema.fields.get("ui_surfaces").and_then(|f| f.default.as_ref())
+        .and_then(|value| value.as_array()) else { return Ok(Vec::new()) };
+    let mut schemas = BTreeMap::new();
+    let mut surfaces = Vec::new();
+    for row in rows {
+        let (Some(name), Some(schema), Some(body)) = (row["name"].as_str(), row["schema"].as_str(), row["purpose"].as_str()) else { continue };
+        let purpose = match serde_json::from_str::<Purpose>(body) {
+            Ok(p) if p.canvas == 1 => p,
+            // Existing host controls are stricter contracts, not canvas purposes.
+            // Extract only their content roles and named reads, never mutations.
+            _ => {
+                let Ok(p) = serde_json::from_str::<Value>(body) else { continue };
+                let keys: &[&str] = match schema {
+                    "elevation.grants" if p["grants"] == 1 => &["inspect"],
+                    "routing.panel" if p["routing"] == 1 => &["decisions", "tags", "policies"],
+                    "snowball.seals" if p["seals"] == 1 => &["list"],
+                    _ => continue,
+                };
+                Purpose {
+                    canvas: 1, goal: name.into(),
+                    structure: p["entries"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
+                    reads: keys.iter().filter_map(|&key| p[key].as_str()).map(str::to_owned).collect(),
+                }
+            }
+        };
+        let mut reads = Vec::new();
+        for read in purpose.reads {
+            let Some((plugin, method)) = read.split_once('.') else { continue };
+            if crate::identity_mcp::excluded(plugin, method) { continue; }
+            // Read only plugins named in the sealed contracts, once per request.
+            let document = schemas.entry(plugin.to_owned()).or_insert_with(|| {
+                let expected = ctx.runtime.catalog().plugin(plugin)?;
+                let doc = read_manifest_pinned_schema_document(ctx.runtime.catalog_dir(), plugin).ok()?;
+                (doc.schema_hash == expected.schema_hash).then_some(doc.schema)
+            });
+            let Some(document) = document.as_ref() else { continue };
+            let Some(decl) = document.methods.get(method) else { continue };
+            let Some(cap) = &decl.required_capability else { continue };
+            if decl.side_effect == SideEffect::Read && grants.contains(cap)
+                && (!subsidiary || document.purpose.subsidiary.get(cap) == Some(&true)) {
+                reads.push(read);
+            }
+        }
+        surfaces.push(CanvasSurface { name: name.into(), schema: schema.into(), goal: purpose.goal, structure: purpose.structure, reads });
+    }
+    Ok(surfaces)
+}
+
 /// This runs only inside an admitted json_render operation. Read the committed
 /// blob on every invocation, not the schema seed or a process snapshot.
 fn generator_context() -> Result<GeneratorContext> {
@@ -417,7 +488,14 @@ pub(crate) async fn dispatch(
                 if crate::identity_binding::control_plane_chatbot_session_id().as_deref() != Some(ctx.caller.session_id.as_str()) {
                     current.metrics = Default::default();
                 }
-                return Ok(outcome(serde_json::to_value(current)?, BackendStateUpdate::Unchanged, StateScope::Public));
+                let surfaces = if args["include_surfaces"] == true {
+                    canvas_surfaces(ctx).await.unwrap_or_else(|error| {
+                        tracing::warn!(%error, "surface metadata unavailable; design from intent");
+                        Vec::new()
+                    })
+                } else { Vec::new() };
+                let read = GeneratorRead { context: current, surfaces };
+                return Ok(outcome(serde_json::to_value(read)?, BackendStateUpdate::Unchanged, private_scope(ctx)));
             }
             if method == "set_generator_context" { return write_generator_context(ctx, args); }
             let result =

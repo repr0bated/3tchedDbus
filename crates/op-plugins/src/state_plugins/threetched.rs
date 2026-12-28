@@ -212,7 +212,42 @@ fn picker_surfaces(config: &Value) -> Result<Vec<UiSurface>> {
         livelog_surface(),
         routing_surface(),
         grants_surface(),
+        canvas_surface("cms.generator", "cms.blueprint",
+            "Generate a CMS from a cited business blueprint; distinguish design from human approval",
+            &["source → blueprint revision and review status", "content types → fields, kinds, requiredness, visibility, choices, references"],
+            &["cms.list_businesses", "cms.get_business"]),
+        canvas_surface("cms.site", "cms.site",
+            "Work with a generated CMS using the selected site's actual definition",
+            &["site → blueprint revision → content types → typed fields and visibility", "entries → revisions and editorial status; published content is separate from drafts"],
+            &["cms.list_sites", "cms.get_site", "cms.list_entries", "cms.get_entry", "cms.list_entry_versions", "cms.get_published_entry"]),
+        canvas_surface("workflows", "workflows.definition",
+            "Understand a workflow and trace a run to its definition",
+            &["workflow → nodes, inputs, outputs and edges", "runs → node activity and checkpoints"],
+            &["workflows.list_workflows", "workflows.get_workflow", "workflows.list_workflow_runs", "workflows.get_workflow_run", "workflows.list_pending_checkpoints"]),
+        canvas_surface("schedules", "cron.jobs",
+            "Inspect scheduled jobs and distinguish configuration from execution history",
+            &["job → schedule and enabled state", "runs → last run and outcome"],
+            &["cron.list_jobs", "cron.get_job", "cron.get_history"]),
+        canvas_surface("data.inventory", "datastore.objects",
+            "Understand which workspace objects are observable in a snapshot",
+            &["snapshot → plugin objects", "distinguish present, withheld and unobserved; size in bytes"],
+            &["datastore.get_stats", "datastore.list_objects", "datastore.get_object"]),
+        canvas_surface("models", "model_registry.models",
+            "Compare available providers and models without changing the selection",
+            &["provider → available models and their capabilities"],
+            &["model_registry.list_providers", "model_registry.list_models"]),
     ])
+}
+
+/// Subject contracts, not routes to pages. Chat owns every layout and decides
+/// whether to use the contract at all. No records, markup or action bodies.
+fn canvas_surface(name: &str, schema: &str, goal: &str, structure: &[&str], reads: &[&str]) -> UiSurface {
+    UiSurface {
+        path: format!("/canvas/{name}"),
+        name: name.into(),
+        schema: schema.into(),
+        purpose: serde_json::json!({"canvas": 1, "goal": goal, "structure": structure, "reads": reads}).to_string(),
+    }
 }
 
 /// Agents' sealed final reports, each with the tool calls sealed under its
@@ -358,7 +393,7 @@ pub struct ThreetchedState {
     pub manifest_sha256: String,
     pub surface: Value,
     /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":770,"context":"application_component","ip":[70,920],"pii":[230,780]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"758301b186b904fc17acc9cdd2e7bf0e0502102e78655709fb8e4165e1818054","st":[3,990,3],"unstructured":"yes","semantic_type_hint":"collection"} */ /// Sealed UI surfaces. Empty on a previously sealed descriptor; capture
-    /// fills the chat picker, the gallery, and the desktop frame.
+    /// declares host controls and composable canvas subjects.
     #[serde(default)]
     pub ui_surfaces: Vec<UiSurface>,
 }

@@ -49,10 +49,10 @@ Working plugin state is required before the UI can be built or demonstrated: wit
 6. THE UI SHALL save and read the user's layout through a granted call, not with browser storage as the source of truth.
 
 ### Requirement 3a: Surfaces as a pre-catalog
-1. THE UI SHALL take the list of interfaces it offers from the sealed UI surfaces (`chat_router.ListUiSurfaces`), each with its path, name, schema and purpose.
-2. THE UI SHALL fulfil a surface's purpose with components from the `json_render` catalog.
-3. WHEN a surface has a purpose the renderer does not understand, THE UI SHALL leave that surface out and keep everything else working.
-4. THE UI SHALL NOT invent surfaces that are not sealed.
+1. THE shell SHALL discover named surfaces from the pinned threetched ui_surfaces (path, name, schema, purpose). A path identifies a surface, not a page to load.
+2. WHEN a sealed purpose helps, chat SHALL use its goal and data relationships to design a fresh interface. Only granted reads allowed by schema purpose and the mounted identity may supply live facts. Human decisions stay with the human.
+3. THE renderer SHALL ignore unknown purpose versions and keep other surfaces working. Reference subjects supply field groups, not executable surfaces, values or layouts.
+4. THE UI SHALL NOT invent sealed capabilities or host controls. Chat SHALL still compose a new view when no surface matches.
 
 ### Requirement 4: Mode and model
 **User story:** As a user, I want to choose the chat mode and model, and have the host apply them.

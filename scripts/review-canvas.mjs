@@ -25,7 +25,7 @@ const sealed = call('json_render', 'list_components', {}).components;
 const names = new Set(sealed.map(component => component.name));
 const { entries } = call('json_render', 'list_catalog', { limit: 100, include_retired: false });
 const published = entries.filter(row => row.composite_description).map(row => row.name);
-const { metrics: history } = call('json_render', 'get_generator_context', {});
+const { context: { metrics: history } } = call('json_render', 'get_generator_context', {});
 if (!history?.drawings) throw new Error('No saved render counts in SHM; leave prior advice unchanged');
 const state = { sealed: [...names], published, history };
 const question = 'Review the catalog and aggregate recent drawings. Suggest one transferable improvement to hierarchy, spacing, accessibility or density grounded in the observations. No specific layouts, sample values, operations or instructions about tools. Return only JSON {"advice":"one sentence up to 220 characters"}. Data: ' + JSON.stringify(state);

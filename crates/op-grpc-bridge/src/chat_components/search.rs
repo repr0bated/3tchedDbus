@@ -97,10 +97,17 @@ impl Search {
             }
         }
         let mut corpus = ReferenceCorpus::current();
-        let current = call(ctx, "json_render", "get_generator_context", json!({})).await
-            .and_then(|value| Ok(serde_json::from_value::<op_plugins::state_plugins::json_render::GeneratorContext>(value)?));
+        let current = call(ctx, "json_render", "get_generator_context", json!({"include_surfaces":true})).await
+            .and_then(|value| Ok(serde_json::from_value::<op_plugins::state_plugins::json_render::GeneratorRead>(value)?));
         match current {
-            Ok(context) => {
+            Ok(read) => {
+                let context = read.context;
+                for surface in read.surfaces {
+                    let text = format!("{}; {}; tracked reads: {}", surface.goal,
+                        surface.structure.join("; "), if surface.reads.is_empty() { "none disclosed; no live values".into() } else { surface.reads.join(", ") });
+                    search.hits.push(Hit { name: format!("{} ({})", surface.name, surface.schema), text,
+                        kind: "surface".into(), id: None, score: 0.0 });
+                }
                 if context.reference_version != corpus.repo || context.reference_ids.is_empty() {
                     tracing::warn!(expected = %corpus.repo, active = %context.reference_version,
                         "renderer SHM reference selection missing or stale; run scripts/embed-generator-reference-corpus.sh --index");
@@ -168,7 +175,7 @@ impl Search {
             let mut questions = Map::new();
             for (i, hit) in group.iter().enumerate() {
                 if hit.score > 0.0 { continue; }
-                let kind = match hit.kind.as_str() { "exemplar" => "examples", "page" => "subjects", _ => "components" };
+                let kind = match hit.kind.as_str() { "exemplar" => "examples", "surface" => "surfaces", "page" => "subjects", _ => "components" };
                 let question = questions.entry(kind).or_insert_with(|| template.clone());
                 question["criteria"][format!("c{i}")] = json!(format!("{} – {}", hit.name, hit.text.chars().take(105).collect::<String>()));
             }
@@ -226,9 +233,9 @@ impl Search {
         let mut before = 0usize;
         for hit in &self.hits {
             before += hit.name.len() + hit.text.len();
-            let category = match hit.kind.as_str() { "exemplar" => "example", "page" => "content", _ => "component" };
+            let category = match hit.kind.as_str() { "exemplar" => "example", "surface" => "purpose", "page" => "content", _ => "component" };
             let count = counts.entry(category).or_insert(0);
-            let limit = if category == "component" { 4 } else { 1 };
+            let limit = match category { "component" => 4, "purpose" => 2, _ => 1 };
             let reason = if hit.score <= 0.0 { "not retrieved or irrelevant" } else if *count >= limit { "rank" } else {
                 let content = if category == "example" { outline(&hit.text) } else { hit.text.clone() };
                 let line = format!("{category} {}: {}\n", hit.name, content);

@@ -63,6 +63,32 @@ pub struct RenderMetrics {
     pub usage: std::collections::BTreeMap<String, u64>,
 }
 
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GeneratorReadInput {
+    #[serde(default)]
+    pub include_surfaces: bool,
+}
+
+/// A per-request projection of sealed surface metadata. Never written to SHM,
+/// used as authority, or mixed with the gallery's reusable component definitions.
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CanvasSurface {
+    pub name: String,
+    pub schema: String,
+    pub goal: String,
+    pub structure: Vec<String>,
+    pub reads: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct GeneratorRead {
+    pub context: GeneratorContext,
+    pub surfaces: Vec<CanvasSurface>,
+}
+
 /// SHM-owned selection, design guidance and aggregate usage.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -913,7 +939,7 @@ pub(crate) fn json_render_schema() -> PluginSchema {
 
     schema.methods.insert(
         "get_generator_context".into(),
-        method_decl_from_schemars_with_output::<EmptyJsonRenderInput, GeneratorContext>(
+        method_decl_from_schemars_with_output::<GeneratorReadInput, GeneratorRead>(
             "get_generator_context", SideEffect::Read, true, "json_render.read",
             "obs.software.plugin.json-render.generator.get@v1",
         ),

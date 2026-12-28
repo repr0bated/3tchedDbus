@@ -4,230 +4,230 @@
   "dims": 1024,
   "ingest_at": "seal_or_activate",
   "runtime_ingest": false,
-  "design_hash": "72faf23337a1b30ccf2144ce96c80f2547702067103eb998f604eb885c2ae78e",
-  "repo": "canvas-819802bcc7d3b9e541a83bcd86586ae419b630a6958f7c9cd37ada531c0762bc",
+  "design_hash": "e40aed49ffb11bcadfb1eff17c169761f6daec1cf9d9b42724ec64ee800c73cf",
+  "repo": "canvas-aafbd085badf8a432f2109237b12dd11ebbf15710cf45c27c5abee2a2035ee91",
   "chunks": [
     {
       "id": "page:chat",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#chat",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Chat\",\"section\":\"Chat\",\"fields\":[\"session id\",\"Message (↩ to send, Shift+↩ for line breaks)\"],\"labels\":[\"Inspector\"]}"
+      "text": "Subject structure only: {\"label\":\"Chat\",\"section\":\"Chat\",\"fields\":[\"session id\",\"Message (↩ to send, Shift+↩ for line breaks)\"],\"labels\":[\"Inspector\"]}"
     },
     {
       "id": "page:accountability",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#accountability",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Accountability\",\"section\":\"Chat\",\"headings\":[\"Chatbot Accountability\"],\"fields\":[\"Ask about the chatbot's reasoning\",\"Semantic search\"],\"labels\":[\"Goal\",\"Decision\",\"Tools Consulted\",\"Trigger\",\"Exit\",\"Reasoning Episode Search\",\"All outcomes\",\"All plugins\"],\"recordFields\":[\"Time\",\"Outcome\",\"Evidence\"]}"
+      "text": "Subject structure only: {\"label\":\"Accountability\",\"section\":\"Chat\",\"headings\":[\"Chatbot Accountability\"],\"fields\":[\"Ask about the chatbot's reasoning\",\"Semantic search\"],\"labels\":[\"Goal\",\"Decision\",\"Tools Consulted\",\"Trigger\",\"Exit\",\"Reasoning Episode Search\",\"All outcomes\",\"All plugins\"],\"records\":[[\"Time\",\"Goal\",\"Outcome\",\"Evidence\"]]}"
     },
     {
       "id": "page:catalog",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#catalog",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Catalog\",\"section\":\"UI Model\",\"headings\":[\"UI Model Catalog\"],\"recordFields\":[\"Name\",\"Component\",\"Schema hash\",\"Status\"]}"
+      "text": "Subject structure only: {\"label\":\"Catalog\",\"section\":\"UI Model\",\"headings\":[\"UI Model Catalog\"],\"records\":[[\"Name\",\"Status\"]]}"
     },
     {
       "id": "page:gallery",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#gallery",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Gallery\",\"section\":\"UI Model\",\"headings\":[\"UI Model Gallery\"],\"recordFields\":[\"Name\",\"Source\",\"Schema hash\",\"Review state\"]}"
+      "text": "Subject structure only: {\"label\":\"Gallery\",\"section\":\"UI Model\",\"headings\":[\"UI Model Gallery\"]}"
     },
     {
       "id": "page:generate",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#generate",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Generate\",\"section\":\"UI Model\",\"headings\":[\"Catalog + Zerolang Pattern\"],\"labels\":[\"Import\",\"Export\"]}"
+      "text": "Subject structure only: {\"label\":\"Generate\",\"section\":\"UI Model\",\"headings\":[\"Catalog + Zerolang Pattern\"],\"labels\":[\"Import\",\"Export\"]}"
     },
     {
       "id": "page:overview",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#overview",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Overview\",\"section\":\"Control\",\"headings\":[\"System Resources\",\"Gateway Access\",\"Components\",\"Event Distribution\",\"Connected Peers\",\"Raw System Stats\",\"Notes\"],\"columns\":[\"Client ID\",\"Type\",\"Protocol\",\"Duration\",\"Streams\"],\"labels\":[\"CPU %\",\"Auth Mode\"],\"recordFields\":[\"Component\",\"Status\"]}"
+      "text": "Subject structure only: {\"label\":\"Overview\",\"section\":\"Control\",\"headings\":[\"System Resources\",\"Gateway Access\",\"Components\",\"Event Distribution\",\"Connected Peers\",\"Raw System Stats\",\"Notes\"],\"labels\":[\"CPU %\",\"Auth Mode\"],\"records\":[[\"Component\",\"Status\"],[\"Client ID\",\"Type\",\"Protocol\",\"Duration\",\"Streams\"]]}"
     },
     {
       "id": "page:orchestration",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#orchestration",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Orchestration\",\"section\":\"Control\",\"headings\":[\"Execution Graph\",\"Task Ledger\"],\"columns\":[\"Task ID\",\"Agent\",\"Status\",\"Duration\",\"Time\"],\"labels\":[\"nodes\",\"Failed\"]}"
+      "text": "Subject structure only: {\"label\":\"Orchestration\",\"section\":\"Control\",\"headings\":[\"Execution Graph\",\"Task Ledger\"],\"labels\":[\"nodes\",\"Failed\"],\"records\":[[\"Task ID\",\"Agent\",\"Status\",\"Duration\",\"Time\"]]}"
     },
     {
       "id": "page:llm",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#llm",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"LLM\",\"section\":\"Control\",\"headings\":[\"Model assignments\",\"Chat routing\"],\"labels\":[\"Provider\",\"Model\"],\"recordFields\":[\"Name\",\"Status\"]}"
+      "text": "Subject structure only: {\"label\":\"LLM\",\"section\":\"Control\",\"headings\":[\"Model assignments\",\"Chat routing\"],\"labels\":[\"Provider\",\"Model\"],\"records\":[[\"Name\",\"Provider\",\"Status\"]]}"
     },
     {
       "id": "page:agents",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#agents",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Agents\",\"section\":\"Agent\",\"headings\":[\"System Prompt\"],\"labels\":[\"Source\",\"Sessions\",\"Memory\",\"Configuration\"],\"recordFields\":[\"Agent\",\"Status\",\"Model\",\"Risk profile\"]}"
+      "text": "Subject structure only: {\"label\":\"Agents\",\"section\":\"Agent\",\"headings\":[\"System Prompt\"],\"labels\":[\"Source\",\"Sessions\",\"Memory\",\"Configuration\"],\"records\":[[\"Agent\",\"Status\",\"Model\",\"Risk profile\"]]}"
     },
     {
       "id": "page:models",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#models",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Routable Models\",\"section\":\"Agent\",\"headings\":[\"Providers\"],\"columns\":[\"Model ID\",\"Name\",\"Params\",\"Tags\",\"Available\"],\"recordFields\":[\"Provider\",\"Status\",\"Models\"]}"
+      "text": "Subject structure only: {\"label\":\"Routable Models\",\"section\":\"Agent\",\"headings\":[\"Providers\"],\"records\":[[\"Provider\",\"Status\",\"Models\"],[\"Model ID\",\"Name\",\"Params\",\"Tags\",\"Available\"]]}"
     },
     {
       "id": "page:tools",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#tools",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Tools\",\"section\":\"Agent\",\"headings\":[\"Execute\",\"Result\"],\"fields\":[\"Search tools\"],\"labels\":[\"Tool Catalog\",\"Filter\",\"Arguments (JSON)\"],\"recordFields\":[\"Name\",\"Description\",\"Capability\"]}"
+      "text": "Subject structure only: {\"label\":\"Tools\",\"section\":\"Agent\",\"headings\":[\"Execute\",\"Result\"],\"fields\":[\"Search tools\"],\"labels\":[\"Tool Catalog\",\"Filter\",\"Arguments (JSON)\"],\"records\":[[\"Name\",\"Description\",\"Capability\"]]}"
     },
     {
       "id": "page:workflows",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#workflows",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Workflows\",\"section\":\"Agent\",\"fields\":[\"Ask about this workflow\"],\"labels\":[\"nodes\",\"edges\",\"Validate\"],\"recordFields\":[\"Tool\",\"Inputs\",\"Outputs\"]}"
+      "text": "Subject structure only: {\"label\":\"Workflows\",\"section\":\"Agent\",\"fields\":[\"Ask about this workflow\"],\"labels\":[\"nodes\",\"edges\",\"Validate\"],\"records\":[[\"Tool\",\"Inputs\",\"Outputs\"]]}"
     },
     {
       "id": "page:security",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#security",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Security\",\"section\":\"Agent\",\"headings\":[\"Security & Audit\",\"Auth Mode\",\"TLS Status\",\"Audit Chain\",\"Qdrant\",\"Blockchain Ledger\"],\"fields\":[\"Semantic Audit Search — search the system's reasoning, mutations, and decisions\"],\"recordFields\":[\"Collection\",\"Scope\",\"Records\"]}"
+      "text": "Subject structure only: {\"label\":\"Security\",\"section\":\"Agent\",\"headings\":[\"Security & Audit\",\"Auth Mode\",\"TLS Status\",\"Audit Chain\",\"Qdrant\",\"Blockchain Ledger\"],\"fields\":[\"Semantic Audit Search — search the system's reasoning, mutations, and decisions\"],\"records\":[[\"Collection\",\"Scope\",\"Records\"]]}"
     },
     {
       "id": "page:skills",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#skills",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Skills\",\"section\":\"Agent\",\"headings\":[\"Cognitive Skills\",\"Configuration\"],\"fields\":[\"Search skills\",\"Test this skill\"],\"recordFields\":[\"Name\",\"Description\",\"Enabled\"]}"
+      "text": "Subject structure only: {\"label\":\"Skills\",\"section\":\"Agent\",\"headings\":[\"Cognitive Skills\",\"Configuration\"],\"fields\":[\"Search skills\",\"Test this skill\"],\"records\":[[\"Name\",\"Description\",\"Enabled\"]]}"
     },
     {
       "id": "page:knowledge",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#knowledge",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Knowledge\",\"section\":\"Agent\",\"headings\":[\"Knowledge & ML\",\"Embedding Provider\",\"Semantic Matches\"],\"tabs\":[\"Vector Search\",\"Model Downloader\",\"Store Details\"],\"fields\":[\"Semantic search across 3tched_knowledge\"],\"recordFields\":[\"Content\",\"Score\",\"Namespace\"]}"
+      "text": "Subject structure only: {\"label\":\"Knowledge\",\"section\":\"Agent\",\"headings\":[\"Knowledge & ML\",\"Embedding Provider\",\"Semantic Matches\"],\"tabs\":[\"Vector Search\",\"Model Downloader\",\"Store Details\"],\"fields\":[\"Semantic search across 3tched_knowledge\"],\"records\":[[\"Content\",\"Score\",\"Namespace\"]]}"
     },
     {
       "id": "page:embedding",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#embedding",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Embedding Pipeline\",\"section\":\"Agent\",\"headings\":[\"Embedding Worker\",\"mpsc Channel\",\"Embed Queue\",\"Qdrant Collection Roles\"],\"labels\":[\"Provider\",\"Model\",\"Dimensions\",\"Uptime\",\"Completed\",\"Failed\",\"Avg Latency\",\"Usage\",\"Dropped\",\"Drop rate\",\"Policy\",\"Rationale\"],\"recordFields\":[\"Collection\",\"Role\",\"Vectors\"]}"
+      "text": "Subject structure only: {\"label\":\"Embedding Pipeline\",\"section\":\"Agent\",\"headings\":[\"Embedding Worker\",\"mpsc Channel\",\"Embed Queue\",\"Qdrant Collection Roles\"],\"labels\":[\"Provider\",\"Model\",\"Dimensions\",\"Uptime\",\"Completed\",\"Failed\",\"Avg Latency\",\"Usage\",\"Dropped\",\"Drop rate\",\"Policy\",\"Rationale\"],\"records\":[[\"Collection\",\"Role\",\"Vectors\"]]}"
     },
     {
       "id": "page:containers",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#containers",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Containers\",\"section\":\"Infrastructure\",\"headings\":[\"Incus Containers\",\"Config\",\"Devices\"],\"tabs\":[\"System\",\"User\"],\"labels\":[\"cores\"],\"recordFields\":[\"Name\",\"State\",\"CPU\",\"Memory\",\"Disk\",\"Network\",\"Type\",\"Source\"]}"
+      "text": "Subject structure only: {\"label\":\"Containers\",\"section\":\"Infrastructure\",\"headings\":[\"Incus Containers\",\"Config\",\"Devices\"],\"tabs\":[\"System\",\"User\"],\"labels\":[\"cores\"],\"records\":[[\"Name\",\"State\",\"CPU\",\"Memory\",\"Disk\",\"Network\"],[\"Name\",\"Type\",\"Source\"]]}"
     },
     {
       "id": "page:privacy-network",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#privacy-network",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Privacy Network\",\"section\":\"Infrastructure\",\"fields\":[\"Obfuscation Level\"]}"
+      "text": "Subject structure only: {\"label\":\"Privacy Network\",\"section\":\"Infrastructure\",\"fields\":[\"Obfuscation Level\"]}"
     },
     {
       "id": "page:ovs",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#ovs",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Open vSwitch\",\"section\":\"Infrastructure\",\"labels\":[\"VLAN\"],\"recordFields\":[\"Name\",\"Ports\",\"Controller\",\"Status\"]}"
+      "text": "Subject structure only: {\"label\":\"Open vSwitch\",\"section\":\"Infrastructure\",\"labels\":[\"VLAN\"],\"records\":[[\"Name\",\"Ports\",\"Controller\",\"Status\"]]}"
     },
     {
       "id": "page:openflow",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#openflow",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"OpenFlow\",\"section\":\"Infrastructure\",\"headings\":[\"Global Configuration\",\"Flow Tables\"],\"labels\":[\"Table\",\"Match\",\"Actions\"],\"recordFields\":[\"Priority\",\"Packets\",\"Bytes\"]}"
+      "text": "Subject structure only: {\"label\":\"OpenFlow\",\"section\":\"Infrastructure\",\"headings\":[\"Global Configuration\",\"Flow Tables\"],\"labels\":[\"Table\",\"Match\",\"Actions\"],\"records\":[[\"Table\",\"Priority\",\"Match\",\"Actions\",\"Packets\",\"Bytes\"]]}"
     },
     {
       "id": "page:btrfs",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#btrfs",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"BTRFS Storage\",\"section\":\"Infrastructure\",\"headings\":[\"Subvolumes\",\"Snapshots\",\"Incremental Send State\",\"Disaster Recovery Status\"],\"labels\":[\"Modified\",\"Parent\",\"Last sent\",\"Transferred\",\"Recovery Order\"],\"recordFields\":[\"Path\",\"Purpose\",\"Used\",\"Size\",\"ID\",\"Subvolume\",\"Pinned\",\"Created\",\"Remote\",\"Last snapshot\",\"Status\"]}"
+      "text": "Subject structure only: {\"label\":\"BTRFS Storage\",\"section\":\"Infrastructure\",\"headings\":[\"Subvolumes\",\"Snapshots\",\"Incremental Send State\",\"Disaster Recovery Status\"],\"labels\":[\"Modified\",\"Parent\",\"Last sent\",\"Transferred\",\"Recovery Order\"],\"records\":[[\"Path\",\"Purpose\",\"Used\",\"Size\",\"Snapshots\"],[\"ID\",\"Subvolume\",\"Size\",\"Pinned\",\"Created\"],[\"Remote\",\"Last snapshot\",\"Status\",\"Transferred\"]]}"
     },
     {
       "id": "page:data-stores",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#data-stores",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Data Stores\",\"section\":\"Infrastructure\",\"recordFields\":[\"Store\",\"Type\",\"State\",\"Size\"]}"
+      "text": "Subject structure only: {\"label\":\"Data Stores\",\"section\":\"Infrastructure\",\"records\":[[\"Store\",\"Type\",\"State\",\"Size\"]]}"
     },
     {
       "id": "page:gateway",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#gateway",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Gateway\",\"section\":\"threetched\",\"headings\":[\"Gateway Status\"],\"recordFields\":[\"Route\",\"Protocol\",\"Status\"]}"
+      "text": "Subject structure only: {\"label\":\"Gateway\",\"section\":\"threetched\",\"headings\":[\"Gateway Status\"],\"records\":[[\"Route\",\"Protocol\",\"Status\"]]}"
     },
     {
       "id": "page:channels",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#channels",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Channels\",\"section\":\"threetched\",\"recordFields\":[\"Channel\",\"Kind\",\"Enabled\",\"Status\"]}"
+      "text": "Subject structure only: {\"label\":\"Channels\",\"section\":\"threetched\",\"records\":[[\"Channel\",\"Kind\",\"Enabled\",\"Status\"]]}"
     },
     {
       "id": "page:cron",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#cron",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Cron\",\"section\":\"threetched\",\"headings\":[\"Scheduled Tasks\"],\"recordFields\":[\"Name\",\"Schedule\",\"Enabled\",\"Last run\",\"Next run\"]}"
+      "text": "Subject structure only: {\"label\":\"Cron\",\"section\":\"threetched\",\"headings\":[\"Scheduled Tasks\"],\"records\":[[\"Name\",\"Schedule\",\"Enabled\",\"Last run\",\"Next run\"]]}"
     },
     {
       "id": "page:integrations",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#integrations",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Integrations\",\"section\":\"threetched\",\"recordFields\":[\"Integration\",\"Category\",\"Status\"]}"
+      "text": "Subject structure only: {\"label\":\"Integrations\",\"section\":\"threetched\",\"records\":[[\"Integration\",\"Category\",\"Status\"]]}"
     },
     {
       "id": "page:hardware",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#hardware",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Hardware\",\"section\":\"threetched\",\"headings\":[\"Connected Devices\"],\"recordFields\":[\"Device\",\"Type\",\"Vendor\",\"State\"]}"
+      "text": "Subject structure only: {\"label\":\"Hardware\",\"section\":\"threetched\",\"headings\":[\"Connected Devices\"],\"records\":[[\"Device\",\"Type\",\"Vendor\",\"State\"]]}"
     },
     {
       "id": "page:config",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#config",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Config\",\"section\":\"Settings\"}"
+      "text": "Subject structure only: {\"label\":\"Config\",\"section\":\"Settings\"}"
     },
     {
       "id": "page:inspector",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#inspector",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Inspector\",\"section\":\"Settings\",\"headings\":[\"D-Bus Inspector\",\"Properties\",\"Methods\",\"Signals\"],\"labels\":[\"Object Tree\"],\"recordFields\":[\"Name\",\"Type\",\"Value\",\"Input\",\"Output\",\"Capability\"]}"
+      "text": "Subject structure only: {\"label\":\"Inspector\",\"section\":\"Settings\",\"headings\":[\"D-Bus Inspector\",\"Properties\",\"Methods\",\"Signals\"],\"labels\":[\"Object Tree\"],\"records\":[[\"Name\",\"Type\",\"Value\"],[\"Name\",\"Input\",\"Output\",\"Capability\"]]}"
     },
     {
       "id": "page:state",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#state",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"State\",\"section\":\"Settings\",\"headings\":[\"Live State\",\"State Changes\"],\"fields\":[\"Filter plugins, keys, and events\"],\"labels\":[\"Changed Value\",\"New Value\"]}"
+      "text": "Subject structure only: {\"label\":\"State\",\"section\":\"Settings\",\"headings\":[\"Live State\",\"State Changes\"],\"fields\":[\"Filter plugins, keys, and events\"],\"labels\":[\"Changed Value\",\"New Value\"]}"
     },
     {
       "id": "page:logs",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#logs",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Logs\",\"section\":\"Settings\",\"fields\":[\"Search logs\"],\"labels\":[\"Export\",\"Filter\",\"Auto-follow\"]}"
+      "text": "Subject structure only: {\"label\":\"Logs\",\"section\":\"Settings\",\"fields\":[\"Search logs\"],\"labels\":[\"Export\",\"Filter\",\"Auto-follow\"]}"
     },
     {
       "id": "page:estop",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#estop",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"E-Stop\",\"section\":\"Settings\",\"headings\":[\"Emergency Stop\",\"Emergency Stop Status\"]}"
+      "text": "Subject structure only: {\"label\":\"E-Stop\",\"section\":\"Settings\",\"headings\":[\"Emergency Stop\",\"Emergency Stop Status\"]}"
     },
     {
       "id": "page:grpc",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#grpc",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"gRPC Diagnostics\",\"section\":\"Settings\",\"headings\":[\"Event Counts by Type\",\"Projected State Keys\",\"Latest Stats\"],\"tabs\":[\"Unary RPCs\",\"Server Streams\",\"Store Inspector\"],\"recordFields\":[\"Method\",\"State\",\"Duration\"]}"
+      "text": "Subject structure only: {\"label\":\"gRPC Diagnostics\",\"section\":\"Settings\",\"headings\":[\"Event Counts by Type\",\"Projected State Keys\",\"Latest Stats\"],\"tabs\":[\"Unary RPCs\",\"Server Streams\",\"Store Inspector\"],\"records\":[[\"Method\",\"State\",\"Duration\"]]}"
     },
     {
       "id": "page:explorer",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#explorer",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"gRPC Explorer\",\"section\":\"Settings\",\"headings\":[\"About this view\"],\"fields\":[\"Filter frames (substring match on JSON)\",\"Page size\"],\"labels\":[\"Streaming Methods\"],\"recordFields\":[\"Name\",\"State\",\"Frames\"]}"
+      "text": "Subject structure only: {\"label\":\"gRPC Explorer\",\"section\":\"Settings\",\"headings\":[\"About this view\"],\"fields\":[\"Filter frames (substring match on JSON)\",\"Page size\"],\"labels\":[\"Streaming Methods\"],\"records\":[[\"Name\",\"State\",\"Frames\"]]}"
     },
     {
       "id": "page:invoke",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#invoke",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Invoke\",\"section\":\"Settings\",\"fields\":[\"Filter methods\"],\"labels\":[\"Request (JSON)\",\"Response\"]}"
+      "text": "Subject structure only: {\"label\":\"Invoke\",\"section\":\"Settings\",\"fields\":[\"Filter methods\"],\"labels\":[\"Request (JSON)\",\"Response\"]}"
     },
     {
       "id": "page:blobs",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#blobs",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Sealed Blobs\",\"section\":\"Blobs\",\"fields\":[\"Filter plugins\"],\"recordFields\":[\"Plugin\",\"Schema hash\",\"Version\",\"Methods\"]}"
+      "text": "Subject structure only: {\"label\":\"Sealed Blobs\",\"section\":\"Blobs\",\"fields\":[\"Filter plugins\"],\"records\":[[\"Plugin\",\"Schema hash\",\"Version\",\"Methods\"]]}"
     },
     {
       "id": "page:plugins",
       "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#plugins",
       "kind": "page",
-      "text": "Subject content only: {\"label\":\"Stream\",\"section\":\"Plugins\",\"headings\":[\"Plugins\"],\"fields\":[\"Filter plugins\"],\"recordFields\":[\"Plugin\",\"Version\",\"Schema hash\",\"State\"]}"
+      "text": "Subject structure only: {\"label\":\"Stream\",\"section\":\"Plugins\",\"headings\":[\"Plugins\"],\"fields\":[\"Filter plugins\"],\"records\":[[\"Plugin\",\"Version\",\"Schema hash\",\"State\"]]}"
     },
     {
       "id": "component:Accordion",

@@ -7,7 +7,7 @@ use op_plugins::state_plugins::json_render::pending::validate_definition;
 mod search;
 pub(crate) use search::Search;
 
-pub(crate) const RENDER_RULES: &str = "Infer the goal. Design the hierarchy, grouping and density yourself; references are content clues, not layouts or live data. Stream one \x60\x60\x60spec fence: JSONL add /root, then /elements/id {type,props,children} parent first. Bind /state with $state; use setState and granted button actions only. No styling or code. Use tracked reads for live facts. Name missing types with scalar props; chat resolves them.";
+pub(crate) const RENDER_RULES: &str = "Infer the goal. Design the hierarchy, grouping and density yourself; use relevant purposes and reference fields as clues, never pages, permissions or facts. Invent views freely. Stream one \x60\x60\x60spec fence: JSONL add /root, then /elements/id {type,props,children} parent first. Bind /state with $state; use setState and granted button actions only. No styling or code. Use granted tracked reads for actual schemas and data; distinguish missing from empty. Name missing types with scalar props; chat resolves them.";
 
 use anyhow::{Context, Result, ensure};
 use op_plugins::state_plugins::json_render::{

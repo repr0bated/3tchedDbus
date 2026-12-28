@@ -664,7 +664,7 @@ async fn find_methods(runtime: &Runtime, caller: &VerifiedCaller, arguments: Opt
     Ok(tool_result(&text, false))
 }
 
-fn excluded(plugin: &str, method: &str) -> bool {
+pub(crate) fn excluded(plugin: &str, method: &str) -> bool {
     use op_plugins::state_plugins::tls;
     // Login hands the route owner its stream once. Only a browser request
     // on that stream can bind negotiated values to a get_connection call.

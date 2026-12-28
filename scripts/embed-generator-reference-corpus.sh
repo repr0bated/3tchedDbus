@@ -62,9 +62,23 @@ function pageText(item, outline, spec) {
   collect('labels', outline.texts);
   // Sparse outlines sometimes contain just a heading. Supplement from the
   // captured column definitions, not the sample records or component tree.
-  const tables = Object.values(spec.elements).filter(el => el.type === 'dashboardTable');
-  collect('recordFields', tables.flatMap(el => el.props.columns.map(col => col.label)));
-  return `Subject content only: ${JSON.stringify(facts)}`;
+  const records = [];
+  const groups = new Set();
+  for (const el of Object.values(spec.elements)) {
+    if (el.type !== 'dashboardTable') continue;
+    // Keep jointly occurring fields together. A shared column (e.g. Name)
+    // can belong to distinct records. Never retain sample rows or layout.
+    const fields = [...new Set(el.props.columns.map(col => col.label.trim())
+      .filter(field => field && !excluded.test(field) && !dated.test(field)))];
+    const key = JSON.stringify(fields);
+    if (fields.length && !groups.has(key)) records.push(fields);
+    groups.add(key);
+  }
+  if (records.length) {
+    facts.records = records;
+    if (facts.columns?.every(field => records.some(group => group.includes(field)))) delete facts.columns;
+  }
+  return `Subject structure only: ${JSON.stringify(facts)}`;
 }
 
 // A compact prop signature, not a second schema. Preserve nested shapes,
