@@ -34,7 +34,7 @@ Working plugin state is required before the UI can be built or demonstrated: wit
 2. WHEN the chatbot renders an operation whose `currently_granted` is false, it SHALL show it as present but not runnable.
 3. THE chatbot SHALL NOT offer a control that runs an operation that is not runnable. The host still refuses such a call in `Runtime::call` if one is made.
 4. THE chatbot SHALL never render capabilities: no capability names, identifiers, grant lists or `required_capability` values, in any view, refusal or receipt.
-5. WHEN a user asks for something that is not in the catalog at all, THE chatbot SHALL reply that there is nothing like that available and SHALL NOT render a new view. No "not found", 404 or placeholder views.
+5. WHEN a view has never existed, THE chatbot SHALL infer the goal and compose it on the fly. A missing page is not a missing capability. It SHALL distinguish unavailable facts from live data and SHALL NOT invent operations or route requests to canned pages.
 6. THE chatbot SHALL NOT make or change grants or capabilities.
 7. WHEN grants change, THE chatbot SHALL take the new runnable state from the next catalog load.
 8. THE schema the host delivers is what the chatbot may draw from; the host decides what this container may see, and the UI SHALL NOT filter it further. THE chatbot SHALL render one view at a time, chosen for the current turn. Nothing SHALL be rendered because it arrived: the rest stays available, not shown. Within a view, parts that cannot be run still help make up the whole and render as not runnable. (Owner, 2026-11-25.)
@@ -63,8 +63,8 @@ Working plugin state is required before the UI can be built or demonstrated: wit
 
 ### Requirement 5: Chat turns
 **User story:** As a user, I want to talk to the business and see what it does.
-1. THE UI SHALL use the `@ai-sdk/svelte` `Chat` class with one transport that submits turns through `chat_response.submit_turn` and turns the committed response into message parts.
-2. THE UI SHALL render the response from its `respond_to_user`, `request_clarification` or `cannot_perform` tool call, including any canvas content.
+1. THE UI SHALL use `@ai-sdk/svelte` `Chat` with one transport through the container door to the mounted `chat_sdk.Turn`.
+2. Chat owns rendering. THE UI SHALL draw from the turn's streaming AI SDK parts, not a bridge-authored layout or static page. Receipt metadata SHALL NOT replace the drawing.
 3. WHEN the responder proposes a mutation, THE UI SHALL ask the user to approve or deny it, and SHALL send the answer with `approve_pending_tool`. (Future, not implemented: a two-person rule, which a client may opt out of. Not required for the hackathon UI.)
 4. WHEN a call completes, THE UI SHALL show its receipt.
 5. IF the host refuses a call, THEN THE chatbot SHALL show that it was refused, without naming any capability.
@@ -105,11 +105,11 @@ Working plugin state is required before the UI can be built or demonstrated: wit
 
 ### Requirement 7: Missing components
 **User story:** As a user, I want a view even when the catalog lacks a component it needs.
-1. WHEN a view needs a component the catalog lacks, and the identity holds `json_render.gallery`, THE chatbot SHALL create the component, register it with `json_render.save_candidate`, and use it.
-2. THE UI SHALL mark every candidate as new and in review until it is promoted.
-3. THE UI SHALL NOT promote candidates; promotion is a separate capability held by the reviewer.
-4. THE UI SHALL run unpromoted candidates isolated from the rest of the page.
-5. A candidate SHALL NOT reach data the identity is not granted.
+1. WHEN a type is missing, chat SHALL search sealed and active components, the caller's candidates and content references by meaning. Only a settled Jev Choice of none fits permits creating a new definition.
+2. THE chatbot SHALL validate a named, described, closed props schema and data-only expansion against the pinned catalog, accessibility and size limits. It SHALL return exact failures for bounded same-turn repair before reporting failure.
+3. WHEN the caller holds `json_render.gallery`, chat SHALL save the reusable structure, never instance data. WHEN all five Jev judgments (description, reuse, privacy, distinctness and design) pass and the caller holds `json_render.promote`, it SHALL automatically call `json_render.promote_candidate` and retain the receipt. It SHALL NOT modify grants.
+4. IF judgment is unavailable, unsettled or negative, or publication is denied, the validated expansion SHALL still render in this turn. An unpublished candidate stays private; published versions SHALL be searchable across restarts and reversible.
+5. A candidate SHALL NOT execute scripts or gain access to data or actions. A gap requiring native behavior SHALL use the best available composition now and a native Svelte catalog and registry change for release.
 
 ### Requirement 8: Look and feel
 **User story:** As a viewer, I want the identity to feel like someone at work.
