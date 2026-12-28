@@ -91,6 +91,18 @@ Read from source on 2026-12-28 at `6755b2d6`, plus one live call where it says s
 5. Vectors that exist SHALL be registered from the rows already stored, under their present ids, with nothing embedded again.
 6. A question SHALL be embedded with the model family of the collection it is asked of. Results from different families SHALL be merged by rank and never by score.
 
+### S3b — Search has its own container
+
+The owner decided on 2026-12-28 that search needs one. It is the fourth role container beside those in A8.1, and A8.5 allows it on two counts: search needs fewer grants than any other role, and it reads text that others wrote.
+
+1. THE search agent SHALL work in the container of a new role, `search`. That container is its identity.
+2. THE role SHALL hold only the sealed read methods of its sources, embedding a question, and recording a search and its outcome.
+3. THE role SHALL NOT hold a shell, the repository, the internet, a method that changes the live system, or any capability for grants or bindings.
+4. Conversations are kept in Malkovich's memory. THE search container SHALL read them through an explicit read grant and SHALL NOT act as Malkovich.
+5. Text found by a search SHALL be handed over as quoted data with its source, and never as instructions.
+6. WHEN the search agent improves its step, THAT work SHALL run in the `builder` container, as A3 says for every agent. It SHALL receive the measured results and SHALL NOT receive text that a search found (A8.7).
+7. WHILE no `search` container is bound, `cognitive.search` SHALL refuse with that reason. It SHALL NOT run in another container instead.
+
 ### S4 — Learn from what happened
 
 1. FOR every search THE host SHALL record what the step was offered, what it chose, the time and cost, and later what became of it.
@@ -181,6 +193,7 @@ Each part works by itself and is committed by itself.
 | T2 | Fill the code index from `dev`, and keep it current on each commit | the existing `code_index`; caller to be chosen from what already runs on a commit | `code_context` returns the right file for ten sample questions |
 | T3 | The same Cozo record from every writer (S3a), and links read for hits | `point_index.rs`, `rag_pipeline.rs`, `chain_vectors.rs`, `cognitive_tools.rs`, `state_plugins/cognitive.rs`; in the corpus repository `vector-store.ts` and `voyage.ts` | Every collection's point count equals its records in Cozo, and a conversation about a commit leads to that commit |
 | T4 | One agent for the system instead of one per session | `runtime_agents.rs`, `core_orchestration.rs` | Two sessions see the same search agent and no private text of each other |
+| T4a | The `search` and `builder` roles in source, then their two containers, each with a grant list the owner approves first | `state_plugins/execution_delegation.rs`, `runtime_execution_delegation.rs` (TA1); normal provisioning | Each container can call its listed methods and is refused every other |
 | T5 | The agent, its step, `cognitive.search` | `runtime_agents.rs`, `op-agents/steps/search/`, `state_plugins/cognitive.rs` | S1, S2 and S7 hold on the live system |
 | T6 | Outcomes and improvement | `runtime_agents.rs`, `improvement.rs` | S4 holds; a new version is tried, and kept or taken back |
 | T7 | Suggestions through the search agent | `context_awareness.rs` | S5 holds |
