@@ -1890,7 +1890,7 @@ impl<'a> AgentController<'a> {
             .any(|note| note.source_locator == locator && note.digest == digest)
         {
             agent.notes.push(StudyNoteRecord {
-                source_locator: locator,
+                source_locator: locator.clone(),
                 digest,
                 lines: "sealed schema".into(),
                 notes: format!(
