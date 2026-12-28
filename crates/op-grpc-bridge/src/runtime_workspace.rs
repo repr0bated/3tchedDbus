@@ -393,7 +393,13 @@ async fn canvas_surfaces(ctx: &BackendContext<'_>) -> Result<Vec<CanvasSurface>>
                 reads.push(read);
             }
         }
-        surfaces.push(CanvasSurface { name: name.into(), schema: schema.into(), goal: purpose.goal, structure: purpose.structure, reads });
+        let mut structure = purpose.structure;
+        if schema == op_plugins::state_plugins::threetched::CMS_WORKSPACE
+            && let Some(Some(plugin)) = schemas.get("cms")
+        {
+            structure.extend(cms::render_contract(plugin, &reads));
+        }
+        surfaces.push(CanvasSurface { name: name.into(), schema: schema.into(), goal: purpose.goal, structure, reads });
     }
     Ok(surfaces)
 }

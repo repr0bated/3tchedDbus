@@ -12,6 +12,34 @@ use op_state_store::SideEffect;
 use serde_json::Value;
 use std::sync::Arc;
 
+/// Only structural names and enum choices from the caller's granted output
+/// contracts. Never include examples, record values or editorial actions.
+pub(super) fn render_contract(schema: &op_state_store::PluginSchema, reads: &[String]) -> Vec<String> {
+    use simd_json::prelude::{ValueAsContainer, ValueAsScalar, ValueObjectAccess};
+    use std::collections::BTreeMap;
+
+    let mut types = BTreeMap::new();
+    for method in reads.iter().filter_map(|read| read.strip_prefix("cms.")) {
+        let Some(output) = schema.methods.get(method).and_then(|decl| decl.returns.as_ref()) else { continue };
+        let Some(definitions) = output.get("$defs").or_else(|| output.get("definitions"))
+            .and_then(|defs| defs.as_object()) else { continue };
+        for (name, definition) in definitions {
+            if name == "RequestReference" || types.contains_key(name) { continue; }
+            let members = if let Some(fields) = definition.get("properties").and_then(|v| v.as_object()) {
+                let mut names: Vec<_> = fields.keys().map(String::as_str).collect();
+                names.sort_unstable();
+                names.join(",")
+            } else if let Some(values) = definition.get("enum").and_then(|v| v.as_array()) {
+                values.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join("|")
+            } else {
+                continue;
+            };
+            types.insert(name, format!("{name}({members})"));
+        }
+    }
+    types.into_values().collect()
+}
+
 pub(super) fn supports(method: &str) -> bool {
     matches!(
         method,
