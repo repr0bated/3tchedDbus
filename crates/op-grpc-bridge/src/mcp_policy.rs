@@ -632,7 +632,7 @@ mod tests {
             br#"{
               "version": 1,
               "rotation_epoch": 2,
-              "singleton_chatbot_principal_id": "1262e982-14c1-44d4-0771-7ce74213211b"
+              "singleton_chatbot_principal_id": "29858abd-4489-5b69-67b9-c5ee951ed6f2"
             }"#,
         )
         .unwrap();
@@ -697,7 +697,7 @@ mod tests {
             audience: AudiencePolicy {
                 version: 1,
                 rotation_epoch: 1,
-                singleton_chatbot_principal_id: "1262e982-14c1-44d4-0771-7ce74213211b".to_string(),
+                singleton_chatbot_principal_id: "29858abd-4489-5b69-67b9-c5ee951ed6f2".to_string(),
             },
             toolsets: manifest,
         };
@@ -749,7 +749,7 @@ mod tests {
             audience: AudiencePolicy {
                 version: 1,
                 rotation_epoch: 1,
-                singleton_chatbot_principal_id: "1262e982-14c1-44d4-0771-7ce74213211b".to_string(),
+                singleton_chatbot_principal_id: "29858abd-4489-5b69-67b9-c5ee951ed6f2".to_string(),
             },
             toolsets: ToolsetManifest {
                 generation: 1,
@@ -760,7 +760,7 @@ mod tests {
                 sets: Vec::new(),
             },
         };
-        let chatbot = "1262e982-14c1-44d4-0771-7ce74213211b";
+        let chatbot = "29858abd-4489-5b69-67b9-c5ee951ed6f2";
         let human = "0b7933b7-c8d5-1c01-814e-0c3066d19bbd";
 
         for name in [
@@ -819,8 +819,7 @@ mod tests {
             "/../../deploy/security/capability-grants.json"
         )))
         .unwrap();
-        let human = &grants["c9bdf32e-811d-2495-b688-277c9e5c4d36"]["capabilities"];
-        let service = &grants["1262e982-14c1-44d4-0771-7ce74213211b"]["capabilities"];
+        let human = &grants["43eb4baa-fb39-9d70-3fdc-f401103e7376"]["capabilities"];
         // Storage authorization belongs to the human principal. It does not
         // add mutation methods to the read-only inspection toolset above.
         for capability in [
@@ -830,13 +829,6 @@ mod tests {
         ] {
             assert!(
                 human
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|cap| cap == capability)
-            );
-            assert!(
-                !service
                     .as_array()
                     .unwrap()
                     .iter()

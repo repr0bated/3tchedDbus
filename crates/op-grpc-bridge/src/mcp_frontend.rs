@@ -4150,14 +4150,14 @@ mod tests {
         let document = json!({
             "$ROOT": {"capabilities": ["cap.data.cozo.system-graph.read@v1"]},
             "$SUPERADMIN": {"capabilities": ["human_principal.write"]},
-            "1262e982-14c1-44d4-0771-7ce74213211b": {
+            "29858abd-4489-5b69-67b9-c5ee951ed6f2": {
                 "groups": ["$ROOT"],
                 "capabilities": ["chat_response.respond"]
             }
         });
         let chatbot = capabilities_for_principal(
             &document,
-            "1262e982-14c1-44d4-0771-7ce74213211b",
+            "29858abd-4489-5b69-67b9-c5ee951ed6f2",
         );
         assert!(chatbot.contains("cap.data.cozo.system-graph.read@v1"));
         assert!(chatbot.contains("chat_response.respond"));
