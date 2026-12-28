@@ -308,6 +308,8 @@ does not replace the sealed control-plane identity owner.
 
 | step | script | what |
 |---|---|---|
+| 1b | `11-select-distribution.sh @SEED` | Select the clean distribution for new ordinary containers. Writes the five `op-identity-distro-*` / pool pins and keeps the previous ones. |
+| 2 | `12-issue-service-identity.sh NAME` | **The owner, in person, not as root.** For a container no person logs in as: WireGuard key and signed IID1 on the Decoy, both files for step 3 under `/var/lib/opdbus-release/identity-NAME`. |
 | 3 | `30-provision-container.sh new <pubkey> <iid1> [NAME]` | Ordinary creation with approved distro, common runtime, writable root, identity sled, labels and devices. |
 | 3 | `30-provision-container.sh new-control-plane <pubkey> <iid1>` | Configured service only: Malkovich, dedicated Ubuntu pins and common runtime. |
 | 3 | `30-provision-container.sh complete <NAME>` | Verify an existing sled, set labels and add missing devices. Not for [legacy device migration](#stopped-guest-migration-operator-only). |
