@@ -26,6 +26,13 @@ use super::*;
 
 const MAX_RECORD_BYTES: usize = 64 * 1024 * 1024;
 
+/// Plugin methods whose completed publications are kept in the in-memory
+/// completed-publication index.
+const COMPLETED_INDEX_METHODS: [(&str, &[&str]); 2] = [
+    ("snowball", &["seal_report", "seal_tool_call"]),
+    ("livelog", &["post"]),
+];
+
 #[path = "core_checkpoint.rs"]
 mod checkpoint;
 #[path = "core_state_commit.rs"]
@@ -198,6 +205,27 @@ pub(super) struct PersistentCore {
     pub(super) control_stats: BTreeMap<StateScope, op_execution_tracker::ExecutionStats>,
     pub(super) active_controls:
         BTreeMap<(StateScope, String), op_execution_tracker::ExecutionRecord>,
+    /// Completed publications of the methods `completed_publications` serves,
+    /// in ledger order, with the durable tip they were read through. Built by
+    /// one verified walk, then extended from the records appended since, so a
+    /// read does not rescan and reverify the whole chain. Disposable and
+    /// rebuilt from the ledger; never an authority.
+    completed_index: Option<CompletedIndex>,
+}
+
+#[derive(Default)]
+struct CompletedIndex {
+    /// Last durable event id folded into `entries`, and its event hash.
+    through: u64,
+    through_hash: Option<String>,
+    entries: Vec<IndexedPublication>,
+}
+
+struct IndexedPublication {
+    owner: StateScope,
+    plugin_id: String,
+    scope: StateScope,
+    publication: LedgerPublication,
 }
 
 pub(super) struct StateCommit {
@@ -322,6 +350,7 @@ impl PersistentCore {
             control_stats: BTreeMap::new(),
             active_controls: BTreeMap::new(),
             failure: None,
+            completed_index: None,
         };
         for plugin in catalog.plugins() {
             owner.pin(catalog, &plugin.id, &plugin.schema_hash)?;
@@ -2075,6 +2104,199 @@ impl BridgeCore {
         Ok((found, tip))
     }
 
+}
+
+impl PersistentCore {
+    /// The completed publication a terminal record carries for its own
+    /// plugin and method, if it is one of `methods`.
+    fn indexed_publication(
+        record: &LedgerRecord,
+        methods: &[(&str, &[&str])],
+    ) -> Option<IndexedPublication> {
+        let plugin = record.event.plugin_id.as_str();
+        let wanted = methods
+            .iter()
+            .find(|(candidate, _)| *candidate == plugin)
+            .map(|(_, methods)| *methods)?;
+        let method = record
+            .event
+            .method_name
+            .as_deref()
+            .filter(|method| wanted.contains(method))?;
+        let LedgerAction::Terminal {
+            operation_id,
+            status: MethodRecoveryStatus::Completed,
+            publications,
+            ..
+        } = &record.action
+        else {
+            return None;
+        };
+        // Records appended before the writer stamped publications with
+        // their operation id carry one bridge commit token instead, so
+        // fall back to the operation's own plugin in that batch: a
+        // terminal publishes only what its operation folded.
+        let publication = publications
+            .iter()
+            .find(|publication| {
+                publication.plugin_id == plugin && &publication.operation_id == operation_id
+            })
+            .or_else(|| {
+                publications
+                    .iter()
+                    .find(|publication| publication.plugin_id == plugin)
+            })?;
+        let state = publication.state.clone()?;
+        Some(IndexedPublication {
+            owner: record.owner.clone(),
+            plugin_id: plugin.to_owned(),
+            scope: publication.scope.clone(),
+            publication: LedgerPublication {
+                event: journal_event(&record.event),
+                method: method.to_owned(),
+                operation_id: operation_id.clone(),
+                state,
+            },
+        })
+    }
+
+    /// Verify one ledger line exactly as `walk_records` does, linking it to
+    /// `previous` (the hash of event `sequence`).
+    fn verify_line(
+        line: &SnowballLine,
+        sequence: u64,
+        previous: Option<&str>,
+    ) -> Result<()> {
+        let record = &line.record;
+        ensure!(
+            line.edge.extra.event_id == record.event.event_id
+                && line.edge.extra.event_hash == record.event.event_hash,
+            "bridge ledger edge is not bound to its event"
+        );
+        let linked = match previous {
+            Some(previous) => record.event.prev_hash == previous,
+            None => true,
+        };
+        ensure!(
+            record.version == 1
+                && record.event.event_id == sequence + 1
+                && (linked
+                    || (sequence == 0
+                        && record.event.prev_hash == op_state_store::legacy_genesis_hash()))
+                && record.event.verify(),
+            "bridge ledger event hash or linkage invalid"
+        );
+        validate_scope(&record.owner)?;
+        let payload = record
+            .event
+            .input_payload
+            .as_ref()
+            .context("bridge event binding absent")?;
+        ensure!(
+            serde_json::to_value(payload)?
+                == serde_json::json!({"record_digest": binding(&record.owner, &record.action)?}),
+            "bridge ledger state/scope binding invalid"
+        );
+        if let StateScope::Private {
+            principal_id,
+            session_id,
+        } = &record.owner
+        {
+            ensure!(
+                &record.event.actor_id == principal_id
+                    && record.event.session_id.as_ref() == Some(session_id),
+                "bridge ledger actor/session binding invalid"
+            );
+        }
+        let expected_hash = record.action.effective_hash(&record.event.plugin_id)?;
+        ensure!(
+            record.event.result_effective_hash == expected_hash,
+            "bridge ledger state digest invalid"
+        );
+        if let Some(publication) = record.action.identity_publication() {
+            ensure!(
+                publication.generation > 0
+                    && !publication.schema_hash.is_empty()
+                    && blake3::Hash::from_hex(&publication.state_hash).is_ok(),
+                "identity publication attribution is invalid"
+            );
+        }
+        for publication in record.action.publications() {
+            ensure!(
+                publication.state.as_ref().is_none_or(Value::is_object),
+                "durable state root is not an object"
+            );
+            validate_scope(&publication.scope)?;
+            path_segments(&publication.plugin_id, &publication.object_path)?;
+        }
+        Ok(())
+    }
+
+    /// Bring `completed_index` up to the durable tip. The first call walks
+    /// and verifies the retained history once; later calls read and verify
+    /// only the records appended since, each by id, so no ledger mutex is
+    /// held across a scan of the chain.
+    fn refresh_completed_index(&mut self) -> Result<()> {
+        const INDEXED: [(&str, &[&str]); 2] = COMPLETED_INDEX_METHODS;
+        let tip = self.ledger.durable_tip()?;
+        let tip_id = tip.as_ref().map(|(id, _)| *id).unwrap_or(0);
+        let rebuild = match &self.completed_index {
+            None => true,
+            Some(index) => {
+                index.through > tip_id
+                    || (index.through == tip_id
+                        && index.through_hash.as_deref() != tip.as_ref().map(|(_, h)| h.as_str()))
+            }
+        };
+        if rebuild {
+            let mut entries = Vec::new();
+            let mut through = 0;
+            let mut through_hash = None;
+            self.walk_available(|line| {
+                through = line.record.event.event_id;
+                through_hash = Some(line.record.event.event_hash.clone());
+                if let Some(found) = PersistentCore::indexed_publication(&line.record, &INDEXED) {
+                    entries.push(found);
+                }
+                Ok(())
+            })?;
+            self.completed_index = Some(CompletedIndex {
+                through,
+                through_hash,
+                entries,
+            });
+            return Ok(());
+        }
+        let index = self.completed_index.as_mut().expect("index present");
+        while index.through < tip_id {
+            let next = index.through + 1;
+            let content = self.ledger.read_record(next)?;
+            ensure!(
+                content.len() <= MAX_RECORD_BYTES,
+                "bridge ledger record encoding invalid"
+            );
+            let line: SnowballLine =
+                serde_json::from_str(&content).context("decode bridge ledger line")?;
+            // The first record of a full history links to genesis.
+            let genesis = genesis_hash();
+            let previous = match index.through_hash.as_deref() {
+                Some(previous) => Some(previous),
+                None if index.through == 0 => Some(genesis.as_str()),
+                None => None,
+            };
+            Self::verify_line(&line, index.through, previous)?;
+            if let Some(found) = PersistentCore::indexed_publication(&line.record, &INDEXED) {
+                index.entries.push(found);
+            }
+            index.through = line.record.event.event_id;
+            index.through_hash = Some(line.record.event.event_hash.clone());
+        }
+        Ok(())
+    }
+
+}
+
+impl BridgeCore {
     pub fn completed_publications(
         &self,
         plugin: &str,
@@ -2086,7 +2308,7 @@ impl BridgeCore {
             .commit
             .lock()
             .map_err(|_| anyhow::anyhow!("bridge commit owner poisoned"))?;
-        let owner = self
+        let mut owner = self
             .inner
             .persistent
             .as_ref()
@@ -2094,57 +2316,41 @@ impl BridgeCore {
             .lock()
             .map_err(|_| anyhow::anyhow!("durable bridge owner poisoned"))?;
         owner.require_available()?;
-        let mut found = Vec::new();
-        owner.walk_available(|line| {
-            let record = line.record;
-            if record.event.plugin_id != plugin || scope.is_some_and(|s| s != &record.owner) {
-                return Ok(());
-            }
-            let Some(method) = record
-                .event
-                .method_name
-                .as_deref()
-                .filter(|method| methods.contains(method))
-            else {
-                return Ok(());
-            };
-            let LedgerAction::Terminal {
-                operation_id,
-                status: MethodRecoveryStatus::Completed,
-                publications,
-                ..
-            } = &record.action
-            else {
-                return Ok(());
-            };
-            // Records appended before the writer stamped publications with
-            // their operation id carry one bridge commit token instead, so
-            // fall back to the operation's own plugin in that batch: a
-            // terminal publishes only what its operation folded.
-            let Some(state) = publications
-                .iter()
-                .find(|publication| {
-                    publication.plugin_id == plugin && &publication.operation_id == operation_id
-                })
-                .or_else(|| {
-                    publications
-                        .iter()
-                        .find(|publication| publication.plugin_id == plugin)
-                })
-                .filter(|publication| scope.is_none_or(|s| s == &publication.scope))
-                .and_then(|publication| publication.state.clone())
-            else {
-                return Ok(());
-            };
-            found.push(LedgerPublication {
-                event: journal_event(&record.event),
-                method: method.to_owned(),
-                operation_id: operation_id.clone(),
-                state,
-            });
-            Ok(())
-        })?;
-        Ok(found)
+        // Methods outside the indexed set keep the original full walk.
+        if !COMPLETED_INDEX_METHODS
+            .iter()
+            .any(|(indexed, set)| *indexed == plugin && methods.iter().all(|m| set.contains(m)))
+        {
+            let mut found = Vec::new();
+            owner.walk_available(|line| {
+                if let Some(entry) = PersistentCore::indexed_publication(
+                    &line.record,
+                    &[(plugin, methods)],
+                ) && scope.is_none_or(|s| s == &entry.owner)
+                    && scope.is_none_or(|s| s == &entry.scope)
+                {
+                    found.push(entry.publication);
+                }
+                Ok(())
+            })?;
+            return Ok(found);
+        }
+        owner.refresh_completed_index()?;
+        let index = owner
+            .completed_index
+            .as_ref()
+            .expect("completed index refreshed");
+        Ok(index
+            .entries
+            .iter()
+            .filter(|entry| {
+                entry.plugin_id == plugin
+                    && methods.contains(&entry.publication.method.as_str())
+                    && scope.is_none_or(|s| s == &entry.owner)
+                    && scope.is_none_or(|s| s == &entry.scope)
+            })
+            .map(|entry| entry.publication.clone())
+            .collect())
     }
 
     pub fn verify_journal(&self, from: u64, to: u64) -> Result<ChainVerification> {
@@ -2553,6 +2759,7 @@ mod snowball_checkpoint_contracts {
             failure: None,
             control_stats: BTreeMap::new(),
             active_controls: BTreeMap::new(),
+            completed_index: None,
         };
         owner.reset_control_index().unwrap();
         owner.reset_owner_definition_index().unwrap();

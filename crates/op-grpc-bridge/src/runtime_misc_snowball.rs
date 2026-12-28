@@ -443,6 +443,7 @@ async fn list_seals(ctx: &BackendContext<'_>, input: ListSealsInput) -> Result<V
     // Runs in order of their latest sealed event; entries oldest first.
     let mut runs: Vec<(u64, SealedRun)> = Vec::new();
     let mut index: HashMap<String, usize> = HashMap::new();
+    let mut signature_states: HashMap<u64, Value> = HashMap::new();
     for publication in publications {
         let seal: Seal = serde_json::from_value(
             publication
@@ -456,14 +457,9 @@ async fn list_seals(ctx: &BackendContext<'_>, input: ListSealsInput) -> Result<V
             continue;
         }
         let event = publication.event;
-        let signature = signature_status(
-            &publication.state,
-            &seal,
-            &publication.operation_id,
-            &event.actor_id,
-            &trust,
-            &control_plane,
-        );
+        // Verified below, only for the entries actually returned.
+        let signature = SignatureStatus::Unsigned;
+        signature_states.insert(event.event_id, publication.state);
         let entry = SealedEntry {
             event_id: event.event_id,
             timestamp: rfc3339(event.timestamp.seconds, event.timestamp.nanos)
@@ -498,7 +494,23 @@ async fn list_seals(ctx: &BackendContext<'_>, input: ListSealsInput) -> Result<V
     }
     runs.sort_by(|left, right| right.0.cmp(&left.0));
     let has_more = runs.len() > limit;
-    let runs: Vec<SealedRun> = runs.into_iter().take(limit).map(|(_, run)| run).collect();
+    let mut runs: Vec<SealedRun> = runs.into_iter().take(limit).map(|(_, run)| run).collect();
+    // Signature checks are per returned entry; entries beyond `limit` are
+    // not verified because they are not shown.
+    for run in &mut runs {
+        for entry in run.report.iter_mut().chain(run.tool_calls.iter_mut()) {
+            if let Some(state) = signature_states.get(&entry.event_id) {
+                entry.signature = signature_status(
+                    state,
+                    &entry.seal,
+                    &entry.operation_id,
+                    &entry.actor_id,
+                    &trust,
+                    &control_plane,
+                );
+            }
+        }
+    }
     // Comments are linked by event hash and read from their own store, only
     // for the runs returned.
     let runs = tokio::task::spawn_blocking(move || -> Result<Vec<SealedRun>> {
