@@ -160,6 +160,8 @@ struct Progress {
     rows_to: BTreeMap<String, i64>,
     /// Collected conversations already sent.
     history: BTreeSet<String>,
+    /// The last memory sent of a source that is not finished.
+    partial: BTreeMap<String, String>,
 }
 
 impl Progress {
@@ -187,16 +189,42 @@ impl Progress {
                 .flatten()
                 .filter_map(|id| Some(id.as_str()?.to_owned()))
                 .collect(),
+            partial: map("partial")
+                .into_iter()
+                .filter_map(|(source, key)| Some((source, key.as_str()?.to_owned())))
+                .collect(),
         })
     }
 
     fn save(&self) -> Result<()> {
         let value = json!({"read_to": self.read_to, "rows_to": self.rows_to,
-            "history": self.history});
+            "history": self.history, "partial": self.partial});
         std::fs::create_dir_all(self.file.parent().context("state file has no directory")?)?;
         let new = self.file.with_extension("new");
         std::fs::write(&new, value.to_string())?;
         std::fs::rename(new, &self.file)?;
+        Ok(())
+    }
+
+    /// What of `memories` is still to send. The last one sent goes again, as an
+    /// answer may have been added to it since; stored again, it replaces itself.
+    fn unsent<'a>(&self, source: &str, memories: &'a [Memory]) -> &'a [Memory] {
+        let from = self
+            .partial
+            .get(source)
+            .and_then(|key| memories.iter().position(|memory| memory.key == *key));
+        &memories[from.unwrap_or(0)..]
+    }
+
+    /// Send the memories of one source, in order, and note each one, so a failed
+    /// call goes on from there and not from the start.
+    async fn send_all(&mut self, invoke: &Path, source: &str, memories: &[Memory]) -> Result<()> {
+        for memory in self.unsent(source, memories) {
+            send(invoke, memory).await?;
+            self.partial.insert(source.to_owned(), memory.key.clone());
+            self.save()?;
+        }
+        self.partial.remove(source);
         Ok(())
     }
 }
@@ -278,9 +306,7 @@ pub async fn follow(invoke: PathBuf, home: PathBuf, since: i64, history: Option<
             Ok((id, _)) if progress.history.contains(&id) => {}
             Ok((id, said)) => {
                 let result = async {
-                    for memory in memories(&said) {
-                        send(&invoke, &memory).await?;
-                    }
+                    progress.send_all(&invoke, &id, &memories(&said)).await?;
                     progress.history.insert(id);
                     progress.save()
                 }
@@ -324,9 +350,7 @@ async fn new_messages(
             .into_iter()
             .filter(|said| said.at_ms >= since)
             .collect();
-        for memory in memories(&new) {
-            send(invoke, &memory).await?;
-        }
+        progress.send_all(invoke, &source, &memories(&new)).await?;
         sent.insert(source.clone(), Instant::now());
         if progress.read_to.insert(source, to) != Some(to) {
             progress.save()?;
@@ -394,6 +418,25 @@ mod tests {
         );
         assert_ne!(found[0].key, found[1].key, "the same moment, two memories");
         assert_eq!(found, memories(&said), "stored again, it replaces itself");
+    }
+
+    #[test]
+    fn a_failed_session_goes_on_from_the_last_memory_sent() {
+        let said = [
+            say("omp-1", true, "one"),
+            say("omp-1", false, "answer"),
+            say("omp-1", true, "two"),
+            say("omp-1", false, "answer"),
+            say("omp-1", true, "three"),
+        ];
+        let found = memories(&said);
+        let mut progress = Progress::default();
+        assert_eq!(progress.unsent("log", &found).len(), 3);
+        progress.partial.insert("log".into(), found[1].key.clone());
+        assert_eq!(progress.unsent("log", &found), &found[1..]);
+        assert_eq!(progress.unsent("other", &found).len(), 3);
+        progress.partial.insert("log".into(), "gone".into());
+        assert_eq!(progress.unsent("log", &found).len(), 3);
     }
 
     #[test]
