@@ -1,6 +1,6 @@
 # Agent Orchestration Center — Requirements
 
-Spec `agent-orchestration-center`, source `.kiro/specs/agent-orchestration-center/` (chatbot-agent.md, design.md, old-features.md, requirements.md, search-agent.md, tasks.md).
+Spec `agent-orchestration-center`, source `.kiro/specs/agent-orchestration-center/` (chatbot-agent.md, design.md, old-features.md, requirements.md, role-permissions.md, search-agent.md, tasks.md).
 
 ## Design sections
 
