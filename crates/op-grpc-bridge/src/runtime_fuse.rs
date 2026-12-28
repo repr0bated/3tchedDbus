@@ -636,18 +636,14 @@ impl ContainerBinding {
 
     /// The committed sled still binds this container under this anchor.
     fn matches_sled(&self, sled: &ContainerIdentitySled) -> Result<()> {
-        let instance = sled.instance.as_ref().context("identity container unavailable")?;
         ensure!(
-            sled.active
-                && sled.is_anchored()
-                && sled.expires_at.is_none_or(|expiry| {
-                    expiry == 0 || expiry > chrono::Utc::now().timestamp()
-                })
-                && sled.session_id == self.session_id
-                && sled.genesis.as_deref() == Some(self.session_genesis.as_str())
-                && instance.name == self.native_name
-                && instance_uuid(instance)? == self.native_uuid
-                && crate::identity_binding::identity_instance_matches(sled, instance),
+            sled.session_id == self.session_id
+                && sled_still_binds(
+                    sled,
+                    &self.session_genesis,
+                    &self.native_name,
+                    &self.native_uuid,
+                )?,
             "identity container binding changed"
         );
         Ok(())
@@ -698,6 +694,26 @@ pub(crate) fn read_start_ticks(pid: u32) -> Result<u64> {
         .and_then(|(_, suffix)| suffix.split_whitespace().nth(19))
         .and_then(|field| field.parse().ok())
         .context("invalid container init process identity")
+}
+
+/// Whether an active, unexpired committed sled still binds this container under
+/// this anchor. Both caller paths, FUSE and bus, ask it on every check.
+pub(crate) fn sled_still_binds(
+    sled: &ContainerIdentitySled,
+    genesis: &str,
+    native_name: &str,
+    native_uuid: &str,
+) -> Result<bool> {
+    let instance = sled.instance.as_ref().context("identity container unavailable")?;
+    Ok(sled.active
+        && sled.is_anchored()
+        && sled
+            .expires_at
+            .is_none_or(|expiry| expiry == 0 || expiry > chrono::Utc::now().timestamp())
+        && sled.genesis.as_deref() == Some(genesis)
+        && instance.name == native_name
+        && instance_uuid(instance)? == native_uuid
+        && crate::identity_binding::identity_instance_matches(sled, instance))
 }
 
 fn instance_uuid(instance: &IncusInstance) -> Result<String> {

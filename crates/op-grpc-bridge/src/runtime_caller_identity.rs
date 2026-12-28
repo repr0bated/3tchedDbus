@@ -459,6 +459,34 @@ impl CallerIdentity {
         self.revalidate_peer()
     }
 
+    /// The container bound at login still runs under the init process Incus named
+    /// then, and its committed sled still binds it. While that process lives,
+    /// Incus cannot give another container its namespaces.
+    async fn revalidate_live_container(&self, binding: &ContainerBinding) -> Result<()> {
+        self.revalidate_peer()?;
+        let sled = self
+            .sessions()
+            .await?
+            .into_iter()
+            .find(|sled| sled.session_id == binding.session_id)
+            .context("identity container disappeared")?;
+        ensure!(
+            crate::runtime_fuse::sled_still_binds(
+                &sled,
+                &binding.session_genesis,
+                &binding.native_name,
+                &binding.native_uuid,
+            )?,
+            "identity container binding changed"
+        );
+        binding.init.revalidate()?;
+        ensure!(
+            self.peer.same_namespaces(&binding.init),
+            "peer is outside identity container"
+        );
+        self.revalidate_peer()
+    }
+
     async fn revalidate_binding(&self, expected: &VerifiedSid1) -> Result<()> {
         let pinned = self.binding.get().context("caller identity is not bound")?;
         ensure!(
@@ -470,7 +498,16 @@ impl CallerIdentity {
                 == expected.claims(),
             "bound caller authority changed"
         );
-        self.revalidate_native_binding().await?;
+        // One call checks its caller dozens of times, so a live container is
+        // proven without asking Incus. Anything else gets the full check,
+        // which alone may refuse.
+        let live = match &pinned.target {
+            Binding::Container(binding) => self.revalidate_live_container(binding).await.is_ok(),
+            Binding::Host => false,
+        };
+        if !live {
+            self.revalidate_native_binding().await?;
+        }
         let current = self
             .authoritative_identity(&expected.claims().session_id)
             .await?;
