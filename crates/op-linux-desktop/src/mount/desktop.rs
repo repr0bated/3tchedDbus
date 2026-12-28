@@ -14,6 +14,12 @@ use uuid::Uuid;
 const HELLO: &[u8] = b"3tched.desktop.v1";
 const OPEN: u8 = 1;
 const IO_LIMIT: Duration = Duration::from_secs(2);
+/// Admission opens a fresh door connection, proves the mount role and
+/// replicates the identity's whole `Our` view (tens of megabytes) before the
+/// self read. On a loaded door that takes longer than 30 seconds, so the
+/// budget covers replication rather than one round trip. The viewer waits
+/// the same time.
+pub const ADMISSION: Duration = Duration::from_secs(180);
 pub const MAX_DISPLAY: usize = 65536;
 const MAX_INPUT: usize = 4096;
 
@@ -83,7 +89,7 @@ async fn serve_one(mut socket: UnixStream, settings: &MountSettings, config: Arc
     let mut hello = [0; HELLO.len()];
     timeout(IO_LIMIT, socket.read_exact(&mut hello)).await??;
     ensure!(hello.as_slice() == HELLO);
-    let remote = timeout(Duration::from_secs(30), async {
+    let remote = timeout(ADMISSION, async {
         let door = tokio::net::lookup_host(settings.door.as_str()).await?.next().context("door unavailable")?;
         let remote = Remote::connect(door, config, settings.keys()).await?;
         let link = remote.current_link()?;
@@ -176,6 +182,13 @@ async fn relay(mut socket: UnixStream, remote: &Remote) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn admission_budget_covers_replicating_the_identity_view() {
+        // Measured on 1424: attachment took about 5 s, the view transfer began
+        // about 26 s after the hello and was still arriving at 30 s.
+        assert!(ADMISSION >= Duration::from_secs(120));
+    }
 
     #[test]
     fn matching_device_name_cannot_substitute_for_the_bound_instance() {

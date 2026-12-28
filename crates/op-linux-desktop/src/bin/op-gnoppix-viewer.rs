@@ -65,7 +65,7 @@ async fn run() -> Result<()> {
         }
     };
     window.title(c"Gnoppix - Verifying identity mount");
-    let open_deadline = Instant::now() + Duration::from_secs(30);
+    let open_deadline = Instant::now() + desktop::ADMISSION;
     let opening = tokio::time::timeout_at(open_deadline, desktop::connect(session));
     tokio::pin!(opening);
     let socket = loop {
