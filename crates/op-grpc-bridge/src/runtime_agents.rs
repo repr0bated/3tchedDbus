@@ -1876,7 +1876,7 @@ impl<'a> AgentController<'a> {
         let Some(entry) = self.runtime.catalog().plugin(plugin_id) else {
             return Ok(());
         };
-        let schema_json = entry.sealed_schema_json.clone().unwrap_or_default();
+        let schema_json = entry.sealed_schema_json.as_deref().unwrap_or_default();
         let digest = sha256_hex(schema_json.as_bytes());
         let locator = format!("sealed:plugin:{plugin_id}");
         let before = agent.notes.len();
