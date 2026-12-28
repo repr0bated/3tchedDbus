@@ -292,7 +292,7 @@ impl BackendContext<'_> {
             | ("cognitive", "code_search" | "agent_ui_ux_designer_consult") | ("jev", "judge") | ("agents", "submit_request")) {
             return Err(RuntimeError::denied("unsupported canvas operation"));
         }
-        let mut actor = match self.caller.call_path.as_slice() {
+        let (mut actor, agent) = match self.caller.call_path.as_slice() {
             [(p, m)] if p == chat_sdk::PLUGIN_NAME && m == chat_sdk::TURN_METHOD => {
                 let consent = crate::chat_stream::turn_consent(self.operation_id)
                     .ok_or_else(|| RuntimeError::denied("inactive canvas turn"))?;
@@ -301,15 +301,25 @@ impl BackendContext<'_> {
                 }
                 let alias = crate::chat_stream::turn_agent(self.operation_id)
                     .ok_or_else(|| RuntimeError::denied("canvas agent is not bound"))?;
-                crate::identity_mcp::canvas_actor(self.runtime, &alias, self.caller).await
-                    .ok_or_else(|| RuntimeError::denied("canvas requester changed"))?
+                let actor = crate::identity_mcp::canvas_actor(self.runtime, &alias, self.caller).await
+                    .ok_or_else(|| RuntimeError::denied("canvas requester changed"))?;
+                (actor, Some(alias))
             }
-            [(p, _)] if p == ai_sdk::PLUGIN_NAME && !chat_sdk::requires_semantic_consent(plugin, method, &args) => self.caller.for_background(),
+            [(p, _)] if p == ai_sdk::PLUGIN_NAME && !chat_sdk::requires_semantic_consent(plugin, method, &args) => (self.caller.for_background(), None),
             _ => return Err(RuntimeError::denied("canvas call requires a root SDK turn")),
         };
         actor.set_parent_operation_id(self.operation_id);
-        actor.require_execution_checkpoint();
-        self.await_mounted_callback(self.runtime.invoke_container_bound(&actor, plugin, method, args, Uuid::new_v4())).await?
+        let operation = Uuid::new_v4();
+        let args = self.runtime.declared_arguments(plugin, method, args);
+        let target = self.runtime.checkpoint_target(&actor, plugin, method, &args, operation)?;
+        let checkpoint = checkpoint::canvas_checkpoint(self, &actor, agent, target);
+        let completed = self.await_mounted_callback(self.runtime.invoke_fuse_with_checkpoint(
+            &actor, plugin, method, args, operation, checkpoint,
+        )).await??;
+        if self.runtime.grounded_outcome(&completed).await? != GroundedOutcome::Succeeded {
+            return Err(RuntimeError::review("canvas result not grounded").at_operation(operation));
+        }
+        Ok(completed)
     }
 
     async fn await_mounted_callback<T>(&self, exchange: impl Future<Output = T>) -> Result<T, RuntimeError> {

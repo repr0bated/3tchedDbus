@@ -345,7 +345,11 @@ pub(crate) async fn turn(
         if output.view.is_some() {
             output.text = crate::ui_render_stream::split_all(&output.text).0;
         }
-        tracing::info!(input_tokens = output.input_tokens, output_tokens = output.output_tokens, canvas = output.view.is_some(), "chat turn usage");
+        tracing::info!(
+            operation_id = %ctx.operation_id, mode = ?input.mode,
+            input_tokens = output.input_tokens, output_tokens = output.output_tokens,
+            canvas = output.view.is_some(), "chat turn usage"
+        );
         if output.view.is_none() && output.text.trim().is_empty() {
             match tracked_summary(&output.tracked) {
                 // The model wrote nothing, but its calls ran: the human still

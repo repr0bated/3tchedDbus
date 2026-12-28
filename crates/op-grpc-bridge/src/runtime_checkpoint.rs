@@ -157,6 +157,133 @@ impl CallCheckpoint {
     }
 }
 
+/// A canvas subcall is chosen by the bridge under an admitted SDK root. Pin
+/// the exact child before releasing the root gate, never the model's claims.
+struct CanvasCheckpoint {
+    requester: VerifiedCaller,
+    parent: Uuid,
+    expected: CheckpointTarget,
+}
+
+pub(super) fn canvas_checkpoint(
+    ctx: &BackendContext<'_>,
+    actor: &VerifiedCaller,
+    agent_id: Option<String>,
+    mut expected: CheckpointTarget,
+) -> CallCheckpoint {
+    let parent = ctx.operation_id.to_string();
+    let attribution = DelegationAttribution {
+        requestor_principal_id: ctx.caller.principal_id.clone(),
+        requestor_session_id: ctx.caller.session_id.clone(),
+        requestor_session_genesis: ctx.caller.session_genesis.clone(),
+        executor_principal_id: actor.principal_id.clone(),
+        executor_session_id: actor.session_id.clone(),
+        executor_session_genesis: actor.session_genesis.clone(),
+        policy_id: "chat-canvas".into(),
+        policy_revision: 1,
+        run_id: parent.clone(),
+        task_id: format!("{}.{}", expected.plugin_id, expected.method),
+        attempt_id: expected.operation_id.to_string(),
+        root_id: parent,
+        agent_id,
+    };
+    expected.attribution = Some(attribution.clone());
+    CallCheckpoint {
+        class: CallClass::Ordinary,
+        policy: CheckpointPolicy::DeterministicOnly,
+        native_agent_alias: None,
+        attribution,
+        owner: Arc::new(CanvasCheckpoint {
+            requester: ctx.caller.for_background(),
+            parent: ctx.operation_id,
+            expected,
+        }),
+    }
+}
+
+impl CanvasCheckpoint {
+    fn check_target(&self, target: &CheckpointTarget) -> Result<(), RuntimeError> {
+        let expected = &self.expected;
+        if target.operation_id != expected.operation_id || target.plugin_id != expected.plugin_id
+            || target.method != expected.method || target.schema_hash != expected.schema_hash
+            || target.arguments_digest != expected.arguments_digest || target.attribution != expected.attribution
+        {
+            return Err(RuntimeError::denied("canvas operation differs from its admitted target"));
+        }
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl CheckpointEvidenceOwner for CanvasCheckpoint {
+    async fn revalidate_binding(
+        &self, runtime: &Runtime, caller: &VerifiedCaller, target: &CheckpointTarget, _: CheckpointStage,
+    ) -> Result<(), RuntimeError> {
+        self.check_target(target)?;
+        let binding = target.attribution.as_ref()
+            .ok_or_else(|| RuntimeError::denied("canvas attribution missing"))?;
+        if caller.parent_operation_id.as_ref() != Some(&binding.run_id)
+            || caller.principal_id != binding.executor_principal_id
+            || caller.session_id != binding.executor_session_id
+            || caller.session_genesis != binding.executor_session_genesis
+        {
+            return Err(RuntimeError::denied("canvas executor changed"));
+        }
+        self.requester.authority.revalidate().await?;
+        if let Some(alias) = binding.agent_id.as_deref() {
+            if crate::chat_stream::turn_consent(self.parent).is_none()
+                || crate::chat_stream::turn_agent(self.parent).as_deref() != Some(alias)
+            {
+                return Err(RuntimeError::denied("canvas turn ended or changed agent"));
+            }
+            let current = crate::identity_mcp::canvas_actor(runtime, alias, &self.requester).await
+                .ok_or_else(|| RuntimeError::denied("canvas requester no longer bound"))?;
+            if current.session_id != caller.session_id || current.principal_id != caller.principal_id
+                || current.session_genesis != caller.session_genesis
+            {
+                return Err(RuntimeError::denied("canvas actor changed"));
+            }
+        }
+        Ok(())
+    }
+
+    async fn capture_completed(
+        &self, _: &Runtime, _: &VerifiedCaller, target: &CheckpointTarget,
+        result: &Value, receipt: &MethodExecutionReceipt,
+    ) -> Result<(), RuntimeError> {
+        self.check_target(target)?;
+        receipt.validate_attribution(&target.plugin_id, &target.method)?;
+        if receipt.operation_id != target.operation_id.to_string() || receipt.result != *result
+            || target.result_digest.as_ref() != Some(&BridgeCore::method_value_digest(result)?)
+        {
+            return Err(RuntimeError::review("canvas response does not match its receipt"));
+        }
+        Ok(())
+    }
+
+    async fn ground_response(
+        &self, runtime: &Runtime, caller: &VerifiedCaller, target: &CheckpointTarget,
+        result: &Value, receipt: &MethodExecutionReceipt,
+    ) -> Result<GroundedOutcome, RuntimeError> {
+        // The tracker already checked the sealed output and durable result
+        // proof. Domain decisions (including Jev verdicts) remain with search.
+        self.capture_completed(runtime, caller, target, result, receipt).await?;
+        Ok(GroundedOutcome::Succeeded)
+    }
+
+    async fn revalidate_provider_binding(
+        &self, _: &Runtime, _: &VerifiedCaller, _: &CheckpointTarget,
+        _: &op_agents::inference::NativeProviderProfile,
+    ) -> Result<(), RuntimeError> {
+        Err(RuntimeError::denied("canvas subcalls cannot select a provider"))
+    }
+
+    async fn validate_committed_judgment(
+        &self, _: &Runtime, _: &VerifiedCaller, _: &CheckpointTarget, _: CheckpointStage,
+    ) -> Result<(), RuntimeError> {
+        Err(RuntimeError::denied("canvas receipt is not a judgment"))
+    }
+}
 impl Runtime {
     pub(crate) fn execution_context(
         &self,
