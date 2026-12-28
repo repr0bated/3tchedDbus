@@ -106,7 +106,7 @@ inventory::submit! {
 inventory::submit! {
     op_blob::field_context::PluginFieldContexts {
         plugin_id: "jev",
-        contract_sha256: "2a74980629e6c3efdc7743535193e359144805315021ebe38e388912d3934c4a",
+        contract_sha256: "1e89500940f934dc62c9bdf4aea104b763852a608ebaab974b10bc6c2d87f411",
         annotations_json: r####"{
 "group#fc3cb5b23a7d2831077de1f23bbf13145460710a706f59013ee28e2f9c42c5a6":{"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":300,"context":"code_schema","ip":[20,980],"pii":[60,940]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"fc3cb5b23a7d2831077de1f23bbf13145460710a706f59013ee28e2f9c42c5a6","st":[66,440,3],"unstructured":"yes","targets":["method_input:judge#/methods/judge/args/$defs/JudgeQuestion/properties/type"]},
 "group#13b0883587b61e197217e4c4574c4cbb6013dae06cfb4f55591d3237675d2a2d":{"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":400,"context":"workflow_operation","ip":[60,950],"pii":[280,730]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"content","source_fingerprint":"13b0883587b61e197217e4c4574c4cbb6013dae06cfb4f55591d3237675d2a2d","st":[66,530,3],"unstructured":"yes","targets":["method_input:judge#/methods/judge/args/$defs/JudgeQuestion/properties/instructions"]},

@@ -764,6 +764,31 @@ impl PersistentCore {
             "addb1224fd74322daf2838cb2e6bb191e8f9d60b097a53bb34532bcc3f7507b1";
         const THREETCHED_GRANTS_CONTRACT: &str =
             "523c76e6c07d1914457fb301e518fe7bfb2e8215480fb8cb1baebb26563a522a";
+        // Exact recovery edges only. Missing generator context, canvas actions
+        // and workflow records default to empty; other changes affect methods
+        // or discovery metadata. Never use these pins for new operations.
+        const CHAT_SDK_THREAD_CONTRACT: &str =
+            "595332099eaf75d1f2f7d45f78c3e497403b188003d4f006d61d2fa43b1607ed";
+        const CHAT_SDK_CANVAS_CONTRACT: &str =
+            "0a8037ca6b8fc9ac9cd68fc62bcf3cc07be7c7b3fb67a74063886e0bc54bd934";
+        const DELEGATION_OPERATIONS_CONTRACT: &str =
+            "2752cc8688786011773cafa1e1d799a209bed8afc1b562f3a05fe4b89a8d7013";
+        const DELEGATION_PROVIDERS_CONTRACT: &str =
+            "abdaf288a7d03318df81847bd1e84cd18773ad979f205d0d7094e1f9708dd63b";
+        const JEV_TEXT_CONTRACT: &str =
+            "2a74980629e6c3efdc7743535193e359144805315021ebe38e388912d3934c4a";
+        const JEV_CANVAS_CONTRACT: &str =
+            "1e89500940f934dc62c9bdf4aea104b763852a608ebaab974b10bc6c2d87f411";
+        const JSON_RENDER_STATIC_CONTRACT: &str =
+            "45ef22872d59ac4c3eee65d4a4b5db6b95d6cec58d050ccb4f87d087c4fb9292";
+        const JSON_RENDER_CANVAS_CONTRACT: &str =
+            "d40a31c264212f14ff71499e7884df21bc4c8a2a4a6460f30df2a48621e199c3";
+        const THREETCHED_CANVAS_CONTRACT: &str =
+            "8351d1c52c370ddcf8a3ef4319b8637b4d366c222e8ca004585622d574f28d95";
+        const WORKFLOWS_TASKS_CONTRACT: &str =
+            "8da29ff2909a847a0ff176b76cb101fce5b409af8bd8b5a64a28a8d4ec45b328";
+        const WORKFLOWS_RECORDS_CONTRACT: &str =
+            "7af417db6532cea39b8a0687bff747468977579886f7a8c3b83e2a99b22d7ae8";
         let selected = catalog
             .plugin(plugin_id)
             .context("plugin absent from admitted catalog")?;
@@ -780,11 +805,11 @@ impl PersistentCore {
                 PROJECT_PICKER_CONTRACT,
                 "e7526afac563845a5ac7889d2b8bedc57984d57602114972f69b3c0bba0a5597",
             )),
-            ("chat_sdk", "595332099eaf75d1f2f7d45f78c3e497403b188003d4f006d61d2fa43b1607ed") => Some((
+            ("chat_sdk", CHAT_SDK_THREAD_CONTRACT | CHAT_SDK_CANVAS_CONTRACT) => Some((
                 "28454bad785692b5975ecb96bf83f0f27e74ad44605dca57e302af8656945474",
                 "7b045c3684f30965dadfc32bccc9fb9caf3afe4eaa5e5259c474497f09233893",
             )),
-            ("threetched", THREETCHED_CHAT_CONTRACT | THREETCHED_GRANTS_CONTRACT) => Some((
+            ("threetched", THREETCHED_CHAT_CONTRACT | THREETCHED_GRANTS_CONTRACT | THREETCHED_CANVAS_CONTRACT) => Some((
                 "26571ff0794886d439c6db3459796334265b812b02effaaff41ed6f60e968a07",
                 "929b098b45ca23bebb7352cd8a19e884096adccef643f605a42d84855448c12d",
             )),
@@ -830,8 +855,38 @@ impl PersistentCore {
                     && matches!(expected, PROJECT_R395_BLOB | PROJECT_R395_CONTRACT))
                 || (persisted_projection
                     && plugin_id == "threetched"
-                    && contract == THREETCHED_GRANTS_CONTRACT
+                    && matches!(contract.as_str(), THREETCHED_GRANTS_CONTRACT | THREETCHED_CANVAS_CONTRACT)
                     && matches!(expected, THREETCHED_CHAT_BLOB | THREETCHED_CHAT_CONTRACT))
+                || (persisted_projection
+                    && plugin_id == "chat_sdk"
+                    && contract == CHAT_SDK_CANVAS_CONTRACT
+                    && matches!(expected, CHAT_SDK_THREAD_CONTRACT
+                        | "4746c8b3394a649658e0df8e790c0f358d6e2c963c634283dc28062df2b2c072"))
+                || (persisted_projection
+                    && plugin_id == "execution_delegation"
+                    && contract == DELEGATION_PROVIDERS_CONTRACT
+                    && matches!(expected, DELEGATION_OPERATIONS_CONTRACT
+                        | "b0d9c66629eb6b454cc22b2d4a35073ccbe96c7d70f711eeb04f4da35f5ce8df"))
+                || (persisted_projection
+                    && plugin_id == "jev"
+                    && contract == JEV_CANVAS_CONTRACT
+                    && matches!(expected, JEV_TEXT_CONTRACT
+                        | "21c39a3db296eee76a3db72d3945c07b92cb04e82d9632b497db0d438a32ad6f"))
+                || (persisted_projection
+                    && plugin_id == "json_render"
+                    && contract == JSON_RENDER_CANVAS_CONTRACT
+                    && matches!(expected, JSON_RENDER_STATIC_CONTRACT
+                        | "4e3843c873a5567904e8a05a8f560d59b256774f5756f565ff4f0100ac9d3c87"))
+                || (persisted_projection
+                    && plugin_id == "threetched"
+                    && contract == THREETCHED_CANVAS_CONTRACT
+                    && matches!(expected, THREETCHED_GRANTS_CONTRACT
+                        | "eae4ba48900fbd819639a954a36df58676a1619a679346972895d59361d82ee8"))
+                || (persisted_projection
+                    && plugin_id == "workflows"
+                    && contract == WORKFLOWS_RECORDS_CONTRACT
+                    && matches!(expected, WORKFLOWS_TASKS_CONTRACT
+                        | "29a483dda259b04be355b9f3cfd52b86d9917d649f016ae1f23214245d955d1a"))
                 || (persisted_projection
                     && plugin_id == "model_registry"
                     && contract == MODEL_REGISTRY_THREETCHED_CONTRACT
