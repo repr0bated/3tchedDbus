@@ -5,11 +5,10 @@ Use the [requirements](requirements.md) and [design](design.md) together.
 Target the desktop **already installed in Gnoppix**. No separate browser page,
 replacement desktop, second login or automatic graphical startup.
 
-**Integration status:** 21/38 implemented in source only, not tested or deployed.
-Next: task 22, which needs approval before adding `x11rb`. Tasks 23–38 await
-their prerequisites. The guest door now binds `browser_desktop.open` and hands
-the guard to the agent only after Prepare. That path emits no frames. Unused-code
-warnings are possible but unverified; Clippy has not run.
+**Chatbot streaming amendment (2026-12-28):** [R3.9–3.11 and R6.3–6.4](requirements.md)
+apply to the browser background only. Prior transport milestones below are
+historical, not acceptance of the hybrid renderer. Leave the standalone
+desktop client unchanged.
 
 The [owner-reported Gnoppix fixture](requirements.md) is not live verification
 or startup authority. **Delta 2026-12-17:** guest CRD is retired (operation
@@ -167,6 +166,12 @@ approval. Updating the release pin is a later, separate gate.
 
 ## Stream one display protocol at a time
 
+Tasks 19–21 record the earlier binary transport work. For chatbot delivery,
+the [current browser entry](design.md#browser-entry) supersedes their
+WebSocket-specific instructions. Preserve the mounted admission, origin,
+receipt, authorization and bounded-record checks on `/api/chat`. Do not
+add a second endpoint or require a model turn.
+
 - [x] 19. Implement the shared bounded desktop wire format.
   - **Source only:** Neither the Rust nor the TypeScript codec is reachable from running chat. The TypeScript codec and tests in 3tched.com remain uncommitted pending approval for that repository’s required pre-commit checks.
   - **After:** 7. **Files:** `B/{lib,desktop_wire}.rs`, `UI/desktop/{wire,wire.test}.ts`.
@@ -215,28 +220,28 @@ approval. Updating the release pin is a later, separate gate.
 ## Present the desktop behind chat
 
 - [ ] 26. Decode and present complete current frames only.
-  - **After:** 25. **Files:** `UI/desktop/{frames,frames.test,transport,transport.test}.ts`.
-  - **Accept:** Validate coverage, dimensions and delta base. Stage offscreen, present after all decodes and `END`, acknowledge only after paint. Use exactly one cursor representation. Resync on mismatch and invalidate old callbacks.
-  - **Verify:** Delay the last tile, overlap tiles, corrupt PNG, lose a base, rotate the display and finish an old decode after reconnect. No incomplete first paint or stale acknowledgement.
-  - _Requirements: 3.1, 3.2, 3.4, 3.8, 5.2, 5.3, 6.3_
+  - **After:** 25. **Files:** `B/{desktop_turn,desktop_stream}.rs`, `UI/app/desktop-link.ts`, `UI/desktop/{wire,screen}.ts`.
+  - **Accept:** Emit and independently validate the four [chatbot data parts](design.md#chatbot-ui-data-parts). Reconcile tree and status by ID in live state only. Sequence transient patches and route transient tiles by viewport generation. Validate geometry, coverage and base; acknowledge a complete viewport only after paint.
+  - **Verify:** Change one window twice after first paint, leave a sibling static and update layout concurrently. Exercise missing patches, oversized changes, corrupt tiles, window ID reuse and late decode after reconnect. Require resynchronization without silent loss, partial paint or stale acknowledgement.
+  - _Requirements: 3.1, 3.2, 3.4, 3.8–3.11, 5.2, 5.3, 6.3–6.4_
 
 - [ ] 27. Register a trusted view-only desktop surface.
-  - **After:** 17, 26. **Files:** `UI/shell/ChatCanvas.svelte`, `UI/canvas/registry/DesktopSurface.svelte`, `UI/desktop/{viewer,viewer.test}.ts`.
-  - **Accept:** Render a fixed shell-authored json-render spec, not a model-facing component. Provide accessible Open, Cancel, Reconnect, Disconnect and display controls. Announce startup, consent, denial, unavailable, busy, interrupted, Off and disconnected states. Show Connected only after complete paint and View only where appropriate.
+  - **After:** 17, 26. **Files:** `UI/shell/{Desktop,DesktopFrame}.svelte`, `UI/desktop/{xfce-catalog,xfce-registry}.ts`, `UI/desktop/components/`.
+  - **Accept:** Render the live workspace, panel, window layout and supported controls through the trusted Svelte registry as the primary background. Only `PixelViewport` paints graphical window content. No full-desktop image or controls drawer substitute. Provide accessible Open, Cancel, Reconnect, Disconnect and display controls. Announce startup, consent, denial, unavailable, busy, interrupted, Off and disconnected states. Show Connected only after complete paint and View only where appropriate.
   - **Verify:** Try nested generated specs, previews, gallery publication, restored history and ordinary chat startup. None can start Desktop, save its pixels or inject an endpoint. Check keyboard navigation and recovery.
-  - _Requirements: 1.1, 1.3, 2.1, 2.3, 2.6, 3.1, 3.3, 4.5, 6.3, 7.2_
+  - _Requirements: 1.1, 1.3, 2.1, 2.3, 2.6, 3.1, 3.3, 3.9, 4.5, 6.3, 7.2_
 
 - [ ] 28. Switch the existing background without remounting chat.
-  - **After:** 27. **Files:** `UI/shell/{ChatCanvas.svelte,ChatCanvas.test.ts}`, `UI/canvas/registry/DesktopSurface.svelte`, `UI/desktop/{geometry,geometry.test}.ts`.
+  - **After:** 27. **Files:** `UI/shell/{Desktop,DesktopFrame}.svelte`, `UI/desktop/{geometry,geometry.test}.ts`.
   - **Accept:** Replace only the generated canvas column. Keep the mounted conversation, dock, picker, navigation and unsent draft. Fit actual frame dimensions, support actual size and fullscreen the whole workspace. Queue new generated views without taking focus.
   - **Verify:** Exercise all dock sizes, zoom, fractional scale, wide and portrait frames, scrolling, blank margins and fullscreen. Switch during an active reply. No new document, tab, second chat session or guest resize.
   - _Requirements: 3.2, 3.3, 3.5, 3.7, 3.8, 6.3_
 
 - [ ] 29. Close the view-only lifecycle through reattachment.
-  - **After:** 28. **Files:** `UI/desktop/{viewer,viewer.test,transport}.ts`, `UI/shell/ChatCanvas.svelte`, `B/desktop_socket.rs`.
-  - **Accept:** On cancel, disconnect, switch to Generated UI, history navigation or lost admission, invalidate callbacks, blank both buffers and close the viewer. Return to existing sign-in on admission loss. Reattach explicitly with fresh authority and a full frame. Do not stop desktop apps or reconnect automatically.
-  - **Verify:** Preserve a draft and unsaved editor through a background switch and a silent cut. Blank within one second of notification, restore history blank and reject old epochs. Disconnect leaves only resident workspace charges.
-  - _Requirements: 1.4, 3.1, 3.5, 3.7, 5.1–5.3, 7.4, 8.1_
+  - **After:** 28. **Files:** `UI/app/{session,desktop-link}.ts`, `B/desktop_turn.rs`.
+  - **Accept:** On cancel, disconnect, switch to Generated UI, history navigation or lost admission, invalidate callbacks, purge live desktop state and close the viewer. Return to existing sign-in on admission loss. Reattach explicitly with fresh authority, tree and viewport baselines. Do not stop desktop apps or reconnect automatically.
+  - **Verify:** Preserve a draft and unsaved editor through a background switch and a silent cut. Blank within one second of notification, restore history blank and reject old epochs. A burst of desktop updates adds nothing to conversation parts, model context or saved history. Disconnect leaves only resident workspace charges.
+  - _Requirements: 1.4, 3.1, 3.5, 3.7, 5.1–5.3, 6.3–6.4, 7.4, 8.1_
 
 ## Authorize input separately
 
@@ -259,7 +264,7 @@ approval. Updating the release pin is a later, separate gate.
   - _Requirements: 2.6, 3.8, 4.1–4.5, 5.3, 5.4_
 
 - [ ] 33. Make chat and desktop input mutually exclusive.
-  - **After:** 31, 32. **Files:** `UI/shell/{ChatCanvas,ChatDock}.svelte`, `UI/canvas/registry/DesktopSurface.svelte`, `UI/desktop/{input,input.test}.ts`.
+  - **After:** 31, 32. **Files:** `UI/shell/{Desktop,DesktopFrame,ChatDock}.svelte`, `UI/desktop/{input,input.test}.ts`.
   - **Accept:** Consume the initial focus gesture and wait for confirmation. Show Take control, Release and Escape. Map the actual CSS rectangle. Route overlay interactions locally, including captured drags. Release on blur, hide, interruption, resync or downgrade. No refocus or event replay.
   - **Verify:** Click and type in chat, wheel over a menu, drag into an overlay or margin and press Escape with the dock open. The first Escape releases without minimizing chat. Late native consent never steals focus.
   - _Requirements: 3.2, 3.3, 3.6, 3.8, 4.2–4.5, 5.4_
@@ -275,7 +280,7 @@ approval. Updating the release pin is a later, separate gate.
 - [ ] 35. Exercise the real tracker, mount and both adapter boundaries.
   - **After:** 33, 34. **Files:** `B/{lib,desktop_integration_tests,tracker_hub_tests}.rs`, `F/fuse_desktop.rs`.
   - **Accept:** Add integration cases for two distinct disposable workspace identities and a denied case. Include lost receipts, cancellation, replay, expiry, owner replacement, revocation and cross-session handle swaps. Do not mint a substitute caller or edit live grants.
-  - **Verify:** Require zero unauthorized starts, pixels and inputs, one winner, no stale claim, no pre-receipt output and no sensitive payload in state, logs, receipts, chat or vectors.
+  - **Verify:** Require zero unauthorized starts, pixels and inputs, one winner, no stale claim, no pre-receipt output and no sensitive payload in shared state, logs, receipts, conversation history, model context or vectors.
   - _Requirements: 1.1–1.4, 2.3–2.6, 4.1, 5.1–5.4, 6.1–6.3_
 
 - [ ] 36. Add bounded multi-container lifecycle and overload regressions.

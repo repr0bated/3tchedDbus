@@ -15,6 +15,17 @@ opens an editor, types a line, disconnects, and opens Desktop again. If the same
 workspace is still running and access is still allowed, the unsaved line is there.
 A different identity cannot see the editor, even with a copy of the page URL.
 
+### Chat UI and conversation are different scopes
+
+The **chat UI** is the whole workspace, including the desktop background,
+navigation, picker and floating conversation. The **conversation** is the
+user/assistant exchange, its transcript and the context sent to a model.
+Rendering live data behind the conversation does not add it to the conversation.
+
+The 2026-12-28 separation applies to **streaming into the chatbot UI** only.
+It does not change the standalone desktop client, the guest display protocol,
+grants or the lifetime of applications in the guest.
+
 ## V1 scope
 
 - **First target:** the desktop already installed in the user's Gnoppix
@@ -192,6 +203,30 @@ viewer SHALL stop forwarding input, discard obsolete pixels and synchronize
 a complete new frame before control can be requested again. Pointer mapping
 SHALL match the presented image even when compositor and pixel units differ.
 
+3.9 WHILE streaming XFCE to the chatbot, Svelte and json-render SHALL render
+the workspace, panel, windows, geometry and supported controls as the primary
+desktop. Only a window's graphical content belongs in its `PixelViewport`.
+A full-screen screenshot with the component tree hidden in a controls drawer
+SHALL NOT satisfy this requirement.
+
+3.10 The admitted guest SHALL push four independently validated AI SDK data
+parts over the existing `/api/chat` desktop stream, independently of any
+model turn. IDs reconcile **within the live attachment**, not in conversation
+`message.parts`.
+
+| Part | Lifetime | Content |
+|---|---|---|
+| `data-xfce-tree` | Replace `desktop-root` in place | Revisioned json-render layout and stable window/viewport references, without pixel bytes |
+| `data-xfce-patch` | Transient, no reconciliation ID | Ordered RFC 6902 changes against a known layout revision, including geometry and live component state |
+| `data-xfce-pixel` | Transient, no reconciliation ID | Bounded changed tiles for one identified window and viewport, with frame and base information |
+| `data-xfce-status` | Replace by subsystem ID | Readiness, focus, interruption and scoped errors, never a grant |
+
+3.11 WHEN a tree or viewport loses its base, the viewer SHALL reject stale
+updates and obtain a fresh baseline before applying dependent changes. A
+static window SHALL NOT block layout, status or other windows. A presentation
+acknowledgement means a complete update was painted, not that a model replied
+or a user approved an action.
+
 ### 4. Control requires more than seeing the screen
 
 **User story:** I know when my keyboard and mouse belong to the remote workspace.
@@ -263,11 +298,21 @@ receipt. A live stream SHALL be scoped to its admitted operation and current
 authority; it SHALL NOT create a second control plane or put frames into shared
 state. Lifecycle state follows committed SHM and the existing receipt rules.
 
-6.3 The application SHALL retain only policy-permitted lifecycle metadata such
-as operation reference, outcome, reason class and duration. No screen content,
-window titles, keystrokes, pointer payloads, private keys or credentials in
-logs, receipts, chat, history, browser persistence, recordings or analytics.
-Existing Personal-mode ledger exclusions still apply.
+6.3 The chat UI MAY hold the current desktop tree, window titles, patches,
+pixels and input state in memory only for the admitted viewer. The application
+SHALL NOT put desktop data parts, screen content, window titles, keystrokes
+or pointer payloads into conversation messages, history, model context,
+long-term agent memory, vectors, logs, receipts, browser persistence,
+recordings or analytics.
+Private keys and credentials SHALL NOT enter desktop data parts or any of
+those destinations. Only policy-permitted lifecycle metadata such as operation
+reference, outcome, reason class and duration may be retained. Existing
+Personal-mode ledger exclusions still apply.
+
+6.4 WHEN the viewer detaches or loses admission, the UI SHALL discard its
+tree, status, queued updates, input and pixel buffers. Reload or history
+restore SHALL NOT reconstruct a desktop from the conversation. A newly
+admitted attachment SHALL hydrate from the guest's current state.
 
 ### 7. Choose and change graphical availability
 
@@ -344,6 +389,8 @@ both cases pass. Run only on request, with non-sensitive data.
 | Protocol selection | Exercise native X11 and native Wayland including XWayland applications. Both show the entire designated desktop. Reject ambiguous ownership, missing capture, cancelled consent and source substitution without launching another desktop. |
 | Adapter rights | Exercise capture without native input and native input without sealed control. Both remain view-only. Test fractional scaling, orientation, changed output size and revocation without stale clicks or pixels. |
 | Chat and desktop | Open Desktop in the current canvas, focus chat and type, use the model picker, and switch to generated UI and back. No click or text leaks to the guest. The conversation, draft and unsaved editor contents survive; control stays released. |
+| Hybrid stream | With no model turn running, move a guest window and change its graphical content twice after first paint. The Svelte window moves and its own viewport repaints without a manual refresh or a whole-desktop image. A static sibling stays intact. |
+| Conversation isolation | Stream repeated patches and tiles while sending a normal message. The conversation gains only the ordinary exchange; no desktop data reaches model input or saved history. Detach and restore blank, then explicitly reconnect to fresh guest state. |
 | Isolation | Copy the URL between identities, swap stale handles, try a foreign origin and send input as a viewer. Zero unauthorized pixels, input events or desktop starts. |
 | Revocation | Revoke while a modifier and mouse button are down. No new output or input is admitted after invalidation; held state is reset. A reachable viewer blanks within 1 second of notification. |
 | Broken connection | Silently cut the transport while the screen is static. Within 10 seconds the viewer blanks and the guest releases its claim. A new attachment accepts no old input. |

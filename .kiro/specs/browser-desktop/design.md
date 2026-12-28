@@ -7,6 +7,11 @@ workspace and chatbot canvas remain. See [requirements](requirements.md) and
 
 ## Decision
 
+**Chatbot streaming amendment (2026-12-28).** The chat UI is the workspace;
+the conversation is one layer. [R3.9–3.11 and R6.2–6.4](requirements.md)
+separate the live Svelte desktop from the transcript. The standalone desktop
+client and its transport are outside this amendment.
+
 **Desktop is a background mode of the existing chatbot workspace.** Selecting
 **Open desktop** replaces the generated UI with a live view of the desktop
 already installed in the guest. Chat, the model picker and navigation stay above it.
@@ -34,7 +39,7 @@ only inside a desktop the user cannot yet see, unattended capture is unavailable
 
 | Choice | Reason and tradeoff |
 |---|---|
-| Same-origin secure WebSocket inside the guest UI door | The existing carrier transports opaque TCP/TLS and the door supports HTTP upgrades. No new listener, ICE, TURN or third-party rendezvous. TCP head-of-line blocking requires bounded queues and explicit flow control. |
+| Same-origin `/api/chat` desktop stream | The guest door pushes typed AI SDK parts over SSE. A return POST on the same route carries acknowledgements and authorized actions. No model prompt, second viewer, new listener or third-party relay. |
 | One existing guest output, two native adapters | Native X11 reads the authorized screen. Wayland uses compositor-mediated capture and input. Both share the transport and controls. Compatibility depends on capabilities, not a list of supported desktop brands. No forced resolution, new compositor or replacement desktop. |
 | Changed, independently decodable tiles | Preserves small text without an inter-frame video codec and avoids work on a static screen. A full-screen video workload consumes more bandwidth; V1 targets interactive desktop applications. |
 | A guest-local Rust display agent, not a transparent VNC proxy | The input gate can reject stale events and reset held keys independently of the browser. No RFB password, general forwarding service, clipboard channel or direct access to an X socket from the web app. |
@@ -54,7 +59,7 @@ flowchart LR
         W[Wayland portal adapter]
         S[One installed desktop session]
     end
-    B <-->|WSS| R
+    B <-->|HTTPS: desktop SSE and return POSTs| R
     R <-->|opaque TLS| F
     F <-->|mounted stream| D
     D -->|carrier-bound mounted call| T
@@ -89,7 +94,7 @@ method, forward the host socket, or give JavaScript a generic bus client.
 |---|---|---|
 | Login and route | [Route adapter](../../../crates/op-grpc-bridge/src/bin/op-browser-route-adapter.rs), [login owner](../../../crates/op-grpc-bridge/src/browser_login_owner.rs), [SID1 checks](../../../crates/op-grpc-bridge/src/sid1_checks.rs), [generation registry](../../../crates/op-grpc-bridge/src/browser_route_generation.rs) | Reuse unchanged. The committed human binding and current login generation are both required; a lifetime session ID alone is insufficient. |
 | Browser carrier | [Sealed declaration](../../../crates/op-plugins/src/state_plugins/browser_carrier.rs), [runtime FUSE owner](../../../crates/op-grpc-bridge/src/runtime_fuse.rs) | Retain `browser_carrier.browser_tls` and its own capability. Bind a desktop call to the actual accepted stream, not just a mount for the same identity. |
-| Guest web app | [TLS transport](../../../crates/op-grpc-bridge/src/tls_door.rs), [door](../../../crates/op-grpc-bridge/src/container_ui_door.rs), [SPA route list](../../../crates/op-grpc-bridge/src/container_ui.rs) | Keep the current SPA routes. Add only the restricted WebSocket upgrade to the guest door. Carry positive stream provenance, connection permit and shutdown signal through the upgrade. |
+| Guest web app | [TLS transport](../../../crates/op-grpc-bridge/src/tls_door.rs), [door](../../../crates/op-grpc-bridge/src/container_ui_door.rs), [desktop turn](../../../crates/op-grpc-bridge/src/desktop_turn.rs) | Keep the current routes. Bind the desktop response and its return traffic to the admitted viewer. Preserve carrier provenance, permit and shutdown signal. |
 | Operations | [Mounted calls](../../../crates/_3tched-fs/src/mounted.rs), [FUSE handles](../../../crates/_3tched-fs/src/fuse_fs.rs), [Runtime](../../../crates/op-grpc-bridge/src/runtime.rs) | Add one sealed `browser_desktop` plugin, its tracked native owner and a descriptor-bound authorization guard. No new gRPC service or identity endpoint. |
 | Provisioning | [Identity schema](../../../crates/op-plugins/src/state_plugins/identity_sled.rs), [retained owner](../../../crates/op-grpc-bridge/src/runtime_identity_owner.rs), [native attachment](../../../crates/op-grpc-bridge/src/runtime_identity_native.rs) | Initialize a per-human-container graphics policy with the existing adoption transaction. The current native plan pins an existing guest. The new choice is not a new provisioning or storage path. |
 | UI | [Pinned 3tched.com source](../../../vendor/3tched-ui/source.pin.json), [Golden selector](../../../deploy/lib/golden/ui-stage.sh) | Use the `src/container-chat/` SvelteKit app, its json-render catalog and `canvas/registry/`. No change to the historical vendored app. |
@@ -254,18 +259,18 @@ even with idle encoders. No admission lock may span consent or frame delivery.
 
 The existing workspace loads normally without claiming a viewer or starting
 a graphical session. **Open desktop** is a trusted shell action, not a link. It
-selects the desktop background in the current `ChatCanvas` and opens the
-same-origin WebSocket at `/api/desktop` with subprotocol `3tched.desktop.v1`.
-This path is a transport upgrade only, never a document. The URL has no
-parameters. No subprotocol token contains a credential. Only the user's
+selects the desktop background in the current workspace and posts a desktop
+attachment request to `/api/chat` without conversation messages. The guest
+pushes updates without invoking a model. Only the user's
 **Open desktop** or **Reconnect** action can attach. A generated spec, saved
 gallery entry, chat message or restored browser state cannot trigger it.
 
-The guest door requires an HTTP/1.1 WebSocket upgrade on a live **mounted** TLS
-connection. The accept branch supplies a private request extension retaining
-that stream's handle. Do not infer this from missing TCP metadata. Reject direct
-loopback upgrades, missing or multiple origins, `null`, mismatched authority,
-foreign origins, query strings, identity headers and unsupported subprotocols.
+The guest door requires a live **mounted** TLS connection. The accept branch
+supplies a private request extension retaining that stream's handle. Check
+the return carrier against the original viewer on every return POST; the
+turn ID correlates traffic but grants no access. Reject direct loopback,
+missing or multiple origins, `null`, mismatched authority, foreign origins,
+query strings and caller-supplied identity headers.
 Match the canonical HTTPS origin including effective port against the exact
 provisioned guest UI origin, not a wildcard certificate or a reflected Host.
 If that trusted value is absent, Desktop is unavailable. Use the existing
@@ -273,11 +278,10 @@ one-setting-per-file convention for any required origin setting.
 
 Protect every SPA document that can host the workspace with
 `frame-ancestors 'none'`, same-origin scripts and a `connect-src` that permits
-the existing same-origin UI traffic and the matching WSS origin. Switching
-canvas modes does not load a new document or change its security policy.
-Use `no-store` for sensitive responses. Disable WebSocket compression and
-retain the TLS permit until the upgraded socket is closed. An upgrade is only
-a transport: no pixel, input or workspace metadata is available yet.
+the existing same-origin UI traffic. Switching canvas modes does not load
+a new document or change its security policy. Use `no-store` for sensitive
+responses and retain the TLS permit for the stream lifetime. Opening the
+transport does not authorize workspace metadata, pixels or input.
 
 ### Sealed contract
 
@@ -339,7 +343,7 @@ or caller claim the same desktop. A bearer ticket in a URL would be replayable.
    it cannot write a method, read a receipt or access the TLS stream.
    Its states are `pending`, `prepare`, `active_view`, `active_control`
    and terminal `closed`. Only the runtime advances authority. Unsupported
-   mounts refuse before effects. Keep the carrier binding across the upgrade.
+   mounts refuse before effects. Keep the carrier binding through stream closure.
 4. Submit the empty-argument call on the normal FD. Service guard notifications
    independently of the blocking call and `fsync`. On `prepare` only, pass the
    bound guard and one end of a bounded guest-local socket pair to the fixed
@@ -367,7 +371,7 @@ sequenceDiagram
     participant Door as Guest door
     participant RT as Runtime / tracker
     participant Agent as Guest agent
-    UI->>Door: Explicit Open, WSS upgrade
+    UI->>Door: Explicit Open, POST /api/chat (desktop attachment)
     Door->>RT: Bound 3tchedFS open({})
     RT->>RT: Revalidate mode, commit Running, reserve viewer
     RT-->>Door: Prepare on the bound guard
@@ -383,9 +387,13 @@ sequenceDiagram
     RT-->>Door: Mounted receipt
     Door->>RT: Confirm matched receipt on same binding
     RT-->>Agent: Activate guard if still authorized
-    Agent-->>Door: Ready, full frame and cursor
-    Door-->>UI: Fresh full frame
-    UI-->>Door: Presented, input still released
+    Agent-->>Door: Ready, layout and initial viewport content
+    Door-->>UI: Status, fresh tree and viewport baselines
+    UI-->>Door: Presented after paint, input still released
+    loop While attached
+        Door-->>UI: Layout patches, changed viewport tiles or status
+        UI-->>Door: Credit during decode, Presented after viewport paint
+    end
 ```
 
 `Runtime::call` owns the operation. Before activating the agent require
@@ -643,9 +651,33 @@ blanks on invalidation or transport loss.
 
 ## Display transport (R3, R5)
 
-Use [RFC 6455](https://www.rfc-editor.org/rfc/rfc6455.html) binary messages.
-One message is one record; the browser never supplies a plugin name or native
-command. Version 1 uses a fixed header (kind, display epoch, sequence and body
+### Chatbot UI data parts
+
+The sealed `browser_desktop` operation through D-Bus and the identity's
+3tchedFS/FUSE mount owns admission, rights and revocation (R6.2). These are
+not AI SDK parts. The guest door streams only the admitted viewer's data.
+A part cannot invoke a plugin, authorize input or substitute for a receipt.
+
+Use the four part types in [R3.10](requirements.md). Validate each payload
+before updating the attachment's Svelte state. Reconcile `data-xfce-tree` by
+`desktop-root` and `data-xfce-status` by subsystem. A replacement tree
+supersedes its prior revision. Apply `data-xfce-patch` in sequence against
+the matching base; gaps require a fresh tree. Route `data-xfce-pixel` only
+to the matching live window and viewport generation. Both update types use
+`transient: true` and no part ID. Retiring a window cancels its pending
+decodes, even if a later window reuses its ID. Never silently omit oversized
+changes: split at bounded record boundaries or resynchronize.
+
+The desktop stream has its own reducer, not the conversation's message list.
+Neither a long-lived stream nor an update burst appends conversation parts.
+On reattachment start empty; no replay from browser history or model memory.
+
+### Display records and flow control
+
+The following records describe display and return semantics, not extra
+AI SDK part types. Frame, base and paint state belong to the addressed
+viewport. The browser never supplies a plugin name or native command.
+The bounded binary record uses a fixed header (kind, display epoch, sequence and body
 length), unsigned network-order integers, and typed bodies. Reject unknown
 kinds, wrong direction, inconsistent lengths, invalid ordering and overflow
 before allocating or applying data. Sequence numbers are per direction and
@@ -682,13 +714,15 @@ input, clear the old image, advance the display epoch and send a full frame.
 Do not treat an output replacement as a resize. Never poll for new pixels.
 
 **Encoding.** Encode changed tiles as [fast PNG](https://docs.rs/png/0.18.1/png/enum.Compression.html)
-when smaller, otherwise packed RGB24 (at most 49,152 bytes per tile). No base64.
+when smaller, otherwise packed RGB24 (at most 49,152 bytes per tile). These
+are codecs inside `data-xfce-pixel`, not layout properties. Account for
+base64 and JSON envelope overhead separately on the text transport.
 Validate the decoded dimensions against the fixed tile bounds before decode;
 reject overlaps, duplicate tiles, inconsistent counts and an incomplete full
 frame. Cap cursor shape at 128×128 RGBA and split oversized records or reject
 them before send. Limit messages to 64 KiB guest-to-browser and 4 KiB in reverse,
 including headers, and apply the smaller limits of the actual sealed carrier.
-FUSE chunks are byte-stream fragments, not WebSocket message boundaries.
+Neither FUSE chunks nor fetch reads define SSE event boundaries.
 
 **Presentation.** Stage a full frame offscreen, then swap only after every tile
 and `END` have decoded and the attachment is still current. Deltas name the last
@@ -698,7 +732,8 @@ first complete paint changes **Connecting** to **Connected**. On a base mismatch
 or lag, release control, discard pending changes and request a full image under
 a fresh display epoch. Never paint a late decoder callback into a new session.
 
-**Backpressure.** [Browser WebSocket has no receive backpressure](https://developer.mozilla.org/en-US/docs/Web/API/WebSocket).
+**Backpressure.** Do not gate layout or status on an idle viewport or a
+conversation turn. Enforce the aggregate viewer budget across viewports.
 Allow one unpresented frame and at most 512 KiB of uncredited display records,
 also capped by the sealed buffer. Return cumulative credit as tiles are decoded,
 not only at `END`, so a full frame larger than the window can finish. Reject
@@ -713,25 +748,24 @@ no image traffic. Abort a blocked writer rather than queueing behind it.
 
 ### One canvas, two backgrounds
 
-`ContainerChat.svelte` keeps its mounted `Session`. In `shell/ChatCanvas.svelte`,
+`ContainerChat.svelte` keeps its mounted `Session`. In `shell/Desktop.svelte`,
 a shell-owned `generated | desktop` selection changes only the contents of the
 main canvas. The initial selection is `generated`; `desktop` is the default
 and only surface for remote viewing, not a request to start XFCE on page load.
 
 | Layer | Behavior |
 |---|---|
-| Background | In generated mode render the existing `views.canvas` and gallery. In desktop mode replace that column with a full-width, viewport-height display area below the top bar and above any navigation row. Remove the gallery padding, dotted background and 72rem width cap for this mode only. Fit the image without stretching. |
+| Background | In generated mode render `views.canvas` and the gallery. In desktop mode the Svelte workspace fills the available canvas. Position windows from the live tree; fit their contents without stretching. |
 | Floating conversation | Keep the same `ChatDock` and `ChatPanel` mounted above the background. Preserve minimized, normal and maximized sizes, scroll position, conversation, active turn and unsent draft. Changing dock size covers or reveals pixels; it does not resize the guest display or reconnect. |
 | Shell controls | Keep the top bar, model/mode picker, navigation and **Desktop / Generated UI** switch reachable. Fullscreen targets the workspace wrapper containing all layers, not the pixel canvas alone. Only visible controls intercept pointer events. |
 
-Register `DesktopSurface` and its controls in the shell's json-render catalog
-and Svelte registry. Render a fixed, shell-authored spec through the same
-json-render mechanism as the canvas. Keep it out of the model-facing component
-set, gallery preview, candidate saving and publication. Enforce that separation
-at render time, not just in the model prompt. No spec prop can supply a socket
-URL, credential, target, input event or connect-on-mount flag. The component
-owns the socket, render buffers, handlers and disposal; pixels never enter a
-spec, chat message, gallery record or model context.
+The trusted `DesktopFrame` renders the XFCE catalog as the background, not
+inside a collapsed controls drawer. `DesktopWorkspace`, `DesktopPanel`,
+`DesktopWindow` and supported Svelte content render directly from the live
+tree. Each `PixelViewport` owns its window's pixel buffers and painting;
+there is no shell-wide desktop image or snapshot URL in the tree. Keep the
+viewer out of the model-facing registry, gallery and publication. No spec
+prop can supply an endpoint, credential, target, input or auto-open flag.
 
 **Switching backgrounds.** Keep the generated spec and gallery selection
 separate from the live viewer. While Desktop is visible, `onview` updates the
@@ -802,7 +836,7 @@ focus, accessible names, live status and a keyboard path to the toolbar.
 | Cancel or explicit disconnect | Blank immediately, invalidate local callbacks, release held input and close. No automatic reconnect or desktop logout. |
 | Silent network failure | Every 2 seconds the guest sends a fresh challenge. `PING` also acknowledges the last valid `PONG`. Each side requires round-trip progress within 8 monotonic seconds, reserving 2 seconds for cleanup. One-way traffic and static pixels cannot keep a dead viewer alive. |
 | Revocation or peer close | Fence both directions, purge staged and visible pixels, reset input and terminate. Blank a reachable page within 1 second of notification. A control-only downgrade keeps the image, never the old focus epoch. |
-| Restore, reload or reconnect | On [pagehide](https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API/Writing_WebSocket_client_applications#working_with_the_bfcache) close and erase both canvases, cursor and pending decodes. Restore blank. Reconnect is an explicit new admission with no resume token. |
+| Restore, reload or reconnect | On `pagehide` close the attachment and clear its tree, status, viewport buffers, cursor, input and pending decodes. Restore blank. Reconnect is an explicit new admission with no resume token. |
 
 Do not persist screen data, thumbnails, input, window titles, browser handles,
 X authority, SID1 or payload-derived digests. Disable payload tracing and core
