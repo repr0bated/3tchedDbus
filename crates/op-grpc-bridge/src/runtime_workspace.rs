@@ -362,19 +362,23 @@ async fn canvas_surfaces(ctx: &BackendContext<'_>) -> Result<Vec<CanvasSurface>>
     Ok(surfaces)
 }
 
-/// This runs only inside an admitted json_render operation. Read the committed
-/// blob on every invocation, not the schema seed or a process snapshot.
-fn generator_context() -> Result<GeneratorContext> {
+/// Older committed trees predate the generator field. Only absence
+/// defaults it; never silently replace a malformed live selection.
+pub(crate) fn decode_generator_context(bytes: &[u8]) -> Result<GeneratorContext> {
     #[derive(serde::Deserialize)]
     struct Projection {
         #[serde(default)]
         generator_context: GeneratorContext,
     }
+    Ok(serde_json::from_slice::<Projection>(bytes)?.generator_context)
+}
+
+fn generator_context() -> Result<GeneratorContext> {
     let state = op_core::projection_shm::read_projection_snapshot_in(
         &op_core::projection_shm::shm_state_dir(), &["json_render".to_owned()],
     )?;
     let bytes = state.states.get("json_render").context("json_render SHM unavailable")?;
-    Ok(serde_json::from_slice::<Projection>(bytes)?.generator_context)
+    decode_generator_context(bytes)
 }
 
 /// Only count validated, saved drawings. Reusable definitions and explicit

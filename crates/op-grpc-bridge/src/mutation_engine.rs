@@ -2405,11 +2405,17 @@ impl MutationEngine {
                 };
                 if let Some(row) = store.read(plugin_id).await? {
                     let state = if plugin_id == "json_render" {
-                        let projected = self
+                        let mut projected = self
                             .json_render_methods_enriched(schema.clone(), store.clone())
                             .await?
                             .projection_state()
                             .await?;
+                        // The policy document owns configuration, not the live
+                        // reference selection, review or drawing counters.
+                        if let Some(bytes) = public_projection.as_deref() {
+                            projected.generator_context =
+                                crate::runtime_workspace::decode_generator_context(bytes)?;
+                        }
                         simd_json::serde::to_owned_value(projected)?
                     } else {
                         restored_runtime_projection(plugin_id, &row)?
@@ -6522,7 +6528,22 @@ impl MutationEngine {
                 };
                 folded_state = match folded {
                     crate::state_tree_fold::StateTreeFold::Unchanged => previous_state,
-                    crate::state_tree_fold::StateTreeFold::Present(state) => Some(state),
+                    crate::state_tree_fold::StateTreeFold::Present(mut state) => {
+                        // Gallery and policy refreshes rebuild the catalog from
+                        // defaults. Preserve the generator owner's field under
+                        // the SHM lock, not from an earlier dispatch snapshot.
+                        if change.plugin_id == "json_render"
+                            && change.source == ChangeSource::Internal
+                            && change.change_type == ChangeType::PropertySet
+                            && change.member_name.is_none()
+                            && !merge_fields
+                            && let Some(simd_json::OwnedValue::Object(mut old)) = previous_state
+                            && let Some(context) = old.remove("generator_context")
+                        {
+                            state["generator_context"] = context;
+                        }
+                        Some(state)
+                    }
                     crate::state_tree_fold::StateTreeFold::Removed => None,
                 };
                 // Validate whole protected boundaries after folding children;
