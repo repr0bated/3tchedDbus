@@ -727,7 +727,38 @@ impl server::PluginService for Relay {
 const SEAL_TRIES: u32 = 40;
 const SEAL_PAUSE: Duration = Duration::from_secs(30);
 
-async fn snowball(invoke: &Path, method: &str, input: &Value) -> Option<Vec<u8>> {
+/// How the invoke child ended: its exit code, or the signal that killed it.
+fn exit_detail(status: &std::process::ExitStatus) -> String {
+    use std::os::unix::process::ExitStatusExt as _;
+    match (status.code(), status.signal()) {
+        (Some(code), _) => format!("exit {code}"),
+        (None, Some(signal)) => format!("signal {signal}"),
+        (None, None) => "terminated".to_owned(),
+    }
+}
+
+/// The child's stderr as one line of at most 400 characters.
+fn stderr_snippet(stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let single = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if single.is_empty() {
+        return "<empty>".to_owned();
+    }
+    let mut chars = single.chars();
+    let mut snippet: String = chars.by_ref().take(400).collect();
+    if chars.next().is_some() {
+        snippet.push('…');
+    }
+    snippet
+}
+
+/// Run one Snowball call. On failure the error says how the child ended and
+/// what it wrote to stderr, so a missing receipt can be explained.
+async fn snowball(
+    invoke: &Path,
+    method: &str,
+    input: &Value,
+) -> std::result::Result<Vec<u8>, String> {
     let mut command = tokio::process::Command::new(invoke);
     command.args(["snowball", method, &input.to_string()]);
     if method != "list_seals" {
@@ -735,12 +766,19 @@ async fn snowball(invoke: &Path, method: &str, input: &Value) -> Option<Vec<u8>>
     }
     let call = command
         .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
         .kill_on_drop(true)
         .output();
     match tokio::time::timeout(Duration::from_secs(90), call).await {
-        Ok(Ok(output)) if output.status.success() => Some(output.stdout),
-        _ => None,
+        Ok(Ok(output)) if output.status.success() => Ok(output.stdout),
+        Ok(Ok(output)) => Err(format!(
+            "{method} {}; stderr: {}",
+            exit_detail(&output.status),
+            stderr_snippet(&output.stderr)
+        )),
+        Ok(Err(error)) => Err(format!("{method} could not run: {error}")),
+        Err(_) => Err(format!("{method} did not answer within 90s")),
     }
 }
 
@@ -755,21 +793,37 @@ async fn seal(invoke: PathBuf, mut records: mpsc::UnboundedReceiver<Record>) {
         let mark = format!("[relay {started}-{number}]");
         let entry = json!({"run_id": record.agent, "agent": record.agent, "tool": record.tool,
             "input": record.input, "outcome": format!("{} {mark}", record.outcome), "ok": true});
-        let mut sealed = snowball(&invoke, "seal_tool_call", &entry).await.is_some();
+        let mut last_failure = String::new();
+        let mut sealed = match snowball(&invoke, "seal_tool_call", &entry).await {
+            Ok(_) => true,
+            Err(detail) => {
+                last_failure = detail;
+                false
+            }
+        };
         for _ in 0..SEAL_TRIES {
             if sealed {
                 break;
             }
             tokio::time::sleep(SEAL_PAUSE).await;
             let run = json!({"run_id": record.agent, "limit": 1});
-            if let Some(ledger) = snowball(&invoke, "list_seals", &run).await {
-                sealed = String::from_utf8_lossy(&ledger).contains(&mark)
-                    || snowball(&invoke, "seal_tool_call", &entry).await.is_some();
+            match snowball(&invoke, "list_seals", &run).await {
+                Ok(ledger) => {
+                    if String::from_utf8_lossy(&ledger).contains(&mark) {
+                        sealed = true;
+                    } else {
+                        match snowball(&invoke, "seal_tool_call", &entry).await {
+                            Ok(_) => sealed = true,
+                            Err(detail) => last_failure = detail,
+                        }
+                    }
+                }
+                Err(detail) => last_failure = detail,
             }
         }
         if !sealed {
             eprintln!(
-                "snowball did not confirm {} for {} {mark}",
+                "snowball did not confirm {} for {} {mark}: {last_failure}",
                 record.tool, record.agent
             );
         }

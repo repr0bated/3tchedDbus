@@ -106,6 +106,31 @@ pub fn memories(said: &[Said]) -> Vec<Memory> {
     found
 }
 
+/// How the invoke child ended: its exit code, or the signal that killed it.
+fn exit_detail(status: &std::process::ExitStatus) -> String {
+    use std::os::unix::process::ExitStatusExt as _;
+    match (status.code(), status.signal()) {
+        (Some(code), _) => format!("exit {code}"),
+        (None, Some(signal)) => format!("signal {signal}"),
+        (None, None) => "terminated".to_owned(),
+    }
+}
+
+/// The child's stderr as one line of at most 400 characters.
+fn stderr_snippet(stderr: &[u8]) -> String {
+    let text = String::from_utf8_lossy(stderr);
+    let single = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if single.is_empty() {
+        return "<empty>".to_owned();
+    }
+    let mut chars = single.chars();
+    let mut snippet: String = chars.by_ref().take(400).collect();
+    if chars.next().is_some() {
+        snippet.push('…');
+    }
+    snippet
+}
+
 async fn call(invoke: &Path, method: &str, args: &Value, confirm: bool) -> Result<Value> {
     let mut command = tokio::process::Command::new(invoke);
     command.args(["cognitive", method, &args.to_string()]);
@@ -116,8 +141,13 @@ async fn call(invoke: &Path, method: &str, args: &Value, confirm: bool) -> Resul
     let output = tokio::time::timeout(CALL_LIMIT, command.output())
         .await
         .with_context(|| format!("{method} did not answer"))??;
-    let answer: Value = serde_json::from_slice(&output.stdout)
-        .with_context(|| format!("{method} gave no receipt"))?;
+    let answer: Value = serde_json::from_slice(&output.stdout).map_err(|error| {
+        anyhow::anyhow!(
+            "{method} gave no receipt: {error}; {}; stderr: {}",
+            exit_detail(&output.status),
+            stderr_snippet(&output.stderr)
+        )
+    })?;
     ensure!(answer["result"]["success"] == true, "{method} was refused");
     Ok(answer["result"]["result"].clone())
 }
