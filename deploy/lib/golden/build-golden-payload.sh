@@ -34,10 +34,9 @@
 #   opt/                            immutable broker, provider, python runtimes
 #   MANIFEST                        commit, build time, sha256 per binary, graph pin
 # Host secrets, network/bootstrap services and writable data are excluded.
-# Host grants are not packed into the payload. activate runs the live slot's
-# op-grants-materializer generate --apply-to-live against the host grants file
-# after the new live slot is in place and its catalog is what the bridge will
-# load, and before service health checks.
+# Host grants are not packed into the payload, and activate never changes them.
+# `op-grants-materializer generate` writes a script that adds what the new
+# catalog needs. Two people must sign it before root can run it.
 #
 # Usage:
 #   build-golden.sh                 # prepare and validate golden (default)

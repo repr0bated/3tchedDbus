@@ -4,19 +4,20 @@
 //! projection in tmpfs. Validation happens before every projection so wildcard
 //! and legacy footprint authority can never be published accidentally.
 //!
-//! `generate` unions every sealed-catalog `required_capability` into `$ROOT`.
-//! Without `--apply-to-live` it only prints a plan. With `--apply-to-live` it
-//! backs up the durable file, writes only if `$ROOT` is missing catalog caps,
-//! and leaves projection to the `opdbus-grants` run loop. It never assigns
-//! caps to other groups and never writes SHM itself.
+//! `generate` changes no grant. It compares `$ROOT` with every capability the
+//! sealed catalog requires, for methods and for duplex streams, and writes a
+//! root-only shell script that adds the missing ones. The script runs only with
+//! the signatures of two people listed in the approvers file, made over that
+//! exact script. Other groups and principals are never part of it.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
+use sha2::{Digest as _, Sha256};
 // The materializer uses the shared policy parsers, not the mutation API.
 #[allow(dead_code)]
 #[path = "../mcp_policy.rs"]
@@ -36,6 +37,9 @@ use grant_store::*;
 const DEFAULT_CATALOG: &str = "/dev/shm/opdbus/plugin-blobs";
 const PERSISTED_CATALOG: &str = "/var/lib/opdbus/plugin-blobs";
 const ROOT_GROUP: &str = "$ROOT";
+/// Two people's public keys, in the `ssh-keygen` allowed-signers format.
+const APPROVERS: &str = "/etc/opdbus/grant-approvers";
+const SCRIPT_DIR: &str = "/var/lib/opdbus/grant-scripts";
 
 fn check(source: &Path, target: &Path) -> Result<bool> {
     let source_bytes = read_valid_source(source)?;
@@ -46,45 +50,8 @@ fn check(source: &Path, target: &Path) -> Result<bool> {
     Ok(source_bytes == target_bytes && mode == 0o600)
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct GenerateReport {
-    added: usize,
-    already: usize,
-    catalog: usize,
-}
-
-fn backup_stamp() -> String {
-    if let Ok(output) = std::process::Command::new("date")
-        .arg("+%Y%m%d-%H%M%S")
-        .output()
-        && output.status.success()
-    {
-        let stamp = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        if !stamp.is_empty() {
-            return stamp;
-        }
-    }
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-        .to_string()
-}
-
-fn backup_path(source: &Path) -> PathBuf {
-    let name = source
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("capability-grants.json");
-    let parent = source.parent().unwrap_or_else(|| Path::new("."));
-    let mut path = parent.join(format!("{name}.bak-{}", backup_stamp()));
-    let mut n = 1u32;
-    while path.exists() {
-        path = parent.join(format!("{name}.bak-{}-{n}", backup_stamp()));
-        n += 1;
-    }
-    path
-}
+/// What each capability is needed for, as `plugin.method` or `plugin.stream`.
+type Required = BTreeMap<String, BTreeSet<String>>;
 
 fn resolve_catalog(explicit: Option<PathBuf>) -> Result<PathBuf> {
     if let Some(path) = explicit {
@@ -122,9 +89,9 @@ fn resolve_catalog(explicit: Option<PathBuf>) -> Result<PathBuf> {
     )
 }
 
-fn catalog_capabilities(dir: &Path) -> Result<BTreeSet<String>> {
+fn catalog_capabilities(dir: &Path) -> Result<Required> {
     anyhow::ensure!(dir.is_dir(), "catalog directory missing: {}", dir.display());
-    let mut caps = BTreeSet::new();
+    let mut required = Required::new();
     let mut blobs = 0u32;
     for entry in fs::read_dir(dir).with_context(|| format!("read catalog {}", dir.display()))? {
         let path = entry
@@ -140,165 +107,268 @@ fn catalog_capabilities(dir: &Path) -> Result<BTreeSet<String>> {
         let manifest = blob
             .manifest()
             .map_err(|error| anyhow::anyhow!("blob manifest {}: {error}", path.display()))?;
+        let schema: op_state_store::PluginSchema = serde_json::from_str(blob.schema_json())
+            .with_context(|| format!("blob schema {}", path.display()))?;
         blobs += 1;
-        for method in manifest.methods {
-            if let Some(cap) = method.required_capability {
-                if !cap.trim().is_empty() {
-                    caps.insert(cap);
-                }
+        let plugin = &manifest.plugin_id;
+        let methods = manifest
+            .methods
+            .iter()
+            .filter_map(|method| Some((method.required_capability.clone()?, &method.schema_name)));
+        let streams = schema
+            .duplex_streams
+            .iter()
+            .map(|(name, stream)| (stream.required_capability.clone(), name));
+        for (capability, name) in methods.chain(streams) {
+            if !capability.trim().is_empty() {
+                required
+                    .entry(capability)
+                    .or_default()
+                    .insert(format!("{plugin}.{name}"));
             }
         }
     }
     if blobs == 0 {
         bail!("no plugin blobs in {}", dir.display());
     }
-    if caps.is_empty() {
+    if required.is_empty() {
         bail!(
             "catalog at {} has no required_capability values",
             dir.display()
         );
     }
-    Ok(caps)
+    Ok(required)
 }
 
-fn generate_root_grants(
-    document: &[u8],
-    catalog_caps: &BTreeSet<String>,
-) -> Result<(Vec<u8>, GenerateReport)> {
+fn root_capabilities(document: &[u8]) -> Result<BTreeSet<String>> {
     validate_document(document)?;
-    let mut value: serde_json::Value =
+    let value: serde_json::Value =
         serde_json::from_slice(document).context("grant document is not JSON")?;
-    let root = value
-        .get_mut(ROOT_GROUP)
-        .and_then(serde_json::Value::as_object_mut)
-        .with_context(|| format!("grant document has no {ROOT_GROUP} group"))?;
-    let capabilities = root
-        .get_mut("capabilities")
-        .and_then(serde_json::Value::as_array_mut)
-        .with_context(|| format!("{ROOT_GROUP} must own a capabilities array"))?;
-    let existing: HashSet<String> = capabilities
+    Ok(value[ROOT_GROUP]["capabilities"]
+        .as_array()
+        .with_context(|| format!("{ROOT_GROUP} must own a capabilities array"))?
         .iter()
         .filter_map(serde_json::Value::as_str)
         .map(str::to_string)
-        .collect();
-    let mut added = 0usize;
-    for cap in catalog_caps {
-        if !existing.contains(cap) {
-            capabilities.push(serde_json::Value::String(cap.clone()));
-            added += 1;
-        }
+        .collect())
+}
+
+/// Names go into a script that root runs, so only plain names are accepted.
+fn plain(name: &str) -> Result<&str> {
+    anyhow::ensure!(
+        !name.is_empty()
+            && name
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"._@:-/".contains(&byte)),
+        "name cannot be written to a script: {name:?}"
+    );
+    Ok(name)
+}
+
+fn quoted(path: &Path) -> Result<String> {
+    let path = path.to_str().context("path is not UTF-8")?;
+    anyhow::ensure!(
+        !path.contains(['\'', '\n', '\r']),
+        "path cannot be written to a script: {path:?}"
+    );
+    Ok(format!("'{path}'"))
+}
+
+/// The script, or `None` when `$ROOT` already holds everything required.
+fn grant_script(
+    document: &[u8],
+    required: &Required,
+    source: &Path,
+    materializer: &Path,
+) -> Result<Option<String>> {
+    let held = root_capabilities(document)?;
+    let mut additions = String::new();
+    let mut count = 0usize;
+    for (capability, users) in required.iter().filter(|(name, _)| !held.contains(*name)) {
+        let users = users
+            .iter()
+            .map(|user| plain(user))
+            .collect::<Result<Vec<_>>>()?
+            .join(", ");
+        additions.push_str(&format!("  '{}'  # {users}\n", plain(capability)?));
+        count += 1;
     }
-    let already = catalog_caps
+    if count == 0 {
+        return Ok(None);
+    }
+    let unused = held
         .iter()
-        .filter(|cap| existing.contains(*cap))
-        .count();
-    let report = GenerateReport {
-        added,
-        already,
-        catalog: catalog_caps.len(),
-    };
-    if added == 0 {
-        return Ok((document.to_vec(), report));
+        .filter(|name| !required.contains_key(*name))
+        .map(|name| Ok(format!("#   {}\n", plain(name)?)))
+        .collect::<Result<String>>()?;
+    Ok(Some(
+        SCRIPT
+            .replace("@COUNT@", &count.to_string())
+            .replace("@SOURCE@", &quoted(source)?)
+            .replace("@DIGEST@", &format!("{:x}", Sha256::digest(document)))
+            .replace("@MATERIALIZER@", &quoted(materializer)?)
+            .replace("@APPROVERS@", &quoted(Path::new(APPROVERS))?)
+            .replace("@UNUSED@", if unused.is_empty() { "#   none\n" } else { &unused })
+            .replace("@ADDITIONS@", &additions),
+    ))
+}
+
+const SCRIPT: &str = r##"#!/usr/bin/env bash
+# Adds @COUNT@ missing capabilities to $ROOT, which gives them to every member of
+# $ROOT. Generated by op-grants-materializer, which changed no grant itself.
+#
+# Two people must approve it. Each one reads the list below and signs this
+# exact file with their own key, on their own computer:
+#   ssh-keygen -Y sign -n opdbus-grants -f THEIR_KEY FILE
+# Put each signature beside this file as FILE.NAME.sig, where NAME is that
+# person's name in /etc/opdbus/grant-approvers. Then root runs this file. It
+# asks before it changes anything, keeps a backup, and changes no other group
+# or identity. Editing this file cancels the signatures.
+set -euo pipefail
+
+grants=@SOURCE@
+expected=@DIGEST@
+materializer=@MATERIALIZER@
+approvers=@APPROVERS@
+self=$(readlink -f -- "$0")
+
+# Capability, and what needs it. To leave one out, delete its line before signing.
+add=(
+@ADDITIONS@)
+
+# Held by $ROOT but not required by the current catalog. Left as they are:
+@UNUSED@
+stop() { echo "nothing changed: $*" >&2; exit 1; }
+[ "$(id -u)" = 0 ] || stop 'run this as root'
+[ "${#add[@]}" -gt 0 ] || stop 'the list is empty'
+root_only() {
+  [ -f "$1" ] && [ ! -L "$1" ] && [ "$(stat -c %u -- "$1")" = 0 ] &&
+    [ $((0$(stat -c %a -- "$1") & 022)) = 0 ]
+}
+root_only "$self" || stop 'this script must be a file that only root can change'
+root_only "$approvers" || stop "$approvers must exist and be a file that only root can change"
+
+# Two different names with two different keys, each over this exact file.
+declare -A signed=()
+for signature in "$self".*.sig; do
+  [ -f "$signature" ] || continue
+  name=${signature#"$self".}
+  name=${name%.sig}
+  key=$(ssh-keygen -Y verify -f "$approvers" -I "$name" -n opdbus-grants \
+    -s "$signature" <"$self" 2>/dev/null | grep -o 'SHA256:[A-Za-z0-9+/=]*') || continue
+  [ -n "$key" ] && signed[$key]=$name
+done
+people=$(printf '%s\n' "${signed[@]}" | sort -u | grep -c .) || people=0
+[ "$people" -ge 2 ] || stop "two people must sign this script; valid signatures: $people"
+echo "Approved by: $(printf '%s\n' "${signed[@]}" | sort -u | paste -sd ' ')"
+
+exec 9<"$(dirname -- "$grants")"
+unchanged() {
+  [ "$(sha256sum <"$grants" | cut -d' ' -f1)" = "$expected" ] ||
+    stop 'the permission list changed after this script was made; generate a new one'
+}
+unchanged
+
+echo "Members of \$ROOT:"
+jq -r 'to_entries[] | select((.value.groups // []) | index("$ROOT"))
+  | "  \(.value.display_alias // "unnamed")  \(.key)"' "$grants"
+echo "Capabilities to add to \$ROOT: ${#add[@]}"
+printf '  %s\n' "${add[@]}"
+read -r -p 'Type yes to add them: ' answer || stop 'no answer'
+[ "$answer" = yes ] || stop 'not confirmed'
+
+# The same lock the materializer and the permission editor take.
+flock 9
+unchanged
+new=$(mktemp "$grants.new.XXXXXX")
+trap 'rm -f -- "$new"' EXIT
+jq '.["$ROOT"].capabilities += ($ARGS.positional - .["$ROOT"].capabilities)' \
+  "$grants" --args "${add[@]}" >"$new"
+jq -e --slurpfile old "$grants" \
+  'del(.["$ROOT"].capabilities) == ($old[0] | del(.["$ROOT"].capabilities))' "$new" >/dev/null ||
+  stop 'the new list differs outside $ROOT'
+"$materializer" validate "$new" >/dev/null || stop 'the new list is not valid'
+backup=$(mktemp "$grants.bak-$(date +%Y%m%d-%H%M%S).XXXX")
+cp -p -- "$grants" "$backup"
+chown --reference="$grants" "$new"
+chmod --reference="$grants" "$new"
+sync -f "$new"
+mv -T -- "$new" "$grants"
+sync -f "$grants"
+flock -u 9
+echo "Added. Backup: $backup"
+
+for _ in $(seq 1 30); do
+  if OP_GRANTS_SOURCE="$grants" "$materializer" check >/dev/null 2>&1; then
+    echo 'Live.'
+    exit 0
+  fi
+  sleep 1
+done
+echo 'Saved, but not live yet: check the opdbus-grants service.' >&2
+exit 1
+"##;
+
+/// Write the script where only its owner, root, can read, change or run it.
+fn write_script(dir: &Path, script: &str) -> Result<PathBuf> {
+    use std::io::Write as _;
+    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .with_context(|| format!("create {}", dir.display()))?;
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+        .with_context(|| format!("set permissions on {}", dir.display()))?;
+    let digest = format!("{:x}", Sha256::digest(script.as_bytes()));
+    let path = dir.join(format!("add-root-capabilities-{}.sh", &digest[..16]));
+    if fs::read(&path).is_ok_and(|bytes| bytes == script.as_bytes()) {
+        return Ok(path);
     }
-    let mut bytes = serde_json::to_vec_pretty(&value).context("serialize generated grants")?;
-    if !bytes.ends_with(b"\n") {
-        bytes.push(b'\n');
-    }
-    validate_document(&bytes).context("generated grant document is invalid")?;
-    Ok((bytes, report))
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o700)
+        .open(&path)
+        .with_context(|| format!("create {}", path.display()))?;
+    file.write_all(script.as_bytes())?;
+    file.sync_all()?;
+    Ok(path)
 }
 
-fn report_line(report: &GenerateReport, apply: bool) -> String {
-    if apply {
-        if report.added == 0 {
-            format!(
-                "{ROOT_GROUP} already has all {} catalog capabilities ({} already present); durable grants unchanged",
-                report.catalog, report.already
-            )
-        } else {
-            format!(
-                "Grants generated: added {} capabilities to {ROOT_GROUP} ({} already present, {} catalog caps)",
-                report.added, report.already, report.catalog
-            )
-        }
-    } else {
-        format!(
-            "plan: generate would add {} capabilities to {ROOT_GROUP} ({} already present, {} catalog caps); no write",
-            report.added, report.already, report.catalog
-        )
-    }
-}
-
-fn copy_backup(source: &Path) -> Result<PathBuf> {
-    let backup = backup_path(source);
-    fs::copy(source, &backup)
-        .with_context(|| format!("backup {} to {}", source.display(), backup.display()))?;
-    fs::set_permissions(&backup, fs::Permissions::from_mode(0o600))
-        .with_context(|| format!("set permissions on {}", backup.display()))?;
-    Ok(backup)
-}
-
-fn restore_backup(backup: &Path, source: &Path) -> Result<()> {
-    let bytes =
-        fs::read(backup).with_context(|| format!("read grants backup {}", backup.display()))?;
-    atomic_write(source, &bytes, 0o600)
-        .with_context(|| format!("restore grants from {}", backup.display()))?;
-    Ok(())
-}
-
-fn generate(source: &Path, catalog: Option<PathBuf>, apply: bool) -> Result<()> {
+fn generate(source: &Path, catalog: Option<PathBuf>, script_dir: &Path) -> Result<()> {
     let catalog_dir = resolve_catalog(catalog)?;
-    let catalog_caps = catalog_capabilities(&catalog_dir)?;
-    let _lock = lock_source(source)?;
-    let source_bytes = fs::read(source)
+    let required = catalog_capabilities(&catalog_dir)?;
+    let document = fs::read(source)
         .with_context(|| format!("durable grant source unreadable: {}", source.display()))?;
-    let (new_bytes, report) = generate_root_grants(&source_bytes, &catalog_caps)?;
-    if !apply {
-        println!("{}", report_line(&report, false));
-        println!("catalog: {}", catalog_dir.display());
-        return Ok(());
-    }
-    if report.added == 0 {
-        println!("{}", report_line(&report, true));
-        println!("catalog: {}", catalog_dir.display());
-        return Ok(());
-    }
-    let backup = copy_backup(source)?;
-    println!("backup={}", backup.display());
-    if let Err(error) = (|| -> Result<()> {
-        atomic_write(source, &new_bytes, 0o600)?;
-        validate_document(&fs::read(source).with_context(|| source.display().to_string())?)
-            .context("durable grants invalid after generate")?;
-        Ok(())
-    })() {
-        if let Err(restore_error) = restore_backup(&backup, source) {
-            bail!(
-                "generate failed ({error:#}); also failed to restore {} ({restore_error:#})",
-                backup.display()
-            );
-        }
-        bail!(
-            "generate failed; old grants restored from {}: {error:#}",
-            backup.display()
-        );
-    }
-    println!("{}", report_line(&report, true));
+    let held = root_capabilities(&document)?;
+    let missing = required.keys().filter(|name| !held.contains(*name)).count();
+    println!(
+        "{missing} of {} catalog capabilities missing from {ROOT_GROUP}; no grant was changed",
+        required.len()
+    );
     println!("catalog: {}", catalog_dir.display());
-    println!("applied={}", source.display());
+    let materializer = std::env::current_exe().context("locate this program")?;
+    if let Some(script) = grant_script(&document, &required, source, &materializer)? {
+        let path = write_script(script_dir, &script)?;
+        println!("script: {}", path.display());
+        println!("two people in {APPROVERS} must sign it before root can run it");
+    }
     Ok(())
 }
 
 fn parse_generate_args(
     args: &mut impl Iterator<Item = std::ffi::OsString>,
-) -> Result<(bool, Option<PathBuf>)> {
-    let mut apply = false;
+) -> Result<Option<PathBuf>> {
     let mut catalog = None;
     while let Some(raw) = args.next() {
         let arg = raw
             .into_string()
             .map_err(|_| anyhow::anyhow!("generate arguments must be UTF-8"))?;
         match arg.as_str() {
-            "--apply-to-live" => apply = true,
+            "--apply-to-live" => bail!(
+                "generate changes no grant; it writes a script that two people sign and root runs"
+            ),
             "--catalog" => {
                 catalog = Some(PathBuf::from(
                     args.next().context("generate --catalog requires a path")?,
@@ -310,7 +380,7 @@ fn parse_generate_args(
             other => bail!("unexpected generate argument '{other}'"),
         }
     }
-    Ok((apply, catalog))
+    Ok(catalog)
 }
 
 fn paths() -> (PathBuf, PathBuf, PathBuf) {
@@ -388,8 +458,7 @@ async fn main() -> Result<()> {
             println!("{:?}", reconcile(&source, &target, &ready)?);
         }
         "generate" => {
-            let (apply, catalog) = parse_generate_args(&mut args)?;
-            generate(&source, catalog, apply)?;
+            generate(&source, parse_generate_args(&mut args)?, Path::new(SCRIPT_DIR))?;
         }
         "run" => {
             if args.next().is_some() {
@@ -413,7 +482,7 @@ async fn main() -> Result<()> {
             }
         }
         _ => bail!(
-            "unknown command '{command}'; expected run, check, once, generate [--apply-to-live] [--catalog <dir>], validate [path], validate-audience <path>, or validate-toolsets <path>"
+            "unknown command '{command}'; expected run, check, once, generate [--catalog <dir>], validate [path], validate-audience <path>, or validate-toolsets <path>"
         ),
     }
     Ok(())
@@ -479,83 +548,69 @@ mod tests {
         .into_bytes()
     }
 
-    #[test]
-    fn generate_adds_only_missing_root_caps_and_keeps_other_entries() {
-        let document = sample_document(&["already.held"]);
-        let catalog = [
-            "already.held",
-            "cap.lxd.auth.get_auth_group@v1",
-            "cap.storage.fuse.fs.chmod@v1",
-        ]
-        .into_iter()
-        .map(str::to_string)
-        .collect();
-        let (bytes, report) = generate_root_grants(&document, &catalog).unwrap();
-        assert_eq!(report.added, 2);
-        assert_eq!(report.already, 1);
-        assert_eq!(report.catalog, 3);
-        validate_document(&bytes).unwrap();
-        let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        let root: Vec<&str> = value["$ROOT"]["capabilities"]
-            .as_array()
-            .unwrap()
+    fn required(names: &[&str]) -> Required {
+        names
             .iter()
-            .filter_map(serde_json::Value::as_str)
-            .collect();
-        assert_eq!(
-            root,
-            [
-                "already.held",
-                "cap.lxd.auth.get_auth_group@v1",
-                "cap.storage.fuse.fs.chmod@v1"
-            ]
-        );
-        assert_eq!(
-            value["$GUEST"]["capabilities"][0],
-            "cap.data.cozo.system-graph.read@v1"
-        );
-        assert_eq!(value["principal"]["groups"][0], "$GUEST");
+            .map(|name| (name.to_string(), BTreeSet::from(["demo.method".to_string()])))
+            .collect()
+    }
+
+    fn script(document: &[u8], names: &[&str]) -> Result<Option<String>> {
+        grant_script(
+            document,
+            &required(names),
+            Path::new("/etc/opdbus/capability-grants.json"),
+            Path::new("/usr/bin/op-grants-materializer"),
+        )
     }
 
     #[test]
-    fn generate_is_a_no_write_when_root_already_has_the_catalog() {
-        let document = sample_document(&["one", "two"]);
-        let catalog = ["one", "two"].into_iter().map(str::to_string).collect();
-        let (bytes, report) = generate_root_grants(&document, &catalog).unwrap();
-        assert_eq!(report.added, 0);
-        assert_eq!(bytes, document);
+    fn script_lists_only_missing_capabilities_and_what_needs_them() {
+        let document = sample_document(&["already.held", "retired"]);
+        let script = script(&document, &["already.held", "cap.demo.one@v1"])
+            .unwrap()
+            .unwrap();
+        assert!(script.contains("  'cap.demo.one@v1'  # demo.method\n"));
+        assert!(!script.contains("'already.held'"));
+        assert!(script.contains("#   retired\n"));
+        assert!(script.contains(&format!("{:x}", Sha256::digest(&document))));
+        assert!(!script.contains("@COUNT@") && !script.contains("@ADDITIONS@"));
     }
 
     #[test]
-    fn generate_refuses_a_document_without_root() {
+    fn script_file_is_private_to_its_owner() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("scripts");
+        let path = write_script(&dir, "one").unwrap();
+        assert_eq!(write_script(&dir, "one").unwrap(), path);
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode(&dir), mode(&path)), (0o700, 0o700));
+    }
+
+    #[test]
+    fn no_script_when_root_already_has_the_catalog() {
+        assert!(script(&sample_document(&["one", "two"]), &["one", "two"])
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn script_refuses_a_document_without_root_and_unsafe_names() {
         let document = br#"{"$GUEST":{"capabilities":["cap.data.cozo.system-graph.read@v1"]}}"#;
-        let catalog = ["cap.lxd.one@v1"].into_iter().map(str::to_string).collect();
-        assert!(generate_root_grants(document, &catalog).is_err());
+        assert!(script(document, &["cap.demo.one@v1"]).is_err());
+        assert!(script(&sample_document(&["held"]), &["x'; reboot; '"]).is_err());
     }
 
     #[test]
-    fn apply_to_live_leaves_grants_untouched_when_the_catalog_is_empty() {
+    fn generate_changes_nothing_and_fails_on_an_empty_catalog() {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("capability-grants.json");
         fs::write(&source, sample_document(&["held"])).unwrap();
-        // A catalog directory with no blobs must fail closed and leave the source alone.
         let catalog = root.path().join("catalog");
         fs::create_dir(&catalog).unwrap();
-        let before = fs::read(&source).unwrap();
-        assert!(generate(&source, Some(catalog), true).is_err());
-        assert_eq!(fs::read(&source).unwrap(), before);
-        let backups: Vec<_> = fs::read_dir(root.path())
-            .unwrap()
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| {
-                path.file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| name.starts_with("capability-grants.json.bak-"))
-            })
-            .collect();
-        // Failure happens before backup when the catalog is empty.
-        assert!(backups.is_empty());
+        assert!(generate(&source, Some(catalog), &root.path().join("scripts")).is_err());
+        assert_eq!(fs::read(&source).unwrap(), sample_document(&["held"]));
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
     }
 
     const PRINCIPAL: &str = "937d6d2b-ecae-4d53-b3a2-d7bd09f544ff";
@@ -575,25 +630,6 @@ mod tests {
             }
         }))
         .unwrap()
-    }
-
-    #[test]
-    fn generate_expands_root_capabilities_and_never_resource_rows() {
-        let document = scoped_document();
-        let catalog = ["held", "cap.service.lifecycle.inspect@v1", "cap.service.host.access@v1"]
-            .into_iter()
-            .map(str::to_string)
-            .collect();
-        let (bytes, report) = generate_root_grants(&document, &catalog).unwrap();
-        assert_eq!(report.added, 2);
-        let before: serde_json::Value = serde_json::from_slice(&document).unwrap();
-        let after: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        // Only $ROOT capability strings change; the principal's rows are the
-        // same rows, and $ROOT never acquires any.
-        assert_eq!(after[PRINCIPAL], before[PRINCIPAL]);
-        assert!(after[ROOT_GROUP].get("resource_grants").is_none());
-        let root = after[ROOT_GROUP]["capabilities"].as_array().unwrap();
-        assert!(root.iter().any(|cap| cap == "cap.service.host.access@v1"));
     }
 
     #[test]

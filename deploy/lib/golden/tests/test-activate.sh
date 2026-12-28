@@ -67,10 +67,8 @@ setup() {
 set -e
 cmd=${1:-}
 shift || true
-apply=0
 while [ $# -gt 0 ]; do
     case "$1" in
-        --apply-to-live) apply=1; shift ;;
         --catalog) shift; shift || true ;;
         *) shift ;;
     esac

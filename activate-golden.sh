@@ -19,9 +19,9 @@
 #   ./activate-golden.sh cut          # print the cut plan
 #   sudo ./activate-golden.sh cut --apply   # actually rotate slots (requires a work OS)
 #   sudo ./activate-golden.sh activate --apply
-#     After cut, activate stages binaries, then runs the live slot's
-#     op-grants-materializer generate --apply-to-live (backup, validate, wait
-#     for opdbus-grants Fresh, no restart) before service health checks.
+#     After cut, activate stages binaries, then checks that the host's grants
+#     are valid and live. It never adds a grant: `op-grants-materializer
+#     generate` writes a script that two people must sign before root runs it.
 set -eu
 REPO=$(CDPATH='' cd -- "$(dirname -- "$(readlink -f -- "$0")")" && pwd)
 # Default to plan when invoked with no arguments.
