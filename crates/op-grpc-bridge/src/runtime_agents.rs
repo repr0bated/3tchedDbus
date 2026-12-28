@@ -234,7 +234,8 @@ impl CheckpointEvidenceOwner for AgentOperationCheckpoint {
         )
         .await?;
         let digest = BridgeCore::method_value_digest(
-            &serde_json::to_value(&resolved.binding).map_err(RuntimeError::before_effect)?,
+            &serde_json::to_value(&resolved.binding)
+                .map_err(|error| RuntimeError::before_effect(error.into()))?,
         )
         .map_err(RuntimeError::before_effect)?;
         if resolved.operation != self.operation
@@ -908,7 +909,7 @@ impl<'a> AgentController<'a> {
         }
         let top_score = scored.iter().map(|(_, score, _, _)| *score).max()?;
         let margin = i64::try_from(policy.minimum_margin).unwrap_or(i64::MAX);
-        let near: Vec<_> = scored
+        let mut near: Vec<_> = scored
             .into_iter()
             .filter(|(_, score, _, _)| top_score.saturating_sub(*score) <= margin)
             .collect();
@@ -1073,7 +1074,8 @@ impl<'a> AgentController<'a> {
         let stage1 = judgment::selection_request(&intent.goal, &minimal, false)
             .map_err(RuntimeError::before_effect)?;
         decision.stage1_request_digest = BridgeCore::method_value_digest(
-            &serde_json::to_value(&stage1).map_err(RuntimeError::before_effect)?,
+            &serde_json::to_value(&stage1)
+                .map_err(|error| RuntimeError::before_effect(error.into()))?,
         )
         .map_err(RuntimeError::before_effect).ok();
         decision.stage1_question_revision = Some(judgment::POLICY_VERSION.into());
@@ -1105,7 +1107,8 @@ impl<'a> AgentController<'a> {
                 let stage2 = judgment::selection_request(&intent.goal, &shortlist, true)
                     .map_err(RuntimeError::before_effect)?;
                 decision.stage2_request_digest = BridgeCore::method_value_digest(
-                    &serde_json::to_value(&stage2).map_err(RuntimeError::before_effect)?,
+                    &serde_json::to_value(&stage2)
+                        .map_err(|error| RuntimeError::before_effect(error.into()))?,
                 )
                 .map_err(RuntimeError::before_effect).ok();
                 decision.stage2_question_revision = Some(judgment::POLICY_VERSION.into());
@@ -1423,7 +1426,7 @@ impl<'a> AgentController<'a> {
         let store = self.runtime.chat().episode_store();
         let key = format!(
             "{:p}:{}:{}:{}",
-            Arc::as_ptr(store),
+            Arc::as_ptr(&store),
             row.scope.principal_id,
             row.scope.session_id,
             row.scope.session_genesis
@@ -1857,8 +1860,10 @@ impl<'a> AgentController<'a> {
         let mut agent: AgentRecord = serde_json::from_value(record.value.clone())
             .map_err(|e| RuntimeError::before_effect(e.into()))?;
         let mut component = workstack.component_id.clone();
-        if let Some(handle) = action.target {
-            if let Some(step::FactBinding::Component { component_id, .. }) = ordered.binding(handle) {
+        if action.target != 0 {
+            if let Some(step::FactBinding::Component { component_id, .. }) =
+                ordered.binding(action.target)
+            {
                 component = Some(component_id.clone());
             }
         }
@@ -1956,8 +1961,8 @@ impl<'a> AgentController<'a> {
         ordered: &step::OrderedFacts,
     ) -> Result<(), RuntimeError> {
         let scope = private_scope(ctx);
-        let target_id = if let Some(handle) = action.target {
-            match ordered.binding(handle) {
+        let target_id = if action.target != 0 {
+            match ordered.binding(action.target) {
                 Some(step::FactBinding::Agent { agent_id, .. }) => Some(agent_id.clone()),
                 _ => None,
             }
@@ -2123,7 +2128,8 @@ impl<'a> AgentController<'a> {
                 .await?;
         let operation_id = Uuid::new_v4();
         let binding_digest = BridgeCore::method_value_digest(
-            &serde_json::to_value(&resolved.binding).map_err(RuntimeError::before_effect)?,
+            &serde_json::to_value(&resolved.binding)
+                .map_err(|error| RuntimeError::before_effect(error.into()))?,
         )
         .map_err(RuntimeError::before_effect)?;
         let arguments_digest = BridgeCore::method_value_digest(&arguments)
@@ -2946,7 +2952,7 @@ impl<'a> AgentController<'a> {
                 });
             }
         }
-        let moved_set: BTreeSet<_> = moved_components.into_iter().collect();
+        let moved_set: BTreeSet<_> = moved_components.iter().cloned().collect();
         for (key, record) in self
             .core()
             .orchestration_list(&scope, AGENT_DOMAIN, "workstack:", None, 256)
@@ -3654,7 +3660,7 @@ impl<'a> AgentController<'a> {
         operation: &MethodOperation,
         agent_id: &str,
     ) -> Result<(), RuntimeError> {
-        let scope = operation.owner.clone();
+        let scope = operation.owner().clone();
         if let Some(record) = self.load_agent_record_envelope(&scope, agent_id)? {
             let _ = record;
             return Ok(());
@@ -3830,18 +3836,22 @@ impl<'a> AgentController<'a> {
                 .iter()
                 .any(|(plugin, method)| plugin == "workflows" && method == "run_workflow");
             if needs_workflow {
-                if let Ok(responses) = self
-                    .core()
-                    .orchestration_list(&scope, "workflows")
-                {
+                if let Ok(responses) = self.core().orchestration_list(
+                    &scope,
+                    "workflows",
+                    "graph:",
+                    None,
+                    64,
+                ) {
                     let mut offered = 0usize;
-                    for record in responses.into_iter().take(64) {
+                    for (key, record) in responses.into_iter().take(64) {
                         let workflow_id = record
                             .value
                             .get("workflow_id")
                             .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned();
+                            .map(str::to_owned)
+                            .or_else(|| key.strip_prefix("graph:").map(str::to_owned))
+                            .unwrap_or_default();
                         if !workflow_id.is_empty()
                             && facts.offer_workflow(workflow_id.clone()).is_ok()
                         {
@@ -4196,9 +4206,9 @@ impl<'a> AgentController<'a> {
                     &ordered,
                 );
             } else if action.kind == AgentActionKind::Ask {
-                if let Some(target_handle) = action.target {
+                if action.target != 0 {
                     if let Some(step::FactBinding::Agent { agent_id: target, allowed, .. }) =
-                        ordered.binding(target_handle)
+                        ordered.binding(action.target)
                     {
                         if *allowed && target != &agent.agent_id {
                             if updated_workstack.agents_asked.iter().any(|a| a == target) {
@@ -4246,9 +4256,8 @@ impl<'a> AgentController<'a> {
                     }
                 }
             } else if action.kind == AgentActionKind::Find {
-                let component = action
-                    .target
-                    .and_then(|handle| ordered.binding(handle))
+                let component = ordered
+                    .binding(action.target)
                     .and_then(|binding| match binding {
                         step::FactBinding::Component { component_id, .. } => Some(component_id.clone()),
                         _ => None,
@@ -4341,6 +4350,7 @@ impl<'a> AgentController<'a> {
             ) {
                 let workstack = self
                     .load_workstack(&scope, &updated_workstack.workstack_id)?
+                    .map(|(ws, _)| ws)
                     .unwrap_or_else(|| updated_workstack.clone());
                 let effect = self
                     .execute_effect_action(
@@ -4395,6 +4405,7 @@ impl<'a> AgentController<'a> {
         if !pending_reasons.is_empty() || updated_workstack.lifecycle == WorkstackLifecycle::NeedsReview {
             let mut current = self
                 .load_workstack(&scope, &updated_workstack.workstack_id)?
+                .map(|(ws, _)| ws)
                 .unwrap_or_else(|| updated_workstack.clone());
             let previous_revision = current.revision;
             current.pending_reasons = pending_reasons;
@@ -4511,24 +4522,30 @@ impl<'a> AgentController<'a> {
     ) -> Result<EffectOutcome, RuntimeError> {
         match action.kind {
             AgentActionKind::Call => {
-                let binding = action
-                    .target
-                    .and_then(|handle| ordered.binding(handle))
+                let binding = ordered
+                    .binding(action.target)
                     .ok_or_else(|| RuntimeError::denied("call action has no offered operation handle"))?;
                 let step::FactBinding::Operation {
                     plugin_id,
                     method,
-                    allowed,
                     ..
                 } = binding
                 else {
                     return Err(RuntimeError::denied("call action target is not an offered operation"));
                 };
-                if !*allowed {
+                let allowed = ordered
+                    .entry(action.target)
+                    .is_some_and(|entry| entry.flags & step::FACT_FLAG_ALLOWED != 0);
+                if !allowed {
                     return Err(RuntimeError::denied("call action operation is not permitted"));
                 }
-                let arguments = match action.secondary.and_then(|h| ordered.binding(h)) {
-                    Some(step::FactBinding::Value { value }) => value.clone(),
+                let arguments = match ordered.binding(action.secondary) {
+                    Some(step::FactBinding::TextRef { reference }) => {
+                        serde_json::from_str::<Value>(reference)
+                            .ok()
+                            .filter(Value::is_object)
+                            .unwrap_or_else(|| json!({ "text_ref": reference }))
+                    }
                     None => message
                         .payload
                         .get("arguments")
@@ -4551,9 +4568,8 @@ impl<'a> AgentController<'a> {
                 Ok(EffectOutcome { plugin_id: plugin_id.to_owned(), method: method.to_owned(), receipt, result })
             }
             AgentActionKind::Run => {
-                let binding = action
-                    .target
-                    .and_then(|handle| ordered.binding(handle))
+                let binding = ordered
+                    .binding(action.target)
                     .ok_or_else(|| RuntimeError::denied("run action has no offered workflow handle"))?;
                 match binding {
                     step::FactBinding::Workflow { workflow_id } => {
@@ -4655,8 +4671,21 @@ impl<'a> AgentController<'a> {
                     .inference
                     .as_ref()
                     .ok_or_else(|| RuntimeError::review("agent role has no inference provider binding"))?;
-                let prompt = match action.target.and_then(|h| ordered.binding(h)) {
-                    Some(step::FactBinding::Value { value }) => value.clone(),
+                let prompt = match ordered.binding(action.target) {
+                    Some(step::FactBinding::TextRef { reference }) => {
+                        serde_json::from_str(reference)
+                            .unwrap_or_else(|_| Value::String(reference.clone()))
+                    }
+                    Some(step::FactBinding::Workstack { workstack_id }) => {
+                        json!({ "workstack_id": workstack_id })
+                    }
+                    Some(step::FactBinding::Result {
+                        result_ref,
+                        satisfied,
+                    }) => json!({ "result_ref": result_ref, "satisfied": satisfied }),
+                    Some(step::FactBinding::Review { reference }) => {
+                        json!({ "reference": reference })
+                    }
                     _ => json!({}),
                 };
                 let (result, receipt) = self
@@ -4910,6 +4939,7 @@ impl<'a> AgentController<'a> {
         let scope = private_scope(ctx);
         let mut updated = self
             .load_workstack(&scope, &workstack.workstack_id)?
+            .map(|(ws, _)| ws)
             .ok_or_else(|| RuntimeError::before_effect(anyhow::anyhow!("workstack disappeared")))?;
         let evidence = EvidenceRef {
             kind: format!("{}.{}", outcome.plugin_id, outcome.method),
@@ -5682,7 +5712,7 @@ impl<'a> AgentController<'a> {
             .orchestration_publish_definition(
                 &writer,
                 previous_revision,
-                head,
+                head.clone(),
                 &version_key,
                 version_value,
             )
@@ -5966,7 +5996,7 @@ impl<'a> AgentController<'a> {
             .orchestration_publish_definition(
                 &writer,
                 previous_revision,
-                head,
+                head.clone(),
                 &version_key,
                 version_value,
             )
