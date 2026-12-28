@@ -7,7 +7,7 @@
 | Path | `crates/op-agent-relay` |
 | Package | `op-agent-relay` |
 | Workspace member | no |
-| Source lines | 3529 |
+| Source lines | 3613 |
 | Entry | `crates/op-agent-relay/src/main.rs` |
 
 ## Crate documentation
