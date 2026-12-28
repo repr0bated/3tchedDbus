@@ -39,6 +39,9 @@ use crate::{
     runtime::{BackendContext, BackendOutcome, RuntimeError},
 };
 
+/// The domain of the retired designer persona; its knowledge is still a seed piece.
+const DESIGN_SPECIALTY: &str = "ui-ux-designer";
+
 const MEMORY_METHODS: &[&str] = &[
     "create_namespace",
     "delete_namespace",
@@ -78,6 +81,7 @@ const COGNITIVE_METHODS: &[&str] = &[
     "gemini_query",
     "invoke_tool",
     "memory_stats",
+    "search",
     "search_blob_vectors",
     "refresh_blob_vectors",
     "doctor",
@@ -198,6 +202,54 @@ fn personal_store_path(session: &str) -> anyhow::Result<PathBuf> {
         "personal memory path is not a plain directory"
     );
     Ok(memory.join("cozo"))
+}
+
+/// Conversations and plugins, read by the cognitive runtime itself.
+struct CognitiveSources {
+    server: Arc<CognitiveServer>,
+    context: ResolvedChatContext,
+}
+
+impl crate::runtime_search::NativeSources for CognitiveSources {
+    async fn read(
+        &self,
+        source: op_plugins::state_plugins::cognitive::SearchSource,
+        query: &str,
+        limit: u8,
+    ) -> anyhow::Result<Value> {
+        use op_plugins::state_plugins::cognitive::SearchSource;
+        let mut input = json!({"query": query, "limit": limit});
+        let tool = match source {
+            SearchSource::Conversations => {
+                bind_memory("memory_semantic_query", &self.context, &mut input)?;
+                input["operation"] = memory_operation("memory_semantic_query").into();
+                "cognitive_memory"
+            }
+            SearchSource::Plugins => "search_blob_vectors",
+            _ => bail!("not a source of the cognitive runtime"),
+        };
+        let registry = self.server.semantic_registry().await?;
+        let result = registry
+            .execute(tool, simd_json::serde::to_owned_value(&input)?)
+            .await?;
+        Ok(serde_json::to_value(result)?)
+    }
+}
+
+/// `<plugin_id>.<schema_hash16>.blob`, read from the sealed catalog.
+fn sealed_plugin_ids(dir: &std::path::Path) -> anyhow::Result<Vec<String>> {
+    let mut ids = Vec::new();
+    for entry in std::fs::read_dir(dir).context("sealed catalog is unreadable")? {
+        let name = entry?.file_name();
+        if let Some((id, _)) = name
+            .to_str()
+            .and_then(|name| name.strip_suffix(".blob"))
+            .and_then(|name| name.rsplit_once('.'))
+        {
+            ids.push(id.to_owned());
+        }
+    }
+    Ok(ids)
 }
 
 fn memory_operation(method: &str) -> &'static str {
@@ -390,6 +442,9 @@ impl CognitiveBackend {
         if method == "memory_stats" {
             return self.memory_stats(ctx).await;
         }
+        if method == "search" {
+            return self.search(ctx, args).await;
+        }
         // Personal-mode memory goes to the identity's own volume store and
         // never opens the shared cognitive store.
         let memory_context = if is_memory_method(method) {
@@ -539,6 +594,66 @@ impl CognitiveBackend {
         // The sealed cognitive root exposes runtime health, not private memory
         // entries or code corpus contents. Their authority remains Cozo/Qdrant.
         Ok(private_result(ctx, result, BackendStateUpdate::Unchanged))
+    }
+
+    /// One question over every source this caller may read. The sources are
+    /// read here, inside the one admitted call, with the caller's own rights.
+    async fn search(
+        &self,
+        ctx: &BackendContext<'_>,
+        args: &Value,
+    ) -> Result<BackendOutcome, RuntimeError> {
+        use op_plugins::state_plugins::cognitive::{SearchInput, SearchSource};
+        let input: SearchInput = serde_json::from_value(args.clone())?;
+        let context = selected_context(ctx).await?;
+        // Agents work in the container of the builder role (search-agent.md S3b).
+        crate::runtime_execution_delegation::resolve_role_binding(
+            ctx.runtime,
+            ctx.caller,
+            op_plugins::state_plugins::execution_delegation::CanonicalExecutorRole::Builder,
+        )
+        .await
+        .map_err(|_| {
+            RuntimeError::denied("the agents' container is not bound; the owner binds `builder`")
+        })?;
+        let grants = ctx.runtime.current_grants(ctx.caller).await?;
+        // Personal memory never reaches a vector index, so it has no meaning search.
+        let shared_memory = context.mode.has_memory() && !matches!(context.mode, ChatMode::Personal);
+        let readable = crate::runtime_search::SOURCES
+            .into_iter()
+            .filter(|source| *source != SearchSource::Conversations || shared_memory)
+            .filter(|source| {
+                ctx.schema
+                    .methods
+                    .get(crate::runtime_search::authority(*source))
+                    .and_then(|method| method.required_capability.as_ref())
+                    .is_some_and(|capability| grants.contains(capability))
+            })
+            .collect();
+        let native = CognitiveSources {
+            server: self.cognitive().await?.clone(),
+            context,
+        };
+        let dir = ctx.runtime.catalog_dir().to_path_buf();
+        let plugin_ids = tokio::task::spawn_blocking(move || sealed_plugin_ids(&dir))
+            .await
+            .map_err(|error| RuntimeError::backend(error.into()))?
+            .map_err(RuntimeError::before_effect)?;
+        revalidate(ctx).await?;
+        let output = crate::runtime_search::search(
+            ctx.operation_id.to_string(),
+            input,
+            readable,
+            plugin_ids,
+            &native,
+        )
+        .await?;
+        revalidate(ctx).await?;
+        Ok(private_result(
+            ctx,
+            serde_json::to_value(output)?,
+            BackendStateUpdate::Unchanged,
+        ))
     }
 
     /// Counts over the namespaces this caller may see: the identity's own
@@ -747,6 +862,13 @@ impl CognitiveBackend {
             return Err(RuntimeError::backend(anyhow!(
                 "specialist question is empty"
             )));
+        }
+        // Design belongs to the identity's own chatbot. It is not handed to
+        // another agent, and never to `researcher`.
+        if input.domain_hints.iter().any(|hint| hint == DESIGN_SPECIALTY) {
+            return Err(RuntimeError::denied(
+                "design is decided by the identity's own chatbot; no other agent answers for it",
+            ));
         }
         let operation = serde_json::to_value(&input.operation)?;
         let component_id = input.path.as_deref().and_then(|path| {

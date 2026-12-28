@@ -1,0 +1,158 @@
+{
+  "schema": "op-agents-step-public-cases-v1",
+  "step": "agents/step_search",
+  "cases": [
+    {
+      "name": "clear_winner_is_asked_alone",
+      "rule": 3,
+      "input": {
+        "fits": [
+          900000,
+          300000,
+          200000
+        ]
+      },
+      "expected_status": 0,
+      "expected_targets": [
+        1
+      ]
+    },
+    {
+      "name": "close_sources_are_asked_together",
+      "rule": 3,
+      "input": {
+        "fits": [
+          500000,
+          520000,
+          480000,
+          100000
+        ]
+      },
+      "expected_status": 0,
+      "expected_targets": [
+        2,
+        1,
+        3
+      ]
+    },
+    {
+      "name": "equal_sources_keep_their_order",
+      "rule": 3,
+      "input": {
+        "fits": [
+          500000,
+          500000
+        ]
+      },
+      "expected_status": 0,
+      "expected_targets": [
+        1,
+        2
+      ]
+    },
+    {
+      "name": "exact_match_beats_fit",
+      "rule": 2,
+      "input": {
+        "fits": [
+          900000,
+          100000
+        ],
+        "exact": [
+          2
+        ]
+      },
+      "expected_status": 0,
+      "expected_targets": [
+        2
+      ]
+    },
+    {
+      "name": "unavailable_source_is_not_asked",
+      "rule": 1,
+      "input": {
+        "fits": [
+          990000,
+          400000
+        ],
+        "unavailable": [
+          1
+        ]
+      },
+      "expected_status": 0,
+      "expected_targets": [
+        2
+      ]
+    },
+    {
+      "name": "source_without_right_is_not_asked",
+      "rule": 1,
+      "input": {
+        "fits": [
+          990000,
+          400000
+        ],
+        "not_allowed": [
+          1
+        ]
+      },
+      "expected_status": 0,
+      "expected_targets": [
+        2
+      ]
+    },
+    {
+      "name": "asked_source_is_not_asked_again",
+      "rule": 1,
+      "input": {
+        "fits": [
+          990000,
+          400000
+        ],
+        "asked": [
+          1
+        ]
+      },
+      "expected_status": 0,
+      "expected_targets": [
+        2
+      ]
+    },
+    {
+      "name": "nothing_to_ask_needs_review",
+      "rule": 4,
+      "input": {
+        "fits": [
+          990000
+        ],
+        "unavailable": [
+          1
+        ]
+      },
+      "expected_status": 0,
+      "expected_action": {
+        "kind": "review",
+        "code": 2
+      }
+    },
+    {
+      "name": "evidence_in_hand_finishes",
+      "rule": 5,
+      "input": {
+        "kind": "join",
+        "evidence_satisfied": true,
+        "fits": [
+          990000
+        ],
+        "asked": [
+          1
+        ]
+      },
+      "expected_status": 0,
+      "expected_action": {
+        "kind": "finish",
+        "evidence_mask": 1
+      }
+    }
+  ]
+}

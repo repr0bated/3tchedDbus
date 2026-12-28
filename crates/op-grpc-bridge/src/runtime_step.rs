@@ -44,6 +44,12 @@ pub const BASE_STEP_HEX: &str =
 pub const BASE_STEP_DIGEST: &str =
     "f98330b6813280a17265d7b88152902c36f857defb6ac37e32c90ace01d41d04";
 
+/// The search agent's first step (`steps/search/intent.md`).
+pub const SEARCH_STEP_HEX: &str =
+    include_str!("../../op-agents/steps/search/source.hex");
+pub const SEARCH_STEP_DIGEST: &str =
+    "395b0d5ef3dc0c44ca6ac7fbdb0824aa565837a7cd829fe36a976e6fa2e06211";
+
 pub const STEP_CONTRACT: &str =
     include_str!("../../op-agents/steps/base/contract.json");
 

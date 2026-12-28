@@ -1,6 +1,6 @@
 # Spec Delta: Search Agent — V1
 
-Status: approved by the owner on 2026-12-28. The recommendations in Open questions stand unless the owner changes them. S3a is being built first.
+Status: approved by the owner on 2026-12-28. The recommendations in Open questions stand unless the owner changes them. `cognitive.search` and its first step are written; see "What the first version does".
 
 This adds one agent to the [requirements](requirements.md) and [design](design.md) of this specification. It is not a second specification. Whatever it does not mention stays as those say. Once it ships, its content moves into them and this file is marked implemented.
 
@@ -183,7 +183,14 @@ The question is embedded once and that vector is used for the fit and for every 
 
 The corpus server is a separate program with separate databases, so it registers through a sealed method on `cognitive`, in batches, before its own upsert in `vector-store.ts`. The existing rows go through the same method once: coding and knowledge first, then compliance with its 388,743.
 
-Footprint points carry their text and corpus points do not. Coding and knowledge points get theirs added to the payload, so that one reader serves every collection. Compliance text stays in its database.
+Footprint points carry their text and corpus points do not. Nothing is copied onto them. A corpus point's `chunk_id` is the key of its row in the pipeline's own Cozo, so search looks the hits up there and gets the current text, the source evidence and up to 32 links (`cc-chunk-lookup`, corpus repository `8b99237`). The pipeline only manages sources and makes vectors; it is not asked to search.
+
+**What the first version does.** `op-cognitive/src/corpus_search.rs` searches Qdrant and follows `chunk_id`; `op-grpc-bridge/src/runtime_search.rs` turns the question into numbers, runs the step and merges the answers by rank.
+
+- It offers five sources: compliance, code, knowledge, conversations and plugins. Code and knowledge hold our own repositories since 2026-12-28.
+- It does not offer past tool use. `snowball.search_own_events` answers only in Accountability mode. It does not offer the system graph yet.
+- Hits carry their first level of links. The step does not ask for a second level yet.
+- `search_id` is the operation id, so a search is found on the ledger by it. `cognitive.search_outcome` and the records of S4 come with T6.
 
 **Model families.** Voyage says "All embeddings created with the 4 series are compatible with each other" ([documentation](https://docs.voyageai.com/docs/embeddings)), and the project already treats `voyage-4-large`, `voyage-4` and `voyage-4-lite` as one space. Neither that page nor the [`voyage-code-4` announcement](https://blog.voyageai.com/2026/08/13/voyage-code-4/) says that `voyage-code-4` belongs to it. Until a measurement shows it does, it is a family of its own. The same goes for `voyage-context-4`, which the compliance corpus and the sealed-field vectors use.
 
