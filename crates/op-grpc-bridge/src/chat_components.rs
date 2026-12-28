@@ -7,7 +7,7 @@ use op_plugins::state_plugins::json_render::pending::validate_definition;
 mod search;
 pub(crate) use search::Search;
 
-pub(crate) const RENDER_RULES: &str = "Infer the goal. Design hierarchy, groups and density freely. Purposes and references are clues, not pages or live facts. Stream one \x60\x60\x60spec fence of JSONL patches. New drawing: add /root then /elements/id {type,props,children} parent first. Keep or edit the current drawing: replace /root with its current ID first, then patch only changes. Preserve state, bindings and repeats. Use $state, setState and granted actions; no styling or code. Read only missing facts and schemas, not the whole catalog. Name missing types with scalar props; chat resolves them.";
+pub(crate) const RENDER_RULES: &str = "Infer the goal; choose hierarchy, groups, density and usable interactions. References are optional content, not pages or live data. Read only missing facts or schemas. Stream one \x60\x60\x60spec JSONL fence. New: add /root then /elements/id {type,props,children}; define every child. Edit: replace /root with its current ID, then patch changes. Preserve state, bindings and repeats. Use $state, setState and granted actions; no styling or code. Never ask for specs. Give a missing element a new type and scalar props now. Chat resolves it, creates when needed and handles publication after generation. Do not infer grants from hidden tools or claim publication without a receipt.";
 
 use anyhow::{Context, Result, ensure};
 use op_plugins::state_plugins::json_render::{

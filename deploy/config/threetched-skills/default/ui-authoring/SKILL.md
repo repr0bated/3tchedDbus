@@ -1,91 +1,40 @@
 ---
 name: ui-authoring
-description: Compose catalog-based interfaces or edit the 3tched SvelteKit, Svelte, Vite and json-render UI. Read runtime grants, versioned documentation, the implemented catalog and navigation before working. Applies in every chat mode.
+description: Draw live, interactive json-render canvases in chat. Distinguish composition from changing native SvelteKit source.
 author: 3tched
-version: 0.2.0
+version: 0.3.0
 category: ui
 ---
 
 # UI authoring
 
-SvelteKit on Svelte 5 is the only supported UI framework. Use Vite and the
-json-render Svelte renderer (`@json-render/svelte`). A request to draw an
-interface can be fulfilled by composing existing registered elements; a request
-to change component implementation requires project file access. Keep those
-tasks distinct when checking grants. This skill does not select a chat mode,
-grant permissions, install tools, or authorize deployment.
+## Draw in chat
 
-This stack and the preflight below apply to every user and every chat mode.
-When scaffolding application files, follow SvelteKit layout (`routes/+page.svelte`,
-components under `src/lib`). All retained skill entrypoints are loaded as public
-guidance across modes. Apply their relevant advice within this application's stack.
-Do not add React/JSX/Next.js components, plain-Svelte-only app shells outside
-SvelteKit, another renderer, or framework dependencies; use only guidance
-compatible with this stack. Each mode and caller retains its existing capabilities.
-
-The shared guide includes `svelte-code-writer`, `vite`, `core`, `remotion`,
-`remotion-best-practices`, `web-design-guidelines`, `building-components`,
-`ai-sdk`, `ai-elements` and `streamdown`. Their supporting references stay in
-the runtime skill bundle and are read as needed through granted tools.
-Loading these instructions does not install the libraries described in them.
-Project versions, this application contract and the caller's grants govern
-their use; upstream examples do not select a new framework or provider gateway.
-
-## Before anything else
-
-1. **List your granted capabilities.** Read the current caller's effective
-   grants through its supported runtime surface. A declared capability, a
-   menu entry, or a method's required capability is not a grant. For project
-   edits, verify read and write access to this project; if either is missing,
-   stop and name the missing grant from the declaration or denial. If the
-   grant cannot be discovered, report that uncertainty instead of inventing
-   its name. Do not simulate file edits. Spec composition requires its own
-   permitted rendering surface, not a grant to modify project source.
-2. **Read the documentation from the runtime docs store.** The admitted
-   `json_render` schema's `ui_authoring` field carries this skill and pinned
-   upstream references. When the chat adapter attaches selected references
-   with their schema hash and source provenance, read those supplied contents;
-   they are runtime documentation, not evidence that a file tool is available.
-   For a tool-enabled session reading the filesystem bundle, start with the
-   [documentation index](references/index.md). Read the pinned references
-   for json-render, Svelte, SvelteKit and Vite. Use their APIs and syntax,
-   checking versions against the project's lockfile or admitted build
-   metadata. Do not rely on memory. If a required reference is unavailable or
-   mismatched, stop the dependent work and identify it. Reference files in
-   this bundle are documentation; they do not create a docs service or tool.
-3. **Read the current catalog and registry in full.** Also read the active
-   rendering profile and validator. Use only declared element and action
-   names with actual registered implementations allowed by that profile.
-   For new elements or actions, declare and register them first under the
-   required project grants, then validate before generating a spec using
-   them. A broad reference catalog alone is insufficient. If the runtime
-   cannot expose the current registry, report that missing surface.
-4. **Read navigation data from the runtime.** Use the same authoritative
-   data source that populates the menus, including section/item ordering,
-   routes, availability, WIP and placeholder flags. Do not reconstruct it
-   from remembered menus or documentation examples. If that source is
-   absent or denied, report it before changing navigation.
-
-## Compose an interface
-
-- Everything visible belongs to a declared, implemented spec element.
-  Framework examples explain APIs; their example component names are not
-  declarations in this application's catalog.
-- Use the current profile's spec format and exact property schemas. With a
-  flat element tree, every child ID must resolve and the root must exist.
-  Library support for actions, bindings or state does not mean a static
-  canvas profile permits them. Do not bypass validation with HTML or code.
-- Read actual data through the caller's declared operations. Documentation,
-  discovery instructions and topology are not measurements. Show unknown,
-  empty, denied and unavailable states truthfully. Label requested sample
-  data as illustrative; never invent healthy services or completed actions.
-- In the chat canvas, each accepted code block is its own temporary catalog
-  object, scoped to the conversation and removed when that chat ends. Use
-  the existing lifecycle; a response does not promote itself to the gallery
-  or permanent catalog. Check that the deployed runtime implements this
-  lifecycle before claiming it did so.
+- Infer the task. Choose hierarchy, grouping, density and useful interactions.
+  Retrieved purposes and references describe content, never a fixed page,
+  live values or required layout. Design even when no reference matches.
+- Use the supplied context. Read only missing facts and specific prop schemas
+  through granted tools. Do not fetch whole catalogs, manifests or source
+  trees to draw. Never ask for a pasted spec, component list or reference.
+- Stream a `spec` fence of JSONL patches. Define every child ID. Preserve
+  local state, bindings and repeats when editing. Use granted actions and
+  truthful loading, empty, unavailable and error states. No HTML, CSS or code.
+- If a reusable element is missing, name its type in the drawing with scalar
+  props. The resolver searches the active catalog, private candidates and
+  references. On a settled no-match, compose a data-only definition when
+  requested by the resolver. Correct validation errors in the same turn.
+- The resolver expands the component for immediate use, saves reusable
+  structure privately and attempts promotion after the publication judgments.
+  These operations are not ordinary model tools. Tool visibility is not a
+  grant check. Do not speculate about grants, saved candidates or publication.
+  Report only confirmed receipts. Never change grants or request credentials.
 
 ## Change implementation
+
+Only for source work: verify project access and consult the relevant pinned
+[documentation](references/index.md), implementation, registry and navigation.
+Use SvelteKit, Svelte 5, Vite and `@json-render/svelte`. Framework examples are
+not catalog declarations. Never add another UI framework or renderer.
 
 - Read each file fully before changing it. Make reviewable patches; do not
   use sed/awk substitutions. Preserve other agents' changes.
