@@ -27,6 +27,9 @@ const DESKTOP_WORKSPACE: &[&str] = &[
     "etc/systemd/system/desktop-workspace.service",
     "etc/systemd/system/native-3tchedfs.service",
 ];
+// The pinned threetched program joined the payload when guests began running
+// the release from read-only mounts; older received trees lack it.
+const THREETCHED: &str = "usr/local/libexec/op-dbus/threetched/threetched";
 const FILES: &[&str] = &[
     "etc/op-dbus/env/CHAT_UI_DIR",
     "etc/op-dbus/env/OP_UI_LISTEN",
@@ -107,6 +110,9 @@ impl Inventory {
             let item = &members[*path];
             ensure!(item.digest.is_some() && item.mode == 0o644, "invalid guest desktop session member {path}");
         }
+        if let Some(item) = members.get(THREETCHED) {
+            ensure!(item.digest.is_some() && item.mode == 0o755, "invalid guest threetched program");
+        }
         ensure!(members.keys().any(|path| beneath(path, "usr/local/share/op-browser-ui/assets"))
             && members.keys().any(|path| beneath(path, BLOBS) && path.ends_with(".blob")),
             "missing UI assets or catalog");
@@ -186,12 +192,14 @@ fn walk(dir: &File, prefix: &str, out: &mut BTreeMap<String, Member>) -> Result<
         let dynamic = beneath(&path, UI) || beneath(&path, BLOBS);
         let digest = if meta.is_dir() {
             ensure!(dynamic || FILES.iter().chain(DESKTOP_AGENT).chain(DESKTOP_WORKSPACE)
-                .any(|member| beneath(member, &path)), "unexpected payload directory {path}");
+                .any(|member| beneath(member, &path)) || beneath(THREETCHED, &path),
+                "unexpected payload directory {path}");
             walk(&directory(dir, name)?, &path, out)?;
             None
         } else {
             ensure!(dynamic || FILES.contains(&path.as_str()) || DESKTOP_AGENT.contains(&path.as_str())
-                || DESKTOP_WORKSPACE.contains(&path.as_str()) || path == RETIRED_LOOPBACK,
+                || DESKTOP_WORKSPACE.contains(&path.as_str()) || path == THREETCHED
+                || path == RETIRED_LOOPBACK,
                 "unexpected payload file {path}");
             Some(digest(regular(&fd)?)?)
         };

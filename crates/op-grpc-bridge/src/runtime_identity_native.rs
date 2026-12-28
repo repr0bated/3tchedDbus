@@ -237,8 +237,16 @@ pub(super) fn validate_instance(
                 && sled["readonly"] == "true",
             "native sled is not the session's own readonly volume"
         );
+        let mut release = None;
         for (name, device) in devices {
             if matches!(name.as_str(), "root" | "identity-sled" | "sled") {
+                continue;
+            }
+            if let Some(version) = op_cozo_store::guest_release_version(name, device) {
+                ensure!(
+                    *release.get_or_insert(version) == version,
+                    "guest release mounts come from different versions"
+                );
                 continue;
             }
             let allowed = match device["type"].as_str() {
@@ -1153,6 +1161,31 @@ mod native_policy_tests {
         extra["expanded_devices"]["plugins-bus"]["propagation"] = "rprivate".into();
         assert!(validate_instance(&extra, sid, key, None).is_err());
         raw["devices"]["plugins-bus"]["path"] = "/run/opdbus/bus".into();
+        assert!(validate_instance(&raw, sid, key, None).is_err());
+    }
+
+    #[test]
+    fn release_mounts_are_accepted_from_one_version_only() {
+        let mut raw = trusted_human();
+        let config = raw["config"].clone();
+        let sid = config["user.opdbus.session_id"].as_str().unwrap();
+        let key = config["user.opdbus.wireguard_public_key"].as_str().unwrap();
+        let mount = |version: &str, below: &str, path: &str| {
+            serde_json::json!({"type":"disk","source":format!(
+                "/var/lib/incus/storage-pools/3tched-pool/guest-payloads/{version}/payload/rootfs/{below}"),
+                "path":path,"readonly":"true","shift":"true"})
+        };
+        for field in ["devices", "expanded_devices"] {
+            for (name, below, path) in op_cozo_store::GUEST_RELEASE_MOUNTS {
+                raw[field][*name] = mount("b4d303f00b79efab", below, path);
+            }
+        }
+        assert!(validate_instance(&raw, sid, key, None).is_ok());
+        let mut mixed = raw.clone();
+        mixed["devices"]["release-ui"] =
+            mount("8e64d0d245c66ab5", "usr/local/share/op-browser-ui", "/usr/local/share/op-browser-ui");
+        assert!(validate_instance(&mixed, sid, key, None).is_err());
+        raw["devices"]["release-ui"]["readonly"] = "false".into();
         assert!(validate_instance(&raw, sid, key, None).is_err());
     }
 

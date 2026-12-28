@@ -278,6 +278,7 @@ pub(super) fn append(
 
 /// Closed allowance for native power observations and the first Incus idmap application.
 /// Native UUID, profile/device/config authority and all other fields remain pinned.
+/// The host's own read-only release mounts are left out (see `guest_release`).
 pub fn clean_provision_instance_binding_matches(pinned: &str, current: &str) -> bool {
     fn normalized(text: &str, pinned: &Value) -> Option<Value> {
         let mut value: Value = serde_json::from_str(text).ok()?;
@@ -297,6 +298,11 @@ pub fn clean_provision_instance_binding_matches(pinned: &str, current: &str) -> 
         object.remove("status");
         object.remove("status_code");
         object.remove("last_used_at");
+        for field in ["devices", "expanded_devices"] {
+            if let Some(devices) = object.get_mut(field) {
+                super::guest_release::strip_release_mounts(devices);
+            }
+        }
         for field in ["config", "expanded_config"] {
             let config = value[field].as_object_mut()?;
             let expected_idmap = [

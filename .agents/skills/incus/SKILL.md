@@ -134,6 +134,9 @@ Incus owns its managed-volume lifecycle.
 - Explicit creation may establish approved storage once. Login, boot, start,
   stop, restart, logout and recovery must not allocate new identity leaves
   or add/remove Btrfs members. Restore/verify existing storage instead.
+- Update a guest by showing it the selected release through the six read-only
+  `release-*` disks (`deploy/provisioning/19-attach-guest-release.sh`). Never
+  copy release files into the distribution root (owner, 2026-12-28).
 - Do not mutate Incus-owned storage directories or live overlay lower layers
   behind the daemon. Host storage maintenance must use its supported owner,
   exact device/FSID/mount checks and explicit authorized scope.

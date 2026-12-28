@@ -140,6 +140,14 @@ for binary in 3tched-fs op-grpc-bridge op-identity-accept op-tunnel-door zcall o
   install -DT -m 0755 "$bins/$binary" "$dest"
   [[ $(sha "$dest") == "$(jq -er --arg name "$binary" '.artifacts[$name]' "$receipt")" ]] || fail "unverified $binary"
 done
+# A guest sees this tree through a read-only mount, so the pinned threetched
+# program has to be inside it. Take the host's copy that its manifest proves.
+threetched=/usr/local/libexec/op-dbus/threetched/threetched
+threetched_manifest=/usr/share/op-dbus/threetched-manifests/threetched.json
+threetched_sha=$(jq -er '.artifact | select(.name=="threetched") | .sha256 | select(test("^[0-9a-f]{64}$"))' "$threetched_manifest") ||
+  fail 'no pinned threetched manifest'
+install -DT -m 0755 "$threetched" "$R/usr/local/libexec/op-dbus/threetched/threetched"
+[[ $(sha "$R/usr/local/libexec/op-dbus/threetched/threetched") == "$threetched_sha" ]] || fail 'unverified threetched'
 tar -xOzf "$archive" nextdns >"$R/usr/bin/nextdns"
 [[ -s $R/usr/bin/nextdns ]] || fail 'empty NextDNS payload'
 chmod 0755 "$R/usr/bin/nextdns"

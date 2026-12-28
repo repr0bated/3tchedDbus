@@ -229,6 +229,48 @@ stopped-instance exchange and retains the old root for rollback. Never
 swap roots manually, copy individual programs onto a stopped guest or
 change the bridge-wide Golden seed policy for this operation.
 
+### Release over an unmodified distribution
+
+Owner decision, 2026-12-28: a guest update is laid over an unmodified
+distribution, so any Debian or Ubuntu release can be the base. The selected
+payload is one read-only received volume. A guest sees six read-only mounts
+of it and nothing is copied into its root:
+
+| Device | Path in the guest |
+|---|---|
+| `release-programs` | `/usr/local/libexec/op-dbus` |
+| `release-ui` | `/usr/local/share/op-browser-ui` |
+| `release-units` | `/usr/local/lib/systemd/system` |
+| `release-zcall` | `/usr/local/bin/zcall` |
+| `release-accept` | `/usr/local/bin/op-identity-accept` |
+| `release-nextdns` | `/usr/bin/nextdns` |
+
+They are plain Incus disks, present before init runs. `systemd-sysext` cannot
+be used: in an unprivileged Btrfs guest it fails with "Failed to get block
+device". A startup hook cannot be used either: the identity policy refuses
+every `raw.lxc` line except the hostname and its two approved settings.
+
+The committed identity binding leaves out these mounts, and only in this
+exact shape (`crates/op-cozo-store/src/identity_transactions/guest_release.rs`).
+All six must show the same payload version. Any other device change is still
+refused. The host bridge must include that rule before the first attach.
+
+With the guest stopped through its service:
+
+```sh
+GUEST_NATIVE_UUID=... GUEST_ROOT_UUID=... \
+  deploy/provisioning/19-attach-guest-release.sh attach NAME   # first time
+deploy/provisioning/19-attach-guest-release.sh update NAME     # later releases
+deploy/provisioning/19-attach-guest-release.sh detach NAME RECEIPT_DIR
+```
+
+`attach` moves this project's unit copies out of the guest's `/etc`, because
+they would hide the release's units, and keeps them for `detach`. Settings
+under `/etc/op-dbus/env`, the network-service masks and the enabled-service
+links stay in the guest: they are instance settings. Program copies made by
+an earlier installation stay in the root, hidden by the mounts. To go back
+one release, select the previous payload and run `update`.
+
 ### Separate identity lifecycle operations
 
 Use `30-provision-container.sh new <pubkey> <iid1> [NAME]` for ordinary

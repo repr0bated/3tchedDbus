@@ -652,7 +652,9 @@ guest_runtime_candidate() (
   bin=$root/usr/local/libexec/op-dbus/bin
   abi=$(objdump -p "$bin/3tched-fs" "$bin/op-grpc-bridge" "$bin/op-tunnel-door" \
     "$root/usr/local/libexec/op-dbus/op-guest-backend" "$root/usr/local/bin/op-identity-accept" \
-    "$root/usr/local/bin/zcall" "$root/usr/bin/nextdns")
+    "$root/usr/local/bin/zcall" "$root/usr/bin/nextdns" \
+    $([ ! -e "$root/usr/local/libexec/op-dbus/threetched/threetched" ] ||
+      printf '%s' "$root/usr/local/libexec/op-dbus/threetched/threetched"))
   libs=$(printf '%s\n' "$abi" | awk '$1=="NEEDED" {print $2}' | sort -u | jq -Rsc 'split("\n") | map(select(length>0))')
   glibc=$(printf '%s\n' "$abi" | awk '$NF~/^GLIBC_[0-9]+([.][0-9]+)+$/ {print $NF}' | sort -Vu | tail -n1)
   [ -n "$glibc" ] && printf '%s\n' "$libs" | jq -e 'length>0 and all(.[];test("^[a-zA-Z0-9+_-][a-zA-Z0-9+._-]*$"))' >/dev/null ||
