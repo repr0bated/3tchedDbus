@@ -7,7 +7,7 @@
 | Path | `crates/op-identity` |
 | Package | `op-identity` |
 | Workspace member | yes |
-| Source lines | 8195 |
+| Source lines | 8371 |
 | Entry | `crates/op-identity/src/lib.rs` |
 
 ## Crate documentation

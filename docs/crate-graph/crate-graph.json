@@ -897,11 +897,11 @@
         ],
         "has_lib": true,
         "rs_files": 326,
-        "loc": 212916,
-        "tests": 1132,
+        "loc": 213392,
+        "tests": 1136,
         "unsafe_refs": 331,
         "todo": 144,
-        "unwrap_expect": 2803
+        "unwrap_expect": 2807
       }
     },
     {
@@ -934,11 +934,11 @@
         ],
         "has_lib": true,
         "rs_files": 28,
-        "loc": 8195,
-        "tests": 90,
+        "loc": 8371,
+        "tests": 91,
         "unsafe_refs": 22,
         "todo": 1,
-        "unwrap_expect": 136
+        "unwrap_expect": 140
       }
     },
     {
@@ -1144,7 +1144,7 @@
         ],
         "has_lib": true,
         "rs_files": 193,
-        "loc": 218231,
+        "loc": 218811,
         "tests": 661,
         "unsafe_refs": 25,
         "todo": 1,
@@ -2549,8 +2549,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-28T01:22:51Z",
-        "commit": "01887a2dc7584c0f293012b8b9ea82edec5b0631",
+        "generated_at": "2026-12-28T03:18:54Z",
+        "commit": "d97c6dd38a8c9f5f5ee49ce106780d02fc501161",
         "worktree_dirty": true,
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -7326,7 +7326,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1134
+        "loc": 1137
       }
     },
     {
@@ -7353,7 +7353,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2724
+        "loc": 2779
       }
     },
     {
@@ -7605,7 +7605,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1791
+        "loc": 1854
       }
     },
     {
@@ -7731,7 +7731,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1541
+        "loc": 1543
       }
     },
     {
@@ -8091,7 +8091,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 198
+        "loc": 197
       }
     },
     {
@@ -8235,7 +8235,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 7951
+        "loc": 7972
       }
     },
     {
@@ -8469,7 +8469,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 306
+        "loc": 339
       }
     },
     {
@@ -8577,7 +8577,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2812
+        "loc": 2817
       }
     },
     {
@@ -8586,7 +8586,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 8337
+        "loc": 8367
       }
     },
     {
@@ -8649,7 +8649,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 274
+        "loc": 335
       }
     },
     {
@@ -9009,7 +9009,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 737
+        "loc": 894
       }
     },
     {
@@ -9063,7 +9063,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 936
+        "loc": 940
       }
     },
     {
@@ -9108,7 +9108,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 6463
+        "loc": 6469
       }
     },
     {
@@ -9351,7 +9351,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 385
+        "loc": 417
       }
     },
     {
@@ -9360,7 +9360,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 261
+        "loc": 266
       }
     },
     {
@@ -9729,7 +9729,7 @@
       "props": {
         "crate": "op-identity",
         "kind": "bin",
-        "loc": 1118
+        "loc": 1276
       }
     },
     {
@@ -9747,7 +9747,7 @@
       "props": {
         "crate": "op-identity",
         "kind": "bin",
-        "loc": 102
+        "loc": 120
       }
     },
     {
@@ -12240,7 +12240,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 709
+        "loc": 711
       }
     },
     {
@@ -12744,7 +12744,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 1413
+        "loc": 2004
       }
     },
     {
@@ -12753,7 +12753,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 351
+        "loc": 338
       }
     },
     {
@@ -15202,7 +15202,7 @@
       "label": "plugin",
       "props": {
         "file": "crates/op-plugins/src/state_plugins/qdrant.rs",
-        "line": 1101,
+        "line": 1692,
         "declared": true,
         "dbus_path": "/org/opdbus/v1/plugins/qdrant"
       }
@@ -31745,6 +31745,16 @@
     {
       "src": "crate:op-plugins",
       "rel": "uses_ext",
+      "dst": "ext:qdrant-client",
+      "props": {
+        "kind": "normal",
+        "req": "^1.20",
+        "optional": false
+      }
+    },
+    {
+      "src": "crate:op-plugins",
+      "rel": "uses_ext",
       "dst": "ext:regex",
       "props": {
         "kind": "normal",
@@ -39705,7 +39715,7 @@
       "rel": "imports",
       "dst": "crate:op-cognitive",
       "props": {
-        "refs": 1
+        "refs": 2
       }
     },
     {
@@ -40705,7 +40715,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 1
+        "refs": 2
       }
     },
     {

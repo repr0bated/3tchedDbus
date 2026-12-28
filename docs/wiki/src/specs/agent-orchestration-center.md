@@ -36,7 +36,7 @@ Open tasks (first line of each, up to 20):
 - Give a workstack the role of request record (R13): lead, agents asked, phases, evidence and result, apart from workflow records.
 - Create the two agents without a component: `malkovich` and `researcher`.
 - Read plugin, crate and service nodes with their edges and digests: schema hash, git tree, run file. No list of components of its own.
-- After a refresh commits, compare components with owner records. Create, tell the owner of a change, follow a rename, and send `component_gone`, as in design §1.3. Push only; no ...
+- After a refresh commits, compare components with owner records. Create, tell the owner of a change, follow a rename, and send `component_gone`, as in design §1.3. Push only; ...
 - Give every module to the plugin it defines, else to its crate, and write ownership in the same commit as the agent.
 - Answer `find_owner` for a component, path, method or object. For a component in the graph with no owner, create the specialist first.
 

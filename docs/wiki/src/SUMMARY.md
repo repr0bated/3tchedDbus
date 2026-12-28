@@ -38,6 +38,7 @@
     - [_3tched-fs](crates/_3tched-fs.md)
     - [ai-sdk](crates/ai-sdk.md)
     - [cozo-ublk](crates/cozo-ublk.md)
+    - [op-agent-relay](crates/op-agent-relay.md)
     - [op-agents](crates/op-agents.md)
     - [op-assistant-grpc](crates/op-assistant-grpc.md)
     - [op-blob](crates/op-blob.md)
