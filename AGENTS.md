@@ -29,6 +29,7 @@ At the start of every session, before any analysis, planning, edits, or subagent
 - `.agents/skills/rust/SKILL.md`
 - `.agents/skills/rust-patterns/SKILL.md`
 - `.agents/skills/rust-testing/SKILL.md`
+- `.agents/skills/zerolang/SKILL.md`
 - `.agents/skills/svelte/SKILL.md`
 - `.agents/skills/svelte-code-writer/SKILL.md`
 - `.agents/skills/web-design-guidelines/SKILL.md`
