@@ -906,7 +906,7 @@
       "label": "crate",
       "props": {
         "path": "crates/op-grpc-bridge",
-        "tree": "36b4f4ed3e1cf12eda358a20f49d4e29b1b4e12d",
+        "tree": "d4028907cc6b94d8f65498c12c95133fe4e78ea2",
         "description": "Bidirectional D-Bus <-> gRPC bridge with event chain integration",
         "bins": [
           "op-grpc-bridge",
@@ -920,7 +920,7 @@
         ],
         "has_lib": true,
         "rs_files": 327,
-        "loc": 214132,
+        "loc": 214185,
         "tests": 1137,
         "unsafe_refs": 331,
         "todo": 144,
@@ -2596,10 +2596,10 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-28T09:13:00Z",
-        "commit": "c34d0ca660e9afadabe3004194d3c214400ea96b",
-        "worktree_dirty": false,
-        "crates_tree": "7f415eba5bd3872b4f712bd608aeb2f2c09592f8",
+        "generated_at": "2026-12-28T09:49:35Z",
+        "commit": "645b7e5976b631130fa45f4d6e6d1dd1f0fd6ea9",
+        "worktree_dirty": true,
+        "crates_tree": "69dfdffc94459c02c609ed8533030f5d8b0f3eb7",
         "runit_tree": "c9eb34ed9016120511f05ca88fc18a7f3a141bf4",
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -8653,7 +8653,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 758
+        "loc": 795
       }
     },
     {
@@ -8770,7 +8770,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 3564
+        "loc": 3580
       }
     },
     {
