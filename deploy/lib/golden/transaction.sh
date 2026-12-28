@@ -129,7 +129,7 @@ tx_mount_switch() {
     mount --bind "$stage" "$target"
 }
 tx_mount_restore() {
-    local dir target old failed=0 lower
+    local dir target old failed=0 lower remounted=
     for dir in "$TXN"/alias-*; do
         [[ -f $dir/target ]] || continue
         target=$(cat "$dir/target"); old=
@@ -145,6 +145,16 @@ tx_mount_restore() {
             if mountpoint -q "$target"; then umount "$target" || failed=1; fi
         elif [[ -f $dir/prior-lower ]]; then
             lower=$(cat "$dir/prior-lower")
+            # Both aliases live under /run: a reboot during the switch removes
+            # them. Mount the prior release again, once, and share it.
+            if ! mountpoint -q "$target"; then
+                if [[ -n $remounted ]]; then
+                    install -d -m 0755 -- "$target" && mount --bind "$remounted" "$target" || { failed=1; continue; }
+                else
+                    ( mount_one "$target" "$lower" ) || { failed=1; continue; }
+                    remounted=$target
+                fi
+            fi
             [[ $(findmnt -rn -M "$target" -o FSTYPE) == overlay && ,$(findmnt -rn -M "$target" -o OPTIONS), == *",lowerdir=$lower,"* ]] || failed=1
         fi
     done
