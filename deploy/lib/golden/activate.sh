@@ -321,6 +321,32 @@ act_restart_wait() {
     esac
 }
 
+# act_restart <service>: restart and wait until ready. A service whose process
+# is replaced while we wait has crashed at startup; it is refused at once, not
+# after the whole bound (the bridge's is 20 minutes, all of it an outage).
+act_restart() {
+    local svc=$1 dir=$ACT_ENABLED_DIR/$1 before first='' now waiter rc=0
+    before=$(cat "$dir/supervise/pid" 2>/dev/null || true)
+    "$ACT_SV" -w "$(act_restart_wait "$svc")" restart "$dir" </dev/null &
+    waiter=$!
+    while kill -0 "$waiter" 2>/dev/null; do
+        now=$(cat "$dir/supervise/pid" 2>/dev/null || true)
+        if [[ -n $now && $now != "$before" ]]; then
+            if [[ -z $first ]]; then
+                first=$now
+            elif [[ $now != "$first" ]]; then
+                kill "$waiter" 2>/dev/null || true
+                wait "$waiter" 2>/dev/null || true
+                warn "$svc exited during startup (pid $first replaced by $now)"
+                return 1
+            fi
+        fi
+        sleep 1
+    done
+    wait "$waiter" || rc=$?
+    return "$rc"
+}
+
 # act_fuse_views_ready: the bridge does not become ready while the host FUSE
 # views are down, so every enabled, not administratively down view
 # (3tched-fs / threetched-fs) must be running (sv status) and mounted with a
@@ -491,7 +517,7 @@ do_activate() {
         fi
         log "flip $svc: $cur -> $new (previous ${prev:-none})"
         act_flip "$cur" "$new"
-        if "$ACT_SV" -w "$(act_restart_wait "$svc")" restart "$ACT_ENABLED_DIR/$svc" </dev/null && act_healthy "$svc" "$health"; then
+        if act_restart "$svc" && act_healthy "$svc" "$health"; then
             sha=$(act_sha "$new")
             services=$(jq -c --arg s "$svc" --arg p "$cur" --arg t "$new" --arg prev "$prev" --arg sha "$sha" \
                 '. + [{service:$s,path:$p,target:$t,previous:$prev,sha256:$sha}]' <<<"$services")

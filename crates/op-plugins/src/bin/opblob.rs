@@ -30,6 +30,9 @@ use op_blob::{
     identity::WgKeypair,
     try_blobify_plugin_schema,
 };
+use op_plugins::state_plugins::oscal_subid_registry_methods::{
+    SealedCatalogSnapshot, SealedSchemaDocument,
+};
 use op_plugins::DefaultPluginRegistry;
 use op_state_store::MemoryStore;
 use std::process::ExitCode;
@@ -796,6 +799,21 @@ fn seal_plugins(dir: &Path) -> Result<(), String> {
     if !refused.is_empty() {
         return Err(refused.join("\n"));
     }
+
+    // The bridge builds this read model at startup and does not start without
+    // it, so a catalog that it would refuse is never published.
+    SealedCatalogSnapshot::from_documents(
+        "0".repeat(64),
+        candidates
+            .iter()
+            .map(|blob| SealedSchemaDocument {
+                plugin_id: blob.manifest.plugin_id.clone(),
+                schema_hash: blob.manifest.schema_hash.clone(),
+                schema_json: blob.schema_json.clone(),
+            })
+            .collect(),
+    )
+    .map_err(|error| format!("the bridge would refuse this catalog: {error:#}"))?;
 
     // Validate every schema before opening or changing the active catalog.
     // Publication I/O can still fail; this is not a filesystem transaction.

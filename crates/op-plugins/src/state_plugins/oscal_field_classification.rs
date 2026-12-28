@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub const ASSESS_CAPABILITY: &str = "cap.standard.oscal.field-classification.read@v1";
-const MAX_BYTES: usize = 8 * 1024 * 1024;
+const MAX_BYTES: usize = 16 * 1024 * 1024;
 const MAX_NODES: usize = 8_192;
 const MAX_ROOTS: usize = 512;
 const MAX_DEPTH: usize = 64;

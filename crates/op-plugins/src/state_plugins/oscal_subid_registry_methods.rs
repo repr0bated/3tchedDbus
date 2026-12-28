@@ -29,7 +29,8 @@ const MAX_PAGE_SIZE: u16 = 100;
 const MAX_PLUGIN_COUNT: usize = 4_096;
 const MAX_SUBID_COUNT: usize = 100_000;
 const MAX_BINDINGS_PER_SUBID: usize = 32;
-const MAX_SCHEMA_JSON_BYTES: usize = 8 * 1024 * 1024;
+/// The document bound of every other catalog reader (`_3tched-fs`, op-mcp-door).
+const MAX_SCHEMA_JSON_BYTES: usize = 16 * 1024 * 1024;
 const MAX_CONTROL_REFS: usize = 64;
 const MAX_REFERENCE_LEN: usize = 256;
 const MAX_SCHEMA_REFERENCE_LEN: usize = 512;
@@ -85,7 +86,9 @@ impl SealedCatalogSnapshot {
             validate_hash("schema", &document.schema_hash)?;
             ensure!(
                 document.schema_json.len() <= MAX_SCHEMA_JSON_BYTES,
-                "sealed schema document is too large"
+                "sealed schema document of {} is too large: {} bytes",
+                document.plugin_id,
+                document.schema_json.len()
             );
             ensure!(
                 plugins.insert(document.plugin_id.clone()),
