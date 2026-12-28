@@ -38,8 +38,16 @@ fn turn_seconds_default() -> u32 {
     TURN_SECONDS_DEFAULT
 }
 
-/// `Turn` input. Only the new message is sent; the turn's ZeroClaw session
-/// holds the conversation.
+/// Kept by the UI Render client, scoped to one chat.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RenderContext {
+    pub instructions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canvas: Option<serde_json::Value>,
+}
+
+/// One admitted turn, with optional client-retained drawing context.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TurnInput {
@@ -52,6 +60,10 @@ pub struct TurnInput {
     /* x-3tched-field-context: {"direct_pii":"no","domain":"unresolved","evidence":[{"chunk_id":"chk_ver_f22e7af6a63b7e63846c6dd2_structured-v2_13110","chunk_sha256":"5948579a870c180b564990a6247b1fff381da3675e884060eed6f294c7a66916","source_sha256":"81cf2de45ede9aef3de7ce09d65ea9d32f662c483bbf916f6e346292b22f7763","source_uri":"https://raw.githubusercontent.com/usnistgov/oscal-content/refs/tags/v1.3.0/nist.gov/SP800-53/rev5/json/NIST_SP-800-53_rev5_catalog.json","version_id":"ver_f22e7af6a63b7e63846c6dd2"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"jev-1.16.0","proprietary_ip":"no","restricted":"no","review_required":true,"routing":{"confidence":960,"context":"arbitrary_content"},"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"content","source_fingerprint":"7e21da9aaa52d009fdbba9a1c5c860ffdd3198443a3e08a7c5744f91b6a5e7a8","st":[15,910,3],"unstructured":"yes","semantic_type_hint":"document_content"} */ /// The new user message.
     #[schemars(length(min = 1, max = 65536))]
     pub message: String,
+    /// A UI Render client can retain instructions and its latest drawing
+    /// instead of replaying every assistant token and tool result.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub render_context: Option<RenderContext>,
     /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":520,"context":"application_component","ip":[10,990],"pii":[30,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"d1801c53018f05e67a061177a447e23522965949cc15b90a9454514de5b7987a","st":[1,1000,3],"unstructured":"no","semantic_type_hint":"boolean_flag"} */ /// Semantic search for this turn: Qdrant vector search and the Voyage
     /// embeddings it needs. Off, the turn's calls to those methods
     /// (`semantic_search_method`) are refused.
@@ -134,10 +146,7 @@ pub struct TurnOutput {
     /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":460,"context":"workflow_operation","ip":[30,980],"pii":[50,950]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"ea4c43c8f6bb97d39a76fa7167e18dfc53457ba2cbe23448d286fd80f513a375","st":[8,980,3],"unstructured":"no","semantic_type_hint":"count"} */ /// Tool calls the agent made in this turn.
     pub tool_calls: u32,
     pub status: TurnStatus,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":630,"context":"application_component","ip":[110,900],"pii":[280,720]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"659fa7fc5c45574e54747493d85e2c7e723bfcbcdfe9265dbd0a0fe10d023c6b","st":[65,430,3],"unstructured":"yes","semantic_type_hint":"unknown"} */ /// The turn's canvas, a json-render spec of chat canvas components that
-    /// the bridge builds from the calls the tracker ran for this turn. A
-    /// canvas the model drew is part of it only when the turn made a tracked
-    /// call. Absent when the turn made no tracked call and drew nothing.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":630,"context":"application_component","ip":[110,900],"pii":[280,720]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"659fa7fc5c45574e54747493d85e2c7e723bfcbcdfe9265dbd0a0fe10d023c6b","st":[65,430,3],"unstructured":"yes","semantic_type_hint":"unknown"} */ /// Chat's completed, validated canvas, separate from tracked receipts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub view: Option<serde_json::Value>,
     /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":670,"context":"workflow_operation","ip":[40,960],"pii":[340,670]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"container","source_fingerprint":"44c168ee59dd8bda011110196160afe0d0072baa72cf059f8cbeae17654b3c9e","st":[3,910,3],"unstructured":"yes","semantic_type_hint":"collection"} */ /// The tracked calls the turn made, in the order they completed.

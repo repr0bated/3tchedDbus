@@ -94,7 +94,7 @@ impl RenderCompiler {
 
     fn complete_line(&mut self, line: &str, out: &mut Vec<RenderEvent>) {
         let trimmed = line.trim();
-        if !self.in_fence && trimmed.starts_with(FENCE_OPEN) {
+        if !self.in_fence && matches!(trimmed, FENCE_OPEN | "```json-render") {
             self.in_fence = true;
             return;
         }
@@ -103,8 +103,8 @@ impl RenderCompiler {
             return;
         }
         if self.in_fence {
-            if let Some(patch) = parse_patch(trimmed) {
-                out.push(RenderEvent::Patch(patch));
+            if !trimmed.is_empty() {
+                out.push(RenderEvent::Patch(parse_patch(trimmed).unwrap_or(Value::Null)));
             }
             return;
         }
@@ -146,90 +146,58 @@ pub(crate) fn split_all(text: &str) -> (String, Vec<Value>) {
     (prose, patches)
 }
 
-/// Apply spec-stream patches (`add`/`replace`/`remove` by JSON pointer) to a
-/// `{root, elements}` spec, the way json-render builds the canvas from parts.
-pub(crate) fn spec_from_patches(patches: &[Value]) -> Option<Value> {
-    if patches.is_empty() {
-        return None;
-    }
+/// Apply exactly the bounded json-render patch dialect sent to the browser.
+pub(crate) fn spec_from_patches(patches: &[Value]) -> anyhow::Result<Value> {
     let mut spec = json!({ "root": "", "elements": {} });
-    for patch in patches {
-        let (Some(op), Some(path)) = (patch["op"].as_str(), patch["path"].as_str()) else {
-            continue;
-        };
-        let value = patch.get("value").cloned().unwrap_or(Value::Null);
-        apply(&mut spec, op, path, value);
+    for (index, patch) in patches.iter().enumerate() {
+        apply_patch(&mut spec, patch).map_err(|error| anyhow::anyhow!("patch {}: {error}", index + 1))?;
     }
-    Some(spec)
+    Ok(spec)
 }
 
-fn apply(root: &mut Value, op: &str, path: &str, value: Value) {
+pub(crate) fn apply_patch(root: &mut Value, patch: &Value) -> anyhow::Result<()> {
+    use anyhow::{Context, ensure};
+    let op = patch["op"].as_str().context("missing op")?;
+    let path = patch["path"].as_str().context("missing path")?;
+    ensure!(matches!(op, "add" | "replace" | "remove"), "unsupported op {op} at {path}");
+    ensure!(path == "/root" || path == "/state" || path.starts_with("/state/") || path.starts_with("/elements/"), "invalid canvas path {path}");
+    ensure!(path.len() <= 512 && path.matches('/').count() <= 32, "path too deep or long");
+    ensure!(op == "remove" || patch.get("value").is_some(), "missing value at {path}");
+    let value = patch["value"].clone();
     let segments: Vec<String> = path
         .split('/')
         .skip(1)
         .map(|segment| segment.replace("~1", "/").replace("~0", "~"))
         .collect();
-    let Some((last, parents)) = segments.split_last() else {
-        if matches!(op, "add" | "replace") {
-            *root = value;
-        }
-        return;
-    };
+    ensure!(segments.iter().all(|s| !matches!(s.as_str(), "" | "__proto__" | "prototype" | "constructor")), "invalid path {path}");
+    let (last, parents) = segments.split_last().context("empty patch path")?;
     let mut node = root;
     for segment in parents {
-        if !node.is_object() && !node.is_array() {
-            *node = json!({});
-        }
         node = match node {
-            Value::Object(map) => map.entry(segment.clone()).or_insert_with(|| json!({})),
-            Value::Array(items) => match segment
-                .parse::<usize>()
-                .ok()
-                .filter(|index| *index < items.len())
-            {
-                Some(index) => &mut items[index],
-                None => return,
-            },
-            _ => return,
+            Value::Object(map) if op == "add" => map.entry(segment.clone()).or_insert_with(|| json!({})),
+            Value::Object(map) => map.get_mut(segment).with_context(|| format!("missing parent in {path}"))?,
+            Value::Array(items) => items.get_mut(segment.parse::<usize>()?).with_context(|| format!("invalid index in {path}"))?,
+            _ => anyhow::bail!("not a container at {path}"),
         };
     }
-    match (op, node) {
-        ("add" | "replace", Value::Object(map)) => {
-            map.insert(last.clone(), value);
+    match node {
+        Value::Object(map) => {
+            ensure!(op == "add" || map.contains_key(last), "missing target {path}");
+            if op == "remove" { map.remove(last); } else { map.insert(last.clone(), value); }
         }
-        ("add", Value::Array(items)) if last == "-" => items.push(value),
-        ("add", Value::Array(items)) => {
-            if let Some(index) = last
-                .parse::<usize>()
-                .ok()
-                .filter(|index| *index <= items.len())
-            {
-                items.insert(index, value);
+        Value::Array(items) if op == "add" && last == "-" => items.push(value),
+        Value::Array(items) => {
+            let index = last.parse::<usize>()?;
+            ensure!(index < items.len() || (op == "add" && index == items.len()), "index out of range at {path}");
+            match op {
+                "add" => items.insert(index, value),
+                "replace" => items[index] = value,
+                _ => { items.remove(index); }
             }
         }
-        ("replace", Value::Array(items)) => {
-            if let Some(slot) = last
-                .parse::<usize>()
-                .ok()
-                .and_then(|index| items.get_mut(index))
-            {
-                *slot = value;
-            }
-        }
-        ("remove", Value::Object(map)) => {
-            map.remove(last);
-        }
-        ("remove", Value::Array(items)) => {
-            if let Some(index) = last
-                .parse::<usize>()
-                .ok()
-                .filter(|index| *index < items.len())
-            {
-                items.remove(index);
-            }
-        }
-        _ => {}
+        _ => anyhow::bail!("not a container at {path}"),
     }
+    Ok(())
 }
 
 /// Component types a spec uses.

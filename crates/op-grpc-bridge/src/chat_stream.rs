@@ -30,18 +30,8 @@ const LIVE_TURNS: usize = 256;
 const STALE: Duration = Duration::from_secs(15 * 60);
 /// Bound on one turn's parts as JSON, well under the 1 MiB a mount reads.
 const LIVE_BYTES: usize = 256 * 1024;
-/// Tracked calls one turn keeps; later calls still run but are not drawn.
+/// Keep receipt references only. Tool payloads are not canvas elements.
 const TURN_CALLS: usize = 64;
-/// Bound on one call's result as JSON; a larger one is kept as its size.
-const CALL_RESULT_BYTES: usize = 64 * 1024;
-
-/// A call the tracker ran for a turn, with its result as the model got it.
-#[derive(Debug, Clone)]
-pub(crate) struct TurnCall {
-    pub(crate) record: TrackedCall,
-    pub(crate) result: Value,
-}
-
 struct Turn {
     parts: Vec<Value>,
     bytes: usize,
@@ -52,7 +42,7 @@ struct Turn {
     /// The document for `revision`, built on the first read after a change.
     document: Option<(u64, Vec<u8>)>,
     cancel: watch::Sender<bool>,
-    calls: Vec<TurnCall>,
+    calls: Vec<TrackedCall>,
     /// The gateway session and agent alias this turn talks to, set before
     /// its first frame. A shell command from that session belongs to it.
     gateway: Option<(String, String)>,
@@ -173,7 +163,7 @@ impl TurnGuard {
     }
 
     /// The calls the tracker ran for this turn so far, in completion order.
-    pub(crate) fn calls(&self) -> Vec<TurnCall> {
+    pub(crate) fn calls(&self) -> Vec<TrackedCall> {
         TURNS
             .lock()
             .ok()
@@ -217,7 +207,7 @@ fn escaped_len(text: &str) -> usize {
 
 /// Keep one completed tracked call on its running turn. `false` when no turn
 /// with this operation id runs here or it already keeps `TURN_CALLS`.
-pub(crate) fn record_call(turn: Uuid, record: TrackedCall, result: &Value) -> bool {
+pub(crate) fn record_call(turn: Uuid, record: TrackedCall) -> bool {
     let Ok(mut turns) = TURNS.lock() else {
         return false;
     };
@@ -227,15 +217,15 @@ pub(crate) fn record_call(turn: Uuid, record: TrackedCall, result: &Value) -> bo
     if open.calls.len() >= TURN_CALLS {
         return false;
     }
-    let size = serde_json::to_string(result).map_or(usize::MAX, |text| text.len());
-    let result = if size <= CALL_RESULT_BYTES {
-        result.clone()
-    } else {
-        Value::String(format!("[{size} bytes, not shown]"))
-    };
-    open.calls.push(TurnCall { record, result });
+    open.calls.push(record);
     open.touched = Instant::now();
     true
+}
+
+pub(crate) fn turn_agent(operation: Uuid) -> Option<String> {
+    let turns = TURNS.lock().ok()?;
+    let (_, alias) = turns.get(&operation)?.gateway.as_ref()?;
+    Some(alias.clone())
 }
 
 /// The running turn bound to a gateway session, and its agent alias. `None`
@@ -347,16 +337,16 @@ mod tests {
             outcome: "completed".into(),
             event_hash: "ab".repeat(32),
         };
-        assert!(!record_call(operation, record("a"), &json!({})));
+        assert!(!record_call(operation, record("a")));
         let turn = open(operation);
-        assert!(record_call(operation, record("a"), &json!({"n": 1})));
-        assert!(record_call(operation, record("b"), &json!("x".repeat(CALL_RESULT_BYTES))));
+        assert!(record_call(operation, record("a")));
+        assert!(record_call(operation, record("b")));
         let calls = turn.calls();
         assert_eq!(calls.len(), 2);
-        assert_eq!(calls[0].result["n"], 1);
-        assert!(calls[1].result.as_str().unwrap().ends_with("not shown]"));
+        assert_eq!(calls[0].operation_id, "a");
+        assert_eq!(calls[1].operation_id, "b");
         drop(turn);
-        assert!(!record_call(operation, record("c"), &json!({})));
+        assert!(!record_call(operation, record("c")));
     }
 
     #[test]

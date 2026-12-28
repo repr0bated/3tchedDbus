@@ -257,6 +257,14 @@ async fn resolve_scope(runtime: &Runtime, alias: &str) -> Option<AliasScope> {
     })
 }
 
+/// Resolve the same actor as MCP. The parent is already known here; never
+/// accept an actor, alias or principal from a model-supplied argument.
+pub(crate) async fn canvas_actor(runtime: &Runtime, alias: &str, requester: &VerifiedCaller) -> Option<VerifiedCaller> {
+    let scope = resolve_scope(runtime, alias).await?;
+    scope.requesters.iter().any(|r| r.session_id == requester.session_id && r.principal_id == requester.principal_id)
+        .then_some(scope.actor)
+}
+
 /// Use the same committed requester binding for chat admission and its MCP tools.
 pub(crate) async fn admits_requester(runtime: &Runtime, alias: &str, caller: &VerifiedCaller) -> bool {
     resolve_scope(runtime, alias).await.is_some_and(|scope| {
@@ -505,7 +513,7 @@ fn chat_identity(result: &Value) -> Value {
 
 /// Whether this alias gets the short listing (a user identity's agent).
 fn short_listing(alias: &str) -> bool {
-    !OWNER_ALIASES.contains(&alias)
+    alias == "ui_render" || !OWNER_ALIASES.contains(&alias)
 }
 
 /// One granted sealed method as a tool.
@@ -665,6 +673,8 @@ fn excluded(plugin: &str, method: &str) -> bool {
         || op_plugins::state_plugins::elevation::private_approval_method(plugin, method)
         || (plugin == tls::PLUGIN_NAME && matches!(method, tls::LOGIN | tls::GET_CONNECTION))
         || crate::ui_decision::is_decision(plugin, method)
+        || (plugin == "elevation" && method == "change_grant")
+        || (plugin == "json_render" && matches!(method, "promote_candidate" | "set_generator_context" | "get_generator_context"))
         || (plugin == "chat_sdk"
             && (method == op_plugins::state_plugins::chat_sdk::TURN_METHOD
                 || method == op_plugins::state_plugins::chat_sdk::CLEAR_MEMORY_METHOD))
@@ -771,7 +781,7 @@ async fn tools_call(
         .await
     {
         Ok(completed) => {
-            // The turn draws its canvas from the calls the tracker ran for it.
+            // Keep receipt metadata separate from the model-authored canvas.
             let record = op_plugins::state_plugins::chat_sdk::TrackedCall {
                 operation_id: completed.receipt.operation_id.clone(),
                 tool: format!("{plugin}.{method}"),
@@ -783,7 +793,7 @@ async fn tools_call(
             } else {
                 completed.result
             };
-            let recorded = crate::chat_stream::record_call(parent, record, &output);
+            let recorded = crate::chat_stream::record_call(parent, record);
             if !recorded {
                 tracing::debug!(tool = %format!("{plugin}.{method}"), "tracked call is not drawn on its turn");
             }
@@ -890,7 +900,7 @@ pub(crate) async fn shell_command(
                 outcome: completed.receipt.outcome.clone(),
                 event_hash: completed.receipt.terminal_event_hash.clone(),
             };
-            if !crate::chat_stream::record_call(parent, record, &completed.result) {
+            if !crate::chat_stream::record_call(parent, record) {
                 tracing::debug!("tracked shell command is not drawn on its turn");
             }
             let output: op_plugins::state_plugins::identity_sled::ExecuteInOwnedContainerOutput =
@@ -1016,51 +1026,11 @@ async fn ui_catalog(runtime: &Runtime) -> Option<String> {
 }
 
 fn canvas_prompt(schema: &op_state_store::PluginSchema) -> Option<String> {
-    const BUDGET: usize = 48 * 1024;
-    let components = schema
-        .fields
-        .get("chat_canvas_profile")?
-        .default
-        .as_ref()?
-        .get("components")?
-        .as_array()?
-        .clone();
-    let mut catalog = String::new();
-    for component in &components {
-        let Some(name) = component["name"].as_str() else {
-            continue;
-        };
-        let description = component["description"].as_str().unwrap_or_default();
-        let props = serde_json::to_string(&component["props_schema"]).unwrap_or_default();
-        let full = format!("- {name}: {description} props schema {props}\n");
-        let short = format!("- {name}: {description}\n");
-        catalog.push_str(if catalog.len() + full.len() <= BUDGET {
-            &full
-        } else {
-            &short
-        });
-    }
-    if catalog.is_empty() {
-        return None;
-    }
-    Some(format!(
-        "You are the chatbot of this UI. Answer in short plain prose. When the user asks to see, show, list, \
-draw or open something, or a view would help, draw it on the canvas: after your prose write a fenced block \
-that opens with ```spec on its own line and closes with ``` on its own line. Inside it write one JSON Patch \
-operation per line (no other text) that builds a json-render spec {{\"root\":\"<id>\",\"elements\":{{...}}}}:\n\
-```spec\n\
-{{\"op\":\"add\",\"path\":\"/root\",\"value\":\"main\"}}\n\
-{{\"op\":\"add\",\"path\":\"/elements/main\",\"value\":{{\"type\":\"Card\",\"props\":{{...}},\"children\":[\"title\"]}}}}\n\
-{{\"op\":\"add\",\"path\":\"/elements/title\",\"value\":{{\"type\":\"Heading\",\"props\":{{...}},\"children\":[]}}}}\n\
-```\n\
-Every element has type, props and children (ids of other elements). Use only these components, and give \
-each one props that satisfy its props schema (include every required prop; use null where allowed):\n{catalog}\n\
-Never put JSON, code or instructions for the user outside the spec fence, and never explain the JSON. \
-Do not tell the user how to build anything: draw it.\n\
-The canvas stands on tracked calls only. Get every fact you draw from a tool call first: the bridge draws \
-each tracked call's result under your drawing, and a drawing made in a turn with no tool call is not shown. \
-Draw only what those results say; never draw an illustration of something no result returned."
-    ))
+    let names = schema.fields.get("chat_canvas_profile")?.default.as_ref()?
+        .get("components")?.as_array()?.iter()
+        .filter_map(|component| component["name"].as_str()).collect::<Vec<_>>();
+    (!names.is_empty()).then(|| format!("{}\nSealed types: {}. Use get_component_schema for details.",
+        crate::chat_components::RENDER_RULES, names.join(", ")))
 }
 
 #[cfg(test)]

@@ -9,8 +9,7 @@ Forma 1.1.0 design reference for a requested chat view. This is layout advice on
   For a trend, include timestamps and values in reading order. Show progress
   only with a known range and a text label. Convey status in words as well as color.
 - Distinguish an empty result from a denied or failed read. Explain the
-  difference in place. Keep optional detail secondary and avoid repeating
-  the tracked call cards that the bridge already supplies.
+  difference in place. Keep optional details secondary; receipts are separate.
 - Use only tracked facts and components and props allowed by the sealed chat
   catalog. Keep the existing spec fence format. Leave fonts, colors and CSS
   to the renderer. Ordinary questions can stay in prose.

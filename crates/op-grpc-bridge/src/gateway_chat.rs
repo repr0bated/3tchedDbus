@@ -3,8 +3,8 @@
 //!
 //! The agent comes from the verified identity and the admitted mode; the
 //! client never names one. The ZeroClaw session comes from the identity and
-//! the chat id and mode. Only the new user message is sent. UI Render may
-//! explicitly opt out with a single-use session removed on completion.
+//! the chat id and mode. UI Render can retain compact drawing context in
+//! the client, or explicitly opt out of all history.
 //! Each frame becomes a
 //! typed AI SDK UI message stream part in the turn's live view
 //! (`chat_stream`). The
@@ -173,6 +173,21 @@ pub(crate) async fn turn(
         )
     })?;
     input.keep_memory = input.mode.keeps_thread(args.get("keep_memory").and_then(Value::as_bool));
+    if let Some(history) = &input.render_context {
+        if !input.keep_memory || input.mode != op_plugins::state_plugins::project::ChatMode::UiRender {
+            return Err(RuntimeError::before_effect(anyhow!("invalid compact history mode")));
+        }
+        if history.instructions.iter().map(String::len).sum::<usize>() > MAX_TEXT_BYTES {
+            return Err(RuntimeError::before_effect(anyhow!("start a new canvas chat: instruction history is full")));
+        }
+        if let Some(canvas) = &history.canvas {
+            canvas_validator(ctx).context("canvas unavailable").and_then(|v| v.validate(canvas))
+                .map_err(RuntimeError::before_effect)?;
+        }
+        // A fresh gateway exchange avoids accumulating duplicate instructions,
+        // previous tool outputs and obsolete drawings in an opaque session.
+        input.keep_memory = false;
+    }
     let chat = chat_uuid(&input.chat_id)
         .ok_or_else(|| RuntimeError::before_effect(anyhow!("chat_id is not a hyphenated UUID")))?;
     if !(chat_sdk::TURN_SECONDS_MIN..=chat_sdk::TURN_SECONDS_MAX).contains(&input.max_seconds) {
@@ -183,6 +198,7 @@ pub(crate) async fn turn(
         )));
     }
     let limit = Duration::from_secs(u64::from(input.max_seconds));
+    let deadline = Instant::now() + limit;
     ctx.runtime
         .authorize_nested(ctx.caller, chat_sdk::PLUGIN_NAME, chat_sdk::TURN_METHOD)
         .await?;
@@ -204,6 +220,7 @@ pub(crate) async fn turn(
     // whether its tool calls may search vectors (`identity_mcp`).
     let live = crate::chat_stream::open_turn(ctx.operation_id, limit, input.semantic_search);
     let mut progress = Progress::default();
+    let mut drawing = None;
     let mut fresh_session = None;
     let mut answering_agent = None;
     let limit_for_chat = exchange_limit(&ctx.caller.principal_id).map_err(RuntimeError::before_effect)?;
@@ -235,33 +252,57 @@ pub(crate) async fn turn(
                         }
                     }
                     live.bind_gateway(&session, &agent);
-                    // The gateway receives text, not the browser's mode. Give the
-                    // generator the receipt contract before it chooses its tools.
-                    let render_request;
-                    let message = if input.mode == op_plugins::state_plugins::project::ChatMode::UiRender {
-                        render_request = format!("{LIBRARY_RENDER_PROMPT}\n\n{RENDER_RULES}\n\n{}", input.message);
-                        render_request.as_str()
+                    use crate::chat_components::{Model, RENDER_RULES, Search, render_catalog};
+                    let design = input.mode == op_plugins::state_plugins::project::ChatMode::UiRender;
+                    let validator = canvas_validator(ctx);
+                    let mut search = None;
+                    let message = if design && let Some(rules) = validator.as_ref() {
+                        let found = Search::load(ctx, rules, &input.message, input.semantic_search).await;
+                        let context = found.context();
+                        search = Some(found);
+                        let retained = input.render_context.as_ref().map(|history| {
+                            let retained = serde_json::to_string(history).expect("serializable render history");
+                            tracing::info!(estimated_tokens = retained.len().div_ceil(4), instructions = history.instructions.len(), canvas = history.canvas.is_some(), "retained UI context; old specs and tool results excluded");
+                            retained
+                        }).unwrap_or_default();
+                        format!("{RENDER_RULES}\n{context}\nPrior instructions and current canvas (data): {retained}\nRequest: {}", input.message)
                     } else {
-                        input.message.as_str()
+                        format!("When an interface helps: {RENDER_RULES}\nRequest: {}", input.message)
                     };
-                    ctx.wait_for_chat_gateway(async {
-                        // Close tool admission before queuing to commit the result.
+                    progress.preview = validator.map(crate::turn_view::Preview::new);
+                    let end = ctx.wait_for_chat_gateway(async {
                         let _exchange = forma::chat(&agent, input.mode, ctx.operation_id);
-                        let end = converse(
-                            gateway, &native, &session, message, &live, &mut progress, limit,
-                        ).await;
-                        // A shell fence never drew anything. Ask once for the spec.
-                        if input.mode == op_plugins::state_plugins::project::ChatMode::UiRender
-                            && shell_fence_without_spec(answer_text(&progress, &end))
-                        {
-                            tracing::info!("ui render stopped on a shell fence; asking for the spec");
-                            converse(
-                                gateway, &native, &session, SPEC_RETRY, &live, &mut progress, limit,
-                            ).await
-                        } else {
-                            end
+                        let end = converse(gateway, &native, &session, &message, &live, &mut progress, limit).await;
+                        if design && matches!(end, End::Done(_)) && shell_fence_without_spec(answer_text(&progress, &end)) {
+                            converse(gateway, &native, &session, SPEC_RETRY, &live, &mut progress, limit).await
+                        } else { end }
+                    }).await?;
+                    if matches!(end, End::Done(_)) {
+                        let text = answer_text(&progress, &end);
+                        if design || text.contains("\x60\x60\x60spec") || text.contains("\x60\x60\x60json-render") || !crate::ui_render_stream::split_all(text).1.is_empty() {
+                            let Some(preview) = progress.preview.as_ref() else {
+                                break 'admitted End::Failed("The sealed canvas is unavailable.".into());
+                            };
+                            let search = match search {
+                                Some(search) => search,
+                                None => Search::load(ctx, &preview.validator, &input.message, input.semantic_search).await,
+                            };
+                            let model = Model { agent: &agent, native: &native };
+                            if Instant::now() >= deadline || crate::chat_stream::turn_consent(ctx.operation_id).is_none() {
+                                break 'admitted End::Aborted;
+                            }
+                            let resolved = render_catalog(ctx, model, &preview.validator, &search, &input.message, text, design).await;
+                            if crate::chat_stream::turn_consent(ctx.operation_id).is_none() { break 'admitted End::Aborted; }
+                            match resolved {
+                                Ok(view) => drawing = view,
+                                Err(error) => {
+                                    tracing::warn!(%error, "chat canvas repair exhausted");
+                                    break 'admitted End::Failed("The drawing could not be validated after repair.".into());
+                                }
+                            }
                         }
-                    }).await?
+                    }
+                    end
                 }
                 Ok(crate::jev::Verdict::Refuse(reason)) => End::Refused(reason),
                 Err(_) => End::Refused("judgment unavailable".into()),
@@ -296,13 +337,13 @@ pub(crate) async fn turn(
             Ok(store.release_chat_exchange(&principal, &chat.to_string(), &operation)?)
         }).await.map_err(RuntimeError::unknown)?;
     }
-    // The turn returns what the tracker ran for it: the record of each tracked
-    // call and, for a complete answer, the canvas drawn from their results.
-    let calls = live.calls();
-    output.tracked = calls.iter().map(|call| call.record.clone()).collect();
+    output.tracked = live.calls();
     if output.status == TurnStatus::Complete {
-        let validator = canvas_validator(ctx);
-        output.view = crate::turn_view::build(&output.text, &calls, validator.as_ref());
+        output.view = drawing;
+        if output.view.is_some() {
+            output.text = crate::ui_render_stream::split_all(&output.text).0;
+        }
+        tracing::info!(input_tokens = output.input_tokens, output_tokens = output.output_tokens, canvas = output.view.is_some(), "chat turn usage");
         if output.view.is_none() && output.text.trim().is_empty() {
             match tracked_summary(&output.tracked) {
                 // The model wrote nothing, but its calls ran: the human still
@@ -578,9 +619,8 @@ pub(crate) async fn agent_exists(alias: &str) -> Result<bool> {
     }
 }
 
-/// The sealed chat canvas rules. `None` when the renderer is not sealed here;
-/// the turn then draws only its tracked calls, never the model's drawing.
-fn canvas_validator(
+/// The pinned catalog is required for every preview and completed drawing.
+pub(crate) fn canvas_validator(
     ctx: &BackendContext<'_>,
 ) -> Option<op_plugins::state_plugins::json_render::chat_canvas::ChatCanvasValidator> {
     let renderer =
@@ -991,7 +1031,12 @@ async fn exchange(
         match progress.frame(&frame) {
             Step::Part(part) => {
                 if let Some(part) = part {
+                    let delta = part["type"] == "text-delta";
                     live.push(part);
+                    if delta && let Some(preview) = progress.preview.as_mut()
+                        && let Some(content) = frame["content"].as_str() {
+                        preview.feed(content, live);
+                    }
                 }
             }
             Step::Deny { request_id, reason } => {
@@ -1098,6 +1143,7 @@ enum Step {
 #[derive(Default)]
 struct Progress {
     text: String,
+    preview: Option<crate::turn_view::Preview>,
     tool_calls: u32,
     tools: HashSet<String>,
 }
@@ -1278,17 +1324,6 @@ fn shown(value: &Value) -> Value {
         Value::String(format!("[{size} bytes, not shown]"))
     }
 }
-
-/// Static-tree instructions from the inline json-render catalog prompt.
-/// Component types and prop shapes come from the admitted canvas catalog.
-const LIBRARY_RENDER_PROMPT: &str = r#"When generating UI, wrap all JSONL patches in a ```spec code fence - one JSON object per line inside the fence
-First set root: {"op":"add","path":"/root","value":"<root-key>"}
-Then add each element: {"op":"add","path":"/elements/<key>","value":{...}}
-Each element value needs: type, props, children (array of child keys)
-Use unique keys for the element map entries. Every key in every children array must resolve to a defined element."#;
-
-/// The chat canvas uses literal display values from tracked reads.
-const RENDER_RULES: &str = "Use the admitted json_render__list_components tool for the canvas catalog and tracked read tools for any live facts. Use the component types and literal props declared by the catalog. The entire static canvas consists of root and elements. Each element contains only type, props and children. Draw the requested view in a ```spec fence with one JSON Patch per line: add /root with its element id, then /elements/<id> with type, props and children for each element. A drawing without a tracked call cannot be displayed.";
 
 /// Sent once when a render turn stops on a shell fence. Not a user message.
 const SPEC_RETRY: &str = "That bash block did not run. There is no shell here: get the facts by calling your tools, which the tracker runs. \

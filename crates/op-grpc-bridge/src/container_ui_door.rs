@@ -1476,6 +1476,12 @@ fn turn_arguments(body: &Value) -> Result<Value, &'static str> {
         }
         Some(_) => return Err("the request's turn options are not an object"),
     }
+    if let Some(context) = body.get("render_context") {
+        if mode != "ui_render" || arguments["keep_memory"] == false || !context.is_object() {
+            return Err("canvas history requires retained UI Render context");
+        }
+        arguments["render_context"] = context.clone();
+    }
     Ok(arguments)
 }
 
@@ -1511,7 +1517,7 @@ struct Ending {
     status: TurnStatus,
     text: String,
     metadata: Value,
-    /// The canvas the turn built from its tracked calls (`turn_view`).
+    /// The final validated canvas authored by chat.
     view: Option<Value>,
 }
 
@@ -1560,9 +1566,8 @@ fn turn_ending(
 /// the turn's live view grows, its parts, with the answer text through the
 /// fenced-spec transform (spec lines are taken out of the prose), and this
 /// container's committed SHM plugin state as `data-state` frames (re-read
-/// from the mount, as `Subscribe` does); then the canvas the turn's receipt
-/// carries, built from its tracked calls, as `data-spec` patches; then the
-/// end its receipt records.
+/// from the mount, as `Subscribe` does). The final flat spec replaces any
+/// partial drawing, including after repair. Receipts stay in metadata.
 /// When the browser goes away first, the call is asked to stop.
 async fn render_turn(
     pinned: PinnedUi,
@@ -1743,7 +1748,15 @@ impl LiveTurn {
                 }
                 Some(delta.len())
             }
-            // The receipt says how the turn ended (`finish`).
+            // A preview can land in the middle of a fenced line. Never flush the
+            // compiler here: the remaining bytes must stay inside the fence.
+            "data-spec" => {
+                self.close_text(out);
+                self.close_reasoning(out);
+                out.push(part.clone());
+                None
+            }
+            // The receipt says how the turn ended (finish).
             "finish" | "abort" | "error" => None,
             // A tool part: the model's text before the call is complete.
             _ => {
@@ -1754,10 +1767,8 @@ impl LiveTurn {
             }
         }
     }
-
-    /// Answer text through the fenced-spec transform: prose as `text-*`. Spec
-    /// lines are not drawn from the text: the canvas is the receipt's view,
-    /// which the turn builds from its tracked calls (`finish`).
+    /// Raw model lines are not trusted. The running chat turn emits admitted
+    /// data-spec parts alongside these prose deltas.
     fn text(&mut self, text: &str, out: &mut Vec<Value>) {
         if text.is_empty() {
             return;
@@ -1838,8 +1849,8 @@ impl LiveTurn {
         };
         self.settle_text(&mut out);
         self.close_reasoning(&mut out);
-        for patch in view.iter().flat_map(crate::turn_view::patches) {
-            out.push(json!({ "type": "data-spec", "data": { "type": "patch", "patch": patch } }));
+        if let Some(spec) = view {
+            out.push(json!({ "type": "data-spec", "data": { "type": "flat", "spec": spec } }));
         }
         out.push(last);
         out

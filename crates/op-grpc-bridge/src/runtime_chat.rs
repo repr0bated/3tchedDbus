@@ -339,17 +339,25 @@ impl ChatRuntime {
                         "model": request_args.get("model").cloned().unwrap_or(Value::Null),
                     }));
                 };
-                // The canvas may only use catalog components. A component the
-                // catalog lacks is the one rejection that asks the model to
-                // compose it from catalog components (crate::chat_components).
                 let mut result = result;
-                let composites = match render_catalog(ctx, plugin, args, &mut result).await? {
-                    CanvasCheck::NotInCatalog => return Ok(unchanged(ctx, result)),
-                    CanvasCheck::Rendered(composites) => composites,
-                };
-                if !composites.is_empty() {
-                    crate::chat_components::register(&ctx.caller.principal_id, composites)
-                        .map_err(RuntimeError::unknown)?;
+                if plugin == "ai_sdk" && args.get("model").is_some()
+                    && let Some(text) = result["text"].as_str()
+                    && (text.contains("\x60\x60\x60spec") || text.contains("\x60\x60\x60json-render") || !crate::ui_render_stream::split_all(text).1.is_empty())
+                {
+                    use crate::chat_components::{Model, Search, render_catalog, rewrite_text};
+                    let validator = crate::gateway_chat::canvas_validator(ctx)
+                        .context("sealed canvas unavailable").map_err(RuntimeError::unknown)?;
+                    let mode = stored_chat_mode(ctx.runtime, ctx.caller).await.unwrap_or_default();
+                    let agent = agent_alias_for_caller(ctx.runtime, ctx.caller, mode).await.map_err(RuntimeError::unknown)?;
+                    let native = inference_alias(&agent, mode).await.map_err(RuntimeError::unknown)?;
+                    let request = args["prompt"].as_str().unwrap_or_default();
+                    let search = Search::load(ctx, &validator, request, false).await;
+                    let model = Model { agent: &agent, native: &native };
+                    if let Some(view) = render_catalog(ctx, model, &validator, &search, request, text, false).await.map_err(RuntimeError::unknown)? {
+                        let rendered = rewrite_text(text, &view);
+                        if result["output"].as_str() == Some(text) { result["output"] = json!(rendered); }
+                        result["text"] = Value::String(rendered);
+                    }
                 }
                 Ok(unchanged(ctx, result))
             }
@@ -951,116 +959,6 @@ pub(crate) fn sealed_jev_source(
         .map_err(|error: serde_json::Error| RuntimeError::before_effect(error.into()))?;
     serde_json::from_value(example)
         .map_err(|error: serde_json::Error| RuntimeError::before_effect(error.into()))
-}
-
-fn rejected(result: Value, decision: &str) -> Value {
-    let notice = format!("JEV rejected this answer ({decision}).");
-    let mut shown = result;
-    redact_generated_text(&mut shown, &notice);
-    // `generateText`'s `output` is the generated output again (the
-    // text, or the parsed structured output); its schema is open.
-    if let Some(output) = shown.get_mut("output") {
-        *output = Value::String(notice);
-    }
-    shown
-}
-
-enum CanvasCheck {
-    /// The canvas renders from the catalog; carries the composites composed
-    /// for this turn (empty when none were needed).
-    Rendered(Vec<op_plugins::state_plugins::json_render::pending::PendingComposite>),
-    /// Rejected `not_in_catalog`; the result already carries the notice.
-    NotInCatalog,
-}
-
-/// Check the turn's canvas against json_render's sealed catalog. Components
-/// the catalog lacks are composed by the model from catalog components; the
-/// canvas is then expanded so the browser receives catalog components only.
-/// A canvas that cannot be brought into the catalog is rejected
-/// `not_in_catalog`. Any other canvas fault is left to the renderer.
-async fn render_catalog(
-    ctx: &BackendContext<'_>,
-    plugin: &str,
-    args: &Value,
-    result: &mut Value,
-) -> Result<CanvasCheck, RuntimeError> {
-    use crate::chat_components as components;
-    use op_plugins::state_plugins::json_render::chat_canvas::ChatCanvasValidator;
-    let unchanged =
-        || -> Result<CanvasCheck, RuntimeError> { Ok(CanvasCheck::Rendered(Vec::new())) };
-    if plugin != "ai_sdk" || args.get("model").is_none() {
-        return unchanged();
-    }
-    let Some(text) = result
-        .get("text")
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-    else {
-        return unchanged();
-    };
-    let Some(spec) = components::turn_spec(&text) else {
-        return unchanged();
-    };
-    let renderer = crate::catalog::Catalog::sealed_plugin(ctx.runtime.catalog_dir(), "json_render")
-        .map_err(RuntimeError::before_effect)?;
-    let validator = ChatCanvasValidator::from_pinned_schema_json(
-        renderer
-            .sealed_schema_json
-            .as_deref()
-            .context("sealed renderer bytes are absent")
-            .map_err(RuntimeError::before_effect)?,
-    )
-    .map_err(RuntimeError::before_effect)?;
-    let principal = ctx.caller.principal_id.as_str();
-    let layer = components::layer_for(principal);
-    let missing = components::missing_types(&validator, &layer, &spec);
-    if missing.is_empty() && !components::uses_pending(&layer, &spec) {
-        return unchanged();
-    }
-    let reject = |result: &mut Value| -> Result<CanvasCheck, RuntimeError> {
-        *result = rejected(std::mem::take(result), components::NOT_IN_CATALOG);
-        Ok(CanvasCheck::NotInCatalog)
-    };
-    let mut trial = layer.clone();
-    let mut composed = Vec::new();
-    if !missing.is_empty() {
-        return reject(result);
-    }
-    let expanded = match components::expand(&spec, &trial) {
-        Ok(expanded) => expanded,
-        Err(_) => return reject(result),
-    };
-    if validator.validate_with_pending(&spec, &trial).is_err()
-        || validator.validate(&expanded).is_err()
-    {
-        return reject(result);
-    }
-    let rendered = components::rewrite_text(&text, &expanded);
-    if result.get("output").and_then(Value::as_str) == Some(text.as_str()) {
-        result["output"] = Value::String(rendered.clone());
-    }
-    result["text"] = Value::String(rendered);
-    Ok(CanvasCheck::Rendered(composed))
-}
-
-/// Replace every generated `text` with `notice` and clear reasoning text,
-/// keeping the result's shape (its sealed output schema still holds).
-fn redact_generated_text(value: &mut Value, notice: &str) {
-    match value {
-        Value::Object(fields) => {
-            for (key, field) in fields.iter_mut() {
-                match (key.as_str(), &field) {
-                    ("text", Value::String(_)) => *field = Value::String(notice.to_owned()),
-                    ("reasoningText", Value::String(_)) => *field = Value::String(String::new()),
-                    _ => redact_generated_text(field, notice),
-                }
-            }
-        }
-        Value::Array(items) => items
-            .iter_mut()
-            .for_each(|item| redact_generated_text(item, notice)),
-        _ => {}
-    }
 }
 
 fn unchanged(ctx: &BackendContext<'_>, result: Value) -> BackendOutcome {

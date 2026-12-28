@@ -148,6 +148,10 @@ async fn judge(source: &SdkCliState, kind: &str, state: Value) -> Verdict {
 
 const QUESTIONS_PATH: &str = "/etc/op-dbus/jev-questions.json";
 
+pub(crate) fn canvas_questions() -> anyhow::Result<Value> {
+    Ok(serde_json::from_slice(&std::fs::read(QUESTIONS_PATH)?)?)
+}
+
 struct ListedQuestion {
     question: Question,
     reject_when: Option<&'static str>,

@@ -275,6 +275,39 @@ impl BackendContext<'_> {
         {
             return Err(RuntimeError::denied("gateway wait requires a root chat turn"));
         }
+        self.await_mounted_callback(exchange).await
+    }
+
+    /// Only top-level SDK turns can yield to a mounted rendering operation.
+    /// A nested SDK invocation must not unlock an unrelated root's gate.
+    pub(crate) async fn canvas_call(&self, plugin: &str, method: &str, args: Value) -> Result<RuntimeResult, RuntimeError> {
+        use op_plugins::state_plugins::{ai_sdk, chat_sdk};
+        if !matches!((plugin, method),
+            ("json_render", "get_generator_context" | "list_catalog" | "list_candidates" | "get_catalog_entry" | "get_candidate" | "save_candidate" | "promote_candidate")
+            | ("cognitive", "code_search" | "agent_ui_ux_designer_consult") | ("jev", "judge") | ("agents", "submit_request")) {
+            return Err(RuntimeError::denied("unsupported canvas operation"));
+        }
+        let mut actor = match self.caller.call_path.as_slice() {
+            [(p, m)] if p == chat_sdk::PLUGIN_NAME && m == chat_sdk::TURN_METHOD => {
+                let consent = crate::chat_stream::turn_consent(self.operation_id)
+                    .ok_or_else(|| RuntimeError::denied("inactive canvas turn"))?;
+                if !consent && chat_sdk::requires_semantic_consent(plugin, method, &args) {
+                    return Err(RuntimeError::denied("search consent absent"));
+                }
+                let alias = crate::chat_stream::turn_agent(self.operation_id)
+                    .ok_or_else(|| RuntimeError::denied("canvas agent is not bound"))?;
+                crate::identity_mcp::canvas_actor(self.runtime, &alias, self.caller).await
+                    .ok_or_else(|| RuntimeError::denied("canvas requester changed"))?
+            }
+            [(p, _)] if p == ai_sdk::PLUGIN_NAME && !chat_sdk::requires_semantic_consent(plugin, method, &args) => self.caller.for_background(),
+            _ => return Err(RuntimeError::denied("canvas call requires a root SDK turn")),
+        };
+        actor.set_parent_operation_id(self.operation_id);
+        actor.require_execution_checkpoint();
+        self.await_mounted_callback(self.runtime.invoke_container_bound(&actor, plugin, method, args, Uuid::new_v4())).await?
+    }
+
+    async fn await_mounted_callback<T>(&self, exchange: impl Future<Output = T>) -> Result<T, RuntimeError> {
         let execution = self.caller.execution.as_ref()
             .ok_or_else(|| RuntimeError::denied("chat turn lacks admitted execution"))?;
         let lock = || execution.guard.lock()
