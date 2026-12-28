@@ -7,7 +7,7 @@
 | Path | `crates/op-cozo-store` |
 | Package | `op-cozo-store` |
 | Workspace member | yes |
-| Source lines | 31315 |
+| Source lines | 31444 |
 | Entry | `crates/op-cozo-store/src/lib.rs` |
 
 ## Binaries
@@ -65,7 +65,7 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-cozo-store/src/lib.rs`: Public: mod `cblk`, enum `CozoError`, struct `PolicyVerdict`, struct `WgSessionRecord`, struct `IdentitySledRecord`, struct `GenesisInputsRecord`, struct `SessionEventRecord`, struct `HumanPrincipalRecord`, DEFAULT_HUMAN_PRINCIPAL_COZO_DB_PATH `&str`, fn `human_principal_cozo_db_path`, struct `CozoGraphShuttle`, fn `named_rows_to_json`, and 1 more.
 - `crates/op-cozo-store/src/model_registry.rs`: The system-wide model registry: every configured provider's refresh Public: struct `RegistryModel`, struct `RegistryModelRecord`, struct `RegistryProviderRecord`, struct `RegistryRefreshCounts`.
 - `crates/op-cozo-store/src/orchestration.rs`: Scoped Cozo materialization for workflow object graphs, runs, checkpoints, Public: ORCHESTRATION_MAX_PAGE `usize`, ORCHESTRATION_MAX_RECORD_BYTES `usize`, ORCHESTRATION_MAX_DETAIL_BYTES `usize`, ORCHESTRATION_MAX_ID_BYTES `usize`, struct `OrchestrationScope`, struct `AgentActivityRow`, struct `ObjectGraphNodeRow`, struct `ObjectGraphEdgeRow`, struct `StoredObjectWorkflow`, struct `StoredWorkflowRun`, struct `StoredPendingCheckpoint`, struct `WorkflowActivityRow`, and 7 more.
-- `crates/op-cozo-store/src/point_index.rs`: Public: VOYAGE_POINT_FAMILY `&str`, VOYAGE_POINT_DIM `usize`, struct `PointIndexEntry`, fn `vector_point_id`.
+- `crates/op-cozo-store/src/point_index.rs`: Public: VOYAGE_POINT_FAMILY `&str`, VOYAGE_POINT_DIM `usize`, fn `voyage_model_family`, struct `VectorRecord`, fn `vector_point_id`.
 - `crates/op-cozo-store/src/runtime_document_transactions.rs`: Typed runtime-document CAS over the existing Cozo relation and owner. Public: struct `RuntimeDocumentFailure`, struct `RuntimeDocumentRecord`, enum `RuntimeDocumentUncertainPhase`, enum `RuntimeDocumentCommit`.
 - `crates/op-cozo-store/src/seal_comments.rs`: Comments on sealed Snowball ledger entries, in a dedicated Cozo domain. Public: MAX_SEAL_COMMENT_BYTES `usize`, MAX_SEAL_COMMENTS_PER_ENTRY `usize`, struct `SealCommentRecord`.
 - `crates/op-cozo-store/src/system_graph.rs`: Namespace-scoped, evidence-bearing system inventory snapshots. The typed Public: SYSTEM_GRAPH_FORMAT_VERSION `u32`, MAX_SYSTEM_GRAPH_NODES `usize`, MAX_SYSTEM_GRAPH_EDGES `usize`, MAX_SYSTEM_GRAPH_BYTES `usize`, MAX_SYSTEM_GRAPH_PAGE `u32`, MAX_SYSTEM_GRAPH_NAMESPACES `usize`, MAX_SYSTEM_GRAPH_RESULT_BYTES `usize`, enum `GraphProvenanceKind`, enum `GraphAssertion`, struct `GraphEvidence`, struct `GraphProvenance`, struct `GraphNode`, and 15 more.
