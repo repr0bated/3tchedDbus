@@ -21,7 +21,7 @@ set -euo pipefail
 repo=$(git -C "$(dirname -- "$(readlink -f -- "$0")")" rev-parse --show-toplevel)
 cd "$repo"
 state=${DEV_RELEASE_STATE:-/mnt/@upper/golden-state.json}
-since='' apply=0 extra=()
+since='' apply=0 extra=() given=("$@")
 while (($#)); do
     case $1 in
         --since) since=${2:?--since needs a commit}; shift 2 ;;
@@ -31,6 +31,13 @@ while (($#)); do
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
 done
+
+# Releases take turns with every other agent's build. The relay runs this script
+# again when the compiler is free. Without a relay, release as before.
+if ((apply)) && [[ -z ${OP_BUILD_TURN:-} ]] && op-agent-relay who >/dev/null 2>&1; then
+    exec env OP_BUILD_TURN=1 op-agent-relay build --release \
+        --from "${OP_AGENT_ID:-release-$$}" -- "$repo/dev-release.sh" "${given[@]}"
+fi
 
 if live_commit=$(sudo -n jq -er '.live.commit' "$state"); then
     since=${since:-$live_commit}

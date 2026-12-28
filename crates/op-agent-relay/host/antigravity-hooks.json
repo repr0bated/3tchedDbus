@@ -1,0 +1,11 @@
+{
+  "op-agent-relay": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "/home/jeremy/.local/bin/op-agent-relay hook agy",
+        "timeout": 5
+      }
+    ]
+  }
+}

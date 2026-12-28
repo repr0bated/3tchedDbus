@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "name": "op-agent-relay",
+  "displayName": "Agent relay",
+  "version": "0.1.0",
+  "description": "Brings messages from the other agents on this machine into the session.",
+  "compat": {
+    "source": "native",
+    "manifestDir": ".muse-plugin"
+  },
+  "capabilities": {
+    "skills": [],
+    "commands": [],
+    "hooks": [
+      {
+        "id": "session",
+        "event": "SessionStart",
+        "command": [
+          "/home/jeremy/.local/bin/op-agent-relay",
+          "hook",
+          "muse"
+        ],
+        "timeoutMs": 5000
+      },
+      {
+        "id": "prompt",
+        "event": "UserPromptSubmit",
+        "command": [
+          "/home/jeremy/.local/bin/op-agent-relay",
+          "hook",
+          "muse"
+        ],
+        "timeoutMs": 5000
+      },
+      {
+        "id": "tool",
+        "event": "PostToolUse",
+        "command": [
+          "/home/jeremy/.local/bin/op-agent-relay",
+          "hook",
+          "muse"
+        ],
+        "timeoutMs": 5000
+      }
+    ],
+    "mcpServers": [],
+    "reminders": []
+  }
+}

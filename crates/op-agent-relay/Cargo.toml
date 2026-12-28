@@ -1,0 +1,25 @@
+[package]
+name = "op-agent-relay"
+version = "1.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Local gRPC messages, presence and build turns for the coding agents on this machine"
+
+# Its own workspace: a release ships every workspace binary, and this one is a
+# tool for this development host only.
+[workspace]
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+prost = "0.14"
+prost-types = "0.14"
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+tokio-stream = { version = "0.1", features = ["net"] }
+tonic = "0.14"
+tonic-prost = "0.14"
+
+[build-dependencies]
+tonic-prost-build = "0.14"
