@@ -25,6 +25,7 @@ pub const READ_CAPABILITY: &str = "cap.software.agents.read@v1";
 pub const SUBMIT_CAPABILITY: &str = "cap.software.agents.submit@v1";
 pub const OBSERVE_CAPABILITY: &str = "cap.software.agents.observe@v1";
 pub const CONTROL_CAPABILITY: &str = "cap.software.agents.control@v1";
+pub const COMPONENT_SYNC_CAPABILITY: &str = "cap.software.agents.components.sync@v1";
 pub const WORK_CAPABILITY: &str = "cap.software.agents.work@v1";
 pub const OWN_CAPABILITY: &str = "cap.software.agents.own@v1";
 pub const POLICY_READ_CAPABILITY: &str = "cap.software.agents.policy.read@v1";
@@ -295,7 +296,7 @@ pub(crate) fn agents_schema() -> PluginSchema {
         "sync_component_owners",
         SideEffect::Mutation,
         false,
-        CONTROL_CAPABILITY,
+        COMPONENT_SYNC_CAPABILITY,
         "mut.software.agents.components.sync@v1",
     );
     declare::<StudyNotesInput, AgentOutput>(
@@ -507,7 +508,12 @@ pub(crate) fn agents_schema() -> PluginSchema {
     declare_capability(
         &mut schema,
         CONTROL_CAPABILITY,
-        "Grants: pause_workstack, resume_workstack, cancel_workstack, resume_checkpoint (plus exact approver), sync_component_owners.",
+        "Grants: pause_workstack, resume_workstack, cancel_workstack, resume_checkpoint (plus exact approver).",
+    );
+    declare_capability(
+        &mut schema,
+        COMPONENT_SYNC_CAPABILITY,
+        "Grants: sync_component_owners. Reconcile existing component owners after a graph refresh.",
     );
     declare_capability(
         &mut schema,

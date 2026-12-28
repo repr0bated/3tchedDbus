@@ -791,6 +791,12 @@ impl PersistentCore {
         // The CMS picker entries merged; only discovery metadata changed.
         const THREETCHED_CMS_CONTRACT: &str =
             "a7b196d8d7a035095e10ae355e0b54fc8212199a02ab2e737e384c8d9169a245";
+        // Splitting component reconciliation from workstack control changes
+        // method authority, not the stored agents state.
+        const AGENTS_CONTROL_CONTRACT: &str =
+            "c77d0a90f6498b174cb1f42217105a3ba20d183e0e9a6043757ffcdd404d873e";
+        const AGENTS_SYNC_CONTRACT: &str =
+            "7b30ebc51f96e01d1c02e871c213bab03b70f148ad484cb6b0e2edff3799e1fe";
         const WORKFLOWS_TASKS_CONTRACT: &str =
             "8da29ff2909a847a0ff176b76cb101fce5b409af8bd8b5a64a28a8d4ec45b328";
         const WORKFLOWS_RECORDS_CONTRACT: &str =
@@ -894,6 +900,11 @@ impl PersistentCore {
                         | "b4818e544ba0ec6a37d0480492ec6de5f57177904d9810d7ad2fa6fd484e963b"
                         | THREETCHED_GRANTS_CONTRACT
                         | "eae4ba48900fbd819639a954a36df58676a1619a679346972895d59361d82ee8"))
+                || (persisted_projection
+                    && plugin_id == "agents"
+                    && contract == AGENTS_SYNC_CONTRACT
+                    && matches!(expected, AGENTS_CONTROL_CONTRACT
+                        | "92e0e2fee8dd3b825703e42bfa3444965872005307ec887cac82ddcf297f47e6"))
                 || (persisted_projection
                     && plugin_id == "workflows"
                     && contract == WORKFLOWS_RECORDS_CONTRACT

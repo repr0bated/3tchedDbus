@@ -110,9 +110,12 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://10.0.0.2:8080/demo
 curl -sS -o /dev/null -w '%{http_code}\n' http://10.0.0.2:8080/api/plugin-schema/json_render
 curl -sS -o /dev/null -w '%{http_code}\n' http://10.0.0.2:8080/compliance/
 
-# Guest UI
-incus exec 3tchedChatbot -- ls /usr/local/share/op-browser-ui/index.html
-incus exec 3tchedChatbot -- cat /etc/op-dbus/env/CHAT_UI_DIR /etc/op-dbus/env/OP_UI_LISTEN
+# Guest UI: use the UI guest named in the current release receipt,
+# not the historical chatbot name or the control-plane service.
+incus --force-local --project default exec "${UI_GUEST:?set UI_GUEST from the release receipt}" -- \
+  ls /usr/local/share/op-browser-ui/index.html
+incus --force-local --project default exec "$UI_GUEST" -- \
+  cat /etc/op-dbus/env/CHAT_UI_DIR /etc/op-dbus/env/OP_UI_LISTEN
 ```
 
 ## Golden dry-run

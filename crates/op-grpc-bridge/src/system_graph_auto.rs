@@ -128,8 +128,13 @@ async fn refresh_as_chatbot(runtime: &Runtime) -> Result<u64> {
             .await
         {
             Ok(done) => {
+                let revision = done
+                    .result
+                    .get("revision")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(expected + 1);
                 let sync_operation = Uuid::new_v4();
-                if let Err(error) = runtime
+                match runtime
                     .invoke_container_bound(
                         &caller.for_system_graph_refresh(sync_operation),
                         "agents",
@@ -139,16 +144,23 @@ async fn refresh_as_chatbot(runtime: &Runtime) -> Result<u64> {
                     )
                     .await
                 {
-                    tracing::warn!(
+                    Ok(sync) => tracing::info!(
+                        revision,
+                        operation_id = %sync_operation,
+                        scanned = %sync.result["scanned"],
+                        changed = %sync.result["changed"],
+                        retired = %sync.result["retired"],
+                        skipped_unreadable = %sync.result["skipped_unreadable"],
+                        "component owners synchronized"
+                    ),
+                    Err(error) => tracing::warn!(
+                        revision,
+                        operation_id = %sync_operation,
                         reason = %error,
                         "component owner sync after graph refresh did not complete"
-                    );
+                    ),
                 }
-                return Ok(done
-                    .result
-                    .get("revision")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(expected + 1));
+                return Ok(revision);
             }
             Err(error) if attempt == 0 && error.to_string().contains(CONFLICT) => continue,
             Err(error) => bail!("refresh_system_graph: {error}"),
