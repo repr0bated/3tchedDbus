@@ -56,7 +56,7 @@ const FOLDERS: [(Tool, &str); 9] = [
 
 /// Tools that keep sessions in a database: id prefix, file, and a query giving
 /// time, session, role and text for everything after `:after`.
-const DATABASES: [(&str, &str, &str); 2] = [
+pub const DATABASES: [(&str, &str, &str); 2] = [
     (
         "opencode",
         ".local/share/opencode/opencode.db",
@@ -121,7 +121,7 @@ fn inside<'a>(text: &'a str, tag: &str) -> &'a str {
         .map_or(text, |(inner, _)| inner)
 }
 
-fn time(value: &Value) -> Option<i64> {
+pub fn time(value: &Value) -> Option<i64> {
     if let Some(text) = value.as_str() {
         return chrono::DateTime::parse_from_rfc3339(text)
             .ok()
@@ -333,14 +333,14 @@ fn walk(dir: &Path, depth: usize, found: &mut dyn FnMut(PathBuf, i64, u64)) {
     }
 }
 
-struct Log {
-    path: PathBuf,
+pub struct Log {
+    pub path: PathBuf,
     session: Session,
     written: i64,
-    len: u64,
+    pub len: u64,
 }
 
-fn logs(home: &Path, since: i64) -> Vec<Log> {
+pub fn logs(home: &Path, since: i64) -> Vec<Log> {
     let mut logs = Vec::new();
     for (tool, folder) in FOLDERS {
         let root = home.join(folder);
@@ -361,7 +361,12 @@ fn logs(home: &Path, since: i64) -> Vec<Log> {
 }
 
 /// Read whole lines from `from`; returns where the last whole line ended.
-fn read(log: &Log, from: u64, wanted: &dyn Fn(&str) -> bool, out: &mut Vec<Said>) -> Result<u64> {
+pub fn read(
+    log: &Log,
+    from: u64,
+    wanted: &dyn Fn(&str) -> bool,
+    out: &mut Vec<Said>,
+) -> Result<u64> {
     let mut file = File::open(&log.path)?;
     file.seek(SeekFrom::Start(from))?;
     let mut reader = BufReader::with_capacity(256 * 1024, file);
@@ -388,7 +393,7 @@ fn read(log: &Log, from: u64, wanted: &dyn Fn(&str) -> bool, out: &mut Vec<Said>
 }
 
 /// New rows of one database, read through the `sqlite3` program, read-only.
-fn rows(home: &Path, at: usize, after: i64) -> Result<Vec<Said>> {
+pub fn rows(home: &Path, at: usize, after: i64) -> Result<Vec<Said>> {
     let (tool, file, query) = DATABASES[at];
     let path = home.join(file);
     if !path.exists() {

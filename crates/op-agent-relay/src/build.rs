@@ -176,6 +176,9 @@ pub async fn run(
     let mut command_line = Command::new(&command[0]);
     command_line
         .args(&command[1..])
+        // dev-release.sh joins the line unless it already has its turn. Without
+        // this it would queue behind the very command that is running it.
+        .env("OP_BUILD_TURN", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if lint {
