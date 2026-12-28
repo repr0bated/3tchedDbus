@@ -493,18 +493,18 @@
       "label": "crate",
       "props": {
         "path": "crates/_3tched-fs",
-        "tree": "1ac786d0a179e9ad5505e7d6023e3cfa3a5706b7",
+        "tree": "ad3562f4d69715f03d7ee761617c0e93d7c9f759",
         "description": "Schema-driven FUSE projection over authoritative typed OP-DBUS blobs",
         "bins": [
           "3tched-fs"
         ],
         "has_lib": true,
         "rs_files": 37,
-        "loc": 199397,
-        "tests": 161,
+        "loc": 199542,
+        "tests": 162,
         "unsafe_refs": 40,
         "todo": 6,
-        "unwrap_expect": 746
+        "unwrap_expect": 760
       }
     },
     {
@@ -906,7 +906,7 @@
       "label": "crate",
       "props": {
         "path": "crates/op-grpc-bridge",
-        "tree": "d4028907cc6b94d8f65498c12c95133fe4e78ea2",
+        "tree": "ef0c1bd7becd726c8e001232e67cb19746cab85c",
         "description": "Bidirectional D-Bus <-> gRPC bridge with event chain integration",
         "bins": [
           "op-grpc-bridge",
@@ -920,7 +920,7 @@
         ],
         "has_lib": true,
         "rs_files": 327,
-        "loc": 214185,
+        "loc": 214190,
         "tests": 1137,
         "unsafe_refs": 331,
         "todo": 144,
@@ -2596,10 +2596,10 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-28T09:49:35Z",
-        "commit": "645b7e5976b631130fa45f4d6e6d1dd1f0fd6ea9",
-        "worktree_dirty": true,
-        "crates_tree": "69dfdffc94459c02c609ed8533030f5d8b0f3eb7",
+        "generated_at": "2026-12-28T10:16:46Z",
+        "commit": "fe6e55f24d0a4626250b9cfc33cbd602d182613a",
+        "worktree_dirty": false,
+        "crates_tree": "f77b8838f8e207e67329285ede71b8b930ba3742",
         "runit_tree": "c9eb34ed9016120511f05ca88fc18a7f3a141bf4",
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -2686,7 +2686,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 640
+        "loc": 720
       }
     },
     {
@@ -2740,7 +2740,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 3475
+        "loc": 3540
       }
     },
     {
@@ -7429,7 +7429,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 482
+        "loc": 487
       }
     },
     {
