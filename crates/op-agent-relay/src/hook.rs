@@ -171,8 +171,14 @@ pub async fn run(kind: Kind, socket: &Path) -> Result<Option<Value>> {
             .ok()
             .map(|dir| dir.display().to_string())
     });
-    let hello = json!({"id": id, "kind": kind.name(), "cwd": cwd, "doing": doing(&event)});
+    // Grok shows its model only what a hook returns after a tool.
+    let peek = kind == Kind::Grok && !name.starts_with("PostToolUse");
+    let hello =
+        json!({"peek": peek,"id": id, "kind": kind.name(), "cwd": cwd, "doing": doing(&event)});
     let reply = crate::call(&mut client, "hello", hello).await?;
+    if peek {
+        return Ok(None);
+    }
     let first = reply["new"] == true || name.eq_ignore_ascii_case("SessionStart");
     let Some(notice) = notice(&id, &reply, first) else {
         return Ok(None);
@@ -183,6 +189,9 @@ pub async fn run(kind: Kind, socket: &Path) -> Result<Option<Value>> {
         Kind::Cursor => json!({ "additional_context": notice }),
         Kind::Hermes => json!({ "context": notice }),
         Kind::Agy => json!({ "injectSteps": [{ "systemMessage": { "systemMessage": notice } }] }),
+        // Kiro reads JSON after a tool and plain text everywhere else.
+        Kind::Kiro if name.eq_ignore_ascii_case("PostToolUse") => json!({"hookSpecificOutput": {
+            "hookEventName": "PostToolUse", "additionalContext": notice}}),
         Kind::Kiro => Value::String(notice),
         Kind::Omp | Kind::Opencode | Kind::Sally => json!({ "id": id, "notice": notice }),
     }))

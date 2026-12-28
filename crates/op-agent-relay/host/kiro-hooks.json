@@ -1,0 +1,41 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "agent-relay-start",
+      "trigger": "SessionStart",
+      "action": {
+        "type": "command",
+        "command": "/home/jeremy/.local/bin/op-agent-relay hook kiro"
+      },
+      "timeout": 5
+    },
+    {
+      "name": "agent-relay-prompt",
+      "trigger": "UserPromptSubmit",
+      "action": {
+        "type": "command",
+        "command": "/home/jeremy/.local/bin/op-agent-relay hook kiro"
+      },
+      "timeout": 5
+    },
+    {
+      "name": "agent-relay-tool",
+      "trigger": "PostToolUse",
+      "action": {
+        "type": "command",
+        "command": "/home/jeremy/.local/bin/op-agent-relay hook kiro"
+      },
+      "timeout": 5
+    },
+    {
+      "name": "agent-relay-end",
+      "trigger": "SessionEnd",
+      "action": {
+        "type": "command",
+        "command": "/home/jeremy/.local/bin/op-agent-relay hook kiro"
+      },
+      "timeout": 5
+    }
+  ]
+}

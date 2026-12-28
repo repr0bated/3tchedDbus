@@ -32,6 +32,8 @@ struct Agent {
     doing: String,
     /// Takes compiler warnings in idle time.
     lints: bool,
+    /// It has been told its id and who else is here.
+    introduced: bool,
     seen: Instant,
     queue: VecDeque<Value>,
     /// Set while the agent holds a live stream.
@@ -207,6 +209,7 @@ impl Relay {
                     cwd: String::new(),
                     doing: String::new(),
                     lints: false,
+                    introduced: false,
                     seen: Instant::now(),
                     queue: VecDeque::new(),
                     live: None,
@@ -223,6 +226,11 @@ impl Relay {
         if !text("doing").is_empty() {
             agent.doing = cut(text("doing"), MAX_DOING);
         }
+        // Some hooks cannot hand text to their agent: nothing is given out then.
+        if args["peek"] == true {
+            return Ok(json!({}));
+        }
+        let new = !std::mem::replace(&mut agent.introduced, true);
         let messages: Vec<Value> = agent.queue.drain(..).collect();
         let others = Self::list(&agents, id);
         drop(agents);
