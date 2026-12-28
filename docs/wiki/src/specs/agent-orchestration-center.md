@@ -15,7 +15,7 @@ Spec `agent-orchestration-center`, source `.kiro/specs/agent-orchestration-cente
 - Appendix A — Exhaustive native coverage inventory
 - Appendix B — Complete source-defined external profile/personality representation
 
-## Tasks: 10 of 126 done
+## Tasks: 13 of 129 done
 
 Open tasks (first line of each, up to 20):
 
@@ -26,7 +26,7 @@ Open tasks (first line of each, up to 20):
 - Reduce `CanonicalExecutorRole` to `Builder`, `Researcher` and `SdkExecutor`. Move the callers that pick a language role to `Builder`, and refuse stored bindings for the old ...
 - Let `bind_executor` accept the sealed operations each role needs, so that the researcher's binding can hold the sealed internet methods and no container execution. Today it ...
 - Make the inference and judgment operations optional on a role, all or none (design §4.7).
-- Set up the builder and researcher containers through normal provisioning. Give the owner the exact grant lists; they hold no capability for elevation, grants or bindings.
+- Set up the one agents' container (role `builder`) through normal provisioning, with the permissions of [role-permissions.md](role-permissions.md). The owner left the lists to ...
 - Mark researcher results as untrusted source references and render them as quoted data.
 - Record on the control-plane status that Malkovich is still in `$EXECUTION-AGENT`. Ending that belongs to its own repair.
 - Rename the core's unused `workstacks` domain to `agents` in place, with the record kinds of design §1.2.
@@ -35,8 +35,8 @@ Open tasks (first line of each, up to 20):
 - Write `AgentController`: load, compare-and-set, status changes, `hold`, `release`, `disable` and `correct`. The last four need the owner in person.
 - Give a workstack the role of request record (R13): lead, agents asked, phases, evidence and result, apart from workflow records.
 - Create the two agents without a component: `malkovich` and `researcher`.
-- Read plugin, crate and service nodes with their edges and digests: schema hash, git tree, run file. No list of components of its own.
-- After a refresh commits, compare components with owner records. Create, tell the owner of a change, follow a rename, and send `component_gone`, as in design §1.3. Push only; no ...
+- Add the files of a release (type, size, owner, permissions, link target, hash, and which service uses them). `system_graph_inventory --prepared` collects them for client ...
+- After a refresh commits, compare components with owner records. Tell the owner of a change, follow a rename, and send `component_gone`, as in design §1.3. Push only; no watcher ...
 - Give every module to the plugin it defines, else to its crate, and write ownership in the same commit as the agent.
-- Answer `find_owner` for a component, path, method or object. For a component in the graph with no owner, create the specialist first.
+- Answer `find_owner` for a component, path, method or object. It only reads. `submit_request` creates the specialist of a component that has none (A3.1).
 

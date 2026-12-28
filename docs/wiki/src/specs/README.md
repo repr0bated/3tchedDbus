@@ -10,7 +10,7 @@ Specs are design records. A checked task does not show that it was built or depl
 | [3tched-core](3tched-core.md) | 0 of 4 | draft, from the owner decisions of 2026-11-11 |
 | [3tched-fs-mount-consolidation](3tched-fs-mount-consolidation.md) | no task list |  |
 | [3tchedfs-threetchedfs](3tchedfs-threetchedfs.md) | 0 of 12 | REQUIREMENTS APPROVED FOR DESIGN |
-| [agent-orchestration-center](agent-orchestration-center.md) | 10 of 126 |  |
+| [agent-orchestration-center](agent-orchestration-center.md) | 13 of 129 |  |
 | [ai-sdk-door-adapter](ai-sdk-door-adapter.md) | 0 of 13 |  |
 | [browser-desktop](browser-desktop.md) | 21 of 38 |  |
 | [browser-lungs-handoff](browser-lungs-handoff.md) | 8 of 10 |  |
