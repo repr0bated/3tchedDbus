@@ -131,7 +131,7 @@ impl Builds {
 pub struct Relay {
     builds: Arc<Mutex<Builds>>,
     agents: Arc<Mutex<BTreeMap<String, Agent>>>,
-    snowball: Option<mpsc::Sender<Record>>,
+    snowball: Option<mpsc::UnboundedSender<Record>>,
     /// What the user typed lately, in any session. Held in memory only.
     said: Arc<Mutex<VecDeque<Said>>>,
 }
@@ -581,8 +581,8 @@ impl Relay {
             input: input.into(),
             outcome,
         };
-        if snowball.try_send(record).is_err() {
-            eprintln!("snowball queue is full; {tool} for {agent} was not recorded");
+        if snowball.send(record).is_err() {
+            eprintln!("the snowball writer stopped; {tool} for {agent} was not recorded");
         }
     }
 
@@ -722,30 +722,56 @@ impl server::PluginService for Relay {
     }
 }
 
-/// Seal records one at a time through the supported 3tchedFS call.
-async fn seal(invoke: PathBuf, mut records: mpsc::Receiver<Record>) {
+/// How long a record is kept while the ledger does not answer: a release
+/// restarts the bridge for some minutes.
+const SEAL_TRIES: u32 = 40;
+const SEAL_PAUSE: Duration = Duration::from_secs(30);
+
+async fn snowball(invoke: &Path, method: &str, input: &Value) -> Option<Vec<u8>> {
+    let mut command = tokio::process::Command::new(invoke);
+    command.args(["snowball", method, &input.to_string()]);
+    if method != "list_seals" {
+        command.arg("--confirm-side-effects");
+    }
+    let call = command
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    match tokio::time::timeout(Duration::from_secs(90), call).await {
+        Ok(Ok(output)) if output.status.success() => Some(output.stdout),
+        _ => None,
+    }
+}
+
+/// Seal records one at a time through the supported 3tchedFS call. A record is
+/// kept until the ledger has it. An uncertain write is looked up by its mark
+/// first, so it is never written twice.
+async fn seal(invoke: PathBuf, mut records: mpsc::UnboundedReceiver<Record>) {
+    let started = std::time::UNIX_EPOCH.elapsed().map_or(0, |t| t.as_millis());
+    let mut number = 0u64;
     while let Some(record) = records.recv().await {
+        number += 1;
+        let mark = format!("[relay {started}-{number}]");
         let entry = json!({"run_id": record.agent, "agent": record.agent, "tool": record.tool,
-            "input": record.input, "outcome": record.outcome, "ok": true});
-        let sealed = tokio::process::Command::new(&invoke)
-            .args([
-                "snowball",
-                "seal_tool_call",
-                &entry.to_string(),
-                "--confirm-side-effects",
-            ])
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .kill_on_drop(true)
-            .status();
-        // An uncertain ledger write is reported, never repeated.
-        match tokio::time::timeout(Duration::from_secs(90), sealed).await {
-            Ok(Ok(status)) if status.success() => {}
-            _ => eprintln!(
-                "snowball did not confirm {} for {}",
+            "input": record.input, "outcome": format!("{} {mark}", record.outcome), "ok": true});
+        let mut sealed = snowball(&invoke, "seal_tool_call", &entry).await.is_some();
+        for _ in 0..SEAL_TRIES {
+            if sealed {
+                break;
+            }
+            tokio::time::sleep(SEAL_PAUSE).await;
+            let run = json!({"run_id": record.agent, "limit": 1});
+            if let Some(ledger) = snowball(&invoke, "list_seals", &run).await {
+                sealed = String::from_utf8_lossy(&ledger).contains(&mark)
+                    || snowball(&invoke, "seal_tool_call", &entry).await.is_some();
+            }
+        }
+        if !sealed {
+            eprintln!(
+                "snowball did not confirm {} for {} {mark}",
                 record.tool, record.agent
-            ),
+            );
         }
     }
 }
@@ -764,7 +790,7 @@ pub async fn serve(socket: &Path, snowball: Option<PathBuf>, quiet: Duration) ->
     let listener = tokio::net::UnixListener::bind(socket)?;
     let mut relay = Relay::default();
     if let Some(invoke) = snowball {
-        let (tx, rx) = mpsc::channel(1024);
+        let (tx, rx) = mpsc::unbounded_channel();
         relay.snowball = Some(tx);
         tokio::spawn(seal(invoke, rx));
     }
