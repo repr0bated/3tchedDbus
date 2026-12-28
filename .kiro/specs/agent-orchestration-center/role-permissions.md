@@ -1,59 +1,47 @@
-# Permissions of the Role Containers — Search and Builder
+# Permissions of the Agents' Container
 
-Status: decided 2026-12-28. The owner left the choice to the author: "i trust your judgement on perjmissions". Nothing here is granted yet. Method and permission names were read from the running system that day.
+Status: decided 2026-12-28. The owner: "one container for all is fine, right, you can set agent id to differentiate", and on the lists, "i trust your judgement on perjmissions". Nothing here is granted yet. Method and permission names were read from the running system that day.
 
-Two layers hold at once. The container's **grants** say what it may ever call. The **binding** names the exact methods agents may use there. A method must pass both.
+## One container
 
-## Search, also home of the design assistant
+All working agents share one container, under the role `builder`, which the running system already accepts: build, search, design and every specialist. The agent ID on each ledger entry says which one acted. Agents last, because that is how they learn.
 
-| Method | Permission | For |
+Malkovich stays in its own container: it is the control plane, and it delegates to this one. A researcher, if one is ever wanted, also stays apart, because it reads the internet and this container holds the code and a shell.
+
+## What the container may do
+
+| Method | Permission | Offered to |
 |---|---|---|
-| `cognitive.code_search`, `code_context`, `search_blob_vectors`, `schema_read` | `cognitive.read` | Code, plugin methods, schemas |
-| `cognitive.memory_semantic_query` | `cognitive.read` | Shared memories, and Malkovich's conversations through an explicit read share |
-| `json_render.list_components`, `get_component_schema`, `get_generator_context`, `validate_spec` | `json_render.read` | Design advice from components and anonymous counts |
-| `json_render.list_catalog`, `get_catalog_entry` | `json_render.gallery` | Published components only |
-| The one model call and `jev.judge` | Their own, bound together | Thinking |
+| `identity_sled.execute_in_owned_container` | `cap.service.identity-sled.container.exec@v1` | Build and specialists |
+| `cognitive.code_search`, `code_context`, `search_blob_vectors`, `schema_read` | `cognitive.read` | All |
+| `json_render.list_components`, `get_component_schema`, `get_generator_context`, `validate_spec` | `json_render.read` | Design, search |
+| `json_render.list_catalog`, `get_catalog_entry` | `json_render.gallery` | Design, search |
+| The one model call and `jev.judge` | Their own, bound together | All |
 
-Left out on purpose:
+**Offered to** is a list the controller keeps for each agent. A step can only name what it was offered, so search and design cannot start a command although the container could. The list narrows; it never adds to the container's grants.
 
-- `qdrant.search_points` and `scroll_points`: raw reads would go around the owner check on private collections.
+**What the agent ID is not.** It is a label, not a permission (A8.4). A command in the container's shell has all the grants above whichever agent started it. So nothing goes into this container that every agent in it may not have.
+
+## Left out on purpose
+
+- **Conversations and private memories.** Search reads them with the identity of whoever asks, through the host (S6.1). The container has no grant for them and keeps no copy.
+- `qdrant.search_points` and `scroll_points`: raw reads would go around the owner check.
 - `cognitive.memory_store`, `memory_delete`, `invoke_tool`, `workflow_run`, `gemini_query`.
-- `json_render.set_generator_context`: design hands its advice back, and Malkovich's nightly job saves it, as it does now.
-- `identity_sled.execute_in_owned_container`, and any repository, shell or internet.
-
-A user's own memories and chats are read with that user's identity by the host (S6.1), never through these grants. `cognitive.read` covers more reads than the binding names, so the binding is what keeps this role small. The container has no shell that could use the rest.
-
-## Builder
-
-| Method | Permission | For |
-|---|---|---|
-| `identity_sled.execute_in_owned_container` | `cap.service.identity-sled.container.exec@v1` | Commands inside its own container only |
-| `cognitive.code_search`, `code_context`, `schema_read` | `cognitive.read` | Knowing the code it changes |
-| The one model call and `jev.judge` | Their own, bound together | Thinking |
-
-Inside the container: its own clone of the repository, the language tools and the pinned `zero`.
-
-Left out on purpose:
-
-- Internet, GitHub credentials and pushing. A finished change is a commit in its clone; it reaches `dev` through a separate, admitted step.
-- Releases, services, the live system and the host's build tree.
-- Other agents' conversations and any text that Search or a researcher found.
+- `json_render.set_generator_context`: design hands its advice back, and Malkovich's nightly job saves it.
+- Internet, GitHub credentials, pushing, releases, services and the live system.
 - `agents.submit_step`: the controller submits a new version to the gate, so a command in the shell cannot.
+- `elevation.*`, `execution_delegation.bind_executor` and `revoke_executor`, writes to `identity_sled`, `agents.set_step_goals`, `put_utility_policy`, `put_execution_role`, any secret but the container's own, and any wildcard grant.
 
-## Neither role, ever
+## The build agent
 
-`elevation.*`, `execution_delegation.bind_executor` and `revoke_executor`, writes to `identity_sled`, `agents.set_step_goals`, `put_utility_policy`, `put_execution_role`, any secret other than the container's own, and any wildcard grant.
+It compiles, tests, lints and runs the build line in its own clone, with Zerolang deciding the order and learning from the results. It does not put a release live: `./dev-release.sh` changes the running server and stays on the host. A finished change is a commit in the clone, which reaches `dev` through a separate, admitted step.
 
-## Limits of a binding
+## Limits of the binding
 
-- Search: read-only, results shared with the caller, at most 64 calls a request.
-- Builder: only its clone's path, results shared, one command at a time, at most an hour for each.
-- Both expire after 90 days and are renewed by the owner. The Grok subscription pays for thinking, so there is no money limit; the attempt limits stay.
+Only the clone's path, one command at a time, at most an hour for each, results shared with the caller, and an end after 90 days that the owner renews. The Grok subscription pays for thinking, so there is no money limit; the attempt limits stay.
 
-## What the code needs first
+## Before it is switched on
 
-1. A `search` role in `CanonicalExecutorRole`. `bind_executor` SHALL refuse container execution for it, as it does for `researcher`. Today every other role is required to have it.
-2. A read share of Malkovich's conversations that names the reader. Until it exists, Search does without them; it SHALL NOT be given Malkovich's identity instead.
-3. The model call bound to `xai.grok_47`.
-
-Then the containers go through normal provisioning. `bind_executor` stays a step the owner runs in person; that is a rule of the system, not a question of trust.
+1. The model call bound to `xai.grok_47`.
+2. The container, made by normal provisioning.
+3. `bind_executor`, once, by the owner in person. That is a rule of the system, not a question of trust.

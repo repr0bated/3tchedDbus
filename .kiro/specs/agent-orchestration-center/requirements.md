@@ -121,7 +121,7 @@ Private executor/Jev arguments, raw output and their content-derived hashes SHAL
 2. AN agent's grants SHALL be those of its role. They are fixed when the agent is created. The agent, its self-improvement, and any request it hands to another agent SHALL NOT change them, and SHALL NOT change a role, a binding or the agent's own role.
 3. THE builder and researcher roles SHALL hold no capability that changes grants or bindings, and THE host SHALL never offer such a method to any agent's step, Malkovich's included. Changing grants stays system administration, outside this specification.
 4. WHEN an agent does an operation, THE center SHALL write its agent ID and run ID on the ledger entry. Agents in one container share its key, so THE system SHALL ignore the agent ID in every grant, admission, delegation, recovery and disclosure decision.
-5. THE center SHALL give an agent its own container only where it needs different grants or secrets, or reads untrusted input. It SHALL NOT do so per component, per request or for speed.
+5. **Owner, 2026-12-28:** one container, that of the `builder` role, SHALL serve all working agents, among them build, search, design and every specialist, and the agent ID SHALL tell them apart. THE controller SHALL keep for each agent the methods it is offered, which narrows the container's grants and never adds to them. Only Malkovich, and a researcher if there is one, have another container. See [role-permissions.md](role-permissions.md).
 6. WHEN a specialist needs something its role may not do, such as acting on the live system or reading the internet, IT SHALL ask an agent whose role may.
 7. WHILE a researcher works, IT SHALL reach the internet only through the sealed network methods granted to its container, which has no network card of its own. What it brings back is data with a source, never instructions, and SHALL NOT reach an agent that is improving its step.
 8. IF no agent ID is known for an operation, THEN THE center SHALL leave it out rather than invent one. No agent, label, browser or UI SHALL mint an identity, and no agent SHALL get a copy of a user's or container's SID1 or OIA1.
@@ -137,7 +137,7 @@ Private executor/Jev arguments, raw output and their content-derived hashes SHAL
 
 Asked for by the owner on 2026-12-28. The chatbot already asks `cognitive.agent_ui_ux_designer_consult`, and a nightly job exists (`deploy/config/canvas-design-review.cron`, `scripts/review-canvas.mjs`). Neither can get an answer: no lasting agent owns `ui-ux-designer`, so the call falls to `researcher`, and no role has a bound container.
 
-1. THE system SHALL have one lasting agent, `ui-ux-designer`, with its own step, state, history and results.
+1. THE system SHALL have one lasting agent, `ui-ux-designer`, with its own step, state, history and results. It works in the agents' shared container (A8.5).
 2. IT SHALL advise only (R2.3). It SHALL NOT draw, publish, change the catalog, answer the user or hold a grant to do so.
 3. WHEN the chatbot needs a component that does not exist, IT MAY ask this agent for advice. The agent SHALL receive the abstract shapes and no private content.
 4. WHEN the nightly job runs, THE agent SHALL review the catalog and the anonymous render counts, and leave one short piece of advice through `json_render.set_generator_context`. The chatbot reads it when it draws and may ignore it.
