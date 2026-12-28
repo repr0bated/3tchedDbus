@@ -15,6 +15,7 @@ Owner, 2026-12-27 and 2026-12-28:
 - "zerolang wont learn without a search agent"
 - "then we need context aware code suggestions and knowledge", "which there is code for"
 - "no need for double work"
+- "indexes should be in cozo"; look at the "hash footprint vectorization code so that it matches"; "they should all create the same cozo output"
 
 **It is done when** a question that names no source reaches the right one, comes back with linked sources, and a later version of the routing step has replaced an earlier one because it did better on recorded searches.
 
@@ -36,6 +37,8 @@ Read from source on 2026-12-28 at `6755b2d6`, plus one live call where it says s
 |---|---|---|
 | Conversations | `cognitive.memory_store` keeps an entry in Cozo and, with `semantic`, a Voyage vector in Qdrant. `memory_semantic_query` finds it | Nothing writes conversations yet. An indexer is written in `op-agent-relay` but not compiled or committed. Memory vectors are not registered in Cozo's point index, so they have no links |
 | Code | `cognitive.code_search`, and `code_context`, which adds what the session is working on | Results. A live `code_context` call returned 0 from the default collection, `opdbus_baseline_code_v1`. `SIGNALS.md` (2026-09-22) says only one file was put in it, and that the old collections cannot be read |
+| Library code | `cc_chunks_coding`: 17,596 of 23,271 chunks embedded with `voyage-code-4` on 2026-12-28. Their text, 117,828 entities and 212,010 links are in the corpus's own Cozo database (`/srv/git/compliance-datasets-provenance`) | An entry in the shared point index. A sample held other projects' repositories and not `3tchedDbus`, so it does not replace the row above |
+| Library knowledge | `cc_chunks_knowledge`: 1,236 of 2,230 chunks, `voyage-4-large`, with 1,531 links in its own Cozo database | The same |
 | Plugin methods | `cognitive.search_blob_vectors` | Nothing known |
 | Past tool use | `snowball.search_own_events` | Nothing known |
 | System graph | `cozo.query_system_graph_nodes` and `query_system_graph_edges` | Nothing known |
@@ -67,6 +70,25 @@ Read from source on 2026-12-28 at `6755b2d6`, plus one live call where it says s
 2. WHEN the step asks to follow links, THE host SHALL follow at most two levels and 32 links, and SHALL check the caller's right to read each target.
 3. WHEN a conversation is stored as a memory, its vector SHALL be registered in the point index like the others, linked to its session and to the commits and plugins it names.
 4. Links SHALL be read from Cozo each time. No copy is kept.
+
+### S3a — Every vector leaves the same record in Cozo
+
+1. WHEN anything puts a vector in Qdrant, IT SHALL first register it with `register_vector_point`, as the ledger footprints do (`register_ledger_batch` in `op-cognitive/src/chain_vectors.rs`). This holds for code, memories, the ledger, plugin schemas and the coding, knowledge and compliance corpora.
+2. THE record SHALL have the same form for all of them:
+
+   | Part | Value |
+   |---|---|
+   | `entity` | Kind and hash or key of what was embedded: `sled:event:<hash>`, `code:<repo>:<path>:<n>`, `memory:<key>`, `corpus:<name>:<chunk id>` |
+   | `point_id` | The Qdrant point's own id |
+   | `collection`, `dim`, `chunker_ver` | As stored |
+   | `model_family` | `voyage-4` or `voyage-code-4` |
+   | Links every record has | `collection`, `embedding_model`, `source`, `content_hash` |
+   | Links where they exist | `session_id`, `plugin_id`, `method`, `operation_id`, `repo`, `file_path`, `document_id`, `version_id`, `commit` |
+
+3. IF registering fails, THEN the vector SHALL NOT be stored.
+4. THE corpora SHALL keep their own chunks, entities and links where they are. The shared index points to them; it does not copy them.
+5. Vectors that exist SHALL be registered from the rows already stored, under their present ids, with nothing embedded again.
+6. A question SHALL be embedded with the model family of the collection it is asked of. Results from different families SHALL be merged by rank and never by score.
 
 ### S4 — Learn from what happened
 
@@ -135,6 +157,14 @@ caller ─► cognitive.search ─► request to agent `search`
 
 The question is embedded once and that vector is used for the fit and for every Qdrant source.
 
+**One writer of the record.** Today only `code_index` and the ledger register their vectors, and `code_index` leaves out the four common links. The common part moves into one function in `point_index.rs` that both use, so a writer cannot leave it out. `register_vector_point` refuses any family but `voyage-4`; it learns `voyage-code-4` as a family of its own.
+
+The corpus server is a separate program with separate databases, so it registers through a sealed method on `cognitive`, in batches, before its own upsert in `vector-store.ts`. The existing rows go through the same method once: coding and knowledge first, then compliance with its 388,743.
+
+Footprint points carry their text and corpus points do not. Coding and knowledge points get theirs added to the payload, so that one reader serves every collection. Compliance text stays in its database.
+
+**Model families.** Voyage says "All embeddings created with the 4 series are compatible with each other" ([documentation](https://docs.voyageai.com/docs/embeddings)), and the project already treats `voyage-4-large`, `voyage-4` and `voyage-4-lite` as one space. Neither that page nor the [`voyage-code-4` announcement](https://blog.voyageai.com/2026/08/13/voyage-code-4/) says that `voyage-code-4` belongs to it. Until a measurement shows it does, it is a family of its own.
+
 **First step version.** Best exact match first, then best fit; skip empty and failing sources; ask a second source when the first two are close; follow links when hits are few. This is where it starts, and later versions replace it.
 
 **Zerolang.** The installed documentation has no routine or guidance for routing, ranking or scoring; the catalog's nearest are a binary search, a byte search and saturating addition. The step is therefore our own, and its tests carry the intent. The website documentation still has to be read before the step is written (T0).
@@ -148,7 +178,7 @@ Each part works by itself and is committed by itself.
 | T0 | Read the Zerolang website documentation on this | none | Findings are in this file |
 | T1 | Conversations as memories, live from now on | `op-agent-relay/src/{index,main,memory}.rs`, `runtime_sled_ledger.rs` | A message said now is found by meaning two minutes later |
 | T2 | Fill the code index from `dev`, and keep it current on each commit | the existing `code_index`; caller to be chosen from what already runs on a commit | `code_context` returns the right file for ten sample questions |
-| T3 | Links: register memory vectors, read links for hits | `cognitive_tools.rs`, `point_index.rs` | A conversation about a commit leads to that commit |
+| T3 | The same Cozo record from every writer (S3a), and links read for hits | `point_index.rs`, `rag_pipeline.rs`, `chain_vectors.rs`, `cognitive_tools.rs`, `state_plugins/cognitive.rs`; in the corpus repository `vector-store.ts` and `voyage.ts` | Every collection's point count equals its records in Cozo, and a conversation about a commit leads to that commit |
 | T4 | One agent for the system instead of one per session | `runtime_agents.rs`, `core_orchestration.rs` | Two sessions see the same search agent and no private text of each other |
 | T5 | The agent, its step, `cognitive.search` | `runtime_agents.rs`, `op-agents/steps/search/`, `state_plugins/cognitive.rs` | S1, S2 and S7 hold on the live system |
 | T6 | Outcomes and improvement | `runtime_agents.rs`, `improvement.rs` | S4 holds; a new version is tried, and kept or taken back |
@@ -177,7 +207,7 @@ As the surrounding files. A step's folder has the four files the base step has: 
 
 ## Testing
 
-Tests run when the owner asks. Suggested cases: `source_without_grant_is_never_offered`, `search_reads_as_the_caller`, `personal_search_leaves_no_record`, `empty_source_differs_from_failed_source`, `slow_source_does_not_hold_the_answer`, `links_stop_at_two_levels`, `linked_target_is_checked_for_rights`, `asking_again_counts_as_sent_back`, `unknown_outcome_is_not_counted`, `unchosen_source_result_stays_out_of_the_answer`, `worse_step_is_taken_back`, `no_finding_pushes_nothing`.
+Tests run when the owner asks. Suggested cases: `source_without_grant_is_never_offered`, `search_reads_as_the_caller`, `personal_search_leaves_no_record`, `empty_source_differs_from_failed_source`, `slow_source_does_not_hold_the_answer`, `links_stop_at_two_levels`, `linked_target_is_checked_for_rights`, `asking_again_counts_as_sent_back`, `unknown_outcome_is_not_counted`, `unchosen_source_result_stays_out_of_the_answer`, `every_writer_leaves_the_same_record`, `unregistered_vector_is_not_stored`, `registering_twice_changes_nothing`, `families_are_never_compared_by_score`, `worse_step_is_taken_back`, `no_finding_pushes_nothing`.
 
 The step's hidden cases go only into the core, as A6 says.
 
@@ -195,7 +225,7 @@ Proposed figures.
 
 - **Always:** use the existing methods; read as the caller; name the source of every hit; commit and push each part alone.
 - **Ask first:** spending limits, any model call per search, filling in the 6,400 collected older conversations, new grants.
-- **Never:** change `threetched`; keep a copy of sealed state; store personal-mode content; let the agent judge its own answers; edit files another agent holds (today `identity_mcp.rs`, `runtime_workspace_gallery.rs`, `chat_components/search.rs`).
+- **Never:** change `threetched`; keep a copy of sealed state; store personal-mode content; let the agent judge its own answers; edit files another agent holds (today `identity_mcp.rs`, `runtime_workspace_gallery.rs`, `chat_components/search.rs`; in the corpus repository `voyage.ts` and `index.ts` have someone's unsaved changes).
 
 ## Out of scope for V1
 
