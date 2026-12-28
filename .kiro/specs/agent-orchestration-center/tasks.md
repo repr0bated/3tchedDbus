@@ -332,13 +332,13 @@ T1, T3 ─► TA2 ─► TA3 ─► TA4 ─► T7
 
 **Consumes:** lasting agents and their requests, independently authorized execution infrastructure, safe adapters, scoped tracking. **Produces:** end-to-end zero-execution conversation role with delegated agent work and receipt-based responses.
 
-- [ ] Route every accepted chatbot request, including reasoning-only conversation, through `agents.submit_request` to a lead agent; chatbot submits/observes/relays only. User-authored standalone workflow runs remain separately admitted.
+- [ ] The chatbot thinks, decides and answers by itself (R2.3, owner, 2026-12-28). Route the work it hands over, meaning anything that needs an effect it may not have, through `agents.submit_request` to a lead agent. User-authored standalone workflow runs remain separately admitted.
 - [ ] Route inference/retrieval/embedding infrastructure through approved execution roles so chatbot zero tool grants remains literal, not just a UI restriction. No direct chatbot internet/provider secret access.
 - [ ] Migrate cognitive persona/specialist/fixed orchestration callers to AgentController and graph workflow callers to WorkflowController, sharing run/receipt primitives without collapsing ownership. Preserve all specialist intent IDs, real controlled execution backends and child receipt links.
 - [ ] Remove superseded static persona direct execute/method/dispatch conventions and duplicate tracking models only once all retained callers migrate; no permanent re-exports, aliases or alternative raw execution route. Do not revive unlinked legacy files.
 - [ ] Declare `get_workstack_result` and its checkpoint (design §4.7), and expose scoped agent/run/task/budget/provenance/receipt views through owned plugin methods and canonical projections. Return truthful unavailable/approval-required/unknown outcomes, never fabricated answers or success after losing authority.
 
-**Manual acceptance / future named cases:** `reasoning_only_chat_request_has_attributed_agent_run`, `chat_turn_delegates_without_human_tool_execution`, `requestor_responder_executor_distinct_in_audit`, `analysis_only_agent_returns_typed_result_without_shell`, `all_specialists_addressable_after_cutover`, `denied_tool_has_no_alternate_raw_path`, `private_run_visibility_is_scoped`, `committed_effect_not_recast_as_disclosure_failure`. Include two agents sharing one executor and separate mount views.
+**Manual acceptance / future named cases:** `reasoning_only_chat_is_answered_by_the_chatbot`, `chat_turn_delegates_without_human_tool_execution`, `requestor_responder_executor_distinct_in_audit`, `analysis_only_agent_returns_typed_result_without_shell`, `all_specialists_addressable_after_cutover`, `denied_tool_has_no_alternate_raw_path`, `private_run_visibility_is_scoped`, `committed_effect_not_recast_as_disclosure_failure`. Include two agents sharing one executor and separate mount views.
 
 ## T9U — Backend for the owner-built UI
 
