@@ -7,7 +7,7 @@
 | Path | `crates/op-cognitive` |
 | Package | `op-cognitive` |
 | Workspace member | yes |
-| Source lines | 12345 |
+| Source lines | 12228 |
 | Entry | `crates/op-cognitive/src/lib.rs` |
 
 ## Crate documentation
@@ -56,7 +56,7 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-cognitive/src/dbus_interface.rs`: D-Bus interface for the Cognitive tool registry. Public: struct `CognitiveInterface`.
 - `crates/op-cognitive/src/doctor.rs`: 🛷 Doctor Diagnostics — R15 Public: struct `DiagnosticReport`, struct `ComponentStatus`, fn `run_diagnostics`, fn `get_query_history`.
 - `crates/op-cognitive/src/gemini_fallback.rs`: 🔴 Gemini Fallback — R12 Public: struct `GeminiConfig`, struct `GeminiCitation`, struct `GeminiQueryResult`, struct `DeepResearchResult`, struct `ResearchSection`, struct `GeminiFallback`.
-- `crates/op-cognitive/src/generator_retrieval.rs`: Read-only generator-mode reference retrieval. Public: GENERATOR_REFERENCE_COLLECTION `&str`, GENERATOR_EMBEDDING_MODEL `&str`, GENERATOR_EMBEDDING_DIMS `u32`, struct `GeneratorChunk`, struct `GeneratorHit`, fn `static_reference_corpus`, struct `GenerationRetrieval`, fn `retrieve_generator_context`, fn `format_hits_for_prompt`, fn `corpus_manifest`.
+- `crates/op-cognitive/src/generator_retrieval.rs`: Canvas references are data, not routes. The offline indexer and this reader Public: GENERATOR_REFERENCE_COLLECTION `&str`, GENERATOR_EMBEDDING_MODEL `&str`, GENERATOR_EMBEDDING_DIMS `u32`, struct `GeneratorChunk`, struct `GeneratorHit`, struct `ReferenceCorpus`, struct `GenerationRetrieval`, fn `retrieve_generator_context`, fn `corpus_manifest`.
 - `crates/op-cognitive/src/grpc_service.rs`: CognitiveToolService compatibility implementation. Public: struct `CognitiveGrpcService`.
 - `crates/op-cognitive/src/interceptor.rs`: Public: struct `GhostbridgeIdentity`, fn `ghostbridge_interceptor`.
 - `crates/op-cognitive/src/lib.rs`: Embedded cognitive runtime for `op-grpc-bridge`. Public: mod `activity_filter`, mod `agent_tools`, mod `blob_catalog_tool`, mod `blob_vectors_tool`, mod `chain_vectors`, mod `code_tools`, mod `cognitive_tools`, mod `context_awareness`, mod `cozo_shuttle`, mod `dbus_interface`, mod `doctor`, mod `gemini_fallback`, and 15 more.

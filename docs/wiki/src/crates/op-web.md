@@ -93,8 +93,8 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-web/src/routes/llm.rs`: LLM API routes for provider and model management Public: struct `LlmStatusResponse`, struct `ModelsResponse`, struct `ModelInfo`, struct `ModelsQuery`, fn `get_llm_status`, fn `get_models`.
 - `crates/op-web/src/routes/mod.rs`: API routes and route handlers Public: mod `admin`, mod `chat`, mod `llm`, fn `create_router`.
 - `crates/op-web/src/sse.rs`: Leftover HTTP SSE framing (`GET /api/events`). Live schema/state belongs to Public: fn `sse_plugin_allowlist`, struct `SseEventBroadcaster`, struct `SseEvent`, fn `sse_handler`.
-- `crates/op-web/src/state_manager_client.rs`: Plugin state client — routes reads/writes through the gRPC MutationEngine Public: fn `query_plugin_state`, fn `apply_plugin_state`, fn `call_plugin_method`.
 - `crates/op-web/src/state.rs`: Application State Public: fn `door_grpc_addr`, struct `GoogleOAuthConfig`, struct `UserApiCredentials`, struct `AppState`.
+- `crates/op-web/src/state_manager_client.rs`: Plugin state client — routes reads/writes through the gRPC MutationEngine Public: fn `query_plugin_state`, fn `apply_plugin_state`, fn `call_plugin_method`.
 - `crates/op-web/src/state_tree.rs`: Committed public state-tree reader. Public: struct `CommittedPluginState`, struct `CommittedStateTree`, fn `read_plugin`, fn `read_all`, fn `read_committed_tree`.
 - `crates/op-web/src/users.rs`: Privacy Router User Storage — CozoDB backend. Public: struct `PrivacyUser`, struct `UserApiCredentials`, struct `MagicLink`, struct `UserStore`.
 - `crates/op-web/src/websocket.rs`: WebSocket Handler for Real-time Chat Public: enum `WsMessage`, fn `websocket_handler`.

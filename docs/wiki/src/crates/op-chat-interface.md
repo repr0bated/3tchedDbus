@@ -7,7 +7,7 @@
 | Path | `crates/op-chat-interface` |
 | Package | `op-chat-interface` |
 | Workspace member | yes |
-| Source lines | 1615 |
+| Source lines | 1532 |
 | Entry | `crates/op-chat-interface/src/lib.rs` |
 
 ## Crate documentation
