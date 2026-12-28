@@ -147,8 +147,16 @@ pub(crate) fn split_all(text: &str) -> (String, Vec<Value>) {
 }
 
 /// Apply exactly the bounded json-render patch dialect sent to the browser.
-pub(crate) fn spec_from_patches(patches: &[Value]) -> anyhow::Result<Value> {
-    let mut spec = json!({ "root": "", "elements": {} });
+pub(crate) fn spec_from_patches(patches: &[Value], current: Option<&Value>) -> anyhow::Result<Value> {
+    // Only an explicit edit can inherit state or actions. A fresh drawing
+    // starts empty, even when its generated IDs happen to match the old ones.
+    let mut spec = match (current, patches.first()) {
+        (Some(canvas), Some(first)) if first["op"] == "replace" && first["path"] == "/root" => {
+            anyhow::ensure!(first["value"] == canvas["root"], "patch 1: replace /root must name the current root; add /root for a new view");
+            canvas.clone()
+        }
+        _ => json!({ "root": "", "elements": {} }),
+    };
     for (index, patch) in patches.iter().enumerate() {
         apply_patch(&mut spec, patch).map_err(|error| anyhow::anyhow!("patch {}: {error}", index + 1))?;
     }
@@ -249,7 +257,7 @@ mod tests {
         let text = "Look:\n```spec\n{\"op\":\"add\",\"path\":\"/root\",\"value\":\"a\"}\n{\"op\":\"add\",\"path\":\"/elements/a\",\"value\":{\"type\":\"Card\",\"props\":{},\"children\":[]}}\n```\nok";
         let (prose, patches) = split_all(text);
         assert_eq!(prose, "Look:\nok");
-        let spec = spec_from_patches(&patches).unwrap();
+        let spec = spec_from_patches(&patches, None).unwrap();
         assert_eq!(spec["root"], "a");
         assert_eq!(
             component_types(&spec).into_iter().collect::<Vec<_>>(),

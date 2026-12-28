@@ -251,7 +251,7 @@ impl Search {
         out
     }
 
-    pub(super) async fn resolve(&self, ctx: &BackendContext<'_>, validator: &ChatCanvasValidator, name: &str, fields: &Value) -> Result<Option<String>> {
+    pub(super) async fn resolve(&self, ctx: &BackendContext<'_>, validator: &ChatCanvasValidator, request: &str, name: &str, fields: &Value) -> Result<Option<String>> {
         let mut options = self.hits.iter().filter(|h| matches!(h.kind.as_str(), "active" | "candidate" | "sealed"));
         if let Some(hit) = options.clone().find(|h| h.name == name && h.kind == "active").or_else(|| options.clone().find(|h| h.name == name)) {
             return Ok(Some(hit.name.clone()));
@@ -265,16 +265,28 @@ impl Search {
         }
         ensure!(criteria.len() > 1, "no ranked catalog matches; use sealed components");
         let refs: Vec<_> = self.hits.iter().filter(|h| h.kind == "page" && h.score > 0.0).take(2).map(|h| &h.text).collect();
-        let state = json!({"need":{"type":name,"props":fields},"references":refs});
+        let state = json!({"need":{"type":name,"props":fields,"request":request},"references":refs});
         let answers = judge(ctx, state, &questions).await?;
         let answer = &answers["fit"];
-        let choice = answer["probabilities"].as_object().into_iter().flatten()
-            .filter_map(|(name, probability)| Some((name.as_str(), probability.as_f64()?)))
-            .max_by(|a, b| a.1.total_cmp(&b.1)).map(|pair| pair.0)
-            .context("unsettled component choice")?;
-        ensure!(answer["probabilities"][choice].as_f64().is_some_and(|p| p > YES_ABOVE && p <= 1.0), "unsettled component choice for {name}; use sealed components");
+        // Choice is categorical. Its mass is split across all alternatives,
+        // unlike a binary publish Noul. Never break a tie by catalog order.
+        let probabilities = answer["probabilities"].as_object().context("missing component probabilities")?;
+        let options = questions["fit"]["criteria"].as_object().context("missing reuse options")?;
+        ensure!(probabilities.len() == options.len(), "incomplete component choice");
+        let mut winner = None;
+        let mut best = 0.0;
+        for key in options.keys() {
+            let p = probabilities.get(key).and_then(Value::as_f64)
+                .filter(|p| (0.0..=1.0).contains(p)).context("invalid component probability")?;
+            if p > best {
+                best = p;
+                winner = Some(key.as_str());
+            } else if p == best {
+                winner = None;
+            }
+        }
+        let choice = winner.context("unsettled component choice; use sealed components")?;
         if choice == "none_fits" { return Ok(None); }
-        ensure!(questions["fit"]["criteria"].get(choice).is_some(), "invalid component choice");
         if validator.profile().components.iter().any(|c| c.name == choice) || self.hits.iter().any(|h| h.name == choice && h.id.is_some()) {
             return Ok(Some(choice.to_owned()));
         }

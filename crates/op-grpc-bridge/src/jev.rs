@@ -29,7 +29,18 @@ pub(crate) async fn admit(
 ) -> Result<Verdict, RuntimeError> {
     let source = crate::runtime_chat::sealed_jev_source(ctx)?;
     let (kind, state) = judgment_request(subject, text);
-    Ok(judge(&source, kind, state).await)
+    Ok(judge(&source, kind, state, false).await.0)
+}
+
+/// Optional context selection shares the message judgment, not its refusal rules.
+pub(crate) async fn admit_turn(
+    ctx: &BackendContext<'_>,
+    text: &str,
+    consider_canvas: bool,
+) -> Result<(Verdict, bool), RuntimeError> {
+    let source = crate::runtime_chat::sealed_jev_source(ctx)?;
+    let (kind, state) = judgment_request("user message", text);
+    Ok(judge(&source, kind, state, consider_canvas).await)
 }
 
 /// Run one typed atomic judgment request through the configured JEV owner.
@@ -58,7 +69,7 @@ pub(crate) async fn admit_sealed(
 ) -> Result<Verdict, RuntimeError> {
     let source = sealed_source(runtime)?;
     let (kind, state) = judgment_request(subject, text);
-    Ok(judge(&source, kind, state).await)
+    Ok(judge(&source, kind, state, false).await.0)
 }
 
 /// `tool call` reads the tool_call list. Everything else reads the message list.
@@ -112,36 +123,38 @@ fn sealed_source(runtime: &Runtime) -> Result<SdkCliState, RuntimeError> {
         .map_err(|error: serde_json::Error| RuntimeError::before_effect(error.into()))
 }
 
-async fn judge(source: &SdkCliState, kind: &str, state: Value) -> Verdict {
-    let list = match load_questions(kind) {
-        Ok(list) => list,
-        Err(reason) => return Verdict::Refuse(reason),
+async fn judge(source: &SdkCliState, kind: &str, state: Value, consider_canvas: bool) -> (Verdict, bool) {
+    let unavailable = || (Verdict::Refuse("judgment unavailable".into()), false);
+    let (list, interest) = match load_questions(kind, consider_canvas) {
+        Ok(parsed) => parsed,
+        Err(reason) => return (Verdict::Refuse(reason), false),
     };
-    let Ok(questions) = questions_value(&list) else {
-        return Verdict::Refuse("judgment unavailable".into());
-    };
-    let request = json!({
-        "state": state,
-        "questions": questions,
-    });
-    let Ok(bytes) = serde_json::to_vec(&request) else {
-        return Verdict::Refuse("judgment unavailable".into());
-    };
-    if bytes.len() > op_agents::judgment::MAX_JUDGMENT_STATE_BYTES {
-        return Verdict::Refuse("judgment unavailable".into());
+    let Ok(questions) = questions_value(&list) else { return unavailable() };
+    let mut request = json!({"state": state, "questions": questions});
+    let Ok(bytes) = serde_json::to_vec(&request) else { return unavailable() };
+    let limit = op_agents::judgment::MAX_JUDGMENT_STATE_BYTES;
+    if bytes.len() > limit { return unavailable(); }
+    let mut asked = false;
+    if let Some(question) = interest
+        && serde_json::to_vec(&question).is_ok_and(|q| bytes.len() + q.len() + r#","canvas_requested":"#.len() <= limit)
+    {
+        request["questions"]["canvas_requested"] = question;
+        asked = true;
     }
     let judgment = match op_plugins::state_plugins::jev::dispatch("judge", &request, source).await {
         Ok(judgment) => judgment,
         Err(_) => {
             tracing::warn!("jev did not return a verdict");
-            return Verdict::Refuse("judgment unavailable".into());
+            return unavailable();
         }
     };
+    let requested = asked && judgment["answers"]["canvas_requested"]["noul"]
+        .as_f64().is_some_and(|p| p > YES_ABOVE && p <= 1.0);
     match verdict(&judgment, &list) {
-        Ok(verdict) => verdict,
+        Ok(verdict) => (verdict, requested),
         Err(_) => {
             tracing::warn!("jev verdict could not be read");
-            Verdict::Refuse("judgment unavailable".into())
+            unavailable()
         }
     }
 }
@@ -249,7 +262,7 @@ fn parse_list(value: &Value, allowed: &[&str]) -> anyhow::Result<BTreeMap<String
 /// The owner's question file. Read on every judgment, so an edit applies
 /// without a restart. A missing or invalid file refuses; there is no
 /// built-in fallback.
-fn load_questions(kind: &str) -> Result<BTreeMap<String, ListedQuestion>, String> {
+fn load_questions(kind: &str, consider_canvas: bool) -> Result<(BTreeMap<String, ListedQuestion>, Option<Value>), String> {
     let text = std::fs::read_to_string(QUESTIONS_PATH)
         .map_err(|_| "judgment questions are not configured".to_owned())?;
     let value: Value =
@@ -267,7 +280,14 @@ fn load_questions(kind: &str) -> Result<BTreeMap<String, ListedQuestion>, String
     if parsed.is_empty() || parsed.len() > 128 {
         return Err("judgment questions are invalid".into());
     }
-    Ok(parsed)
+    let interest = if consider_canvas && parsed.len() < 128 && !parsed.contains_key("canvas_requested") {
+        parse_question(&value["canvas_search"]["requested"], &["message"]).ok()
+            .filter(|item| matches!(&item.question, Question::Noul { .. }))
+            .and_then(|item| serde_json::to_value(item.question).ok())
+    } else {
+        None
+    };
+    Ok((parsed, interest))
 }
 
 fn questions_value(list: &BTreeMap<String, ListedQuestion>) -> Result<Value, String> {

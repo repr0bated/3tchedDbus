@@ -26,6 +26,14 @@
     }
   },
   "canvas_search": {
+    "requested": {
+      "type": "noul",
+      "instructions": "Does the person want an interface as part of the answer to `message`?",
+      "criteria": {
+        "true": "The person wants a view they can see or interact with, including a change to the current view.",
+        "false": "The person wants an explanation, a code change, or an operation without an interface."
+      }
+    },
     "relevance": {
       "type": "score",
       "instructions": "How useful is `{item}` for the intent of `request`, using `design` as the sole product authority?",

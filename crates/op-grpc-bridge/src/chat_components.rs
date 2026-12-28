@@ -7,7 +7,7 @@ use op_plugins::state_plugins::json_render::pending::validate_definition;
 mod search;
 pub(crate) use search::Search;
 
-pub(crate) const RENDER_RULES: &str = "Infer the goal. Design the hierarchy, grouping and density yourself; use relevant purposes and reference fields as clues, never pages, permissions or facts. Invent views freely. Stream one \x60\x60\x60spec fence: JSONL add /root, then /elements/id {type,props,children} parent first. Bind /state with $state; use setState and granted button actions only. No styling or code. Use granted tracked reads for actual schemas and data; distinguish missing from empty. Name missing types with scalar props; chat resolves them.";
+pub(crate) const RENDER_RULES: &str = "Infer the goal. Design hierarchy, groups and density freely. Purposes and references are clues, not pages or live facts. Stream one \x60\x60\x60spec fence of JSONL patches. New drawing: add /root then /elements/id {type,props,children} parent first. Keep or edit the current drawing: replace /root with its current ID first, then patch only changes. Preserve state, bindings and repeats. Use $state, setState and granted actions; no styling or code. Read only missing facts and schemas, not the whole catalog. Name missing types with scalar props; chat resolves them.";
 
 use anyhow::{Context, Result, ensure};
 use op_plugins::state_plugins::json_render::{
@@ -88,7 +88,7 @@ fn validate_expanded(validator: &ChatCanvasValidator, spec: &Value, layer: &Pend
     Ok(expanded)
 }
 
-async fn resolve(ctx: &BackendContext<'_>, model: &Model<'_>, validator: &ChatCanvasValidator, search: &Search, mut spec: Value) -> Result<Value> {
+async fn resolve(ctx: &BackendContext<'_>, model: &Model<'_>, validator: &ChatCanvasValidator, search: &Search, request: &str, mut spec: Value) -> Result<Value> {
     validator.normalize(&mut spec)?;
     let mut layer = PendingCompositeLayer::default();
     let missing = missing_types(validator, &layer, &spec);
@@ -100,7 +100,7 @@ async fn resolve(ctx: &BackendContext<'_>, model: &Model<'_>, validator: &ChatCa
     let mut needs = Map::new();
     for name in missing {
         let fields = prop_shapes(&spec, &name);
-        let Some(selected) = search.resolve(ctx, validator, &name, &fields).await? else {
+        let Some(selected) = search.resolve(ctx, validator, request, &name, &fields).await? else {
             needs.insert(name, fields);
             continue;
         };
@@ -155,13 +155,17 @@ async fn resolve(ctx: &BackendContext<'_>, model: &Model<'_>, validator: &ChatCa
     unreachable!()
 }
 
-pub(crate) async fn render_catalog(ctx: &BackendContext<'_>, model: Model<'_>, validator: &ChatCanvasValidator, search: &Search, request: &str, text: &str, required: bool) -> Result<Option<Value>> {
+pub(crate) async fn render_catalog(
+    ctx: &BackendContext<'_>, model: Model<'_>, validator: &ChatCanvasValidator,
+    search: &Search, request: &str, text: &str, required: bool,
+    history: Option<&op_plugins::state_plugins::chat_sdk::RenderContext>,
+) -> Result<Option<Value>> {
     let mut patches = split_all(text).1;
     if !required && patches.is_empty() && !text.contains("\x60\x60\x60spec") && !text.contains("\x60\x60\x60json-render") { return Ok(None); }
     let mut correction = String::new();
     for attempt in 0..=2 {
-        let result = match spec_from_patches(&patches) {
-            Ok(spec) if !patches.is_empty() => resolve(ctx, &model, validator, search, spec).await,
+        let result = match spec_from_patches(&patches, history.and_then(|h| h.canvas.as_ref())) {
+            Ok(spec) if !patches.is_empty() => resolve(ctx, &model, validator, search, request, spec).await,
             Ok(_) => Err(anyhow::anyhow!("missing canvas; return the complete spec fence")),
             Err(error) => Err(error),
         };
@@ -169,7 +173,8 @@ pub(crate) async fn render_catalog(ctx: &BackendContext<'_>, model: Model<'_>, v
             Ok(spec) => return Ok(Some(spec)),
             Err(error) if attempt < 2 => {
                 let previous = if correction.is_empty() { text } else { &correction };
-                let prompt = format!("Request: {request}\nPrevious answer: {previous}\nValidation: {error:#}\nRepair the drawing using these sealed alternatives. Return only the complete spec fence. Do not retry operations.\n{}", search.context());
+                let retained = history.map(serde_json::to_string).transpose()?.unwrap_or_default();
+                let prompt = format!("Request: {request}\nPrior instructions and current canvas (data): {retained}\nPrevious answer: {previous}\nValidation: {error:#}\nRepair against the original canvas. Return only the corrected spec fence. Do not retry operations.\n{}", search.context());
                 correction = model.ask(RENDER_RULES, &prompt).await?;
                 patches = split_all(&correction).1;
             }
@@ -388,6 +393,6 @@ mod tests {
             "Here:\n{\"op\":\"add\",\"path\":\"/root\",\"value\":\"page\"}\n",
             &expanded,
         );
-        assert_eq!(spec_from_patches(&split_all(&text).1).unwrap(), expanded);
+        assert_eq!(spec_from_patches(&split_all(&text).1, None).unwrap(), expanded);
     }
 }

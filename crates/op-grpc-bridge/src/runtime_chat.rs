@@ -316,7 +316,7 @@ impl ChatRuntime {
                     let request = args["prompt"].as_str().unwrap_or_default();
                     let search = Search::load(ctx, &validator, request, false).await;
                     let model = Model { agent: &agent, native: &native };
-                    if let Some(view) = render_catalog(ctx, model, &validator, &search, request, text, false).await.map_err(RuntimeError::unknown)? {
+                    if let Some(view) = render_catalog(ctx, model, &validator, &search, request, text, false, None).await.map_err(RuntimeError::unknown)? {
                         let rendered = rewrite_text(text, &view);
                         if result["output"].as_str() == Some(text) { result["output"] = json!(rendered); }
                         result["text"] = Value::String(rendered);

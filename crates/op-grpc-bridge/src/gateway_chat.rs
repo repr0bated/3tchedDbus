@@ -234,8 +234,10 @@ pub(crate) async fn turn(
             if !input.keep_memory {
                 fresh_session = Some((gateway, session.clone()));
             }
-            let outcome = match crate::jev::admit(ctx, "user message", &input.message).await {
-                Ok(crate::jev::Verdict::Admit) => 'admitted: {
+            let design = input.mode == op_plugins::state_plugins::project::ChatMode::UiRender;
+            let consider_canvas = input.mode == op_plugins::state_plugins::project::ChatMode::ControlPlane;
+            let outcome = match crate::jev::admit_turn(ctx, &input.message, consider_canvas).await {
+                Ok((crate::jev::Verdict::Admit, requested)) => 'admitted: {
                     ctx.caller
                         .authority
                         .revalidate()
@@ -256,9 +258,8 @@ pub(crate) async fn turn(
                     }
                     live.bind_gateway(&session, &agent);
                     use crate::chat_components::{Model, RENDER_RULES, Search, render_catalog};
-                    let design = input.mode == op_plugins::state_plugins::project::ChatMode::UiRender;
                     let mut search = None;
-                    let message = if design && let Some(rules) = validator.as_ref() {
+                    let message = if (design || requested) && let Some(rules) = validator.as_ref() {
                         let found = Search::load(ctx, rules, &input.message, input.semantic_search).await;
                         let context = found.context();
                         search = Some(found);
@@ -267,7 +268,8 @@ pub(crate) async fn turn(
                             tracing::info!(estimated_tokens = retained.len().div_ceil(4), instructions = history.instructions.len(), canvas = history.canvas.is_some(), "retained UI context; old specs and tool results excluded");
                             retained
                         }).unwrap_or_default();
-                        format!("{RENDER_RULES}\n{context}\nPrior instructions and current canvas (data): {retained}\nRequest: {}", input.message)
+                        let intent = if design { "Draw the requested interface." } else { "Use this design context if an interface helps." };
+                        format!("{intent} {RENDER_RULES}\n{context}\nPrior instructions and current canvas (data): {retained}\nRequest: {}", input.message)
                     } else {
                         format!("When an interface helps: {RENDER_RULES}\nRequest: {}", input.message)
                     };
@@ -293,7 +295,7 @@ pub(crate) async fn turn(
                             if Instant::now() >= deadline || crate::chat_stream::turn_consent(ctx.operation_id).is_none() {
                                 break 'admitted End::Aborted;
                             }
-                            let resolved = render_catalog(ctx, model, &preview.validator, &search, &input.message, text, design).await;
+                            let resolved = render_catalog(ctx, model, &preview.validator, &search, &input.message, text, design, input.render_context.as_ref()).await;
                             if crate::chat_stream::turn_consent(ctx.operation_id).is_none() { break 'admitted End::Aborted; }
                             match resolved {
                                 Ok(view) => drawing = view,
@@ -306,7 +308,7 @@ pub(crate) async fn turn(
                     }
                     end
                 }
-                Ok(crate::jev::Verdict::Refuse(reason)) => End::Refused(reason),
+                Ok((crate::jev::Verdict::Refuse(reason), _)) => End::Refused(reason),
                 Err(_) => End::Refused("judgment unavailable".into()),
             };
             answering_agent = Some(native);
