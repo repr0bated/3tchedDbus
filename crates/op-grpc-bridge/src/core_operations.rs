@@ -56,6 +56,9 @@ impl MethodOperation {
     pub fn attempt(&self) -> &MethodEventProof {
         &self.state.attempt
     }
+    pub(crate) fn owner(&self) -> &StateScope {
+        &self.owner
+    }
 }
 
 fn operation_id(value: &str) -> Result<()> {

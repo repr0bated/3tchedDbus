@@ -618,7 +618,10 @@ fn mirror_run(
         Some(existing) if existing.revision < run.revision => {
             match store.put_workflow_run(&row, Some(existing.revision)) {
                 Ok(()) => Ok(()),
-                Err(_) => store.replace_workflow_run(&row)?,
+                Err(_) => {
+                    store.replace_workflow_run(&row)?;
+                    Ok(())
+                }
             }
         }
         Some(_) => {
@@ -678,7 +681,10 @@ fn mirror_checkpoint(
         {
             match store.consume_pending_checkpoint(&row, existing.revision) {
                 Ok(_) => Ok(()),
-                Err(_) => store.replace_pending_checkpoint(&row)?,
+                Err(_) => {
+                    store.replace_pending_checkpoint(&row)?;
+                    Ok(())
+                }
             }
         }
         Some(_) => {
@@ -927,7 +933,7 @@ fn sync_graph_from_core(
     )?;
     // The version body is immutable authored content; lifecycle status is
     // authoritative on the mutable head and must be presented consistently.
-    stored.status = head.status;
+    stored.status = head.status.clone();
     Ok(Some((stored, head)))
 }
 
@@ -3874,7 +3880,7 @@ impl Workflows {
                 input.after_sequence,
                 fetch,
             )
-            .map_err(RuntimeError::before_effect)?;
+            .map_err(|error| RuntimeError::before_effect(error.into()))?;
         let truncated = rows.len() > limit || (limit == 256 && rows.len() == 256);
         let activity = rows
             .iter()
@@ -3939,7 +3945,7 @@ impl Workflows {
                 Some(input.sequence.saturating_sub(1)),
                 1,
             )
-            .map_err(RuntimeError::before_effect)?;
+            .map_err(|error| RuntimeError::before_effect(error.into()))?;
         let entry = rows
             .first()
             .filter(|row| row.sequence == input.sequence)
@@ -5249,7 +5255,7 @@ async fn select_next(
                     &run.pins.workflow_id,
                     &run.run_id,
                     Some(&task.task_id),
-                    Some(node_id),
+                    Some(node_id.as_str()),
                     "node.skipped",
                     "skipped",
                     None,

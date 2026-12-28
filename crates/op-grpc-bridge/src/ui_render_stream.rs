@@ -174,8 +174,13 @@ pub(crate) fn apply_patch(root: &mut Value, patch: &Value) -> anyhow::Result<()>
     let mut node = root;
     for segment in parents {
         node = match node {
-            Value::Object(map) if op == "add" => map.entry(segment.clone()).or_insert_with(|| json!({})),
-            Value::Object(map) => map.get_mut(segment).with_context(|| format!("missing parent in {path}"))?,
+            Value::Object(map) => {
+                if op == "add" {
+                    map.entry(segment.clone()).or_insert_with(|| json!({}))
+                } else {
+                    map.get_mut(segment).with_context(|| format!("missing parent in {path}"))?
+                }
+            }
             Value::Array(items) => items.get_mut(segment.parse::<usize>()?).with_context(|| format!("invalid index in {path}"))?,
             _ => anyhow::bail!("not a container at {path}"),
         };

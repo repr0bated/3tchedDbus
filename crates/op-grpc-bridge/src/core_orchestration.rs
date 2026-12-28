@@ -58,7 +58,7 @@ pub struct OrchestrationRecordUpdate {
 /// Opaque native ownership for one exact scoped record. It retains attribution,
 /// not a Runtime gate or authority to initiate another operation.
 fn writer_scope(operation: &MethodOperation) -> Result<StateScope> {
-    Ok(operation.owner.clone())
+    Ok(operation.owner().clone())
 }
 
 #[derive(Clone)]
