@@ -649,17 +649,14 @@ pub(crate) async fn dispatch(
         "schema_renderer" => {
             if matches!(method, "list_galleries" | "get_rendering") {
                 let plan = plan_gallery_method(method, args)?;
-                let result = ctx
-                    .runtime
-                    .call_nested(ctx.caller, "gemma_brain", plan.method, plan.args)
-                    .await?;
+                let result = read_own_gemma_workspace(ctx, plan.method, &plan.capability, &plan.args).await?;
                 ctx.caller
                     .authority
                     .revalidate()
                     .await
                     .map_err(|error| RuntimeError::denied(error.to_string()))?;
                 Ok(outcome(
-                    complete_gallery_method(method, result.result)?,
+                    complete_gallery_method(method, result)?,
                     BackendStateUpdate::Unchanged,
                     private_scope(ctx),
                 ))
@@ -682,17 +679,21 @@ pub(crate) async fn dispatch(
         }
         "web_ui" => {
             let plan = web_ui_methods::plan_method(method, args)?;
-            let result = ctx
-                .runtime
-                .call_nested(ctx.caller, plan.plugin_id, plan.method, plan.args)
-                .await?;
+            let result = if method == "render_page" {
+                read_own_gemma_workspace(ctx, plan.method, &plan.required_capability, &plan.args).await?
+            } else {
+                ctx.runtime
+                    .call_nested(ctx.caller, plan.plugin_id, plan.method, plan.args)
+                    .await?
+                    .result
+            };
             ctx.caller
                 .authority
                 .revalidate()
                 .await
                 .map_err(|error| RuntimeError::denied(error.to_string()))?;
             Ok(outcome(
-                web_ui_methods::complete_method(method, result.result)?,
+                web_ui_methods::complete_method(method, result)?,
                 BackendStateUpdate::Unchanged,
                 private_scope(ctx),
             ))
@@ -730,6 +731,22 @@ pub(crate) fn supports_gemma_workspace(method: &str) -> bool {
             | "register_tag"
             | "analyze_intent"
     )
+}
+
+/// Read the caller's own UI workspace for a facade method, in process. A
+/// nested gemma_brain call starts a new checkpointed operation inside this
+/// admitted one, which `Runtime::call` refuses, so every facade read failed
+/// with outcome_unknown. The target method's capability is still required.
+async fn read_own_gemma_workspace(
+    ctx: &BackendContext<'_>,
+    method: &str,
+    capability: &str,
+    args: &Value,
+) -> Result<Value, RuntimeError> {
+    ctx.runtime.require_capability(ctx.caller, capability).await?;
+    let read = dispatch_gemma_workspace(ctx, method, args).await?;
+    ctx.runtime.require_capability(ctx.caller, capability).await?;
+    Ok(read.result)
 }
 
 pub(crate) async fn dispatch_gemma_workspace(
