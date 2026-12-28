@@ -2910,7 +2910,7 @@ impl Drop for LocalMounts {
         }
         // A mount copied into another mount namespace keeps its connection open
         // after MNT_DETACH, so its serving thread may never end. Never let that
-        // hold shutdown before the bridge's own drain deadline starts; process
+        // hold shutdown for more than a few seconds after calls drained; process
         // exit closes the remaining descriptors.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         for thread in self.threads.drain(..) {

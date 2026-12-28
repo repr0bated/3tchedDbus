@@ -245,7 +245,6 @@ pub async fn run_from_env() -> anyhow::Result<()> {
             },
         }
     }.await;
-    drop(fuse_mounts);
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(35);
     runtime.begin_shutdown();
     plugin_bus.begin_shutdown();
@@ -280,6 +279,10 @@ pub async fn run_from_env() -> anyhow::Result<()> {
         owners_result
     })
     .await;
+    // Served until admitted calls finish: a call that this process makes through
+    // its own mount gets no reply once the mount is dropped, and the process
+    // then never exits.
+    drop(fuse_mounts);
     let shutdown = match drained {
         Ok(result) => {
             if result.is_ok() {

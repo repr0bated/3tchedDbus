@@ -175,7 +175,26 @@ tx_quiesce_owners() {
 tx_stop_service() {
     "$ACT_SV" -w "$ACT_RESTART_WAIT" down "$1" </dev/null && return 0
     "$ACT_SV" kill "$1" </dev/null || return 1
+    "$ACT_SV" -w 15 down "$1" </dev/null && return 0
+    tx_release_own_fuse "$(cat "$1/supervise/pid")" || return 1
     "$ACT_SV" -w 15 down "$1" </dev/null
+}
+# tx_release_own_fuse <pid>: a killed process that serves a FUSE mount cannot
+# exit while one of its own threads waits for a reply from that mount (the
+# bridge's graph refresh did, blocking the cbd28cd8 deploy). Abort only
+# connections with a waiting request that no other process serves.
+tx_release_own_fuse() {
+    local pid=$1 own other conn aborted=1 root=/sys/fs/fuse/connections
+    [[ $pid =~ ^[1-9][0-9]*$ && $(ps -o stat= -p "$pid") == Z* ]] || return 1
+    own=$(cat /proc/"$pid"/task/*/fdinfo/* 2>/dev/null | awk '$1=="fuse_connection:"{print $2}' | sort -u)
+    for conn in $own; do
+        [[ $conn =~ ^[0-9]+$ && -w $root/$conn/abort && $(cat "$root/$conn/waiting") != 0 ]] || continue
+        other=$(grep -lsE "^fuse_connection:[[:space:]]+$conn\$" /proc/[0-9]*/fdinfo/* 2>/dev/null | grep -v "^/proc/$pid/" || true)
+        [[ -z $other ]] || continue
+        warn "pid $pid waits on its own FUSE connection $conn; aborting that connection"
+        echo 1 >"$root/$conn/abort" && aborted=0
+    done
+    return "$aborted"
 }
 tx_restore_owners() {
     local dir svc path health view binary failed=0
