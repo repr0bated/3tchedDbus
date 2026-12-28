@@ -39,7 +39,8 @@ Read from source on 2026-12-28 at `6755b2d6`, plus one live call where it says s
 | Code | `cognitive.code_search`, and `code_context`, which adds what the session is working on | Results. A live `code_context` call returned 0 from the default collection, `opdbus_baseline_code_v1`. `SIGNALS.md` (2026-09-22) says only one file was put in it, and that the old collections cannot be read |
 | Library code | `cc_chunks_coding`: 17,596 of 23,271 chunks embedded with `voyage-code-4` on 2026-12-28. Their text, 117,828 entities and 212,010 links are in the corpus's own Cozo database (`/srv/git/compliance-datasets-provenance`) | An entry in the shared point index. A sample held other projects' repositories and not `3tchedDbus`, so it does not replace the row above |
 | Library knowledge | `cc_chunks_knowledge`: 1,236 of 2,230 chunks, `voyage-4-large`, with 1,531 links in its own Cozo database | The same |
-| Plugin methods | `cognitive.search_blob_vectors` | Nothing known |
+| Plugin methods | `cognitive.search_blob_vectors` | Its vectors: `blob_vectors` was empty on 2026-12-28. `refresh_blob_vectors` fills it |
+| Compliance | `cc_chunks_compliance`: 388,743 chunks, `voyage-context-4`, with 1,505,683 links in its own Cozo database | An entry in the shared point index |
 | Past tool use | `snowball.search_own_events` | Nothing known |
 | System graph | `cozo.query_system_graph_nodes` and `query_system_graph_edges` | Nothing known |
 | Links from a hit | `vector_point_links` in `op-cozo-store/src/point_index.rs`; code and ledger vectors are registered with links | A caller. Nothing outside its own tests uses it |
@@ -81,7 +82,7 @@ Read from source on 2026-12-28 at `6755b2d6`, plus one live call where it says s
    | `entity` | Kind and hash or key of what was embedded: `sled:event:<hash>`, `code:<repo>:<path>:<n>`, `memory:<key>`, `corpus:<name>:<chunk id>` |
    | `point_id` | The Qdrant point's own id |
    | `collection`, `dim`, `chunker_ver` | As stored |
-   | `model_family` | `voyage-4` or `voyage-code-4` |
+   | `model_family` | `voyage-4`, `voyage-code-4` or `voyage-context-4` |
    | Links every record has | `collection`, `embedding_model`, `source`, `content_hash` |
    | Links where they exist | `session_id`, `plugin_id`, `method`, `operation_id`, `repo`, `file_path`, `document_id`, `version_id`, `commit` |
 
@@ -157,13 +158,13 @@ caller ─► cognitive.search ─► request to agent `search`
 
 The question is embedded once and that vector is used for the fit and for every Qdrant source.
 
-**One writer of the record.** Today only `code_index` and the ledger register their vectors, and `code_index` leaves out the four common links. The common part moves into one function in `point_index.rs` that both use, so a writer cannot leave it out. `register_vector_point` refuses any family but `voyage-4`; it learns `voyage-code-4` as a family of its own.
+**One writer of the record.** Today only `code_index` and the ledger register their vectors, and `code_index` leaves out the four common links. The common part moves into one function in `point_index.rs` that both use, so a writer cannot leave it out. `register_vector_point` refuses any family but `voyage-4`; it learns `voyage-code-4` and `voyage-context-4` as families of their own.
 
 The corpus server is a separate program with separate databases, so it registers through a sealed method on `cognitive`, in batches, before its own upsert in `vector-store.ts`. The existing rows go through the same method once: coding and knowledge first, then compliance with its 388,743.
 
 Footprint points carry their text and corpus points do not. Coding and knowledge points get theirs added to the payload, so that one reader serves every collection. Compliance text stays in its database.
 
-**Model families.** Voyage says "All embeddings created with the 4 series are compatible with each other" ([documentation](https://docs.voyageai.com/docs/embeddings)), and the project already treats `voyage-4-large`, `voyage-4` and `voyage-4-lite` as one space. Neither that page nor the [`voyage-code-4` announcement](https://blog.voyageai.com/2026/08/13/voyage-code-4/) says that `voyage-code-4` belongs to it. Until a measurement shows it does, it is a family of its own.
+**Model families.** Voyage says "All embeddings created with the 4 series are compatible with each other" ([documentation](https://docs.voyageai.com/docs/embeddings)), and the project already treats `voyage-4-large`, `voyage-4` and `voyage-4-lite` as one space. Neither that page nor the [`voyage-code-4` announcement](https://blog.voyageai.com/2026/08/13/voyage-code-4/) says that `voyage-code-4` belongs to it. Until a measurement shows it does, it is a family of its own. The same goes for `voyage-context-4`, which the compliance corpus and the sealed-field vectors use.
 
 **First step version.** Best exact match first, then best fit; skip empty and failing sources; ask a second source when the first two are close; follow links when hits are few. This is where it starts, and later versions replace it.
 
