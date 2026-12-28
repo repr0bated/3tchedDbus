@@ -460,7 +460,9 @@ fn native_definitions() -> Result<BTreeMap<String, AgentDefinition>> {
                     "deployment-engineer",
                     "kubernetes-architect",
                     "terraform-specialist",
-                    "mem0"
+                    "mem0",
+                    // Design belongs to the identity's chatbot.
+                    "ui-ux-designer",
                 ]
                 .contains(&seed.id),
             "unclassified historical specialist: {}",

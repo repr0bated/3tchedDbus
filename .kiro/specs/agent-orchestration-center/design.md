@@ -35,7 +35,7 @@ There is no scheduler above the agents. A request goes to the owner of what it t
 | `step:<digest>` | Immutable step version: source, author agent, parent, gate results |
 | `workstack:<id>` | One request: intent, requestor, lead, agents asked, phases, evidence, result |
 
-The agent ID is the component it was created for: `plugin:incus`, `crate:op-cozo-store`, `service:incusd`. After a split it adds the part: `crate:op-grpc-bridge/runtime_identity`. The ID stays when the component is renamed. Agents without a component have plain names: `malkovich`, `researcher`.
+The agent ID is the component it was created for: `plugin:incus`, `crate:op-cozo-store`, `service:incusd`. After a split it adds the part: `crate:op-grpc-bridge/runtime_identity`. The ID stays when the component is renamed. Agents without a component have plain names: `malkovich`, `researcher`, `builder`, `search` and `chatbot`.
 
 Status is `active`, `held` (the owner fixed its version), `disabled` or `retired`. There is no idle status, because an agent with no messages is only a record.
 
@@ -165,6 +165,18 @@ The program would save one copy of the state. It would cost everything that lets
 - Never repeat an operation whose outcome is unknown. Ask for review instead.
 - Repeat a question to a model or agent at most twice, and only if it had no effect.
 - With nothing to do, answer with no action.
+
+#### Thinking
+
+A step never thinks; it asks the host to. While a request has no answer, the host offers `agents.think` as an operation to any agent that has a model, and a step that chooses it gets the agent's model asked with the request and the agent's notes.
+
+| Agent | Model |
+|---|---|
+| `chatbot` | the one the caller chose for their own chat |
+| `malkovich` | the control plane's, only for a caller that holds `chat.control_plane` |
+| every other | the one bound to its container (`bind_executor`) |
+
+The answer becomes the result of the request, marked `provider_completed_unverified`: it shows who answered, not that the answer is right. A step may take up to four turns on one message, so that it can study, think and then finish.
 
 ### 1.6 Agents improve their own step
 
@@ -874,7 +886,7 @@ Current linked method status, applying to every row: **P-methods** means schema-
 | `test-automator` | P | U/legacy_catalog.rs; A/operations/test_automator.rs:108 | `recipe:test-automator` / `catalog:test-automator:*` | P-methods |
 | `tutorial-engineer` | P | U/legacy_catalog.rs; A/content/tutorial_engineer.rs:72 | `recipe:tutorial-engineer` / `catalog:tutorial-engineer:*` | P-methods |
 | `typescript-pro` | E | U/legacy_catalog.rs; A/language/typescript_pro.rs:141 | `recipe:typescript-pro` / shared `catalog:javascript-executor:*` | E-methods |
-| `ui-ux-designer` | P | U/legacy_catalog.rs; A/specialty/ui_ux_designer.rs:56 | `recipe:ui-ux-designer` / `catalog:ui-ux-designer:*` | P-methods |
+| `ui-ux-designer` | retired 2026-12-28 | knowledge kept in `op-agents/src/historical_sources.rs` | the identity's `chatbot` (A10) | none |
 | `unity-developer` | P | U/legacy_catalog.rs; A/specialty/unity_developer.rs:51 | `recipe:unity-developer` / `catalog:unity-developer:*` | P-methods |
 
 ### A.2 Existing shared implementations and aliases

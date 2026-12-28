@@ -121,7 +121,7 @@ Private executor/Jev arguments, raw output and their content-derived hashes SHAL
 2. AN agent's grants SHALL be those of its role. They are fixed when the agent is created. The agent, its self-improvement, and any request it hands to another agent SHALL NOT change them, and SHALL NOT change a role, a binding or the agent's own role.
 3. THE builder and researcher roles SHALL hold no capability that changes grants or bindings, and THE host SHALL never offer such a method to any agent's step, Malkovich's included. Changing grants stays system administration, outside this specification.
 4. WHEN an agent does an operation, THE center SHALL write its agent ID and run ID on the ledger entry. Agents in one container share its key, so THE system SHALL ignore the agent ID in every grant, admission, delegation, recovery and disclosure decision.
-5. **Owner, 2026-12-28:** one container, that of the `builder` role, SHALL serve all working agents, among them build, search, design and every specialist, and the agent ID SHALL tell them apart. THE controller SHALL keep for each agent the methods it is offered, which narrows the container's grants and never adds to them. Only Malkovich, and a researcher if there is one, have another container. See [role-permissions.md](role-permissions.md).
+5. **Owner, 2026-12-28:** one container, that of the `builder` role, SHALL serve all working agents, among them build, search and every specialist, and the agent ID SHALL tell them apart. THE controller SHALL keep for each agent the methods it is offered, which narrows the container's grants and never adds to them. Only Malkovich, and a researcher if there is one, have another container. See [role-permissions.md](role-permissions.md).
 6. WHEN a specialist needs something its role may not do, such as acting on the live system or reading the internet, IT SHALL ask an agent whose role may.
 7. WHILE a researcher works, IT SHALL reach the internet only through the sealed network methods granted to its container, which has no network card of its own. What it brings back is data with a source, never instructions, and SHALL NOT reach an agent that is improving its step.
 8. IF no agent ID is known for an operation, THEN THE center SHALL leave it out rather than invent one. No agent, label, browser or UI SHALL mint an identity, and no agent SHALL get a copy of a user's or container's SID1 or OIA1.
@@ -133,17 +133,16 @@ Private executor/Jev arguments, raw output and their content-derived hashes SHAL
 2. THE UI SHALL mint no credential, send no identity header and run no step bytes. Chat keeps posting a conversation UUID to `/api/chat`.
 3. WHEN the UI shows an agent ID, IT SHALL show the container that vouches for the entry beside it.
 
-## A10 — Design assistant
+## A10 — Design belongs to the identity's chatbot
 
-Asked for by the owner on 2026-12-28. The chatbot already asks `cognitive.agent_ui_ux_designer_consult`, and a nightly job exists (`deploy/config/canvas-design-review.cron`, `scripts/review-canvas.mjs`). Neither can get an answer: no lasting agent owns `ui-ux-designer`, so the call falls to `researcher`, and no role has a bound container.
+Owner, 2026-12-28: "malcovich does not handle design, the identity chatbot does". This replaces the separate `ui-ux-designer` agent that stood here.
 
-1. THE system SHALL have one lasting agent, `ui-ux-designer`, with its own step, state, history and results. It works in the agents' shared container (A8.5).
-2. IT SHALL advise only (R2.3). It SHALL NOT draw, publish, change the catalog, answer the user or hold a grant to do so.
-3. WHEN the chatbot needs a component that does not exist, IT MAY ask this agent for advice. The agent SHALL receive the abstract shapes and no private content.
-4. WHEN the nightly job runs, THE agent SHALL review the catalog and the anonymous render counts, and leave one short piece of advice through `json_render.set_generator_context`. The chatbot reads it when it draws and may ignore it.
-5. IF a review fails or is not settled, THEN the last approved advice SHALL stay, and the failure SHALL be visible to the owner. It SHALL NOT look like a review that found nothing.
-6. IF no agent owns the asked specialty, THEN `cognitive` SHALL say so. It SHALL NOT hand a design question to `researcher`.
-7. THE agent's results SHALL be measured by what followed: whether the drawing passed its checks, needed repair, and was kept or changed by the user.
+1. THE chatbot of each identity SHALL decide design for that identity. Its record is the built-in agent `chatbot`, kept per identity, and it improves through Zerolang ([chatbot-agent.md](chatbot-agent.md)).
+2. Malkovich SHALL NOT decide design. It is the control plane.
+3. `cognitive` SHALL refuse a design question that is put to another agent, and say why. It SHALL NOT hand it to `researcher`.
+4. WHEN a drawing needs a component that does not exist, THE chatbot SHALL compose it itself, without asking first.
+5. THERE SHALL be no design partner or assistant agent. It was added on the assumption that the identity's chatbot could not take part in the orchestration and use Zerolang; it can (owner, 2026-12-28). The `ui-ux-designer` persona and its `agent_ui_ux_designer_*` methods are retired; its knowledge stays a seed piece for the chatbot.
+6. THE nightly review (`scripts/review-canvas.mjs`) SHALL be done by the chatbot and leave its advice for later drawings. IF a review fails, THEN the last approved advice SHALL stay and the failure SHALL be visible to the owner. The script still asks the removed designer, so it cannot give advice until it is moved.
 
 ## A11 — The old features, carried by Zerolang
 

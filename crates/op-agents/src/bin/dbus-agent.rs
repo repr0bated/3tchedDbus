@@ -73,7 +73,7 @@ use op_agents::agents::{
     specialty::{
         ARMCortexExpertAgent, ErrorDetectiveAgent, HybridCloudArchitectAgent,
         LegacyModernizerAgent, ObservabilityEngineerAgent, QuantAnalystAgent,
-        SnowballDeveloperAgent, UIUXDesignerAgent, UnityDeveloperAgent,
+        SnowballDeveloperAgent, UnityDeveloperAgent,
     },
     webframeworks::{DjangoProAgent, FastAPIProAgent, TemporalPythonProAgent},
 };
@@ -166,7 +166,6 @@ fn build_agent(agent_type: &str, agent_id: String) -> Option<Box<dyn AgentTrait>
         "legacy-modernizer" => Some(Box::new(LegacyModernizerAgent::new(agent_id))),
         "observability-engineer" => Some(Box::new(ObservabilityEngineerAgent::new(agent_id))),
         "quant-analyst" => Some(Box::new(QuantAnalystAgent::new(agent_id))),
-        "ui-ux-designer" => Some(Box::new(UIUXDesignerAgent::new(agent_id))),
         "unity-developer" => Some(Box::new(UnityDeveloperAgent::new(agent_id))),
         // AI/ML agents
         "ai-engineer" => Some(Box::new(AIEngineerAgent::new(agent_id))),

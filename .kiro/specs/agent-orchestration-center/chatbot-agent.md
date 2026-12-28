@@ -6,7 +6,7 @@ A delta of [agent orchestration](requirements.md). It inherits every rule there 
 
 ## Objective
 
-The chatbot gets better at its work through Zerolang, the way the agents do, in everything it does: talking, remembering, searching, drawing, asking for advice and handing work over.
+The chatbot gets better at its work through Zerolang, the way the agents do, in everything it does: talking, remembering, searching, designing, drawing and handing work over.
 
 A model does its thinking and Zerolang cannot change a model. What can improve is what surrounds the model on every message: what it is given to read, whom it asks, when it tries again and how long it may take. Today those are fixed numbers in Rust that nobody measures.
 
@@ -24,7 +24,6 @@ A model does its thinking and Zerolang cannot change a model. What can improve i
 | Memories, past chats and tool use to include | At most 12,000 bytes, 2 s per source, tool use from a score of 0.3, always in the order memory, chats, tool use. `ControlPlane` mode only | `runtime_chat_recall.rs` |
 | References for a drawing | At most 2,400 bytes, 4 components, 2 purposes, 1 of each other kind | `chat_components/search.rs` |
 | Tries at repairing a drawing | Always 3 | `chat_components.rs`, `render_catalog`, `resolve` |
-| Asking for design advice | Whenever a component is missing | `chat_components.rs`, `design_partner` |
 | Handing work to an agent | The model decides alone | `agents.submit_request` |
 | Whether a turn was any good | Not recorded | — |
 
@@ -33,7 +32,7 @@ A model does its thinking and Zerolang cannot change a model. What can improve i
 ### C1 — One routine around each turn
 
 1. WHEN a turn is admitted and before the model is asked, THE host SHALL call the chatbot's routine with numbers about the message and about what could be included, and SHALL get back a plan.
-2. WHEN a drawing fails its checks, THE host SHALL call the same routine again, and it SHALL choose: repair, start over with other references, ask for advice, or stop and say so.
+2. WHEN a drawing fails its checks, THE host SHALL call the same routine again, and it SHALL choose: repair, start over with other references, or stop and say so.
 3. THE routine SHALL see numbers, codes and handles only (A5.3). It SHALL NOT see the message, a memory, a name or a drawing.
 4. THE plan SHALL name only what the host offered. THE host SHALL check it as it checks any step (A5.5).
 5. IF the routine fails, is refused or takes longer than 50 ms, THEN the turn SHALL go on with today's fixed values. The user SHALL NOT see an error for it.
@@ -43,10 +42,9 @@ A model does its thinking and Zerolang cannot change a model. What can improve i
 1. Which memories, past chats, tool use and search results to include, in what order and how many bytes of each.
 2. Whether to ask Search first, and how long to wait for it.
 3. Which references and components to include for a drawing.
-4. Whether design advice is worth its wait.
-5. What to do after a failed drawing, within the turn's time.
-6. Which agents to show the model as able to take the work. The model chooses among them or does without.
-7. How the turn's time and context are divided over the above.
+4. What to do after a failed drawing, within the turn's time.
+5. Which agents to show the model as able to take the work. The model chooses among them or does without.
+6. How the turn's time and context are divided over the above.
 
 ### C3 — What it may not touch
 
@@ -68,7 +66,6 @@ A model does its thinking and Zerolang cannot change a model. What can improve i
    | Remembering | An included item was used by the answer's sources or by a later tool call | The model had to look up something that had been offered and left out | Included and never referred to |
    | Searching | A hit was opened or cited | The same search was made again | No outcome known |
    | Drawing | It passed at the first try, and was kept or used | It needed repair, failed, or was replaced by asking again | Only drawn |
-   | Advice | The component passed its checks and was published | It failed with the advice | No component was made |
    | Handing over | The agent finished with its evidence | It was refused, failed or sent back | Still open |
 
 3. THE hard measures, which a new version may never make worse, SHALL be failed turns, stopped answers and time to the first word. The objective SHALL be fewer repeats and repairs for each finished turn.
@@ -99,7 +96,7 @@ message ─► admission (Jev, grants, consent) ─► host: numbers, one row pe
                                                        ▼
                  host: checks plan, gathers items ─► MODEL thinks and answers ─► user
                                                        │
-                          drawing failed? ─► routine again: repair / over / advice / stop
+                          drawing failed? ─► routine again: repair / over / stop
                                                        ▼
                              events afterwards ─► outcome ─► measures ─► new version
 ```
@@ -128,7 +125,7 @@ The gathering stays where it is: `runtime_chat_recall.rs` and `chat_components/s
 | C-T3 | The routine, its contract and first version | TA6, C-T2 | Old turns replayed through it give the fixed values |
 | C-T4 | The plan in live turns, with the fixed values to fall back on | C-T3 | Stopping the launcher mid-turn does not disturb the turn |
 | C-T5 | Improvement: goals, gate, watch, rollback | A6 working, `builder` bound, goals set by the owner in person | A new version is tried, then kept or taken back |
-| C-T6 | Search, advice and agents as items | [Search](search-agent.md) T5, A10 | Each has outcomes under C4 |
+| C-T6 | Search and agents as items | [Search](search-agent.md) T5 | Each has outcomes under C4 |
 
 C-T1 and C-T2 need no agent, container or Zerolang and can start at once. The later tasks then have weeks of results to learn from.
 

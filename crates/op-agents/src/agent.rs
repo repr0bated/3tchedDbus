@@ -482,7 +482,11 @@ impl MessageRecord {
             "message ask depth exceeds the shared limit"
         );
         if let Some(text_ref) = &self.text_ref {
-            validate_identifier("message text reference", text_ref, MAX_MESSAGE_TEXT_REF_BYTES)?;
+            validate_identifier(
+                "message text reference",
+                text_ref,
+                MAX_MESSAGE_TEXT_REF_BYTES,
+            )?;
         }
         let payload = serde_json::to_vec(&self.payload)?;
         ensure!(
@@ -794,65 +798,115 @@ pub struct AgentStepOutcome {
     pub state_digest: String,
 }
 
-/// Two agents that exist without owning a component (design §1.5/TA2).
+/// Agents that exist without owning a component (design §1.2). Records are kept
+/// per identity, so `chatbot` is that identity's own chatbot.
 pub fn builtin_agents() -> Vec<(AgentRecord, AgentVersion)> {
     let now = chrono::Utc::now().timestamp_millis();
-    [("malkovich", "control_plane"), ("researcher", "researcher")]
-        .into_iter()
-        .map(|(id, role)| {
-            let mut definition = AgentDefinition {
-                agent_id: id.to_owned(),
-                version: 1,
-                content_digest: String::new(),
-                name: id.to_owned(),
-                purpose: format!("Lasting {role} agent without an owned component."),
-                status: crate::recipes::RecipeStatus::Enabled,
-                components: Vec::new(),
-                neighbours: Vec::new(),
-                source_refs: vec![SourceRef {
-                    source_id: format!("native:builtin:{id}"),
-                    revision: "1".to_owned(),
-                    content_digest: crate::recipes::digest(&(id, role)).unwrap_or_default(),
-                    trust: "native_builtin".to_owned(),
-                    access_scope: "catalog_visible".to_owned(),
-                }],
-                piece_refs: Vec::new(),
-                input_contract: serde_json::json!({"type":"object"}),
-                output_contract: serde_json::json!({"type":"object"}),
-                execution_role_id: Some(role.to_owned()),
-                required_operations: Vec::new(),
-                origin: AgentOrigin::Seed,
-            };
-            if definition.seal().is_err() {
-                definition.content_digest = "0".repeat(64);
-            }
-            let record = AgentRecord {
-                agent_id: id.to_owned(),
-                components: Vec::new(),
-                role: role.to_owned(),
-                status: AgentStatus::Active,
-                definition_version: 1,
-                step_digest: None,
-                previous_step_digest: None,
-                revision: 1,
-                results: MeasuredResults::default(),
-                origin: AgentOriginRecord {
-                    kind: AgentOrigin::Seed,
-                    detail: Some("built-in role agent".to_owned()),
-                },
-                held_version: None,
-                open_request_count: 0,
-                notes_revision: 0,
-                notes: Vec::new(),
-                next_message_sequence: 1,
-                next_activity_sequence: 1,
-                step_goals: None,
-                last_input_digest: None,
-                last_actions: Vec::new(),
-                updated_at_unix_ms: now,
-            };
-            let version = AgentVersion::from_definition(&definition, None, "initial built-in");
-            (record, version)
-        })
-        .collect()
+    [
+        (
+            "malkovich",
+            "control_plane",
+            "Lasting control_plane agent without an owned component.",
+        ),
+        (
+            "researcher",
+            "researcher",
+            "Lasting researcher agent without an owned component.",
+        ),
+        (
+            "builder",
+            "builder",
+            "Compiles, tests, lints and runs the build line in its own clone.",
+        ),
+        (
+            "search",
+            "builder",
+            "Finds what is known: chooses the sources for a question and follows their links.",
+        ),
+        (
+            "chatbot",
+            "chatbot",
+            "The identity's own chatbot. It thinks, decides, answers and owns design.",
+        ),
+    ]
+    .into_iter()
+    .map(|(id, role, purpose)| {
+        let mut definition = AgentDefinition {
+            agent_id: id.to_owned(),
+            version: 1,
+            content_digest: String::new(),
+            name: id.to_owned(),
+            purpose: purpose.to_owned(),
+            status: crate::recipes::RecipeStatus::Enabled,
+            components: Vec::new(),
+            neighbours: Vec::new(),
+            source_refs: vec![SourceRef {
+                source_id: format!("native:builtin:{id}"),
+                revision: "1".to_owned(),
+                content_digest: crate::recipes::digest(&(id, role)).unwrap_or_default(),
+                trust: "native_builtin".to_owned(),
+                access_scope: "catalog_visible".to_owned(),
+            }],
+            piece_refs: Vec::new(),
+            input_contract: serde_json::json!({"type":"object"}),
+            output_contract: serde_json::json!({"type":"object"}),
+            execution_role_id: Some(role.to_owned()),
+            required_operations: Vec::new(),
+            origin: AgentOrigin::Seed,
+        };
+        if definition.seal().is_err() {
+            definition.content_digest = "0".repeat(64);
+        }
+        let record = AgentRecord {
+            agent_id: id.to_owned(),
+            components: Vec::new(),
+            role: role.to_owned(),
+            status: AgentStatus::Active,
+            definition_version: 1,
+            step_digest: None,
+            previous_step_digest: None,
+            revision: 1,
+            results: MeasuredResults::default(),
+            origin: AgentOriginRecord {
+                kind: AgentOrigin::Seed,
+                detail: Some("built-in role agent".to_owned()),
+            },
+            held_version: None,
+            open_request_count: 0,
+            notes_revision: 0,
+            notes: Vec::new(),
+            next_message_sequence: 1,
+            next_activity_sequence: 1,
+            step_goals: None,
+            last_input_digest: None,
+            last_actions: Vec::new(),
+            updated_at_unix_ms: now,
+        };
+        let version = AgentVersion::from_definition(&definition, None, "initial built-in");
+        (record, version)
+    })
+    .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn built_in_agents_are_valid_and_working_ones_share_the_builder_container() {
+        let agents = builtin_agents();
+        for (agent, version) in &agents {
+            agent.validate().unwrap();
+            assert_eq!(version.version, 1);
+        }
+        let role = |id: &str| {
+            agents
+                .iter()
+                .find(|(agent, _)| agent.agent_id == id)
+                .map(|(agent, _)| agent.role.as_str())
+        };
+        assert_eq!(role("builder"), Some("builder"));
+        assert_eq!(role("search"), Some("builder"));
+        assert_eq!(role("chatbot"), Some("chatbot"));
+    }
 }

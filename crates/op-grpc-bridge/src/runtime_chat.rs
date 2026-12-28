@@ -768,6 +768,33 @@ async fn answer_picker_model(
         .map_err(|reason| RuntimeError::backend(anyhow::anyhow!(reason)))
 }
 
+/// The caller's own chatbot thinks about one request, on the model chosen for
+/// its chat. `control_plane` is Malkovich; the caller checks its grant first.
+pub(crate) async fn answer_as_chatbot(
+    ctx: &BackendContext<'_>,
+    control_plane: bool,
+    system: &str,
+    request: &str,
+) -> Result<String, RuntimeError> {
+    use op_plugins::state_plugins::{chat_response_methods::ChatMessage, project::ChatMode};
+    let mode = if control_plane {
+        ChatMode::ControlPlane
+    } else {
+        stored_chat_mode(ctx.runtime, ctx.caller).await.unwrap_or_default()
+    };
+    let alias = agent_alias_for_caller(ctx.runtime, ctx.caller, mode)
+        .await
+        .map_err(RuntimeError::before_effect)?;
+    let native = inference_alias(&alias, mode).await.map_err(RuntimeError::before_effect)?;
+    let messages = [("system", system), ("user", request)].map(|(role, content)| ChatMessage {
+        role: role.into(),
+        content: content.into(),
+    });
+    crate::gateway_chat::complete_on(&alias, &native, &messages)
+        .await
+        .map_err(|reason| RuntimeError::backend(anyhow::anyhow!(reason)))
+}
+
 async fn picker_model_string(runtime: &Runtime, caller: &VerifiedCaller) -> Option<String> {
     let mode = stored_chat_mode(runtime, caller).await.unwrap_or_default();
     let alias = agent_alias_for_caller(runtime, caller, mode).await.ok()?;

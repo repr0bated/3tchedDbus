@@ -437,9 +437,3 @@ async fn request_native(ctx: &BackendContext<'_>, definition: &Value) -> Result<
     tracing::info!(component = name, outcome = ?summary.get("outcome"), "native design request");
     Ok(())
 }
-
-pub(super) async fn design_partner(ctx: &BackendContext<'_>, needs: &Value) -> Option<String> {
-    let question = format!("Suggest grouping and accessible interaction for these abstract component shapes. Svelte json-render, no styling props or scripts. Return concise design advice, not a page: {needs}");
-    let reply = call(ctx, "cognitive", "agent_ui_ux_designer_consult", json!({"question":question})).await.ok()?;
-    Some(reply["answer"].as_str()?.chars().take(600).collect())
-}

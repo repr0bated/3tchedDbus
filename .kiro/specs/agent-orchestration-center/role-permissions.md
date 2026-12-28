@@ -4,7 +4,7 @@ Status: decided 2026-12-28. The owner: "one container for all is fine, right, yo
 
 ## One container
 
-All working agents share one container, under the role `builder`, which the running system already accepts: build, search, design and every specialist. The agent ID on each ledger entry says which one acted. Agents last, because that is how they learn.
+All working agents share one container, under the role `builder`, which the running system already accepts: build, search and every specialist. The agent ID on each ledger entry says which one acted. Agents last, because that is how they learn.
 
 Malkovich stays in its own container: it is the control plane, and it delegates to this one. A researcher, if one is ever wanted, also stays apart, because it reads the internet and this container holds the code and a shell.
 
@@ -14,11 +14,11 @@ Malkovich stays in its own container: it is the control plane, and it delegates 
 |---|---|---|
 | `identity_sled.execute_in_owned_container` | `cap.service.identity-sled.container.exec@v1` | Build and specialists |
 | `cognitive.code_search`, `code_context`, `search_blob_vectors`, `schema_read` | `cognitive.read` | All |
-| `json_render.list_components`, `get_component_schema`, `get_generator_context`, `validate_spec` | `json_render.read` | Design, search |
-| `json_render.list_catalog`, `get_catalog_entry` | `json_render.gallery` | Design, search |
+| `json_render.list_components`, `get_component_schema`, `get_generator_context`, `validate_spec` | `json_render.read` | Search |
+| `json_render.list_catalog`, `get_catalog_entry` | `json_render.gallery` | Search |
 | The one model call and `jev.judge` | Their own, bound together | All |
 
-**Offered to** is a list the controller keeps for each agent. A step can only name what it was offered, so search and design cannot start a command although the container could. The list narrows; it never adds to the container's grants.
+**Offered to** is a list the controller keeps for each agent. A step can only name what it was offered, so search cannot start a command although the container could. The list narrows; it never adds to the container's grants.
 
 **What the agent ID is not.** It is a label, not a permission (A8.4). A command in the container's shell has all the grants above whichever agent started it. So nothing goes into this container that every agent in it may not have.
 
@@ -27,7 +27,7 @@ Malkovich stays in its own container: it is the control plane, and it delegates 
 - **Conversations and private memories.** Search reads them with the identity of whoever asks, through the host (S6.1). The container has no grant for them and keeps no copy.
 - `qdrant.search_points` and `scroll_points`: raw reads would go around the owner check.
 - `cognitive.memory_store`, `memory_delete`, `invoke_tool`, `workflow_run`, `gemini_query`.
-- `json_render.set_generator_context`: design hands its advice back, and Malkovich's nightly job saves it.
+- `json_render.set_generator_context`: design belongs to each identity's own chatbot, not to this container.
 - Internet, GitHub credentials, pushing, releases, services and the live system.
 - `agents.submit_step`: the controller submits a new version to the gate, so a command in the shell cannot.
 - `elevation.*`, `execution_delegation.bind_executor` and `revoke_executor`, writes to `identity_sled`, `agents.set_step_goals`, `put_utility_policy`, `put_execution_role`, any secret but the container's own, and any wildcard grant.

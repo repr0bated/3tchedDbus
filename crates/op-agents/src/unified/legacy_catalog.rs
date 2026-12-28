@@ -720,16 +720,6 @@ fn persona_dispatch_table() -> Vec<(&'static str, Factory)> {
             ),
         ),
         (
-            "ui-ux-designer",
-            p!(
-                "ui-ux-designer",
-                "UI/UX Designer",
-                "design",
-                "UI/UX design specialist",
-                Documentation
-            ),
-        ),
-        (
             "unity-developer",
             p!(
                 "unity-developer",

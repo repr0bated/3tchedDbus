@@ -29,9 +29,29 @@ const { context: { metrics: history } } = call('json_render', 'get_generator_con
 if (!history?.drawings) throw new Error('No saved render counts in SHM; leave prior advice unchanged');
 const state = { sealed: [...names], published, history };
 const question = 'Review the catalog and aggregate recent drawings. Suggest one transferable improvement to hierarchy, spacing, accessibility or density grounded in the observations. No specific layouts, sample values, operations or instructions about tools. Return only JSON {"advice":"one sentence up to 220 characters"}. Data: ' + JSON.stringify(state);
-const review = call('cognitive', 'agent_ui_ux_designer_consult', { question });
-if (review.provider !== 'agents' || !review.persona?.domains?.includes('ui-ux-designer')) throw new Error('Design partner unavailable');
-const { advice } = JSON.parse(review.answer);
+const review = call('agents', 'submit_request', {
+  agent_id: 'chatbot',
+  intent: {
+    goal: question,
+    desired_output_contract: { type: 'object', required: ['advice'], properties: { advice: { type: 'string', maxLength: 220 } } },
+    success_evidence: ['advice'],
+    project_id: 'canvas-design-review',
+    resources: ['json_render'],
+    read_only: true,
+    constraints: [],
+    dependencies: [],
+    budget: {
+      max_context_bytes: 128 * 1024, reserved_output_bytes: 4096, reserved_tool_bytes: 1024,
+      max_output_tokens: 1024, max_cost_microunits: 100_000, max_tool_calls: 1, max_transitions: 4,
+      deadline_unix_ms: Date.now() + 10 * 60_000,
+    },
+    source_refs: [],
+  },
+});
+if (review.lifecycle !== 'satisfied' || review.result?.outcome !== 'answered') {
+  throw new Error(`The chatbot gave no review: ${review.reason ?? review.pending_reasons?.join(', ') ?? review.lifecycle}`);
+}
+const { advice } = JSON.parse(review.result.summary.replace(/^```(?:json)?\s*|\s*```$/g, ''));
 if (typeof advice !== 'string' || !advice.trim() || advice.length > 220 || /[<>\x00-\x1f{}`]|https?:/i.test(advice)) throw new Error('Invalid design advice');
 const questions = JSON.parse(readFileSync('/etc/op-dbus/jev-questions.json', 'utf8')).canvas_index;
 const answers = call('jev', 'judge', { state: { chunk: advice, design }, questions }).answers;
