@@ -22,7 +22,7 @@ does **not** contain the overlay. Keep all inputs fixed through composition.
    The staging helper uses the native provisioning owner's verified selection,
    not a runtime path or digest from the caller. The bridge and 3tchedFS
    must both match the independently approved execution receipt.
-3. As the offline image builder, stage the three files, then merge only the
+3. As the offline image builder, stage the two files, then merge only the
    successful new overlay into the checked, still-private template tree:
 
    ```sh
@@ -32,8 +32,7 @@ does **not** contain the overlay. Keep all inputs fixed through composition.
 
    The guest account must uniquely map `gnoppix` to UID 1000. Require both
    `/etc/systemd/system/desktop-agent.service` and
-   `/usr/share/dbus-1/system.d/desktop-agent.conf` as root-owned 0644 files,
-   and `/etc/sudoers.d/gnoppix` as a root-owned 0440 file,
+   `/usr/share/dbus-1/system.d/desktop-agent.conf` as root-owned 0644 files
    matching the overlay. For a separately approved Gnoppix image use
    the [offline distro import and runtime pins](../seed/README.md); the
    work directory is not a deployable seed. Never patch a retained seed
@@ -42,7 +41,10 @@ does **not** contain the overlay. Keep all inputs fixed through composition.
 The shared guest runtime (`deploy/provisioning/15-publish-guest-runtime.sh`)
 carries the unit and the D-Bus policy from `deploy/seed/rootfs`, so every
 guest root that receives it, including a rebuilt one, keeps the agent.
-The sudoers file stays a Gnoppix image input.
+Do not install passwordless sudo on the desktop account. During development,
+use the granted guest command path in Developer mode. Select another mode to
+stop new privileged requests. The owner must revoke temporary development
+access when development ends; the chatbot cannot change its own grants.
 
 **Activation is separate.** A matching guest release must already provide
 the root `op-grpc-bridge.service` MainPID running

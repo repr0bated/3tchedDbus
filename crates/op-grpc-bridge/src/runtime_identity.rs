@@ -392,9 +392,30 @@ pub(crate) async fn authorize_protected(
     method: &str,
     args: &serde_json::Value,
 ) -> Result<(), RuntimeError> {
-    use op_plugins::state_plugins::elevation::{AUTHORIZE_CAPABILITY, protected_action};
+    use op_plugins::state_plugins::elevation::{AUTHORIZE_CAPABILITY, private_approval_method, protected_action};
+    use op_plugins::state_plugins::project::ChatMode;
 
-    if protected_action(plugin, method, args).is_none() {
+    let protected = protected_action(plugin, method, args).is_some();
+    if protected || private_approval_method(plugin, method)
+        || (plugin == "identity_sled" && method == "execute_in_owned_container")
+    {
+        // Only restrict an already authorized caller. A native label, the
+        // selected mode and a model-supplied argument never grant authority.
+        let store = runtime.identity_store().clone();
+        let session = caller.session_id.clone();
+        let (kind, name) = tokio::task::spawn_blocking(move || {
+            crate::chat_mode_policy::session_identity(&store, &session)
+        }).await.map_err(|_| RuntimeError::denied("cannot verify administrator session"))??;
+        if name.as_deref() == Some("Gnoppix") {
+            if kind != crate::chat_mode_policy::SessionKind::Identity
+                || crate::runtime_chat::stored_chat_mode(runtime, caller).await != Some(ChatMode::ControlPlane)
+            {
+                return Err(RuntimeError::denied("Gnoppix administration requires Developer mode"));
+            }
+            runtime.require_capability(caller, crate::chat_mode_policy::CONTROL_PLANE_GRANT).await?;
+        }
+    }
+    if !protected {
         return Ok(());
     }
     runtime.require_capability(caller, AUTHORIZE_CAPABILITY).await?;

@@ -11,7 +11,7 @@ use uuid::Uuid;
 #[derive(Default)]
 struct Agent {
     active: usize,
-    turn: Option<Uuid>,
+    turn: Option<(Uuid, ChatMode)>,
     pending: Option<Uuid>,
 }
 
@@ -29,14 +29,14 @@ pub(super) fn chat(alias: &str, mode: ChatMode, operation: Uuid) -> Exchange<'_>
         | ChatMode::Accountability
         | ChatMode::NotebookLm => Some(operation),
     };
-    begin(alias, Some(operation), pending)
+    begin(alias, Some((operation, mode)), pending)
 }
 
 pub(super) fn exclude(alias: &str) -> Exchange<'_> {
     begin(alias, None, None)
 }
 
-fn begin(alias: &str, turn: Option<Uuid>, pending: Option<Uuid>) -> Exchange<'_> {
+fn begin(alias: &str, turn: Option<(Uuid, ChatMode)>, pending: Option<Uuid>) -> Exchange<'_> {
     if let Ok(mut agents) = AGENTS.lock() {
         let agent = agents.entry(alias.to_owned()).or_default();
         agent.active += 1;
@@ -53,17 +53,22 @@ fn begin(alias: &str, turn: Option<Uuid>, pending: Option<Uuid>) -> Exchange<'_>
 pub(crate) struct ToolTurn {
     alias: String,
     pub(crate) operation: Uuid,
+    mode: ChatMode,
 }
 
 impl ToolTurn {
     pub(crate) fn capture(alias: &str) -> Option<Self> {
-        let operation = AGENTS.lock().ok()?.get(alias)?.turn?;
-        Some(Self { alias: alias.to_owned(), operation })
+        let (operation, mode) = AGENTS.lock().ok()?.get(alias)?.turn?;
+        Some(Self { alias: alias.to_owned(), operation, mode })
+    }
+
+    pub(crate) fn control_plane(&self) -> bool {
+        self.mode == ChatMode::ControlPlane
     }
 
     pub(crate) fn is_current(&self) -> bool {
         AGENTS.lock().ok().and_then(|agents| agents.get(&self.alias)?.turn)
-            == Some(self.operation)
+            == Some((self.operation, self.mode))
             && crate::chat_stream::turn_consent(self.operation).is_some()
     }
 }

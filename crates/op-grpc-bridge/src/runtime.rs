@@ -115,6 +115,12 @@ impl VerifiedCaller {
             if !turn.is_current() {
                 return Err(RuntimeError::denied("the originating chat turn is no longer active"));
             }
+            if plugin == "project" && method == "select_context" {
+                return Err(RuntimeError::denied("the user selects the chat mode"));
+            }
+            if plugin == "identity_sled" && method == "execute_in_owned_container" && !turn.control_plane() {
+                return Err(RuntimeError::denied("guest commands require a Developer or control-plane turn"));
+            }
             if op_plugins::state_plugins::chat_sdk::requires_semantic_consent(plugin, method, args)
                 && crate::chat_stream::turn_consent(turn.operation) != Some(true)
             {

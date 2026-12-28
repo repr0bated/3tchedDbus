@@ -1,5 +1,5 @@
 #!/bin/bash
-# Prepare only a new three-file overlay. Never write into a rootfs or seed.
+# Prepare only the agent unit and D-Bus policy. Never write into a rootfs or seed.
 set -euo pipefail
 umask 022
 repo=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
@@ -14,8 +14,6 @@ out=$2/desktop-agent-overlay
 receipt=$root/usr/local/libexec/op-dbus/template-build-receipt.json
 unit=etc/systemd/system/desktop-agent.service
 policy=usr/share/dbus-1/system.d/desktop-agent.conf
-# The desktop account is root through sudo: every command, no password.
-sudoers=etc/sudoers.d/gnoppix
 
 # Walk parents first. Do not source guest files or resolve a guest symlink
 # against the build host. Inputs belong to an exclusive offline build.
@@ -26,7 +24,7 @@ trusted() {
     [[ ! -L $p && $(stat -c '%u:%a' -- "$p") == 0:[0-7][0145][0145] ]] || fail "unprotected input: $p"
 }
 [[ $2 != "$POOL_DIR" && $2 != "$POOL_DIR/"* ]] || fail 'work directory must be outside the pool'
-for file in "$root/etc/passwd" "$root/etc/sudoers" "$root/usr/lib/os-release" "$receipt" "$2/image.receipt"; do
+for file in "$root/etc/passwd" "$root/usr/lib/os-release" "$receipt" "$2/image.receipt"; do
     trusted "$file"
     [[ -f $file ]] || fail "expected regular input: $file"
 done
@@ -38,10 +36,9 @@ while IFS=: read -r name _ uid rest; do
     found=yes
 done < "$root/etc/passwd"
 [[ $found == yes ]] || fail 'gnoppix UID 1000 missing'
-trusted "$root/usr/bin"
-[[ -f $root/usr/bin/sudo && ! -L $root/usr/bin/sudo && $(stat -c '%u:%a' -- "$root/usr/bin/sudo") == 0:4755 ]] || fail 'guest sudo is not setuid root'
-grep -Eq '^[@#]includedir /etc/sudoers\.d$' "$root/etc/sudoers" || fail 'guest sudoers does not read /etc/sudoers.d'
-for path in "$unit" "$policy" "$sudoers"; do
+trusted "$root/etc/sudoers.d"
+[[ ! -e $root/etc/sudoers.d/gnoppix && ! -L $root/etc/sudoers.d/gnoppix ]] || fail 'standing desktop sudo policy is not a Developer-mode grant'
+for path in "$unit" "$policy"; do
     trusted "$root/${path%/*}"
     [[ -d $root/${path%/*} && ! -L $root/$path && ! -e $root/$path ]] || fail "unsafe overlay destination: $path"
 done
@@ -61,9 +58,6 @@ done
 
 mkdir -m 0700 -- "$out"
 install -d -m 0755 -- "$out/${unit%/*}" "$out/${policy%/*}"
-install -d -m 0750 -- "$out/${sudoers%/*}"
 git -C "$repo" cat-file blob "$commit:deploy/seed/rootfs/etc/systemd/system/desktop-agent.service" > "$out/$unit"
 git -C "$repo" cat-file blob "$commit:deploy/seed/rootfs/usr/share/dbus-1/system.d/desktop-agent.conf" > "$out/$policy"
-git -C "$repo" cat-file blob "$commit:deploy/workspace-desktop/gnoppix-sudoers" > "$out/$sudoers"
-chmod 0440 -- "$out/$sudoers"
 printf 'Prepared %s for %s at %s\n' "$out" "$GUEST_PAYLOAD" "$commit"

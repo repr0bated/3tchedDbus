@@ -778,7 +778,7 @@ async fn picker_model_string(runtime: &Runtime, caller: &VerifiedCaller) -> Opti
         .flatten()
 }
 
-async fn stored_chat_mode(
+pub(crate) async fn stored_chat_mode(
     runtime: &Runtime,
     caller: &VerifiedCaller,
 ) -> Option<op_plugins::state_plugins::project::ChatMode> {

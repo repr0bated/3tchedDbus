@@ -399,6 +399,9 @@ async fn requester_in_control_plane(
     scope: &AliasScope,
     turn: &forma::ToolTurn,
 ) -> bool {
+    if !turn.control_plane() {
+        return false;
+    }
     let id = turn.operation.to_string();
     let tool = format!("chat_sdk.{}", op_plugins::state_plugins::chat_sdk::TURN_METHOD);
     for requester in &scope.requesters {
@@ -673,7 +676,7 @@ pub(crate) fn excluded(plugin: &str, method: &str) -> bool {
         || op_plugins::state_plugins::elevation::private_approval_method(plugin, method)
         || (plugin == tls::PLUGIN_NAME && matches!(method, tls::LOGIN | tls::GET_CONNECTION))
         || crate::ui_decision::is_decision(plugin, method)
-        || (plugin == "elevation" && method == "change_grant")
+        || (plugin == "project" && method == "select_context")
         || (plugin == "json_render" && matches!(method, "promote_candidate" | "set_generator_context" | "get_generator_context"))
         || (plugin == "chat_sdk"
             && (method == op_plugins::state_plugins::chat_sdk::TURN_METHOD
