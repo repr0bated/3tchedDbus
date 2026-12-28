@@ -177,6 +177,12 @@ impl Tester {
             .current_dir(self.copy())
             .output()
             .await?;
+        if !output.status.success() {
+            bail!(
+                "cargo metadata: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+        }
         let metadata: Value = serde_json::from_slice(&output.stdout).context("cargo metadata")?;
         let root = format!("{}/", self.copy().display());
         Ok(metadata["packages"]
