@@ -396,7 +396,14 @@ impl MemoryLoop {
                         .await
                         .with_context(|| format!("failed to vectorize memory '{key}'"))?;
                     qdrant
-                        .upsert_user_memory(point_id.clone(), vector, container_id, key, &content)
+                        .upsert_user_memory(
+                            cozo.cozo_shuttle(),
+                            point_id.clone(),
+                            vector,
+                            container_id,
+                            key,
+                            &content,
+                        )
                         .await
                         .with_context(|| format!("failed to upsert vectorized memory '{key}'"))
                 }

@@ -28,7 +28,7 @@
 //! snapshot) that already holds the vectors.
 
 use anyhow::{Context, Result};
-use op_cozo_store::{CozoGraphShuttle, PointIndexEntry, VOYAGE_POINT_DIM, VOYAGE_POINT_FAMILY};
+use op_cozo_store::{CozoGraphShuttle, VOYAGE_POINT_DIM, VOYAGE_POINT_FAMILY, VectorRecord};
 use op_snowball::btrfs_delta;
 use op_snowball::{ChainBlockRef, StreamingSnowball};
 use qdrant_client::qdrant::{
@@ -178,6 +178,8 @@ pub struct VectorMeta {
     pub host_load: HostLoad,
     /// Which policy rendered the text (`schema` or `flatten`).
     pub policy: String,
+    #[serde(default)]
+    pub model: Option<String>,
     #[serde(default)]
     pub model_family: Option<String>,
     #[serde(default)]
@@ -351,12 +353,7 @@ fn register_ledger_batch(
     model: &str,
 ) -> Result<()> {
     for (point, id) in batch.iter().zip(ids) {
-        let mut links = vec![
-            ("collection".into(), collection.to_owned()),
-            ("embedding_model".into(), model.to_owned()),
-            ("source".into(), "sled_ledger".into()),
-            ("event_hash".into(), point.event_hash.clone()),
-        ];
+        let mut links = vec![("event_hash".into(), point.event_hash.clone())];
         for key in [
             "session_id",
             "actor_id",
@@ -374,17 +371,16 @@ fn register_ledger_batch(
                 links.push((key.to_owned(), value.to_owned()));
             }
         }
-        registry.register_vector_point(
-            &PointIndexEntry {
-                entity: format!("sled:event:{}", point.event_hash),
-                point_id: id.clone(),
-                collection: collection.to_owned(),
-                model_family: VOYAGE_POINT_FAMILY.into(),
-                dim: VOYAGE_POINT_DIM,
-                chunker_ver: "sled-ledger-v1".into(),
-            },
-            &links,
-        )?;
+        registry.register_vector(&VectorRecord {
+            entity: format!("sled:event:{}", point.event_hash),
+            point_id: id,
+            collection,
+            embedding_model: model,
+            source: "sled_ledger",
+            content_hash: &point.event_hash,
+            chunker_ver: "sled-ledger-v1",
+            links,
+        })?;
     }
     Ok(())
 }
@@ -602,6 +598,7 @@ impl ChainVectorIndex {
                 embed_ms,
                 host_load: HostLoad::sample(),
                 policy: if lines.is_some() { "schema" } else { "flatten" }.into(),
+                model: Some(voyage.model().to_owned()),
                 model_family: Some(VOYAGE_POINT_FAMILY.into()),
                 dimensions: Some(vector.len()),
             };
@@ -923,6 +920,8 @@ impl ChainVectorIndex {
             embedding_text_under(self.policy.as_ref(), block).into(),
         );
         payload_map.extend(self.policy.payload_fields(block));
+        // Sidecars written before the model was recorded name only the family.
+        let mut embedding_model = VOYAGE_POINT_FAMILY.to_owned();
         if let Ok(Some(meta)) = self.chain.read_vector_meta(block.block_num).await {
             let meta: serde_json::Value =
                 simd_json::serde::from_owned_value(meta).unwrap_or(serde_json::Value::Null);
@@ -931,6 +930,9 @@ impl ChainVectorIndex {
                     family == VOYAGE_POINT_FAMILY,
                     "incompatible footprint embedding model family"
                 );
+            }
+            if let Some(model) = meta["model"].as_str() {
+                embedding_model = model.to_owned();
             }
             if let Some(dimensions) = meta["dimensions"].as_u64() {
                 anyhow::ensure!(
@@ -945,17 +947,16 @@ impl ChainVectorIndex {
             .context("failed to build snowball vector payload")?;
 
         let id = point_id(block.block_num).to_string();
-        cozo.register_vector_point(
-            &PointIndexEntry {
-                entity: format!("snowball:block:{}", block.block_num),
-                point_id: id.clone(),
-                collection: self.collection.clone(),
-                model_family: VOYAGE_POINT_FAMILY.into(),
-                dim: vector.len(),
-                chunker_ver: "snowball-block-v1".into(),
-            },
-            &chain_links(block),
-        )?;
+        cozo.register_vector(&VectorRecord {
+            entity: format!("snowball:block:{}", block.block_num),
+            point_id: &id,
+            collection: &self.collection,
+            embedding_model: &embedding_model,
+            source: "snowball",
+            content_hash: &block.hash,
+            chunker_ver: "snowball-block-v1",
+            links: chain_links(block),
+        })?;
         let point = PointStruct::new(id, vector, payload);
         self.qdrant
             .upsert_points(UpsertPointsBuilder::new(&self.collection, vec![point]).wait(true))

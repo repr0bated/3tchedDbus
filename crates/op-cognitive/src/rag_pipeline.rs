@@ -12,7 +12,7 @@
 use crate::voyage::VoyageClient;
 use anyhow::{Context, Result};
 use op_cozo_store::{
-    CozoGraphShuttle, PointIndexEntry, VOYAGE_POINT_DIM, VOYAGE_POINT_FAMILY, vector_point_id,
+    CozoGraphShuttle, VOYAGE_POINT_DIM, VOYAGE_POINT_FAMILY, VectorRecord, vector_point_id,
 };
 use qdrant_client::{
     Payload, Qdrant, QdrantError,
@@ -586,23 +586,22 @@ impl RagPipeline {
             let chunker_ver = "code-window-v1";
             let id =
                 vector_point_id(&chunk.content_hash, VOYAGE_POINT_FAMILY, chunker_ver).to_string();
-            self.registry.register_vector_point(
-                &PointIndexEntry {
-                    entity: format!(
-                        "code:{}:{}:{}",
-                        chunk.repo, chunk.file_path, chunk.chunk_index
-                    ),
-                    point_id: id.clone(),
-                    collection: collection.to_owned(),
-                    model_family: VOYAGE_POINT_FAMILY.into(),
-                    dim: vector.len(),
-                    chunker_ver: chunker_ver.into(),
-                },
-                &[
+            self.registry.register_vector(&VectorRecord {
+                entity: format!(
+                    "code:{}:{}:{}",
+                    chunk.repo, chunk.file_path, chunk.chunk_index
+                ),
+                point_id: &id,
+                collection,
+                embedding_model: self.voyage.model(),
+                source: "code_index",
+                content_hash: &chunk.content_hash,
+                chunker_ver,
+                links: vec![
                     ("repo".into(), chunk.repo.clone()),
                     ("file_path".into(), chunk.file_path.clone()),
                 ],
-            )?;
+            })?;
 
             let payload: Payload = serde_json::json!({
                 "repo":          chunk.repo,

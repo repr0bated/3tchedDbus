@@ -1,5 +1,6 @@
 use crate::voyage::VoyageClient;
 use anyhow::{Context, Result};
+use op_cozo_store::{CozoGraphShuttle, VectorRecord};
 use op_state_store::{FieldType, PluginSchema};
 use qdrant_client::qdrant::{
     Condition, CreateCollectionBuilder, CreateFieldIndexCollectionBuilder, DeletePointsBuilder,
@@ -9,6 +10,7 @@ use qdrant_client::qdrant::{
 };
 use qdrant_client::{Payload, Qdrant, QdrantError};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 const DEFAULT_QDRANT_URL: &str = "http://127.0.0.1:6334";
 const DEFAULT_COLLECTION_NAME: &str = "ctl_plane_reasoning_episodes";
@@ -259,6 +261,7 @@ impl QdrantSemanticShuttle {
     /// Payload includes `container_id` and `entry_key` for scoped retrieval.
     pub async fn upsert_user_memory(
         &self,
+        registry: &CozoGraphShuttle,
         point_id: impl Into<String>,
         vector: Vec<f32>,
         container_id: &str,
@@ -285,7 +288,21 @@ impl QdrantSemanticShuttle {
         .try_into()
         .context("failed to build user_memory payload")?;
 
-        let point = PointStruct::new(point_id.into(), vector, payload);
+        let point_id = point_id.into();
+        registry.register_vector(&VectorRecord {
+            entity: memory_entity(container_id, entry_key),
+            point_id: &point_id,
+            collection: &self.user_memory_collection,
+            embedding_model: self.voyage_client.model(),
+            source: "memory",
+            content_hash: &content_hash(content),
+            chunker_ver: "memory-v1",
+            links: vec![
+                ("container_id".into(), container_id.to_owned()),
+                ("entry_key".into(), entry_key.to_owned()),
+            ],
+        })?;
+        let point = PointStruct::new(point_id, vector, payload);
 
         self.client
             .upsert_points(
@@ -310,8 +327,13 @@ impl QdrantSemanticShuttle {
         Ok(())
     }
 
-    /// Semantic search over user_memory scoped to a container_id
-    pub async fn delete_user_memory(&self, container_id: &str, entry_key: &str) -> Result<()> {
+    /// Remove one memory's vectors, and then their records in Cozo.
+    pub async fn delete_user_memory(
+        &self,
+        registry: &CozoGraphShuttle,
+        container_id: &str,
+        entry_key: &str,
+    ) -> Result<()> {
         anyhow::ensure!(
             !container_id.trim().is_empty(),
             "verified memory container scope is required"
@@ -327,7 +349,10 @@ impl QdrantSemanticShuttle {
             )
             .await
             .context("failed to remove scoped semantic memory; Cozo entry retained")?;
-        Ok(())
+        registry.forget_vectors(
+            &self.user_memory_collection,
+            &memory_entity(container_id, entry_key),
+        )
     }
 
     /// Semantic search over user_memory scoped to a container_id
@@ -378,28 +403,52 @@ impl QdrantSemanticShuttle {
     /// staleness check — the corpus is small enough (<2MB total) that a
     /// wholesale replace-on-refresh is simpler and cheaper than tracking
     /// per-plugin schema hashes.
-    pub async fn refresh_blob_vectors(&self) -> Result<RefreshBlobVectorsSummary> {
+    pub async fn refresh_blob_vectors(
+        &self,
+        registry: &CozoGraphShuttle,
+    ) -> Result<RefreshBlobVectorsSummary> {
         let texts = all_blob_embedding_texts()?;
         let mut points = Vec::with_capacity(texts.len());
 
-        for (plugin_id, text) in &texts {
-            let vector = self
-                .embed_document(text)
+        for batch in embedding_batches(&texts) {
+            let inputs: Vec<&str> = batch.iter().map(|(_, text)| text.as_str()).collect();
+            let vectors = self
+                .voyage_client
+                .embed_batch(&inputs, Some("document"))
                 .await
-                .with_context(|| format!("failed to embed schema text for plugin '{plugin_id}'"))?;
-
-            let payload: Payload = serde_json::json!({
-                "plugin_id": plugin_id,
-                "text": text,
-            })
-            .try_into()
-            .context("failed to build blob_vectors payload")?;
-
-            points.push(PointStruct::new(
-                plugin_id_to_uuid(plugin_id).to_string(),
-                vector,
-                payload,
-            ));
+                .inspect_err(|error| {
+                    // The runtime reports only that the outcome is unknown, so
+                    // the reason has to be logged here.
+                    let plugins: Vec<&str> = batch.iter().map(|(id, _)| id.as_str()).collect();
+                    tracing::warn!(?plugins, error = %format!("{error:#}"), "blob_vectors embedding failed");
+                })
+                .context("failed to embed plugin schema text")?;
+            anyhow::ensure!(
+                vectors.len() == batch.len(),
+                "Voyage returned {} vectors for {} plugins",
+                vectors.len(),
+                batch.len()
+            );
+            for ((plugin_id, text), vector) in batch.iter().zip(vectors) {
+                let payload: Payload = serde_json::json!({
+                    "plugin_id": plugin_id,
+                    "text": text,
+                })
+                .try_into()
+                .context("failed to build blob_vectors payload")?;
+                let point_id = plugin_id_to_uuid(plugin_id).to_string();
+                registry.register_vector(&VectorRecord {
+                    entity: format!("plugin:{plugin_id}"),
+                    point_id: &point_id,
+                    collection: &self.blob_vectors_collection,
+                    embedding_model: self.voyage_client.model(),
+                    source: "plugin_schema",
+                    content_hash: &content_hash(text),
+                    chunker_ver: "plugin-schema-v1",
+                    links: vec![("plugin_id".into(), plugin_id.clone())],
+                })?;
+                points.push(PointStruct::new(point_id, vector, payload));
+            }
         }
 
         ensure_vector_collection(&self.client, &self.blob_vectors_collection).await?;
@@ -545,6 +594,34 @@ fn all_blob_embedding_texts() -> Result<Vec<(String, String)>> {
         .collect())
 }
 
+fn memory_entity(container_id: &str, entry_key: &str) -> String {
+    format!("memory:{container_id}:{entry_key}")
+}
+
+fn content_hash(text: &str) -> String {
+    hex::encode(Sha256::digest(text.as_bytes()))
+}
+
+/// Consecutive groups small enough for one Voyage request. A text larger than
+/// the byte limit is sent alone, where Voyage truncates it.
+fn embedding_batches(texts: &[(String, String)]) -> Vec<&[(String, String)]> {
+    const MAX_TEXTS: usize = 16;
+    const MAX_BYTES: usize = 200_000;
+    let mut batches = Vec::new();
+    let (mut start, mut bytes) = (0, 0);
+    for (index, (_, text)) in texts.iter().enumerate() {
+        if index > start && (index - start == MAX_TEXTS || bytes + text.len() > MAX_BYTES) {
+            batches.push(&texts[start..index]);
+            (start, bytes) = (index, 0);
+        }
+        bytes += text.len();
+    }
+    if start < texts.len() {
+        batches.push(&texts[start..]);
+    }
+    batches
+}
+
 /// Deterministic UUID v5 from a plugin id, so `refresh_blob_vectors` upserts
 /// idempotently in place instead of accumulating duplicate points.
 fn plugin_id_to_uuid(plugin_id: &str) -> uuid::Uuid {
@@ -681,6 +758,19 @@ mod tests {
     use super::*;
     use op_state_store::{Constraint, FieldSchema, ReadOnlyCondition};
     use std::collections::HashMap;
+
+    #[test]
+    fn embedding_batches_keep_order_and_isolate_large_texts() {
+        let mut texts: Vec<(String, String)> =
+            (0..20).map(|n| (n.to_string(), "x".to_owned())).collect();
+        texts.push(("large".into(), "x".repeat(300_000)));
+        texts.push(("last".into(), "x".into()));
+        let batches = embedding_batches(&texts);
+        let sizes: Vec<usize> = batches.iter().map(|batch| batch.len()).collect();
+        assert_eq!(sizes, [16, 4, 1, 1]);
+        assert_eq!(batches.concat(), texts);
+        assert!(embedding_batches(&[]).is_empty());
+    }
 
     #[test]
     fn plugin_id_to_uuid_is_stable() {

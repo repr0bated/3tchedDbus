@@ -193,6 +193,7 @@ impl CognitiveServer {
                     .await?;
                 crate::blob_vectors_tool::register_blob_vectors_tools(
                     &tools,
+                    self.memory_store(),
                     Some(shuttle.clone()),
                 )
                 .await?;

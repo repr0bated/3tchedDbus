@@ -15,14 +15,17 @@ use simd_json::prelude::ValueAsScalar;
 use simd_json::{OwnedValue as Value, json};
 use std::sync::Arc;
 
+use crate::memory_store::CognitiveMemoryStore;
 use crate::qdrant_shuttle::QdrantSemanticShuttle;
 
 pub async fn register_blob_vectors_tools(
     registry: &ToolRegistry,
+    store: Arc<CognitiveMemoryStore>,
     qdrant: Option<Arc<QdrantSemanticShuttle>>,
 ) -> Result<()> {
     registry
         .register(Arc::new(RefreshBlobVectorsTool {
+            store,
             shuttle: qdrant.clone(),
         }) as BoxedTool)
         .await?;
@@ -35,6 +38,7 @@ pub async fn register_blob_vectors_tools(
 // ── refresh_blob_vectors ─────────────────────────────────────────────────────
 
 struct RefreshBlobVectorsTool {
+    store: Arc<CognitiveMemoryStore>,
     shuttle: Option<Arc<QdrantSemanticShuttle>>,
 }
 
@@ -78,7 +82,7 @@ impl Tool for RefreshBlobVectorsTool {
             )
         })?;
         let summary = shuttle
-            .refresh_blob_vectors()
+            .refresh_blob_vectors(self.store.cozo_shuttle())
             .await
             .context("refresh_blob_vectors failed")?;
         Ok(json!({

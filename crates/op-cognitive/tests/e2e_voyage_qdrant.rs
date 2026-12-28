@@ -105,6 +105,7 @@ async fn run_probe(
     // FIXME: Audit that the environment access only happens in single-threaded code.
     unsafe { std::env::set_var("COGNITIVE_QDRANT_COLLECTION", episodes_collection) };
 
+    let registry = op_cognitive::CozoGraphShuttle::new_in_memory()?;
     let shuttle = QdrantSemanticShuttle::new()
         .await
         .context("QdrantSemanticShuttle::new() failed")?;
@@ -144,11 +145,19 @@ async fn run_probe(
     let mail_point = uuid::Uuid::new_v4().to_string();
 
     shuttle
-        .upsert_user_memory(&ovs_point, ovs_vector, &container_id, "ovs-note", ovs_doc)
+        .upsert_user_memory(
+            &registry,
+            &ovs_point,
+            ovs_vector,
+            &container_id,
+            "ovs-note",
+            ovs_doc,
+        )
         .await
         .context("upsert_user_memory failed for the OVS vector")?;
     shuttle
         .upsert_user_memory(
+            &registry,
             &mail_point,
             mail_vector,
             &container_id,
@@ -214,7 +223,7 @@ async fn run_probe(
         Some(ids) if !ids.is_empty() => {
             let started = std::time::Instant::now();
             let summary = shuttle
-                .refresh_blob_vectors()
+                .refresh_blob_vectors(&registry)
                 .await
                 .context("refresh_blob_vectors failed")?;
             println!(

@@ -119,6 +119,11 @@ impl CognitiveMemoryStore {
         Ok(Self { shuttle })
     }
 
+    /// The Cozo store behind this memory, where its vectors are recorded.
+    pub fn cozo_shuttle(&self) -> &CozoGraphShuttle {
+        &self.shuttle
+    }
+
     fn run(&self, script: &str, params: Params) -> Result<NamedRows> {
         self.shuttle
             .db()

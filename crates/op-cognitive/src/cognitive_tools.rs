@@ -56,7 +56,7 @@ impl CognitiveToolRegistry {
         // supervised loopback services. They must never delay construction of
         // the in-process HOT memory/workflow runtime.
         register_blob_catalog_tool(registry).await?;
-        register_blob_vectors_tools(registry, qdrant).await?;
+        register_blob_vectors_tools(registry, store.clone(), qdrant).await?;
         Ok(())
     }
 }
@@ -417,7 +417,9 @@ impl MemoryTool {
         // replacing authoritative content, even for nonsemantic/empty writes.
         // Failure leaves the old Cozo row available for a retry.
         if let Some(qdrant) = &self.qdrant {
-            qdrant.delete_user_memory(&namespace, key).await?;
+            qdrant
+                .delete_user_memory(self.store.cozo_shuttle(), &namespace, key)
+                .await?;
         }
         let entry = self
             .store
@@ -562,7 +564,9 @@ impl MemoryTool {
 
         if let Some(qdrant) = &self.qdrant {
             // Also clean orphaned mirrors when Cozo has no matching row.
-            qdrant.delete_user_memory(&namespace, key).await?;
+            qdrant
+                .delete_user_memory(self.store.cozo_shuttle(), &namespace, key)
+                .await?;
         } else {
             tracing::warn!(
                 "Qdrant unconfigured: deleting Cozo memory only; remote cleanup unverified"
@@ -649,7 +653,14 @@ impl MemoryTool {
 
         let vector = qdrant.embed_document(&content).await?;
         qdrant
-            .upsert_user_memory(entry_id.to_string(), vector, container_id, key, &content)
+            .upsert_user_memory(
+                self.store.cozo_shuttle(),
+                entry_id.to_string(),
+                vector,
+                container_id,
+                key,
+                &content,
+            )
             .await?;
         Ok(true)
     }

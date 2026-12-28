@@ -13,7 +13,9 @@ mod external_mcp_sessions;
 pub use external_mcp_sessions::ExternalMcpSessionRecord;
 
 mod point_index;
-pub use point_index::{PointIndexEntry, VOYAGE_POINT_DIM, VOYAGE_POINT_FAMILY, vector_point_id};
+pub use point_index::{
+    VOYAGE_POINT_DIM, VOYAGE_POINT_FAMILY, VectorRecord, vector_point_id, voyage_model_family,
+};
 
 mod compliance_vector;
 pub use compliance_vector::{
