@@ -184,7 +184,18 @@ pub(super) async fn mounted(browser: MountedBrowser, method: &'static str, argum
         browser.attach_provider(&mount, method, arguments)
     })
     .await??;
-    receipt.get("result").filter(|result| result.is_object()).cloned()
+    attachment_output(&receipt)
+}
+
+/// The call file's terminal document is the mounted `CallReceipt`, whose
+/// `result` is the engine's `MethodExecutionReceipt`; the method's own output
+/// (`attachment_id`, `challenge`, `attached`) is that receipt's `result`.
+fn attachment_output(receipt: &Value) -> anyhow::Result<Value> {
+    receipt
+        .get("result")
+        .and_then(|engine| engine.get("result"))
+        .filter(|result| result.is_object())
+        .cloned()
         .ok_or_else(|| anyhow::anyhow!("the provider attachment has no result"))
 }
 
@@ -282,6 +293,28 @@ mod tests {
             builder = builder.header(*name, *value);
         }
         builder.body(Body::empty()).unwrap()
+    }
+
+    #[test]
+    fn attachment_output_is_the_method_result_inside_the_engine_receipt() {
+        let receipt = json!({
+            "plugin_id": "browser_carrier",
+            "method": "begin_provider_attachment",
+            "subid": "mut.browser_carrier.begin_provider_attachment@v1",
+            "result": {
+                "success": true,
+                "outcome": "completed",
+                "plugin_id": "browser_carrier",
+                "method": "begin_provider_attachment",
+                "result": { "attachment_id": "a-1", "challenge": "Y2hhbGxlbmdl" },
+            },
+        });
+        let output = attachment_output(&receipt).unwrap();
+        assert_eq!(text(&output, "attachment_id").unwrap(), "a-1");
+        assert_eq!(text(&output, "challenge").unwrap(), "Y2hhbGxlbmdl");
+        // The engine receipt itself is not the method output.
+        let engine_only = json!({ "result": { "attachment_id": "a-1" } });
+        assert!(attachment_output(&engine_only).is_err());
     }
 
     #[test]
