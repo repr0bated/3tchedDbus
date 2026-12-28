@@ -42,6 +42,7 @@ use std::sync::Mutex;
 use anyhow::{Context as _, ensure};
 use serde_json::{Value, json};
 
+use crate::cockpit::{safety::RecordGuard, secret_guard::SecretGuard};
 use crate::core::{BackendStateUpdate, StateScope};
 use crate::runtime::{BackendContext, BackendOutcome, Runtime, RuntimeError, VerifiedCaller};
 use op_execution_tracker::{ExecutionRecord, ExecutionStatus};
@@ -253,6 +254,122 @@ pub(crate) fn bridge_ledger_dir() -> anyhow::Result<PathBuf> {
     Ok(sled.join("snowball").join("bridge-ledger"))
 }
 
+/// Largest tool-use record embedded as one vector. It stays inside the
+/// embedder's context window; a longer result keeps its beginning.
+const MAX_TOOL_USE_BYTES: usize = 32 * 1024;
+
+/// `value` cut to at most `limit` bytes on a character boundary.
+fn bounded(mut value: String, limit: usize) -> String {
+    if value.len() > limit {
+        let mut cut = limit;
+        while !value.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        value.truncate(cut);
+        value.push('…');
+    }
+    value
+}
+
+/// Schema-described fields as `label: value` lines. Secret, private and
+/// undeclared fields never appear (`described_fields`).
+fn described_lines(schema: &Value, value: &Value, prefix: &str, limit: usize) -> Vec<String> {
+    op_state_store::schema_projection::described_fields(schema, value)
+        .into_iter()
+        .map(|field| {
+            let value = bounded(field.value, limit);
+            if field.description.is_empty() {
+                format!("{prefix}{}: {value}", field.path)
+            } else {
+                format!("{prefix}{} ({}): {value}", field.path, field.description)
+            }
+        })
+        .collect()
+}
+
+const REDACTED: &str = "[redacted]";
+
+/// Withhold credential-named fields the schema did not mark, and the identity
+/// anchors (`genesis`, `sealed_id`) that typed identity results carry.
+fn without_credentials(value: Value) -> Value {
+    fn anchors(value: &mut Value) {
+        match value {
+            Value::Object(object) => {
+                for (key, child) in object.iter_mut() {
+                    if key.contains("genesis") || key.contains("sealed_id") {
+                        *child = REDACTED.into();
+                    } else {
+                        anchors(child);
+                    }
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(anchors),
+            _ => {}
+        }
+    }
+    let mut value =
+        op_plugins::state_plugins::ctl_plane_chatbot_methods::redact_sensitive_tool_value(value);
+    anchors(&mut value);
+    value
+}
+
+/// Withhold credentials inside free text, such as command output: a value
+/// assigned to a credential-like name, a bearer value, or a long mixed-case
+/// token. Lowercase hashes, UUIDs and paths stay readable.
+fn redact_text(text: &str) -> String {
+    let in_word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+');
+    let mut out = String::with_capacity(text.len());
+    let mut previous = String::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let gap = rest.find(in_word).unwrap_or(rest.len());
+        let (separator, tail) = rest.split_at(gap);
+        out.push_str(separator);
+        let end = tail.find(|c| !in_word(c)).unwrap_or(tail.len());
+        let (word, tail) = tail.split_at(end);
+        rest = tail;
+        let link = separator.trim_matches(|c: char| c == ' ' || c == '"' || c == '\'');
+        let assigned = (matches!(link, "=" | ":")
+            && [
+                "api_key", "api-key", "apikey", "token", "secret", "passw", "credential",
+                "private_key", "genesis", "sealed_id",
+            ]
+            .iter()
+            .any(|name| previous.contains(name)))
+            || (link == "=" && previous.ends_with("key"))
+            || (previous == "bearer" && separator == " ");
+        let has = |test: fn(&char) -> bool| word.chars().any(|c| test(&c));
+        let key_shaped = word.len() >= 24
+            && has(char::is_ascii_uppercase)
+            && has(char::is_ascii_lowercase)
+            && has(char::is_ascii_digit);
+        out.push_str(if !word.is_empty() && (assigned || key_shaped) {
+            REDACTED
+        } else {
+            word
+        });
+        previous = word.to_ascii_lowercase();
+    }
+    out
+}
+
+/// The text a ledger entry is embedded as. Vectors leave this host for the
+/// embedder, so any line carrying a known credential is withheld here.
+fn embedding_text(entry: &Value, guard: &RecordGuard<'_>) -> String {
+    entry["tool_use"]
+        .as_str()
+        // Segments written before full tool use was recorded.
+        .or_else(|| entry["text"].as_str())
+        .unwrap_or_default()
+        .lines()
+        .map(|line| match guard.check(line.as_bytes()) {
+            Ok(()) => line,
+            Err(_) => REDACTED,
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 /// The ledger line for one committed call (nothing is written here). `None`
 /// for the ledger's own finalization method.
 pub(crate) fn entry_for(
@@ -278,36 +395,41 @@ pub(crate) fn entry_for(
     };
     let schema: Value =
         simd_json::serde::from_owned_value(declaration.args.clone()).unwrap_or_default();
+    let returns_schema: Value = declaration
+        .returns
+        .clone()
+        .and_then(|returns| simd_json::serde::from_owned_value(returns).ok())
+        .unwrap_or_default();
     let mut lines = vec![format!("plugin: {plugin}"), format!("method: {method}")];
-    for field in op_state_store::schema_projection::described_fields(&schema, &audited) {
-        let label = if field.description.is_empty() {
-            field.path
-        } else {
-            format!("{} ({})", field.path, field.description)
-        };
-        let mut value = field.value;
-        if value.len() > 512 {
-            let mut cut = 512;
-            while !value.is_char_boundary(cut) {
-                cut -= 1;
-            }
-            value.truncate(cut);
-            value.push('…');
-        }
-        lines.push(format!("{label}: {value}"));
+    lines.extend(described_lines(&schema, &audited, "", 512));
+    // The whole tool use, for the session's vectors: complete inputs, then
+    // what the call returned, under the same sealed-schema privacy filter.
+    // A read of the ledger returns this record; embedding it again would only
+    // echo the ledger into itself.
+    let mut tool_use = vec![format!("plugin: {plugin}"), format!("method: {method}")];
+    tool_use.extend(described_lines(
+        &schema,
+        &without_credentials(audited.clone()),
+        "",
+        MAX_TOOL_USE_BYTES,
+    ));
+    if !matches!(plugin, "snowball" | "livelog") {
+        tool_use.extend(described_lines(
+            &returns_schema,
+            &without_credentials(result.clone()),
+            "result ",
+            MAX_TOOL_USE_BYTES,
+        ));
     }
+    let tool_use = bounded(redact_text(&tool_use.join("\n")), MAX_TOOL_USE_BYTES);
     let entry = json!({
         "at": chrono::Utc::now().to_rfc3339(),
         "session_id": caller.session_id, "actor_id": caller.principal_id,
         "plugin_id": plugin, "method": method, "subid": declaration.subid,
         "operation_id": receipt.operation_id, "event_hash": receipt.event_hash,
         "terminal_event_hash": receipt.terminal_event_hash, "text": lines.join("\n"),
+        "tool_use": tool_use,
     });
-    let returns_schema: Value = declaration
-        .returns
-        .clone()
-        .and_then(|returns| simd_json::serde::from_owned_value(returns).ok())
-        .unwrap_or_default();
     Some(SledEntry {
         session: caller.session_id.clone(),
         method: method.to_owned(),
@@ -493,6 +615,7 @@ async fn record_personal(runtime: &Runtime, staged: SledEntry) -> anyhow::Result
         .as_object_mut()
         .context("ledger entry is not an object")?;
     fields.remove("text");
+    fields.remove("tool_use");
     fields.insert(
         "args".into(),
         op_state_store::schema_projection::omit_secrets(&args_schema, &args),
@@ -575,31 +698,37 @@ pub(crate) async fn dispatch(
             entries.push(entry);
         }
     }
-    let points = entries
-        .iter()
-        .map(|entry| {
-            let field = |name: &str| entry[name].as_str().unwrap_or_default().to_owned();
-            let mut payload = serde_json::Map::new();
-            for name in [
-                "session_id",
-                "actor_id",
-                "plugin_id",
-                "method",
-                "subid",
-                "operation_id",
-                "terminal_event_hash",
-                "at",
-                "chain_id",
-            ] {
-                payload.insert(name.into(), field(name).into());
-            }
-            op_cognitive::chain_vectors::LedgerPoint {
-                event_hash: field("event_hash"),
-                text: field("text"),
-                payload,
-            }
-        })
-        .collect::<Vec<_>>();
+    let points = tokio::task::spawn_blocking(move || {
+        let secrets = SecretGuard::new();
+        let guard = RecordGuard::new(&secrets);
+            entries
+            .iter()
+            .map(|entry| {
+                let field = |name: &str| entry[name].as_str().unwrap_or_default().to_owned();
+                let mut payload = serde_json::Map::new();
+                for name in [
+                    "session_id",
+                    "actor_id",
+                    "plugin_id",
+                    "method",
+                    "subid",
+                    "operation_id",
+                    "terminal_event_hash",
+                    "at",
+                    "chain_id",
+                ] {
+                    payload.insert(name.into(), field(name).into());
+                }
+                op_cognitive::chain_vectors::LedgerPoint {
+                    event_hash: field("event_hash"),
+                    text: embedding_text(entry, &guard),
+                    payload,
+                }
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .map_err(|error| RuntimeError::unknown(error.into()))?;
     let (model, collection, ids) = op_cognitive::chain_vectors::upsert_session_ledger(
         ctx.runtime.identity_store().as_ref(),
         &points,
@@ -733,5 +862,33 @@ mod tracker_boundary_tests {
             &record(ExecutionStatus::Completed, Some("t")),
             &entry
         ));
+    }
+}
+
+#[cfg(test)]
+mod tool_use_tests {
+    use super::*;
+
+    #[test]
+    fn free_text_keeps_content_and_withholds_credentials() {
+        let hash = "7260518bdaa3b50cc7e2d16118885c8ed9491b156e48e03d37bc9795115271be";
+        let text = format!(
+            "path /var/lib/qdrant sha {hash}\nDB_PASSWORD=hunter2\nOTHER=aB3dE5fG7hJ9kL1mN3pQ5rS7\nAuthorization: Bearer abc"
+        );
+        let out = redact_text(&text);
+        assert!(out.contains("/var/lib/qdrant") && out.contains(hash));
+        for secret in ["hunter2", "aB3dE5fG7hJ9kL1mN3pQ5rS7", "Bearer abc"] {
+            assert!(!out.contains(secret), "{secret} survived: {out}");
+        }
+    }
+
+    #[test]
+    fn identity_anchors_never_reach_tool_use() {
+        let value = without_credentials(
+            json!({"identity": {"genesis": "g-value", "session_id": "s"}, "api_key": "k-value"}),
+        );
+        assert_eq!(value["identity"]["genesis"], REDACTED);
+        assert_eq!(value["api_key"], REDACTED);
+        assert_eq!(value["identity"]["session_id"], "s");
     }
 }
