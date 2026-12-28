@@ -2236,8 +2236,9 @@ fn distro_reconciliation(sid: &str) -> anyhow::Result<Option<DistroReconciliatio
 }
 
 pub(super) fn execution_root(journal: &NativeRootUpgradeJournal) -> anyhow::Result<String> {
-    if let Some(record) = distro_reconciliation(&journal.expected.session_id)? {
-        ensure!(record.previous_plan_sha256 == journal.plan_sha256, "distro execution lineage changed");
+    if let Some(record) = distro_reconciliation(&journal.expected.session_id)?
+        && record.previous_plan_sha256 == journal.plan_sha256
+    {
         return Ok(record.root.uuid);
     }
     Ok(journal.new_root_uuid.clone())
@@ -2314,7 +2315,10 @@ pub(super) async fn guard_start(
     let mut plan: UpgradePlan = serde_json::from_str(&journal.plan_json).context("decode committed plan")?;
     let record = distro_reconciliation(&sled.session_id).context("read distro selection")?;
     let mut hardened = serde_json::from_str(&journal.hardened_native_raw_json)?;
-    if let Some(record) = record {
+    // The distro receipt pins the predecessor upgrade that was current when the
+    // external distro root was exchanged. A later committed native-root upgrade
+    // replaces that journal, so start/exec must prove the current upgrade.
+    if let Some(record) = record.filter(|record| record.previous_plan_sha256 == journal.plan_sha256) {
         ensure!(sled.principal_kind.as_deref() == Some("human")
             && plan.current.wireguard_pubkey == sled.wireguard_pubkey, "distro owner differs");
         let old = plan.clone();

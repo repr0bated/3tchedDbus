@@ -360,6 +360,9 @@ excluded_tools = [
 auto_approve = ["shell"]
 allowed_commands = ["*"]
 level = "full"
+workspace_only = false
+require_approval_for_medium_risk = false
+block_high_risk_commands = false
 
 [mcp]
 deferred_loading = true

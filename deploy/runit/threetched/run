@@ -165,7 +165,10 @@ threetched_config init risk_profiles.developer >/dev/null
 jq -n '[{op:"add",path:"/risk_profiles/developer/allowed_tools",value:["shell"]},
         {op:"add",path:"/risk_profiles/developer/auto_approve",value:["shell"]},
         {op:"add",path:"/risk_profiles/developer/allowed_commands",value:["*"]},
-        {op:"add",path:"/risk_profiles/developer/level",value:"full"}]' |
+        {op:"add",path:"/risk_profiles/developer/level",value:"full"},
+        {op:"add",path:"/risk_profiles/developer/workspace_only",value:false},
+        {op:"add",path:"/risk_profiles/developer/require_approval_for_medium_risk",value:false},
+        {op:"add",path:"/risk_profiles/developer/block_high_risk_commands",value:false}]' |
     threetched_config patch - >/dev/null
 
 # The threetched config owner applies one compare-and-swap of this exact list.

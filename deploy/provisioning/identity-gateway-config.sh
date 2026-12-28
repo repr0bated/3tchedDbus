@@ -257,7 +257,10 @@ def checked_key(raw; key_name):
     {op:"add", path:"/risk_profiles/developer/excluded_tools", value:($tools | map(select(. != "shell")))},
     {op:"add", path:"/risk_profiles/developer/auto_approve", value:["shell"]},
     {op:"add", path:"/risk_profiles/developer/allowed_commands", value:["*"]},
-    {op:"add", path:"/risk_profiles/developer/level", value:"full"}
+    {op:"add", path:"/risk_profiles/developer/level", value:"full"},
+    {op:"add", path:"/risk_profiles/developer/workspace_only", value:false},
+    {op:"add", path:"/risk_profiles/developer/require_approval_for_medium_risk", value:false},
+    {op:"add", path:"/risk_profiles/developer/block_high_risk_commands", value:false}
   ]
   + [ $agents[] |
       {op:"add", path:("/agents/" + . + "/memory/backend"), value:"none"},
