@@ -41,11 +41,16 @@ async fn call(ctx: &BackendContext<'_>, plugin: &str, method: &str, args: Value)
     Ok(completed.result)
 }
 
-async fn judge(ctx: &BackendContext<'_>, mut state: Value, questions: &Value) -> Result<Value> {
+fn judgment_request(mut state: Value, questions: &Value) -> Result<Value> {
     state["design"] = Value::String(DESIGN.into());
     ensure!(questions.as_object().is_some_and(|q| !q.is_empty()), "canvas questions not configured");
     let request = json!({"state":state, "questions":questions});
     ensure!(serde_json::to_vec(&request)?.len() <= MAX_JUDGMENT_STATE_BYTES, "canvas judgment exceeds limit");
+    Ok(request)
+}
+
+async fn judge(ctx: &BackendContext<'_>, state: Value, questions: &Value) -> Result<Value> {
+    let request = judgment_request(state, questions)?;
     let mut reply = call(ctx, "jev", "judge", request).await?;
     Ok(reply["answers"].take())
 }
@@ -80,7 +85,7 @@ fn outline(text: &str) -> String {
 }
 
 impl Search {
-    pub(crate) async fn load(ctx: &BackendContext<'_>, validator: &ChatCanvasValidator, query: &str, semantic: bool) -> Self {
+    fn sealed(validator: &ChatCanvasValidator) -> Self {
         let mut search = Self {
             questions: crate::jev::canvas_questions().unwrap_or_default(),
             complete: true,
@@ -90,8 +95,13 @@ impl Search {
             let fields = component.props_schema["properties"].as_object().into_iter().flat_map(|o| o.keys()).map(String::as_str).collect::<Vec<_>>().join(",");
             search.hits.push(Hit { name: component.name.clone(), text: format!("{} ({fields})", component.description), kind: "sealed".into(), id: None, score: 0.0 });
         }
+        search
+    }
+
+    pub(crate) async fn load(ctx: &BackendContext<'_>, validator: &ChatCanvasValidator, query: &str, semantic: bool) -> Self {
+        let mut search = Self::sealed(validator);
         for active in [true, false] {
-            if let Err(error) = search.gallery(ctx, active).await {
+            if let Err(error) = search.gallery(active, |method, args| call(ctx, "json_render", method, args)).await {
                 tracing::warn!(active, %error, "canvas discovery incomplete; no automatic creation");
                 search.complete = false;
             }
@@ -160,13 +170,14 @@ impl Search {
         search
     }
 
-    async fn gallery(&mut self, ctx: &BackendContext<'_>, active: bool) -> Result<()> {
+    async fn gallery<F>(&mut self, active: bool, read: impl Fn(&'static str, Value) -> F) -> Result<()>
+    where F: Future<Output = Result<Value>> {
         let (method, rows, key, kind) = if active { ("list_catalog", "entries", "entry_id", "active") }
             else { ("list_candidates", "candidates", "candidate_id", "candidate") };
         let mut args = json!({"limit":100});
         if active { args["include_retired"] = json!(false); }
         for _ in 0..16 {
-            let page = call(ctx, "json_render", method, args.clone()).await?;
+            let page = read(method, args.clone()).await?;
             for row in page[rows].as_array().context("missing gallery rows")? {
                 if !active && !row["promoted_entry_id"].is_null() { continue; }
                 let Some(description) = row["composite_description"].as_str() else { continue };
@@ -323,6 +334,48 @@ impl Search {
         Ok(value[row]["spec"].take())
     }
 
+    // An explicit chat tool call has no SDK BackendContext. Use the same
+    // mounted actor and captured turn for every read and the judgment. Only
+    // immutable, owner-scoped component IDs can reach the final mutation.
+    pub(crate) async fn review_candidate<F>(
+        validator: &ChatCanvasValidator,
+        args: &Value,
+        invoke: impl Fn(&'static str, &'static str, Value) -> F,
+    ) -> Result<()>
+    where F: Future<Output = Result<Value>> {
+        use op_plugins::state_plugins::json_render::gallery::PromoteInput;
+        let input: PromoteInput = serde_json::from_value(args.clone())?;
+        let reply = invoke("json_render", "get_candidate", json!({"candidate_id":input.candidate_id})).await?;
+        let candidate = &reply["candidate"];
+        ensure!(candidate["candidate_id"] == input.candidate_id && candidate["promoted_entry_id"].is_null(),
+            "candidate unavailable or already published");
+        let definition = &candidate["spec"];
+        validate_definition(validator, definition)?;
+        let mut search = Self::sealed(validator);
+        for active in [true, false] {
+            search.gallery(active, |method, args| invoke("json_render", method, args)).await?;
+        }
+        search.review(&input.candidate_id, definition, |request| invoke("jev", "judge", request)).await
+    }
+
+    async fn review<F>(&self, id: &str, definition: &Value, ask: impl FnOnce(Value) -> F) -> Result<()>
+    where F: Future<Output = Result<Value>> {
+        const REQUIRED: [&str; 5] = ["faithful", "reusable", "private", "distinct", "consistent"];
+        let questions = &self.questions["canvas_publish"];
+        ensure!(self.complete && REQUIRED.iter().all(|&key| questions[key]["type"] == "noul"),
+            "publication review unavailable");
+        let existing: Vec<_> = self.hits.iter()
+            .filter(|h| matches!(h.kind.as_str(), "active" | "sealed" | "candidate") && h.id.as_deref() != Some(id))
+            .map(|h| (&h.name, &h.text)).collect();
+        let request = judgment_request(json!({"definition":definition,"existing":existing}), questions)?;
+        let reply = ask(request).await?;
+        for key in REQUIRED {
+            ensure!(reply["answers"][key]["noul"].as_f64().is_some_and(|p| p > YES_ABOVE && p <= 1.0),
+                "component remains private: {key} did not pass");
+        }
+        Ok(())
+    }
+
     pub(super) async fn publish(&self, ctx: &BackendContext<'_>, definition: &Value, native: bool) -> Result<()> {
         let saved = call(ctx, "json_render", "save_candidate", json!({
             "name":definition["name"], "description":definition["description"], "spec":definition,
@@ -332,20 +385,13 @@ impl Search {
         ensure!(candidate["spec"] == *definition, "saved component differs");
         let id = candidate["candidate_id"].as_str().context("missing saved candidate id")?;
         tracing::info!(operation_id = %ctx.operation_id, candidate = id, "canvas component saved");
-        let existing: Vec<_> = self.hits.iter().filter(|h| h.kind == "active" || h.kind == "sealed" || h.kind == "candidate")
-            .take(16).map(|h| json!([h.name,h.text])).collect();
-        let answers = judge(ctx, json!({"definition":definition,"existing":existing}), &self.questions["canvas_publish"]).await?;
-        for key in ["faithful", "reusable", "private", "distinct", "consistent"] {
-            if !answers[key]["noul"].as_f64().is_some_and(|p| p > YES_ABOVE && p <= 1.0) {
-                tracing::info!(candidate = id, key, "component remains private");
-                return Ok(());
-            }
-        }
+        self.review(id, definition, |request| call(ctx, "jev", "judge", request)).await?;
         if native && let Err(error) = request_native(ctx, definition).await {
             tracing::warn!(candidate = id, %error, "native implementation not confirmed");
         }
         let promoted = call(ctx, "json_render", "promote_candidate", json!({"candidate_id":id})).await?;
-        ensure!(promoted["entry"]["status"] == "active" && promoted["entry"]["spec"] == *definition, "publication not confirmed");
+        ensure!(promoted["entry"]["status"] == "active" && promoted["entry"]["from_candidate_id"] == id
+            && promoted["entry"]["spec"] == *definition, "publication not confirmed");
         tracing::info!(operation_id = %ctx.operation_id, candidate = id, entry = %promoted["entry"]["entry_id"], "canvas component published");
         Ok(())
     }

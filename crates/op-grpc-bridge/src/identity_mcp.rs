@@ -469,6 +469,7 @@ const USER_LISTED: &[(&str, &str)] = &[
     ("json_render", "list_components"),
     ("json_render", "get_component_schema"),
     ("json_render", "build_prompt_surface"),
+    ("json_render", "promote_candidate"),
     ("jev", "judge"),
 ];
 const FIND_TOOL: &str = "find_methods";
@@ -483,6 +484,9 @@ fn tool_guidance(plugin: &str, method: &str) -> Option<&'static str> {
         (op_plugins::state_plugins::tls::PLUGIN_NAME, op_plugins::state_plugins::tls::GET_PROFILE) =>
             Some("Read the server TLS configuration. It cannot establish whether a browser is connected or a desktop is visible."),
         ("identity_sled", "get_own_identity") => Some(OWN_IDENTITY_GUIDANCE),
+        ("json_render", "promote_candidate") => Some(
+            "Publish an existing reusable component, never a drawing. Requires five passing checks and separate approval for this exact candidate. A refusal does not imply a missing grant. For new elements, draw the new type with scalar props now; chat handles creation. Never ask for specs or claim publication without a receipt."
+        ),
         ("identity_sled", "get_own_desktop_access" | "get_own_desktop_resources") => Some(NATIVE_DESKTOP_GUIDANCE),
         _ => None,
     }
@@ -677,7 +681,7 @@ pub(crate) fn excluded(plugin: &str, method: &str) -> bool {
         || (plugin == tls::PLUGIN_NAME && matches!(method, tls::LOGIN | tls::GET_CONNECTION))
         || crate::ui_decision::is_decision(plugin, method)
         || (plugin == "project" && method == "select_context")
-        || (plugin == "json_render" && matches!(method, "promote_candidate" | "set_generator_context" | "get_generator_context"))
+        || (plugin == "json_render" && matches!(method, "set_generator_context" | "get_generator_context"))
         || (plugin == "chat_sdk"
             && (method == op_plugins::state_plugins::chat_sdk::TURN_METHOD
                 || method == op_plugins::state_plugins::chat_sdk::CLEAR_MEMORY_METHOD))
@@ -779,6 +783,17 @@ async fn tools_call(
             Err(_) => return Ok(tool_error("judgment unavailable")),
         }
     }
+    let promoting = plugin == "json_render" && method == "promote_candidate";
+    if promoting {
+        if review_promotion(runtime, caller, &turn, &arguments).await.is_err() {
+            record_refusal(runtime, caller, &plugin, &method).await;
+            return Ok(tool_error("Publication refused. Only an unpublished reusable component passing all five checks can be promoted. Keep drawing with its validated expansion."));
+        }
+        if let Err(reason) = requester_turn(runtime, scope, &turn).await {
+            record_refusal(runtime, caller, &plugin, &method).await;
+            return Ok(tool_error(reason));
+        }
+    }
     match runtime
         .call_mounted(caller.clone(), &plugin, &method, arguments, turn)
         .await
@@ -793,6 +808,13 @@ async fn tools_call(
             };
             let output = if plugin == "identity_sled" && method == "get_own_identity" {
                 chat_identity(&completed.result)
+            } else if promoting {
+                // Neither the promoting identity nor the definition belongs in chat history.
+                let entry = &completed.result["entry"];
+                json!({"entry": {
+                    "entry_id": entry["entry_id"], "from_candidate_id": entry["from_candidate_id"],
+                    "name": entry["name"], "status": entry["status"],
+                }})
             } else {
                 completed.result
             };
@@ -827,8 +849,27 @@ async fn tools_call(
         Err(error) if error.is_pending_confirmation() => Ok(tool_error(&format!(
             "{error}; not executed; the user decides in the confirmation shell"
         ))),
+        Err(_) if promoting => Ok(tool_error("Publication not confirmed. The method is granted but requires separate approval for this exact candidate. Do not retry or request credentials.")),
         Err(_) => Ok(tool_error("method admission refused")),
     }
+}
+
+async fn review_promotion(
+    runtime: &Runtime,
+    caller: &VerifiedCaller,
+    turn: &forma::ToolTurn,
+    arguments: &Value,
+) -> Result<()> {
+    use op_plugins::state_plugins::json_render::chat_canvas::ChatCanvasValidator;
+    let renderer = crate::catalog::Catalog::sealed_plugin(runtime.catalog_dir(), "json_render")?;
+    let validator = ChatCanvasValidator::from_pinned_schema_json(
+        renderer.sealed_schema_json.as_deref().context("missing canvas schema")?,
+    )?;
+    crate::chat_components::Search::review_candidate(&validator, arguments, |plugin, method, args| async move {
+        let completed = runtime.call_mounted(caller.clone(), plugin, method, args, turn.clone()).await?;
+        completed.receipt.validate_attribution(plugin, method)?;
+        Ok(completed.result)
+    }).await
 }
 
 /// The exec the agent's shell tool runs through: the identity's own guest,
