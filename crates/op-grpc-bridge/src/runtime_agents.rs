@@ -4229,7 +4229,7 @@ impl<'a> AgentController<'a> {
                                     }
                                     let draft = ActivityDraft {
                                         workstack_id: Some(updated_workstack.workstack_id.clone()),
-                                        message_id: Some(parent.message_id.clone()),
+                                        message_id: Some(message.message_id.clone()),
                                         detail: json!({"target_agent_id": target, "action": "ask"}),
                                         ..ActivityDraft::default()
                                     };
