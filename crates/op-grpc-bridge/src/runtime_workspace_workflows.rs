@@ -4779,8 +4779,8 @@ impl Workflows {
             );
             return Ok(());
         }
-        let og::ObjectBinding::Operation { method, .. }
-        | og::ObjectBinding::AgentRecord { method, .. } = binding
+        let (og::ObjectBinding::Operation { method, .. }
+        | og::ObjectBinding::AgentRecord { method, .. }) = binding
         else {
             bail!("unsupported workflow node binding");
         };

@@ -112,7 +112,6 @@ pub(crate) mod runtime_bootstrap;
 pub(crate) mod runtime_catalog;
 #[path = "runtime_chat.rs"]
 pub(crate) mod runtime_chat;
-#[path = "runtime_cognitive.rs"]
 pub(crate) mod runtime_agents;
 pub(crate) mod runtime_cognitive;
 #[path = "runtime_creation.rs"]
