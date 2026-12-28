@@ -101,6 +101,7 @@ fn allowed_record_kind(domain: &str, kind: &str) -> bool {
                 | "checkpoint"
                 | "step_recording"
                 | "step_watch"
+                | "step_progress"
                 | "step_hidden"
                 | "step_failure"
                 | "improve_attempts"

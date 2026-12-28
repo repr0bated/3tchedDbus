@@ -13,6 +13,7 @@ pub mod dynamic;
 pub mod execution_plan;
 pub mod generator;
 mod historical_sources;
+pub mod improvement;
 pub mod inference;
 pub mod judgment;
 pub mod object_graph;

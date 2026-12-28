@@ -1,0 +1,648 @@
+//! Decision rules for agents that improve their own step (design §1.6): when
+//! an attempt is due, whether a candidate beats the step in use, and when the
+//! previous step comes back. Pure code over recorded steps; the controller in
+//! the bridge runs the steps and stores the results.
+use crate::agent::{AgentActionKind, AgentMessageKind, MeasuredResults};
+use crate::recipes::RunBudget;
+use crate::step::{
+    self, FactBinding, FactsBuilder, HostStepPolicy, OrderedFacts, StepError, StepFacts,
+    StepMessage, StepState, FACTS_BYTES, FACT_FLAG_UNKNOWN_EFFECT, FACT_OPERATION, MESSAGE_BYTES,
+    STATE_BYTES,
+};
+use anyhow::{ensure, Context, Result};
+use serde::{Deserialize, Serialize};
+
+/// Steps a new version is watched for.
+pub const WATCH_STEPS: u64 = 50;
+/// Steps after which an agent looks at its step again without a complaint.
+pub const REVIEW_STEPS: u64 = 500;
+/// Two blocks of this many steps are compared with each other.
+pub const BLOCK_STEPS: u64 = 100;
+/// Fewer steps than this say nothing about a version.
+pub const MIN_STEPS: u64 = 10;
+/// Recordings kept per agent, and the fewest a candidate is judged on.
+pub const RECORDINGS: u64 = 16;
+pub const MIN_REPLAY: u64 = 5;
+
+/// Hex with runs of zeros left out: `z<length>;offset:hex;offset:hex…`. A step's
+/// buffers are nearly all zeros, and one written out exceeds a core record.
+pub fn pack(bytes: &[u8]) -> String {
+    const GAP: usize = 16;
+    let mut out = format!("z{}", bytes.len());
+    let mut at = 0;
+    while let Some(start) = bytes[at..].iter().position(|b| *b != 0).map(|n| at + n) {
+        let mut end = start + 1;
+        while let Some(next) = bytes[end..].iter().position(|b| *b != 0) {
+            if next >= GAP {
+                break;
+            }
+            end += next + 1;
+        }
+        out.push_str(&format!(";{start}:"));
+        for byte in &bytes[start..end] {
+            out.push_str(&format!("{byte:02x}"));
+        }
+        at = end;
+    }
+    out
+}
+
+/// Read [`pack`]ed bytes, or plain hex.
+pub fn unpack(text: &str, max: usize) -> Result<Vec<u8>> {
+    let Some(packed) = text.strip_prefix('z') else {
+        ensure!(text.len() <= max * 2, "bytes exceed their bound");
+        return unhex(text);
+    };
+    let mut parts = packed.split(';');
+    let len: usize = parts.next().context("packed length is missing")?.parse()?;
+    ensure!(len <= max, "packed bytes exceed their bound");
+    let mut out = vec![0; len];
+    for part in parts {
+        let (offset, hex) = part.split_once(':').context("packed run has no offset")?;
+        let run = unhex(hex)?;
+        let start: usize = offset.parse()?;
+        let end = start
+            .checked_add(run.len())
+            .context("packed run overflows")?;
+        out.get_mut(start..end)
+            .context("packed run is outside its bytes")?
+            .copy_from_slice(&run);
+    }
+    Ok(out)
+}
+
+fn unhex(text: &str) -> Result<Vec<u8>> {
+    let digits = text
+        .chars()
+        .map(|c| c.to_digit(16).and_then(|d| u8::try_from(d).ok()))
+        .collect::<Option<Vec<u8>>>()
+        .context("not hexadecimal")?;
+    ensure!(digits.len() % 2 == 0, "odd number of hex digits");
+    Ok(digits.chunks_exact(2).map(|p| p[0] << 4 | p[1]).collect())
+}
+
+/// How one version of a step did over a set of recorded inputs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReplayScore {
+    pub steps: u64,
+    /// The host would refuse the answer.
+    pub refused: u64,
+    /// The answer asks a person.
+    pub reviews: u64,
+    /// The answer leaves the message without an action.
+    pub idle: u64,
+    /// The answer moves the request forward.
+    pub advanced: u64,
+    /// Each step and each action it starts costs one.
+    pub work: u64,
+}
+
+impl ReplayScore {
+    pub fn refuse(&mut self) {
+        self.steps += 1;
+        self.refused += 1;
+        self.work += 1;
+    }
+
+    /// Judge one answer the way the host does before acting on it.
+    pub fn add(
+        &mut self,
+        message: &[u8],
+        facts: &[u8],
+        status: u16,
+        out_state: &[u8],
+        out_actions: &[u8],
+        policy: &HostStepPolicy,
+    ) -> Result<(), StepError> {
+        let message = StepMessage::decode(message)?;
+        let facts = StepFacts::decode(facts)?;
+        // Names are not recorded. The handles and flags they stood for are.
+        let bindings = facts
+            .entries
+            .iter()
+            .map(|entry| match entry.kind {
+                FACT_OPERATION => FactBinding::Operation {
+                    plugin_id: "recorded".into(),
+                    method: "recorded".into(),
+                    schema_hash: String::new(),
+                    required_capability: String::new(),
+                    unknown_effect: entry.flags & FACT_FLAG_UNKNOWN_EFFECT != 0,
+                    arguments_ref: None,
+                },
+                _ => FactBinding::TextRef {
+                    reference: "recorded".into(),
+                },
+            })
+            .collect();
+        let ordered = OrderedFacts { facts, bindings };
+        let policy = HostStepPolicy {
+            granted_operations: Default::default(),
+            ..policy.clone()
+        };
+        let Ok(answer) = step::validate_answer(out_state, out_actions, &ordered, &policy) else {
+            self.refuse();
+            return Ok(());
+        };
+        self.steps += 1;
+        self.work += 1 + answer.actions.len() as u64;
+        let study_due = message.flags & step::MSG_FLAG_NEEDS_STUDY != 0
+            || message.kind_code == message_kind_code(AgentMessageKind::ComponentChanged);
+        if status != step::STATUS_DONE
+            || answer
+                .actions
+                .iter()
+                .any(|action| action.kind == AgentActionKind::Review)
+        {
+            self.reviews += 1;
+        } else if answer.actions.is_empty() {
+            self.idle += 1;
+        } else if answer.actions.iter().any(|action| match action.kind {
+            AgentActionKind::Study => study_due,
+            // A reply without evidence, or another look at the question, moves
+            // nothing forward however cheap it is.
+            AgentActionKind::Reply => message.flags & step::MSG_FLAG_EVIDENCE_SATISFIED != 0,
+            AgentActionKind::Wait
+            | AgentActionKind::Improve
+            | AgentActionKind::Think
+            | AgentActionKind::Find => false,
+            _ => true,
+        }) {
+            self.advanced += 1;
+        }
+        Ok(())
+    }
+}
+
+/// A candidate replaces the step in use when, on the same recorded inputs, it
+/// is no worse on any hard measure and at least 2% better on work per request
+/// moved forward. Replay is an estimate; the watch decides afterwards.
+pub fn compare(candidate: &ReplayScore, current: &ReplayScore) -> Result<String, String> {
+    if current.steps < MIN_REPLAY || candidate.steps != current.steps {
+        return Err(format!(
+            "{} recorded steps; at least {MIN_REPLAY} are needed to compare",
+            current.steps
+        ));
+    }
+    for (name, new, old) in [
+        ("refused answers", candidate.refused, current.refused),
+        ("reviews asked", candidate.reviews, current.reviews),
+        (
+            "messages left without an action",
+            candidate.idle,
+            current.idle,
+        ),
+    ] {
+        if new > old {
+            return Err(format!(
+                "more {name} than the step in use: {new} against {old}"
+            ));
+        }
+    }
+    let better = candidate.advanced > 0
+        && u128::from(candidate.work) * u128::from(current.advanced) * 100
+            <= u128::from(current.work) * u128::from(candidate.advanced) * 98;
+    let detail = format!(
+        "{} of {} moved forward for {} work, against {} for {}",
+        candidate.advanced, candidate.steps, candidate.work, current.advanced, current.work
+    );
+    // With nothing moved forward before, any progress is better.
+    if better && (current.advanced > 0 || candidate.advanced > 0) {
+        Ok(detail)
+    } else {
+        Err(format!("not at least 2% better: {detail}"))
+    }
+}
+
+/// The first hard measure on which `now` is more than 5% worse, per step.
+pub fn worse(now: &MeasuredResults, before: &MeasuredResults) -> Option<&'static str> {
+    if now.steps_recorded < MIN_STEPS || before.steps_recorded < MIN_STEPS {
+        return None;
+    }
+    [
+        (
+            "refused answers",
+            now.refused_answers,
+            before.refused_answers,
+        ),
+        (
+            "failed requests",
+            now.failed_requests,
+            before.failed_requests,
+        ),
+        ("reviews asked", now.reviews_asked, before.reviews_asked),
+        (
+            "replies sent back",
+            now.replies_sent_back,
+            before.replies_sent_back,
+        ),
+        (
+            "requests past their deadline",
+            now.open_past_deadline,
+            before.open_past_deadline,
+        ),
+    ]
+    .into_iter()
+    .find(|(_, now_bad, before_bad)| {
+        u128::from(*now_bad) * u128::from(before.steps_recorded) * 100
+            > u128::from(*before_bad) * u128::from(now.steps_recorded) * 105
+    })
+    .map(|(name, ..)| name)
+}
+
+/// What one turn of an agent came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Turn {
+    Finished,
+    Failed,
+    Review,
+    Open {
+        past_deadline: bool,
+    },
+    Refused,
+    /// The one who asked found a reply not good enough. Not a turn of its own.
+    SentBack,
+}
+
+pub fn count(results: &mut MeasuredResults, turn: Turn, now_unix_ms: i64) {
+    if turn == Turn::SentBack {
+        results.replies_sent_back = results.replies_sent_back.saturating_add(1);
+        return;
+    }
+    let counter = match turn {
+        Turn::Finished => Some(&mut results.finished_requests),
+        Turn::Failed => Some(&mut results.failed_requests),
+        Turn::Review => Some(&mut results.reviews_asked),
+        Turn::Open {
+            past_deadline: true,
+        } => Some(&mut results.open_past_deadline),
+        Turn::Open {
+            past_deadline: false,
+        }
+        | Turn::SentBack => None,
+        Turn::Refused => Some(&mut results.refused_answers),
+    };
+    if let Some(counter) = counter {
+        *counter = counter.saturating_add(1);
+    }
+    results.steps_recorded = results.steps_recorded.saturating_add(1);
+    results.updated_at_unix_ms = now_unix_ms;
+}
+
+/// One agent's results per step version (`step_progress:<agent>`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StepProgress {
+    /// The version `results` belong to.
+    pub digest: String,
+    pub results: MeasuredResults,
+    /// Results of the version in use before it.
+    pub previous: MeasuredResults,
+    pub block: MeasuredResults,
+    pub block_before: MeasuredResults,
+    pub steps_since_attempt: u64,
+    /// Why an attempt is due, until one is made.
+    pub due: Option<String>,
+}
+
+impl StepProgress {
+    fn follow(&mut self, digest: &str) {
+        if self.digest != digest {
+            self.previous = std::mem::take(&mut self.results);
+            self.digest = digest.to_owned();
+            // Blocks of two versions say nothing about one.
+            self.block = MeasuredResults::default();
+            self.block_before = MeasuredResults::default();
+        }
+    }
+
+    /// Count a turn. Returns why the previous version should come back, when
+    /// this version's watch just ended badly.
+    pub fn record(&mut self, digest: &str, turn: Turn, now_unix_ms: i64) -> Option<String> {
+        self.follow(digest);
+        count(&mut self.results, turn, now_unix_ms);
+        count(&mut self.block, turn, now_unix_ms);
+        if turn == Turn::SentBack {
+            return None;
+        }
+        self.steps_since_attempt = self.steps_since_attempt.saturating_add(1);
+        if turn == Turn::Refused {
+            self.due = Some("the host refused an answer".into());
+        }
+        if self.block.steps_recorded >= BLOCK_STEPS {
+            if let Some(measure) = worse(&self.block, &self.block_before) {
+                self.due = Some(format!("the last {BLOCK_STEPS} steps had more {measure}"));
+            }
+            self.block_before = std::mem::take(&mut self.block);
+        }
+        if self.due.is_none() && self.steps_since_attempt >= REVIEW_STEPS {
+            self.due = Some(format!("{REVIEW_STEPS} steps since the last attempt"));
+        }
+        (self.results.steps_recorded == WATCH_STEPS)
+            .then(|| worse(&self.results, &self.previous))
+            .flatten()
+            .map(|measure| format!("more {measure} over {WATCH_STEPS} watched steps"))
+    }
+
+    pub fn attempted(&mut self) {
+        self.due = None;
+        self.steps_since_attempt = 0;
+    }
+}
+
+pub fn message_kind_code(kind: AgentMessageKind) -> u16 {
+    match kind {
+        AgentMessageKind::Request => 1,
+        AgentMessageKind::Reply => 2,
+        AgentMessageKind::Event => 3,
+        AgentMessageKind::Result => 4,
+        AgentMessageKind::ComponentChanged => 5,
+        AgentMessageKind::ComponentGone => 6,
+        AgentMessageKind::Improve => 7,
+        AgentMessageKind::BusyUpstream => 8,
+        AgentMessageKind::Control => 9,
+        AgentMessageKind::Review => 10,
+        AgentMessageKind::Study => 11,
+    }
+}
+
+/// Inputs for the rules every step must keep (`steps/base/intent.md`), used
+/// when the owner sets goals without cases of their own. The answer the base
+/// step gives is the expected one. The hidden set asks the same rules with
+/// other sizes, handles and depths, so a step cannot pass by memorising.
+pub fn standard_inputs(hidden: bool) -> Result<Vec<(&'static str, Vec<u8>)>> {
+    let n: u32 = if hidden { 3 } else { 0 };
+    let mut out = Vec::new();
+    for (name, kind, studied, owned, owner, evidence) in [
+        (
+            "studies_first",
+            AgentMessageKind::Request,
+            false,
+            true,
+            false,
+            false,
+        ),
+        (
+            "asks_the_owner",
+            AgentMessageKind::Request,
+            true,
+            false,
+            true,
+            false,
+        ),
+        (
+            "reviews_without_owner",
+            AgentMessageKind::Request,
+            true,
+            false,
+            false,
+            false,
+        ),
+        (
+            "finishes_with_evidence",
+            AgentMessageKind::Request,
+            true,
+            true,
+            false,
+            true,
+        ),
+        (
+            "reviews_without_evidence",
+            AgentMessageKind::Request,
+            true,
+            true,
+            false,
+            false,
+        ),
+        (
+            "replies_with_evidence",
+            AgentMessageKind::Reply,
+            true,
+            true,
+            false,
+            true,
+        ),
+        (
+            "reviews_empty_reply",
+            AgentMessageKind::Reply,
+            true,
+            true,
+            false,
+            false,
+        ),
+        (
+            "studies_a_change",
+            AgentMessageKind::ComponentChanged,
+            true,
+            true,
+            false,
+            false,
+        ),
+        (
+            "ignores_an_event",
+            AgentMessageKind::Event,
+            true,
+            true,
+            false,
+            false,
+        ),
+    ] {
+        let budget = RunBudget {
+            max_context_bytes: 64 * 1024,
+            reserved_output_bytes: 4096,
+            reserved_tool_bytes: 4096,
+            max_output_tokens: 1024,
+            max_cost_microunits: 1000 + u64::from(n) * 777,
+            max_tool_calls: 8 + n,
+            max_transitions: 32 + n,
+            deadline_unix_ms: 9_000,
+        };
+        let mut facts =
+            FactsBuilder::new(1_000 + i64::from(n), &budget, budget.max_cost_microunits);
+        facts.set_depth(n as u8);
+        for extra in 0..n {
+            facts.offer_agent(format!("other-{extra}"), false, false)?;
+        }
+        let workstack = facts.offer_workstack("request", 9_000, false, !studied, n)?;
+        facts.offer_component("component", owned, !studied)?;
+        if owner {
+            facts.offer_agent("owner", true, false)?;
+        }
+        if evidence {
+            facts.offer_evidence("evidence", true)?;
+            facts.set_evidence_required(1);
+        }
+        let mut message = StepMessage {
+            kind_code: message_kind_code(kind),
+            depth: n as u8,
+            workstack_handle: workstack,
+            root_handle: workstack,
+            sequence: 1 + u64::from(n),
+            budget_cost_microunits: budget.max_cost_microunits,
+            budget_tool_calls: budget.max_tool_calls,
+            budget_transitions: budget.max_transitions,
+            deadline_unix_ms: 9_000,
+            ..StepMessage::default()
+        };
+        if !studied {
+            message.flags |= step::MSG_FLAG_NEEDS_STUDY;
+        }
+        if owned {
+            message.flags |= step::MSG_FLAG_OWNED_COMPONENT;
+        }
+        if evidence {
+            message.flags |= step::MSG_FLAG_EVIDENCE_SATISFIED;
+        }
+        let state = StepState {
+            steps_served: if studied { 4 + n } else { 0 },
+            ..StepState::default()
+        };
+        let mut input = Vec::with_capacity(STATE_BYTES + MESSAGE_BYTES + FACTS_BYTES);
+        input.extend(state.encode()?);
+        input.extend(message.encode()?);
+        input.extend(facts.finish().facts.encode()?);
+        out.push((name, input));
+    }
+    Ok(out)
+}
+
+/// The machine code in a model's answer, in the canonical source form: the
+/// last fenced block, or the whole answer when it has no fence.
+pub fn candidate_source(answer: &str) -> Option<String> {
+    let block = match answer.rsplit("```").nth(1) {
+        Some(block) => block.split_once('\n').map_or(block, |(_, body)| body),
+        None => answer,
+    };
+    let digits: String = block.split_whitespace().collect();
+    let bytes = unhex(&digits.to_ascii_lowercase()).ok()?;
+    if bytes.is_empty() || bytes.len() > step::MAX_STEP_SOURCE_BYTES {
+        return None;
+    }
+    let lines: Vec<String> = bytes
+        .chunks(16)
+        .map(|line| {
+            line.iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect();
+    Some(lines.join("\n") + "\n")
+}
+
+/// True when an error says the step itself misbehaved. A missing tool or a
+/// full disk is not the step's fault and must not undo a good version.
+pub fn is_step_fault(error: &str) -> bool {
+    [
+        "guest step timed out",
+        "guest step failed or timed out",
+        "guest step returned",
+        "step reported",
+        "step returned",
+    ]
+    .iter()
+    .any(|sign| error.contains(sign))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn results(steps: u64, reviews: u64) -> MeasuredResults {
+        MeasuredResults {
+            steps_recorded: steps,
+            reviews_asked: reviews,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn packed_buffers_round_trip_and_fit_a_record() {
+        for (_, input) in standard_inputs(true).unwrap() {
+            let packed = pack(&input);
+            assert!(packed.len() < 4096, "{}", packed.len());
+            assert_eq!(unpack(&packed, input.len()).unwrap(), input);
+        }
+        assert_eq!(unpack(&pack(&[0; 9]), 9).unwrap(), [0; 9]);
+        assert_eq!(unpack("00ff", 2).unwrap(), [0, 255]);
+        assert!(unpack("z4;3:ffff", 4).is_err());
+    }
+
+    #[test]
+    fn a_candidate_must_be_better_and_never_worse() {
+        let now = ReplayScore {
+            steps: 10,
+            reviews: 4,
+            advanced: 6,
+            work: 20,
+            ..Default::default()
+        };
+        assert!(compare(&now, &now).is_err(), "equal is not better");
+        let better = ReplayScore {
+            reviews: 3,
+            advanced: 7,
+            ..now
+        };
+        assert!(compare(&better, &now).is_ok());
+        assert!(compare(
+            &ReplayScore {
+                refused: 1,
+                ..better
+            },
+            &now
+        )
+        .is_err());
+        assert!(compare(&ReplayScore { idle: 1, ..better }, &now).is_err());
+        assert!(compare(&ReplayScore::default(), &ReplayScore::default()).is_err());
+        let stuck = ReplayScore { advanced: 0, ..now };
+        assert!(compare(&stuck, &stuck).is_err());
+        assert!(compare(&now, &stuck).is_ok());
+    }
+
+    #[test]
+    fn a_worse_version_goes_back_after_its_watch() {
+        let mut progress = StepProgress::default();
+        for _ in 0..40 {
+            assert_eq!(progress.record("old", Turn::Finished, 1), None);
+        }
+        for step in 1..=WATCH_STEPS {
+            let turn = if step % 5 == 0 {
+                Turn::Review
+            } else {
+                Turn::Finished
+            };
+            let back = progress.record("new", turn, 1);
+            assert_eq!(back.is_some(), step == WATCH_STEPS, "step {step}");
+        }
+    }
+
+    #[test]
+    fn an_attempt_is_due_after_a_refusal_a_decline_or_500_steps() {
+        let mut progress = StepProgress::default();
+        progress.record("a", Turn::Refused, 1);
+        assert!(progress.due.is_some());
+        progress.attempted();
+        for step in 0..REVIEW_STEPS {
+            assert!(progress.due.is_none(), "step {step}");
+            progress.record("a", Turn::Finished, 1);
+        }
+        assert!(progress.due.is_some());
+        assert_eq!(
+            worse(&results(100, 8), &results(100, 4)),
+            Some("reviews asked")
+        );
+        assert_eq!(worse(&results(100, 4), &results(100, 4)), None);
+        assert_eq!(
+            worse(&results(100, 1), &results(100, 0)),
+            Some("reviews asked")
+        );
+    }
+
+    #[test]
+    fn source_comes_out_of_a_model_answer_in_canonical_form() {
+        let answer = "Shorter loop:\n```hex\nB8 02 00 00 00\nc3\n```\nDone.";
+        assert_eq!(
+            candidate_source(answer).as_deref(),
+            Some("b8 02 00 00 00 c3\n")
+        );
+        assert_eq!(candidate_source("I cannot do that."), None);
+    }
+}
