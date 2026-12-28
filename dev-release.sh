@@ -200,6 +200,18 @@ reattach_view() {
     echo "$c: reattached opdbus-views"
 }
 
+# A new method or stream can need a capability that $ROOT does not hold yet; its
+# calls are then refused before they run. Say so after the release. This grants
+# nothing: `generate` only writes the script that the approvers sign.
+warn_missing_capabilities() {
+    local tool=/usr/local/libexec/op-dbus/bin/op-grants-materializer report
+    if ! report=$(sudo -n "$tool" generate 2>&1); then
+        echo "warning: could not compare the grants with the new catalog: ${report##*$'\n'}" >&2
+    elif [[ $report != '0 of '* ]]; then
+        printf 'warning: %s\n' "$report" >&2
+    fi
+}
+
 if ((apply)); then
     bindings=$(view_bindings)
     declare -A generations=()
@@ -217,6 +229,7 @@ if ((apply)); then
             ((rc != 0)) || rc=1
         fi
     done <<<"$bindings"
+    ((rc != 0)) || warn_missing_capabilities
     exit "$rc"
 fi
 exec sudo env "${engine_env[@]}" "$engine" dev-release "${args[@]}" "${extra[@]}"
