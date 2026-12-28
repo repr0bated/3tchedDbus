@@ -9,6 +9,17 @@
           "state": {
             "type": "object"
           },
+          "assets": {
+            "type": "object", "minProperties": 1, "maxProperties": 1,
+            "additionalProperties": {
+              "type": "object", "additionalProperties": false,
+              "required": ["type", "format", "data_base64"],
+              "properties": {
+                "type": { "const": "image" }, "format": { "const": "jpg" },
+                "data_base64": { "type": "string", "minLength": 4, "maxLength": 120000 }
+              }
+            }
+          },
           "questions": {
             "type": "object",
             "minProperties": 1,
@@ -19,7 +30,7 @@
               "properties": {
                 "type": { "type": "string", "minLength": 1 },
                 "instructions": { "type": "string", "minLength": 1 },
-                "criteria": { "type": "object" }
+                "criteria": { "type": ["object", "array"] }
               }
             }
           }

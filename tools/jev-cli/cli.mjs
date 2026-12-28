@@ -64,6 +64,14 @@ const COMMANDS = {
       fail("questions must be an object");
     }
     if (Object.keys(request.questions).length === 0) fail("questions must not be empty");
+    const assets = request.assets;
+    if (assets !== undefined) {
+      const image = assets?.['canvas-capture'];
+      if (request.state.screenshot !== 'canvas-capture' || !image || Object.keys(assets).length !== 1 ||
+          image.type !== 'image' || image.format !== 'jpg' || typeof image.data_base64 !== 'string' ||
+          image.data_base64.length > 120000 || !image.data_base64.startsWith('/9j/') ||
+          Buffer.from(image.data_base64, 'base64').toString('base64') !== image.data_base64) fail('invalid canvas JPEG');
+    }
     const key = apiKey();
     let response;
     try {
@@ -73,8 +81,9 @@ const COMMANDS = {
           authorization: `Bearer ${key}`,
           "content-type": "application/json",
           accept: "application/json",
+          ...(assets && { "TypeSafe-Danger-Zone-Images": "true" }),
         },
-        body: JSON.stringify({ model: MODEL, state: request.state, questions: request.questions }),
+        body: JSON.stringify({ model: MODEL, state: request.state, questions: request.questions, assets }),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (error) {

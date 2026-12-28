@@ -40,7 +40,20 @@ pub struct JudgeQuestion {
 #[serde(deny_unknown_fields)]
 pub struct JudgeInput {
     pub state: serde_json::Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assets: Option<std::collections::BTreeMap<String, JudgeImage>>,
     pub questions: std::collections::BTreeMap<String, JudgeQuestion>,
+}
+
+/// Explicit, owner-supplied evaluation capture; never read a path or a URL.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct JudgeImage {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub format: String,
+    #[schemars(length(min = 4, max = 120000))]
+    pub data_base64: String,
 }
 
 /// One answer per question id.

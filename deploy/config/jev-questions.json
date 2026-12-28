@@ -1,0 +1,171 @@
+{
+  "canvas_index": {
+    "current": {
+      "type": "noul",
+      "instructions": "Is `chunk` current according to `design` alone?",
+      "criteria": {
+        "true": "The subject remains in use.",
+        "false": "It depends on a retired subject or stale facts."
+      }
+    },
+    "consistent": {
+      "type": "noul",
+      "instructions": "Does `chunk` agree with the rules in `design`?",
+      "criteria": {
+        "true": "It respects the stated architecture.",
+        "false": "It conflicts with a rule in the note."
+      }
+    },
+    "reusable": {
+      "type": "noul",
+      "instructions": "Does `chunk` teach reusable content or composition?",
+      "criteria": {
+        "true": "It conveys durable subject needs, prop contracts or hierarchy.",
+        "false": "It contains only sample values, filler or capture noise."
+      }
+    }
+  },
+  "canvas_search": {
+    "relevance": {
+      "type": "score",
+      "instructions": "How useful is `{item}` for the intent of `request`, using `design` as the sole product authority?",
+      "criteria": [
+        "Unrelated or stale.",
+        "Shares incidental details only.",
+        "Supplies relevant context.",
+        "Directly helps the intended task.",
+        "Essential to fulfilling this request."
+      ]
+    }
+  },
+  "canvas_reuse": {
+    "fit": {
+      "type": "choice",
+      "instructions": "Which option expresses the missing element in `need` using `design` and `references`? Compare purpose and props, not spelling.",
+      "criteria": {
+        "none_fits": "Every offered option lacks a behavior or information role required by this element."
+      }
+    }
+  },
+  "canvas_publish": {
+    "faithful": {
+      "type": "noul",
+      "instructions": "Does `definition.expansion` implement the stated purpose in `definition.description`?",
+      "criteria": {
+        "true": "The mapped props and components express it.",
+        "false": "The expansion omits or contradicts the stated purpose."
+      }
+    },
+    "reusable": {
+      "type": "noul",
+      "instructions": "Can `definition` serve different requests by changing props?",
+      "criteria": {
+        "true": "The structure works across instances.",
+        "false": "It is tied to one request."
+      }
+    },
+    "private": {
+      "type": "noul",
+      "instructions": "Is `definition` free of personal data?",
+      "criteria": {
+        "true": "Names, description, identifiers and prop declarations are generic.",
+        "false": "It embeds identifying details or private values."
+      }
+    },
+    "distinct": {
+      "type": "noul",
+      "instructions": "Is the purpose of `definition` distinct from `existing`?",
+      "criteria": {
+        "true": "No existing entry supplies the same behavior.",
+        "false": "An existing entry already serves the same purpose."
+      }
+    },
+    "consistent": {
+      "type": "noul",
+      "instructions": "Does `definition` follow the supplied `design`?",
+      "criteria": {
+        "true": "It follows the UI and call-path rules.",
+        "false": "It conflicts with the note."
+      }
+    }
+  },
+  "canvas_quality": {
+    "hierarchy": {
+      "type": "score",
+      "instructions": "How clear is the hierarchy in `spec` and `screenshot`?",
+      "criteria": [
+        "No focal point.",
+        "Competing focal points.",
+        "Basic groups with a weak top level.",
+        "Clear primary task and groups.",
+        "Immediate focus with excellent progressive disclosure."
+      ]
+    },
+    "clarity": {
+      "type": "score",
+      "instructions": "How legible is the UI in `screenshot` given `spec`?",
+      "criteria": [
+        "Unreadable.",
+        "Frequent ambiguity or clipping.",
+        "Mostly readable with friction.",
+        "Readable labels and spacing.",
+        "Exceptionally clear across states."
+      ]
+    },
+    "fit": {
+      "type": "score",
+      "instructions": "How well do `spec` and `screenshot` serve `request` under `design`?",
+      "criteria": [
+        "Different task.",
+        "Major requirements missing.",
+        "Partial workflow.",
+        "All key tasks supported.",
+        "Complete and efficient for this goal."
+      ]
+    },
+    "spacing": {
+      "type": "score",
+      "instructions": "How well does the screenshot use spacing across sections, controls and edges?",
+      "criteria": [
+        "Collisions or clipping.",
+        "Crowded or wasteful.",
+        "Usable with distracting gaps.",
+        "Balanced spacing and density.",
+        "Precise rhythm at every level."
+      ]
+    },
+    "consistency": {
+      "type": "score",
+      "instructions": "Do equivalent elements follow one visual and interaction language?",
+      "criteria": [
+        "Conflicting conventions.",
+        "Frequent inconsistency.",
+        "Some unexplained variations.",
+        "Consistent typography and controls.",
+        "Systematic and cohesive throughout."
+      ]
+    },
+    "accessibility": {
+      "type": "score",
+      "instructions": "Inspect contrast, labels, focus affordances and target sizes in the screenshot and spec.",
+      "criteria": [
+        "Key controls inaccessible.",
+        "Major barriers.",
+        "Minor barriers remain.",
+        "Legible, named and operable controls.",
+        "Excellent clarity and affordances."
+      ]
+    },
+    "usefulness": {
+      "type": "score",
+      "instructions": "Can the user accomplish the request with this spec and visible UI?",
+      "criteria": [
+        "Not useful.",
+        "Little of the requested task.",
+        "Covers the basics only.",
+        "Supports the intended workflow.",
+        "Efficient and comprehensive."
+      ]
+    }
+  }
+}
