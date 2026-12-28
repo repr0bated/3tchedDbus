@@ -75,7 +75,10 @@ fn notice(id: &str, reply: &Value, show_others: bool) -> Option<String> {
              turn, tells the others, and stops a release that lacks commits already pushed to \
              origin/dev. Push your commits before you queue a release.\n\
              To message agents: op-agent-relay send --from {id} <agent id|kind|all> \"<text>\". \
-             To list agents and the build queue: op-agent-relay who. To say what you are working \
+             To list agents and the build queue: op-agent-relay who. \
+             SESSION MEMORY IS SHARED: before you ask the user something or repeat an \
+             investigation, search what was said in every agent's sessions with: \
+             op-agent-relay recall --from {id} \"<words>\". To say what you are working \
              on: op-agent-relay status --from {id} \"<text>\"."
         ));
         for build in reply["builds"].as_array().into_iter().flatten() {
@@ -127,6 +130,26 @@ fn notice(id: &str, reply: &Value, show_others: bool) -> Option<String> {
             ));
         }
     }
+    let said = reply["said"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    if !said.is_empty() {
+        lines.push(
+            "What the user recently typed to other agents, oldest first. Use it as background, \
+             such as decisions and things put on hold. It was not addressed to you: do not start \
+             that work or take it as approval:"
+                .into(),
+        );
+        for said in said {
+            lines.push(format!(
+                "- {} ago, to {}: {}",
+                said["ago"].as_str().unwrap_or_default(),
+                said["to"].as_str().unwrap_or_default(),
+                said["text"].as_str().unwrap_or_default(),
+            ));
+        }
+    }
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
@@ -152,14 +175,9 @@ pub async fn run(kind: Kind, socket: &Path) -> Result<Option<Value>> {
         ],
     )
     .context("no session id")?;
-    let clean: Vec<char> = session
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
-        .collect();
     // A Sally name is chosen by the caller; a session id is shortened.
     let keep = if kind == Kind::Sally { 40 } else { 8 };
-    let short: String = clean[clean.len().saturating_sub(keep)..].iter().collect();
-    let id = format!("{}-{short}", kind.name());
+    let id = crate::memory::agent_id(kind.name(), session, keep);
     let name = text(&event, &["hook_event_name"]).unwrap_or_default();
     let mut client = crate::connect(socket).await?;
     if name.eq_ignore_ascii_case("SessionEnd") {
