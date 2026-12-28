@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -94,6 +94,9 @@ impl ObjectStore {
             && current.source_catalog_generation == snapshot.catalog_generation
             && current.objects == objects
         {
+            if activate {
+                self.prune(&current)?;
+            }
             return Ok(current);
         }
 
@@ -108,8 +111,44 @@ impl ObjectStore {
         let view = self.write_view(body)?;
         if activate {
             self.set_current(&view.view_id)?;
+            self.prune(&view)?;
         }
         Ok(view)
+    }
+
+    /// Remove what a new view made useless. The store is in memory, and every
+    /// release adds a full set of objects. Kept: the current view, the one
+    /// before it, named snapshots, and what a workspace was made from.
+    fn prune(&self, current: &ViewManifest) -> Result<()> {
+        let mut views = BTreeSet::from([current.view_id.clone()]);
+        views.extend(current.parent_view.clone());
+        let mut objects = BTreeSet::new();
+        for name in self.list_snapshots()? {
+            views.insert(self.read_snapshot(&name)?.view_id);
+        }
+        for id in self.list_workspaces()? {
+            let workspace = self.read_workspace(&id)?;
+            views.insert(workspace.base_view);
+            views.extend(workspace.committed_view);
+            objects.extend(workspace.staged_objects.into_values());
+        }
+        for id in &views {
+            // The view before the first prune's oldest one may be gone already.
+            if self.view_path(id).exists() {
+                objects.extend(self.read_view(id)?.objects.into_values());
+            }
+        }
+        for id in self.list_views()? {
+            if !views.contains(&id) {
+                fs::remove_file(self.view_path(&id))?;
+            }
+        }
+        for hash in list_stems(&self.objects_dir(), ".blob")? {
+            if !objects.contains(&hash) {
+                fs::remove_file(self.object_path(&hash))?;
+            }
+        }
+        Ok(())
     }
 
     pub fn create_workspace(
@@ -834,6 +873,34 @@ mod tests {
             value,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_new_view_removes_what_nothing_refers_to() {
+        let directory = tempdir().unwrap();
+        let store = ObjectStore::open(directory.path()).unwrap();
+        let capture = |x: u64| {
+            let snapshot = SourceSnapshot {
+                catalog_hash: format!("catalog-{x}"),
+                catalog_generation: x,
+                objects: BTreeMap::from([("demo".into(), object(serde_json::json!({"x": x})))]),
+            };
+            store.capture_snapshot(snapshot, true).unwrap()
+        };
+        let named = capture(1);
+        store.snapshot("keep", None).unwrap();
+        let edited = capture(2);
+        store.create_workspace(Some("edit"), None).unwrap();
+        let useless = capture(3);
+        let previous = capture(4);
+        let current = capture(5);
+
+        assert!(store.object_for_view(&useless, "demo").is_err());
+        assert!(store.read_view(&useless.view_id).is_err());
+        for view in [&named, &edited, &previous, &current] {
+            store.read_view(&view.view_id).unwrap();
+            store.object_for_view(view, "demo").unwrap();
+        }
     }
 
     #[test]
