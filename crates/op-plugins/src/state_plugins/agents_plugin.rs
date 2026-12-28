@@ -35,6 +35,7 @@ pub const RESULT_READ_CAPABILITY: &str = "cap.software.agents.result.read@v1";
 /// private envelope; individual agent/workstack APIs return structured DTOs.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("x-opdbus-exact-json-schema" = true))]
 pub struct MaterializedRecord {
     pub revision: u64,
     pub value: serde_json::Value,

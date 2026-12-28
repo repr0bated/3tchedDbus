@@ -33,6 +33,7 @@ pub struct WorkflowsState {
 /// Typed core-materialization envelope for one private orchestration record.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[schemars(extend("x-opdbus-exact-json-schema" = true))]
 pub struct MaterializedWorkflowRecord {
     pub revision: u64,
     pub value: serde_json::Value,

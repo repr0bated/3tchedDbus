@@ -60,6 +60,7 @@ pub struct RenderMetrics {
     pub interactive: u64,
     pub with_state: u64,
     pub single_group: u64,
+    #[schemars(extend("x-opdbus-exact-json-schema" = true))]
     pub usage: std::collections::BTreeMap<String, u64>,
 }
 
