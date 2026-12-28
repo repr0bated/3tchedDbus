@@ -133,6 +133,18 @@ Private executor/Jev arguments, raw output and their content-derived hashes SHAL
 2. THE UI SHALL mint no credential, send no identity header and run no step bytes. Chat keeps posting a conversation UUID to `/api/chat`.
 3. WHEN the UI shows an agent ID, IT SHALL show the container that vouches for the entry beside it.
 
+## A10 — Design assistant
+
+Asked for by the owner on 2026-12-28. The chatbot already asks `cognitive.agent_ui_ux_designer_consult`, and a nightly job exists (`deploy/config/canvas-design-review.cron`, `scripts/review-canvas.mjs`). Neither can get an answer: no lasting agent owns `ui-ux-designer`, so the call falls to `researcher`, and no role has a bound container.
+
+1. THE system SHALL have one lasting agent, `ui-ux-designer`, with its own step, state, history and results.
+2. IT SHALL advise only (R2.3). It SHALL NOT draw, publish, change the catalog, answer the user or hold a grant to do so.
+3. WHEN the chatbot needs a component that does not exist, IT MAY ask this agent for advice. The agent SHALL receive the abstract shapes and no private content.
+4. WHEN the nightly job runs, THE agent SHALL review the catalog and the anonymous render counts, and leave one short piece of advice through `json_render.set_generator_context`. The chatbot reads it when it draws and may ignore it.
+5. IF a review fails or is not settled, THEN the last approved advice SHALL stay, and the failure SHALL be visible to the owner. It SHALL NOT look like a review that found nothing.
+6. IF no agent owns the asked specialty, THEN `cognitive` SHALL say so. It SHALL NOT hand a design question to `researcher`.
+7. THE agent's results SHALL be measured by what followed: whether the drawing passed its checks, needed repair, and was kept or changed by the user.
+
 # Part 2 — What agents stand on
 
 ## R1 — Native owners, shared execution authority
