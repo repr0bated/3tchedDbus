@@ -291,6 +291,42 @@ pub(crate) fn domain_error(error: anyhow::Error, mutation: bool) -> RuntimeError
     }
 }
 
+pub(crate) const DASHBOARD_SUBJECT: &str = "dashboard.subject";
+
+/// The same page facts used by the indexer, projected as a purpose rather
+/// than a route. Only the current SHM selection can contribute a subject.
+fn dashboard_surfaces(context: &GeneratorContext, surfaces: &mut Vec<CanvasSurface>) {
+    if context.reference_ids.is_empty() { return; }
+    let mut corpus = op_cognitive::generator_retrieval::ReferenceCorpus::current();
+    corpus.select(&context.reference_version, &context.reference_ids);
+    for chunk in corpus.chunks {
+        if chunk.kind != "page" { continue; }
+        let Some(id) = chunk.id.strip_prefix("page:") else { continue };
+        let Some(facts) = chunk.text.strip_prefix("Subject structure only: ")
+            .and_then(|body| serde_json::from_str::<Value>(body).ok()) else { continue };
+        let (Some(label), Some(section)) = (facts["label"].as_str(), facts["section"].as_str()) else { continue };
+        let mut structure = Vec::new();
+        // Keep semantic groups, not a requirement to use tabs, tables or any
+        // other presentation from the capture. Never import rows or actions.
+        for (key, role) in [("headings", "topics"), ("tabs", "facets"), ("fields", "inputs"),
+                            ("columns", "attributes"), ("labels", "concepts")] {
+            if let Some(values) = facts[key].as_array() {
+                let names = values.iter().filter_map(Value::as_str).collect::<Vec<_>>();
+                if !names.is_empty() { structure.push(format!("{role}: {}", names.join(", "))); }
+            }
+        }
+        for group in facts["records"].as_array().into_iter().flatten() {
+            let names = group.as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>();
+            if !names.is_empty() { structure.push(format!("record: {}", names.join(", "))); }
+        }
+        if structure.is_empty() { structure.push(label.to_owned()); }
+        surfaces.push(CanvasSurface {
+            name: id.into(), schema: DASHBOARD_SUBJECT.into(),
+            goal: format!("{section}: {label}"), structure, reads: Vec::new(),
+        });
+    }
+}
+
 /// Project content contracts inside the receipted generator read. The shell's
 /// private controls, paths and raw purpose documents never go to the model.
 async fn canvas_surfaces(ctx: &BackendContext<'_>) -> Result<Vec<CanvasSurface>> {
@@ -492,12 +528,14 @@ pub(crate) async fn dispatch(
                 if crate::identity_binding::control_plane_chatbot_session_id().as_deref() != Some(ctx.caller.session_id.as_str()) {
                     current.metrics = Default::default();
                 }
-                let surfaces = if args["include_surfaces"] == true {
-                    canvas_surfaces(ctx).await.unwrap_or_else(|error| {
-                        tracing::warn!(%error, "surface metadata unavailable; design from intent");
-                        Vec::new()
-                    })
-                } else { Vec::new() };
+                let mut surfaces = Vec::new();
+                if args["include_surfaces"] == true {
+                    match canvas_surfaces(ctx).await {
+                        Ok(live) => surfaces = live,
+                        Err(error) => tracing::warn!(%error, "live surface metadata unavailable"),
+                    }
+                    dashboard_surfaces(&current, &mut surfaces);
+                }
                 let read = GeneratorRead { context: current, surfaces };
                 return Ok(outcome(serde_json::to_value(read)?, BackendStateUpdate::Unchanged, private_scope(ctx)));
             }

@@ -97,12 +97,18 @@ impl Search {
             }
         }
         let mut corpus = ReferenceCorpus::current();
+        let mut subjects = BTreeMap::new();
         let current = call(ctx, "json_render", "get_generator_context", json!({"include_surfaces":true})).await
             .and_then(|value| Ok(serde_json::from_value::<op_plugins::state_plugins::json_render::GeneratorRead>(value)?));
         match current {
             Ok(read) => {
                 let context = read.context;
                 for surface in read.surfaces {
+                    if surface.schema == crate::runtime_workspace::DASHBOARD_SUBJECT {
+                        subjects.insert(format!("page:{}", surface.name),
+                            format!("{}; {}", surface.goal, surface.structure.join("; ")));
+                        continue;
+                    }
                     let text = format!("{}; {}; tracked reads: {}", surface.goal,
                         surface.structure.join("; "), if surface.reads.is_empty() { "none disclosed; no live values".into() } else { surface.reads.join(", ") });
                     search.hits.push(Hit { name: format!("{} ({})", surface.name, surface.schema), text,
@@ -129,14 +135,25 @@ impl Search {
         let mut seen = BTreeSet::new();
         for hit in found {
             if !seen.insert(hit.id.clone()) { continue; }
-            search.hits.push(Hit { name: hit.id, text: hit.text, kind: hit.kind, id: None, score: 1.0 });
+            // Vector matching uses the original indexed bytes. Only the
+            // projected purpose is ranked or sent to chat, never both.
+            let text = if hit.kind == "page" {
+                let Some(subject) = subjects.remove(&hit.id) else { continue };
+                subject
+            } else { hit.text };
+            search.hits.push(Hit { name: hit.id, text, kind: hit.kind, id: None, score: 1.0 });
         }
         let vector_refs = search.hits.iter().any(|hit| hit.score > 0.0 && hit.kind == "page");
         let vector_examples = search.hits.iter().any(|hit| hit.score > 0.0 && hit.kind == "exemplar");
-        for item in corpus.chunks {
-            if (item.kind == "page" && vector_refs) || (item.kind == "exemplar" && vector_examples) { continue; }
-            if item.kind == "component" || !seen.insert(item.id.clone()) { continue; }
-            search.hits.push(Hit { name: item.id, text: item.text, kind: item.kind, id: None, score: 0.0 });
+        if !vector_refs {
+            search.hits.extend(subjects.into_iter().map(|(name, text)| Hit {
+                name, text, kind: "page".into(), id: None, score: 0.0,
+            }));
+        }
+        if !vector_examples {
+            for item in corpus.chunks.into_iter().filter(|item| item.kind == "exemplar") {
+                search.hits.push(Hit { name: item.id, text: item.text, kind: item.kind, id: None, score: 0.0 });
+            }
         }
         search.shortlist(ctx, query).await;
         search.rank(ctx, query).await;
@@ -233,7 +250,7 @@ impl Search {
         let mut before = 0usize;
         for hit in &self.hits {
             before += hit.name.len() + hit.text.len();
-            let category = match hit.kind.as_str() { "exemplar" => "example", "surface" => "purpose", "page" => "content", _ => "component" };
+            let category = match hit.kind.as_str() { "exemplar" => "example", "surface" => "purpose", "page" => "subject (no live values)", _ => "component" };
             let count = counts.entry(category).or_insert(0);
             let limit = match category { "component" => 4, "purpose" => 2, _ => 1 };
             let reason = if hit.score <= 0.0 { "not retrieved or irrelevant" } else if *count >= limit { "rank" } else {
