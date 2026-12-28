@@ -36,7 +36,7 @@
 # Host secrets, network/bootstrap services and writable data are excluded.
 # Host grants are not packed into the payload, and activate never changes them.
 # `op-grants-materializer generate` writes a script that adds what the new
-# catalog needs. Two people must sign it before root can run it.
+# catalog needs. Its approvers must sign it before root can run it.
 #
 # Usage:
 #   build-golden.sh                 # prepare and validate golden (default)

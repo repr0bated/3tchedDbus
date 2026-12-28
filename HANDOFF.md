@@ -37,7 +37,7 @@ The grants script cannot run until /etc/opdbus/grant-approvers holds two people'
 
 ## Needs the owner
 
-Grant approvers will be Gnoppix and Jeremy, once Jeremy is provisioned (owner); their public keys then go in /etc/opdbus/grant-approvers. Provisioning the agents' container identity.
+The grants script needs one signature while one approver is listed; adding Jeremy's key turns on the two-person rule (owner). Grant approvers will be Gnoppix and Jeremy, once Jeremy is provisioned (owner); their public keys then go in /etc/opdbus/grant-approvers. Provisioning the agents' container identity.
 
 ## Next
 

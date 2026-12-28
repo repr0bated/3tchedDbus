@@ -21,7 +21,7 @@
 #   sudo ./activate-golden.sh activate --apply
 #     After cut, activate stages binaries, then checks that the host's grants
 #     are valid and live. It never adds a grant: `op-grants-materializer
-#     generate` writes a script that two people must sign before root runs it.
+#     generate` writes a script that its approvers must sign before root runs it.
 set -eu
 REPO=$(CDPATH='' cd -- "$(dirname -- "$(readlink -f -- "$0")")" && pwd)
 # Default to plan when invoked with no arguments.
