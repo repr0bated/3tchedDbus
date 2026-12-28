@@ -180,10 +180,6 @@ pub(crate) async fn turn(
         if history.instructions.iter().map(String::len).sum::<usize>() > MAX_TEXT_BYTES {
             return Err(RuntimeError::before_effect(anyhow!("start a new canvas chat: instruction history is full")));
         }
-        if let Some(canvas) = &history.canvas {
-            canvas_validator(ctx).context("canvas unavailable").and_then(|v| v.validate(canvas))
-                .map_err(RuntimeError::before_effect)?;
-        }
         // A fresh gateway exchange avoids accumulating duplicate instructions,
         // previous tool outputs and obsolete drawings in an opaque session.
         input.keep_memory = false;
@@ -212,6 +208,13 @@ pub(crate) async fn turn(
         return Err(RuntimeError::before_effect(anyhow!(
             "chat mode is not admitted for this identity"
         )));
+    }
+    let validator = canvas_validator(ctx);
+    if let Some(canvas) = input.render_context.as_mut().and_then(|history| history.canvas.as_mut()) {
+        let rules = validator.as_ref().context("canvas unavailable")
+            .map_err(RuntimeError::before_effect)?;
+        rules.normalize(canvas).and_then(|_| rules.validate(canvas))
+            .map_err(RuntimeError::before_effect)?;
     }
     // A turn in another chat ends this session's open chat; this one's idle
     // clock restarts (`chat_end`).
@@ -254,7 +257,6 @@ pub(crate) async fn turn(
                     live.bind_gateway(&session, &agent);
                     use crate::chat_components::{Model, RENDER_RULES, Search, render_catalog};
                     let design = input.mode == op_plugins::state_plugins::project::ChatMode::UiRender;
-                    let validator = canvas_validator(ctx);
                     let mut search = None;
                     let message = if design && let Some(rules) = validator.as_ref() {
                         let found = Search::load(ctx, rules, &input.message, input.semantic_search).await;
