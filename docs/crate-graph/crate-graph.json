@@ -493,18 +493,18 @@
       "label": "crate",
       "props": {
         "path": "crates/_3tched-fs",
-        "tree": "f58a1153e2a125ff65a658a7c09f87414fb9d6d0",
+        "tree": "1ac786d0a179e9ad5505e7d6023e3cfa3a5706b7",
         "description": "Schema-driven FUSE projection over authoritative typed OP-DBUS blobs",
         "bins": [
           "3tched-fs"
         ],
         "has_lib": true,
         "rs_files": 37,
-        "loc": 199330,
-        "tests": 160,
+        "loc": 199397,
+        "tests": 161,
         "unsafe_refs": 40,
         "todo": 6,
-        "unwrap_expect": 739
+        "unwrap_expect": 746
       }
     },
     {
@@ -2596,10 +2596,10 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-28T08:53:20Z",
-        "commit": "863c12ce882fb731ddc4236a76cb3bad1f90476f",
-        "worktree_dirty": true,
-        "crates_tree": "8fb36598fd9dbc70d76aef2b2b24b06e15768260",
+        "generated_at": "2026-12-28T09:13:00Z",
+        "commit": "c34d0ca660e9afadabe3004194d3c214400ea96b",
+        "worktree_dirty": false,
+        "crates_tree": "7f415eba5bd3872b4f712bd608aeb2f2c09592f8",
         "runit_tree": "c9eb34ed9016120511f05ca88fc18a7f3a141bf4",
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -2911,7 +2911,7 @@
       "props": {
         "crate": "_3tched-fs",
         "kind": "src",
-        "loc": 984
+        "loc": 1051
       }
     },
     {
