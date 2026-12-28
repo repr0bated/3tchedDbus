@@ -167,6 +167,8 @@ pub struct PluginSchema {
     pub field_classifications: BTreeMap<String, op_state_store::field_semantic_context::FieldSemanticClassification>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub semantic_subtype_taxonomy: Option<op_state_store::field_semantic_context::FieldSemanticTypeTaxonomy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field_labels: Option<op_state_store::field_labels::FieldLabels>,
     #[serde(default)]
     pub dependencies: Vec<String>,
     #[serde(default)]
@@ -600,6 +602,7 @@ pub fn from_sealed(sealed: op_state_store::PluginSchema) -> Result<PluginSchema>
         fields,
         field_classifications,
         semantic_subtype_taxonomy,
+        field_labels,
         public_state,
         field_writes,
         dependencies,
@@ -633,6 +636,7 @@ pub fn from_sealed(sealed: op_state_store::PluginSchema) -> Result<PluginSchema>
         fields: sealed_fields(fields)?,
         field_classifications,
         semantic_subtype_taxonomy,
+        field_labels,
         dependencies,
         immutable_paths,
         tags,

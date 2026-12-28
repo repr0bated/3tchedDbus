@@ -858,6 +858,7 @@ mod tests {
             fields,
             field_classifications: Default::default(),
             semantic_subtype_taxonomy: None,
+            field_labels: None,
             public_state: Default::default(),
             field_writes: std::collections::HashMap::new(),
             duplex_streams: std::collections::HashMap::new(),

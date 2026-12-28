@@ -327,6 +327,9 @@ pub struct PluginSchema {
     /// Self-contained dictionary of compact source-authored subtype codes. Non-authorizing metadata.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub semantic_subtype_taxonomy: Option<crate::field_semantic_context::FieldSemanticTypeTaxonomy>,
+    /// Version 2 field labels; a schema carries these or `field_classifications`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field_labels: Option<crate::field_labels::FieldLabels>,
     /// Explicit allowlist for the shared public state projection. Absence or
     /// an empty policy withholds all state; methods and field declarations do
     /// not infer exposure.
@@ -1415,6 +1418,7 @@ impl PluginSchemaBuilder {
             fields: self.fields,
             field_classifications: Default::default(),
             semantic_subtype_taxonomy: None,
+            field_labels: None,
             public_state: self.public_state,
             field_writes: self.field_writes,
             dependencies: self.dependencies,

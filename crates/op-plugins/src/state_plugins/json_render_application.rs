@@ -30,7 +30,7 @@ pub struct Component {
     pub props_schema: Value,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_bindings: Vec<String>,
-    /* x-3tched-field-context: {"direct_pii":"no","domain":"software","evidence":[{"chunk_id":"chk_ver_d5bab68ca342a45d64340ade_structured-v3_127","chunk_sha256":"da3e8e850c11045a6e1e81e67d064f9e4b0a5d7b7f70a6f09434c0d93107af3c","source_sha256":"d2d60c631913c95ec9f4520d419ae20af023a8296079a6b3258ad399dd0c94b5","source_uri":"https://raw.githubusercontent.com/usnistgov/oscal-tools/3bce753b76b5e200777697021a77f8dee42b2300/csx/validator/generators/oscal_complete_metaschema-COMPOSED.xml","version_id":"ver_d5bab68ca342a45d64340ade"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"cheaper-inference/deepseek-v4.1-flash-1214","proprietary_ip":"no","restricted":"no","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"configuration","source_fingerprint":"da1e962d2326503af1155f51b79a1abe67090f0689fa62fde7162867baffc042","st":[35,850,3],"unstructured":"no","semantic_type_hint":"map"} */ /// UI-authored cross-field constraints, applied after resolving state bindings.
+    /// UI-authored cross-field constraints, applied after resolving state bindings.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub string_item_fields: BTreeMap<String, Vec<String>>,
 }

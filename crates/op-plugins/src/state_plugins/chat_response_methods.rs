@@ -49,9 +49,9 @@ pub struct StartConversationInput {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct StartConversationOutput {
-    /* x-3tched-field-context: {"direct_pii":"no","domain":"unresolved","evidence":[{"chunk_id":"chk_ver_253e1c534eadebef74e71a75_structured-v2_8265","chunk_sha256":"f5102e27eebef58b56bd21165ab7b53f4a58e82362a4b426e1e875bcad208392","source_sha256":"d387f35fdfd8e7dae996ca345fbc2e21807ec131df29502279a95ec2c66bac24","source_uri":"https://raw.githubusercontent.com/usnistgov/oscal-content/v1.0.0/nist.gov/SP800-53/rev4/json/NIST_SP-800-53_rev4_catalog.json","version_id":"ver_253e1c534eadebef74e71a75"}],"evidence_sufficient":"yes","linkable_pii":"yes","model":"jev-1.16.0","proprietary_ip":"no","restricted":"no","review_required":true,"routing":{"confidence":780,"context":"structural_metadata"},"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"identifier","source_fingerprint":"b083ecd35df7dedb885cf5c468b8bbe9c515e3a78157ee3c21efc3c7fc8fb9f2","st":[74,770,3],"unstructured":"unresolved","semantic_type_hint":"uuid"} */ /// Bridge-minted UUIDv7, bound to the caller's principal.
+    /// Bridge-minted UUIDv7, bound to the caller's principal.
     pub conversation_id: String,
-    /* x-3tched-field-context: {"direct_pii":"no","domain":"unresolved","evidence":[{"chunk_id":"chk_ver_85ba6d0013717db2de1977aa_structured-v3_3","chunk_sha256":"c85172ebd4762389882ef7097b8c9d0e6d5bc5cd2a8320ba27c2b51b42570c74","source_sha256":"07e340ad656a0affc89121411be3466bf8949e50fdd03b8f2cca05ef4d89c74e","source_uri":"https://raw.githubusercontent.com/oscal-compass/compliance-trestle-demos/55275d2e5b29d672c74d78eefecfd53d2d46d6d5/ssp_author_demo/test_system/au/au-8.md","version_id":"ver_85ba6d0013717db2de1977aa"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"jev-1.16.0","proprietary_ip":"no","restricted":"no","review_required":true,"routing":{"confidence":600,"context":"structural_metadata"},"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"time","source_fingerprint":"4664fe776459fdd03f51b99d987c52e50ed755cb4236203c7a8edcaa2207e0c3","st":[68,1000,3],"unstructured":"unresolved","semantic_type_hint":"timestamp"} */ /// RFC3339 start time (part of the conversation genesis hash).
+    /// RFC3339 start time (part of the conversation genesis hash).
     pub started_at: String,
 }
 
@@ -69,15 +69,15 @@ pub struct SubmitTurnInput {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct SubmitTurnOutput {
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":600,"context":"structural_metadata","ip":[10,990],"pii":[450,550]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"ebcb385682e62505c4c7162c2d59001834e90cc30c9c6416dd3e654a507ca997","st":[57,700,3],"unstructured":"yes","semantic_type_hint":"resource_identifier"} */ /// Conversation the turn was appended to, bound to the caller's principal.
+    /// Conversation the turn was appended to, bound to the caller's principal.
     pub conversation_id: String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":740,"context":"structural_metadata","ip":[10,1000],"pii":[230,780]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"identifier","source_fingerprint":"76c5963299ec5f0f99eff5349687ff555d2de954d9492647a09f28b2c9cd1c04","st":[57,620,3],"unstructured":"yes","semantic_type_hint":"unknown"} */ /// Bridge-minted id of the human turn.
+    /// Bridge-minted id of the human turn.
     pub turn_id: String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":540,"context":"structural_metadata","ip":[0,1000],"pii":[70,930]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"07862f9b32c4385f5b5ceea0a9db42e796bc113f9632dd9bba60293f4a1132a9","st":[29,990,3],"unstructured":"no","semantic_type_hint":"index"} */ /// Zero-based position of the human turn in its conversation.
+    /// Zero-based position of the human turn in its conversation.
     pub turn_index: u64,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":590,"context":"structural_metadata","ip":[10,1000],"pii":[90,910]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"feb488836e1b3f48ea67c5113a216830a4ec9576dab3513b0cdd722abac16a19","st":[57,590,3],"unstructured":"unresolved","semantic_type_hint":"unknown"} */ /// Bridge-reserved id of the answer turn the chatbot commits; wait on this.
+    /// Bridge-reserved id of the answer turn the chatbot commits; wait on this.
     pub response_turn_id: String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":490,"context":"structural_metadata","ip":[10,1000],"pii":[40,970]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"ef5432c3e5316655f2f83c53a54f00c943f96c4d5b7285ac24c06157b48d1060","st":[29,1000,3],"unstructured":"no","semantic_type_hint":"index"} */ /// Zero-based position of the answer turn (the human turn plus one).
+    /// Zero-based position of the answer turn (the human turn plus one).
     pub response_turn_index: u64,
 }
 
@@ -120,7 +120,7 @@ pub struct RespondToUserOutput {
     pub turn_hash: String,
     /// Durable revision of the human's scope after this commit.
     pub revision: u64,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":670,"context":"code_schema","ip":[40,970],"pii":[40,940]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"evidence","source_fingerprint":"2636c7c6a0e6f9abb36f8ea7cdeae69c952187f52ef1b739d3e9b08ddf88d55f","st":[26,1000,3],"unstructured":"unresolved","semantic_type_hint":"hash_digest"} */ /// Sealed json_render schema hash the canvas was validated against.
+    /// Sealed json_render schema hash the canvas was validated against.
     #[serde(rename = "canvas_schema_hash")]
     pub view_schema_hash: Option<String>,
 }
@@ -196,7 +196,7 @@ pub struct GetTurnResponseInput {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GetTurnResponseOutput {
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":310,"context":"arbitrary_content","ip":[60,940],"pii":[710,630]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"b1b26527e1c678a6585bcb12231b8544acf6f8890ef342b15b0ac190c0cc662c","st":[65,370,3],"unstructured":"yes","semantic_type_hint":"unknown"} */ /// Absent when no response is committed for this turn in the caller's scope.
+    /// Absent when no response is committed for this turn in the caller's scope.
     pub turn: Option<ChatTurn>,
 }
 
@@ -207,11 +207,11 @@ pub struct ListConversationsInput {}
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ListConversationsOutput {
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":530,"context":"structural_metadata","ip":[50,950],"pii":[730,490]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"container","source_fingerprint":"dbc093effb5f2e9651253041a82fcc614c95b7042853e728c463398fee3f9f85","st":[3,990,3],"unstructured":"yes","semantic_type_hint":"collection"} */ /// Most recently active first, bounded.
+    /// Most recently active first, bounded.
     pub conversations: Vec<ConversationSummary>,
     pub conversation_count: u64,
     pub conversations_truncated: bool,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":900,"context":"structural_metadata","ip":[0,1000],"pii":[30,960]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"4744588a539e8119f59854fc44c53e73e2484fd9b454a79e183c7deb2b5e0b9c","st":[76,850,3],"unstructured":"no","semantic_type_hint":"version"} */ /// Durable revision of the caller's scope.
+    /// Durable revision of the caller's scope.
     pub revision: u64,
 }
 
@@ -225,9 +225,9 @@ pub struct GetConversationInput {
 #[serde(deny_unknown_fields)]
 pub struct GetConversationOutput {
     pub conversation: ConversationSummary,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":410,"context":"structural_metadata","ip":[50,950],"pii":[900,600]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"container","source_fingerprint":"7785e52459b219707e8e27815a563ea3076cd40ca878966c063d266013956df6","st":[3,990,3],"unstructured":"yes","semantic_type_hint":"collection"} */ /// Newest bounded window in ascending `turn_index` order.
+    /// Newest bounded window in ascending `turn_index` order.
     pub turns: Vec<ChatTurn>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":700,"context":"structural_metadata","ip":[0,1000],"pii":[50,960]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"5f848654f7127aeec83153df3ebb415dcfea8a12f6b6194621c14a1d6d79fef5","st":[1,1000,3],"unstructured":"no","semantic_type_hint":"boolean_flag"} */ /// True when older turns are omitted; `first_turn_index` is the oldest returned.
+    /// True when older turns are omitted; `first_turn_index` is the oldest returned.
     pub turns_truncated: bool,
     pub first_turn_index: u64,
 }
@@ -236,17 +236,17 @@ pub struct GetConversationOutput {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PendingTurnInfo {
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":610,"context":"structural_metadata","ip":[10,1000],"pii":[190,790]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"identifier","source_fingerprint":"ef0e177421d102913ef738f744db9976a9fccd9743c24e68213d461b6496c51d","st":[57,730,3],"unstructured":"yes","semantic_type_hint":"resource_identifier"} */ /// Bridge-minted turn ID the responder should use in respond_to_user.
+    /// Bridge-minted turn ID the responder should use in respond_to_user.
     pub turn_id: String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":770,"context":"structural_metadata","ip":[10,990],"pii":[410,590]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"c2eeae93baed72ed0334826118ed2950d9d9b70f8bf5b9c122454e7efc559ef3","st":[57,770,3],"unstructured":"yes","semantic_type_hint":"resource_identifier"} */ /// Conversation this turn belongs to.
+    /// Conversation this turn belongs to.
     pub conversation_id: String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":540,"context":"structural_metadata","ip":[10,1000],"pii":[80,930]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"935e29be3fba9a46fcd7f5901842490ec09bb6b363dd3b78fdc14c11d6485195","st":[29,1000,3],"unstructured":"no","semantic_type_hint":"index"} */ /// Turn index within the conversation (the human message was turn_index - 1).
+    /// Turn index within the conversation (the human message was turn_index - 1).
     pub turn_index: u64,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":840,"context":"identity_access","decisions":{"secret":[920,2160]},"ip":[10,990],"pii":[1120,250]},"rubric":"field-context-v5-semantic-choice","secret":"no","semantic_role":"unresolved","source_fingerprint":"bd1485f5f16d3c9a1b2e8523a58f90c7c2dfbf0b13a6710ffb1ed409eb534e2b","st":[26,810,3],"unstructured":"yes","semantic_type_hint":"hash_digest"} */ /// Owner key (sha256 of principal) for routing the response.
+    /// Owner key (sha256 of principal) for routing the response.
     pub owner_key: String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"identity_access","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":970,"context":"identity_access","ip":[0,1000],"pii":[1380,190]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"identity","source_fingerprint":"ce3d002049f10e9d5c11af6afc3388471937ea063492464bd1aaaac07b9a31f7","st":[72,1000,3],"unstructured":"yes","semantic_type_hint":"user_identifier"} */ /// Principal ID of the human who asked.
+    /// Principal ID of the human who asked.
     pub owner_principal_id: String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":510,"context":"workflow_operation","ip":[10,990],"pii":[340,660]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"time","source_fingerprint":"1f5b9a0565e704b95f2818ba5941aef29449ae4faee4448adadff2ba7d9aa153","st":[68,970,3],"unstructured":"yes","semantic_type_hint":"timestamp"} */ /// When the turn was opened.
+    /// When the turn was opened.
     pub opened_at: String,
 }
 
@@ -259,7 +259,7 @@ pub struct ListPendingTurnsInput {}
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ListPendingTurnsOutput {
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":610,"context":"workflow_operation","ip":[60,950],"pii":[1010,590]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"container","source_fingerprint":"3bc4476477688aba5d40577a22129b5f2a3c4694fca2b70995e6a276ad44d126","st":[3,990,3],"unstructured":"yes","semantic_type_hint":"collection"} */ /// Pending turns assigned to this responder, oldest first.
+    /// Pending turns assigned to this responder, oldest first.
     pub pending_turns: Vec<PendingTurnInfo>,
     pub pending_count: u64,
 }
@@ -301,8 +301,8 @@ pub struct GeneratePendingTurnInput {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ChatMessage {
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"cheaper-inference/deepseek-v4.1-flash-1214","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"b9b542fab253230b3ec85e75d58b6dd62d8fea74a20868678fba125ce761e1ed","st":[19,850,3],"unstructured":"no","semantic_type_hint":"enum_discriminator"} */ pub role: String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"cheaper-inference/deepseek-v4.1-flash-1214","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"content","source_fingerprint":"e42c4e054913a3833d1e300347d7bbed06ce485da763f6db166c7e6dfbe521fb","st":[15,800,3],"unstructured":"yes","semantic_type_hint":"document_content"} */ pub content: String,
+    pub role: String,
+    pub content: String,
 }
 
 /// Assistant text from the loopback gateway. `content` is what the container
@@ -316,16 +316,16 @@ pub struct PendingGenerationOutput {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PendingToolProposal {
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"cheaper-inference/deepseek-v4.1-flash-1214","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"b937454260e04dbbdafde2fb37d1444422a84bfc2af86f2af8558937bb36288f","st":[57,750,3],"unstructured":"no","semantic_type_hint":"resource_identifier"} */ pub turn_id: String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"cheaper-inference/deepseek-v4.1-flash-1214","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"reference","source_fingerprint":"64410f2ab649015121cb596a431c020e39a54d8b6c83d875bc254ee702386373","st":[57,780,3],"unstructured":"no","semantic_type_hint":"resource_identifier"} */ pub tool_call_id: String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"cheaper-inference/deepseek-v4.1-flash-1214","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"reference","source_fingerprint":"d3ae2400fa8d9970278c4fc1e20bf494b91c6fbb7501491a4b2f75baa92117fd","st":[57,800,3],"unstructured":"no","semantic_type_hint":"resource_identifier"} */ pub plugin_id: String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"cheaper-inference/deepseek-v4.1-flash-1214","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"action","source_fingerprint":"1e0c796377df2fb75254a51ab121e9c7939ca99ce63a198676b43912c332a1c1","st":[4,650,3],"unstructured":"no","semantic_type_hint":"command"} */ pub method: String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"cheaper-inference/deepseek-v4.1-flash-1214","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"content","source_fingerprint":"1c4ee7ebce52884404998e71f518aa8b4304cc5d7cd2ff8a438c4f3435775034","st":[6,800,3],"unstructured":"yes","semantic_type_hint":"content_payload"} */ #[schemars(extend("x-opdbus-private" = true))]
+    pub turn_id: String,
+    pub tool_call_id: String,
+    pub plugin_id: String,
+    pub method: String,
+    #[schemars(extend("x-opdbus-private" = true))]
     pub arguments: serde_json::Value,
-    /* x-3tched-field-context: {"direct_pii":"no","domain":"identity_access","evidence":[{"chunk_id":"chk_ver_d5bab68ca342a45d64340ade_structured-v3_127","chunk_sha256":"da3e8e850c11045a6e1e81e67d064f9e4b0a5d7b7f70a6f09434c0d93107af3c","source_sha256":"d2d60c631913c95ec9f4520d419ae20af023a8296079a6b3258ad399dd0c94b5","source_uri":"https://raw.githubusercontent.com/usnistgov/oscal-tools/3bce753b76b5e200777697021a77f8dee42b2300/csx/validator/generators/oscal_complete_metaschema-COMPOSED.xml","version_id":"ver_d5bab68ca342a45d64340ade"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"cheaper-inference/deepseek-v4.1-flash-1214","proprietary_ip":"no","restricted":"no","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"policy","source_fingerprint":"04c396470309e3a002f38a53d045958b55d369aeab710cf0444b71bfe147aa9c","st":[47,900,3],"unstructured":"no","semantic_type_hint":"permission_role"} */ pub required_capability: String,
-    /* x-3tched-field-context: {"direct_pii":"no","domain":"audit","evidence":[{"chunk_id":"chk_ver_ea67b73902df68053fc810de_structured-v3_2","chunk_sha256":"2dd74dd8f1152878e8a118fa4678899bf6183b2414b811b93009e2be7fb7165c","source_sha256":"1eca2bb40dd3e1a9e30293e24f56bb78c2472605001d918d280d293132fd5b2e","source_uri":"https://raw.githubusercontent.com/oscal-compass/compliance-trestle-demos/55275d2e5b29d672c74d78eefecfd53d2d46d6d5/ssp_author_demo/test_system/au/au-3.md","version_id":"ver_ea67b73902df68053fc810de"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"cheaper-inference/deepseek-v4.1-flash-1214","proprietary_ip":"no","restricted":"no","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"evidence","source_fingerprint":"f665928e0c9b4b53f0ed73a7ba81a901c767dac5b7da470e229a2d2674fd31fa","st":[26,900,3],"unstructured":"no","semantic_type_hint":"hash_digest"} */ pub digest: String,
-    /* x-3tched-field-context: {"direct_pii":"no","domain":"unresolved","evidence":[{"chunk_id":"chk_ver_d5bab68ca342a45d64340ade_structured-v3_127","chunk_sha256":"da3e8e850c11045a6e1e81e67d064f9e4b0a5d7b7f70a6f09434c0d93107af3c","source_sha256":"d2d60c631913c95ec9f4520d419ae20af023a8296079a6b3258ad399dd0c94b5","source_uri":"https://raw.githubusercontent.com/usnistgov/oscal-tools/3bce753b76b5e200777697021a77f8dee42b2300/csx/validator/generators/oscal_complete_metaschema-COMPOSED.xml","version_id":"ver_d5bab68ca342a45d64340ade"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"cheaper-inference/deepseek-v4.1-flash-1214","proprietary_ip":"no","restricted":"no","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"time","source_fingerprint":"2233d2df007b9f1662ab880b7d02821c792abca8d636c1da8bc6cc6afeb1d369","st":[68,900,3],"unstructured":"no","semantic_type_hint":"timestamp"} */ pub expires_at: String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"cheaper-inference/deepseek-v4.1-flash-1214","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"outcome","source_fingerprint":"fee15afc5ca8bb915b184399ff0b0b63b38cc7efaf861c752006fb659e684338","st":[64,750,3],"unstructured":"unresolved","semantic_type_hint":"status"} */ pub decision: String,
+    pub required_capability: String,
+    pub digest: String,
+    pub expires_at: String,
+    pub decision: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]

@@ -25,6 +25,15 @@ fn main() -> Result<()> {
             }
         }
     }
+    for (plugin,obj) in &snapshot.objects {
+        let Some(labels)=&obj.schema.field_labels else { continue };
+        ensure!(obj.schema.field_classifications.is_empty(),"{plugin} carries both label versions");
+        labels.validate().map_err(anyhow::Error::msg)?;
+        groups+=labels.labels.len();
+        for target in labels.labels.iter().flat_map(|l|&l.targets) {
+            ensure!(paths.insert((plugin.clone(),target.clone())),"duplicate labelled path");
+        }
+    }
     ensure!(paths.len()==field_count,"classified path count differs");
     println!("SCHEMA_ONLY_CATALOG_VERIFIED plugins={} groups={} paths={} hash={}",snapshot.objects.len(),groups,paths.len(),snapshot.catalog_hash);
     Ok(())

@@ -1,7 +1,7 @@
 //! Plugin-owned semantic classifications at exact canonical schema paths.
 //! They are not policy, authorization, or validation rules.
 use std::collections::{BTreeMap,BTreeSet};
-use op_state_store::{PluginSchema,field_semantic_context::FieldSemanticClassification};
+use op_state_store::{PluginSchema,field_labels::FieldLabels,field_semantic_context::FieldSemanticClassification};
 use serde_json::Value;
 
 /// Each plugin declares its own generated/expanded field context inline in
@@ -9,6 +9,7 @@ use serde_json::Value;
 pub struct PluginFieldContexts {
     pub plugin_id: &'static str,
     pub contract_sha256: &'static str,
+    /// A version 2 `FieldLabels` document, or the version 1 map of labels.
     pub annotations_json: &'static str,
 }
 inventory::collect!(PluginFieldContexts);
@@ -49,6 +50,23 @@ fn apply_contexts(schema:&mut PluginSchema,reg:&PluginFieldContexts)->Result<(),
     if contract!=reg.contract_sha256 {
         return Err(format!("{}: field classifications stale; regenerate against current schema contract {contract} (registered {})",schema.name,reg.contract_sha256))
     }
+    let document:BTreeMap<String,Value>=serde_json::from_str(reg.annotations_json)
+        .map_err(|e|format!("{}: invalid field-context table: {e}",schema.name))?;
+    // Version 1 keys all start with "group#", so "version" tells them apart.
+    if document.contains_key("version") {
+        let labels:FieldLabels=serde_json::from_str(reg.annotations_json)
+            .map_err(|e|format!("{}: invalid field labels: {e}",schema.name))?;
+        labels.validate().map_err(|e|format!("{}: {e}",schema.name))?;
+        let mut seen=BTreeSet::new();
+        for target in labels.labels.iter().flat_map(|l|&l.targets) {
+            if !valid_target(&value,target){return Err(format!("{}: unknown label target {target}",schema.name))}
+            if !seen.insert(target){return Err(format!("{}: duplicate label target {target}",schema.name))}
+        }
+        schema.field_classifications.clear();
+        schema.semantic_subtype_taxonomy=None;
+        schema.field_labels=Some(labels);
+        return Ok(())
+    }
     let labels:BTreeMap<String,FieldSemanticClassification>=serde_json::from_str(reg.annotations_json)
         .map_err(|e|format!("{}: invalid field-context table: {e}",schema.name))?;
     let mut paths=BTreeSet::new();
@@ -71,6 +89,21 @@ fn apply_contexts(schema:&mut PluginSchema,reg:&PluginFieldContexts)->Result<(),
 #[cfg(test)]
 mod tests{
  use super::*;
+ #[test]
+ fn version_2_labels_replace_version_1_without_changing_the_contract(){
+  let mut s=PluginSchema::builder("fixture").string_field("name",true,"Name").build();
+  let hash=|s:&PluginSchema|crate::blob::state_contract_hash(&serde_json::to_string(s).unwrap()).unwrap();
+  let pin=hash(&s);
+  let table=|targets:&str|{
+   let text=format!(r#"{{"version":2,"runs":[{{"model":"jev-1.16.0","questions_sha256":"{}","date":"2026-12-28"}}],"categories":[],"types":[],"restricted_reasons":[],"labels":[{{"run":0,"secret":["no",10,"model"],"personal":["no",10,"model"],"restricted":"no","targets":{targets}}}]}}"#,"a".repeat(64));
+   PluginFieldContexts{plugin_id:"fixture",contract_sha256:Box::leak(pin.clone().into_boxed_str()),annotations_json:Box::leak(text.into_boxed_str())}
+  };
+  apply_contexts(&mut s,&table(r##"["state#/fields/name"]"##)).unwrap();
+  assert_eq!(s.field_labels.as_ref().unwrap().labels.len(),1);
+  assert_eq!(hash(&s),pin);
+  assert!(apply_contexts(&mut s,&table(r##"["state#/fields/missing"]"##)).is_err());
+  assert!(apply_contexts(&mut s,&table(r##"["state#/fields/name","state#/fields/name"]"##)).is_err());
+ }
  #[test]
  fn validates_exact_canonical_scope_and_synthetic_map_key(){
   let v=serde_json::json!({"fields":{"x":{"field_type":{"map":"string"}}},"methods":{"m":{"args":{"type":"string"},"returns":{"type":"string"}}},"signals":[{"name":"s","payload":{"type":"boolean"}}]});

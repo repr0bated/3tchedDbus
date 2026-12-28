@@ -19,12 +19,12 @@ pub struct GemmaTaxonomy {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GemmaTag {
-    /* x-3tched-field-context: {"direct_pii":"no","domain":"software","evidence":[{"chunk_id":"chk_ver_f6780474c73e60d4cb3c9aa6_structured-v3_357","chunk_sha256":"728e4e3cd277ddfc724556d35c04bfe533f50d7f474657f455f8445cac486446","source_sha256":"6bc872788f9237e3687e3434353a233b71ed54d7092ab4502f2dab56d1855ad6","source_uri":"https://pages.nist.gov/OSCAL-Reference/models/v1.2.3/mapping/json-reference/","version_id":"ver_f6780474c73e60d4cb3c9aa6"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"jev-1.16.0","proprietary_ip":"no","restricted":"no","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"identifier","source_fingerprint":"3f11b75812c8a418528cd9dee5951139b26fb7d21201bab6fff0073010d6e816","st":[57,790,3],"unstructured":"yes","semantic_type_hint":"resource_identifier"} */ pub id: String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":310,"context":"code_schema","ip":[30,970],"pii":[60,950]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"e7d427c3c8df77c4e2a98c8d0cc67455052e3a94bc07a8fe10720a2bba343290","st":[66,900,3],"unstructured":"yes","semantic_type_hint":"text"} */ pub label: String,
-    /* x-3tched-field-context: {"direct_pii":"no","domain":"software","evidence":[{"chunk_id":"chk_ver_489314cd0f2450476711cec5_structured-v3_40","chunk_sha256":"6f66baf4da8d0f37ec7bdafc6454eaae01d7e247b31e5030cb7a632dd1e45c39","source_sha256":"f53c67f5f64cc49c9b3512834d2baa2f8da841cf2cc0c361e6d77ecce0f3d077","source_uri":"https://raw.githubusercontent.com/oscal-compass/compliance-trestle/ebd4da3f4758b74f4536c2b6e176a2740c573cf1/release-schemas/oscal_complete_schema.json","version_id":"ver_489314cd0f2450476711cec5"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"jev-1.16.0","proprietary_ip":"no","restricted":"no","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"content","source_fingerprint":"27726d3934b766d4b91b7abbfa4073b6a59c5f5ba0b8953e7afd934b107aeddc","st":[14,960,1],"unstructured":"yes","semantic_type_hint":"description"} */ #[serde(default)]
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
     pub description: String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":380,"context":"application_component","ip":[40,970],"pii":[90,920]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"1fafb2c93ef1da0f9a245972d537074001a020b80093052f9ede222fb903becc","st":[3,1000,3],"unstructured":"yes","semantic_type_hint":"collection"} */ pub keywords: Vec<String>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":420,"context":"code_schema","ip":[50,950],"pii":[50,960]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"f6a9ffb5f22e5deda8f1271b1222ba6faa0eae29c8a8b2bfdd9c63f57d27f456","st":[3,990,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[serde(default)]
+    pub keywords: Vec<String>,
+    #[serde(default)]
     pub perspectives: Vec<String>,
 }
 
@@ -39,9 +39,9 @@ pub struct ClassifyInput {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TagMatch {
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":360,"context":"structural_metadata","ip":[30,970],"pii":[40,970]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"reference","source_fingerprint":"ba9ee97f49094ec8370f6f619d7aaac911659d99a425ff69ffb151aaf1a66cd6","st":[57,920,3],"unstructured":"yes","semantic_type_hint":"resource_identifier"} */ pub tag_id: String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":230,"context":"code_schema","ip":[20,990],"pii":[20,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"3f46eff4a196984b0041a7dc52e2a8f2a601d37f0f848aa42603beb49dd2a789","st":[36,550,3],"unstructured":"no","semantic_type_hint":"unknown"} */ pub score: u32,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":270,"context":"code_schema","ip":[30,970],"pii":[70,940]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"9b4bb0472162a00a89eb64180dce8065cd3ea5528d05e8a719e18b8fcce606cd","st":[3,990,3],"unstructured":"yes","semantic_type_hint":"collection"} */ pub matched_keywords: Vec<String>,
+    pub tag_id: String,
+    pub score: u32,
+    pub matched_keywords: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
@@ -59,8 +59,8 @@ pub struct ListTaxonomyInput {}
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PerspectiveSummary {
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":520,"context":"structural_metadata","ip":[20,980],"pii":[50,950]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"a3e50c743c3562c1b46eb82fc6f4db0234cf8d6992599a8150b5f002fe8b7bdf","st":[24,660,3],"unstructured":"yes","semantic_type_hint":"generic_identifier"} */ pub id: String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":340,"context":"structural_metadata","ip":[10,990],"pii":[30,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"8c6db805ddf3213c7ee186a0a2fbab96d5494e0b71f640e160e03eb68a03e59f","st":[8,980,3],"unstructured":"no","semantic_type_hint":"count"} */ pub tag_count: u32,
+    pub id: String,
+    pub tag_count: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]

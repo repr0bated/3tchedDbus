@@ -15,16 +15,16 @@
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, schemars :: JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ActualCost {
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":680,"context":"infrastructure","ip":[0,1000],"pii":[20,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"4b2c085296d5aae9c435f1c8d5fa61e28c19af86e5607d01a9d65765f68910cd","st":[8,600,3],"unstructured":"no","semantic_type_hint":"unknown"} */ #[doc = "Highest number of samples held in memory at once. Omitted when zero."]
+    #[doc = "Highest number of samples held in memory at once. Omitted when zero."]
     #[serde(
         rename = "peakSamples",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub peak_samples: ::std::option::Option<i64>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":720,"context":"infrastructure","ip":[0,1000],"pii":[10,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"684ebcb8c12224e7bfaee604925eff011bfdf577572b2f972af8a8cc3e696e90","st":[36,520,3],"unstructured":"no","semantic_type_hint":"unknown"} */ #[doc = "Samples read by the evaluator in the engine's sample units; the same quantity as the samplesRead query statistic."]
+    #[doc = "Samples read by the evaluator in the engine's sample units; the same quantity as the samplesRead query statistic."]
     #[serde(rename = "samplesRead")]
     pub samples_read: i64,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":700,"context":"infrastructure","ip":[0,1000],"pii":[20,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"97fc91cd77c7a9c296b5b2d46fe7c115bfb00790951ec890648e9808f062183f","st":[8,820,3],"unstructured":"no","semantic_type_hint":"count"} */ #[doc = "Number of series the query loaded, summed per selector. Series shared between selectors may be counted more than once, so this is an upper bound."]
+    #[doc = "Number of series the query loaded, summed per selector. Series shared between selectors may be counted more than once, so this is an upper bound."]
     #[serde(rename = "seriesTouched")]
     pub series_touched: i64,
 }
@@ -32,23 +32,23 @@ pub struct ActualCost {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, schemars :: JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Alert {
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":880,"context":"infrastructure","ip":[0,1000],"pii":[30,970]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"time","source_fingerprint":"805f0e3d75e95a5ac6703804506afcb8337efbc8d955973a999566afeffe2b5e","st":[68,1000,3],"unstructured":"unresolved","semantic_type_hint":"timestamp"} */ #[doc = "Timestamp when the alert became active."]
+    #[doc = "Timestamp when the alert became active."]
     #[serde(
         rename = "activeAt",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub active_at: ::std::option::Option<::std::string::String>,
     pub annotations: Labels,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":880,"context":"infrastructure","ip":[0,1000],"pii":[30,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"time","source_fingerprint":"3dc658a548cf7db74a135463ac63b98a6cd98a36b640b805cdd9c561f26735fc","st":[68,1000,3],"unstructured":"unresolved","semantic_type_hint":"timestamp"} */ #[doc = "Timestamp since the alert has been kept firing."]
+    #[doc = "Timestamp since the alert has been kept firing."]
     #[serde(
         rename = "keepFiringSince",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub keep_firing_since: ::std::option::Option<::std::string::String>,
     pub labels: Labels,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":870,"context":"infrastructure","ip":[0,1000],"pii":[20,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"observed_state","source_fingerprint":"0609929831367140e925297dc5653bceda6316f72543d9990ee0aa39566e7e44","st":[64,980,3],"unstructured":"unresolved","semantic_type_hint":"status"} */ #[doc = "State of the alert (pending, firing, or inactive)."]
+    #[doc = "State of the alert (pending, firing, or inactive)."]
     pub state: ::std::string::String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":920,"context":"infrastructure","ip":[20,980],"pii":[130,870]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"5bfb1489be6f0fb995d1e0efe0340f77ef297d099980775dca7a8248ae30939b","st":[36,880,3],"unstructured":"yes","semantic_type_hint":"measurement"} */ #[doc = "Value of the alert expression."]
+    #[doc = "Value of the alert expression."]
     pub value: ::std::string::String,
 }
 #[doc = "Alert discovery information containing all active alerts."]
@@ -88,12 +88,12 @@ impl ::std::convert::From<AlertsOutputBody> for AlertsOutput {
 #[serde(deny_unknown_fields)]
 pub struct AlertsOutputBody {
     pub data: AlertDiscovery,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":390,"context":"structural_metadata","ip":[10,990],"pii":[120,880]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"676172d1a11b30f908087706ef61e02fcb582fed1a7db5974e8ca4f3a54ac915","st":[3,960,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were info-level annotations while executing the request."]
+    #[doc = "Only set if there were info-level annotations while executing the request."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub infos: ::std::vec::Vec<::std::string::String>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":700,"context":"structural_metadata","ip":[0,1000],"pii":[20,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"10d533314ad101bbe2bc5ae584aba178a35b7f8cb422aa639e2b22c8bc38c5c6","st":[64,960,1],"unstructured":"unresolved","semantic_type_hint":"status"} */ #[doc = "Response status."]
+    #[doc = "Response status."]
     pub status: AlertsOutputBodyStatus,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":420,"context":"structural_metadata","ip":[20,990],"pii":[150,850]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"447491e669b951f463ddf67191f3ab73f270028cd9a1d4eb9428871ee0183ccd","st":[3,780,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
+    #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub warnings: ::std::vec::Vec<::std::string::String>,
 }
@@ -179,10 +179,10 @@ impl ::std::convert::From<StatusBuildInfoOutputBody> for BuildInfoOutput {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, schemars :: JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CostEstimate {
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":680,"context":"infrastructure","ip":[0,1000],"pii":[10,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"869faa80bc16e50fa9a4746b635abbb9537eb95b5912b7a28d4943c5093e4814","st":[36,500,3],"unstructured":"no","semantic_type_hint":"unknown"} */ #[doc = "Storage input in sample units: one per float, weighted by in-memory size for native histograms."]
+    #[doc = "Storage input in sample units: one per float, weighted by in-memory size for native histograms."]
     #[serde(rename = "samplesRead")]
     pub samples_read: i64,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":620,"context":"infrastructure","ip":[0,1000],"pii":[10,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"712402a789e8a7f6e15f7bb47157959b680edb45a95e3c2d630b08bfb571965c","st":[8,750,3],"unstructured":"no","semantic_type_hint":"count"} */ #[doc = "Estimated series reads, summed across explicit selectors. Shared series may be counted repeatedly; implicit info() reads are omitted with a warning."]
+    #[doc = "Estimated series reads, summed across explicit selectors. Shared series may be counted repeatedly; implicit info() reads are omitted with a warning."]
     #[serde(rename = "seriesTouched")]
     pub series_touched: i64,
 }
@@ -192,7 +192,7 @@ pub struct CostEstimate {
 pub struct DroppedTarget {
     #[serde(rename = "discoveredLabels")]
     pub discovered_labels: Labels,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":700,"context":"infrastructure","ip":[20,980],"pii":[50,960]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"1af1dfcbe168f2ab059100b0901efc117b0742037a7379c61777e3dcee8170ae","st":[57,830,3],"unstructured":"yes","semantic_type_hint":"resource_identifier"} */ #[doc = "Name of the scrape pool."]
+    #[doc = "Name of the scrape pool."]
     #[serde(rename = "scrapePool")]
     pub scrape_pool: ::std::string::String,
 }
@@ -265,7 +265,7 @@ impl ::std::convert::TryFrom<::std::string::String> for ErrorStatus {
 #[serde(deny_unknown_fields)]
 pub struct FloatSample {
     pub metric: Labels,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":820,"context":"infrastructure","ip":[10,1000],"pii":[50,960]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"8ffdaca067e4ccb3ab36f61c5461ac4c0495389fedcbe4bacf08c985d1aeea2c","st":[36,570,3],"unstructured":"yes","semantic_type_hint":"unknown"} */ #[doc = "Timestamp and float value as [unixTimestamp, stringValue]."]
+    #[doc = "Timestamp and float value as [unixTimestamp, stringValue]."]
     pub value: [FloatSampleValueItem; 2usize],
 }
 #[doc = "`FloatSampleValueItem`"]
@@ -293,7 +293,7 @@ impl ::std::convert::From<f64> for FloatSampleValueItem {
 #[serde(deny_unknown_fields)]
 pub struct FloatSeries {
     pub metric: Labels,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":760,"context":"infrastructure","ip":[10,990],"pii":[70,930]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"63f638b4a5f50335610d86ba79987dd73e22654764eebac26e7c5835a57126a8","st":[3,890,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Array of [timestamp, stringValue] pairs for float values."]
+    #[doc = "Array of [timestamp, stringValue] pairs for float values."]
     pub values: ::std::vec::Vec<[FloatSeriesValuesItemItem; 2usize]>,
 }
 #[doc = "`FloatSeriesValuesItemItem`"]
@@ -335,7 +335,7 @@ pub struct HeadStats {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, schemars :: JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HistogramSample {
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":720,"context":"infrastructure","ip":[0,1000],"pii":[30,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"37a30266f1d14b37059feb22d852f51cc7a00b0224ec5eb1c631fc3b273e99bc","st":[36,630,3],"unstructured":"yes","semantic_type_hint":"unknown"} */ #[doc = "Timestamp and histogram value as [unixTimestamp, histogramObject]."]
+    #[doc = "Timestamp and histogram value as [unixTimestamp, histogramObject]."]
     pub histogram: [HistogramSampleHistogramItem; 2usize],
     pub metric: Labels,
 }
@@ -360,7 +360,7 @@ impl ::std::convert::From<HistogramValue> for HistogramSampleHistogramItem {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, schemars :: JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HistogramSeries {
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":730,"context":"infrastructure","ip":[10,1000],"pii":[40,960]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"51dd60c2a9659787d5eaae071631f6c1e7fdc9c0ffdc08821616c1a655fba9cf","st":[3,860,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Array of [timestamp, histogramObject] pairs for histogram values."]
+    #[doc = "Array of [timestamp, histogramObject] pairs for histogram values."]
     pub histograms: ::std::vec::Vec<[HistogramSeriesHistogramsItemItem; 2usize]>,
     pub metric: Labels,
 }
@@ -385,12 +385,12 @@ impl ::std::convert::From<HistogramValue> for HistogramSeriesHistogramsItemItem 
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, schemars :: JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HistogramValue {
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":760,"context":"infrastructure","ip":[0,1000],"pii":[20,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"5381f4666a6124fac248566ac838bc22ee872d849d11c13ba5a4ff17eb561297","st":[3,580,3],"unstructured":"unresolved","semantic_type_hint":"unknown"} */ #[doc = "Histogram buckets as [boundary_rule, lower, upper, count]."]
+    #[doc = "Histogram buckets as [boundary_rule, lower, upper, count]."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub buckets: ::std::vec::Vec<::std::vec::Vec<HistogramValueBucketsItemItem>>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":810,"context":"infrastructure","ip":[0,1000],"pii":[20,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"57017a90ef303fd5896204fffc595b0b3e16ed07a0ed9dbb04b72f3a3e5ff51a","st":[8,920,3],"unstructured":"unresolved","semantic_type_hint":"count"} */ #[doc = "Total count of observations."]
+    #[doc = "Total count of observations."]
     pub count: ::std::string::String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":830,"context":"infrastructure","ip":[0,1000],"pii":[30,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"2270ce62e6abe8c30af3dcedcaf48fca905a791627e3f52920f37299913b86e9","st":[36,960,3],"unstructured":"unresolved","semantic_type_hint":"measurement"} */ #[doc = "Sum of all observed values."]
+    #[doc = "Sum of all observed values."]
     pub sum: ::std::string::String,
 }
 #[doc = "`HistogramValueBucketsItemItem`"]
@@ -501,12 +501,12 @@ impl ::std::convert::From<LabelValuesOutputBody> for LabelValuesOutput {
 #[serde(deny_unknown_fields)]
 pub struct LabelValuesOutputBody {
     pub data: ::std::vec::Vec<::std::string::String>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":370,"context":"structural_metadata","ip":[20,990],"pii":[130,870]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"21d6416a18305b35b1a33823b82e7ee3ac44ad4c128e64b52b5b1487494a030f","st":[3,900,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were info-level annotations while executing the request."]
+    #[doc = "Only set if there were info-level annotations while executing the request."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub infos: ::std::vec::Vec<::std::string::String>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":590,"context":"structural_metadata","ip":[0,1000],"pii":[20,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"a92c01332c0fc38ea6bd47d275c8fb0f45c496d246ccdc7f8687e2922ee81256","st":[64,960,1],"unstructured":"unresolved","semantic_type_hint":"status"} */ #[doc = "Response status."]
+    #[doc = "Response status."]
     pub status: LabelValuesOutputBodyStatus,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":390,"context":"structural_metadata","ip":[10,990],"pii":[90,920]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"b069de35479719526fe58157c86bfd425e7e3bbfd095a03d0af00f7c965b85d9","st":[3,770,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
+    #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub warnings: ::std::vec::Vec<::std::string::String>,
 }
@@ -674,12 +674,12 @@ impl ::std::convert::From<LabelsOutputBody> for LabelsOutput {
 #[serde(deny_unknown_fields)]
 pub struct LabelsOutputBody {
     pub data: ::std::vec::Vec<::std::string::String>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":430,"context":"structural_metadata","ip":[10,990],"pii":[110,890]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"2114fc18fbf2c9d21b499ae5478775bf71790b63a1d3e1e6d0717fa13b14bed3","st":[3,890,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were info-level annotations while executing the request."]
+    #[doc = "Only set if there were info-level annotations while executing the request."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub infos: ::std::vec::Vec<::std::string::String>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":680,"context":"structural_metadata","ip":[0,1000],"pii":[20,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"c714d8f5c235d964663bc41e97c9cccad50d73a238a743c49b8513166de8edc8","st":[64,960,1],"unstructured":"no","semantic_type_hint":"status"} */ #[doc = "Response status."]
+    #[doc = "Response status."]
     pub status: LabelsOutputBodyStatus,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":360,"context":"structural_metadata","ip":[10,990],"pii":[80,920]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"f562907a3a7899b062a97430d753a9d497585e20ee9d83ababa593aef7d57b59","st":[3,790,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
+    #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub warnings: ::std::vec::Vec<::std::string::String>,
 }
@@ -739,12 +739,12 @@ impl ::std::convert::TryFrom<::std::string::String> for LabelsOutputBodyStatus {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, schemars :: JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Metadata {
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":710,"context":"infrastructure","ip":[20,990],"pii":[90,920]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"content","source_fingerprint":"15a9535643bae7ddcbd2383045ad02bc3de069babbe9a7dd9ee8b3e764c1bc09","st":[14,980,3],"unstructured":"yes","semantic_type_hint":"description"} */ #[doc = "Help text describing the metric."]
+    #[doc = "Help text describing the metric."]
     pub help: ::std::string::String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":460,"context":"infrastructure","ip":[0,1000],"pii":[10,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"6c91993c48bb7c130f440b6a0b9db36edca7891e33905a43f613e04a872f18d6","st":[19,950,3],"unstructured":"unresolved","semantic_type_hint":"enum_discriminator"} */ #[doc = "Metric type (counter, gauge, histogram, summary, or untyped)."]
+    #[doc = "Metric type (counter, gauge, histogram, summary, or untyped)."]
     #[serde(rename = "type")]
     pub type_: ::std::string::String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":710,"context":"infrastructure","ip":[10,1000],"pii":[30,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"da3e82ade65b5ca500504cf6b05b6b89757103d833a7acfebf7d9ffce0ccfe69","st":[66,740,3],"unstructured":"yes","semantic_type_hint":"text"} */ #[doc = "Unit of the metric."]
+    #[doc = "Unit of the metric."]
     pub unit: ::std::string::String,
 }
 #[doc = "Parameters of `GET /metadata` (operationId `get-metadata`)."]
@@ -788,12 +788,12 @@ impl ::std::convert::From<MetadataOutputBody> for MetadataOutput {
 #[serde(deny_unknown_fields)]
 pub struct MetadataOutputBody {
     pub data: ::std::collections::HashMap<::std::string::String, ::std::vec::Vec<Metadata>>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":470,"context":"structural_metadata","ip":[10,990],"pii":[100,900]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"a335110f0b1bc504c4f4eddabd10fe8304f373995f692de901b89a258c3d5fed","st":[3,930,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were info-level annotations while executing the request."]
+    #[doc = "Only set if there were info-level annotations while executing the request."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub infos: ::std::vec::Vec<::std::string::String>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":670,"context":"structural_metadata","ip":[0,1000],"pii":[30,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"outcome","source_fingerprint":"4ccabfbd58b132852215b782830ccc81cfa4d555ba2792bd84289fe2154e71e5","st":[64,960,1],"unstructured":"no","semantic_type_hint":"status"} */ #[doc = "Response status."]
+    #[doc = "Response status."]
     pub status: MetadataOutputBodyStatus,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":390,"context":"structural_metadata","ip":[10,990],"pii":[100,900]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"ab9c5979d7533a72613f5d953c97c5601163dd7bb295ff52ecff0f0be42f846a","st":[3,810,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
+    #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub warnings: ::std::vec::Vec<::std::string::String>,
 }
@@ -925,7 +925,7 @@ impl ::std::convert::From<QueryDataString> for QueryData {
 pub struct QueryDataMatrix {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub cost: ::std::option::Option<QueryCostComparison>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":790,"context":"infrastructure","ip":[10,990],"pii":[130,880]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"2b873b4878dbedf9dda9d2d0ff9d041692416ef22884579b63cc1925ff534aa7","st":[3,960,3],"unstructured":"unresolved","semantic_type_hint":"collection"} */ #[doc = "Array of time series (either float or histogram)."]
+    #[doc = "Array of time series (either float or histogram)."]
     pub result: ::std::vec::Vec<QueryDataMatrixResultItem>,
     #[serde(rename = "resultType")]
     pub result_type: QueryDataMatrixResultType,
@@ -1003,7 +1003,7 @@ impl ::std::convert::TryFrom<::std::string::String> for QueryDataMatrixResultTyp
 pub struct QueryDataScalar {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub cost: ::std::option::Option<QueryCostComparison>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":710,"context":"infrastructure","ip":[20,980],"pii":[150,850]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"93758cb0441c76a265bb91bf10eabc8f2ea6873bad1a2c1486e3ef20658f7fdd","st":[3,690,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Scalar value as [timestamp, stringValue]."]
+    #[doc = "Scalar value as [timestamp, stringValue]."]
     pub result: [QueryDataScalarResultItem; 2usize],
     #[serde(rename = "resultType")]
     pub result_type: QueryDataScalarResultType,
@@ -1084,7 +1084,7 @@ impl ::std::convert::TryFrom<::std::string::String> for QueryDataScalarResultTyp
 pub struct QueryDataString {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub cost: ::std::option::Option<QueryCostComparison>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":660,"context":"infrastructure","ip":[30,970],"pii":[220,780]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"b710343027b8000d62e8576539035b6424c00d2ee4b8641b263ea7aaadf2bb7c","st":[3,910,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "String value as [timestamp, stringValue]."]
+    #[doc = "String value as [timestamp, stringValue]."]
     pub result: [QueryDataStringResultItem; 2usize],
     #[serde(rename = "resultType")]
     pub result_type: QueryDataStringResultType,
@@ -1165,7 +1165,7 @@ impl ::std::convert::TryFrom<::std::string::String> for QueryDataStringResultTyp
 pub struct QueryDataVector {
     #[serde(skip_serializing_if = "::std::option::Option::is_none")]
     pub cost: ::std::option::Option<QueryCostComparison>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":790,"context":"infrastructure","ip":[10,990],"pii":[100,900]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"d918a6c6d1adcf1d6740bab549703375f4bec34b6fbe49b5f98942ed54f74596","st":[3,890,3],"unstructured":"unresolved","semantic_type_hint":"collection"} */ #[doc = "Array of samples (either float or histogram)."]
+    #[doc = "Array of samples (either float or histogram)."]
     pub result: ::std::vec::Vec<QueryDataVectorResultItem>,
     #[serde(rename = "resultType")]
     pub result_type: QueryDataVectorResultType,
@@ -1376,12 +1376,12 @@ impl ::std::convert::From<QueryOutputBody> for QueryOutput {
 #[serde(deny_unknown_fields)]
 pub struct QueryOutputBody {
     pub data: QueryData,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":400,"context":"structural_metadata","ip":[10,990],"pii":[170,840]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"7485dd4bf239770c1dc62f1e2dbdebd61e69c4f37b5bdd0af7ee39753a21d709","st":[3,960,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were info-level annotations while executing the request."]
+    #[doc = "Only set if there were info-level annotations while executing the request."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub infos: ::std::vec::Vec<::std::string::String>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":670,"context":"structural_metadata","ip":[0,1000],"pii":[30,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"fbed0cb8006d0d2e3298db65a7612508992594273e86ccb64ad3c816f3d1138c","st":[64,960,1],"unstructured":"no","semantic_type_hint":"status"} */ #[doc = "Response status."]
+    #[doc = "Response status."]
     pub status: QueryOutputBodyStatus,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":390,"context":"structural_metadata","ip":[20,980],"pii":[200,810]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"6853836336c168c0173b07b88919d4ea3ebf1c65576298e3a0ea1aa9154ffd48","st":[3,870,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
+    #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub warnings: ::std::vec::Vec<::std::string::String>,
 }
@@ -1619,12 +1619,12 @@ impl ::std::convert::From<QueryRangeOutputBody> for QueryRangeOutput {
 #[serde(deny_unknown_fields)]
 pub struct QueryRangeOutputBody {
     pub data: QueryData,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":390,"context":"structural_metadata","ip":[10,990],"pii":[190,820]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"7ec274c0968cdec2bb8a1c86da7f225284fd0a594a6fcf05814ebf90b28c58f8","st":[3,930,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were info-level annotations while executing the request."]
+    #[doc = "Only set if there were info-level annotations while executing the request."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub infos: ::std::vec::Vec<::std::string::String>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":570,"context":"structural_metadata","ip":[0,1000],"pii":[30,970]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"outcome","source_fingerprint":"f04d778bbbb515f63056f29bba30f401f24d3f391e3e9da0e1c81e02e89e6dcc","st":[64,960,1],"unstructured":"no","semantic_type_hint":"status"} */ #[doc = "Response status."]
+    #[doc = "Response status."]
     pub status: QueryRangeOutputBodyStatus,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":370,"context":"structural_metadata","ip":[20,990],"pii":[170,840]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"8a4407a5970b8b04852c9d500fdc1448fe3ec1ca77adf54a8f96b2e97dbe26ea","st":[3,860,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
+    #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub warnings: ::std::vec::Vec<::std::string::String>,
 }
@@ -1695,38 +1695,38 @@ pub struct QueryStats {
     :: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, schemars :: JsonSchema,
 )]
 pub struct QueryStatsSamples {
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":610,"context":"infrastructure","ip":[0,1000],"pii":[20,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"47bea8d422f5fe05dfca2dfcc8337b2f1d84aaf237f3550632b4d1c0d0dc4cfd","st":[8,870,3],"unstructured":"no","semantic_type_hint":"count"} */ #[doc = "Peak number of samples in memory."]
+    #[doc = "Peak number of samples in memory."]
     #[serde(
         rename = "peakSamples",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub peak_samples: ::std::option::Option<i64>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":660,"context":"infrastructure","ip":[0,1000],"pii":[20,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"472d1c2243379d9a8b300e86b578ef3a57b2615a7e0a4ccdc3c62195d0e97992","st":[8,630,3],"unstructured":"no","semantic_type_hint":"unknown"} */ #[doc = "Evaluator input samples, counting only new points across overlapping range-vector windows. With query-cost enabled, includes all evaluated subquery steps; otherwise only consumed windows. Not physical storage I/O."]
+    #[doc = "Evaluator input samples, counting only new points across overlapping range-vector windows. With query-cost enabled, includes all evaluated subquery steps; otherwise only consumed windows. Not physical storage I/O."]
     #[serde(
         rename = "samplesRead",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub samples_read: ::std::option::Option<i64>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":670,"context":"infrastructure","ip":[0,1000],"pii":[10,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"b6b26a88bc689f18d2961ef1792125e5da7a798f05ccd76cd9bcb6117355d598","st":[3,730,3],"unstructured":"unresolved","semantic_type_hint":"collection"} */ #[doc = "Samples read per step (only included with stats=all when per-step stats enabled)."]
+    #[doc = "Samples read per step (only included with stats=all when per-step stats enabled)."]
     #[serde(
         rename = "samplesReadPerStep",
         default,
         skip_serializing_if = "::std::vec::Vec::is_empty"
     )]
     pub samples_read_per_step: ::std::vec::Vec<[f64; 2usize]>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":630,"context":"infrastructure","ip":[0,1000],"pii":[10,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"e28b4d8a2db95d255be60a9141f2dee654e9f8264da8e2cbbaec069552e2c94b","st":[8,800,3],"unstructured":"no","semantic_type_hint":"count"} */ #[doc = "Number of series consumed during execution, summed across selectors. Repeated selectors can count the same series more than once."]
+    #[doc = "Number of series consumed during execution, summed across selectors. Repeated selectors can count the same series more than once."]
     #[serde(
         rename = "seriesTouched",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub series_touched: ::std::option::Option<i64>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":720,"context":"infrastructure","ip":[0,1000],"pii":[10,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"8a989f8fd11bb1974a89b44db5b662ef924700a8a67c5328e446ba3030dba2cc","st":[36,490,3],"unstructured":"no","semantic_type_hint":"unknown"} */ #[doc = "Logical underlying sample consumption, including subqueries but excluding their materialized results. Overlapping windows can count the same sample repeatedly."]
+    #[doc = "Logical underlying sample consumption, including subqueries but excluding their materialized results. Overlapping windows can count the same sample repeatedly."]
     #[serde(
         rename = "totalQueryableSamples",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub total_queryable_samples: ::std::option::Option<i64>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":720,"context":"infrastructure","ip":[0,1000],"pii":[10,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"7d68422a96932ea8740eed5246a15fae19f2c2330612cac2c6310e94c3747f32","st":[3,560,3],"unstructured":"no","semantic_type_hint":"unknown"} */ #[doc = "Logical underlying sample consumption per step (only included with stats=all)."]
+    #[doc = "Logical underlying sample consumption per step (only included with stats=all)."]
     #[serde(
         rename = "totalQueryableSamplesPerStep",
         default,
@@ -1739,37 +1739,37 @@ pub struct QueryStatsSamples {
     :: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, Default, schemars :: JsonSchema,
 )]
 pub struct QueryStatsTimings {
-    /* x-3tched-field-context: {"direct_pii":"no","domain":"observability","evidence":[{"chunk_id":"chk_ver_4062de4173a7a93c6d3f7885_structured-v3_1104","chunk_sha256":"01b8d09d850c81b8fc8e57448a8c5566108d406784a5e5e719d30a176e2a225f","source_sha256":"6b78134aa5639593c12c84bd0da77f1f5a1a40b95115d02d4208ac73b1c8dced","source_uri":"https://raw.githubusercontent.com/usnistgov/oscal-content/f0de6d8d8c059d374f15e0ae07508d82e370fc1d/nist.gov/AI100-1/ver1/json/NIST_AI-RMF_v1_catalog-min.json","version_id":"ver_4062de4173a7a93c6d3f7885"}],"evidence_sufficient":"yes","linkable_pii":"no","model":"jev-1.16.0","proprietary_ip":"no","restricted":"no","review_required":true,"rubric":"field-context-grounded-v3-shared","secret":"no","semantic_role":"measurement","source_fingerprint":"1875c25b4c05fc50d275b70aafaa50f98a8bc9a69315e40c0300de3d630f5b53","st":[17,880,3],"unstructured":"no","semantic_type_hint":"duration"} */ #[doc = "Total evaluation time in seconds."]
+    #[doc = "Total evaluation time in seconds."]
     #[serde(
         rename = "evalTotalTime",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub eval_total_time: ::std::option::Option<f64>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":490,"context":"infrastructure","ip":[0,1000],"pii":[20,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"1872d55e65699b2f70e2fc90c63749bd1c287481d5df3d2383fd33cf0f4546b0","st":[17,930,3],"unstructured":"no","semantic_type_hint":"duration"} */ #[doc = "Execution queue wait time in seconds."]
+    #[doc = "Execution queue wait time in seconds."]
     #[serde(
         rename = "execQueueTime",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub exec_queue_time: ::std::option::Option<f64>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":510,"context":"infrastructure","ip":[10,1000],"pii":[20,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"40187898e04ddfd1d919acbb179470838fccf38cbccaa713a9c660ccdf443562","st":[17,940,3],"unstructured":"no","semantic_type_hint":"duration"} */ #[doc = "Total execution time in seconds."]
+    #[doc = "Total execution time in seconds."]
     #[serde(
         rename = "execTotalTime",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub exec_total_time: ::std::option::Option<f64>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":460,"context":"infrastructure","ip":[0,1000],"pii":[10,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"a3f278d5349a336ff7b75e545d2db9a9b874854c92fba776b29371c5ddd9b29a","st":[17,940,3],"unstructured":"no","semantic_type_hint":"duration"} */ #[doc = "Inner evaluation time in seconds."]
+    #[doc = "Inner evaluation time in seconds."]
     #[serde(
         rename = "innerEvalTime",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub inner_eval_time: ::std::option::Option<f64>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":610,"context":"infrastructure","ip":[0,1000],"pii":[20,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"99ea5df4031860c8f201f063553cb15e5b1c485ad07c144c6ec395fa718bdc9e","st":[17,940,3],"unstructured":"no","semantic_type_hint":"duration"} */ #[doc = "Query preparation time in seconds."]
+    #[doc = "Query preparation time in seconds."]
     #[serde(
         rename = "queryPreparationTime",
         skip_serializing_if = "::std::option::Option::is_none"
     )]
     pub query_preparation_time: ::std::option::Option<f64>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":470,"context":"infrastructure","ip":[0,1000],"pii":[20,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"ab758d529ad0cfb6bbd9ba168f0774c0a22d4143c6b28ba4fae50eda369717c8","st":[17,930,3],"unstructured":"no","semantic_type_hint":"duration"} */ #[doc = "Time spent sorting results in seconds."]
+    #[doc = "Time spent sorting results in seconds."]
     #[serde(
         rename = "resultSortTime",
         skip_serializing_if = "::std::option::Option::is_none"
@@ -1780,7 +1780,7 @@ pub struct QueryStatsTimings {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, schemars :: JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RuleDiscovery {
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"software","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":540,"context":"structural_metadata","ip":[10,990],"pii":[50,950]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"802b73a861fbd1dd4b4f58c8604460d833a4279d4080c0f002da45763a894a6a","st":[24,870,3],"unstructured":"yes","semantic_type_hint":"generic_identifier"} */ #[doc = "Pagination token for the next page of groups."]
+    #[doc = "Pagination token for the next page of groups."]
     #[serde(
         rename = "groupNextToken",
         skip_serializing_if = "::std::option::Option::is_none"
@@ -1792,21 +1792,21 @@ pub struct RuleDiscovery {
 #[derive(:: serde :: Deserialize, :: serde :: Serialize, Clone, Debug, schemars :: JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RuleGroup {
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":570,"context":"infrastructure","ip":[10,1000],"pii":[40,960]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"6c9da8971441c4ccf824fd3de6a91cfa312bdbacd3f10a542ae48e67d90ef811","st":[17,920,3],"unstructured":"no","semantic_type_hint":"duration"} */ #[doc = "Time taken to evaluate the group in seconds."]
+    #[doc = "Time taken to evaluate the group in seconds."]
     #[serde(rename = "evaluationTime")]
     pub evaluation_time: f64,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":380,"context":"application_component","ip":[100,910],"pii":[130,880]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"43ebd00a682cf6f23cd6d411d1db9cf96871adf9959b62b818d9de4f7942d800","st":[22,710,3],"unstructured":"yes","semantic_type_hint":"file_path"} */ #[doc = "File containing the rule group."]
+    #[doc = "File containing the rule group."]
     pub file: ::std::string::String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":400,"context":"application_component","ip":[10,990],"pii":[20,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"time","source_fingerprint":"fe59e0f4f9243857ba81028f17925b7e2b43355c33700fc48bdb7c54bc25875d","st":[17,990,3],"unstructured":"no","semantic_type_hint":"duration"} */ #[doc = "Evaluation interval in seconds."]
+    #[doc = "Evaluation interval in seconds."]
     pub interval: f64,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":540,"context":"infrastructure","ip":[10,1000],"pii":[40,970]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"time","source_fingerprint":"853055994f62cd071d5a8d7e0cfeba78eaf5365e2f7e723e2437d9720f2c38b2","st":[68,1000,3],"unstructured":"yes","semantic_type_hint":"timestamp"} */ #[doc = "Timestamp of the last evaluation."]
+    #[doc = "Timestamp of the last evaluation."]
     #[serde(rename = "lastEvaluation")]
     pub last_evaluation: ::std::string::String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":710,"context":"infrastructure","ip":[10,990],"pii":[30,960]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"configuration","source_fingerprint":"1df84e1bac73a60449ebfb9e870abfd7b5acf50387bdcf9a727ffe98fce05e84","st":[8,990,3],"unstructured":"no","semantic_type_hint":"count"} */ #[doc = "Maximum number of alerts for this group."]
+    #[doc = "Maximum number of alerts for this group."]
     pub limit: i64,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":690,"context":"infrastructure","ip":[40,960],"pii":[100,910]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"identifier","source_fingerprint":"9d4765b1d709b0dead6c484ca3ac747e617bd88c71c84c842a015d0abeeb73b1","st":[57,790,3],"unstructured":"yes","semantic_type_hint":"resource_identifier"} */ #[doc = "Name of the rule group."]
+    #[doc = "Name of the rule group."]
     pub name: ::std::string::String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":720,"context":"infrastructure","ip":[100,910],"pii":[50,950]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"container","source_fingerprint":"7bf7361bbae3aa311d60eeb144d62ac353596cde91313b28987e180ab6fd3195","st":[3,980,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Rules in this group."]
+    #[doc = "Rules in this group."]
     pub rules: ::std::vec::Vec<::serde_json::Map<::std::string::String, ::serde_json::Value>>,
 }
 #[doc = "Parameters of `GET /rules` (operationId `rules`)."]
@@ -1884,12 +1884,12 @@ impl ::std::convert::From<RulesOutputBody> for RulesOutput {
 #[serde(deny_unknown_fields)]
 pub struct RulesOutputBody {
     pub data: RuleDiscovery,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":430,"context":"structural_metadata","ip":[20,980],"pii":[180,820]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"a1c279999c0da3e6d0b97f43968b73fe39fa2d04bcd3e3f62388ea4bec13625b","st":[3,950,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were info-level annotations while executing the request."]
+    #[doc = "Only set if there were info-level annotations while executing the request."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub infos: ::std::vec::Vec<::std::string::String>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":560,"context":"structural_metadata","ip":[0,1000],"pii":[20,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"8e648c63dcd87ee1821ca6389bb9010ab6c9015b7d6ae098eac9e9b95e27fb2e","st":[64,960,1],"unstructured":"unresolved","semantic_type_hint":"status"} */ #[doc = "Response status."]
+    #[doc = "Response status."]
     pub status: RulesOutputBodyStatus,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":470,"context":"infrastructure","ip":[10,990],"pii":[100,900]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"f1b8ec377bfdf3fd825d059db27ec1c79eb03e3ac6b2ebd6d9c95d3506438b21","st":[3,930,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
+    #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub warnings: ::std::vec::Vec<::std::string::String>,
 }
@@ -2039,12 +2039,12 @@ impl ::std::convert::From<ScrapePoolsOutputBody> for ScrapePoolsOutput {
 #[serde(deny_unknown_fields)]
 pub struct ScrapePoolsOutputBody {
     pub data: ScrapePoolsDiscovery,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":400,"context":"infrastructure","ip":[10,990],"pii":[140,860]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"42343d8db2967e7cb739d7b50b95901f37885208c84168cd8aef7257becb9006","st":[3,960,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were info-level annotations while executing the request."]
+    #[doc = "Only set if there were info-level annotations while executing the request."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub infos: ::std::vec::Vec<::std::string::String>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":540,"context":"structural_metadata","ip":[0,1000],"pii":[20,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"d8baa9cb49107218cf5eb7e6844025a4ab7ea6f748ae6ebd9a2d5350381441f8","st":[64,960,1],"unstructured":"unresolved","semantic_type_hint":"status"} */ #[doc = "Response status."]
+    #[doc = "Response status."]
     pub status: ScrapePoolsOutputBodyStatus,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":480,"context":"infrastructure","ip":[10,990],"pii":[100,910]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"1914425a3a16393e8bd6bf7378644a71f069368bfd3c0879e2f1487d278c8e8c","st":[3,920,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
+    #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub warnings: ::std::vec::Vec<::std::string::String>,
 }
@@ -2182,12 +2182,12 @@ impl ::std::convert::From<SeriesOutputBody> for SeriesOutput {
 #[serde(deny_unknown_fields)]
 pub struct SeriesOutputBody {
     pub data: ::std::vec::Vec<Labels>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":430,"context":"infrastructure","ip":[10,990],"pii":[110,890]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"82bb285eb08b58e58260e22f119344392477a3cae6ffe20e14c2b8ae7b4382fe","st":[3,960,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were info-level annotations while executing the request."]
+    #[doc = "Only set if there were info-level annotations while executing the request."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub infos: ::std::vec::Vec<::std::string::String>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":530,"context":"structural_metadata","ip":[0,1000],"pii":[10,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"aeea0d48d553caee9fc4e00d06a0eb92797866b2b79883b5744f95c063bdeea8","st":[64,960,1],"unstructured":"unresolved","semantic_type_hint":"status"} */ #[doc = "Response status."]
+    #[doc = "Response status."]
     pub status: SeriesOutputBodyStatus,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":310,"context":"infrastructure","ip":[10,990],"pii":[90,920]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"7549f06a42084f3a98a7b19a884719730fd61a209480c9cb00a2012b22b1bf8b","st":[3,870,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
+    #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub warnings: ::std::vec::Vec<::std::string::String>,
 }
@@ -2248,12 +2248,12 @@ impl ::std::convert::TryFrom<::std::string::String> for SeriesOutputBodyStatus {
 #[serde(deny_unknown_fields)]
 pub struct StatusBuildInfoOutputBody {
     pub data: PrometheusVersion,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":460,"context":"structural_metadata","ip":[10,990],"pii":[140,870]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"3dda5b615d815c59d2d925a838eb02f17ef6bfffcae4c1fbc0a32d9322486e95","st":[3,970,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were info-level annotations while executing the request."]
+    #[doc = "Only set if there were info-level annotations while executing the request."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub infos: ::std::vec::Vec<::std::string::String>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":620,"context":"structural_metadata","ip":[0,1000],"pii":[20,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"8c8624e4f4f544481ea17eb4e3bd198e37a6152090dbe611bd4e64ab3bfba6ee","st":[64,960,1],"unstructured":"unresolved","semantic_type_hint":"status"} */ #[doc = "Response status."]
+    #[doc = "Response status."]
     pub status: StatusBuildInfoOutputBodyStatus,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":340,"context":"structural_metadata","ip":[10,990],"pii":[120,880]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"62c92d62bbc63786491565e19e9c09d033453be76b548d5f5fabc3e2cc2cca3f","st":[3,890,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
+    #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub warnings: ::std::vec::Vec<::std::string::String>,
 }
@@ -2314,12 +2314,12 @@ impl ::std::convert::TryFrom<::std::string::String> for StatusBuildInfoOutputBod
 #[serde(deny_unknown_fields)]
 pub struct StatusRuntimeInfoOutputBody {
     pub data: RuntimeInfo,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":360,"context":"structural_metadata","ip":[10,990],"pii":[100,900]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"ad07e888edb9ea1010f58b0824f1e0580490aed1c25b3e84fea1bc0cc755adf1","st":[3,960,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were info-level annotations while executing the request."]
+    #[doc = "Only set if there were info-level annotations while executing the request."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub infos: ::std::vec::Vec<::std::string::String>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":600,"context":"structural_metadata","ip":[0,1000],"pii":[30,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"a468a65d9399e903ca54930e2c494338399bd40609d30e30ca5dac1711f96c83","st":[64,960,1],"unstructured":"unresolved","semantic_type_hint":"status"} */ #[doc = "Response status."]
+    #[doc = "Response status."]
     pub status: StatusRuntimeInfoOutputBodyStatus,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":460,"context":"infrastructure","ip":[10,990],"pii":[180,830]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"6b4f5e10915e94abaff946f19799ff9a198c2b9bd4efe13c35a3ed51676dcd33","st":[3,900,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
+    #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub warnings: ::std::vec::Vec<::std::string::String>,
 }
@@ -2380,12 +2380,12 @@ impl ::std::convert::TryFrom<::std::string::String> for StatusRuntimeInfoOutputB
 #[serde(deny_unknown_fields)]
 pub struct StatusTsdbOutputBody {
     pub data: TsdbStatus,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":400,"context":"infrastructure","ip":[20,980],"pii":[160,840]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"624f959f7a096c3b23c67f8f3514a6994eb3e254d8e4a9644963a5ba304cb357","st":[3,940,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were info-level annotations while executing the request."]
+    #[doc = "Only set if there were info-level annotations while executing the request."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub infos: ::std::vec::Vec<::std::string::String>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":610,"context":"structural_metadata","ip":[10,1000],"pii":[30,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"87ec1c3f373b84420ba9e01557d4f23d50c228d3e41e8b9f5bdda2ecb051ab96","st":[64,960,1],"unstructured":"unresolved","semantic_type_hint":"status"} */ #[doc = "Response status."]
+    #[doc = "Response status."]
     pub status: StatusTsdbOutputBodyStatus,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":340,"context":"structural_metadata","ip":[10,990],"pii":[150,850]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"4f3fd7932fcd11ffbee8e6f0eca4b652f2c735a4d1d7b2f675e5aba9660fc541","st":[3,910,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
+    #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub warnings: ::std::vec::Vec<::std::string::String>,
 }
@@ -2447,31 +2447,31 @@ impl ::std::convert::TryFrom<::std::string::String> for StatusTsdbOutputBodyStat
 pub struct Target {
     #[serde(rename = "discoveredLabels")]
     pub discovered_labels: Labels,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":930,"context":"infrastructure","ip":[30,970],"pii":[130,880]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"ec0de097d48186cf8b935d4ef0337750681eb4716057d67dfad432fffe1a913e","st":[71,1000,3],"unstructured":"yes","semantic_type_hint":"uri"} */ #[doc = "Global URL of the target."]
+    #[doc = "Global URL of the target."]
     #[serde(rename = "globalUrl")]
     pub global_url: ::std::string::String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":920,"context":"infrastructure","ip":[10,1000],"pii":[20,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"observed_state","source_fingerprint":"871207bde92bc78cd7ef61bd8e1bff5f99a9be452e371b2d16c197355d797d01","st":[64,1000,3],"unstructured":"no","semantic_type_hint":"status"} */ #[doc = "Health status of the target (up, down, or unknown)."]
+    #[doc = "Health status of the target (up, down, or unknown)."]
     pub health: ::std::string::String,
     pub labels: Labels,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":960,"context":"infrastructure","ip":[40,970],"pii":[240,770]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"61f0026e678c7c6a51cad8c3fb86d48f29ca365e951bac666b30470f8b0cc357","st":[20,1000,3],"unstructured":"yes","semantic_type_hint":"error_message"} */ #[doc = "Last error message from scraping."]
+    #[doc = "Last error message from scraping."]
     #[serde(rename = "lastError")]
     pub last_error: ::std::string::String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":910,"context":"infrastructure","ip":[0,1000],"pii":[30,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"time","source_fingerprint":"0bcbbdf5b144b9b2d70b5fa510f20434ae7698381b11c284a2384db15c1e46b8","st":[68,1000,3],"unstructured":"yes","semantic_type_hint":"timestamp"} */ #[doc = "Timestamp of the last scrape."]
+    #[doc = "Timestamp of the last scrape."]
     #[serde(rename = "lastScrape")]
     pub last_scrape: ::std::string::String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":930,"context":"infrastructure","ip":[10,1000],"pii":[20,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"47ab279b61fd4806bd63bc862fd23acd4d25b7673429d07541348a4b8192a00b","st":[17,990,3],"unstructured":"no","semantic_type_hint":"duration"} */ #[doc = "Duration of the last scrape in seconds."]
+    #[doc = "Duration of the last scrape in seconds."]
     #[serde(rename = "lastScrapeDuration")]
     pub last_scrape_duration: f64,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":890,"context":"infrastructure","ip":[10,1000],"pii":[20,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"2dc6d4cc0fb53be9bb8169f4ad859f92ec68aef2dea24c6851571614eb2e1aaf","st":[17,1000,3],"unstructured":"yes","semantic_type_hint":"duration"} */ #[doc = "Scrape interval for this target."]
+    #[doc = "Scrape interval for this target."]
     #[serde(rename = "scrapeInterval")]
     pub scrape_interval: ::std::string::String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":860,"context":"infrastructure","ip":[20,990],"pii":[60,950]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"edd1ba2aede3be1ebc3e41fdfc09b702cdc407fb10c985c9a9dd5567bb1ce6a2","st":[57,890,3],"unstructured":"yes","semantic_type_hint":"resource_identifier"} */ #[doc = "Name of the scrape pool."]
+    #[doc = "Name of the scrape pool."]
     #[serde(rename = "scrapePool")]
     pub scrape_pool: ::std::string::String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":840,"context":"infrastructure","ip":[10,1000],"pii":[30,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"a76719d47d4a4edd2cec3bd9db65ced022d49538b77a9b41dc5c7faa64e8b06c","st":[17,1000,3],"unstructured":"yes","semantic_type_hint":"duration"} */ #[doc = "Scrape timeout for this target."]
+    #[doc = "Scrape timeout for this target."]
     #[serde(rename = "scrapeTimeout")]
     pub scrape_timeout: ::std::string::String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":910,"context":"infrastructure","ip":[50,960],"pii":[120,890]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"eb2a86c629a11f68f0cbf8c4be9662b23921475c63f62732e598e4617017ae20","st":[71,1000,3],"unstructured":"yes","semantic_type_hint":"uri"} */ #[doc = "URL of the target."]
+    #[doc = "URL of the target."]
     #[serde(rename = "scrapeUrl")]
     pub scrape_url: ::std::string::String,
 }
@@ -2527,12 +2527,12 @@ impl ::std::convert::From<TargetsOutputBody> for TargetsOutput {
 #[serde(deny_unknown_fields)]
 pub struct TargetsOutputBody {
     pub data: TargetDiscovery,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":420,"context":"infrastructure","ip":[10,990],"pii":[120,880]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"88b00339d802c1cc7b63fedbc933641934f14cf7ba2fa7f0f83e98d69cb65e2b","st":[3,750,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were info-level annotations while executing the request."]
+    #[doc = "Only set if there were info-level annotations while executing the request."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub infos: ::std::vec::Vec<::std::string::String>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":500,"context":"structural_metadata","ip":[0,1000],"pii":[40,970]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"0d3b89a2fca108e29432bd612bb825ac622323b703af78e3690d1bb384db0b17","st":[64,960,1],"unstructured":"no","semantic_type_hint":"status"} */ #[doc = "Response status."]
+    #[doc = "Response status."]
     pub status: TargetsOutputBodyStatus,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"observability","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":500,"context":"infrastructure","ip":[10,990],"pii":[140,860]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"7210ea58a59aee51cb8841da341ae6d652376a277417900ff316d4417301d46e","st":[3,830,3],"unstructured":"yes","semantic_type_hint":"collection"} */ #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
+    #[doc = "Only set if there were warnings while executing the request. There will still be data in the data field."]
     #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
     pub warnings: ::std::vec::Vec<::std::string::String>,
 }

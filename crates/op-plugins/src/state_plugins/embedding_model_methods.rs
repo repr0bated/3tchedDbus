@@ -52,19 +52,19 @@ fn request_dimensions_default() -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct EmbeddingConfig {
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":900,"context":"application_component","ip":[20,980],"pii":[30,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"715376b5376e743764124f1c9800b051f4db46daf58e0dc658e2c122b24c30d6","st":[59,860,3],"unstructured":"unresolved","semantic_type_hint":"schema_reference"} */ pub provider: EmbeddingProvider,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":960,"context":"application_component","ip":[30,970],"pii":[30,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"b938eec10a143b555fc8182b708ec601e1e3ac65d6d18fe0acd8f5d9a670419b","st":[57,930,3],"unstructured":"yes","semantic_type_hint":"resource_identifier"} */ pub model_id: String,
-    /* x-3tched-field-context: {"direct_pii":"no","domain":"unresolved","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"no","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":930,"context":"application_component","decisions":{"direct_pii":[960,2110],"linkable_pii":[960,2110],"secret":[800,2710]},"ip":[20,980],"pii":[60,950]},"rubric":"field-context-v5-semantic-choice","secret":"no","semantic_role":"configuration","source_fingerprint":"45af84512d9d934cd55968633f4a52e951237f9d78626e74876e289fb175c879","st":[71,1000,3],"unstructured":"yes","semantic_type_hint":"uri"} */ /// An embedding endpoint or API base; normalized to the provider's
+    pub provider: EmbeddingProvider,
+    pub model_id: String,
+    /// An embedding endpoint or API base; normalized to the provider's
     /// embedding URL before persistence. Credentials/query strings forbidden.
     pub endpoint: String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":940,"context":"application_component","ip":[0,1000],"pii":[10,1000]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"612ac77756769ecd0720c9ce347cc56252d54626af802548b010f439f048a79d","st":[62,540,3],"unstructured":"no","semantic_type_hint":"unknown"} */ /// Expected vector length. Different models are not assumed to share a
+    /// Expected vector length. Different models are not assumed to share a
     /// vector space simply because their dimensions match.
     pub dimensions: u32,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":920,"context":"application_component","ip":[10,990],"pii":[10,1000]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"64291b2c15a8c76a177b56f820cc19e771ed8811dba95ec7ed445e6ce470c7d6","st":[1,1000,3],"unstructured":"no","semantic_type_hint":"boolean_flag"} */ /// Disable for models/protocol versions without a dimensions argument;
+    /// Disable for models/protocol versions without a dimensions argument;
     /// returned vector lengths are still checked against dimensions.
     #[serde(default = "request_dimensions_default")]
     pub request_dimensions: bool,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":930,"context":"application_component","ip":[0,1000],"pii":[20,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"time","source_fingerprint":"0e9e3369b159142d2a16f49e170867fd812a38a3e6614922853bea6aa8ba457b","st":[17,970,3],"unstructured":"no","semantic_type_hint":"duration"} */ #[serde(default = "default_timeout_ms")]
+    #[serde(default = "default_timeout_ms")]
     pub timeout_ms: u64,
 }
 
@@ -166,7 +166,7 @@ pub enum EmbeddingInputType {
 #[serde(deny_unknown_fields)]
 pub struct EmbedInput {
     pub texts: Vec<String>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":510,"context":"application_component","ip":[20,980],"pii":[30,970]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"dea75e948d0e2b64addee91fcd710c0721ee899ab2b7fa973e998e80f1ddf221","st":[19,520,3],"unstructured":"unresolved","semantic_type_hint":"unknown"} */ /// Retrieval role applied by adapters with native support. Adapters without
+    /// Retrieval role applied by adapters with native support. Adapters without
     /// a corresponding wire field accept the semantic hint but omit it from
     /// their provider request.
     #[serde(default)]
@@ -179,7 +179,7 @@ pub struct EmbedInput {
 pub struct EmbedOutput {
     pub vectors: Vec<Vec<f32>>,
     pub dimensions: u32,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":690,"context":"application_component","ip":[20,980],"pii":[10,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"5abc1c89786ddd9df8b387bd55d21d8c118348a4c1d635d4dba2e2c470a66670","st":[57,860,3],"unstructured":"yes","semantic_type_hint":"resource_identifier"} */ /// Requested model from the configuration revision used by this request.
+    /// Requested model from the configuration revision used by this request.
     pub model: String,
     pub provider_model: Option<String>,
     pub provider: EmbeddingProvider,
@@ -190,11 +190,11 @@ pub struct EmbedOutput {
 pub struct ListModelsOutput {
     pub models: Vec<String>,
     pub provider: EmbeddingProvider,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":460,"context":"application_component","ip":[10,990],"pii":[20,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"40992e0bf6d68c1f5fb4b6716a80bab4430a13d318885a1fa6df41b435b4d8da","st":[19,790,3],"unstructured":"yes","semantic_type_hint":"enum_discriminator"} */ /// "provider" for a native model-list response, "configured" when the
+    /// "provider" for a native model-list response, "configured" when the
     /// provider has no model-list endpoint (Voyage).
     pub source: String,
     pub enumerated: bool,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"ai_agent","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":770,"context":"application_component","ip":[10,990],"pii":[10,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"a5259b9b9709212dcf8eb2ca295b5ac785382d4ecd63d5ac2d330a0e8603a21b","st":[1,1000,3],"unstructured":"no","semantic_type_hint":"boolean_flag"} */ /// Model-list APIs do not prove that every listed model embeds text.
+    /// Model-list APIs do not prove that every listed model embeds text.
     pub embedding_support_verified: bool,
     pub config_revision: u64,
 }
