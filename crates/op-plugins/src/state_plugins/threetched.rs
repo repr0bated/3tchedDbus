@@ -31,6 +31,7 @@ pub const PLUGIN_NAME: &str = "threetched";
 const VERSION: &str = "1.0.0";
 const MANIFEST_FORMAT: &str = "opdbus.threetched.v2";
 
+pub const CMS_WORKSPACE: &str = "cms.workspace";
 pub const PICKER_OPTIONS: &str = "PickerOptions";
 pub const PICKER_MODELS: &str = "PickerModels";
 pub const PICKER_SELECTION: &str = "PickerSelection";
@@ -212,14 +213,7 @@ fn picker_surfaces(config: &Value) -> Result<Vec<UiSurface>> {
         livelog_surface(),
         routing_surface(),
         grants_surface(),
-        canvas_surface("cms.generator", "cms.blueprint",
-            "Generate a CMS from a cited business blueprint; distinguish design from human approval",
-            &["source → blueprint revision and review status", "content types → fields, kinds, requiredness, visibility, choices, references"],
-            &["cms.list_businesses", "cms.get_business"]),
-        canvas_surface("cms.site", "cms.site",
-            "Work with a generated CMS using the selected site's actual definition",
-            &["site → blueprint revision → content types → typed fields and visibility", "entries → revisions and editorial status; published content is separate from drafts"],
-            &["cms.list_sites", "cms.get_site", "cms.list_entries", "cms.get_entry", "cms.list_entry_versions", "cms.get_published_entry"]),
+        cms_surface(),
         canvas_surface("workflows", "workflows.definition",
             "Understand a workflow and trace a run to its definition",
             &["workflow → nodes, inputs, outputs and edges", "runs → node activity and checkpoints"],
@@ -237,6 +231,20 @@ fn picker_surfaces(config: &Value) -> Result<Vec<UiSurface>> {
             &["provider → available models and their capabilities"],
             &["model_registry.list_providers", "model_registry.list_models"]),
     ])
+}
+
+// Seal the plugin's read vocabulary, not a second list of CMS operations.
+fn cms_surface() -> UiSurface {
+    let schema = super::cms::cms_schema();
+    let mut reads: Vec<_> = schema.methods.values()
+        .filter(|method| method.side_effect == SideEffect::Read)
+        .map(|method| format!("cms.{}", method.name))
+        .collect();
+    reads.sort_unstable();
+    canvas_surface("cms", CMS_WORKSPACE,
+        "Generate a CMS from a cited business blueprint or manage its sites, content and publication",
+        &["Use the CMS contract and selected site's actual definition. Separate draft revisions from published content. Review and publication require a human."],
+        &reads.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
 /// Subject contracts, not routes to pages. Chat owns every layout and decides
