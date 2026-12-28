@@ -12,6 +12,7 @@ use op_state::{
     ApplyResult, Checkpoint, DiffMetadata, PluginCapabilities, StateAction, StateDiff, StatePlugin,
 };
 use op_state_store::{PluginSchema, SideEffect};
+use qdrant_client::{Payload, Qdrant, qdrant};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use simd_json::OwnedValue as Value;
@@ -238,12 +239,16 @@ pub struct OperationMutationOutput {
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct SnapshotDescription {
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"storage","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":720,"context":"infrastructure","ip":[20,980],"pii":[140,870]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"a223b6fea07da64503459c44c952c42e86dc86904278efef7d7f3dcdc230adf6","st":[57,590,3],"unstructured":"yes","semantic_type_hint":"unknown"} */ pub name: String,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"storage","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":790,"context":"infrastructure","ip":[0,1000],"pii":[20,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"29941a5637cbbea791d0cb6288816d306c1a6993a0f0e870f9bec5dacfe9e89d","st":[62,970,3],"unstructured":"no","semantic_type_hint":"size"} */ pub size: u64,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"storage","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":630,"context":"infrastructure","ip":[0,1000],"pii":[40,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"time","source_fingerprint":"db997f1f6496776f8cd26708d3bffc6c2a9130d0b09fd955f8ba082814282adc","st":[68,920,3],"unstructured":"yes","semantic_type_hint":"timestamp"} */ /// Preserve provider absence; do not synthesize a timestamp.
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"storage","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":720,"context":"infrastructure","ip":[20,980],"pii":[140,870]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"unresolved","source_fingerprint":"a223b6fea07da64503459c44c952c42e86dc86904278efef7d7f3dcdc230adf6","st":[57,590,3],"unstructured":"yes","semantic_type_hint":"unknown"} */
+    pub name: String,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"storage","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":790,"context":"infrastructure","ip":[0,1000],"pii":[20,990]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"measurement","source_fingerprint":"29941a5637cbbea791d0cb6288816d306c1a6993a0f0e870f9bec5dacfe9e89d","st":[62,970,3],"unstructured":"no","semantic_type_hint":"size"} */
+    pub size: u64,
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"storage","evidence":[],"evidence_sufficient":"unresolved","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":630,"context":"infrastructure","ip":[0,1000],"pii":[40,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"time","source_fingerprint":"db997f1f6496776f8cd26708d3bffc6c2a9130d0b09fd955f8ba082814282adc","st":[68,920,3],"unstructured":"yes","semantic_type_hint":"timestamp"} */
+    /// Preserve provider absence; do not synthesize a timestamp.
     #[serde(default)]
     pub creation_time: Option<String>,
-    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":680,"context":"infrastructure","ip":[10,990],"pii":[30,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"evidence","source_fingerprint":"a3f5fcdaf2d7921a47134b25e43a232b0930a3a2dc490986dfae740e176d72dc","st":[26,960,1],"unstructured":"yes","semantic_type_hint":"hash_digest"} */ #[serde(default)]
+    /* x-3tched-field-context: {"direct_pii":"unresolved","domain":"unresolved","evidence":[],"evidence_sufficient":"no","linkable_pii":"unresolved","model":"jev-1.16.0","proprietary_ip":"unresolved","restricted":"unresolved","review_required":true,"routing":{"confidence":680,"context":"infrastructure","ip":[10,990],"pii":[30,980]},"rubric":"field-context-grounded-v3-shared","secret":"unresolved","semantic_role":"evidence","source_fingerprint":"a3f5fcdaf2d7921a47134b25e43a232b0930a3a2dc490986dfae740e176d72dc","st":[26,960,1],"unstructured":"yes","semantic_type_hint":"hash_digest"} */
+    #[serde(default)]
     pub checksum: Option<String>,
 }
 
@@ -253,42 +258,141 @@ pub struct CreateSnapshotOutput {
     pub snapshot: SnapshotDescription,
 }
 
-struct QdrantHttpClient {
-    client: reqwest::Client,
-    base: String,
-    api_key: Option<String>,
+/// The plugin's only provider transport: Qdrant's gRPC API. Callers reach it
+/// through the plugin's D-Bus object; Qdrant's REST port is refused on the
+/// host (`deploy/runit/qdrant`), so nothing here may depend on it.
+struct QdrantBackend {
+    client: Qdrant,
 }
 
-impl QdrantHttpClient {
+/// Dense vector declaration accepted by `create_collection`, in the shape
+/// Qdrant documents. Unknown settings are refused instead of dropped.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VectorSpec {
+    size: u64,
+    distance: String,
+    hnsw_config: Option<HnswSpec>,
+    quantization_config: Option<QuantizationSpec>,
+    on_disk: Option<bool>,
+    datatype: Option<String>,
+    multivector_config: Option<MultivectorSpec>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HnswSpec {
+    m: Option<u64>,
+    ef_construct: Option<u64>,
+    full_scan_threshold: Option<u64>,
+    max_indexing_threads: Option<u64>,
+    on_disk: Option<bool>,
+    payload_m: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MultivectorSpec {
+    comparator: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase", deny_unknown_fields)]
+enum QuantizationSpec {
+    Scalar {
+        r#type: String,
+        quantile: Option<f32>,
+        always_ram: Option<bool>,
+    },
+    Product {
+        compression: String,
+        always_ram: Option<bool>,
+    },
+    Binary {
+        always_ram: Option<bool>,
+    },
+}
+
+/// Parameterized form of `create_payload_index.field_schema`.
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "lowercase", deny_unknown_fields)]
+enum IndexSpec {
+    Keyword {
+        is_tenant: Option<bool>,
+        on_disk: Option<bool>,
+        enable_hnsw: Option<bool>,
+    },
+    Integer {
+        lookup: Option<bool>,
+        range: Option<bool>,
+        is_principal: Option<bool>,
+        on_disk: Option<bool>,
+        enable_hnsw: Option<bool>,
+    },
+    Float {
+        is_principal: Option<bool>,
+        on_disk: Option<bool>,
+        enable_hnsw: Option<bool>,
+    },
+    Geo {
+        on_disk: Option<bool>,
+        enable_hnsw: Option<bool>,
+    },
+    Text {
+        tokenizer: Option<String>,
+        lowercase: Option<bool>,
+        min_token_len: Option<u64>,
+        max_token_len: Option<u64>,
+        phrase_matching: Option<bool>,
+        on_disk: Option<bool>,
+        enable_hnsw: Option<bool>,
+    },
+    Bool {
+        on_disk: Option<bool>,
+        enable_hnsw: Option<bool>,
+    },
+    Datetime {
+        is_principal: Option<bool>,
+        on_disk: Option<bool>,
+        enable_hnsw: Option<bool>,
+    },
+    Uuid {
+        is_tenant: Option<bool>,
+        on_disk: Option<bool>,
+        enable_hnsw: Option<bool>,
+    },
+}
+
+impl QdrantBackend {
     fn new() -> Result<Self> {
-        Self::with_base(QdrantPlugin::http_endpoint())
+        let api_key = std::env::var("QDRANT_API_KEY")
+            .ok()
+            .filter(|v| !v.is_empty());
+        Self::with_endpoint(&QdrantPlugin::grpc_endpoint(), api_key)
     }
 
-    fn with_base(endpoint: String) -> Result<Self> {
-        let base = endpoint.trim_end_matches('/').to_string();
-        let parsed = reqwest::Url::parse(&base).context("invalid QDRANT_HTTP_URL")?;
+    fn with_endpoint(endpoint: &str, api_key: Option<String>) -> Result<Self> {
+        let parsed = url::Url::parse(endpoint).context("invalid QDRANT_GRPC_URL")?;
         anyhow::ensure!(
             matches!(parsed.scheme(), "http" | "https"),
-            "QDRANT_HTTP_URL must use http or https"
+            "QDRANT_GRPC_URL must use http or https"
         );
         anyhow::ensure!(
             parsed.username().is_empty() && parsed.password().is_none(),
-            "QDRANT_HTTP_URL must not contain userinfo"
+            "QDRANT_GRPC_URL must not contain userinfo"
         );
         anyhow::ensure!(
             parsed.query().is_none() && parsed.fragment().is_none(),
-            "QDRANT_HTTP_URL must not contain query or fragment"
+            "QDRANT_GRPC_URL must not contain query or fragment"
         );
+        let mut config = Qdrant::from_url(endpoint.trim_end_matches('/'))
+            .timeout(Duration::from_secs(30))
+            .skip_compatibility_check();
+        if let Some(key) = api_key {
+            config = config.api_key(key);
+        }
         Ok(Self {
-            client: reqwest::Client::builder()
-                .timeout(Duration::from_secs(30))
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .context("build Qdrant HTTP client")?,
-            base,
-            api_key: std::env::var("QDRANT_API_KEY")
-                .ok()
-                .filter(|v| !v.is_empty()),
+            client: config.build().context("build Qdrant gRPC client")?,
         })
     }
 
@@ -306,215 +410,699 @@ impl QdrantHttpClient {
         Ok(name)
     }
 
-    async fn request(
-        &self,
-        method: reqwest::Method,
-        path: &str,
-        body: Option<serde_json::Value>,
-        wait: bool,
-    ) -> Result<serde_json::Value> {
-        let mut url = format!("{}{}", self.base, path);
-        if wait {
-            url.push_str(if path.contains('?') {
-                "&wait=true"
-            } else {
-                "?wait=true"
-            });
-        }
-        let mut request = self
+    async fn collection_names(&self) -> Result<Vec<String>> {
+        Ok(self
             .client
-            .request(method, url)
-            .header(reqwest::header::ACCEPT, "application/json");
-        if let Some(key) = &self.api_key {
-            request = request.header("api-key", key);
+            .list_collections()
+            .await
+            .context("list Qdrant collections")?
+            .collections
+            .into_iter()
+            .map(|item| item.name)
+            .collect())
+    }
+
+    async fn upsert(
+        &self,
+        name: &str,
+        points: &[serde_json::Value],
+    ) -> Result<qdrant::PointsOperationResponse> {
+        let points = points
+            .iter()
+            .map(point_from_json)
+            .collect::<Result<Vec<_>>>()?;
+        self.client
+            .upsert_points(qdrant::UpsertPoints {
+                collection_name: name.to_owned(),
+                wait: Some(true),
+                points,
+                ..Default::default()
+            })
+            .await
+            .context("upsert Qdrant points")
+    }
+}
+
+fn vector_params(spec: VectorSpec) -> Result<qdrant::VectorParams> {
+    let distance = qdrant::Distance::from_str_name(&spec.distance)
+        .filter(|distance| *distance != qdrant::Distance::UnknownDistance)
+        .with_context(|| format!("unknown vector distance '{}'", spec.distance))?;
+    let datatype = spec
+        .datatype
+        .map(|name| match name.as_str() {
+            "float32" => Ok(qdrant::Datatype::Float32 as i32),
+            "float16" => Ok(qdrant::Datatype::Float16 as i32),
+            "uint8" => Ok(qdrant::Datatype::Uint8 as i32),
+            _ => Err(anyhow::anyhow!("unknown vector datatype '{name}'")),
+        })
+        .transpose()?;
+    let multivector_config = spec
+        .multivector_config
+        .map(|config| {
+            anyhow::ensure!(
+                config.comparator == "max_sim",
+                "unknown multivector comparator '{}'",
+                config.comparator
+            );
+            Ok(qdrant::MultiVectorConfig {
+                comparator: qdrant::MultiVectorComparator::MaxSim as i32,
+            })
+        })
+        .transpose()?;
+    Ok(qdrant::VectorParams {
+        size: spec.size,
+        distance: distance as i32,
+        hnsw_config: spec.hnsw_config.map(|hnsw| qdrant::HnswConfigDiff {
+            m: hnsw.m,
+            ef_construct: hnsw.ef_construct,
+            full_scan_threshold: hnsw.full_scan_threshold,
+            max_indexing_threads: hnsw.max_indexing_threads,
+            on_disk: hnsw.on_disk,
+            payload_m: hnsw.payload_m,
+            ..Default::default()
+        }),
+        quantization_config: spec
+            .quantization_config
+            .map(quantization_config)
+            .transpose()?,
+        on_disk: spec.on_disk,
+        datatype,
+        multivector_config,
+        ..Default::default()
+    })
+}
+
+fn quantization_config(spec: QuantizationSpec) -> Result<qdrant::QuantizationConfig> {
+    use qdrant::quantization_config::Quantization;
+    let quantization = match spec {
+        QuantizationSpec::Scalar {
+            r#type,
+            quantile,
+            always_ram,
+        } => {
+            anyhow::ensure!(r#type == "int8", "unknown scalar quantization '{type}'", type = r#type);
+            Quantization::Scalar(qdrant::ScalarQuantization {
+                r#type: qdrant::QuantizationType::Int8 as i32,
+                quantile,
+                always_ram,
+                ..Default::default()
+            })
         }
-        if let Some(body) = body {
-            request = request.json(&body);
+        QuantizationSpec::Product {
+            compression,
+            always_ram,
+        } => Quantization::Product(qdrant::ProductQuantization {
+            compression: match compression.as_str() {
+                "x4" => qdrant::CompressionRatio::X4,
+                "x8" => qdrant::CompressionRatio::X8,
+                "x16" => qdrant::CompressionRatio::X16,
+                "x32" => qdrant::CompressionRatio::X32,
+                "x64" => qdrant::CompressionRatio::X64,
+                _ => anyhow::bail!("unknown product compression '{compression}'"),
+            } as i32,
+            always_ram,
+            ..Default::default()
+        }),
+        QuantizationSpec::Binary { always_ram } => {
+            Quantization::Binary(qdrant::BinaryQuantization {
+                always_ram,
+                ..Default::default()
+            })
         }
-        let response = request.send().await.context("Qdrant HTTP request")?;
-        let status = response.status();
-        let payload: serde_json::Value = response.json().await.context("decode Qdrant response")?;
+    };
+    Ok(qdrant::QuantizationConfig {
+        quantization: Some(quantization),
+    })
+}
+
+/// One unnamed vector declaration, or a map of named ones.
+fn vectors_config(value: &serde_json::Value) -> Result<qdrant::VectorsConfig> {
+    use qdrant::vectors_config::Config;
+    let object = value
+        .as_object()
+        .context("vectors_config must be an object")?;
+    let parse = |value: &serde_json::Value| -> Result<qdrant::VectorParams> {
+        vector_params(serde_json::from_value(value.clone()).context("invalid vector parameters")?)
+    };
+    let config = if object.get("size").is_some_and(|size| !size.is_object()) {
+        Config::Params(parse(value)?)
+    } else {
+        Config::ParamsMap(qdrant::VectorParamsMap {
+            map: object
+                .iter()
+                .map(|(name, value)| Ok((name.clone(), parse(value)?)))
+                .collect::<Result<_>>()?,
+        })
+    };
+    Ok(qdrant::VectorsConfig {
+        config: Some(config),
+    })
+}
+
+fn point_id_from_json(value: &serde_json::Value) -> Result<qdrant::PointId> {
+    use qdrant::point_id::PointIdOptions;
+    let id = if let Some(number) = value.as_u64() {
+        PointIdOptions::Num(number)
+    } else {
+        let text = value
+            .as_str()
+            .context("Qdrant point id must be an unsigned integer or UUID string")?;
+        uuid::Uuid::parse_str(text).context("Qdrant point id is not a UUID")?;
+        PointIdOptions::Uuid(text.to_owned())
+    };
+    Ok(qdrant::PointId {
+        point_id_options: Some(id),
+    })
+}
+
+fn point_id_to_json(id: Option<qdrant::PointId>) -> Result<serde_json::Value> {
+    use qdrant::point_id::PointIdOptions;
+    match id.and_then(|id| id.point_id_options) {
+        Some(PointIdOptions::Num(number)) => Ok(number.into()),
+        Some(PointIdOptions::Uuid(uuid)) => Ok(uuid.into()),
+        None => anyhow::bail!("Qdrant point omitted its id"),
+    }
+}
+
+/// Dense `[..]`, multi-dense `[[..]]` or sparse `{"indices","values"}`.
+fn vector_from_json(value: &serde_json::Value) -> Result<qdrant::Vector> {
+    use qdrant::vector::Vector;
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Sparse {
+        indices: Vec<u32>,
+        values: Vec<f32>,
+    }
+    let vector = if value.is_object() {
+        let sparse: Sparse =
+            serde_json::from_value(value.clone()).context("invalid sparse vector")?;
         anyhow::ensure!(
-            status.is_success(),
-            "Qdrant returned HTTP {}: {}",
-            status,
-            payload
+            sparse.indices.len() == sparse.values.len(),
+            "sparse vector indices and values differ in length"
         );
-        anyhow::ensure!(
-            payload.get("status").and_then(|v| v.as_str()) == Some("ok"),
-            "Qdrant returned unsuccessful response: {}",
-            payload
-        );
-        Ok(payload)
-    }
+        Vector::Sparse(qdrant::SparseVector {
+            values: sparse.values,
+            indices: sparse.indices,
+        })
+    } else if value.get(0).is_some_and(serde_json::Value::is_array) {
+        let rows: Vec<Vec<f32>> =
+            serde_json::from_value(value.clone()).context("invalid multi-dense vector")?;
+        Vector::MultiDense(qdrant::MultiDenseVector {
+            vectors: rows
+                .into_iter()
+                .map(|data| qdrant::DenseVector { data })
+                .collect(),
+        })
+    } else {
+        Vector::Dense(qdrant::DenseVector {
+            data: serde_json::from_value(value.clone()).context("invalid dense vector")?,
+        })
+    };
+    Ok(qdrant::Vector {
+        vector: Some(vector),
+        ..Default::default()
+    })
+}
 
-    fn collection_mutation(payload: serde_json::Value) -> Result<serde_json::Value> {
-        let result = payload
-            .get("result")
-            .context("Qdrant collection mutation omitted result")?
-            .as_bool()
-            .context("Qdrant collection mutation result is not boolean")?;
-        Ok(serde_json::to_value(CollectionMutationOutput {
-            status: payload["status"]
-                .as_str()
-                .context("Qdrant response omitted status")?
-                .to_string(),
-            result,
-        })?)
+fn point_from_json(value: &serde_json::Value) -> Result<qdrant::PointStruct> {
+    use qdrant::vectors::VectorsOptions;
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Point {
+        id: serde_json::Value,
+        vector: serde_json::Value,
+        #[serde(default)]
+        payload: Option<serde_json::Map<String, serde_json::Value>>,
     }
+    let point: Point = serde_json::from_value(value.clone()).context("invalid Qdrant point")?;
+    let vectors = match &point.vector {
+        // An object is a set of named vectors, as in Qdrant's own contract.
+        serde_json::Value::Object(named) => VectorsOptions::Vectors(qdrant::NamedVectors {
+            vectors: named
+                .iter()
+                .map(|(name, vector)| Ok((name.clone(), vector_from_json(vector)?)))
+                .collect::<Result<_>>()?,
+        }),
+        vector => VectorsOptions::Vector(vector_from_json(vector)?),
+    };
+    Ok(qdrant::PointStruct {
+        id: Some(point_id_from_json(&point.id)?),
+        payload: Payload::from(point.payload.unwrap_or_default()).into(),
+        vectors: Some(qdrant::Vectors {
+            vectors_options: Some(vectors),
+        }),
+    })
+}
 
-    fn operation_mutation(payload: serde_json::Value) -> Result<serde_json::Value> {
-        let result = payload
-            .get("result")
-            .context("Qdrant operation omitted result")?;
-        Ok(serde_json::to_value(OperationMutationOutput {
-            status: payload["status"]
-                .as_str()
-                .context("Qdrant response omitted status")?
-                .to_string(),
-            operation_id: result["operation_id"]
-                .as_u64()
-                .context("Qdrant operation omitted operation_id")?,
-            operation_status: result["status"]
-                .as_str()
-                .context("Qdrant operation omitted status")?
-                .to_string(),
-        })?)
+fn field_index(
+    schema: &serde_json::Value,
+) -> Result<(qdrant::FieldType, Option<qdrant::PayloadIndexParams>)> {
+    use qdrant::{FieldType, payload_index_params::IndexParams};
+    if let Some(name) = schema.as_str() {
+        let field_type = match name {
+            "keyword" => FieldType::Keyword,
+            "integer" => FieldType::Integer,
+            "float" => FieldType::Float,
+            "geo" => FieldType::Geo,
+            "text" => FieldType::Text,
+            "bool" => FieldType::Bool,
+            "datetime" => FieldType::Datetime,
+            "uuid" => FieldType::Uuid,
+            _ => anyhow::bail!("unknown payload index type '{name}'"),
+        };
+        return Ok((field_type, None));
     }
+    let spec: IndexSpec =
+        serde_json::from_value(schema.clone()).context("invalid payload index field_schema")?;
+    let (field_type, params) = match spec {
+        IndexSpec::Keyword {
+            is_tenant,
+            on_disk,
+            enable_hnsw,
+        } => (
+            FieldType::Keyword,
+            IndexParams::KeywordIndexParams(qdrant::KeywordIndexParams {
+                is_tenant,
+                on_disk,
+                enable_hnsw,
+                ..Default::default()
+            }),
+        ),
+        IndexSpec::Integer {
+            lookup,
+            range,
+            is_principal,
+            on_disk,
+            enable_hnsw,
+        } => (
+            FieldType::Integer,
+            IndexParams::IntegerIndexParams(qdrant::IntegerIndexParams {
+                lookup,
+                range,
+                is_principal,
+                on_disk,
+                enable_hnsw,
+                ..Default::default()
+            }),
+        ),
+        IndexSpec::Float {
+            is_principal,
+            on_disk,
+            enable_hnsw,
+        } => (
+            FieldType::Float,
+            IndexParams::FloatIndexParams(qdrant::FloatIndexParams {
+                is_principal,
+                on_disk,
+                enable_hnsw,
+                ..Default::default()
+            }),
+        ),
+        IndexSpec::Geo {
+            on_disk,
+            enable_hnsw,
+        } => (
+            FieldType::Geo,
+            IndexParams::GeoIndexParams(qdrant::GeoIndexParams {
+                on_disk,
+                enable_hnsw,
+                ..Default::default()
+            }),
+        ),
+        IndexSpec::Text {
+            tokenizer,
+            lowercase,
+            min_token_len,
+            max_token_len,
+            phrase_matching,
+            on_disk,
+            enable_hnsw,
+        } => (
+            FieldType::Text,
+            IndexParams::TextIndexParams(qdrant::TextIndexParams {
+                tokenizer: match tokenizer.as_deref() {
+                    None | Some("word") => qdrant::TokenizerType::Word,
+                    Some("prefix") => qdrant::TokenizerType::Prefix,
+                    Some("whitespace") => qdrant::TokenizerType::Whitespace,
+                    Some("multilingual") => qdrant::TokenizerType::Multilingual,
+                    Some(other) => anyhow::bail!("unknown text tokenizer '{other}'"),
+                } as i32,
+                lowercase,
+                min_token_len,
+                max_token_len,
+                phrase_matching,
+                on_disk,
+                enable_hnsw,
+                ..Default::default()
+            }),
+        ),
+        IndexSpec::Bool {
+            on_disk,
+            enable_hnsw,
+        } => (
+            FieldType::Bool,
+            IndexParams::BoolIndexParams(qdrant::BoolIndexParams {
+                on_disk,
+                enable_hnsw,
+                ..Default::default()
+            }),
+        ),
+        IndexSpec::Datetime {
+            is_principal,
+            on_disk,
+            enable_hnsw,
+        } => (
+            FieldType::Datetime,
+            IndexParams::DatetimeIndexParams(qdrant::DatetimeIndexParams {
+                is_principal,
+                on_disk,
+                enable_hnsw,
+                ..Default::default()
+            }),
+        ),
+        IndexSpec::Uuid {
+            is_tenant,
+            on_disk,
+            enable_hnsw,
+        } => (
+            FieldType::Uuid,
+            IndexParams::UuidIndexParams(qdrant::UuidIndexParams {
+                is_tenant,
+                on_disk,
+                enable_hnsw,
+                ..Default::default()
+            }),
+        ),
+    };
+    Ok((
+        field_type,
+        Some(qdrant::PayloadIndexParams {
+            index_params: Some(params),
+        }),
+    ))
+}
 
-    fn snapshot_mutation(payload: serde_json::Value) -> Result<serde_json::Value> {
-        let snapshot: SnapshotDescription = serde_json::from_value(
-            payload
-                .get("result")
-                .cloned()
-                .context("Qdrant snapshot omitted result")?,
-        )
-        .context("invalid Qdrant snapshot description")?;
-        Ok(serde_json::to_value(CreateSnapshotOutput {
-            status: payload["status"]
-                .as_str()
-                .context("Qdrant response omitted status")?
-                .to_string(),
-            snapshot,
-        })?)
-    }
+fn collection_mutation(response: qdrant::CollectionOperationResponse) -> Result<serde_json::Value> {
+    Ok(serde_json::to_value(CollectionMutationOutput {
+        status: "ok".to_string(),
+        result: response.result,
+    })?)
+}
+
+fn operation_mutation(response: qdrant::PointsOperationResponse) -> Result<serde_json::Value> {
+    let result = response.result.context("Qdrant operation omitted result")?;
+    let operation_status = match qdrant::UpdateStatus::try_from(result.status) {
+        Ok(qdrant::UpdateStatus::Acknowledged) => "acknowledged",
+        Ok(qdrant::UpdateStatus::Completed) => "completed",
+        Ok(qdrant::UpdateStatus::ClockRejected) => "clock_rejected",
+        Ok(qdrant::UpdateStatus::WaitTimeout) => "wait_timeout",
+        Ok(qdrant::UpdateStatus::UnknownUpdateStatus) | Err(_) => {
+            anyhow::bail!("Qdrant operation returned an unknown status")
+        }
+    };
+    Ok(serde_json::to_value(OperationMutationOutput {
+        status: "ok".to_string(),
+        operation_id: result
+            .operation_id
+            .context("Qdrant operation omitted operation_id")?,
+        operation_status: operation_status.to_string(),
+    })?)
+}
+
+fn snapshot_description(snapshot: qdrant::SnapshotDescription) -> Result<SnapshotDescription> {
+    Ok(SnapshotDescription {
+        name: snapshot.name,
+        size: u64::try_from(snapshot.size).context("Qdrant snapshot size is negative")?,
+        creation_time: snapshot
+            .creation_time
+            .map(|time| {
+                chrono::DateTime::from_timestamp(time.seconds, 0)
+                    .map(|time| time.format("%Y-%m-%dT%H:%M:%S").to_string())
+                    .context("Qdrant snapshot creation time is out of range")
+            })
+            .transpose()?,
+        checksum: snapshot.checksum,
+    })
+}
+
+fn quantization_name(config: &qdrant::QuantizationConfig) -> Option<String> {
+    use qdrant::quantization_config::Quantization;
+    config.quantization.as_ref().map(|kind| {
+        match kind {
+            Quantization::Scalar(_) => "scalar",
+            Quantization::Product(_) => "product",
+            Quantization::Binary(_) => "binary",
+            Quantization::Turboquant(_) => "turboquant",
+        }
+        .to_string()
+    })
+}
+
+fn hnsw_json(hnsw: &qdrant::HnswConfigDiff) -> serde_json::Value {
+    serde_json::json!({
+        "m": hnsw.m,
+        "ef_construct": hnsw.ef_construct,
+        "full_scan_threshold": hnsw.full_scan_threshold,
+        "max_indexing_threads": hnsw.max_indexing_threads,
+        "on_disk": hnsw.on_disk,
+        "payload_m": hnsw.payload_m,
+    })
+}
+
+/// Project the provider's typed collection detail into the sealed state type.
+fn collection_info(name: &str, info: qdrant::CollectionInfo) -> Result<QdrantCollectionInfo> {
+    let status = match qdrant::CollectionStatus::try_from(info.status) {
+        Ok(qdrant::CollectionStatus::Green) => "green",
+        Ok(qdrant::CollectionStatus::Yellow) => "yellow",
+        Ok(qdrant::CollectionStatus::Red) => "red",
+        Ok(qdrant::CollectionStatus::Grey) => "grey",
+        Ok(qdrant::CollectionStatus::UnknownCollectionStatus) | Err(_) => "unknown",
+    };
+    let optimizer = info
+        .optimizer_status
+        .context("collection omitted optimizer status")?;
+    let config = info.config.context("collection omitted config")?;
+    let params = config.params.context("collection omitted params")?;
+    let vectors = match params.vectors_config.and_then(|vectors| vectors.config) {
+        Some(qdrant::vectors_config::Config::Params(vectors)) => vectors,
+        _ => anyhow::bail!("only collections with one unnamed dense vector fit the sealed state"),
+    };
+    let hnsw = config
+        .hnsw_config
+        .context("collection omitted HNSW config")?;
+    let optimizers = config
+        .optimizer_config
+        .context("collection omitted optimizer config")?;
+    let small = |value: Option<u64>, field: &str| -> Result<u32> {
+        u32::try_from(value.with_context(|| format!("collection omitted {field}"))?)
+            .with_context(|| format!("collection {field} is out of range"))
+    };
+    Ok(QdrantCollectionInfo {
+        name: name.to_owned(),
+        status: status.to_string(),
+        optimizer_status: if optimizer.ok {
+            "ok".to_string()
+        } else {
+            optimizer.error
+        },
+        points_count: info.points_count,
+        indexed_vectors_count: info.indexed_vectors_count,
+        segments_count: info.segments_count,
+        config: QdrantCollectionConfig {
+            params: QdrantCollectionParams {
+                vectors: QdrantVectorParams {
+                    size: vectors.size,
+                    distance: qdrant::Distance::try_from(vectors.distance)
+                        .context("collection distance is unknown")?
+                        .as_str_name()
+                        .to_string(),
+                    hnsw_config: vectors.hnsw_config.as_ref().map(hnsw_json),
+                    quantization_config: vectors
+                        .quantization_config
+                        .as_ref()
+                        .and_then(quantization_name),
+                    on_disk: vectors.on_disk,
+                    datatype: vectors
+                        .datatype
+                        .and_then(|datatype| qdrant::Datatype::try_from(datatype).ok())
+                        .filter(|datatype| *datatype != qdrant::Datatype::Default)
+                        .map(|datatype| datatype.as_str_name().to_lowercase()),
+                    multivector_config: vectors
+                        .multivector_config
+                        .map(|_| serde_json::json!({"comparator": "max_sim"})),
+                },
+                shard_number: Some(params.shard_number),
+                replication_factor: params.replication_factor,
+                write_consistency_factor: params.write_consistency_factor,
+                read_fan_out_factor: params.read_fan_out_factor,
+                on_disk_payload: Some(params.on_disk_payload),
+                sparse_vectors: params
+                    .sparse_vectors_config
+                    .filter(|sparse| !sparse.map.is_empty())
+                    .map(|sparse| {
+                        sparse
+                            .map
+                            .into_iter()
+                            .map(|(name, params)| {
+                                let on_disk = params.index.and_then(|index| index.on_disk);
+                                (name, serde_json::json!({"index": {"on_disk": on_disk}}))
+                            })
+                            .collect::<serde_json::Map<_, _>>()
+                            .into()
+                    }),
+            },
+            hnsw_config: QdrantHnswConfig {
+                m: small(hnsw.m, "HNSW m")?,
+                ef_construct: small(hnsw.ef_construct, "HNSW ef_construct")?,
+                full_scan_threshold: small(hnsw.full_scan_threshold, "HNSW full_scan_threshold")?,
+                // Zero is Qdrant's own "choose automatically" value.
+                max_indexing_threads: small(
+                    hnsw.max_indexing_threads.or(Some(0)),
+                    "HNSW max_indexing_threads",
+                )?,
+                on_disk: hnsw.on_disk,
+                payload_m: hnsw.payload_m.and_then(|m| u32::try_from(m).ok()),
+                m0: None,
+            },
+            optimizer_config: QdrantOptimizersConfig {
+                deleted_threshold: optimizers
+                    .deleted_threshold
+                    .context("collection omitted deleted_threshold")?,
+                vacuum_min_vector_number: optimizers
+                    .vacuum_min_vector_number
+                    .context("collection omitted vacuum_min_vector_number")?,
+                // Unset means automatic for the next two; the sealed state
+                // carries that as zero.
+                default_segment_number: small(
+                    optimizers.default_segment_number.or(Some(0)),
+                    "default_segment_number",
+                )?,
+                max_segment_size: optimizers.max_segment_size.unwrap_or(0),
+                flush_interval_sec: optimizers
+                    .flush_interval_sec
+                    .context("collection omitted flush_interval_sec")?,
+                indexing_threshold: optimizers.indexing_threshold,
+            },
+            quantization_config: config
+                .quantization_config
+                .as_ref()
+                .and_then(quantization_name),
+            wal_config: config.wal_config.map(|wal| {
+                serde_json::json!({
+                    "wal_capacity_mb": wal.wal_capacity_mb,
+                    "wal_segments_ahead": wal.wal_segments_ahead,
+                    "wal_retain_closed": wal.wal_retain_closed,
+                })
+            }),
+            strict_mode_config: config.strict_mode_config.map(|strict| {
+                serde_json::json!({
+                    "enabled": strict.enabled,
+                    "max_query_limit": strict.max_query_limit,
+                    "max_timeout": strict.max_timeout,
+                })
+            }),
+            metadata: (!config.metadata.is_empty())
+                .then(|| serde_json::Value::from(Payload::from(config.metadata))),
+        },
+        payload_schema: info
+            .payload_schema
+            .into_iter()
+            .map(|(field, index)| {
+                let data_type = qdrant::PayloadSchemaType::try_from(index.data_type)
+                    .map_or("unknown".to_string(), |kind| {
+                        kind.as_str_name().to_lowercase()
+                    });
+                (
+                    field,
+                    serde_json::json!({"data_type": data_type, "points": index.points}),
+                )
+            })
+            .collect::<serde_json::Map<_, _>>()
+            .into(),
+    })
 }
 
 pub async fn dispatch_qdrant_method(
     method: &str,
     args: &serde_json::Value,
 ) -> Result<serde_json::Value> {
-    let client = QdrantHttpClient::new()?;
-    dispatch_qdrant_method_with_client(&client, method, args).await
+    let backend = QdrantBackend::new()?;
+    dispatch_qdrant_method_with_backend(&backend, method, args).await
 }
 
-/// Upsert points through the existing Qdrant HTTP client (`QDRANT_HTTP_URL` /
-/// `QDRANT_API_KEY`). Creates a Cosine collection of `vector_dim` when missing.
-pub async fn upsert_points_http(
+/// Upsert points, creating a Cosine collection of `vector_dim` when missing.
+pub async fn upsert_points(
     collection_name: &str,
     vector_dim: u64,
     points: Vec<serde_json::Value>,
 ) -> Result<()> {
-    let client = QdrantHttpClient::new()?;
-    let name = QdrantHttpClient::collection_segment(collection_name)?;
-    let listed = client
-        .request(reqwest::Method::GET, "/collections", None, false)
-        .await?;
-    let exists = listed["result"]["collections"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|item| item["name"].as_str() == Some(name));
-    if !exists {
-        let created = client
-            .request(
-                reqwest::Method::PUT,
-                &format!("/collections/{name}"),
-                Some(serde_json::json!({
-                    "vectors": {"size": vector_dim, "distance": "Cosine"}
-                })),
-                true,
-            )
+    let backend = QdrantBackend::new()?;
+    let name = QdrantBackend::collection_segment(collection_name)?;
+    if !backend
+        .client
+        .collection_exists(name)
+        .await
+        .context("probe Qdrant collection")?
+    {
+        let created = backend
+            .client
+            .create_collection(qdrant::CreateCollection {
+                collection_name: name.to_owned(),
+                vectors_config: Some(vectors_config(&serde_json::json!({
+                    "size": vector_dim, "distance": "Cosine"
+                }))?),
+                ..Default::default()
+            })
             .await;
+        // Losing a creation race is success; any other failure is not.
         if let Err(error) = created {
-            let message = error.to_string();
             anyhow::ensure!(
-                message.contains("already exists")
-                    || message.contains("AlreadyExists")
-                    || message.contains("409"),
+                error.to_string().contains("already exists"),
                 "create Qdrant collection {name}: {error}"
             );
         }
     }
-    client
-        .request(
-            reqwest::Method::PUT,
-            &format!("/collections/{name}/points"),
-            Some(serde_json::json!({"points": points})),
-            true,
-        )
-        .await?;
+    backend.upsert(name, &points).await?;
     Ok(())
 }
 
-/// Read the real, current Qdrant state (root info + every collection's full
+/// Read the real, current Qdrant state (server info + every collection's full
 /// detail) for publication into the SHM projection. Used by the bridge's
 /// typed dispatch, which has no other way to observe this plugin's live
 /// state — the per-method responses above are each a narrow slice, not the
 /// plugin's full state.
 pub async fn current_state(collection_prefix: Option<&str>) -> Result<QdrantState> {
-    let client = QdrantHttpClient::new()?;
-    let root = client
-        .request(reqwest::Method::GET, "", None, false)
-        .await?;
-    let list = client
-        .request(reqwest::Method::GET, "/collections", None, false)
-        .await?;
-    let names = list["result"]["collections"]
-        .as_array()
-        .context("Qdrant collections result is not an array")?
-        .iter()
-        .map(|v| {
-            v["name"]
-                .as_str()
-                .map(str::to_string)
-                .context("Qdrant collection item omitted name")
-        })
-        .collect::<Result<Vec<_>>>()?;
-
-    let mut collections = Vec::with_capacity(names.len());
-    for name in &names {
+    let backend = QdrantBackend::new()?;
+    let server = backend
+        .client
+        .health_check()
+        .await
+        .context("read Qdrant server info")?;
+    let mut collections = Vec::new();
+    for name in backend.collection_names().await? {
         if collection_prefix.is_some_and(|prefix| !name.starts_with(prefix)) {
             continue;
         }
-        let segment = QdrantHttpClient::collection_segment(name)?;
-        let detail = client
-            .request(
-                reqwest::Method::GET,
-                &format!("/collections/{segment}"),
-                None,
-                false,
-            )
-            .await?;
-        let mut info: QdrantCollectionInfo = serde_json::from_value(detail["result"].clone())
-            .with_context(|| format!("decode collection info for '{name}'"))?;
-        info.name = name.clone();
-        collections.push(info);
+        let detail = backend
+            .client
+            .collection_info(name.as_str())
+            .await
+            .with_context(|| format!("read collection info for '{name}'"))?
+            .result
+            .with_context(|| format!("Qdrant omitted collection info for '{name}'"))?;
+        // One collection the sealed state cannot describe must not hide the rest.
+        match collection_info(&name, detail) {
+            Ok(info) => collections.push(info),
+            Err(error) => {
+                tracing::warn!(%error, collection = %name, "Qdrant collection left out of state")
+            }
+        }
     }
 
     Ok(QdrantState {
-        version: root["version"]
-            .as_str()
-            .context("Qdrant root info omitted version")?
-            .to_owned(),
-        title: root["title"]
-            .as_str()
-            .context("Qdrant root info omitted title")?
-            .to_owned(),
-        commit: root["commit"]
-            .as_str()
-            .context("Qdrant root info omitted commit")?
-            .to_owned(),
+        version: server.version,
+        title: server.title,
+        commit: server.commit.unwrap_or_default(),
         http_endpoint: QdrantPlugin::http_endpoint(),
         grpc_endpoint: QdrantPlugin::grpc_endpoint(),
         collections,
@@ -523,174 +1111,177 @@ pub async fn current_state(collection_prefix: Option<&str>) -> Result<QdrantStat
     })
 }
 
-async fn dispatch_qdrant_method_with_client(
-    client: &QdrantHttpClient,
+async fn dispatch_qdrant_method_with_backend(
+    backend: &QdrantBackend,
     method: &str,
     args: &serde_json::Value,
 ) -> Result<serde_json::Value> {
+    let client = &backend.client;
     match method {
         "create_collection" => {
             let i: CreateCollectionInput = serde_json::from_value(args.clone())
                 .context("invalid create_collection arguments")?;
-            let name = QdrantHttpClient::collection_segment(&i.name)?;
-            QdrantHttpClient::collection_mutation(
+            let name = QdrantBackend::collection_segment(&i.name)?;
+            collection_mutation(
                 client
-                    .request(
-                        reqwest::Method::PUT,
-                        &format!("/collections/{name}"),
-                        Some(serde_json::json!({"vectors": i.vectors_config})),
-                        true,
-                    )
-                    .await?,
+                    .create_collection(qdrant::CreateCollection {
+                        collection_name: name.to_owned(),
+                        vectors_config: Some(vectors_config(&i.vectors_config)?),
+                        ..Default::default()
+                    })
+                    .await
+                    .context("create Qdrant collection")?,
             )
         }
         "delete_collection" => {
             let i: DeleteCollectionInput = serde_json::from_value(args.clone())
                 .context("invalid delete_collection arguments")?;
-            let name = QdrantHttpClient::collection_segment(&i.name)?;
-            QdrantHttpClient::collection_mutation(
+            let name = QdrantBackend::collection_segment(&i.name)?;
+            collection_mutation(
                 client
-                    .request(
-                        reqwest::Method::DELETE,
-                        &format!("/collections/{name}"),
-                        None,
-                        true,
-                    )
-                    .await?,
+                    .delete_collection(name)
+                    .await
+                    .context("delete Qdrant collection")?,
             )
         }
-        "list_collections" => {
-            let p = client
-                .request(reqwest::Method::GET, "/collections", None, false)
-                .await?;
-            let collections = p["result"]["collections"]
-                .as_array()
-                .context("Qdrant collections result is not an array")?
-                .iter()
-                .map(|v| {
-                    v["name"]
-                        .as_str()
-                        .map(str::to_string)
-                        .context("Qdrant collection item omitted name")
-                })
-                .collect::<Result<Vec<_>>>()?;
-            Ok(serde_json::to_value(ListCollectionsOutput { collections })?)
-        }
+        "list_collections" => Ok(serde_json::to_value(ListCollectionsOutput {
+            collections: backend.collection_names().await?,
+        })?),
         "upsert_points" => {
             let i: UpsertPointsInput =
                 serde_json::from_value(args.clone()).context("invalid upsert_points arguments")?;
-            let name = QdrantHttpClient::collection_segment(&i.collection_name)?;
-            QdrantHttpClient::operation_mutation(
-                client
-                    .request(
-                        reqwest::Method::PUT,
-                        &format!("/collections/{name}/points"),
-                        Some(serde_json::json!({"points": i.points})),
-                        true,
-                    )
-                    .await?,
-            )
+            let name = QdrantBackend::collection_segment(&i.collection_name)?;
+            operation_mutation(backend.upsert(name, &i.points).await?)
         }
         "search_points" => {
             let i: SearchPointsInput =
                 serde_json::from_value(args.clone()).context("invalid search_points arguments")?;
-            let name = QdrantHttpClient::collection_segment(&i.collection_name)?;
-            let p = client
-                .request(
-                    reqwest::Method::POST,
-                    &format!("/collections/{name}/points/search"),
-                    Some(serde_json::json!({"vector": i.vector, "limit": i.limit})),
-                    false,
-                )
-                .await?;
+            let name = QdrantBackend::collection_segment(&i.collection_name)?;
+            let found = client
+                .search_points(qdrant::SearchPoints {
+                    collection_name: name.to_owned(),
+                    vector: i.vector,
+                    limit: i.limit as u64,
+                    with_payload: Some(false.into()),
+                    with_vectors: Some(false.into()),
+                    ..Default::default()
+                })
+                .await
+                .context("search Qdrant points")?;
             Ok(serde_json::to_value(SearchPointsOutput {
-                results: p["result"]
-                    .as_array()
-                    .context("Qdrant search result is not an array")?
-                    .clone(),
+                results: found
+                    .result
+                    .into_iter()
+                    .map(|point| {
+                        Ok(serde_json::json!({
+                            "id": point_id_to_json(point.id)?,
+                            "version": point.version,
+                            "score": point.score,
+                        }))
+                    })
+                    .collect::<Result<_>>()?,
             })?)
         }
         "delete_points" => {
             let i: DeletePointsInput =
                 serde_json::from_value(args.clone()).context("invalid delete_points arguments")?;
-            let name = QdrantHttpClient::collection_segment(&i.collection_name)?;
-            QdrantHttpClient::operation_mutation(
+            let name = QdrantBackend::collection_segment(&i.collection_name)?;
+            let ids = i
+                .points
+                .iter()
+                .map(point_id_from_json)
+                .collect::<Result<Vec<_>>>()?;
+            operation_mutation(
                 client
-                    .request(
-                        reqwest::Method::POST,
-                        &format!("/collections/{name}/points/delete"),
-                        Some(serde_json::json!({"points": i.points})),
-                        true,
-                    )
-                    .await?,
+                    .delete_points(qdrant::DeletePoints {
+                        collection_name: name.to_owned(),
+                        wait: Some(true),
+                        points: Some(ids.into()),
+                        ..Default::default()
+                    })
+                    .await
+                    .context("delete Qdrant points")?,
             )
         }
         "scroll_points" => {
             let i: ScrollPointsInput =
                 serde_json::from_value(args.clone()).context("invalid scroll_points arguments")?;
-            let name = QdrantHttpClient::collection_segment(&i.collection_name)?;
-            let p = client
-                .request(
-                    reqwest::Method::POST,
-                    &format!("/collections/{name}/points/scroll"),
-                    Some(serde_json::json!({"limit": i.limit})),
-                    false,
-                )
-                .await?;
-            let r = &p["result"];
+            let name = QdrantBackend::collection_segment(&i.collection_name)?;
+            let page = client
+                .scroll(qdrant::ScrollPoints {
+                    collection_name: name.to_owned(),
+                    limit: Some(u32::try_from(i.limit).context("scroll limit is out of range")?),
+                    with_payload: Some(true.into()),
+                    with_vectors: Some(false.into()),
+                    ..Default::default()
+                })
+                .await
+                .context("scroll Qdrant points")?;
             Ok(serde_json::to_value(ScrollPointsOutput {
-                points: r["points"]
-                    .as_array()
-                    .cloned()
-                    .context("Qdrant scroll points result is not an array")?,
-                next_page_offset: r.get("next_page_offset").cloned().filter(|v| !v.is_null()),
+                points: page
+                    .result
+                    .into_iter()
+                    .map(|point| {
+                        Ok(serde_json::json!({
+                            "id": point_id_to_json(point.id)?,
+                            "payload": serde_json::Value::from(Payload::from(point.payload)),
+                        }))
+                    })
+                    .collect::<Result<_>>()?,
+                next_page_offset: page
+                    .next_page_offset
+                    .map(|id| point_id_to_json(Some(id)))
+                    .transpose()?,
             })?)
         }
         "create_snapshot" => {
             let i: CreateSnapshotInput = serde_json::from_value(args.clone())
                 .context("invalid create_snapshot arguments")?;
-            let name = QdrantHttpClient::collection_segment(&i.collection_name)?;
-            QdrantHttpClient::snapshot_mutation(
-                client
-                    .request(
-                        reqwest::Method::POST,
-                        &format!("/collections/{name}/snapshots"),
-                        None,
-                        true,
-                    )
-                    .await?,
-            )
+            let name = QdrantBackend::collection_segment(&i.collection_name)?;
+            let created = client
+                .create_snapshot(name)
+                .await
+                .context("create Qdrant snapshot")?
+                .snapshot_description
+                .context("Qdrant snapshot omitted result")?;
+            Ok(serde_json::to_value(CreateSnapshotOutput {
+                status: "ok".to_string(),
+                snapshot: snapshot_description(created)?,
+            })?)
         }
         "list_snapshots" => {
             let i: ListSnapshotsInput =
                 serde_json::from_value(args.clone()).context("invalid list_snapshots arguments")?;
-            let name = QdrantHttpClient::collection_segment(&i.collection_name)?;
-            let p = client
-                .request(
-                    reqwest::Method::GET,
-                    &format!("/collections/{name}/snapshots"),
-                    None,
-                    false,
-                )
-                .await?;
-            let snapshots = p["result"]
-                .as_array()
-                .context("Qdrant snapshots result is not an array")?
-                .iter()
-                .map(|v| {
-                    v["name"]
-                        .as_str()
-                        .map(str::to_string)
-                        .context("Qdrant collection item omitted name")
-                })
-                .collect::<Result<Vec<_>>>()?;
-            Ok(serde_json::to_value(ListSnapshotsOutput { snapshots })?)
+            let name = QdrantBackend::collection_segment(&i.collection_name)?;
+            Ok(serde_json::to_value(ListSnapshotsOutput {
+                snapshots: client
+                    .list_snapshots(name)
+                    .await
+                    .context("list Qdrant snapshots")?
+                    .snapshot_descriptions
+                    .into_iter()
+                    .map(|snapshot| snapshot.name)
+                    .collect(),
+            })?)
         }
         "create_payload_index" => {
             let i: CreatePayloadIndexInput = serde_json::from_value(args.clone())
                 .context("invalid create_payload_index arguments")?;
-            let name = QdrantHttpClient::collection_segment(&i.collection_name)?;
-            QdrantHttpClient::operation_mutation(client.request(reqwest::Method::PUT, &format!("/collections/{name}/index"), Some(serde_json::json!({"field_name": i.field_name, "field_schema": i.field_schema})), true).await?)
+            let name = QdrantBackend::collection_segment(&i.collection_name)?;
+            let (field_type, params) = field_index(&i.field_schema)?;
+            operation_mutation(
+                client
+                    .create_field_index(qdrant::CreateFieldIndexCollection {
+                        collection_name: name.to_owned(),
+                        wait: Some(true),
+                        field_name: i.field_name,
+                        field_type: Some(field_type as i32),
+                        field_index_params: params,
+                        ..Default::default()
+                    })
+                    .await
+                    .context("create Qdrant payload index")?,
+            )
         }
         _ => anyhow::bail!(
             "unknown Qdrant method '{}'; no canonical backend dispatch",

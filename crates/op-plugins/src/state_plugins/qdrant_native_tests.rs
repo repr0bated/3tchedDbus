@@ -11,7 +11,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 use tokio::process::{Child, Command};
 
-use super::{QdrantHttpClient, dispatch_qdrant_method_with_client};
+use super::{QdrantBackend, dispatch_qdrant_method_with_backend, snapshot_description};
 
 const COLLECTION: &str = "native_dispatch_coverage";
 
@@ -95,10 +95,7 @@ fn spawn_native(binary: &Path, root: &Path, http_port: u16, grpc_port: u16) -> R
     Ok(NativeChild(Some(child)))
 }
 
-async fn wait_until_ready(child: &mut Child, base: &str) -> Result<()> {
-    let http = reqwest::Client::builder()
-        .timeout(Duration::from_millis(500))
-        .build()?;
+async fn wait_until_ready(child: &mut Child, backend: &QdrantBackend) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         if let Some(status) = child.try_wait()? {
@@ -107,17 +104,15 @@ async fn wait_until_ready(child: &mut Child, base: &str) -> Result<()> {
         if Instant::now() >= deadline {
             bail!("native Qdrant did not become ready before the 30 second deadline");
         }
-        if let Ok(response) = http.get(format!("{base}/readyz")).send().await {
-            if response.status().is_success() {
-                return Ok(());
-            }
+        if backend.client.health_check().await.is_ok() {
+            return Ok(());
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
 
-async fn call(client: &QdrantHttpClient, method: &str, args: Value) -> Result<Value> {
-    dispatch_qdrant_method_with_client(client, method, &args).await
+async fn call(client: &QdrantBackend, method: &str, args: Value) -> Result<Value> {
+    dispatch_qdrant_method_with_backend(client, method, &args).await
 }
 
 fn assert_operation_completed(output: &Value) {
@@ -159,19 +154,17 @@ async fn native_qdrant_round_trips_all_declared_methods() -> Result<()> {
     let (http_listener, grpc_listener) = reserve_loopback_ports()?;
     let http_port = http_listener.local_addr()?.port();
     let grpc_port = grpc_listener.local_addr()?.port();
-    let base = format!("http://127.0.0.1:{http_port}");
+    let base = format!("http://127.0.0.1:{grpc_port}");
     // Keep both reservations alive until the child is fully configured, then
     // release them immediately before spawn so an unrelated service cannot
     // win the port race during setup.
     drop((http_listener, grpc_listener));
     let mut native = spawn_native(&binary, root.path(), http_port, grpc_port)?;
     let result = async {
-        wait_until_ready(native.as_mut()?, &base).await?;
-        let mut client = QdrantHttpClient::with_base(base.clone())?;
-        // with_base normally inherits QDRANT_API_KEY for the production
-        // endpoint; this disposable loopback fixture must never receive a
-        // host credential.
-        client.api_key = None;
+        // No key: this disposable loopback fixture must never receive a host
+        // credential.
+        let client = QdrantBackend::with_endpoint(&base, None)?;
+        wait_until_ready(native.as_mut()?, &client).await?;
 
         // Before: the fresh storage has no fixture collection.
         let before = call(&client, "list_collections", serde_json::json!({})).await?;
@@ -306,21 +299,15 @@ async fn native_qdrant_round_trips_all_declared_methods() -> Result<()> {
 
         // Read the actual provider description independently without changing
         // the canonical list_snapshots contract, which returns snapshot names.
-        let native_snapshots = client
-            .request(
-                reqwest::Method::GET,
-                &format!("/collections/{COLLECTION}/snapshots"),
-                None,
-                false,
-            )
-            .await?;
-        let descriptions = native_snapshots["result"]
-            .as_array()
-            .context("native snapshot list omitted descriptions")?;
-        let matching = descriptions
-            .iter()
-            .filter(|description| description["name"].as_str() == Some(snapshot_name))
-            .collect::<Vec<_>>();
+        let matching = client
+            .client
+            .list_snapshots(COLLECTION)
+            .await?
+            .snapshot_descriptions
+            .into_iter()
+            .filter(|description| description.name == snapshot_name)
+            .map(|description| Ok(serde_json::to_value(snapshot_description(description)?)?))
+            .collect::<Result<Vec<Value>>>()?;
         assert_eq!(
             matching.len(),
             1,

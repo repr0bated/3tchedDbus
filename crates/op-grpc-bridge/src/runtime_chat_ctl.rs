@@ -500,7 +500,7 @@ async fn publish_compliance_vector(
     let dim = vector.len() as u64;
     let point = qdrant_point_for_vector(&input, &vector);
     if let Err(error) =
-        op_plugins::state_plugins::qdrant::upsert_points_http(&collection, dim, vec![point]).await
+        op_plugins::state_plugins::qdrant::upsert_points(&collection, dim, vec![point]).await
     {
         tracing::warn!(
             %error,

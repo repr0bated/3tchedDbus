@@ -25,6 +25,8 @@ op-dbus-model = { workspace = true }
 op-state = { path = "../op-state" }
 op-state-store = { path = "../op-state-store" }
 op-cozo-store = { workspace = true }
+# The qdrant plugin reaches its server over gRPC; the REST port is refused.
+qdrant-client = { workspace = true }
 op-snowball = { path = "../op-snowball" }
 op-network = { path = "../op-network" }
 op-agents = { path = "../op-agents" }

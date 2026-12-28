@@ -6869,6 +6869,7 @@ dependencies = [
  "parking_lot",
  "prost",
  "prost-reflect",
+ "qdrant-client",
  "regex",
  "reqwest 0.11.27",
  "reqwest 0.12.28",
