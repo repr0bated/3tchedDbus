@@ -7,7 +7,7 @@
 | Path | `crates/op-web` |
 | Package | `op-web` |
 | Workspace member | yes |
-| Source lines | 13167 |
+| Source lines | 12705 |
 | Entry | `crates/op-web/src/lib.rs` |
 
 ## Crate documentation
@@ -43,9 +43,9 @@ This crate consolidates ALL HTTP services into a single server:
 
 - `op-web-server`
 
-## Top-level modules (21)
+## Top-level modules (20)
 
-`chat_store`, `door_proxy`, `email`, `groups_admin`, `handlers`, `middleware`, `orchestrator`, `privacy_container`, `privacy_network`, `privacy_openflow`, `privacy_routes`, `retention`, `routes`, `sse`, `sse_tests`, `state`, `state_manager_client`, `state_tree`, `users`, `websocket`, `wireguard`
+`chat_store`, `door_proxy`, `groups_admin`, `handlers`, `middleware`, `orchestrator`, `privacy_container`, `privacy_network`, `privacy_openflow`, `privacy_routes`, `retention`, `routes`, `sse`, `sse_tests`, `state`, `state_manager_client`, `state_tree`, `users`, `websocket`, `wireguard`
 
 ## Source files
 
@@ -53,7 +53,6 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 
 - `crates/op-web/src/chat_store.rs`: JSON flat-file chat session store. Public: struct `ChatSessionStore`.
 - `crates/op-web/src/door_proxy.rs`: Same-origin connector from the page to the bridge door. Public: struct `DoorProxy`, fn `door_connector`, fn `is_grpc_web`.
-- `crates/op-web/src/email.rs`: Email Sending for Magic Link Authentication Public: struct `EmailConfig`, struct `EmailSender`.
 - `crates/op-web/src/groups_admin.rs`: Tool Groups Admin UI Public: struct `GroupsConfig`, struct `EnabledGroups`, fn `create_groups_admin_router`.
 - `crates/op-web/src/handlers/agents.rs`: Agent API handlers — sealed-door adapters (op-web agent-orchestration port). Public: fn `list_agents_handler`, fn `list_agent_types_handler`, fn `get_agent_handler`, struct `SpawnAgentRequest`, fn `spawn_agent_handler`, struct `AgentTaskRequest`, fn `agent_task_handler`, fn `kill_agent_handler`.
 - `crates/op-web/src/handlers/analytics.rs`: Analytics & Accountability Handlers Public: struct `SemanticSearchParams`, struct `SemanticSearchResult`, struct `SemanticSearchResponse`, fn `semantic_search_handler`.
@@ -69,14 +68,14 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-web/src/handlers/mod.rs`: HTTP Request Handlers Public: mod `agents`, mod `analytics`, mod `chat`, mod `dashboard`, mod `door_identity`, mod `health`, mod `identity`, mod `identity_self`, mod `llm`, mod `logs`, mod `mail`, mod `openclaw`, and 8 more.
 - `crates/op-web/src/handlers/openclaw.rs`: OpenClaw Gateway Handlers Public: struct `OpenClawStatusResponse`, struct `OpenClawConfigResponse`, fn `openclaw_status_handler`, fn `openclaw_config_handler`, struct `OpenClawChatRequest`, fn `openclaw_chat_handler`, fn `openclaw_models_handler`.
 - `crates/op-web/src/handlers/plugin_schema.rs`: Handlers to serve plugin identity from the sealed SHM blob catalog. Public: fn `plugin_list_handler`, fn `plugin_schema_handler`.
-- `crates/op-web/src/handlers/privacy.rs`: Privacy Router API Handlers Public: struct `SignupRequest`, struct `SignupResponse`, struct `VerifyQuery`, struct `AccessQuery`, struct `VerifyResponse`, struct `StatusResponse`, struct `SetCredentialsRequest`, struct `SetCredentialsResponse`, struct `GoogleCallbackQuery`, fn `signup`, fn `verify`, fn `verify_redirect`, and 6 more.
+- `crates/op-web/src/handlers/privacy.rs`: Privacy Router API Handlers Public: struct `VerifyQuery`, struct `AccessQuery`, struct `VerifyResponse`, struct `StatusResponse`, struct `SetCredentialsRequest`, struct `SetCredentialsResponse`, struct `GoogleCallbackQuery`, fn `verify`, fn `verify_redirect`, fn `privacy_access_message`, fn `get_config`, fn `status`, and 3 more.
 - `crates/op-web/src/handlers/schema.rs`: Public: fn `schema_catalog_handler`, fn `schema_handler`.
 - `crates/op-web/src/handlers/status.rs`: Status Handler - Comprehensive system status Public: struct `StatusResponse`, struct `SystemInfo`, struct `ToolsInfo`, struct `LlmInfo`, struct `AgentsInfo`, struct `ServiceStatus`, struct `NetworkInfo`, struct `InterfaceInfo`, fn `status_handler`.
 - `crates/op-web/src/handlers/tools.rs`: Tool API Handlers Public: fn `list_tools_handler`, fn `get_tool_handler`, struct `DirectToolRequest`, struct `DirectToolResponse`, fn `execute_tool_handler`, fn `execute_named_tool_handler`.
 - `crates/op-web/src/handlers/ui_model.rs`: Authenticated HTTP compatibility for the canonical private Gemma workspace. Public: struct `ListSpecsQuery`, struct `DeleteSpecRequest`, fn `ui_model_gallery_handler`, fn `ui_model_gallery_delete_handler`, fn `ui_model_catalog_handler`, fn `ui_model_catalog_promote_handler`, fn `ui_model_catalog_delete_handler`, fn `ui_model_plugin_schema_handler`, fn `ui_model_list_plugins_handler`.
 - `crates/op-web/src/handlers/users.rs`: User Management Handlers Public: struct `UserResponse`, fn `list_users_handler`, fn `get_user_handler`.
 - `crates/op-web/src/handlers/vpn.rs`: VPN information is decoy-owned. The web server has no canonical host VPN Public: struct `VpnStatus`, struct `Bandwidth`, struct `VpnConnection`, struct `VpnConfig`, fn `vpn_status_handler`, fn `vpn_connections_handler`, fn `vpn_config_handler`.
-- `crates/op-web/src/lib.rs`: op-web: Unified Web Server for op-dbus-v2 Public: fn `install_tls_crypto_provider`, mod `chat_store`, mod `door_proxy`, mod `email`, mod `groups_admin`, mod `handlers`, mod `middleware`, mod `orchestrator`, mod `privacy_container`, mod `privacy_network`, mod `privacy_openflow`, mod `privacy_routes`, and 10 more.
+- `crates/op-web/src/lib.rs`: op-web: Unified Web Server for op-dbus-v2 Public: fn `install_tls_crypto_provider`, mod `chat_store`, mod `door_proxy`, mod `groups_admin`, mod `handlers`, mod `middleware`, mod `orchestrator`, mod `privacy_container`, mod `privacy_network`, mod `privacy_openflow`, mod `privacy_routes`, mod `retention`, and 9 more.
 - `crates/op-web/src/main.rs`: op-web: Main Entry Point
 - `crates/op-web/src/middleware/access_log.rs`: Per-request access logging. Public: fn `access_log_middleware`.
 - `crates/op-web/src/middleware/mod.rs`: Public: mod `access_log`, mod `security`, mod `spa_cache`.

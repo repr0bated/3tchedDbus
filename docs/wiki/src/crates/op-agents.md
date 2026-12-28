@@ -7,7 +7,7 @@
 | Path | `crates/op-agents` |
 | Package | `op-agents` |
 | Workspace member | yes |
-| Source lines | 30369 |
+| Source lines | 35756 |
 | Entry | `crates/op-agents/src/lib.rs` |
 
 ## Crate documentation
@@ -26,17 +26,18 @@ Agents are domain-specific AI assistants that can be invoked via D-Bus or MCP.
 - `gen-agent-defs`
 - `op-agent-manager`
 
-## Top-level modules (16)
+## Top-level modules (19)
 
-`agent_catalog`, `agent_registry`, `agents`, `agent_schema`, `dbus_service`, `dynamic`, `execution_plan`, `generator`, `historical_sources`, `inference`, `judgment`, `object_graph`, `recipes`, `router`, `security`, `unified`
+`agent`, `agent_catalog`, `agent_registry`, `agents`, `agent_schema`, `dbus_service`, `dynamic`, `execution_plan`, `generator`, `historical_sources`, `inference`, `judgment`, `object_graph`, `orchestration`, `recipes`, `router`, `security`, `step`, `unified`
 
 ## Source files
 
 Each file's first `//!` line and its top-level `pub` items, read from the source.
-The first 60 of 152 files, in path order.
+The first 60 of 155 files, in path order.
 
 - `crates/op-agents/src/agent_catalog.rs`: Agent catalog for tool registration. Public: struct `AgentDescriptor`, fn `builtin_agent_descriptors`.
 - `crates/op-agents/src/agent_registry.rs`: Agent registry for dynamic agent management Public: struct `AgentSpec`, enum `RestartPolicy`, struct `HealthCheck`, struct `AgentInstance`, enum `AgentStatus`, trait `AgentFactory`, enum `AgentBackend`, struct `AgentHandle`, struct `InProcessAgentFactory`, struct `ProcessAgentFactory`, struct `AgentRegistry`, fn `load_default_specs`.
+- `crates/op-agents/src/agent.rs`: Lasting agent, message, state, version and workstack records. Public: AGENT_DOMAIN `&str`, MAX_AGENT_ID_BYTES `usize`, MAX_COMPONENT_ID_BYTES `usize`, MAX_MESSAGE_TEXT_REF_BYTES `usize`, MAX_WORKSTACK_PHASES `usize`, MAX_WORKSTACK_AGENTS `usize`, MAX_WORKSTACK_EVIDENCE `usize`, MAX_MESSAGE_PAYLOAD_BYTES `usize`, AGENT_STATE_BYTES `usize`, MAX_STEP_SOURCE_BYTES `usize`, MAX_ASKS_PER_ROOT `u32`, MAX_ASK_DEPTH `u8`, and 34 more.
 - `crates/op-agents/src/agents/advise.rs`: Shared natural-language advise helpers for domain agents. Public: fn `is_advise_op`, fn `extract_query`, fn `route_advise_to_op`.
 - `crates/op-agents/src/agents/aiml/ai_engineer.rs`: AI Engineer Agent - LLM applications, RAG systems, AI integration Public: struct `AIEngineerAgent`.
 - `crates/op-agents/src/agents/aiml/data_engineer.rs`: Data Engineer Agent - ETL pipelines, data warehouses, data quality Public: struct `DataEngineerAgent`.
@@ -94,7 +95,6 @@ The first 60 of 152 files, in path order.
 - `crates/op-agents/src/agents/language/elixir_pro.rs`: Elixir Pro Agent - Elixir development environment Public: struct `ElixirProAgent`.
 - `crates/op-agents/src/agents/language/golang_pro.rs`: Go Pro Agent - Go development environment Public: struct `GolangProAgent`.
 - `crates/op-agents/src/agents/language/java_pro.rs`: Java Pro Agent - Java development environment Public: struct `JavaProAgent`.
-- `crates/op-agents/src/agents/language/javascript_pro.rs`: JavaScript Pro Agent - JavaScript/Node.js development environment Public: struct `JavaScriptProAgent`.
 
 ## Path dependencies
 

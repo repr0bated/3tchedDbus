@@ -7,7 +7,7 @@
 | Path | `crates/op-state-store` |
 | Package | `op-state-store` |
 | Workspace member | yes |
-| Source lines | 10882 |
+| Source lines | 10891 |
 | Entry | `crates/op-state-store/src/lib.rs` |
 
 ## Crate documentation
@@ -46,7 +46,7 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-state-store/src/field_semantic_context.rs`: Source-authored semantic field annotations. These describe candidate Public: FIELD_CONTEXT_EXTENSION `&str`, enum `Judgment`, struct `SourceEvidenceRef`, enum `ReviewContext`, struct `FieldRoutingReview`, FIELD_SUBTYPE_KINDS `&[&str]`, FIELD_SUBTYPE_BASES `&[&str]`, FIELD_SUBTYPE_JEV_MIN_CONFIDENCE `u16`, struct `FieldSemanticType`, struct `FieldSemanticTypeTaxonomy`, struct `FieldSemanticClassification`, fn `take_schema_classifications`.
 - `crates/op-state-store/src/lib.rs`: OP State Store - schema, in-memory state, and event-chain primitives. Public: mod `disaster_recovery`, mod `error`, mod `event_chain`, mod `exact_schema`, mod `execution_job`, mod `memory_store`, mod `method_receipt`, mod `metrics`, mod `plugin_schema`, mod `public_link`, mod `public_record`, mod `public_state`, and 7 more.
 - `crates/op-state-store/src/memory_store.rs`: Pure in-memory StateStore — no SQLite, no drift. Public: struct `MemoryStore`.
-- `crates/op-state-store/src/method_receipt.rs`: Canonical method accountability envelope, independent of domain schemas. Public: MAX_METHOD_ARGUMENT_BYTES `usize`, MAX_METHOD_RECEIPT_BYTES `usize`, struct `UnsupportedBeforeEffect`, struct `AuditedMethodRefusal`, struct `MethodEventProof`, enum `MethodRecoveryStatus`, struct `GetMethodReceiptInput`, struct `MethodReceiptRecovery`, struct `MethodExecutionReceipt`, fn `valid_event_hash`, fn `validate_json_size`, fn `validate_method_result`.
+- `crates/op-state-store/src/method_receipt.rs`: Canonical method accountability envelope, independent of domain schemas. Public: MAX_METHOD_ARGUMENT_BYTES `usize`, MAX_METHOD_RECEIPT_BYTES `usize`, struct `UnsupportedBeforeEffect`, struct `AuditedMethodRefusal`, struct `MethodEventProof`, enum `MethodRecoveryStatus`, struct `GetMethodReceiptInput`, struct `MethodReceiptRecovery`, enum `MethodOrigin`, struct `MethodExecutionReceipt`, fn `valid_event_hash`, fn `validate_json_size`, and 1 more.
 - `crates/op-state-store/src/metrics.rs`: Prometheus metrics for state store operations Public: fn `register_metrics`, struct `OperationTimer`, fn `record_job_transition`, fn `record_job_completion`, fn `record_plugin_query`, fn `record_plugin_apply`, fn `record_checkpoint`, fn `record_audit_entry`, fn `record_store_error`, fn `update_job_counts`, fn `gather_metrics`.
 - `crates/op-state-store/src/plugin_schema.rs`: Plugin schema catalog and derived-document helpers. Public: DEFAULT_SCHEMA_DIALECT `&str`, mod `dialects`, enum `FieldType`, struct `FieldSchema`, struct `ReadOnlyCondition`, enum `Constraint`, enum `SideEffect`, struct `MethodDecl`, struct `DuplexStreamDecl`, MAX_DUPLEX_CHUNK_BYTES `u64`, MAX_DUPLEX_BUFFER_BYTES `u64`, struct `SignalDecl`, and 15 more.
 - `crates/op-state-store/src/public_link.rs`: The link between a record on the public chain and 3tched's hash chain: every Public: LINK_VERSION `&str`, DEFAULT_BUBBLE_SECONDS `i64`, DEFAULT_SKEW_SECONDS `i64`, LEDGER_POINT_NAMESPACE `uuid`, fn `ledger_point_id`, struct `PublicRef`, struct `LinkedEventInput`, struct `Bubble`, struct `LinkedEvent`, struct `LinkedVector`, struct `Link`, enum `LinkError`, and 4 more.
@@ -70,7 +70,6 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - [op-plugins](op-plugins.md)
 - [op-state](op-state.md)
 - [op-web](op-web.md)
-- [op-workflows](op-workflows.md)
 
 ## API documentation
 

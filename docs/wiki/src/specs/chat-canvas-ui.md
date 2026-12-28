@@ -1,6 +1,6 @@
 # Chat Canvas UI
 
-Spec `chat-canvas-ui`, source `.kiro/specs/chat-canvas-ui/` (design.md, PROVENANCE.md, records, requirements.md, tasks.md).
+Spec `chat-canvas-ui`, source `.kiro/specs/chat-canvas-ui/` (current-design.md, design.md, PROVENANCE.md, records, requirements.md, tasks.md).
 
 ## Introduction
 

@@ -7,7 +7,7 @@
 | Path | `crates/op-execution-tracker` |
 | Package | `op-execution-tracker` |
 | Workspace member | yes |
-| Source lines | 928 |
+| Source lines | 959 |
 | Entry | `crates/op-execution-tracker/src/lib.rs` |
 
 ## Crate documentation

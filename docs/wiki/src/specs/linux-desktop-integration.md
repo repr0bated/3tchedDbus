@@ -58,11 +58,10 @@ The identity sled answers **who is calling**. The sealed operation, its admitted
 - 9. Testing strategy and release boundaries
 - 10. Assumptions and open questions
 
-## Tasks: 23 of 30 done
+## Tasks: 27 of 33 done
 
 Open tasks (first line of each, up to 20):
 
-- 24. Seal the four fixed-target local system operations.
 - 25. Define the protected installation baseline and recovery boundary.
 - 26. Implement independent boot enforcement and fresh signed evidence.
 - 27. Restrict local service reads and effects to the fixed systemd unit.
