@@ -260,7 +260,10 @@ impl Search {
         let mut questions = self.questions["canvas_reuse"].clone();
         let criteria = questions["fit"]["criteria"].as_object_mut().context("missing canvas_reuse questions")?;
         ensure!(criteria.contains_key("none_fits"), "missing none_fits option");
-        for hit in options.by_ref().filter(|h| h.score > 0.0).take(10) {
+        // A zero relevance judgment excludes a hit from the design prompt,
+        // not from the reuse decision. In particular, a novel type may have
+        // only low-relevance matches. Zero is reserved for unsearched entries.
+        for hit in options.by_ref().filter(|h| h.score != 0.0).take(10) {
             if hit.name != "none_fits" { criteria.insert(hit.name.clone(), json!(hit.text)); }
         }
         ensure!(criteria.len() > 1, "no ranked catalog matches; use sealed components");
@@ -311,6 +314,7 @@ impl Search {
         let candidate = &saved["candidate"];
         ensure!(candidate["spec"] == *definition, "saved component differs");
         let id = candidate["candidate_id"].as_str().context("missing saved candidate id")?;
+        tracing::info!(operation_id = %ctx.operation_id, candidate = id, "canvas component saved");
         let existing: Vec<_> = self.hits.iter().filter(|h| h.kind == "active" || h.kind == "sealed" || h.kind == "candidate")
             .take(16).map(|h| json!([h.name,h.text])).collect();
         let answers = judge(ctx, json!({"definition":definition,"existing":existing}), &self.questions["canvas_publish"]).await?;
@@ -325,6 +329,7 @@ impl Search {
         }
         let promoted = call(ctx, "json_render", "promote_candidate", json!({"candidate_id":id})).await?;
         ensure!(promoted["entry"]["status"] == "active" && promoted["entry"]["spec"] == *definition, "publication not confirmed");
+        tracing::info!(operation_id = %ctx.operation_id, candidate = id, entry = %promoted["entry"]["entry_id"], "canvas component published");
         Ok(())
     }
 }

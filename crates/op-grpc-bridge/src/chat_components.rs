@@ -90,12 +90,27 @@ fn validate_expanded(validator: &ChatCanvasValidator, spec: &Value, layer: &Pend
 
 async fn resolve(ctx: &BackendContext<'_>, model: &Model<'_>, validator: &ChatCanvasValidator, search: &Search, request: &str, mut spec: Value) -> Result<Value> {
     validator.normalize(&mut spec)?;
+    // A missing instance is a spec repair, not a component name. Report all
+    // dangling references together before spending a generation on new types.
+    let elements = spec["elements"].as_object().context("missing elements")?;
+    let root = spec["root"].as_str().context("missing root ID")?;
+    ensure!(elements.contains_key(root), "missing root element {root}: define /elements/{root}");
+    let mut absent = BTreeSet::new();
+    for (parent, element) in elements {
+        for child in element["children"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            if !elements.contains_key(child) {
+                absent.insert((parent, child));
+            }
+        }
+    }
+    ensure!(absent.is_empty(), "missing child elements (parent, child): {absent:?}. Define each referenced /elements/id with its type and props.");
     let mut layer = PendingCompositeLayer::default();
     let missing = missing_types(validator, &layer, &spec);
     if missing.is_empty() {
         validator.validate(&spec)?;
         return Ok(spec);
     }
+    tracing::info!(operation_id = %ctx.operation_id, types = missing.len(), "resolving unregistered canvas types");
     ensure!(missing.len() <= 8, "at most eight new component types per canvas");
     let mut needs = Map::new();
     for name in missing {
@@ -115,6 +130,7 @@ async fn resolve(ctx: &BackendContext<'_>, model: &Model<'_>, validator: &ChatCa
             }
         }
     }
+    tracing::info!(operation_id = %ctx.operation_id, create = needs.len(), "canvas component search complete");
     if needs.is_empty() { return validate_expanded(validator, &spec, &layer); }
     let needs = Value::Object(needs);
     let advice = search::design_partner(ctx, &needs).await;
