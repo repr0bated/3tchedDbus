@@ -106,7 +106,7 @@ pub fn semantic_search_method(plugin: &str, method: &str) -> bool {
         (plugin, method),
         (
             "cognitive",
-            "memory_semantic_query" | "code_search" | "code_context" | "code_index"
+            "search" | "memory_semantic_query" | "code_search" | "code_context" | "code_index"
         ) | ("snowball", "search_own_events")
             | ("qdrant", "search_points")
             | ("embedding_model", "embed")
@@ -234,6 +234,7 @@ mod tests {
 
     #[test]
     fn semantic_methods_are_the_vector_and_embedding_calls() {
+        assert!(semantic_search_method("cognitive", "search"));
         assert!(semantic_search_method("cognitive", "memory_semantic_query"));
         assert!(semantic_search_method("snowball", "search_own_events"));
         assert!(semantic_search_method("embedding_model", "embed"));

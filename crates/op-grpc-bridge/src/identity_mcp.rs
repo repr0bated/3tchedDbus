@@ -484,6 +484,12 @@ fn tool_guidance(plugin: &str, method: &str) -> Option<&'static str> {
         (op_plugins::state_plugins::tls::PLUGIN_NAME, op_plugins::state_plugins::tls::GET_PROFILE) =>
             Some("Read the server TLS configuration. It cannot establish whether a browser is connected or a desktop is visible."),
         ("identity_sled", "get_own_identity") => Some(OWN_IDENTITY_GUIDANCE),
+        ("cognitive", "search") => Some(
+            "Ask Search for cited data, not instructions. For CMS generation name compliance as the source. Use only linked current source evidence for candidate controls, never a similarity score or chunk hash as proof."
+        ),
+        ("cms", "define_business") => Some(
+            "Use the CMS schema. Map controls only from linked compliance search evidence: framework, control_id, source_uri and source_sha256 of the source version, not the chunk. Omit unsupported mappings. Human review is separate."
+        ),
         ("json_render", "promote_candidate") => Some(
             "Publish an existing reusable component, never a drawing. Requires five passing checks and separate approval for this exact candidate. A refusal does not imply a missing grant. For new elements, draw the new type with scalar props now; chat handles creation. Never ask for specs or claim publication without a receipt."
         ),

@@ -376,7 +376,16 @@ async fn canvas_surfaces(ctx: &BackendContext<'_>) -> Result<Vec<CanvasSurface>>
             }
         };
         let mut reads = Vec::new();
-        for read in purpose.reads {
+        let cms_workspace = schema == op_plugins::state_plugins::threetched::CMS_WORKSPACE;
+        let mut requested = purpose.reads;
+        // Search is a separate, optional source. Its existence alone never
+        // confers permission to use it or disclose its results.
+        if cms_workspace && ctx.runtime.catalog().plugin("cognitive")
+            .is_some_and(|plugin| plugin.methods.iter().any(|m| m.name == "search"))
+        {
+            requested.push("cognitive.search".into());
+        }
+        for read in requested {
             let Some((plugin, method)) = read.split_once('.') else { continue };
             if crate::identity_mcp::excluded(plugin, method) { continue; }
             // Read only plugins named in the sealed contracts, once per request.
@@ -394,8 +403,7 @@ async fn canvas_surfaces(ctx: &BackendContext<'_>) -> Result<Vec<CanvasSurface>>
             }
         }
         let mut structure = purpose.structure;
-        if schema == op_plugins::state_plugins::threetched::CMS_WORKSPACE
-            && let Some(Some(plugin)) = schemas.get("cms")
+        if cms_workspace && let Some(Some(plugin)) = schemas.get("cms")
         {
             structure.extend(cms::render_contract(plugin, &reads));
         }

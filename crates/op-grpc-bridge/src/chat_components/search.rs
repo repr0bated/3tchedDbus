@@ -113,14 +113,27 @@ impl Search {
         match current {
             Ok(read) => {
                 let context = read.context;
-                for surface in read.surfaces {
+                for mut surface in read.surfaces {
                     if surface.schema == crate::runtime_workspace::DASHBOARD_SUBJECT {
                         subjects.insert(format!("page:{}", surface.name),
                             format!("{}; {}", surface.goal, surface.structure.join("; ")));
                         continue;
                     }
-                    let text = format!("{}; {}; tracked reads: {}", surface.goal,
-                        surface.structure.join("; "), if surface.reads.is_empty() { "none disclosed; no live values".into() } else { surface.reads.join(", ") });
+                    if !semantic {
+                        surface.reads.retain(|read| read != "cognitive.search");
+                    }
+                    let mut text = format!("{}; {}; tracked reads: {}", surface.goal, surface.structure.join("; "), if surface.reads.is_empty() { "none disclosed; no live values".into() } else { surface.reads.join(", ") });
+                    if surface.schema == op_plugins::state_plugins::threetched::CMS_WORKSPACE {
+                        // Only the composing model knows whether it is generating a
+                        // blueprint or just viewing a site. Never embed the whole turn
+                        // or its private site data because this purpose ranked highly.
+                        let search = surface.reads.iter().any(|read| read == "cognitive.search");
+                        text.push_str(if search {
+                            ". For generation, use the granted cognitive.search tool (discover with find_methods if needed), source=compliance, with abstract requirements only. Cite only Cozo-linked sources as candidate controls, never a compliance verdict. If refused, failed or empty, say which and leave mappings empty."
+                        } else {
+                            ". Compliance search unavailable for this turn. Leave new control mappings empty; do not infer compliance."
+                        });
+                    }
                     search.hits.push(Hit { name: format!("{} ({})", surface.name, surface.schema), text,
                         kind: "surface".into(), id: None, score: 0.0 });
                 }
