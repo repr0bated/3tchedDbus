@@ -789,6 +789,18 @@ async fn tools_call(
             Err(_) => return Ok(tool_error("judgment unavailable")),
         }
     }
+    let compliance = plugin == "cognitive" && method == "search" && arguments["source"] == "compliance";
+    if plugin == "cms" && method == "define_business" {
+        use op_plugins::state_plugins::cms::BusinessDefinition;
+        use serde::Deserialize;
+        let Ok(definition) = BusinessDefinition::deserialize(&arguments["definition"]) else {
+            return Ok(tool_error("invalid CMS business definition"));
+        };
+        if !crate::chat_stream::grounded_cms_controls(parent, &definition) {
+            record_refusal(runtime, caller, &plugin, &method).await;
+            return Ok(tool_error("Use only linked controls returned by compliance search this turn, or leave unsupported control_references empty."));
+        }
+    }
     let promoting = plugin == "json_render" && method == "promote_candidate";
     if promoting {
         if review_promotion(runtime, caller, &turn, &arguments).await.is_err() {
@@ -825,6 +837,9 @@ async fn tools_call(
                 completed.result
             };
             let recorded = crate::chat_stream::record_call(parent, record);
+            if recorded && compliance {
+                crate::chat_stream::remember_cms_controls(parent, &output);
+            }
             if !recorded {
                 tracing::debug!(tool = %format!("{plugin}.{method}"), "tracked call is not drawn on its turn");
             }

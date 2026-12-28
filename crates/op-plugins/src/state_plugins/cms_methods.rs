@@ -81,16 +81,18 @@ fn digest(value: &str) -> Result<()> {
     );
     Ok(())
 }
-fn control(c: &ControlReference) -> Result<()> {
-    text(&c.framework, 128)?;
-    text(&c.control_id, 128)?;
-    text(&c.source_uri, 2048)?;
-    digest(&c.source_sha256)
+impl ControlReference {
+    pub fn validate(&self) -> Result<()> {
+        text(&self.framework, 128)?;
+        text(&self.control_id, 128)?;
+        text(&self.source_uri, 2048)?;
+        digest(&self.source_sha256)
+    }
 }
 fn controls(values: &[ControlReference]) -> Result<()> {
     ensure!(values.len() <= 128, "too many control references");
     for c in values {
-        control(c)?;
+        c.validate()?;
     }
     Ok(())
 }

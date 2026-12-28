@@ -19,7 +19,7 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use op_plugins::state_plugins::chat_sdk::TrackedCall;
+use op_plugins::state_plugins::{chat_sdk::TrackedCall, cms::{BusinessDefinition, ControlReference}};
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -43,6 +43,8 @@ struct Turn {
     document: Option<(u64, Vec<u8>)>,
     cancel: watch::Sender<bool>,
     calls: Vec<TrackedCall>,
+    /// Only linked citations, never the source text or vectors. Not streamed.
+    cms_controls: Vec<ControlReference>,
     /// The gateway session and agent alias this turn talks to, set before
     /// its first frame. A shell command from that session belongs to it.
     gateway: Option<(String, String)>,
@@ -99,6 +101,7 @@ pub(crate) fn open_turn(operation: Uuid, lifetime: Duration, semantic_search: bo
                 document: None,
                 cancel,
                 calls: Vec::new(),
+                cms_controls: Vec::new(),
                 gateway: None,
                 lifetime: lifetime.max(STALE),
                 semantic_search,
@@ -220,6 +223,52 @@ pub(crate) fn record_call(turn: Uuid, record: TrackedCall) -> bool {
     open.calls.push(record);
     open.touched = Instant::now();
     true
+}
+
+/// Search owns the Cozo walk. Only the tracked, named compliance result can
+/// supply a control; unlinked hits remain useful search results, not citations.
+pub(crate) fn remember_cms_controls(operation: Uuid, result: &Value) {
+    let Some(hits) = result["hits"].as_array() else { return };
+    let answered = result["looked_in"].as_array().is_some_and(|sources| {
+        sources.iter().any(|source| source["source"] == "compliance" && source["state"] == "answered")
+    });
+    if !answered { return; }
+    let candidates = hits.iter().filter_map(|hit| {
+        if hit["source"] != "compliance" || !hit["links"].as_array()?.iter().any(|link| {
+            ["relation", "target"].iter().all(|key| {
+                link[*key].as_str().is_some_and(|s| !s.trim().is_empty())
+            })
+        }) { return None; }
+        let evidence = &hit["evidence"];
+        let control = ControlReference {
+            framework: evidence["framework"].as_str()?.into(),
+            control_id: evidence["control_id"].as_str()?.into(),
+            source_uri: evidence["source_uri"].as_str()?.into(),
+            source_sha256: evidence["source_sha256"].as_str()?.into(),
+        };
+        control.validate().ok()?;
+        Some(control)
+    }).take(128).collect::<Vec<_>>();
+    let Ok(mut turns) = TURNS.lock() else { return };
+    let Some(turn) = turns.get_mut(&operation) else { return };
+    if !turn.semantic_search || *turn.cancel.borrow() { return; }
+    for control in candidates {
+        if turn.cms_controls.len() >= 128 { break; }
+        if !turn.cms_controls.contains(&control) {
+            turn.cms_controls.push(control);
+        }
+    }
+}
+
+/// Check the actual typed definition, including nested field mappings. A
+/// blueprint without mappings is still usable when search is off or empty.
+pub(crate) fn grounded_cms_controls(operation: Uuid, definition: &BusinessDefinition) -> bool {
+    let Ok(turns) = TURNS.lock() else { return false };
+    let Some(turn) = turns.get(&operation) else { return false };
+    let fields = definition.content_types.iter().flat_map(|ty| &ty.fields);
+    definition.control_references.iter()
+        .chain(fields.flat_map(|field| &field.control_references))
+        .all(|control| turn.cms_controls.contains(control))
 }
 
 pub(crate) fn turn_agent(operation: Uuid) -> Option<String> {

@@ -788,6 +788,9 @@ impl PersistentCore {
             "3ac1c21554e7269658411df12260bb09d66084de2318d6263e88dc141bf66017";
         const THREETCHED_CANVAS_CONTRACT: &str =
             "8351d1c52c370ddcf8a3ef4319b8637b4d366c222e8ca004585622d574f28d95";
+        // The CMS picker entries merged; only discovery metadata changed.
+        const THREETCHED_CMS_CONTRACT: &str =
+            "a7b196d8d7a035095e10ae355e0b54fc8212199a02ab2e737e384c8d9169a245";
         const WORKFLOWS_TASKS_CONTRACT: &str =
             "8da29ff2909a847a0ff176b76cb101fce5b409af8bd8b5a64a28a8d4ec45b328";
         const WORKFLOWS_RECORDS_CONTRACT: &str =
@@ -812,7 +815,8 @@ impl PersistentCore {
                 "28454bad785692b5975ecb96bf83f0f27e74ad44605dca57e302af8656945474",
                 "7b045c3684f30965dadfc32bccc9fb9caf3afe4eaa5e5259c474497f09233893",
             )),
-            ("threetched", THREETCHED_CHAT_CONTRACT | THREETCHED_GRANTS_CONTRACT | THREETCHED_CANVAS_CONTRACT) => Some((
+            ("threetched", THREETCHED_CHAT_CONTRACT | THREETCHED_GRANTS_CONTRACT
+                | THREETCHED_CANVAS_CONTRACT | THREETCHED_CMS_CONTRACT) => Some((
                 "26571ff0794886d439c6db3459796334265b812b02effaaff41ed6f60e968a07",
                 "929b098b45ca23bebb7352cd8a19e884096adccef643f605a42d84855448c12d",
             )),
@@ -858,7 +862,8 @@ impl PersistentCore {
                     && matches!(expected, PROJECT_R395_BLOB | PROJECT_R395_CONTRACT))
                 || (persisted_projection
                     && plugin_id == "threetched"
-                    && matches!(contract.as_str(), THREETCHED_GRANTS_CONTRACT | THREETCHED_CANVAS_CONTRACT)
+                    && matches!(contract.as_str(), THREETCHED_GRANTS_CONTRACT
+                        | THREETCHED_CANVAS_CONTRACT | THREETCHED_CMS_CONTRACT)
                     && matches!(expected, THREETCHED_CHAT_BLOB | THREETCHED_CHAT_CONTRACT))
                 || (persisted_projection
                     && plugin_id == "chat_sdk"
@@ -884,8 +889,10 @@ impl PersistentCore {
                         | "4e3843c873a5567904e8a05a8f560d59b256774f5756f565ff4f0100ac9d3c87"))
                 || (persisted_projection
                     && plugin_id == "threetched"
-                    && contract == THREETCHED_CANVAS_CONTRACT
-                    && matches!(expected, THREETCHED_GRANTS_CONTRACT
+                    && contract == THREETCHED_CMS_CONTRACT
+                    && matches!(expected, THREETCHED_CANVAS_CONTRACT
+                        | "b4818e544ba0ec6a37d0480492ec6de5f57177904d9810d7ad2fa6fd484e963b"
+                        | THREETCHED_GRANTS_CONTRACT
                         | "eae4ba48900fbd819639a954a36df58676a1619a679346972895d59361d82ee8"))
                 || (persisted_projection
                     && plugin_id == "workflows"
