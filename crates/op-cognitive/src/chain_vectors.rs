@@ -1076,7 +1076,7 @@ fn flattened_suffix<'a>(block: &'a ChainBlockRef, leaf: &str) -> Option<&'a str>
         .map(|(_, value)| value.as_str())
 }
 
-fn qdrant_url() -> String {
+pub(crate) fn qdrant_url() -> String {
     std::env::var("OPDBUS_QDRANT_URL")
         .or_else(|_| std::env::var("COGNITIVE_QDRANT_URL"))
         .unwrap_or_else(|_| "http://127.0.0.1:6334".to_string())

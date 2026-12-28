@@ -20,6 +20,35 @@ impl VoyageClient {
     }
 }
 
+const CONTEXT_MODEL: &str = "voyage-context-4";
+
+#[derive(Deserialize)]
+struct ContextualResponse {
+    data: Vec<EmbeddingResponse>,
+}
+
+fn contextual_embedding(bytes: &[u8]) -> Result<Vec<f32>> {
+    let mut response: ContextualResponse =
+        serde_json::from_slice(bytes).context("Failed to parse Voyage contextual response")?;
+    let mut document = response
+        .data
+        .pop()
+        .filter(|_| response.data.is_empty())
+        .context("Voyage returned an invalid contextual embedding count")?;
+    let embedding = document
+        .data
+        .pop()
+        .filter(|_| document.data.is_empty())
+        .context("Voyage returned an invalid contextual embedding count")?
+        .embedding;
+    ensure!(
+        embedding.len() == VoyageModel::SHARED_EMBEDDING_DIMS as usize
+            && embedding.iter().all(|number| number.is_finite()),
+        "Voyage returned incompatible embedding dimensions or numeric values"
+    );
+    Ok(embedding)
+}
+
 #[derive(Serialize)]
 struct EmbeddingRequest<'a> {
     input: &'a [&'a str],
@@ -73,33 +102,58 @@ impl VoyageClient {
         Self::from_params(params.endpoint, params.api_key, params.model_id)
     }
 
+    /// The configured account and endpoint with another of its models, for
+    /// collections whose vectors were made with that model.
+    pub fn for_model(model: &str) -> Result<Self> {
+        let mut client = Self::new()?;
+        client.model = model.to_owned();
+        Ok(client)
+    }
+
     /// Embed text using Voyage API
     pub async fn embed(&self, text: &str, input_type: Option<&str>) -> Result<Vec<f32>> {
+        if self.model == CONTEXT_MODEL {
+            return self.embed_in_context(text, input_type).await;
+        }
         self.embed_batch(&[text], input_type)
             .await?
             .pop()
             .context("Voyage API returned no embeddings")
     }
 
-    pub(crate) async fn embed_batch(
-        &self,
-        input: &[&str],
-        input_type: Option<&str>,
-    ) -> Result<Vec<Vec<f32>>> {
-        validate_voyage_credential_endpoint(&self.base_url, &self.api_key)?;
-        let req = EmbeddingRequest {
-            input,
-            model: &self.model,
-            input_type,
-            truncation: true,
-            output_dimension: VoyageModel::SHARED_EMBEDDING_DIMS,
-        };
+    /// Embed several short texts that will be compared with questions.
+    pub async fn embed_documents(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+        self.embed_batch(texts, Some("document")).await
+    }
 
+    /// The contextual model has its own endpoint and takes documents made of
+    /// chunks. A question is one document with one chunk.
+    async fn embed_in_context(&self, text: &str, input_type: Option<&str>) -> Result<Vec<f32>> {
+        validate_voyage_credential_endpoint(&self.base_url, &self.api_key)?;
+        let base = self
+            .base_url
+            .strip_suffix("/embeddings")
+            .context("Voyage endpoint has no contextual counterpart")?;
+        let bytes = self
+            .post(
+                &format!("{base}/contextualizedembeddings"),
+                &serde_json::json!({
+                    "inputs": [[text]],
+                    "model": self.model,
+                    "input_type": input_type,
+                    "output_dimension": VoyageModel::SHARED_EMBEDDING_DIMS,
+                }),
+            )
+            .await?;
+        contextual_embedding(&bytes)
+    }
+
+    async fn post(&self, url: &str, request: &impl Serialize) -> Result<Vec<u8>> {
         let response = self
             .client
-            .post(&self.base_url)
+            .post(url)
             .bearer_auth(&self.api_key)
-            .json(&req)
+            .json(request)
             .send()
             .await
             .context("Failed to send Voyage API request")?
@@ -126,6 +180,24 @@ impl VoyageClient {
             );
             bytes.extend_from_slice(&chunk);
         }
+        Ok(bytes)
+    }
+
+    pub(crate) async fn embed_batch(
+        &self,
+        input: &[&str],
+        input_type: Option<&str>,
+    ) -> Result<Vec<Vec<f32>>> {
+        validate_voyage_credential_endpoint(&self.base_url, &self.api_key)?;
+        let req = EmbeddingRequest {
+            input,
+            model: &self.model,
+            input_type,
+            truncation: true,
+            output_dimension: VoyageModel::SHARED_EMBEDDING_DIMS,
+        };
+
+        let bytes = self.post(&self.base_url, &req).await?;
         let mut resp: EmbeddingResponse =
             serde_json::from_slice(&bytes).context("Failed to parse Voyage API response")?;
         resp.data.sort_unstable_by_key(|item| item.index);
@@ -146,5 +218,24 @@ impl VoyageClient {
             "Voyage returned incompatible embedding dimensions or numeric values"
         );
         Ok(resp.data.into_iter().map(|item| item.embedding).collect())
+    }
+}
+
+#[cfg(test)]
+mod context_tests {
+    use super::*;
+
+    #[test]
+    fn a_contextual_answer_is_one_vector() {
+        let vector = vec![0.5f32; VoyageModel::SHARED_EMBEDDING_DIMS as usize];
+        let chunk = serde_json::json!({"index": 0, "embedding": vector});
+        let answer = |documents: serde_json::Value| {
+            serde_json::to_vec(&serde_json::json!({ "data": documents })).unwrap()
+        };
+        let one = serde_json::json!([{"index": 0, "data": [chunk]}]);
+        assert_eq!(contextual_embedding(&answer(one)).unwrap(), vector);
+        let two = serde_json::json!([{"index": 0, "data": [chunk, chunk]}]);
+        assert!(contextual_embedding(&answer(two)).is_err());
+        assert!(contextual_embedding(&answer(serde_json::json!([]))).is_err());
     }
 }

@@ -19,6 +19,7 @@ pub mod chain_vectors;
 pub mod code_tools;
 pub mod cognitive_tools;
 pub mod context_awareness;
+pub mod corpus_search;
 pub mod cozo_shuttle;
 pub mod dbus_interface;
 pub mod doctor;
