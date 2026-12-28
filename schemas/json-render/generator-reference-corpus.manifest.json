@@ -4,41 +4,698 @@
   "dims": 1024,
   "ingest_at": "seal_or_activate",
   "runtime_ingest": false,
+  "design_hash": "72faf23337a1b30ccf2144ce96c80f2547702067103eb998f604eb885c2ae78e",
+  "repo": "canvas-819802bcc7d3b9e541a83bcd86586ae419b630a6958f7c9cd37ada531c0762bc",
   "chunks": [
     {
-      "id": "authoring-skill",
-      "source_path": "deploy/config/threetched-skills/default/ui-authoring/SKILL.md",
-      "kind": "authoring"
+      "id": "page:chat",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#chat",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Chat\",\"section\":\"Chat\",\"fields\":[\"session id\",\"Message (↩ to send, Shift+↩ for line breaks)\"],\"labels\":[\"Inspector\"]}"
     },
     {
-      "id": "generation-prompt",
-      "source_path": "crates/op-plugins/src/state_plugins/json_render_generation.rs",
-      "kind": "prompt"
+      "id": "page:accountability",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#accountability",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Accountability\",\"section\":\"Chat\",\"headings\":[\"Chatbot Accountability\"],\"fields\":[\"Ask about the chatbot's reasoning\",\"Semantic search\"],\"labels\":[\"Goal\",\"Decision\",\"Tools Consulted\",\"Trigger\",\"Exit\",\"Reasoning Episode Search\",\"All outcomes\",\"All plugins\"],\"recordFields\":[\"Time\",\"Outcome\",\"Evidence\"]}"
     },
     {
-      "id": "catalog",
-      "source_path": "schemas/json-render/popart-generator-catalog.v1.json",
-      "kind": "catalog"
+      "id": "page:catalog",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#catalog",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Catalog\",\"section\":\"UI Model\",\"headings\":[\"UI Model Catalog\"],\"recordFields\":[\"Name\",\"Component\",\"Schema hash\",\"Status\"]}"
     },
     {
-      "id": "upstream-svelte",
-      "source_path": "references/upstream/svelte",
-      "kind": "reference"
+      "id": "page:gallery",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#gallery",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Gallery\",\"section\":\"UI Model\",\"headings\":[\"UI Model Gallery\"],\"recordFields\":[\"Name\",\"Source\",\"Schema hash\",\"Review state\"]}"
     },
     {
-      "id": "upstream-kit",
-      "source_path": "references/upstream/kit",
-      "kind": "reference"
+      "id": "page:generate",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#generate",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Generate\",\"section\":\"UI Model\",\"headings\":[\"Catalog + Zerolang Pattern\"],\"labels\":[\"Import\",\"Export\"]}"
     },
     {
-      "id": "upstream-ai",
-      "source_path": "references/upstream/ai",
-      "kind": "reference"
+      "id": "page:overview",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#overview",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Overview\",\"section\":\"Control\",\"headings\":[\"System Resources\",\"Gateway Access\",\"Components\",\"Event Distribution\",\"Connected Peers\",\"Raw System Stats\",\"Notes\"],\"columns\":[\"Client ID\",\"Type\",\"Protocol\",\"Duration\",\"Streams\"],\"labels\":[\"CPU %\",\"Auth Mode\"],\"recordFields\":[\"Component\",\"Status\"]}"
     },
     {
-      "id": "upstream-chat",
-      "source_path": "references/upstream/chat",
-      "kind": "reference"
+      "id": "page:orchestration",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#orchestration",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Orchestration\",\"section\":\"Control\",\"headings\":[\"Execution Graph\",\"Task Ledger\"],\"columns\":[\"Task ID\",\"Agent\",\"Status\",\"Duration\",\"Time\"],\"labels\":[\"nodes\",\"Failed\"]}"
+    },
+    {
+      "id": "page:llm",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#llm",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"LLM\",\"section\":\"Control\",\"headings\":[\"Model assignments\",\"Chat routing\"],\"labels\":[\"Provider\",\"Model\"],\"recordFields\":[\"Name\",\"Status\"]}"
+    },
+    {
+      "id": "page:agents",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#agents",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Agents\",\"section\":\"Agent\",\"headings\":[\"System Prompt\"],\"labels\":[\"Source\",\"Sessions\",\"Memory\",\"Configuration\"],\"recordFields\":[\"Agent\",\"Status\",\"Model\",\"Risk profile\"]}"
+    },
+    {
+      "id": "page:models",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#models",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Routable Models\",\"section\":\"Agent\",\"headings\":[\"Providers\"],\"columns\":[\"Model ID\",\"Name\",\"Params\",\"Tags\",\"Available\"],\"recordFields\":[\"Provider\",\"Status\",\"Models\"]}"
+    },
+    {
+      "id": "page:tools",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#tools",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Tools\",\"section\":\"Agent\",\"headings\":[\"Execute\",\"Result\"],\"fields\":[\"Search tools\"],\"labels\":[\"Tool Catalog\",\"Filter\",\"Arguments (JSON)\"],\"recordFields\":[\"Name\",\"Description\",\"Capability\"]}"
+    },
+    {
+      "id": "page:workflows",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#workflows",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Workflows\",\"section\":\"Agent\",\"fields\":[\"Ask about this workflow\"],\"labels\":[\"nodes\",\"edges\",\"Validate\"],\"recordFields\":[\"Tool\",\"Inputs\",\"Outputs\"]}"
+    },
+    {
+      "id": "page:security",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#security",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Security\",\"section\":\"Agent\",\"headings\":[\"Security & Audit\",\"Auth Mode\",\"TLS Status\",\"Audit Chain\",\"Qdrant\",\"Blockchain Ledger\"],\"fields\":[\"Semantic Audit Search — search the system's reasoning, mutations, and decisions\"],\"recordFields\":[\"Collection\",\"Scope\",\"Records\"]}"
+    },
+    {
+      "id": "page:skills",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#skills",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Skills\",\"section\":\"Agent\",\"headings\":[\"Cognitive Skills\",\"Configuration\"],\"fields\":[\"Search skills\",\"Test this skill\"],\"recordFields\":[\"Name\",\"Description\",\"Enabled\"]}"
+    },
+    {
+      "id": "page:knowledge",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#knowledge",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Knowledge\",\"section\":\"Agent\",\"headings\":[\"Knowledge & ML\",\"Embedding Provider\",\"Semantic Matches\"],\"tabs\":[\"Vector Search\",\"Model Downloader\",\"Store Details\"],\"fields\":[\"Semantic search across 3tched_knowledge\"],\"recordFields\":[\"Content\",\"Score\",\"Namespace\"]}"
+    },
+    {
+      "id": "page:embedding",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#embedding",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Embedding Pipeline\",\"section\":\"Agent\",\"headings\":[\"Embedding Worker\",\"mpsc Channel\",\"Embed Queue\",\"Qdrant Collection Roles\"],\"labels\":[\"Provider\",\"Model\",\"Dimensions\",\"Uptime\",\"Completed\",\"Failed\",\"Avg Latency\",\"Usage\",\"Dropped\",\"Drop rate\",\"Policy\",\"Rationale\"],\"recordFields\":[\"Collection\",\"Role\",\"Vectors\"]}"
+    },
+    {
+      "id": "page:containers",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#containers",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Containers\",\"section\":\"Infrastructure\",\"headings\":[\"Incus Containers\",\"Config\",\"Devices\"],\"tabs\":[\"System\",\"User\"],\"labels\":[\"cores\"],\"recordFields\":[\"Name\",\"State\",\"CPU\",\"Memory\",\"Disk\",\"Network\",\"Type\",\"Source\"]}"
+    },
+    {
+      "id": "page:privacy-network",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#privacy-network",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Privacy Network\",\"section\":\"Infrastructure\",\"fields\":[\"Obfuscation Level\"]}"
+    },
+    {
+      "id": "page:ovs",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#ovs",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Open vSwitch\",\"section\":\"Infrastructure\",\"labels\":[\"VLAN\"],\"recordFields\":[\"Name\",\"Ports\",\"Controller\",\"Status\"]}"
+    },
+    {
+      "id": "page:openflow",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#openflow",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"OpenFlow\",\"section\":\"Infrastructure\",\"headings\":[\"Global Configuration\",\"Flow Tables\"],\"labels\":[\"Table\",\"Match\",\"Actions\"],\"recordFields\":[\"Priority\",\"Packets\",\"Bytes\"]}"
+    },
+    {
+      "id": "page:btrfs",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#btrfs",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"BTRFS Storage\",\"section\":\"Infrastructure\",\"headings\":[\"Subvolumes\",\"Snapshots\",\"Incremental Send State\",\"Disaster Recovery Status\"],\"labels\":[\"Modified\",\"Parent\",\"Last sent\",\"Transferred\",\"Recovery Order\"],\"recordFields\":[\"Path\",\"Purpose\",\"Used\",\"Size\",\"ID\",\"Subvolume\",\"Pinned\",\"Created\",\"Remote\",\"Last snapshot\",\"Status\"]}"
+    },
+    {
+      "id": "page:data-stores",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#data-stores",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Data Stores\",\"section\":\"Infrastructure\",\"recordFields\":[\"Store\",\"Type\",\"State\",\"Size\"]}"
+    },
+    {
+      "id": "page:gateway",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#gateway",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Gateway\",\"section\":\"threetched\",\"headings\":[\"Gateway Status\"],\"recordFields\":[\"Route\",\"Protocol\",\"Status\"]}"
+    },
+    {
+      "id": "page:channels",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#channels",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Channels\",\"section\":\"threetched\",\"recordFields\":[\"Channel\",\"Kind\",\"Enabled\",\"Status\"]}"
+    },
+    {
+      "id": "page:cron",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#cron",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Cron\",\"section\":\"threetched\",\"headings\":[\"Scheduled Tasks\"],\"recordFields\":[\"Name\",\"Schedule\",\"Enabled\",\"Last run\",\"Next run\"]}"
+    },
+    {
+      "id": "page:integrations",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#integrations",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Integrations\",\"section\":\"threetched\",\"recordFields\":[\"Integration\",\"Category\",\"Status\"]}"
+    },
+    {
+      "id": "page:hardware",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#hardware",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Hardware\",\"section\":\"threetched\",\"headings\":[\"Connected Devices\"],\"recordFields\":[\"Device\",\"Type\",\"Vendor\",\"State\"]}"
+    },
+    {
+      "id": "page:config",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#config",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Config\",\"section\":\"Settings\"}"
+    },
+    {
+      "id": "page:inspector",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#inspector",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Inspector\",\"section\":\"Settings\",\"headings\":[\"D-Bus Inspector\",\"Properties\",\"Methods\",\"Signals\"],\"labels\":[\"Object Tree\"],\"recordFields\":[\"Name\",\"Type\",\"Value\",\"Input\",\"Output\",\"Capability\"]}"
+    },
+    {
+      "id": "page:state",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#state",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"State\",\"section\":\"Settings\",\"headings\":[\"Live State\",\"State Changes\"],\"fields\":[\"Filter plugins, keys, and events\"],\"labels\":[\"Changed Value\",\"New Value\"]}"
+    },
+    {
+      "id": "page:logs",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#logs",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Logs\",\"section\":\"Settings\",\"fields\":[\"Search logs\"],\"labels\":[\"Export\",\"Filter\",\"Auto-follow\"]}"
+    },
+    {
+      "id": "page:estop",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#estop",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"E-Stop\",\"section\":\"Settings\",\"headings\":[\"Emergency Stop\",\"Emergency Stop Status\"]}"
+    },
+    {
+      "id": "page:grpc",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#grpc",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"gRPC Diagnostics\",\"section\":\"Settings\",\"headings\":[\"Event Counts by Type\",\"Projected State Keys\",\"Latest Stats\"],\"tabs\":[\"Unary RPCs\",\"Server Streams\",\"Store Inspector\"],\"recordFields\":[\"Method\",\"State\",\"Duration\"]}"
+    },
+    {
+      "id": "page:explorer",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#explorer",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"gRPC Explorer\",\"section\":\"Settings\",\"headings\":[\"About this view\"],\"fields\":[\"Filter frames (substring match on JSON)\",\"Page size\"],\"labels\":[\"Streaming Methods\"],\"recordFields\":[\"Name\",\"State\",\"Frames\"]}"
+    },
+    {
+      "id": "page:invoke",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#invoke",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Invoke\",\"section\":\"Settings\",\"fields\":[\"Filter methods\"],\"labels\":[\"Request (JSON)\",\"Response\"]}"
+    },
+    {
+      "id": "page:blobs",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#blobs",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Sealed Blobs\",\"section\":\"Blobs\",\"fields\":[\"Filter plugins\"],\"recordFields\":[\"Plugin\",\"Schema hash\",\"Version\",\"Methods\"]}"
+    },
+    {
+      "id": "page:plugins",
+      "source_path": "3tched.com/references/operation-dashboard-ui-07/outlines.json#plugins",
+      "kind": "page",
+      "text": "Subject content only: {\"label\":\"Stream\",\"section\":\"Plugins\",\"headings\":[\"Plugins\"],\"fields\":[\"Filter plugins\"],\"recordFields\":[\"Plugin\",\"Version\",\"Schema hash\",\"State\"]}"
+    },
+    {
+      "id": "component:Accordion",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Accordion",
+      "kind": "component",
+      "text": "Accordion: Collapsible sections. Items as [{title, content}]. Type 'single' (default) or 'multiple'. When: Let readers scan questions and expand answers. Props: {items:[{title:string,content:string}],type?:single|multiple|null}"
+    },
+    {
+      "id": "component:Alert",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Alert",
+      "kind": "component",
+      "text": "Alert: Alert banner When: Explain a problem or consequence and what to do next. Props: {title:string,message?:string|null,type?:info|success|warning|error|null}"
+    },
+    {
+      "id": "component:applicationButton",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#applicationButton",
+      "kind": "component",
+      "text": "applicationButton: Explicit user action. When: Run one labeled local change or granted operation on press. Props: {label:string,variant?:primary|secondary|danger|null,disabled?:boolean|null} Events: press"
+    },
+    {
+      "id": "component:applicationInput",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#applicationInput",
+      "kind": "component",
+      "text": "applicationInput: Labeled local text editor. When: Bind a query or form value to writable local state. Props: {label:string,name?:string,placeholder?:string|null,value:$bindState} Events: change,submit,focus,blur"
+    },
+    {
+      "id": "component:applicationOverlay",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#applicationOverlay",
+      "kind": "component",
+      "text": "applicationOverlay: Collapsible group of application controls. When: Keep a supporting panel within reach of the main task. Props: {title:string,panel?:chat|models,collapsed?:boolean} Slots: default Events: open,close"
+    },
+    {
+      "id": "component:applicationSelect",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#applicationSelect",
+      "kind": "component",
+      "text": "applicationSelect: Labeled choice from structured options. When: Choose an id from a list of named records. Props: {label:string,name?:string,value:$bindState,options:[{id:string,name:string}],valueField:\"id\",labelField:\"name\"} Events: change"
+    },
+    {
+      "id": "component:Avatar",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Avatar",
+      "kind": "component",
+      "text": "Avatar: User avatar with fallback initials When: Identify a person or team alongside their name. Props: {src?:string|null,name:string,size?:sm|md|lg|null}"
+    },
+    {
+      "id": "component:Badge",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Badge",
+      "kind": "component",
+      "text": "Badge: Status badge When: Mark a short category or state beside the subject. Props: {text:string,variant?:default|secondary|destructive|outline|null,tone?:default|ok|warn|danger|info|null}"
+    },
+    {
+      "id": "component:Burst",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Burst",
+      "kind": "component",
+      "text": "Burst: A comic burst for one real backend event. Never shown without the event. When: Emphasize a real event, not an invented result. Props: {event:string}"
+    },
+    {
+      "id": "component:Button",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Button",
+      "kind": "component",
+      "text": "Button: Clickable button. Bind on.press for handler. When: Trigger one explicit action; label it with the outcome. Props: {label:string,variant?:primary|secondary|danger|null,disabled?:boolean|null} Events: press"
+    },
+    {
+      "id": "component:ButtonGroup",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#ButtonGroup",
+      "kind": "component",
+      "text": "ButtonGroup: Segmented button group. Use { $bindState } on selected for selected value. When: Switch between mutually exclusive views. Props: {buttons:[{label:string,value:string}],selected?:string|null} Events: change"
+    },
+    {
+      "id": "component:Card",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Card",
+      "kind": "component",
+      "text": "Card: Container card for content sections. Use for forms/content boxes, NOT for page headers. When: Group related details and actions under a short title. Props: {title?:string|null,description?:string|null,maxWidth?:sm|md|lg|full|null,centered?:boolean|null,tone?:default|ok|warn|danger|info|null} Slots: default"
+    },
+    {
+      "id": "component:Carousel",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Carousel",
+      "kind": "component",
+      "text": "Carousel: Horizontally scrollable carousel of cards. When: Browse a small ordered collection one item at a time. Props: {items:[{title:string|null,description:string|null}]}"
+    },
+    {
+      "id": "component:catalogIndex",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#catalogIndex",
+      "kind": "component",
+      "text": "catalogIndex: Index of available catalog components. When: Discover the rendering vocabulary of this session. Props: {}"
+    },
+    {
+      "id": "component:Checkbox",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Checkbox",
+      "kind": "component",
+      "text": "Checkbox: Select independent options in a form. When: Select independent options in a form. Props: {label:string,name:string,checked?:boolean|null} Events: change"
+    },
+    {
+      "id": "component:Collapsible",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Collapsible",
+      "kind": "component",
+      "text": "Collapsible: Collapsible section with trigger. Children render inside. When: Hide secondary content until requested. Props: {title:string,defaultOpen?:boolean|null} Slots: default"
+    },
+    {
+      "id": "component:container",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#container",
+      "kind": "component",
+      "text": "container: Vertical layout. When: Stack sections in reading order. Props: {} Slots: default"
+    },
+    {
+      "id": "component:dashboardBarChart",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#dashboardBarChart",
+      "kind": "component",
+      "text": "dashboardBarChart: Labeled percentage bars. When: Compare proportions on a common scale. Props: {title:string,bars:[{label:string,value:number}]}"
+    },
+    {
+      "id": "component:dashboardCode",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#dashboardCode",
+      "kind": "component",
+      "text": "dashboardCode: Escaped, non-executable text. When: Show a configuration excerpt or structured output. Props: {title:string,language?:string,code:string}"
+    },
+    {
+      "id": "component:dashboardDisclosure",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#dashboardDisclosure",
+      "kind": "component",
+      "text": "dashboardDisclosure: Expandable details. When: Keep secondary evidence or long explanations nearby. Props: {title:string,summary?:string,initiallyOpen?:boolean} Slots: default"
+    },
+    {
+      "id": "component:dashboardEventLog",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#dashboardEventLog",
+      "kind": "component",
+      "text": "dashboardEventLog: Chronological events. When: Explain what happened, when and in what order. Props: {title:string,entries:[{time:string,title:string,detail?:string,tone?:neutral|info|success|warning|danger}]}"
+    },
+    {
+      "id": "component:dashboardFormPreview",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#dashboardFormPreview",
+      "kind": "component",
+      "text": "dashboardFormPreview: Read-only form illustration. When: Explain field choices, not collect or submit input. Props: {title:string,fields:[{id:string,label:string,type:text|email|number|textarea|select|toggle,value?:string,options?:[string],checked?:boolean,help?:string}]}"
+    },
+    {
+      "id": "component:dashboardKeyValues",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#dashboardKeyValues",
+      "kind": "component",
+      "text": "dashboardKeyValues: Labeled facts. When: Summarize configuration or identity fields. Props: {title?:string,rows:[{label:string,value:string}]}"
+    },
+    {
+      "id": "component:dashboardMetric",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#dashboardMetric",
+      "kind": "component",
+      "text": "dashboardMetric: Metric with explanatory detail. When: Highlight a single reading with its context. Props: {label:string,value:string,detail?:string,tone?:neutral|info|success|warning|danger}"
+    },
+    {
+      "id": "component:dashboardPanel",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#dashboardPanel",
+      "kind": "component",
+      "text": "dashboardPanel: Titled dashboard section. When: Organize related controls or reports beneath a shared explanation. Props: {title:string,subtitle?:string,tone?:neutral|info|success|warning|danger} Slots: default"
+    },
+    {
+      "id": "component:dashboardProgress",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#dashboardProgress",
+      "kind": "component",
+      "text": "dashboardProgress: Labeled percentage. When: Show completion or utilization on a 0–100 scale. Props: {label:string,value:number,detail?:string}"
+    },
+    {
+      "id": "component:dashboardStatus",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#dashboardStatus",
+      "kind": "component",
+      "text": "dashboardStatus: Health or state label. When: Make a status explicit without relying on color. Props: {label:string,detail?:string,tone:neutral|info|success|warning|danger}"
+    },
+    {
+      "id": "component:dashboardTable",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#dashboardTable",
+      "kind": "component",
+      "text": "dashboardTable: Captioned table with identified rows. When: Compare records with named columns and a meaningful empty state. Props: {caption:string,columns:[{id:string,label:string}],rows:[{id:string,cells:[string]}],emptyLabel?:string}"
+    },
+    {
+      "id": "component:dashboardTabs",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#dashboardTabs",
+      "kind": "component",
+      "text": "dashboardTabs: Labeled text tabs. When: Let readers switch between short peer explanations. Props: {label:string,initialTab?:string,tabs:[{id:string,label:string,content:string}]}"
+    },
+    {
+      "id": "component:dashboardTopology",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#dashboardTopology",
+      "kind": "component",
+      "text": "dashboardTopology: Labeled nodes and connections. When: Compare linked resources rather than a strict hierarchy. Props: {title:string,nodes:[{id:string,label:string,detail?:string,x:number,y:number}],edges:[{from:string,to:string,label?:string}]}"
+    },
+    {
+      "id": "component:dashboardTree",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#dashboardTree",
+      "kind": "component",
+      "text": "dashboardTree: Nested resource hierarchy. When: Explain parent and child relationships. Props: {title:string,nodes:[{label:string,detail?:string,children?:[object]}]}"
+    },
+    {
+      "id": "component:Dialog",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Dialog",
+      "kind": "component",
+      "text": "Dialog: Modal dialog. Set openPath to a boolean state path. Use setState to toggle. When: Focus attention on a short decision or form. Props: {title:string,description?:string|null,openPath:string} Slots: default"
+    },
+    {
+      "id": "component:Drawer",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Drawer",
+      "kind": "component",
+      "text": "Drawer: Bottom sheet drawer. Set openPath to a boolean state path. Use setState to toggle. When: Show secondary controls without replacing the main view. Props: {title:string,description?:string|null,openPath:string} Slots: default"
+    },
+    {
+      "id": "component:DropdownMenu",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#DropdownMenu",
+      "kind": "component",
+      "text": "DropdownMenu: Dropdown menu with trigger button and selectable items. Use { $bindState } on value for selected item binding. When: Offer a compact list of secondary choices. Props: {label:string,items:[{label:string,value:string}],value?:string|null} Events: select"
+    },
+    {
+      "id": "component:Grid",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Grid",
+      "kind": "component",
+      "text": "Grid: Grid layout (1-6 columns) When: Compare peer records in responsive columns. Props: {columns?:integer|null,gap?:sm|md|lg|xl|null} Slots: default"
+    },
+    {
+      "id": "component:Heading",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Heading",
+      "kind": "component",
+      "text": "Heading: Heading text (h1-h4) When: Introduce a section; preserve heading order. Props: {text:string,level?:h1|h2|h3|h4|null}"
+    },
+    {
+      "id": "component:Image",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Image",
+      "kind": "component",
+      "text": "Image: Image component. Renders an img tag when src is provided, otherwise a placeholder. When: Show a local image with a meaningful text alternative. Props: {src:string,alt:string,width?:integer|null,height?:integer|null}"
+    },
+    {
+      "id": "component:Input",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Input",
+      "kind": "component",
+      "text": "Input: Collect a single line of local input. When: Collect a single line of local input. Props: {label:string,name:string,type?:text|email|number|null,placeholder?:string|null,value?:string|null} Events: submit,focus,blur,change"
+    },
+    {
+      "id": "component:kv",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#kv",
+      "kind": "component",
+      "text": "kv: One labeled value. When: Present a field in a record or detail panel. Props: {label:string,value:string|number|boolean,kind?:schema|number|identity|datetime|locale|text}"
+    },
+    {
+      "id": "component:Link",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Link",
+      "kind": "component",
+      "text": "Link: Anchor link. Bind on.press for click handler. When: Navigate to a local destination, never execute a command. Props: {label:string,href:string} Events: press"
+    },
+    {
+      "id": "component:notebookHeader",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#notebookHeader",
+      "kind": "component",
+      "text": "notebookHeader: Notebook title and source count. When: Identify the collection being explored. Props: {title:string,sourceCount:integer,url?:string,emoji?:string}"
+    },
+    {
+      "id": "component:notebookSourceList",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#notebookSourceList",
+      "kind": "component",
+      "text": "notebookSourceList: Read-only source list. When: Identify the documents behind a notebook. Props: {sources:[{id:string,title:string}]}"
+    },
+    {
+      "id": "component:notesPanel",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#notesPanel",
+      "kind": "component",
+      "text": "notesPanel: Titled list of notes. When: Explain steps, dependencies or policy in a compact block. Props: {title:string,subtitle?:string,notes:[{title:string,desc:string}]}"
+    },
+    {
+      "id": "component:pageHeader",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#pageHeader",
+      "kind": "component",
+      "text": "pageHeader: Page title and context. When: Introduce the main task once, above its sections. Props: {title:string,subtitle?:string|null}"
+    },
+    {
+      "id": "component:Pagination",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Pagination",
+      "kind": "component",
+      "text": "Pagination: Page navigation. Use { $bindState } on page for current page number. When: Navigate a long result set one page at a time. Props: {totalPages:integer,page?:integer|null} Events: change"
+    },
+    {
+      "id": "component:Popover",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Popover",
+      "kind": "component",
+      "text": "Popover: Popover that appears on click of trigger. When: Offer optional context on explicit activation. Props: {trigger:string,content:string}"
+    },
+    {
+      "id": "component:Progress",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Progress",
+      "kind": "component",
+      "text": "Progress: Progress bar (value 0-100) When: Show measurable progress toward a known total. Props: {value:number,max?:number|null,label:string}"
+    },
+    {
+      "id": "component:Radio",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Radio",
+      "kind": "component",
+      "text": "Radio: Choose one of a few visible alternatives. When: Choose one of a few visible alternatives. Props: {label:string,name:string,options:[string],value?:string|null} Events: change"
+    },
+    {
+      "id": "component:ReceiptCard",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#ReceiptCard",
+      "kind": "component",
+      "text": "ReceiptCard: A stamped receipt. Capability fields are stripped before rendering. When: Show an actual operation receipt, never simulate success. Props: {receipt:object,anchored?:boolean|null}"
+    },
+    {
+      "id": "component:row",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#row",
+      "kind": "component",
+      "text": "row: Wrapping horizontal layout. When: Place related labels or controls side by side. Props: {} Slots: default"
+    },
+    {
+      "id": "component:schemaRenderer",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#schemaRenderer",
+      "kind": "component",
+      "text": "schemaRenderer: Schema renderer projection. When: Inspect the schema renderer state exposed to this identity. Props: {}"
+    },
+    {
+      "id": "component:Select",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Select",
+      "kind": "component",
+      "text": "Select: Choose one option from a list of strings. When: Choose one option from a list of strings. Props: {label:string,name:string,options:[string],placeholder?:string|null,value?:string|null} Events: change"
+    },
+    {
+      "id": "component:Separator",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Separator",
+      "kind": "component",
+      "text": "Separator: Visual separator line When: Mark a change of topic within a section. Props: {orientation?:horizontal|vertical|null}"
+    },
+    {
+      "id": "component:Skeleton",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Skeleton",
+      "kind": "component",
+      "text": "Skeleton: Loading placeholder skeleton When: Reserve space while specific data is loading. Props: {rounded?:boolean|null}"
+    },
+    {
+      "id": "component:Slider",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Slider",
+      "kind": "component",
+      "text": "Slider: Range slider input. Use { $bindState } on value for binding. When: Explore a bounded numeric range. Props: {label:string,min?:number|null,max?:number|null,step?:number|null,value?:number|null} Events: change"
+    },
+    {
+      "id": "component:SpeechBalloon",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#SpeechBalloon",
+      "kind": "component",
+      "text": "SpeechBalloon: The identity's own voice in a speech balloon. When: Attribute a short quote to its speaker. Props: {text:string,speaker?:string|null}"
+    },
+    {
+      "id": "component:Spinner",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Spinner",
+      "kind": "component",
+      "text": "Spinner: Loading spinner indicator When: Announce work whose duration is unknown. Props: {size?:sm|md|lg|null,label:string}"
+    },
+    {
+      "id": "component:splitPane",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#splitPane",
+      "kind": "component",
+      "text": "splitPane: Two complementary regions. When: Place an overview beside a detail view. Props: {direction?:vertical|horizontal} Slots: default"
+    },
+    {
+      "id": "component:Stack",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Stack",
+      "kind": "component",
+      "text": "Stack: Flex container for layouts When: Arrange a sequence with explicit spacing or alignment. Props: {direction?:horizontal|vertical|null,gap?:none|sm|md|lg|xl|null,align?:start|center|end|stretch|null,justify?:start|center|end|between|around|null} Slots: default"
+    },
+    {
+      "id": "component:stat",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#stat",
+      "kind": "component",
+      "text": "stat: Compact metric with unit and trend. When: Compare a few key quantities or status values. Props: {label:string,value:string|number,sub?:string,variant?:default|ok|warn|danger|info,unit?:string|null,trend?:up|down|flat|null}"
+    },
+    {
+      "id": "component:statusBanner",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#statusBanner",
+      "kind": "component",
+      "text": "statusBanner: Titled status message. When: Explain the scope or freshness of a whole view. Props: {title:string,message:string,tone?:default|ok|warn|danger|info}"
+    },
+    {
+      "id": "component:streamObject",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#streamObject",
+      "kind": "component",
+      "text": "streamObject: Read-only object from the mounted state feed. When: Inspect data already disclosed by a plugin. Props: {pluginId:string,member?:string}"
+    },
+    {
+      "id": "component:Switch",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Switch",
+      "kind": "component",
+      "text": "Switch: Toggle a local setting immediately. When: Toggle a local setting immediately. Props: {label:string,name:string,checked?:boolean|null} Events: change"
+    },
+    {
+      "id": "component:Table",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Table",
+      "kind": "component",
+      "text": "Table: Data table. columns: header labels. rows: 2D array of cell strings When: Compare uniform rows under simple column headings. Props: {columns:[string],rows:[[string]],caption:string}"
+    },
+    {
+      "id": "component:Tabs",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Tabs",
+      "kind": "component",
+      "text": "Tabs: Tab navigation. Use { $bindState } on value for active tab binding. When: Switch between peer views using a shared selection. Props: {tabs:[{label:string,value:string}],defaultValue?:string|null,value?:string|null} Slots: default Events: change"
+    },
+    {
+      "id": "component:Text",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Text",
+      "kind": "component",
+      "text": "Text: Paragraph text When: Explain a result or give short instructions. Props: {text:string,variant?:body|caption|muted|lead|code|null}"
+    },
+    {
+      "id": "component:Textarea",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Textarea",
+      "kind": "component",
+      "text": "Textarea: Edit a longer note or description. When: Edit a longer note or description. Props: {label:string,name:string,placeholder?:string|null,rows?:integer|null,value?:string|null} Events: change"
+    },
+    {
+      "id": "component:Toggle",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Toggle",
+      "kind": "component",
+      "text": "Toggle: Toggle button. Use { $bindState } on pressed for state binding. When: Switch a single pressed state. Props: {label:string,pressed?:boolean|null,variant?:default|outline|null} Events: change"
+    },
+    {
+      "id": "component:ToggleGroup",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#ToggleGroup",
+      "kind": "component",
+      "text": "ToggleGroup: Group of toggle buttons. Type 'single' (default) or 'multiple'. Use { $bindState } on value. When: Select related modes from a compact group. Props: {items:[{label:string,value:string}],type?:single|multiple|null,value?:string|null|[string]} Events: change"
+    },
+    {
+      "id": "component:Tooltip",
+      "source_path": "schemas/json-render/popart-generator-catalog.v1.json#Tooltip",
+      "kind": "component",
+      "text": "Tooltip: Hover tooltip. Shows content on hover over text. When: Supplement a visible label with nonessential help. Props: {content:string,text:string}"
+    },
+    {
+      "id": "exemplar:editorial-proof",
+      "source_path": "3tched.com/references/exemplars/editorial-proof.json",
+      "kind": "exemplar",
+      "text": "Design study only; illustrative local state, not live facts: {\"root\":\"root\",\"state\":{\"headline\":\"The library stays open after dusk\",\"audience\":\"Neighbors\"},\"elements\":{\"root\":{\"type\":\"container\",\"props\":{},\"children\":[\"head\",\"workbench\",\"checklist\"]},\"head\":{\"type\":\"pageHeader\",\"props\":{\"title\":\"Edit the lead\",\"subtitle\":\"Writing exercise · Put the change before the backstory.\"}},\"workbench\":{\"type\":\"Grid\",\"props\":{\"columns\":2},\"children\":[\"editor\",\"proof\"]},\"editor\":{\"type\":\"Card\",\"props\":{\"title\":\"Draft\"},\"children\":[\"headline\",\"audience\"]},\"headline\":{\"type\":\"applicationInput\",\"props\":{\"label\":\"Headline\",\"name\":\"headline\",\"value\":{\"$bindState\":\"/headline\"}}},\"audience\":{\"type\":\"applicationSelect\",\"props\":{\"label\":\"Readers\",\"name\":\"audience\",\"options\":[{\"id\":\"Neighbors\",\"name\":\"Neighbors\"},{\"id\":\"Volunteers\",\"name\":\"Volunteers\"},{\"id\":\"Staff\",\"name\":\"Staff\"}],\"valueField\":\"id\",\"labelField\":\"name\",\"value\":{\"$bindState\":\"/audience\"}}},\"proof\":{\"type\":\"container\",\"props\":{},\"children\":[\"kicker\",\"title\",\"copy\"]},\"kicker\":{\"type\":\"Badge\",\"props\":{\"text\":{\"$state\":\"/audience\"}}},\"title\":{\"type\":\"Heading\",\"props\":{\"text\":{\"$state\":\"/headline\"},\"level\":\"h2\"}},\"copy\":{\"type\":\"Text\",\"props\":{\"text\":\"Readers can now borrow books on their walk home.\"}},\"checklist\":{\"type\":\"dashboardDisclosure\",\"props\":{\"title\":\"Read it aloud\"},\"children\":[\"check\"]},\"check\":{\"type\":\"Text\",\"props\":{\"text\":\"Does the first sentence explain why the headline matters to these readers?\"}}}}"
+    },
+    {
+      "id": "exemplar:fault-isolation",
+      "source_path": "3tched.com/references/exemplars/fault-isolation.json",
+      "kind": "exemplar",
+      "text": "Design study only; illustrative local state, not live facts: {\"root\":\"root\",\"state\":{\"expanded\":false,\"record\":\"\"},\"elements\":{\"root\":{\"type\":\"container\",\"props\":{},\"children\":[\"head\",\"alert\",\"checks\",\"log\"]},\"head\":{\"type\":\"pageHeader\",\"props\":{\"title\":\"A silent microphone\",\"subtitle\":\"Rehearsal drill · Trace the signal from source to output.\"}},\"alert\":{\"type\":\"dashboardStatus\",\"props\":{\"label\":\"Practice condition\",\"detail\":\"No sound at the speakers\",\"tone\":\"warning\"}},\"checks\":{\"type\":\"Card\",\"props\":{\"title\":\"Locate the break\"},\"children\":[\"first\",\"expand\",\"more\"]},\"first\":{\"type\":\"Text\",\"props\":{\"text\":\"Speak into the microphone and watch the input meter.\"}},\"expand\":{\"type\":\"applicationButton\",\"props\":{\"label\":\"The meter moves\"},\"on\":{\"press\":{\"action\":\"setState\",\"params\":{\"statePath\":\"/expanded\",\"value\":true}}}},\"more\":{\"type\":\"container\",\"props\":{},\"children\":[\"next\",\"route\",\"back\"],\"visible\":{\"$state\":\"/expanded\"}},\"next\":{\"type\":\"Heading\",\"props\":{\"text\":\"Follow the output\",\"level\":\"h3\"}},\"route\":{\"type\":\"Text\",\"props\":{\"text\":\"Keep the input gain steady. Check the channel mute and bus assignment.\"}},\"back\":{\"type\":\"applicationButton\",\"props\":{\"label\":\"Return to the input check\"},\"on\":{\"press\":{\"action\":\"setState\",\"params\":{\"statePath\":\"/expanded\",\"value\":false}}}},\"log\":{\"type\":\"applicationInput\",\"props\":{\"label\":\"First place the signal disappears\",\"name\":\"record\",\"value\":{\"$bindState\":\"/record\"}}}}}"
+    },
+    {
+      "id": "exemplar:guided-sketch",
+      "source_path": "3tched.com/references/exemplars/guided-sketch.json",
+      "kind": "exemplar",
+      "text": "Design study only; illustrative local state, not live facts: {\"root\":\"root\",\"state\":{\"shown\":false,\"medium\":\"Pencil\"},\"elements\":{\"root\":{\"type\":\"container\",\"props\":{},\"children\":[\"intro\",\"instruction\",\"coaching\"]},\"intro\":{\"type\":\"row\",\"props\":{},\"children\":[\"course\",\"tag\"]},\"course\":{\"type\":\"Heading\",\"props\":{\"text\":\"Draw the space between leaves\",\"level\":\"h1\"}},\"tag\":{\"type\":\"Badge\",\"props\":{\"text\":\"Observation exercise\"}},\"instruction\":{\"type\":\"container\",\"props\":{},\"children\":[\"prompt\",\"materials\",\"reveal\"]},\"prompt\":{\"type\":\"Text\",\"props\":{\"text\":\"Outline the gaps first. Let their edges describe the leaves without drawing a stem.\"}},\"materials\":{\"type\":\"applicationSelect\",\"props\":{\"label\":\"Drawing tool\",\"name\":\"medium\",\"options\":[{\"id\":\"Pencil\",\"name\":\"Pencil\"},{\"id\":\"Ink\",\"name\":\"Ink\"},{\"id\":\"Charcoal\",\"name\":\"Charcoal\"}],\"valueField\":\"id\",\"labelField\":\"name\",\"value\":{\"$bindState\":\"/medium\"}}},\"reveal\":{\"type\":\"applicationButton\",\"props\":{\"label\":\"Show a self-check\"},\"on\":{\"press\":{\"action\":\"setState\",\"params\":{\"statePath\":\"/shown\",\"value\":true}}}},\"coaching\":{\"type\":\"applicationOverlay\",\"props\":{\"title\":\"Step back from the page\"},\"children\":[\"tool\",\"check\",\"dismiss\"],\"visible\":{\"$state\":\"/shown\"}},\"tool\":{\"type\":\"Badge\",\"props\":{\"text\":{\"$state\":\"/medium\"}}},\"check\":{\"type\":\"Text\",\"props\":{\"text\":\"Do the gaps have different sizes and angles? Make one narrow space easier to see.\"}},\"dismiss\":{\"type\":\"applicationButton\",\"props\":{\"label\":\"Return to drawing\"},\"on\":{\"press\":{\"action\":\"setState\",\"params\":{\"statePath\":\"/shown\",\"value\":false}}}}}}"
+    },
+    {
+      "id": "exemplar:inventory-audit",
+      "source_path": "3tched.com/references/exemplars/inventory-audit.json",
+      "kind": "exemplar",
+      "text": "Design study only; illustrative local state, not live facts: {\"root\":\"root\",\"state\":{\"selected\":\"Spare cable\",\"observed\":\"\",\"checked\":false},\"elements\":{\"root\":{\"type\":\"container\",\"props\":{},\"children\":[\"head\",\"items\",\"entry\",\"result\"]},\"head\":{\"type\":\"pageHeader\",\"props\":{\"title\":\"Packing audit\",\"subtitle\":\"Tabletop exercise · Compare the manifest with a physical count.\"}},\"items\":{\"type\":\"dashboardTable\",\"props\":{\"caption\":\"Practice manifest\",\"columns\":[{\"id\":\"item\",\"label\":\"Kit item\"},{\"id\":\"qty\",\"label\":\"Expected\"},{\"id\":\"unit\",\"label\":\"Unit\"}],\"rows\":[{\"id\":\"cable\",\"cells\":[\"Spare cable\",\"2\",\"coils\"]},{\"id\":\"tape\",\"cells\":[\"Marking tape\",\"1\",\"roll\"]},{\"id\":\"clip\",\"cells\":[\"Clamp\",\"4\",\"pieces\"]}]}},\"entry\":{\"type\":\"Card\",\"props\":{\"title\":\"Count one item\"},\"children\":[\"fields\",\"review\"]},\"fields\":{\"type\":\"Grid\",\"props\":{\"columns\":2},\"children\":[\"choice\",\"count\"]},\"choice\":{\"type\":\"applicationSelect\",\"props\":{\"label\":\"Item\",\"name\":\"selected\",\"options\":[{\"id\":\"Spare cable\",\"name\":\"Spare cable\"},{\"id\":\"Marking tape\",\"name\":\"Marking tape\"},{\"id\":\"Clamp\",\"name\":\"Clamp\"}],\"valueField\":\"id\",\"labelField\":\"name\",\"value\":{\"$bindState\":\"/selected\"}}},\"count\":{\"type\":\"applicationInput\",\"props\":{\"label\":\"Observed quantity and unit\",\"name\":\"observed\",\"value\":{\"$bindState\":\"/observed\"}}},\"review\":{\"type\":\"applicationButton\",\"props\":{\"label\":\"Preview count\"},\"on\":{\"press\":{\"action\":\"setState\",\"params\":{\"statePath\":\"/checked\",\"value\":true}}}},\"result\":{\"type\":\"row\",\"props\":{},\"children\":[\"item\",\"seen\",\"edit\"],\"visible\":{\"$state\":\"/checked\"}},\"item\":{\"type\":\"Badge\",\"props\":{\"text\":{\"$state\":\"/selected\"}}},\"seen\":{\"type\":\"Text\",\"props\":{\"text\":{\"$state\":\"/observed\"}}},\"edit\":{\"type\":\"applicationButton\",\"props\":{\"label\":\"Hide preview\"},\"on\":{\"press\":{\"action\":\"setState\",\"params\":{\"statePath\":\"/checked\",\"value\":false}}}}}}"
+    },
+    {
+      "id": "exemplar:reading-workbench",
+      "source_path": "3tched.com/references/exemplars/reading-workbench.json",
+      "kind": "exemplar",
+      "text": "Design study only; illustrative local state, not live facts: {\"root\":\"root\",\"state\":{\"idea\":\"Listening can change how a place feels.\",\"sources\":[{\"id\":\"field\",\"title\":\"Field journal · a station at dawn\"},{\"id\":\"essay\",\"title\":\"Essay · the spaces between trains\"}]},\"elements\":{\"root\":{\"type\":\"container\",\"props\":{},\"children\":[\"notebook\",\"split\",\"draft\"]},\"notebook\":{\"type\":\"notebookHeader\",\"props\":{\"title\":\"Writing exercise · Sound and place\",\"sourceCount\":2}},\"split\":{\"type\":\"Grid\",\"props\":{\"columns\":2},\"children\":[\"evidence\",\"question\"]},\"evidence\":{\"type\":\"Card\",\"props\":{\"title\":\"Imagined sources\"},\"children\":[\"list\"]},\"list\":{\"type\":\"notebookSourceList\",\"props\":{\"sources\":{\"$state\":\"/sources\"}}},\"question\":{\"type\":\"container\",\"props\":{},\"children\":[\"ask\",\"prompt\",\"claim\"]},\"ask\":{\"type\":\"Heading\",\"props\":{\"text\":\"What changes when the platform falls quiet?\",\"level\":\"h2\"}},\"prompt\":{\"type\":\"Text\",\"props\":{\"text\":\"Separate the observation from your interpretation.\"}},\"claim\":{\"type\":\"applicationInput\",\"props\":{\"label\":\"Working interpretation\",\"name\":\"idea\",\"value\":{\"$bindState\":\"/idea\"}}},\"draft\":{\"type\":\"dashboardDisclosure\",\"props\":{\"title\":\"Check the argument\"},\"children\":[\"echo\",\"counter\"]},\"echo\":{\"type\":\"Text\",\"props\":{\"text\":{\"$state\":\"/idea\"}}},\"counter\":{\"type\":\"Text\",\"props\":{\"text\":\"Name one sound that would make you reconsider this reading.\"}}}}"
+    },
+    {
+      "id": "exemplar:repair-comparison",
+      "source_path": "3tched.com/references/exemplars/repair-comparison.json",
+      "kind": "exemplar",
+      "text": "Design study only; illustrative local state, not live facts: {\"root\":\"root\",\"state\":{\"priority\":\"Keep the original\",\"notes\":false},\"elements\":{\"root\":{\"type\":\"container\",\"props\":{},\"children\":[\"head\",\"priority\",\"options\",\"summary\"]},\"head\":{\"type\":\"pageHeader\",\"props\":{\"title\":\"A worn chair seat\",\"subtitle\":\"Decision exercise · Compare the smallest repairs before replacing the chair.\"}},\"priority\":{\"type\":\"applicationSelect\",\"props\":{\"label\":\"What matters most?\",\"name\":\"priority\",\"options\":[{\"id\":\"Keep the original\",\"name\":\"Keep the original\"},{\"id\":\"Finish quickly\",\"name\":\"Finish quickly\"},{\"id\":\"Learn a technique\",\"name\":\"Learn a technique\"}],\"valueField\":\"id\",\"labelField\":\"name\",\"value\":{\"$bindState\":\"/priority\"}}},\"options\":{\"type\":\"Grid\",\"props\":{\"columns\":2},\"children\":[\"patch\",\"renew\"]},\"patch\":{\"type\":\"Card\",\"props\":{\"title\":\"Weave a patch\"},\"children\":[\"small\",\"patchRisk\"]},\"small\":{\"type\":\"Badge\",\"props\":{\"text\":\"Local wear\"}},\"patchRisk\":{\"type\":\"Text\",\"props\":{\"text\":\"Preserves sound strands. Check whether the edge can hold a new knot.\"}},\"renew\":{\"type\":\"Card\",\"props\":{\"title\":\"Replace the weave\"},\"children\":[\"large\",\"renewRisk\"]},\"large\":{\"type\":\"Badge\",\"props\":{\"text\":\"Widespread wear\"}},\"renewRisk\":{\"type\":\"Text\",\"props\":{\"text\":\"Restores even tension. Allow time to learn the original pattern.\"}},\"summary\":{\"type\":\"container\",\"props\":{},\"children\":[\"review\",\"notes\"]},\"review\":{\"type\":\"applicationButton\",\"props\":{\"label\":\"Review the trade-off\"},\"on\":{\"press\":{\"action\":\"setState\",\"params\":{\"statePath\":\"/notes\",\"value\":true}}}},\"notes\":{\"type\":\"row\",\"props\":{},\"children\":[\"label\",\"priorityEcho\",\"close\"],\"visible\":{\"$state\":\"/notes\"}},\"label\":{\"type\":\"Text\",\"props\":{\"text\":\"Decide against this priority:\"}},\"priorityEcho\":{\"type\":\"Badge\",\"props\":{\"text\":{\"$state\":\"/priority\"}}},\"close\":{\"type\":\"applicationButton\",\"props\":{\"label\":\"Hide review\"},\"on\":{\"press\":{\"action\":\"setState\",\"params\":{\"statePath\":\"/notes\",\"value\":false}}}}}}"
+    },
+    {
+      "id": "exemplar:timeline-debrief",
+      "source_path": "3tched.com/references/exemplars/timeline-debrief.json",
+      "kind": "exemplar",
+      "text": "Design study only; illustrative local state, not live facts: {\"root\":\"root\",\"state\":{\"lesson\":\"\",\"stage\":\"Handoff\"},\"elements\":{\"root\":{\"type\":\"container\",\"props\":{},\"children\":[\"head\",\"sequence\",\"debrief\"]},\"head\":{\"type\":\"pageHeader\",\"props\":{\"title\":\"A missed handoff\",\"subtitle\":\"Training scenario · Trace how two teams lost track of a parcel.\"}},\"sequence\":{\"type\":\"dashboardEventLog\",\"props\":{\"title\":\"Practice timeline\",\"entries\":[{\"time\":\"Intake\",\"title\":\"Parcel labeled\",\"detail\":\"The receiving desk recorded a shelf number.\"},{\"time\":\"Handoff\",\"title\":\"Shelf changed\",\"detail\":\"The runner received the original location.\",\"tone\":\"warning\"},{\"time\":\"Collection\",\"title\":\"Search restarted\",\"detail\":\"A second trip was needed.\"}]}},\"debrief\":{\"type\":\"Card\",\"props\":{\"title\":\"Find a smaller intervention\"},\"children\":[\"stage\",\"lesson\",\"replay\"]},\"stage\":{\"type\":\"applicationSelect\",\"props\":{\"label\":\"Point to change\",\"name\":\"stage\",\"options\":[{\"id\":\"Intake\",\"name\":\"Intake\"},{\"id\":\"Handoff\",\"name\":\"Handoff\"},{\"id\":\"Collection\",\"name\":\"Collection\"}],\"valueField\":\"id\",\"labelField\":\"name\",\"value\":{\"$bindState\":\"/stage\"}}},\"lesson\":{\"type\":\"applicationInput\",\"props\":{\"label\":\"What should happen differently?\",\"name\":\"lesson\",\"value\":{\"$bindState\":\"/lesson\"}}},\"replay\":{\"type\":\"dashboardDisclosure\",\"props\":{\"title\":\"Rehearse the alternative\"},\"children\":[\"phase\",\"next\"]},\"phase\":{\"type\":\"Badge\",\"props\":{\"text\":{\"$state\":\"/stage\"}}},\"next\":{\"type\":\"Text\",\"props\":{\"text\":{\"$state\":\"/lesson\"}}}}}"
+    },
+    {
+      "id": "exemplar:workshop-capacity",
+      "source_path": "3tched.com/references/exemplars/workshop-capacity.json",
+      "kind": "exemplar",
+      "text": "Design study only; illustrative local state, not live facts: {\"root\":\"root\",\"state\":{\"share\":60,\"focus\":\"Build the prototype\"},\"elements\":{\"root\":{\"type\":\"container\",\"props\":{},\"children\":[\"title\",\"strip\",\"allocation\",\"focus\"]},\"title\":{\"type\":\"pageHeader\",\"props\":{\"title\":\"A one-hour workshop\",\"subtitle\":\"Planning exercise · Compare two pacing choices.\"}},\"strip\":{\"type\":\"Grid\",\"props\":{\"columns\":2},\"children\":[\"total\",\"build\"]},\"total\":{\"type\":\"stat\",\"props\":{\"label\":\"Time box\",\"value\":\"60 min\"}},\"build\":{\"type\":\"stat\",\"props\":{\"label\":\"Making time (%)\",\"value\":{\"$state\":\"/share\"}}},\"allocation\":{\"type\":\"Card\",\"props\":{\"title\":\"Protect the hands-on block\"},\"children\":[\"meter\",\"choices\",\"hint\"]},\"meter\":{\"type\":\"dashboardProgress\",\"props\":{\"label\":\"Share of the workshop for making\",\"value\":{\"$state\":\"/share\"}}},\"choices\":{\"type\":\"row\",\"props\":{},\"children\":[\"standard\",\"extended\"]},\"standard\":{\"type\":\"applicationButton\",\"props\":{\"label\":\"Use 60%\"},\"on\":{\"press\":{\"action\":\"setState\",\"params\":{\"statePath\":\"/share\",\"value\":60}}}},\"extended\":{\"type\":\"applicationButton\",\"props\":{\"label\":\"Use 75%\"},\"on\":{\"press\":{\"action\":\"setState\",\"params\":{\"statePath\":\"/share\",\"value\":75}}}},\"hint\":{\"type\":\"Text\",\"props\":{\"text\":\"Use the balance for introductions, feedback and cleanup.\"}},\"focus\":{\"type\":\"applicationInput\",\"props\":{\"label\":\"Finish line for the session\",\"name\":\"focus\",\"value\":{\"$bindState\":\"/focus\"}}}}}"
     }
   ]
 }

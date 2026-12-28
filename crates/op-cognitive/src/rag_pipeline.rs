@@ -339,7 +339,10 @@ impl RagPipeline {
         limit: u64,
         filter: &CodeFilter,
     ) -> Result<Vec<RagResult>> {
-        self.ensure_collection(collection).await?;
+        // Only the offline, judged indexer may create the canvas collection.
+        if collection != crate::generator_retrieval::GENERATOR_REFERENCE_COLLECTION {
+            self.ensure_collection(collection).await?;
+        }
 
         let vector = self.embed_query(query_text).await?;
         let fetch = limit.saturating_mul(3).max(limit);
