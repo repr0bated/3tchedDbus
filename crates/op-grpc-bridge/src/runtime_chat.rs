@@ -196,52 +196,15 @@ impl ChatRuntime {
                 .await
                 .map_err(RuntimeError::from),
             "jev" => {
-                let source = ctx
-                    .schema
-                    .example
-                    .as_ref()
-                    .context("sealed jev discovery descriptor is absent")?;
-                let source = serde_json::from_value(serde_json::to_value(source)?)?;
                 ctx.runtime
                     .authorize_nested(ctx.caller, plugin, method)
                     .await?;
-                let command = op_plugins::state_plugins::sdk_cli::guest_command(
-                    plugin, method, args, &source,
-                )
-                .map_err(RuntimeError::before_effect)?;
-                let delegated = crate::runtime_execution_delegation::execute_command(
-                    ctx,
-                    op_plugins::state_plugins::execution_delegation::CanonicalExecutorRole::SdkExecutor,
-                    None,
-                    crate::runtime_execution_delegation::SDK_PROJECT_ID,
-                    &source.binary,
-                    false,
-                    command,
-                    None,
-                    300,
-                )
-                .await?;
-                let output = delegated.output;
-                if output.exit_code != 0 {
-                    return Err(RuntimeError::unknown(anyhow::anyhow!(
-                        "jev.{method} exited {} in the delegated SDK executor: {}",
-                        output.exit_code,
-                        output.stderr.trim()
-                    )));
-                }
-                let result: Value = serde_json::from_str(output.stdout.trim())
-                    .context("delegated jev command did not print JSON")
+                // Use the same pinned host client and secret as chat admission.
+                // Neither the key nor the judgment state goes to an SDK guest.
+                let source = sealed_jev_source(ctx)?;
+                let result = op_plugins::state_plugins::jev::dispatch(method, args, &source)
+                    .await
                     .map_err(RuntimeError::unknown)?;
-                if !result
-                    .get("model")
-                    .and_then(Value::as_str)
-                    .is_some_and(|model| !model.is_empty())
-                    || !result.get("answers").is_some_and(Value::is_object)
-                {
-                    return Err(RuntimeError::unknown(anyhow::anyhow!(
-                        "delegated jev.{method} output is missing model or answers"
-                    )));
-                }
                 Ok(unchanged(ctx, result))
             }
             "chat_sdk" if method == op_plugins::state_plugins::chat_sdk::TURN_METHOD => {
