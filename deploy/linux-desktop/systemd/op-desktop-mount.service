@@ -28,9 +28,11 @@ RuntimeDirectory=op-desktop-mount
 RuntimeDirectoryMode=0700
 # An unprivileged account mounts through fusermount3, which is setuid root:
 # new privileges stay allowed and the bounding set keeps only what it uses.
+# fusermount3 runs as root and must enter the 0700 mountpoints owned by
+# op-desktop-connector, which needs CAP_DAC_OVERRIDE as well as CAP_SYS_ADMIN.
 # No option here gives the service a mount namespace of its own, so the
 # mounts are the desktop's.
-CapabilityBoundingSet=CAP_SYS_ADMIN
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_OVERRIDE
 AmbientCapabilities=
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 RestrictNamespaces=yes
