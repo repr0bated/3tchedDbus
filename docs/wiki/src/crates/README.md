@@ -9,7 +9,7 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 | [_3tched-fs](_3tched-fs.md) | yes | 23241 | Schema-driven FUSE projection over authoritative typed OP-DBUS blobs |
 | [ai-sdk](ai-sdk.md) | yes | 1711 | Rust port of the Vercel AI SDK (`ai` v7) UI message stream: UIMessageChunk wire types, a stream writer, and the reader that folds chunks int |
 | [cozo-ublk](cozo-ublk.md) | yes | 947 | (no description in Cargo.toml) |
-| [op-agent-relay](op-agent-relay.md) | no | 2507 | Local gRPC messages, presence and build turns for the coding agents on this machine |
+| [op-agent-relay](op-agent-relay.md) | no | 3016 | Local gRPC messages, presence and build turns for the coding agents on this machine |
 | [op-agents](op-agents.md) | yes | 36405 | Secure agent registry and D-Bus agent implementations for op-dbus-v2 |
 | [op-assistant-grpc](op-assistant-grpc.md) | yes | 2962 | gRPC gateway for Malkovich integration with D-Bus first transport and RPC fallback |
 | [op-blob](op-blob.md) | yes | 4335 | Schema-driven plugin object blobs: schemars struct -> PluginSchema (single source of truth) -> sealed zero-copy blob (schema + D-Bus/gRPC id |
