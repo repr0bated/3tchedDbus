@@ -3525,7 +3525,15 @@ pub(crate) async fn invoke_bound(
         Ok(Ok(wire)) => wire,
         // Never convert private completion into FD success. The atomic abort
         // also prevents a queued bound worker from starting after this failure.
-        _ => return Err(invocation_failure(operation, &state)),
+        other => {
+            let reason = match other {
+                Ok(Err(error)) => format!("{error:#}"),
+                Err(error) => error.to_string(),
+                Ok(Ok(_)) => unreachable!("handled above"),
+            };
+            tracing::warn!(%operation, reason, "mounted call failed at its call file");
+            return Err(invocation_failure(operation, &state));
+        }
     };
     let completed = receiver
         .await

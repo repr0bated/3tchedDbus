@@ -89,7 +89,7 @@ struct OpenFile {
     /// The operation this descriptor submitted, fixed before dispatch so a
     /// read while it runs can name it to the hosting executor.
     operation: Option<uuid::Uuid>,
-    /// When a read while running last passed the current-grant check.
+    /// When a read of progress or of the receipt last passed the current-grant check.
     progress_authorized: Option<std::time::Instant>,
     /// A bus-routed call's live progress, read from the bridge by its worker.
     live: Option<Arc<dispatch::LiveProgress>>,
@@ -1876,7 +1876,12 @@ impl Filesystem for TypedFuse {
             reply.data(&bytes[start..end]);
             return;
         }
-        if matches!(handle.completed, Some(Ok(_))) {
+        // A receipt is read in many small pieces. The current grant is checked
+        // before the first piece and again after a second, as for progress.
+        let fresh = handle
+            .progress_authorized
+            .is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(1));
+        if matches!(handle.completed, Some(Ok(_))) && !fresh {
             if let Err(error) = authorize_node(
                 &self.store,
                 &self.namespace.target,
@@ -1897,6 +1902,7 @@ impl Filesystem for TypedFuse {
                 reply.data(&bytes[start..end]);
                 return;
             }
+            handle.progress_authorized = Some(std::time::Instant::now());
         }
         let bytes = handle.readable_bytes();
         let start = start.min(bytes.len());
