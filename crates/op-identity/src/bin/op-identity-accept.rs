@@ -17,6 +17,10 @@
 //! `perspective --pubkey <K> --dir <dir> --trust-store <json>` verifies the
 //! `perspective.key` / `perspective.binding` pair in `<dir>` for K (Decoy
 //! signature, key matches binding) and prints the perspective public key.
+//!
+//! `perspective-binding --pubkey <K> --dir <dir> --trust-store <json>` verifies
+//! a user identity's `perspective.binding` alone in `<dir>` for K (Decoy
+//! signature, root-owned 0600) and prints the perspective public key.
 use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::PathBuf;
@@ -54,6 +58,20 @@ fn main() -> Result<()> {
         let perspective = op_identity::perspective::load(&dir, &trusted, &pubkey)?
             .with_context(|| format!("{} holds no perspective key", dir.display()))?;
         println!("{}", perspective.binding.perspective_pubkey_base64());
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("perspective-binding") {
+        // Verify a Decoy-issued perspective.binding alone for a user identity K
+        // (whose perspective.key remains on the user's own device).
+        let dir = PathBuf::from(arg("--dir").context("--dir is required")?);
+        let trust_path = PathBuf::from(arg("--trust-store").context("--trust-store is required")?);
+        let trusted = parse_trust_store(
+            &std::fs::read(&trust_path)
+                .with_context(|| format!("reading {}", trust_path.display()))?,
+        )?;
+        let binding = op_identity::perspective::load_binding(&dir, &trusted, &pubkey)?
+            .with_context(|| format!("{} holds no perspective binding", dir.display()))?;
+        println!("{}", binding.perspective_pubkey_base64());
         return Ok(());
     }
     let issued_path = PathBuf::from(arg("--issued").context("--issued is required")?);

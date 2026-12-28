@@ -765,6 +765,109 @@ fn issue_perspective() -> Result<()> {
     Ok(())
 }
 
+fn parse_perspective_pubkey(encoded: &str) -> Result<ed25519_dalek::VerifyingKey> {
+    let trimmed = encoded.trim();
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(trimmed)
+        .context("perspective public key is not standard base64")?;
+    let bytes: [u8; 32] = raw
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("perspective public key is not 32 bytes"))?;
+    anyhow::ensure!(
+        base64::engine::general_purpose::STANDARD.encode(bytes) == trimmed,
+        "perspective public key is not canonical base64"
+    );
+    ed25519_dalek::VerifyingKey::from_bytes(&bytes)
+        .context("perspective public key is not a valid Ed25519 key")
+}
+
+fn sign_perspective_binding_to_dir(
+    decoy_key: &ed25519_dalek::SigningKey,
+    key_id: &str,
+    wireguard_pubkey: &str,
+    perspective_pubkey_b64: &str,
+    issued_at: i64,
+    out: &std::path::Path,
+) -> Result<op_identity::perspective::PerspectiveBinding> {
+    use std::io::Write as _;
+    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+    use op_identity::perspective::{self, PerspectiveBinding};
+    let perspective_pubkey = parse_perspective_pubkey(perspective_pubkey_b64)?;
+    let binding = PerspectiveBinding::issue(
+        decoy_key,
+        key_id,
+        wireguard_pubkey,
+        perspective_pubkey,
+        issued_at,
+    )?;
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .recursive(true)
+        .create(out)
+        .with_context(|| format!("creating {}", out.display()))?;
+    let path = out.join(perspective::BINDING_FILE);
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .with_context(|| format!("creating {} (an existing one is never replaced)", path.display()))?;
+    file.write_all(binding.to_base64()?.as_bytes())?;
+    file.write_all(b"
+")?;
+    file.sync_all()?;
+    Ok(binding)
+}
+
+/// `op-decoy-issuer issue-perspective-binding --pubkey K --perspective-pubkey P --out DIR [--iface I] [--key F] [--key-id ID]`
+///
+/// One-shot for a user identity whose WireGuard secret stays on the user's own
+/// device: verify K is a configured WireGuard key on the interface (and not a
+/// derived login peer), sign its PKB1 binding for P with the Decoy key, and
+/// write `DIR/perspective.binding` (0600, never replaced). Never handles the
+/// user's private key. Prints `K P`.
+fn issue_perspective_binding() -> Result<()> {
+    let pubkey = arg("--pubkey").context("--pubkey is required")?;
+    let perspective_pubkey =
+        arg("--perspective-pubkey").context("--perspective-pubkey is required")?;
+    let out = PathBuf::from(arg("--out").context("--out is required")?);
+    let iface = arg("--iface").unwrap_or_else(|| DEFAULT_IFACE.to_string());
+    if let Some(store) = std::env::var_os(op_identity::registration::peers::STORE_ENV) {
+        anyhow::ensure!(
+            op_identity::registration::peers::LoginPeerBinding::read(
+                &PathBuf::from(store),
+                &pubkey,
+            )?
+            .is_none(),
+            "derived login peer cannot be bound as a stable perspective identity"
+        );
+    }
+    anyhow::ensure!(
+        wireguard_keys(&iface)?.contains(&pubkey),
+        "public identity is not a WireGuard key on the interface"
+    );
+    let decoy_key = load_signing_key(&PathBuf::from(
+        arg("--key").unwrap_or_else(|| DEFAULT_KEY_PATH.to_string()),
+    ))?;
+    let key_id = match arg("--key-id") {
+        Some(id) => id,
+        None => std::fs::read_to_string(DEFAULT_KEY_ID_PATH)
+            .context("reading key id")?
+            .trim()
+            .to_string(),
+    };
+    let binding = sign_perspective_binding_to_dir(
+        &decoy_key,
+        &key_id,
+        &pubkey,
+        &perspective_pubkey,
+        chrono::Utc::now().timestamp(),
+        &out,
+    )?;
+    println!("{pubkey} {}", binding.perspective_pubkey_base64());
+    Ok(())
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     if std::env::args().nth(1).as_deref() == Some("complete-private-registration") {
@@ -793,6 +896,9 @@ async fn main() -> Result<()> {
     }
     if std::env::args().nth(1).as_deref() == Some("issue-perspective") {
         return issue_perspective();
+    }
+    if std::env::args().nth(1).as_deref() == Some("issue-perspective-binding") {
+        return issue_perspective_binding();
     }
     if std::env::args().nth(1).as_deref() == Some("verifying-key") {
         // Public half only, for the receivers' decoy trust store.
@@ -1114,5 +1220,57 @@ PublicKey = GNOP=\nAllowedIPs = 10.0.0.20/32\n\n[Peer]\nPublicKey = BARE=\n";
         let replacement = reusable_tcp_socket(address).unwrap();
         replacement.bind(address).unwrap();
         let _replacement_listener = replacement.listen(8).unwrap();
+    }
+
+    #[test]
+    fn perspective_binding_issuer_signs_verifies_and_refuses_overwrite() {
+        use std::collections::HashMap;
+        use std::os::unix::fs::PermissionsExt as _;
+        use op_identity::perspective::{self, PerspectiveBinding};
+
+        let decoy = ed25519_dalek::SigningKey::from_bytes(&[7u8; 32]);
+        let trusted = HashMap::from([("decoy-test".to_string(), decoy.verifying_key())]);
+        let wg_secret = [11u8; 32];
+        let wg_pub = perspective::wireguard_public(&wg_secret);
+        let user_key = perspective::derive(&wg_secret);
+        let user_pub = base64::engine::general_purpose::STANDARD
+            .encode(user_key.verifying_key().to_bytes());
+
+        let dir = std::env::temp_dir().join(format!("op-decoy-pkb-{}", uuid::Uuid::new_v4()));
+        let binding = sign_perspective_binding_to_dir(
+            &decoy,
+            "decoy-test",
+            &wg_pub,
+            &user_pub,
+            1_700_000_000,
+            &dir,
+        )
+        .unwrap();
+        assert_eq!(binding.wireguard_pubkey, wg_pub);
+        assert_eq!(binding.perspective_pubkey_base64(), user_pub);
+
+        // Only perspective.binding is written, mode 0600, never perspective.key.
+        assert!(!dir.join(perspective::KEY_FILE).exists());
+        let path = dir.join(perspective::BINDING_FILE);
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let verified = PerspectiveBinding::verify_base64(&text, &trusted, &wg_pub).unwrap();
+        assert_eq!(verified, binding);
+
+        // Existing binding is never replaced.
+        assert!(sign_perspective_binding_to_dir(
+            &decoy,
+            "decoy-test",
+            &wg_pub,
+            &user_pub,
+            1_700_000_001,
+            &dir,
+        )
+        .is_err());
+
+        // Invalid or non-canonical perspective public keys are refused.
+        assert!(parse_perspective_pubkey("not-base64!").is_err());
+        assert!(parse_perspective_pubkey(&base64::engine::general_purpose::STANDARD.encode([1u8; 16])).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

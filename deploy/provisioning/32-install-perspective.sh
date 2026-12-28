@@ -34,25 +34,44 @@ KEY=$(cat "$DIR/wireguard_pubkey")
   fail "$NAME is not labelled with its volume's WireGuard key"
 derived=$("$BIN_ACCEPT" derive --pubkey "$KEY") || fail 'cannot derive identity'
 [ "${derived%% *}" = "$SESSION" ] || fail 'WireGuard key does not derive this session'
-PUB=$("$BIN_ACCEPT" perspective --pubkey "$KEY" --dir "$SRC" --trust-store "$TRUST") ||
-  fail 'perspective key does not verify for this identity'
-installed=0
-for file in perspective.key perspective.binding; do
-  if [ -e "$DIR/$file" ] || [ -L "$DIR/$file" ]; then
-    cmp -s -- "$SRC/$file" "$DIR/$file" || fail "$NAME already has a different $file; it is not replaced"
-    installed=$((installed + 1))
+if [ -e "$SRC/perspective.key" ] || [ -L "$SRC/perspective.key" ]; then
+  PUB=$("$BIN_ACCEPT" perspective --pubkey "$KEY" --dir "$SRC" --trust-store "$TRUST") ||
+    fail 'perspective key does not verify for this identity'
+  installed=0
+  for file in perspective.key perspective.binding; do
+    if [ -e "$DIR/$file" ] || [ -L "$DIR/$file" ]; then
+      cmp -s -- "$SRC/$file" "$DIR/$file" || fail "$NAME already has a different $file; it is not replaced"
+      installed=$((installed + 1))
+    fi
+  done
+  if [ "$installed" = 2 ]; then
+    echo "$NAME already has this perspective key ($PUB)"
+    exit 0
   fi
-done
-if [ "$installed" = 2 ]; then
-  echo "$NAME already has this perspective key ($PUB)"
-  exit 0
+  [ "$installed" = 0 ] || fail "$NAME has only part of a perspective key; inspect $DIR"
+  umask 077
+  for file in perspective.key perspective.binding; do
+    install -o root -g root -m 0600 -- "$SRC/$file" "$DIR/.$file.tmp"
+    mv -f -- "$DIR/.$file.tmp" "$DIR/$file"
+  done
+  "$BIN_ACCEPT" perspective --pubkey "$KEY" --dir "$DIR" --trust-store "$TRUST" >/dev/null ||
+    fail 'installed perspective key does not verify'
+  echo "$NAME (session $SESSION): perspective key $PUB installed"
+elif [ -e "$SRC/perspective.binding" ] || [ -L "$SRC/perspective.binding" ]; then
+  PUB=$("$BIN_ACCEPT" perspective-binding --pubkey "$KEY" --dir "$SRC" --trust-store "$TRUST") ||
+    fail 'perspective binding does not verify for this identity'
+  if [ -e "$DIR/perspective.binding" ] || [ -L "$DIR/perspective.binding" ]; then
+    cmp -s -- "$SRC/perspective.binding" "$DIR/perspective.binding" ||
+      fail "$NAME already has a different perspective.binding; it is not replaced"
+    echo "$NAME already has this perspective binding ($PUB)"
+    exit 0
+  fi
+  umask 077
+  install -o root -g root -m 0600 -- "$SRC/perspective.binding" "$DIR/.perspective.binding.tmp"
+  mv -f -- "$DIR/.perspective.binding.tmp" "$DIR/perspective.binding"
+  "$BIN_ACCEPT" perspective-binding --pubkey "$KEY" --dir "$DIR" --trust-store "$TRUST" >/dev/null ||
+    fail 'installed perspective binding does not verify'
+  echo "$NAME (session $SESSION): perspective binding $PUB installed"
+else
+  fail "$SRC holds neither perspective.key nor perspective.binding"
 fi
-[ "$installed" = 0 ] || fail "$NAME has only part of a perspective key; inspect $DIR"
-umask 077
-for file in perspective.key perspective.binding; do
-  install -o root -g root -m 0600 -- "$SRC/$file" "$DIR/.$file.tmp"
-  mv -f -- "$DIR/.$file.tmp" "$DIR/$file"
-done
-"$BIN_ACCEPT" perspective --pubkey "$KEY" --dir "$DIR" --trust-store "$TRUST" >/dev/null ||
-  fail 'installed perspective key does not verify'
-echo "$NAME (session $SESSION): perspective key $PUB installed"
