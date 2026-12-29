@@ -14,6 +14,7 @@ use x11rb_protocol::{
 };
 
 use crate::desktop_wire::{MAX_PIXELS, MAX_SIDE, TILE_SIDE};
+use super::super::stream::{DesktopSnapshot, WorkspaceInfo, X11Window, is_shell_chrome};
 
 #[path = "desktop_input.rs"]
 mod input;
@@ -74,12 +75,13 @@ struct Format {
 }
 
 impl Format {
-    fn new(setup: &xproto::Setup, screen: &xproto::Screen) -> Result<Self> {
-        let visual = screen.allowed_depths.iter().find(|depth| depth.depth == screen.root_depth)
-            .and_then(|depth| depth.visuals.iter().find(|v| v.visual_id == screen.root_visual))
-            .context("missing root visual")?;
-        ensure!(visual.class == xproto::VisualClass::TRUE_COLOR, "unsupported root visual class");
-        let layout = setup.pixmap_formats.iter().find(|p| p.depth == screen.root_depth)
+    fn new(setup: &xproto::Setup, depth: u8, visual_id: u32) -> Result<Option<Self>> {
+        // A reused XID can change depth between GetGeometry and GetWindowAttributes.
+        let Some(visual) = setup.roots[0].allowed_depths.iter().find(|d| d.depth == depth)
+            .and_then(|d| d.visuals.iter().find(|v| v.visual_id == visual_id))
+            else { return Ok(None) };
+        ensure!(visual.class == xproto::VisualClass::TRUE_COLOR, "unsupported native visual class");
+        let layout = setup.pixmap_formats.iter().find(|p| p.depth == depth)
             .context("missing root pixmap format")?;
         ensure!(matches!(layout.bits_per_pixel, 8 | 16 | 24 | 32)
             && matches!(layout.scanline_pad, 8 | 16 | 32), "unsupported root pixmap format");
@@ -99,8 +101,8 @@ impl Format {
                 let from_low = c.shift as usize / 8;
                 if little_endian { from_low } else { bytes - 1 - from_low }
             }));
-        Ok(Self { depth: screen.root_depth, visual: screen.root_visual, bytes,
-            pad: usize::from(layout.scanline_pad / 8), little_endian, channels, byte_offsets })
+        Ok(Some(Self { depth, visual: visual_id, bytes,
+            pad: usize::from(layout.scanline_pad / 8), little_endian, channels, byte_offsets }))
     }
 
     fn append_rgb(&self, native: &[u8], rgb: &mut Vec<u8>) {
@@ -147,11 +149,17 @@ impl Image {
             .map(move |row| &row[offset..end])
     }
 
-    fn render(&self, tile: Tile, format: &Format, cursor: &Cursor) -> Vec<u8> {
-        let mut rgb = Vec::with_capacity(usize::from(tile.width) * usize::from(tile.height) * 3);
+    fn tile_rgb(&self, tile: Tile, format: &Format, rgb: &mut Vec<u8>) {
+        rgb.clear();
+        rgb.reserve_exact(usize::from(tile.width) * usize::from(tile.height) * 3);
         for row in self.rows(tile, format.bytes) {
-            format.append_rgb(row, &mut rgb);
+            format.append_rgb(row, rgb);
         }
+    }
+
+    fn render(&self, tile: Tile, format: &Format, cursor: &Cursor) -> Vec<u8> {
+        let mut rgb = Vec::new();
+        self.tile_rgb(tile, format, &mut rgb);
         cursor.blend(tile, &mut rgb);
         rgb
     }
@@ -266,6 +274,72 @@ impl XConnection {
         Ok(R::Reply::try_parse(&header)?.0)
     }
 
+    // A window can disappear between any two requests. Only consume an
+    // error as a race if it completes this exact request, not an earlier void.
+    async fn window_header(&mut self, major: u8, request: impl Request) -> Result<Option<[u8; 32]>> {
+        self.send(0, request).await?;
+        let expected = self.sequence;
+        match self.header().await {
+            Ok(header) => Ok(Some(header)),
+            Err(error) if error.downcast_ref::<XError>().is_some_and(|e| {
+                e.sequence == expected && e.major == major
+                    && matches!(e.code, xproto::WINDOW_ERROR | xproto::DRAWABLE_ERROR | xproto::MATCH_ERROR)
+            }) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn window_layout(&mut self, xid: u32, root: u32, width: u16, height: u16)
+        -> Result<Option<(u8, u32)>>
+    {
+        let Some(header) = self.window_header(xproto::GET_GEOMETRY_REQUEST,
+            xproto::GetGeometryRequest { drawable: xid }).await? else { return Ok(None) };
+        ensure!(header[4..8] == [0; 4], "unexpected window geometry data");
+        let geometry = xproto::GetGeometryReply::try_parse(&header)?.0;
+        if (geometry.root, geometry.width, geometry.height) != (root, width, height) {
+            return Ok(None);
+        }
+
+        // GetGeometry also accepts pixmaps. Require a viewable InputOutput
+        // window and use its own visual, not the root's (e.g. ARGB clients).
+        let Some(header) = self.window_header(xproto::GET_WINDOW_ATTRIBUTES_REQUEST,
+            xproto::GetWindowAttributesRequest { window: xid }).await? else { return Ok(None) };
+        ensure!(header[4..8] == 3u32.to_ne_bytes(), "unexpected window attributes length");
+        let mut reply = [0; 44];
+        reply[..32].copy_from_slice(&header);
+        self.socket.read_exact(&mut reply[32..]).await?;
+        let attrs = xproto::GetWindowAttributesReply::try_parse(&reply)?.0;
+        Ok((attrs.class == xproto::WindowClass::INPUT_OUTPUT && attrs.map_state == xproto::MapState::VIEWABLE)
+            .then_some((geometry.depth, attrs.visual)))
+    }
+
+    async fn atom(&mut self, name: &'static [u8]) -> Result<u32> {
+        Ok(self.fixed(0, xproto::InternAtomRequest {
+            only_if_exists: true, name: Cow::Borrowed(name),
+        }).await?.atom)
+    }
+
+    async fn property(&mut self, window: u32, property: u32, format: u8) -> Result<Vec<u8>> {
+        if property == 0 { return Ok(Vec::new()); }
+        let Some(header) = self.window_header(xproto::GET_PROPERTY_REQUEST, xproto::GetPropertyRequest {
+            delete: false, window, property, type_: 0, long_offset: 0, long_length: 1024,
+        }).await? else { return Ok(Vec::new()) };
+        let words = u32::from_ne_bytes(header[4..8].try_into()?);
+        ensure!(words <= 1024, "oversized window property");
+        let mut bytes = vec![0; words as usize * 4];
+        self.socket.read_exact(&mut bytes).await?;
+        if header[1] != format { return Ok(Vec::new()); }
+        let units = u32::from_ne_bytes(header[16..20].try_into()?) as usize;
+        let size = units * usize::from(format / 8);
+        ensure!(size.next_multiple_of(4) == bytes.len(), "invalid window property length");
+        bytes.truncate(size);
+        Ok(bytes)
+    }
+
+    async fn cardinal(&mut self, window: u32, property: u32) -> Result<Option<u32>> {
+        Ok(self.property(window, property, 32).await?.first_chunk().copied().map(u32::from_ne_bytes))
+    }
+
     async fn extension(&mut self, name: &'static [u8]) -> Result<xproto::QueryExtensionReply> {
         let reply = self.fixed(0, xproto::QueryExtensionRequest { name: Cow::Borrowed(name) }).await?;
         ensure!(reply.present && reply.major_opcode >= 128 && (64..127).contains(&reply.first_event),
@@ -307,7 +381,7 @@ impl CaptureAuthority {
         }).await
     }
 
-    async fn reserve(&mut self, width: u16, height: u16, native_bytes: usize) -> Result<()> {
+    async fn reserve(&mut self, width: u16, height: u16, native_bytes: usize) -> Result<bool> {
         // Absolute peak: retained and incoming native images, up to one RGB24
         // frame of clipped tiles, plus cursor/encoder scratch and bounded IPC/credit.
         // The host keeps this high-water charge until the exact viewer claim closes.
@@ -315,14 +389,17 @@ impl CaptureAuthority {
         let charge = 2 * native_bytes as u64 + 3 * u64::from(width) * u64::from(height)
             + SCRATCH_AND_QUEUES;
         if charge > self.reserved {
-            super::guard_worker(&self.guard, move |guard| {
-                ensure!(guard.request(DesktopCommand::ReserveBytes(charge))? == DesktopDecision::Allowed,
-                    "desktop capture capacity unavailable");
-                Ok(())
+            let granted = super::guard_worker(&self.guard, move |guard| {
+                match guard.request(DesktopCommand::ReserveBytes(charge))? {
+                    DesktopDecision::Allowed => Ok(true),
+                    DesktopDecision::Busy => Ok(false),
+                    _ => bail!("desktop capture capacity unavailable"),
+                }
             }).await?;
+            if !granted { return Ok(false); }
             self.reserved = charge;
         }
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -343,11 +420,150 @@ impl ScreenCapture {
     pub(crate) async fn capture_frame(&mut self) -> Result<Option<ScreenFrame>> {
         self.native()?.capture_frame().await
     }
+
+    // Read the window manager's EWMH state on the same admitted connection
+    // as the pixels. No ambient DISPLAY credentials or desktop CLI tools.
+    pub(crate) async fn workspace(&mut self, display: &str) -> Result<Option<DesktopSnapshot>> {
+        let native = self.native()?;
+        let Some(revision) = native.authority.revision().await? else { return Ok(None) };
+        let root = native.root;
+        let x = &mut native.connection;
+        let geometry = x.fixed(0, xproto::GetGeometryRequest { drawable: root }).await?;
+        check_geometry(geometry.width, geometry.height)?;
+        let current = x.atom(b"_NET_CURRENT_DESKTOP").await?;
+        let count = x.atom(b"_NET_NUMBER_OF_DESKTOPS").await?;
+        let names = x.atom(b"_NET_DESKTOP_NAMES").await?;
+        let active_window = x.atom(b"_NET_ACTIVE_WINDOW").await?;
+        let stacking = x.atom(b"_NET_CLIENT_LIST_STACKING").await?;
+        let desktop = x.atom(b"_NET_WM_DESKTOP").await?;
+        let title = x.atom(b"_NET_WM_NAME").await?;
+        let state = x.atom(b"_NET_WM_STATE").await?;
+        let hidden = x.atom(b"_NET_WM_STATE_HIDDEN").await?;
+        let active_workspace = x.cardinal(root, current).await?.unwrap_or(0);
+        let count = x.cardinal(root, count).await?.unwrap_or(1);
+        ensure!((1..=256).contains(&count), "invalid XFCE workspace count");
+        if active_workspace >= count { return Ok(None); }
+        let names = x.property(root, names, 8).await?;
+        let mut names = names.split(|&byte| byte == 0);
+        let workspaces = (0..count).map(|id| WorkspaceInfo {
+            id, active: id == active_workspace,
+            name: names.next().filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned())
+                .unwrap_or_else(|| format!("Workspace {}", id + 1)),
+        }).collect();
+        let focus = x.cardinal(root, active_window).await?;
+        let clients = x.property(root, stacking, 32).await?;
+        ensure!(clients.len() < 4096, "XFCE window list exceeds viewer budget");
+        let mut windows = Vec::new();
+        for word in clients.chunks_exact(4) {
+            let xid = u32::from_ne_bytes(word.try_into()?);
+            if xid == 0 || xid == root { continue; }
+            let workspace = x.cardinal(xid, desktop).await?.unwrap_or(active_workspace) as i32;
+            let class = x.property(xid, xproto::AtomEnum::WM_CLASS.into(), 8).await?;
+            let wm_class = String::from_utf8_lossy(&class).trim_end_matches('\0').replace('\0', ".");
+            let mut name = x.property(xid, title, 8).await?;
+            if name.is_empty() { name = x.property(xid, xproto::AtomEnum::WM_NAME.into(), 8).await?; }
+            let title = String::from_utf8_lossy(&name).trim_end_matches('\0').to_owned();
+            if is_shell_chrome(&wm_class, &title, workspace) { continue; }
+            let flags = x.property(xid, state, 32).await?;
+            let minimized = flags.chunks_exact(4).any(|flag| flag == hidden.to_ne_bytes());
+            let Some(reply) = x.window_header(xproto::GET_GEOMETRY_REQUEST,
+                xproto::GetGeometryRequest { drawable: xid }).await? else { continue };
+            let size = xproto::GetGeometryReply::try_parse(&reply)?.0;
+            if size.root != root { continue; }
+            let Some(reply) = x.window_header(xproto::TRANSLATE_COORDINATES_REQUEST,
+                xproto::TranslateCoordinatesRequest { src_window: xid, dst_window: root, src_x: 0, src_y: 0 }
+            ).await? else { continue };
+            let position = xproto::TranslateCoordinatesReply::try_parse(&reply)?.0;
+            if !position.same_screen { continue; }
+            windows.push(X11Window {
+                id: format!("0x{xid:08x}"), workspace, title, wm_class, focused: focus == Some(xid),
+                minimized, x: position.dst_x.into(), y: position.dst_y.into(),
+                width: size.width.into(), height: size.height.into(),
+            });
+        }
+        if active(native.authority.guard.status()?)? != revision { return Ok(None); }
+        Ok(Some(DesktopSnapshot {
+            display: display.to_owned(), width: geometry.width, height: geometry.height,
+            active_workspace, workspaces, windows,
+        }))
+    }
+
+    /// The caller owns one hash base per viewport generation. As for root
+    /// capture, cancelling an outstanding X11 read requires dropping the socket.
+    pub(crate) async fn capture_window(
+        &mut self, xid: u32, width: u16, height: u16, base: &mut Vec<[u8; 32]>,
+    ) -> Result<Option<ScreenFrame>> {
+        let native = self.native()?;
+        if xid == 0 || xid == native.root { return Ok(None); }
+        check_geometry(width, height)?;
+        let Some(revision) = native.authority.revision().await? else { return Ok(None) };
+        let x = &mut native.connection;
+        let Some((depth, visual)) = x.window_layout(xid, native.root, width, height).await? else {
+            return Ok(None);
+        };
+        let Some(format) = Format::new(&native.setup, depth, visual)? else { return Ok(None) };
+        let stride = (usize::from(width) * format.bytes).next_multiple_of(format.pad);
+        let length = (stride * usize::from(height)).next_multiple_of(4);
+        if !native.authority.reserve(width, height, length).await?
+            || active(native.authority.guard.status()?)? != revision {
+            return Ok(None);
+        }
+
+        let Some(header) = x.window_header(xproto::GET_IMAGE_REQUEST, xproto::GetImageRequest {
+            format: xproto::ImageFormat::Z_PIXMAP, drawable: xid, x: 0, y: 0,
+            width, height, plane_mask: u32::MAX,
+        }).await? else { return Ok(None) };
+        let words = u32::from_ne_bytes(header[4..8].try_into()?);
+        ensure!(words <= u32::from(width) * u32::from(height), "oversized native window image");
+        if header[1] != depth || u32::from_ne_bytes(header[8..12].try_into()?) != visual {
+            // A recycled XID may now designate a pixmap or another visual.
+            // Drain the bounded reply without allocating for the replacement.
+            let bytes = u64::from(words) * 4;
+            let mut stale = (&mut x.socket).take(bytes);
+            ensure!(tokio::io::copy(&mut stale, &mut tokio::io::sink()).await? == bytes,
+                "truncated stale window image");
+            return Ok(None);
+        }
+        ensure!(words as usize == length / 4, "unexpected native window image length");
+        let mut image = Image { width, height, stride, native: vec![0; length] };
+        x.socket.read_exact(&mut image.native).await?;
+
+        let count = usize::from(width.div_ceil(TILE_SIDE)) * usize::from(height.div_ceil(TILE_SIDE));
+        let full = base.len() != count;
+        let mut tiles = Vec::new();
+        let mut changes = Vec::new();
+        let mut rgb = Vec::new();
+        let mut index = 0;
+        for y in (0..height).step_by(usize::from(TILE_SIDE)) {
+            tokio::task::yield_now().await;
+            for x in (0..width).step_by(usize::from(TILE_SIDE)) {
+                let tile = Tile { x, y, width: TILE_SIDE.min(width - x), height: TILE_SIDE.min(height - y) };
+                image.tile_rgb(tile, &format, &mut rgb);
+                let hash = *blake3::hash(&rgb).as_bytes();
+                if full || base[index] != hash {
+                    tiles.push(encode(tile, std::mem::take(&mut rgb))?);
+                    changes.push((index, hash));
+                    tokio::task::yield_now().await;
+                }
+                index += 1;
+            }
+        }
+        // A growing window still satisfies the old GetImage rectangle.
+        // Recheck after encoding before committing any hashes to this base.
+        if tiles.is_empty() || x.window_layout(xid, native.root, width, height).await? != Some((depth, visual))
+            || active(native.authority.guard.status()?)? != revision {
+            return Ok(None);
+        }
+        base.resize(count, [0; 32]);
+        for (index, hash) in changes { base[index] = hash; }
+        Ok(Some(ScreenFrame { revision, width, height, full, tiles }))
+    }
 }
 
 struct NativeCapture {
     connection: XConnection,
     root: u32,
+    setup: xproto::Setup,
     format: Format,
     damage_id: u32,
     extensions: Option<(u8, u8)>,
@@ -369,7 +585,9 @@ impl NativeCapture {
             connection: XConnection { socket, sequence: 0, damage_event: None, cursor_event: None,
                 dirty: true, cursor_changed: true, configured: false,
                 input: input::Input::new(setup.min_keycode, setup.max_keycode) },
-            root: screen.root, format: Format::new(&setup, screen)?, damage_id,
+            root: screen.root, format: Format::new(&setup, screen.root_depth, screen.root_visual)?
+                .context("missing root visual")?,
+            setup, damage_id,
             extensions: None, previous: None, cursor: None, base_revision: None,
             authority: CaptureAuthority { guard, reserved: 0 },
         })
@@ -435,7 +653,7 @@ impl NativeCapture {
         check_geometry(width, height)?;
         let stride = (usize::from(width) * self.format.bytes).next_multiple_of(self.format.pad);
         let length = (stride * usize::from(height)).next_multiple_of(4);
-        self.authority.reserve(width, height, length).await?;
+        ensure!(self.authority.reserve(width, height, length).await?, "desktop capture capacity unavailable");
         if active(self.authority.guard.status()?)? != revision {
             x.dirty = true;
             return Ok(None);

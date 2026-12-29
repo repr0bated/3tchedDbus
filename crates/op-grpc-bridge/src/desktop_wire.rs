@@ -310,23 +310,12 @@ pub(crate) struct Wire {
 }
 
 impl Wire {
-    /// Alternate terminal record when the response withholds the last encoded
-    /// record. A withheld full BEGIN has not advanced the browser's epoch.
-    pub(crate) fn disconnected_in_place(&self, previous_epoch: u32) -> Result<Vec<u8>> {
-        let mut terminal = Self::new(self.limits);
-        terminal.sent = self.sent.checked_sub(1).ok_or(Error::Order)?;
-        terminal.session.epoch = previous_epoch;
-        let mut bytes = Vec::new();
-        terminal.encode(previous_epoch, Display::State(State::Disconnected), &mut bytes)?;
-        Ok(bytes)
-    }
-
     pub(crate) fn epoch(&self) -> u32 {
         self.session.epoch
     }
 
-    pub(crate) fn awaiting_presentation(&self) -> bool {
-        self.session.image.complete
+    pub(crate) fn outstanding_bytes(&self) -> u64 {
+        self.display_bytes - self.credited
     }
 
     pub(crate) fn next_ping(&self) -> Result<Display<'static>> {

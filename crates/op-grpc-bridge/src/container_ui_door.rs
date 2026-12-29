@@ -1222,7 +1222,7 @@ impl Drop for CancelOnDrop {
     }
 }
 
-/// The desktop producer shares the chat response but has its own cancellation.
+/// A desktop-only response uses the same SSE framing, never a model turn.
 struct DesktopChunks {
     sender: mpsc::Sender<ChatChunk>,
     retired: tokio::sync::watch::Sender<bool>,
@@ -1292,8 +1292,7 @@ impl ChatChunk {
                 if *retired.borrow() { return None; }
                 let event = format!("data: {value}\n\n");
                 if let Some(fence) = fence && !fence.current().await {
-                    // Replace the first withheld record at its exact wire position. Discard
-                    // later desktop records and keep forwarding the model's response.
+                    // Replace the first withheld record and retire all queued desktop data.
                     retired.send_replace(true);
                     return Some(format!("data: {}\n\n", fence.disconnected));
                 }
@@ -1315,6 +1314,7 @@ impl ChatChunk {
 async fn chat_turn(
     service: UiService,
     mounted: Option<axum::extract::Extension<crate::tls_door::MountedBrowser>>,
+    origin: Option<axum::extract::Extension<crate::container_ui::WorkspaceOrigin>>,
     headers: axum::http::HeaderMap,
     axum::Json(body): axum::Json<Value>,
 ) -> axum::response::Response {
@@ -1323,29 +1323,34 @@ async fn chat_turn(
     use tokio_stream::StreamExt;
     let browser = mounted.map(|axum::extract::Extension(browser)| browser);
     let mut request = Request::new(());
-    *request.metadata_mut() = tonic::metadata::MetadataMap::from_headers(headers.clone());
-    if let Err(status) = refuse_identity(request) {
-        return (
+    *request.metadata_mut() = tonic::metadata::MetadataMap::from_headers(headers);
+    let mut request = match refuse_identity(request) {
+        Ok(request) => request,
+        Err(status) => return (
             StatusCode::UNAUTHORIZED,
             axum::Json(json!({ "error": status.message() })),
-        )
-            .into_response();
-    }
-    // An action tab from a live desktop turn answers on the same URL.
-    if body.get("action").is_some() {
-        return desktop_turn::action_turn(browser, headers, body).await;
-    }
+        ).into_response(),
+    };
     let desktop = body["desktop"] == true;
-    let turn = body["id"].as_str().unwrap_or_default().to_owned();
-    // The older drawer supplied a synthetic six-hour model prompt for its
-    // background attachment. Keep already loaded drawers working on upgrade.
-    let attachment_only = desktop && (body.get("messages").is_none()
-        || (body["messages"].as_array().is_some_and(|messages| messages.len() == 1)
-            && body["messages"][0]["role"] == "user"
-            && body["messages"][0]["parts"] == json!([{ "type": "text", "text": "Show my desktop." }])
-            && body["mode"] == "ui_render"
-            && body["options"] == json!({ "keep_memory": false, "semantic_search": false, "max_seconds": 21600 })));
-    let receiver = if attachment_only {
+    let action = body.get("action").is_some();
+    if desktop || action {
+        // The mounted guest is the only target. Neither a conversation, a
+        // container selector nor a catalog-only probe can open this viewer.
+        if !valid_desktop_request(&body, action) {
+            return (StatusCode::BAD_REQUEST, "invalid desktop stream request").into_response();
+        }
+        if let Some(axum::extract::Extension(pin)) = origin {
+            request.extensions_mut().insert(pin);
+        }
+        if !same_origin(request.extensions(), request.metadata()) {
+            return (StatusCode::FORBIDDEN, "desktop requires the same-origin shell").into_response();
+        }
+    }
+    if action {
+        return desktop_turn::action_turn(browser, body).await;
+    }
+    let receiver = if desktop {
+        let turn = body["id"].as_str().unwrap_or_default().to_owned();
         let Some(browser) = browser else {
             return (StatusCode::FORBIDDEN, "desktop requires the mounted browser connection").into_response();
         };
@@ -1354,12 +1359,11 @@ async fn chat_turn(
         }
         // bind_desktop verifies this browser's own mount. No model or public
         // subscription is involved, and the final tab ends the response.
-        let native_screen = body["screen"] == true;
-        let (sender, receiver) = mpsc::channel(if native_screen { 16 } else { 64 });
+        let (sender, receiver) = mpsc::channel(16);
         let chunks = DesktopChunks::new(sender);
         tokio::spawn(async move {
             if chunks.send_status(json!({ "type": "start" })).await.is_ok() {
-                let _ = desktop_turn::attach(turn, browser, chunks, None, native_screen).await;
+                desktop_turn::attach(turn, browser, chunks).await;
             }
         });
         receiver
@@ -1374,7 +1378,7 @@ async fn chat_turn(
         };
         let (chunks, receiver) = mpsc::channel(64);
         tokio::spawn(async move {
-            if let Err(status) = render_turn(pinned, arguments, chunks.clone(), turn, browser, desktop).await {
+            if let Err(status) = render_turn(pinned, arguments, chunks.clone()).await {
                 let _ = chunks.send(ChatChunk::Plain(json!({ "type": "error", "errorText": status.message() }))).await;
             }
         });
@@ -1396,7 +1400,7 @@ async fn chat_turn(
     (
         [
             (header::CONTENT_TYPE, "text/event-stream"),
-            (header::CACHE_CONTROL, "no-cache"),
+            (header::CACHE_CONTROL, if desktop { "no-store" } else { "no-cache" }),
             (
                 HeaderName::from_static("x-vercel-ai-ui-message-stream"),
                 "v1",
@@ -1412,9 +1416,26 @@ async fn chat_turn(
 /// idle limits of the proxies in front of the door.
 const STREAM_KEEPALIVE: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// Refuse caller identity metadata on a plain HTTP handler.
-pub(crate) fn refuse_identity_for(headers: &axum::http::HeaderMap) -> Result<(), Status> {
-    http_identity_refused(headers)
+fn valid_desktop_request(body: &Value, action: bool) -> bool {
+    let Some(fields) = body.as_object() else { return false };
+    if action {
+        fields.keys().all(|key| matches!(key.as_str(), "id" | "action" | "viewport"))
+    } else {
+        body["screen"] == true && fields.keys().all(|key| matches!(key.as_str(), "id" | "desktop" | "screen"))
+    }
+}
+
+#[test]
+fn desktop_uses_the_mounted_guest_not_a_request_target() {
+    let mut open = json!({"id": "turn", "desktop": true, "screen": true});
+    assert!(valid_desktop_request(&open, false));
+    assert!(!valid_desktop_request(&json!({"id":"turn","desktop":true}), false));
+    open["messages"] = json!([]);
+    assert!(!valid_desktop_request(&open, false));
+    let mut reply = json!({"id":"turn", "action":"payload", "viewport":1});
+    assert!(valid_desktop_request(&reply, true));
+    reply["container"] = json!("other");
+    assert!(!valid_desktop_request(&reply, true));
 }
 
 /// The empty SSE answer a closed desktop stream is acknowledged with.
@@ -1573,9 +1594,6 @@ async fn render_turn(
     pinned: PinnedUi,
     arguments: Value,
     chunks: mpsc::Sender<ChatChunk>,
-    turn: String,
-    browser: Option<crate::tls_door::MountedBrowser>,
-    desktop: bool,
 ) -> Result<(), Status> {
     use op_plugins::state_plugins::chat_sdk;
     // The operation may outlive its caller. Do not let its reference to the
@@ -1583,27 +1601,6 @@ async fn render_turn(
     let _publication = EndPublication(pinned.root.clone());
     let view = Arc::new(pinned.subscribe_public().await?);
     pinned.send(&chunks, ChatChunk::Plain(json!({ "type": "start" }))).await?;
-    // The desktop travels in this body too: its tabs are data parts, and the
-    // body stays open until the attachment ends.
-    let (mut admitted, desktop) = match browser.filter(|_| desktop) {
-        Some(browser) => {
-            let (signal, admitted) = tokio::sync::oneshot::channel();
-            (Some(admitted), Some(desktop_turn::attach(turn, browser, DesktopChunks::new(chunks.clone()), Some(signal), false)))
-        }
-        None => (None, None),
-    };
-    // The desktop open and this chat turn both take the single root execution
-    // mutex. Dispatch the turn only after the desktop reaches Prepare (or
-    // fails terminally), so the desktop can never be cancelled behind a
-    // long-running chat turn. The body keeps both: the desktop tabs are parts
-    // of this same stream.
-    if let Some(admitted) = admitted.as_mut() {
-        tokio::select! {
-            biased;
-            _ = chunks.closed() => return Err(Status::cancelled("browser disconnected")),
-            _ = admitted => {}
-        }
-    }
     let ready = pinned.ready();
     tokio::pin!(ready);
     let (progress, mut updates) = mpsc::channel::<Vec<u8>>(1);
@@ -1655,11 +1652,6 @@ async fn render_turn(
     pinned.verify().await?;
     for chunk in live.finish(turn_ending(response)) {
         pinned.send(&chunks, ChatChunk::Plain(chunk)).await?;
-    }
-    // The turn's own answer ended; the desktop attachment may keep the body
-    // open past it, so await it instead of closing the stream over its tail.
-    if let Some(desktop) = desktop {
-        let _ = desktop.await;
     }
     Ok(())
 }
@@ -1891,8 +1883,8 @@ pub(crate) fn router(service: UiService) -> axum::Router {
         )
         .route(
             "/api/chat",
-            axum::routing::post(move |mounted, headers, body| {
-                chat_turn(chat.clone(), mounted, headers, body)
+            axum::routing::post(move |mounted, origin, headers, body| {
+                chat_turn(chat.clone(), mounted, origin, headers, body)
             }),
         )
         // Schema delivery for the browser, read from this container's mounted

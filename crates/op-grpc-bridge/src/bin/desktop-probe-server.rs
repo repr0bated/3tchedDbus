@@ -25,10 +25,7 @@ struct Config {
 
 async fn chat(State(cfg): State<Arc<Config>>, Json(body): Json<serde_json::Value>) -> Response {
     let opens_desktop = body.get("desktop").and_then(serde_json::Value::as_bool) == Some(true)
-        && body
-            .get("messages")
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|messages| !messages.is_empty());
+        && body.get("messages").is_none();
     if !opens_desktop {
         return Response::builder()
             .status(StatusCode::NO_CONTENT)
@@ -74,7 +71,7 @@ async fn chat(State(cfg): State<Arc<Config>>, Json(body): Json<serde_json::Value
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/event-stream")
-        .header(header::CACHE_CONTROL, "no-cache")
+        .header(header::CACHE_CONTROL, "no-store")
         .header(header::CONNECTION, "keep-alive")
         .body(Body::from_stream(stream))
         .unwrap()
