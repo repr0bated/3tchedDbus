@@ -456,7 +456,9 @@ impl AgentController<'_> {
             if ws.is_terminal() || ws.lifecycle == WorkstackLifecycle::NeedsReview {
                 self.observe_lead_choice(ctx, &scope, &ws).await?;
             }
-            if !matches!(ws.lifecycle, WorkstackLifecycle::OutcomeUnknown | WorkstackLifecycle::Interrupted | WorkstackLifecycle::Cancelled | WorkstackLifecycle::Paused) {
+            if !ws.intent.resources.is_empty()
+                && !matches!(ws.lifecycle, WorkstackLifecycle::OutcomeUnknown | WorkstackLifecycle::Interrupted | WorkstackLifecycle::Cancelled | WorkstackLifecycle::Paused)
+            {
                 for agent in served {
                     if let Err(error) = self.improve_if_due(ctx, &agent, &ws).await {
                         tracing::warn!(%error, "agent improvement was not recorded");

@@ -2071,7 +2071,8 @@ impl<'a> AgentController<'a> {
         let policy = HostStepPolicy {
             granted_operations: granted,
             split_merge_allowed,
-            improvement_allowed: agent.status == AgentStatus::Active && load_step_goals(agent).is_some(),
+            improvement_allowed: !workstack.intent.resources.is_empty()
+                && agent.status == AgentStatus::Active && load_step_goals(agent).is_some(),
             ..HostStepPolicy::default()
         };
         let mut answer = match step::validate_answer(&out_state, &out_actions, &ordered, &policy) {
@@ -4071,10 +4072,15 @@ async fn submit_request(
     if let Some(link) = &input.workflow_node {
         controller.validate_workflow_request(ctx, link, &input)?;
     }
+    // An empty selector means no repository, not the root of a repository.
+    // Only a named, standalone reasoning request can carry that scope.
+    let reasoning_only = intent.resources.is_empty() && intent.read_only
+        && input.agent_id.is_some() && input.component_id.is_none()
+        && input.operation.is_none() && input.workflow_node.is_none() && input.coordination.is_none();
     if intent.goal.trim().is_empty()
         || intent.success_evidence.is_empty()
         || intent.project_id.trim().is_empty()
-        || intent.resources.is_empty()
+        || (intent.resources.is_empty() && !reasoning_only)
     {
         return Ok(outcome(
             ctx,
@@ -4170,10 +4176,15 @@ async fn submit_request(
             .map_err(|e| RuntimeError::before_effect(e.into()))?,
         ));
     }
-    if let Some(agent) = input.agent_id.as_deref() {
+    if !reasoning_only && let Some(agent) = input.agent_id.as_deref() {
         controller.refresh_specialist(ctx, agent)?;
     }
     let (lead, provenance) = controller.select_lead(ctx, scope, &input, &intent, &root_workstack_id).await?;
+    if reasoning_only && lead.as_ref().is_some_and(|agent|
+        !agent.components.is_empty() || input.agent_id.as_ref() != Some(&agent.agent_id)
+    ) {
+        return Err(RuntimeError::denied("component ownership or handover requires an explicit resource scope"));
+    }
     if let Some(link) = &input.workflow_node
         && lead.as_ref().is_none_or(|agent| agent.definition_version != link.definition_version
             || input.agent_id.as_deref() != Some(agent.agent_id.as_str()))
