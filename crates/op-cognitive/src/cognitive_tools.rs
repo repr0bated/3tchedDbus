@@ -511,9 +511,31 @@ impl MemoryTool {
         let limit = field(input, "limit").as_i64().unwrap_or(10).max(1) as u64;
 
         let embedding = qdrant.embed_query_text(query).await?;
-        let results = qdrant
-            .search_user_memory(embedding, container_id, limit)
-            .await?;
+        let mut items = Vec::new();
+        for (point, payload) in self.verified_messages(qdrant, container_id, embedding, limit).await? {
+            items.push(json!({
+                "id": format!("{:?}", point.id),
+                "score": point.score,
+                "payload": serde_to_simd_json(payload)
+            }));
+        }
+        Ok(json!({
+            "count": items.len(),
+            "container_id": container_id,
+            "results": items
+        }))
+    }
+
+    /// The public memory tool and the Search source both read the current
+    /// authoritative entry. A vector alone never authorizes its contents.
+    async fn verified_messages(
+        &self,
+        qdrant: &QdrantSemanticShuttle,
+        container_id: &str,
+        embedding: Vec<f32>,
+        limit: u64,
+    ) -> Result<Vec<(qdrant_client::qdrant::ScoredPoint, serde_json::Value)>> {
+        let results = qdrant.search_user_memory(embedding, container_id, limit).await?;
         let mut items = Vec::new();
         let mut seen_keys = std::collections::HashSet::new();
         for point in results {
@@ -541,19 +563,23 @@ impl MemoryTool {
             if !seen_keys.insert(key.to_string()) {
                 continue;
             }
-            items.push(json!({
-                "id": format!("{:?}", point.id),
-                "score": point.score,
-                "payload": serde_to_simd_json(serde_json::to_value(&point.payload)?)
-            }));
+            items.push((point, payload));
         }
-        let count = items.len();
+        Ok(items)
+    }
 
-        Ok(json!({
-            "count": count,
-            "container_id": container_id,
-            "results": items
-        }))
+    /// Reads only the already bound conversation namespace. Keep the memory
+    /// lock through the graph join so a replacement cannot mix generations.
+    pub(crate) async fn search_messages(
+        &self,
+        namespace: &str,
+        embedding: Vec<f32>,
+        limit: u64,
+    ) -> Result<Vec<op_plugins::state_plugins::cognitive::SearchHit>> {
+        let _guard = MEMORY_OPERATIONS.lock().await;
+        let shuttle = self.qdrant.as_ref().context("memory vectors unavailable")?;
+        let messages = self.verified_messages(shuttle, namespace, embedding, limit).await?;
+        shuttle.link_hits(self.store.cozo_shuttle(), Some(namespace), messages)
     }
 
     async fn op_delete(&self, input: &Value) -> Result<Value> {

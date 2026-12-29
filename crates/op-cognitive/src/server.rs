@@ -209,6 +209,22 @@ impl CognitiveServer {
             .or_else(|| self.reconnected.get().map(|(client, _)| client.clone()))
     }
 
+    /// Search shares one Voyage-4 question embedding across all compatible
+    /// sources. Only the bridge may supply the already authorized namespace.
+    pub async fn search_native(
+        &self, namespace: Option<&str>, embedding: Vec<f32>, limit: u8,
+    ) -> anyhow::Result<Vec<op_plugins::state_plugins::cognitive::SearchHit>> {
+        anyhow::ensure!((1..=25).contains(&limit), "invalid native search limit");
+        self.semantic_registry().await?;
+        let shuttle = self.qdrant_shuttle()
+            .ok_or_else(|| anyhow::anyhow!("semantic search unavailable"))?;
+        match namespace {
+            Some(namespace) => crate::cognitive_tools::MemoryTool::new(self.memory_store(), Some(shuttle))
+                .search_messages(namespace, embedding, u64::from(limit)).await,
+            None => shuttle.search_plugins(&self.cozo_shuttle, embedding, u64::from(limit)).await,
+        }
+    }
+
     pub fn session_manager(&self) -> Arc<SessionManager> {
         self.session_manager.clone()
     }

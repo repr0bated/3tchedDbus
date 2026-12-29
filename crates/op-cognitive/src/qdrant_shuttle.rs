@@ -487,11 +487,15 @@ impl QdrantSemanticShuttle {
     /// Semantic search over the `blob_vectors` collection. No scoping filter —
     /// unlike user_memory, this is public catalog data, not per-container.
     pub async fn search_blob_vectors(&self, query: &str, limit: u64) -> Result<Vec<ScoredPoint>> {
-        ensure_vector_collection(&self.client, &self.blob_vectors_collection).await?;
         let embedding = self
             .embed_query_text(query)
             .await
             .context("failed to embed query for blob_vectors search")?;
+        self.plugin_points(embedding, limit).await
+    }
+
+    async fn plugin_points(&self, embedding: Vec<f32>, limit: u64) -> Result<Vec<ScoredPoint>> {
+        ensure_vector_collection(&self.client, &self.blob_vectors_collection).await?;
 
         let response = self
             .client
@@ -516,6 +520,84 @@ impl QdrantSemanticShuttle {
         );
 
         Ok(response.result)
+    }
+
+    pub(crate) async fn search_plugins(
+        &self, graph: &CozoGraphShuttle, embedding: Vec<f32>, limit: u64,
+    ) -> Result<Vec<op_plugins::state_plugins::cognitive::SearchHit>> {
+        let mut points = Vec::new();
+        for point in self.plugin_points(embedding, limit).await? {
+            let payload = serde_json::to_value(&point.payload)?;
+            let Some(name) = payload["plugin_id"].as_str() else { continue };
+            let Some(schema) = op_blob::catalog::read_plugin_schema_shm(name) else { continue };
+            if payload["text"].as_str() != Some(render_schema_embedding_text(&schema).as_str()) {
+                continue;
+            }
+            points.push((point, payload));
+        }
+        self.link_hits(graph, None, points)
+    }
+
+    /// `chain_vector_link` is keyed by point id, not collection. Join once for
+    /// the authorized hit list and check the entity and each endpoint too.
+    pub(crate) fn link_hits(
+        &self,
+        graph: &CozoGraphShuttle,
+        namespace: Option<&str>,
+        points: Vec<(ScoredPoint, serde_json::Value)>,
+    ) -> Result<Vec<op_plugins::state_plugins::cognitive::SearchHit>> {
+        use cozo::DataValue::Str;
+        use op_plugins::state_plugins::cognitive::{SearchHit, SearchLink, SearchSource};
+        use qdrant_client::qdrant::point_id::PointIdOptions;
+        let (source, collection, origin, place_key, text_key) = match namespace {
+            Some(_) => (SearchSource::Conversations, &self.user_memory_collection, "memory", "entry_key", "content"),
+            None => (SearchSource::Plugins, &self.blob_vectors_collection, "plugin_schema", "plugin_id", "text"),
+        };
+        let mut hits = Vec::with_capacity(points.len());
+        let mut ids = Vec::with_capacity(points.len());
+        for (point, payload) in points {
+            let Some(place) = payload[place_key].as_str() else { continue };
+            let Some(text) = payload[text_key].as_str() else { continue };
+            if text.trim().is_empty() || place.is_empty() { continue; }
+            let Some(PointIdOptions::Uuid(id)) = point.id.and_then(|id| id.point_id_options)
+                else { continue };
+            if namespace.is_none() && id != plugin_id_to_uuid(place).to_string() { continue; }
+            ids.push(id);
+            hits.push(SearchHit {
+                source, place: place.into(), text: text.into(), score: point.score,
+                links: Vec::new(), evidence: None,
+            });
+        }
+        if ids.is_empty() { return Ok(hits); }
+        let rows = graph.vector_point_links(collection, &ids)?;
+        for (index, hit) in hits.iter_mut().enumerate() {
+            let expected = match namespace {
+                Some(scope) => memory_entity(scope, &hit.place),
+                None => format!("plugin:{}", hit.place),
+            };
+            for row in &rows.rows {
+                let [Str(id), Str(entity), Str(kind), Str(value)] = row.as_slice() else { continue };
+                if id.as_str() != ids[index] || entity.as_str() != expected { continue; }
+                let target = value.as_str();
+                let allowed = match kind.as_str() {
+                    "source" => target == origin,
+                    "collection" => target == collection,
+                    "embedding_model" => op_cozo_store::voyage_model_family(target)
+                        == Some(op_cozo_store::VOYAGE_POINT_FAMILY),
+                    "content_hash" => target == content_hash(&hit.text),
+                    "container_id" => namespace == Some(target),
+                    field if field == place_key => target == hit.place,
+                    _ => false,
+                };
+                if allowed {
+                    hit.links.push(SearchLink {
+                        relation: kind.to_string(), target: target.into(),
+                    });
+                    if hit.links.len() == 32 { break; }
+                }
+            }
+        }
+        Ok(hits)
     }
 
     /// Collection for knowledge that is not a sealed plugin blob. Created
