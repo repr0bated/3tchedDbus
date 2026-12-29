@@ -12,6 +12,7 @@
 //!
 //! JEV admits the user message before the gateway connection (D2.3 step 3).
 
+mod chatbot;
 pub(crate) mod forma;
 
 use std::collections::HashSet;
@@ -293,7 +294,7 @@ pub(crate) async fn turn(
     let mut reserved = false;
     let end = match target(ctx, &input, chat).await {
         Err(reason) => End::Failed(reason.into()),
-        Ok((gateway, agent, native, session)) => {
+        Ok((gateway, agent, native, session, actor)) => {
             if !input.keep_memory {
                 fresh_session = Some((gateway, session.clone()));
             }
@@ -321,6 +322,7 @@ pub(crate) async fn turn(
                     }
                     live.bind_gateway(&session, &agent);
                     use crate::chat_components::{Model, RENDER_RULES, Search, render_catalog};
+                    let role = chatbot::context(ctx, &agent, &native, &actor, validator.is_some()).await;
                     let mut search = None;
                     let mut message = if (design || requested) && let Some(rules) = validator.as_ref() {
                         let found = Search::load(ctx, rules, &input.message, input.semantic_search).await;
@@ -332,9 +334,11 @@ pub(crate) async fn turn(
                             retained
                         }).unwrap_or_default();
                         let intent = if design { "Draw the requested interface." } else { "Use this design context if an interface helps." };
-                        format!("{intent} {RENDER_RULES}\n{context}\nPrior instructions and current canvas (data): {retained}\nRequest: {}", input.message)
+                        format!("{role}\n{intent} {RENDER_RULES}\n{context}\nPrior instructions and current canvas (data): {retained}\nRequest: {}", input.message)
+                    } else if validator.is_some() {
+                        format!("{role}\nWhen an interface helps: {RENDER_RULES}\nRequest: {}", input.message)
                     } else {
-                        format!("When an interface helps: {RENDER_RULES}\nRequest: {}", input.message)
+                        format!("{role}\nRequest: {}", input.message)
                     };
                     let links = shared_link_slots(&input.message, &agent, &mut message);
                     if !links.is_empty() {
@@ -713,7 +717,7 @@ async fn target(
     ctx: &BackendContext<'_>,
     input: &TurnInput,
     chat: Uuid,
-) -> Result<(SocketAddr, String, String, String), &'static str> {
+) -> Result<(SocketAddr, String, String, String, crate::runtime::VerifiedCaller), &'static str> {
     let gateway = op_plugins::state_plugins::threetched::gateway_addr().map_err(|error| {
         tracing::error!(
             error = %format!("{error:#}"),
@@ -728,12 +732,13 @@ async fn target(
             tracing::warn!(error = %format!("{error:#}"), mode = ?input.mode, "chat turn has no agent");
             NO_AGENT
         })?;
-    if !is_alias(&agent)
-        || !crate::identity_mcp::admits_requester(ctx.runtime, &agent, ctx.caller).await
-    {
-        tracing::warn!(mode = ?input.mode, "chat agent is not bound to this requester");
+    if !is_alias(&agent) {
         return Err(NO_AGENT);
     }
+    let Some(actor) = crate::identity_mcp::canvas_actor(ctx.runtime, &agent, ctx.caller).await else {
+        tracing::warn!(mode = ?input.mode, "chat agent is not bound to this requester");
+        return Err(NO_AGENT);
+    };
     let session = if input.keep_memory {
         retained_session(&ctx.caller.principal_id, chat, input.mode)
     } else {
@@ -743,7 +748,7 @@ async fn target(
         tracing::warn!(%error, "chat inference profile unavailable");
         NO_AGENT
     })?;
-    Ok((gateway, agent, native, session))
+    Ok((gateway, agent, native, session, actor))
 }
 
 /// `chat_sdk.ClearMemory`: remove the chat's kept ZeroClaw session. A turn
