@@ -168,6 +168,7 @@ fn sled_ledger_is_written_only_from_the_tracker_commit() {
 ///
 /// * Inside a tracked call (`BackendContext`, after the `Running` commit):
 ///   gateway_chat (ZeroClaw gateway), model_registry_dispatch (provider HTTP),
+///   shared_link (anonymous public HTTPS GET for a live mounted chat tool),
 ///   runtime_platform (EMQX plugin), runtime_chat_conversations (approval wake),
 ///   proxy_methods (forwarder configured by a tracked call), nlm_cli (via runtime_cognitive), runtime_misc_cozo
 ///   (generic Cozo), publish_backend_state
@@ -213,11 +214,12 @@ fn real_egress_sites_are_the_audited_set() {
                 "cron_gateway.rs",
                 "gateway_chat.rs",
                 "model_registry_dispatch.rs",
+                "shared_link.rs",
             ],
         ),
         (
             "TcpStream::connect",
-            &["mqtt_doorbell_relay.rs", "proxy_methods.rs", "tls_door.rs"],
+            &["mqtt_doorbell_relay.rs", "proxy_methods.rs", "shared_link.rs", "tls_door.rs"],
         ),
         ("UnixStream::connect", &[]),
         ("dispatch_cozo_method(", &["runtime_misc_cozo.rs"]),

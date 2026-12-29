@@ -105,6 +105,9 @@ pub(crate) struct VerifiedCaller {
     /// Present only on mounted chat tools. Correlation fields on other calls
     /// (for example proposal decisions) do not impose a live-turn condition.
     chat_turn: Option<crate::gateway_chat::forma::ToolTurn>,
+    /// One mounted link read only. Unlike its parent correlation, this proof
+    /// is never inherited by a background caller or a descendant operation.
+    shared_link_operation: Option<Uuid>,
     /// Assigned by the internal scheduler to one operation before mounting its call.
     system_graph_refresh_operation: Option<Uuid>,
 }
@@ -128,6 +131,17 @@ impl VerifiedCaller {
             }
         }
         Ok(())
+    }
+
+    pub(crate) async fn shared_link_cancelled(&self) {
+        if let Some(turn) = &self.chat_turn {
+            crate::chat_stream::cancelled_or_closed(turn.operation).await;
+        }
+    }
+
+    pub(crate) fn shared_link_is_current(&self) -> bool {
+        self.shared_link_operation.is_some()
+            && self.chat_turn.as_ref().is_some_and(|turn| turn.is_current())
     }
 
     pub(crate) fn direct_cms_editorial_decision(&self) -> bool {
@@ -173,6 +187,7 @@ impl VerifiedCaller {
             requires_checkpoint: false,
             parent_operation_id: None,
             chat_turn: None,
+            shared_link_operation: None,
             system_graph_refresh_operation: None,
         }
     }
@@ -273,6 +288,18 @@ pub(crate) struct BackendContext<'a> {
 }
 
 impl BackendContext<'_> {
+    /// Resolve a one-use target only after this child has entered Running.
+    pub(crate) async fn take_shared_link(&self, index: u8) -> Result<String, RuntimeError> {
+        let turn = self.caller.chat_turn.as_ref()
+            .filter(|_| self.caller.shared_link_operation == Some(self.operation_id))
+            .ok_or_else(|| RuntimeError::denied("a mounted chat link read is required"))?;
+        if !crate::identity_mcp::admits_link_read(self.runtime, self.caller, turn).await {
+            return Err(RuntimeError::denied("the originating chat is no longer authorized"));
+        }
+        crate::chat_stream::take_shared_link(turn.operation, index)
+            .ok_or_else(|| RuntimeError::denied("no unread link at this index in the current turn"))
+    }
+
     /// A gateway callback enters through its own mounted, tracked operation.
     /// Keep the turn serialized, but let that operation take the native gate.
     /// Rejoin the queue before recording the answer or publishing any state.
@@ -1063,6 +1090,10 @@ impl Runtime {
         caller.parent_operation_id = Some(turn.operation.to_string());
         caller.chat_turn = Some(turn);
         let operation_id = Uuid::new_v4();
+        use op_plugins::state_plugins::chat_sdk;
+        if plugin == chat_sdk::PLUGIN_NAME && method == chat_sdk::READ_SHARED_LINK_METHOD {
+            caller.shared_link_operation = Some(operation_id);
+        }
         let arguments = self.declared_arguments(plugin, method, arguments);
         let arguments =
             crate::runtime_chat::with_picker_model(self, &caller, plugin, method, arguments).await;
@@ -1733,6 +1764,12 @@ impl Runtime {
         operation_id: Uuid,
     ) -> Pin<Box<dyn Future<Output = Result<RuntimeResult, RuntimeError>> + Send + 'a>> {
         Box::pin(async move {
+            use op_plugins::state_plugins::chat_sdk;
+            if plugin == chat_sdk::PLUGIN_NAME && method == chat_sdk::READ_SHARED_LINK_METHOD
+                && caller.shared_link_operation != Some(operation_id)
+            {
+                return Err(RuntimeError::denied("shared links require a mounted chat tool call"));
+            }
             if crate::runtime_desktop::policy::is_settings(plugin, method) {
                 caller.settings_mount(operation_id)?;
             }

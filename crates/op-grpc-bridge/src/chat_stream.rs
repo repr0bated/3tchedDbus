@@ -45,6 +45,9 @@ struct Turn {
     calls: Vec<TrackedCall>,
     /// Only linked citations, never the source text or vectors. Not streamed.
     cms_controls: Vec<ControlReference>,
+    /// Slots come only from the admitted user message. A claimed slot stays
+    /// empty; URLs never enter the progress document or tool arguments.
+    shared_links: Vec<Option<String>>,
     /// The gateway session and agent alias this turn talks to, set before
     /// its first frame. A shell command from that session belongs to it.
     gateway: Option<(String, String)>,
@@ -102,6 +105,7 @@ pub(crate) fn open_turn(operation: Uuid, lifetime: Duration, semantic_search: bo
                 cancel,
                 calls: Vec::new(),
                 cms_controls: Vec::new(),
+                shared_links: Vec::new(),
                 gateway: None,
                 lifetime: lifetime.max(STALE),
                 semantic_search,
@@ -162,6 +166,15 @@ impl TurnGuard {
         if let Some(turn) = turns.get_mut(&self.operation) {
             turn.gateway = Some((session.to_owned(), agent.to_owned()));
             turn.touched = Instant::now();
+        }
+    }
+
+    pub(crate) fn bind_shared_links(&self, links: Vec<Option<String>>) {
+        if let Ok(mut turns) = TURNS.lock()
+            && let Some(turn) = turns.get_mut(&self.operation)
+            && turn.shared_links.is_empty()
+        {
+            turn.shared_links = links;
         }
     }
 
@@ -271,6 +284,16 @@ pub(crate) fn grounded_cms_controls(operation: Uuid, definition: &BusinessDefini
         .all(|control| turn.cms_controls.contains(control))
 }
 
+/// Consume before any network effect, including on failure or cancellation.
+pub(crate) fn take_shared_link(operation: Uuid, index: u8) -> Option<String> {
+    let mut turns = TURNS.lock().ok()?;
+    let turn = turns.get_mut(&operation)?;
+    if *turn.cancel.borrow() || turn.touched.elapsed() >= turn.lifetime {
+        return None;
+    }
+    turn.shared_links.get_mut(usize::from(index.checked_sub(1)?))?.take()
+}
+
 pub(crate) fn turn_agent(operation: Uuid) -> Option<String> {
     let turns = TURNS.lock().ok()?;
     let (_, alias) = turns.get(&operation)?.gateway.as_ref()?;
@@ -302,6 +325,17 @@ pub(crate) fn turn_consent(operation: Uuid) -> Option<bool> {
             (!*turn.cancel.borrow() && turn.touched.elapsed() < turn.lifetime)
                 .then_some(turn.semantic_search)
         })
+}
+
+/// A child must stop even if the parent disappeared before it subscribed.
+pub(crate) async fn cancelled_or_closed(operation: Uuid) {
+    let receiver = TURNS.lock().ok().and_then(|turns| {
+        turns.get(&operation).map(|turn| turn.cancel.subscribe())
+    });
+    if let Some(mut receiver) = receiver {
+        // Removing the turn also drops its sole sender, waking this waiter.
+        let _ = receiver.wait_for(|cancelled| *cancelled).await;
+    }
 }
 
 /// Cancel a running turn. `false` when no turn with this operation id runs.

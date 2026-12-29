@@ -31,6 +31,7 @@ tower = { workspace = true }
 tower-http = { workspace = true }
 rustls = { version = "0.23", features = ["aws_lc_rs"] }
 rustls-pemfile = { workspace = true }
+webpki-roots = "1"
 
 # Async runtime
 tokio = { workspace = true, features = ["full", "sync"] }
@@ -49,8 +50,10 @@ jsonschema = { workspace = true }
 # model_registry maintains the root-owned provider list (one TOML authority
 # for the whole provider set, including its credential-gate columns).
 toml = { workspace = true }
-# HTTP client for the loopback gateway, provider model registry and compliance proxy.
+# HTTP clients and bounded parsing of public shared pages.
 reqwest = { workspace = true }
+pulldown-cmark = { version = "0.13", default-features = false }
+quick-xml = { workspace = true, features = ["escape-html"] }
 
 # Internal crates
 op-state-store = { path = "../op-state-store" }
@@ -71,7 +74,7 @@ op-xray-daemon = { path = "../op-xray-daemon" }
 _3tched-fs = { path = "../_3tched-fs" }
 op-linux-desktop = { workspace = true }
 fuser = { version = "0.16", default-features = false, features = ["abi-7-31"] }
-nix = { version = "0.28", features = ["event", "fs", "signal", "socket", "uio", "user"] }
+nix = { version = "0.28", features = ["event", "fs", "net", "signal", "socket", "uio", "user"] }
 socket2 = "0.6"
 x11rb-protocol = { version = "0.13.2", features = ["damage", "xtest"] }
 png = "0.18.1"
@@ -158,6 +161,11 @@ test = false
 [[bin]]
 name = "op-chat-shell"
 path = "src/bin/op-chat-shell.rs"
+test = false
+
+[[bin]]
+name = "op-link-launch"
+path = "src/bin/op-link-launch.rs"
 test = false
 
 [[bin]]

@@ -800,6 +800,11 @@ impl PersistentCore {
             "595332099eaf75d1f2f7d45f78c3e497403b188003d4f006d61d2fa43b1607ed";
         const CHAT_SDK_CANVAS_CONTRACT: &str =
             "0a8037ca6b8fc9ac9cd68fc62bcf3cc07be7c7b3fb67a74063886e0bc54bd934";
+        // ReadSharedLink adds a read method; the pinned SDK state is unchanged.
+        const CHAT_SDK_CANVAS_BLOB: &str =
+            "8ccd21d33e371facf7c569139f6b5e9722cc68a7fbf1817b89c80bf99679656f";
+        const CHAT_SDK_SHARED_LINK_CONTRACT: &str =
+            "31741581111d55437851e9af252e64d884081fa85c6c6fa8163505f6803a53e2";
         const DELEGATION_OPERATIONS_CONTRACT: &str =
             "2752cc8688786011773cafa1e1d799a209bed8afc1b562f3a05fe4b89a8d7013";
         const DELEGATION_PROVIDERS_CONTRACT: &str =
@@ -851,7 +856,8 @@ impl PersistentCore {
                 PROJECT_PICKER_CONTRACT,
                 "e7526afac563845a5ac7889d2b8bedc57984d57602114972f69b3c0bba0a5597",
             )),
-            ("chat_sdk", CHAT_SDK_THREAD_CONTRACT | CHAT_SDK_CANVAS_CONTRACT) => Some((
+            ("chat_sdk", CHAT_SDK_THREAD_CONTRACT | CHAT_SDK_CANVAS_CONTRACT
+                | CHAT_SDK_SHARED_LINK_CONTRACT) => Some((
                 "28454bad785692b5975ecb96bf83f0f27e74ad44605dca57e302af8656945474",
                 "7b045c3684f30965dadfc32bccc9fb9caf3afe4eaa5e5259c474497f09233893",
             )),
@@ -907,9 +913,13 @@ impl PersistentCore {
                     && matches!(expected, THREETCHED_CHAT_BLOB | THREETCHED_CHAT_CONTRACT))
                 || (persisted_projection
                     && plugin_id == "chat_sdk"
-                    && contract == CHAT_SDK_CANVAS_CONTRACT
+                    && matches!(contract.as_str(), CHAT_SDK_CANVAS_CONTRACT | CHAT_SDK_SHARED_LINK_CONTRACT)
                     && matches!(expected, CHAT_SDK_THREAD_CONTRACT
                         | "4746c8b3394a649658e0df8e790c0f358d6e2c963c634283dc28062df2b2c072"))
+                || (persisted_projection
+                    && plugin_id == "chat_sdk"
+                    && contract == CHAT_SDK_SHARED_LINK_CONTRACT
+                    && matches!(expected, CHAT_SDK_CANVAS_CONTRACT | CHAT_SDK_CANVAS_BLOB))
                 || (persisted_projection
                     && plugin_id == "execution_delegation"
                     && contract == DELEGATION_PROVIDERS_CONTRACT

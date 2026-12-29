@@ -344,15 +344,29 @@ esac
 
 umask 0077
 
+# The release-owned sibling prepares the private renderer channel, then
+# execs this exact bridge. A pre-renderer release still starts directly.
+bridge=/usr/local/libexec/op-dbus/bin/op-grpc-bridge
+selected=$(realpath -e -- "$bridge")
+case "$selected" in
+    /usr/local/libexec/op-dbus/releases/*/bin/op-grpc-bridge)
+        launcher=${selected%/*}/op-link-launch
+        if [ -f "$launcher" ] && [ ! -L "$launcher" ] &&
+            [ "$(stat -c %u:%g:%a:%h -- "$launcher")" = 0:0:755:1 ]; then
+            bridge=$launcher
+        fi
+        ;;
+esac
+
 startup_phase "exec:$OPDBUS_NUMA_POLICY"
 case "$OPDBUS_NUMA_POLICY" in
     localalloc)
-        exec numactl --localalloc /usr/local/libexec/op-dbus/bin/op-grpc-bridge
+        exec numactl --localalloc "$bridge"
         ;;
     interleave)
-        exec numactl --interleave=all /usr/local/libexec/op-dbus/bin/op-grpc-bridge
+        exec numactl --interleave=all "$bridge"
         ;;
     default|disabled|none)
-        exec /usr/local/libexec/op-dbus/bin/op-grpc-bridge
+        exec "$bridge"
         ;;
 esac

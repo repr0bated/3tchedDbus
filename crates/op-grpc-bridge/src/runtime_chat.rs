@@ -12,7 +12,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use op_cozo_store::CozoGraphShuttle;
 use op_plugins::state_plugins::{
-    model_registry as registry,
+    chat_sdk, model_registry as registry,
     runtime_documents::{RuntimeDocuments, runtime_documents},
 };
 use serde::de::DeserializeOwned;
@@ -208,10 +208,23 @@ impl ChatRuntime {
                     .map_err(RuntimeError::unknown)?;
                 Ok(unchanged(ctx, result))
             }
-            "chat_sdk" if method == op_plugins::state_plugins::chat_sdk::TURN_METHOD => {
+            chat_sdk::PLUGIN_NAME if method == chat_sdk::TURN_METHOD => {
                 crate::gateway_chat::turn(ctx, args).await
             }
-            "chat_sdk" if method == op_plugins::state_plugins::chat_sdk::CLEAR_MEMORY_METHOD => {
+            chat_sdk::PLUGIN_NAME if method == chat_sdk::READ_SHARED_LINK_METHOD => {
+                let input: chat_sdk::ReadSharedLinkInput = decode_args(args)?;
+                ctx.runtime.authorize_nested(ctx.caller, plugin, method).await?;
+                let url = ctx.take_shared_link(input.index).await?;
+                let result = tokio::select! {
+                    biased;
+                    _ = ctx.caller.shared_link_cancelled() => {
+                        return Err(RuntimeError::cancelled("the originating chat ended"));
+                    }
+                    result = crate::shared_link::read(ctx, &url) => result,
+                };
+                Ok(unchanged(ctx, serde_json::to_value(result)?))
+            }
+            chat_sdk::PLUGIN_NAME if method == chat_sdk::CLEAR_MEMORY_METHOD => {
                 crate::gateway_chat::clear_memory(ctx, args).await
             }
             "ai_sdk" | "chat_sdk" => {

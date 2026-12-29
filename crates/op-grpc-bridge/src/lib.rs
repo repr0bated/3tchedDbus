@@ -156,6 +156,7 @@ pub(crate) mod sealed_schema_reader;
 pub mod server;
 mod registration_download;
 pub mod service;
+mod shared_link;
 pub mod sid1_checks;
 #[allow(dead_code)] // The reader is not mounted until request admission is wired.
 pub(crate) mod state_reader;

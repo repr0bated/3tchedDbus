@@ -485,6 +485,15 @@ do_activate() {
         [ "$decision" = swap ] || continue
         act_excluded_binary "$bin" && die "refusing excluded binary $bin"
         act_stage_binary "$src" "$stage" "$bin"
+        # The optional launcher and bridge are selected by the same versioned
+        # directory, never by a second symlink. Older rollback slots lack it.
+        if [[ $bin == op-grpc-bridge ]] &&
+           jq -e '.artifacts | has("op-link-launch")' "$LIVE/opt/op-build/execution-receipt.json" >/dev/null; then
+            [[ ! -L $stage/op-link-launch &&
+               $(act_sha "$src/op-link-launch") == "$(jq -er '.artifacts["op-link-launch"]' "$LIVE/opt/op-build/execution-receipt.json")" ]] ||
+                die 'shared link launcher differs from the release receipt'
+            act_stage_binary "$src" "$stage" op-link-launch
+        fi
     done < <(act_rows)
     browser_route_act_stage_candidate
     act_stage_ui "$rid" "$(act_live_os)"

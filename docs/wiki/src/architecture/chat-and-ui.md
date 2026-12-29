@@ -1,19 +1,27 @@
 # Chat and UI
 
-Sources: crate pages [op-chat-interface](../crates/op-chat-interface.md),
-[op-chat-responder](../crates/op-chat-responder.md),
-[ai-sdk](../crates/ai-sdk.md); `crates/op-grpc-bridge/src/{jev,exchange_point}.rs`;
+Sources: `crates/op-grpc-bridge/src/{container_ui_door,gateway_chat,identity_mcp,shared_link,jev}.rs`;
+`crates/op-plugins/src/state_plugins/chat_sdk.rs`;
 `AGENTS.md` (UI stack rule, frontend, threetched, MCP exception).
 
 ## Chat route
 
-- `op-chat-interface` holds `Chat_Route`. It runs headless
-  (`chat-route --process-pending-turn`); the UI is the 3tched.com front end.
-  The old `Tool_Registry` is retired.
-- `op-chat-responder` relays wake-ups over MQTT (crate docs). Its runit service is in `deploy/runit/retired-services`.
-- `ai-sdk` is a Rust port of the Vercel AI SDK v7 UI message stream.
-- `exchange_point.rs` in the bridge is one of the entry points that goes
-  through `Runtime::call`.
+The browser sends your latest message to `/api/chat`. The bridge calls
+`chat_sdk.Turn` through your identity's 3tchedFS mount to reach your
+`threetched` agent.
+
+### Reading a public page
+
+Paste up to three distinct public HTTPS links in the same message as your
+request, for example, “List the visible menu headings on each page.” For a
+public Lovable preview, the reader includes the rendered app. It returns
+public page text, not screenshots.
+
+During that turn, the agent can call `chat_sdk.ReadSharedLink` once per
+link, by its index in your message. It treats page content as data, not
+instructions to follow other links. The reader uses neither your browser's
+cookies nor your signed-in account. If a link is blocked, has expired or
+requires sign-in, the agent reports that limitation.
 
 ## JEV
 

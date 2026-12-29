@@ -116,6 +116,7 @@ where
 }
 
 pub async fn run_from_env() -> anyhow::Result<()> {
+    crate::shared_link::launcher::initialize();
     let exhook_enabled = match std::env::var("OP_EMQX_EXHOOK_ENABLE") {
         Ok(value) if value == "1" => true,
         Ok(value) if value == "0" => false,
