@@ -5,6 +5,7 @@ use crate::runtime::BackendContext;
 use crate::runtime_agents::chatbot::{Move, Prepared};
 use op_plugins::state_plugins::chat_response_methods::ChatMessage;
 use op_plugins::state_plugins::json_render::pending::validate_definition;
+mod native;
 mod search;
 pub(crate) use search::Search;
 
