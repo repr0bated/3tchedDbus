@@ -422,7 +422,7 @@ async fn requester_in_control_plane(
     false
 }
 
-async fn current_mode_is_control_plane(runtime: &Runtime, caller: &VerifiedCaller) -> bool {
+pub(crate) async fn current_mode_is_control_plane(runtime: &Runtime, caller: &VerifiedCaller) -> bool {
     use op_plugins::state_plugins::project::{ChatContextSelection, ChatMode};
     let Ok(grants) = runtime.current_grants(caller).await else {
         return false;
@@ -430,32 +430,20 @@ async fn current_mode_is_control_plane(runtime: &Runtime, caller: &VerifiedCalle
     let grants: std::collections::BTreeSet<String> = grants.into_iter().collect();
     let store = runtime.identity_store().clone();
     let session = caller.session_id.clone();
-    let stored = tokio::task::spawn_blocking({
-        let store = store.clone();
-        let session = session.clone();
-        move || {
-            store.run_query(
-                "?[document] := *chat_context_selection{session_id, document}, session_id = $session",
-                Some(json!({"session": session})),
-            )
-        }
-    })
-    .await
-    .ok()
-    .and_then(Result::ok)
-    .and_then(|rows| {
-        let document = rows.as_array()?.first()?.get("document")?.as_str()?;
-        serde_json::from_str::<ChatContextSelection>(document).ok()
-    });
-    let kind = tokio::task::spawn_blocking(move || {
-        crate::chat_mode_policy::session_identity(&store, &session)
-    })
-    .await
-    .ok()
-    .and_then(Result::ok)
-    .map(|(kind, _)| kind)
-    .unwrap_or(crate::chat_mode_policy::SessionKind::Identity);
-    let selection = stored.unwrap_or(ChatContextSelection {
+    let Ok(Some((kind, stored))) = tokio::task::spawn_blocking(move || {
+        let (kind, _) = crate::chat_mode_policy::session_identity(&store, &session).ok()?;
+        let rows = store.run_query(
+            "?[document] := *chat_context_selection{session_id, document}, session_id = $session",
+            Some(json!({"session": session})),
+        ).ok()?;
+        let stored = match rows.as_array()?.as_slice() {
+            [] => None,
+            [row] => Some(serde_json::from_str::<ChatContextSelection>(row["document"].as_str()?).ok()?),
+            _ => return None,
+        };
+        Some((kind, stored))
+    }).await else { return false };
+    let selection = stored.unwrap_or_else(|| ChatContextSelection {
         mode: crate::chat_mode_policy::default_mode(&grants, kind),
         ..ChatContextSelection::default()
     });

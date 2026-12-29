@@ -44,6 +44,11 @@ impl ChatbotBackend {
         method: &str,
         args: &Value,
     ) -> Result<BackendOutcome, RuntimeError> {
+        if matches!(method, "vectorize" | "query_context") {
+            // Gate the initial episode read too, not just the provider call.
+            // A rejected caller must not enter the mutation readback path.
+            require_embedding_scope(ctx).await?;
+        }
         match self.dispatch_inner(ctx, method, args).await {
             Ok(outcome) => Ok(outcome),
             Err(error) => {
@@ -143,7 +148,7 @@ impl ChatbotBackend {
                 }),
             ));
         }
-        let guard = self.operation.clone().lock_owned().await;
+        let mut guard = self.operation.clone().lock_owned().await;
         ctx.runtime
             .authorize_nested(ctx.caller, "ctl_plane_chatbot", method)
             .await?;
@@ -251,16 +256,13 @@ impl ChatbotBackend {
                         .await?
                         .context("episode does not exist in caller scope")?;
                 let episode = decode_episode(&row, &scope)?;
-                let nested = ctx
-                    .runtime
-                    .call_nested(
-                        ctx.caller,
-                        "embedding_model",
-                        "embed",
-                        serde_json::to_value(plan_vectorization(&episode)?)?,
-                    )
-                    .await?;
-                let embedded: EmbedOutput = decode(&nested.result)?;
+                let input = serde_json::to_value(plan_vectorization(&episode)?)?;
+                // Never hold the episode owner lock across a fresh FUSE gate.
+                // Recheck the configuration and the original row's CAS below.
+                drop(guard);
+                let embedded = embed(ctx, input).await?;
+                guard = self.operation.clone().lock_owned().await;
+                ensure!(config == self.embedding_config().await?, "embedding configuration changed");
                 ensure!(
                     embedded.dimensions == config.vector_dims.dims(),
                     "embedding dimensions differ from chatbot contract"
@@ -331,20 +333,15 @@ impl ChatbotBackend {
                 let mut incompatible = 0;
                 if indexed != 0 {
                     let config = self.embedding_config().await?;
-                    let nested = ctx
-                        .runtime
-                        .call_nested(
-                            ctx.caller,
-                            "embedding_model",
-                            "embed",
-                            serde_json::to_value(EmbedInput {
-                                texts: vec![input.query],
-                                input_type: Some(EmbeddingInputType::Query),
-                                truncate: false,
-                            })?,
-                        )
-                        .await?;
-                    let mut embedded: EmbedOutput = decode(&nested.result)?;
+                    let input = serde_json::to_value(EmbedInput {
+                        texts: vec![input.query],
+                        input_type: Some(EmbeddingInputType::Query),
+                        truncate: false,
+                    })?;
+                    drop(guard);
+                    let mut embedded = embed(ctx, input).await?;
+                    guard = self.operation.clone().lock_owned().await;
+                    ensure!(config == self.embedding_config().await?, "embedding configuration changed");
                     ensure!(
                         embedded.vectors.len() == 1
                             && embedded.dimensions == config.vector_dims.dims(),
@@ -433,6 +430,27 @@ impl ChatbotBackend {
         );
         Ok(config)
     }
+}
+
+async fn require_embedding_scope(ctx: &BackendContext<'_>) -> Result<(), RuntimeError> {
+    use op_plugins::state_plugins::project::ChatMode;
+    ctx.require_control_plane_embedding()?;
+    let scope = crate::runtime_workspace::project::current_chat_context(ctx)
+        .await.map_err(RuntimeError::before_effect)?;
+    if scope.mode != ChatMode::ControlPlane || scope.project_id.is_some()
+        || scope.principal_id != ctx.caller.principal_id || scope.session_id != ctx.caller.session_id
+    {
+        return Err(RuntimeError::denied("embedding requires this caller's current control-plane context"));
+    }
+    Ok(())
+}
+
+async fn embed(ctx: &BackendContext<'_>, input: Value) -> Result<EmbedOutput> {
+    require_embedding_scope(ctx).await?;
+    let nested = ctx.mounted_child("embedding_model", "embed", input).await?;
+    nested.receipt.validate_attribution("embedding_model", "embed")?;
+    require_embedding_scope(ctx).await?;
+    decode(&nested.result)
 }
 
 fn bounded_limit(value: u32, default: usize, max: usize) -> Result<usize> {

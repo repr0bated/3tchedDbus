@@ -167,6 +167,24 @@ struct MountedChildCheckpoint {
 }
 
 impl BackendContext<'_> {
+    pub(crate) fn require_control_plane_embedding(&self) -> Result<(), RuntimeError> {
+        if self.checkpoint_target.plugin_id != "ctl_plane_chatbot"
+            || !matches!(self.checkpoint_target.method.as_str(), "vectorize" | "query_context")
+        {
+            return Err(RuntimeError::denied("invalid episode embedding route"));
+        }
+        let caller = self.caller;
+        if caller.direct_user_action() { return Ok(()); }
+        if let Some(turn) = &caller.chat_turn
+            && turn.control_plane() && turn.is_current()
+            && caller.parent_operation_id() == Some(turn.operation.to_string().as_str())
+            && crate::chat_stream::turn_consent(turn.operation) == Some(true)
+        {
+            return Ok(());
+        }
+        Err(RuntimeError::denied("a direct request or consenting control-plane turn is required"))
+    }
+
     /// This continuation is prepared under the original caller. It cannot
     /// outlive its chat consent or carry new arguments selected outside Rust.
     pub(crate) fn schedule_search_observation(
@@ -290,7 +308,9 @@ impl BackendContext<'_> {
             return Err(RuntimeError::denied("mounted adapter requires its own execution gate"));
         };
         let route = (parent_plugin.as_str(), parent_method.as_str(), plugin, method);
-        if !matches!(route,
+        if matches!(route, ("ctl_plane_chatbot", "vectorize" | "query_context", "embedding_model", "embed")) {
+            self.require_control_plane_embedding()?;
+        } else if !matches!(route,
             ("cognitive", "workflow_query", "workflows", "query_workflows")
             | ("cognitive", "workflow_run", "workflows", "start_workflow")
             | ("cognitive", _, "agents", "find_owner" | "submit_request")
@@ -434,6 +454,21 @@ impl CheckpointEvidenceOwner for MountedChildCheckpoint {
                 return Err(RuntimeError::denied("mounted adapter changed identity"));
             }
             runtime.authorize_nested(&self.requester, &parent.plugin_id, &parent.method).await?;
+            if parent.plugin_id == "ctl_plane_chatbot" && target.plugin_id == "embedding_model" {
+                if !crate::identity_mcp::current_mode_is_control_plane(runtime, &self.requester).await {
+                    return Err(RuntimeError::denied("control-plane binding changed"));
+                }
+                if let Some(turn) = &self.requester.chat_turn {
+                    let tool = format!("chat_sdk.{}", op_plugins::state_plugins::chat_sdk::TURN_METHOD);
+                    if !runtime.tracker().running_as(&turn.operation.to_string(), &tool,
+                        &self.requester.principal_id, &self.requester.session_id).await
+                        || !turn.control_plane() || !turn.is_current()
+                        || crate::chat_stream::turn_consent(turn.operation) != Some(true)
+                    {
+                        return Err(RuntimeError::denied("episode embedding lost its originating user or consent"));
+                    }
+                }
+            }
             if let Some(checkpoint) = checkpoint {
                 checkpoint.owner.revalidate_binding(runtime, &self.requester, parent, stage).await?;
             }
