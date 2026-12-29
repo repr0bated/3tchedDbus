@@ -354,6 +354,10 @@ impl ChatRuntime {
                     return Ok(unchanged(ctx, result));
                 }
                 let guard = Arc::new(THREETCHED_OPERATION.lock().await);
+                use crate::runtime_agents::inventory;
+                if method != "config.list" {
+                    inventory::invalidate();
+                }
                 let result = async {
                     if method == threetched::PICKER_SELECT {
                         ctx.runtime.authorize_nested(ctx.caller, plugin, method).await
@@ -368,9 +372,14 @@ impl ChatRuntime {
                     let source = serde_json::from_value(serde_json::to_value(source)?)?;
                     let args = &own_agent_threetched_args(ctx, method, args).await?;
                     ctx.runtime.authorize_nested(ctx.caller, plugin, method).await?;
-                    threetched::dispatch(method, args, &source, guard.clone())
+                    let projection = inventory::projection(ctx, method, args).await?;
+                    let result = threetched::dispatch(method, args, &source, guard.clone())
                         .await
-                        .map_err(RuntimeError::unknown)
+                        .map_err(RuntimeError::unknown)?;
+                    match projection {
+                        Some(section) => section.project(result),
+                        None => Ok(result),
+                    }
                 }
                 .await
                 .map_err(|error| error.with_guard(Box::new(guard.clone())))?;

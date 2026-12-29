@@ -40,6 +40,7 @@ pub(crate) mod search;
 mod lead;
 mod improvement_gate;
 mod specialist;
+pub(crate) mod inventory;
 mod succession;
 mod inbox;
 mod timer;
@@ -3734,6 +3735,9 @@ pub(crate) async fn dispatch(
     match method {
         "list_agents" => {
             let input: PageInput = parse(args)?;
+            if input.kind.as_deref() == Some("threetched") {
+                return inventory::list(ctx, input).await;
+            }
             let rows = controller.page(&scope, "agent:", &input)?;
             let mut agents = Vec::new();
             let mut seen = BTreeSet::new();
@@ -3760,6 +3764,7 @@ pub(crate) async fn dispatch(
                 ctx,
                 serde_json::to_value(AgentPage {
                     agents,
+                    inventory: None,
                     next_after,
                     truncated,
                     outcome: MethodOutcome::Available,

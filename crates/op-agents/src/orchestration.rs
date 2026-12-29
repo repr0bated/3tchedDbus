@@ -963,10 +963,22 @@ impl AgentOutput {
 #[serde(deny_unknown_fields)]
 pub struct AgentPage {
     pub agents: Vec<AgentSummary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inventory: Option<ExternalInventory>,
     pub next_after: Option<String>,
     pub truncated: bool,
     pub outcome: MethodOutcome,
     pub reason: Option<String>,
+}
+
+/// Authorized configuration metadata, never native agents or execution grants.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ExternalInventory {
+    pub source_id: String,
+    pub source_revision: String,
+    pub total: u64,
+    pub entries: Vec<crate::recipes::ImportedEntry>,
 }
 
 /// Durable, safe activity log entry for every agent action/transition.
