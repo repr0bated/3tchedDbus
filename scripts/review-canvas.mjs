@@ -36,7 +36,9 @@ const review = call('agents', 'submit_request', {
     desired_output_contract: { type: 'object', required: ['advice'], properties: { advice: { type: 'string', maxLength: 220 } } },
     success_evidence: ['advice'],
     project_id: 'canvas-design-review',
-    resources: ['json_render'],
+    // submit_request requires an absolute scope. The goal already contains
+    // the aggregate data; the chatbot needs no delegated operation.
+    resources: ['/json_render'],
     read_only: true,
     constraints: [],
     dependencies: [],
@@ -48,8 +50,9 @@ const review = call('agents', 'submit_request', {
     source_refs: [],
   },
 });
-if (review.lifecycle !== 'satisfied' || review.result?.outcome !== 'answered') {
-  throw new Error(`The chatbot gave no review: ${review.reason ?? review.pending_reasons?.join(', ') ?? review.lifecycle}`);
+if (review.lifecycle !== 'satisfied' || review.lead_agent_id !== 'chatbot' || review.result?.outcome !== 'answered') {
+  const reason = review.reason || review.pending_reasons?.join(', ') || review.lifecycle;
+  throw new Error(`The chatbot gave no review: ${reason}`);
 }
 const { advice } = JSON.parse(review.result.summary.replace(/^```(?:json)?\s*|\s*```$/g, ''));
 if (typeof advice !== 'string' || !advice.trim() || advice.length > 220 || /[<>\x00-\x1f{}`]|https?:/i.test(advice)) throw new Error('Invalid design advice');
