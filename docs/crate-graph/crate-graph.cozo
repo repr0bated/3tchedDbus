@@ -284,7 +284,7 @@
 ,[___"ext:zeroize"___, ___"ext_crate"___, ___"{"req":"^1.6"}"___]
 ,[___"ext:zeroize"___, ___"ext_crate"___, ___"{"req":"^1.9"}"___]
 ,[___"ext:zstd"___, ___"ext_crate"___, ___"{"req":"^0.13"}"___]
-,[___"meta:crate-graph"___, ___"meta"___, ___"{"generated_at":"2026-12-29T04:48:01Z","commit":"ef8ba9dffa88a2881b2d6361c8251b2542eee77b","worktree_dirty":true,"crates_tree":"d083a33fd522b1b6d245306515123fbb729c0fd2","runit_tree":"eca9192116af6bca081c03d7c2ecfab525b659eb","generator":"scripts/crate-graph.sh","relations":["graph_node","graph_edge"]}"___]
+,[___"meta:crate-graph"___, ___"meta"___, ___"{"generated_at":"2026-12-29T04:49:08Z","commit":"cd64fb52b092e49b517aea0deab5db93148a4148","worktree_dirty":false,"crates_tree":"d083a33fd522b1b6d245306515123fbb729c0fd2","runit_tree":"eca9192116af6bca081c03d7c2ecfab525b659eb","generator":"scripts/crate-graph.sh","relations":["graph_node","graph_edge"]}"___]
 ,[___"mod:crates/_3tched-fs/examples/typed_check.rs"___, ___"module"___, ___"{"crate":"_3tched-fs","kind":"example","loc":467}"___]
 ,[___"mod:crates/_3tched-fs/examples/typed_export.rs"___, ___"module"___, ___"{"crate":"_3tched-fs","kind":"example","loc":264}"___]
 ,[___"mod:crates/_3tched-fs/examples/typed_generate.rs"___, ___"module"___, ___"{"crate":"_3tched-fs","kind":"example","loc":323}"___]
