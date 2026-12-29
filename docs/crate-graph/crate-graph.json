@@ -2610,8 +2610,8 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-29T04:40:48Z",
-        "commit": "b9ab10b7ecb6c795b91e020630ba2cc329c654ff",
+        "generated_at": "2026-12-29T04:42:24Z",
+        "commit": "5e6f24f637c1f14f01557be0ac09c4916426d269",
         "worktree_dirty": false,
         "crates_tree": "86e8d1cd472c7c2cf5ded9744c45cef6db50972e",
         "runit_tree": "cf25bdcf271a700511df8158e9412c5ee1f3c54c",
