@@ -200,7 +200,21 @@ impl BackendContext<'_> {
         actor.validate_chat_tool(plugin, method, &args)?;
         let target = self.runtime.checkpoint_target(&actor, plugin, method, &args, operation)?;
         let agent = self.checkpoint_target.attribution.as_ref().and_then(|a| a.agent_id.clone());
-        let checkpoint = child_checkpoint(self, &actor, agent, target, true);
+        let workflow = if parent_plugin == "agents" {
+            let id = |field: &str| {
+                args[field].as_str().filter(|value| !value.is_empty()).map(str::to_owned)
+                    .ok_or_else(|| RuntimeError::denied("workflow correlation is missing"))
+            };
+            let run = if parent_method == "workflow_changed" && args["workstack_id"].is_null() {
+                id("run_id")?
+            } else {
+                id("workstack_id")?
+            };
+            Some((run, id("root_id")?))
+        } else {
+            None
+        };
+        let checkpoint = child_checkpoint(self, &actor, agent, target, true, workflow);
         let child = self.await_mounted_callback(self.runtime.invoke_fuse_with_checkpoint(
             &actor, plugin, method, args, operation, checkpoint,
         )).await??;
@@ -217,7 +231,7 @@ pub(super) fn canvas_checkpoint(
     agent_id: Option<String>,
     expected: CheckpointTarget,
 ) -> CallCheckpoint {
-    child_checkpoint(ctx, actor, agent_id, expected, false)
+    child_checkpoint(ctx, actor, agent_id, expected, false, None)
 }
 
 fn child_checkpoint(
@@ -226,8 +240,12 @@ fn child_checkpoint(
     agent_id: Option<String>,
     mut expected: CheckpointTarget,
     same_actor: bool,
+    workflow: Option<(String, String)>,
 ) -> CallCheckpoint {
-    let parent = ctx.operation_id.to_string();
+    let (run_id, root_id) = workflow.unwrap_or_else(|| {
+        let parent = ctx.operation_id.to_string();
+        (parent.clone(), parent)
+    });
     let attribution = DelegationAttribution {
         requestor_principal_id: ctx.caller.principal_id.clone(),
         requestor_session_id: ctx.caller.session_id.clone(),
@@ -237,10 +255,10 @@ fn child_checkpoint(
         executor_session_genesis: actor.session_genesis.clone(),
         policy_id: if same_actor { "native-adapter" } else { "chat-canvas" }.into(),
         policy_revision: 1,
-        run_id: parent.clone(),
+        run_id,
         task_id: format!("{}.{}", expected.plugin_id, expected.method),
         attempt_id: expected.operation_id.to_string(),
-        root_id: parent,
+        root_id,
         agent_id,
     };
     expected.attribution = Some(attribution.clone());
@@ -279,7 +297,7 @@ impl CheckpointEvidenceOwner for MountedChildCheckpoint {
         self.check_target(target)?;
         let binding = target.attribution.as_ref()
             .ok_or_else(|| RuntimeError::denied("canvas attribution missing"))?;
-        if caller.parent_operation_id.as_ref() != Some(&binding.run_id)
+        if caller.parent_operation_id.as_deref() != Some(self.parent.to_string().as_str())
             || caller.principal_id != binding.executor_principal_id
             || caller.session_id != binding.executor_session_id
             || caller.session_genesis != binding.executor_session_genesis
