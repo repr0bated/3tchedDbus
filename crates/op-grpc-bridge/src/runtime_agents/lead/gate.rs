@@ -7,6 +7,25 @@ use serde::{Deserialize, Serialize};
 const CURRENT: &str = "lead_choice:current";
 const GOALS: &str = "step_hidden:lead_choice";
 const KEEPER: &str = "malkovich";
+const RECORDINGS: &str = "choice_recording:root_steps_v1:";
+const REPLAY_SCALE: u64 = 1_000_000;
+
+/// A unit is one settled TurnFence transition in the requesting scope's
+/// owner workstack. This includes other agents on that fence, not quotes,
+/// token counts, reserved asks, or unaccounted external work.
+#[derive(Clone, Copy, Default, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum WorkUnit {
+    #[default]
+    SettledRootFenceStepV1,
+}
+
+fn require_work_goal(goals: &StepGoalsInput) -> Result<(), RuntimeError> {
+    if goals.agent_id.as_deref() != Some(CHOICE_ID) || !improvement::work_objective(&goals.measures) {
+        return Err(refused("lead choice requires an explicit work_per_finished_request objective in settled root steps; monetary charges unavailable"));
+    }
+    Ok(())
+}
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 struct Measures {
@@ -15,50 +34,58 @@ struct Measures {
     failed: u64,
     reviews: u64,
     returned: u64,
-    cost: u64,
-    missing_cost: bool,
+    unit: WorkUnit,
+    steps: u64,
+    incomplete: bool,
 }
 
 impl Measures {
-    /// Replay assigns equal weight to each historical request. A changed
-    /// handle has no observed outcome: use the row's empirical rates, never
-    /// label the hypothetical alternative a successful completion.
-    fn estimate(&mut self, observed: &Observation, table: &Table, index: usize) -> Result<(), &'static str> {
-        const UNIT: u64 = 1_000_000;
-        self.samples += UNIT;
-        if index == observed.index {
-            self.finished += UNIT * u64::from(observed.lifecycle == WorkstackLifecycle::Satisfied);
-            self.reviews += UNIT * u64::from(observed.lifecycle == WorkstackLifecycle::NeedsReview);
-            self.failed += UNIT * u64::from(!matches!(observed.lifecycle, WorkstackLifecycle::Satisfied | WorkstackLifecycle::NeedsReview));
-            self.returned += UNIT * u64::from(observed.returned);
-        } else {
-            let row = table.row(index);
-            let total = u64::from(row[16]) + u64::from(row[17]) + u64::from(row[19]);
-            if total == 0 { return Err("alternative lacks outcome estimates"); }
-            let rate = |n: u8| u64::from(n) * UNIT / total;
-            self.finished += rate(row[16]);
-            self.failed += rate(row[17]);
-            self.returned += rate(row[18]);
-            self.reviews += rate(row[19]);
+    fn add(&mut self, observation: &Observation) {
+        self.samples += 1;
+        self.returned += u64::from(observation.returned);
+        self.reviews += u64::from(observation.reviewed);
+        let Some(steps) = observation.steps.filter(|n| *n > 0) else {
+            self.incomplete = true;
+            return;
+        };
+        match observation.lifecycle {
+            WorkstackLifecycle::Satisfied => self.finished += 1,
+            WorkstackLifecycle::Failed => self.failed += 1,
+            _ => self.incomplete = true,
         }
-        let cost = table.quote(index).checked_mul(UNIT).ok_or("replay cost overflow")?;
-        self.cost = self.cost.checked_add(cost).ok_or("replay total overflow")?;
-        Ok(())
+        if let Some(total) = self.steps.checked_add(steps) {
+            self.steps = total;
+        } else {
+            self.incomplete = true;
+        }
     }
 
-    fn add(&mut self, outcome: WorkstackLifecycle, returned: bool, cost: Option<u64>) {
-        self.samples += 1;
-        self.returned += u64::from(returned);
-        match outcome {
-            WorkstackLifecycle::Satisfied => self.finished += 1,
-            WorkstackLifecycle::NeedsReview => self.reviews += 1,
-            _ => self.failed += 1,
-        }
-        if let Some(total) = cost.and_then(|n| self.cost.checked_add(n)) {
-            self.cost = total;
+    /// Unchanged decisions get their exact observations. A changed decision
+    /// uses only previously chosen matching agent/version/delegation pins
+    /// under the same utility policy. The comparison is an estimate, never
+    /// an observed result or evidence about the unchosen lead.
+    fn estimate(&mut self, row: &Observation, index: usize, history: &[Observation]) -> Result<(), &'static str> {
+        let mut sample = Self::default();
+        if row.index == index {
+            sample.add(row);
         } else {
-            self.missing_cost = true;
+            let pin = row.offered.get(index).ok_or("missing offered pin")?;
+            for other in history {
+                if other.policy == row.policy && other.offered.get(other.index) == Some(pin) {
+                    sample.add(other);
+                }
+            }
         }
+        if sample.samples == 0 || sample.incomplete { return Err("missing settled steps for a lead decision"); }
+        let rate = |value: u64| value * REPLAY_SCALE / sample.samples;
+        self.samples += REPLAY_SCALE;
+        self.finished += rate(sample.finished);
+        self.failed += rate(sample.failed);
+        self.reviews += rate(sample.reviews);
+        self.returned += rate(sample.returned);
+        let work = sample.steps.checked_mul(REPLAY_SCALE).ok_or("replay work overflow")? / sample.samples;
+        self.steps = self.steps.checked_add(work).ok_or("replay total overflow")?;
+        Ok(())
     }
 
     fn hard_regression(&self, before: &Self, percent: u128) -> bool {
@@ -67,10 +94,10 @@ impl Measures {
                 > u128::from(old) * u128::from(self.samples) * percent)
     }
 
-    fn meets_cost(&self, before: &Self, percent: u128) -> bool {
-        !self.missing_cost && !before.missing_cost && self.finished > 0 && before.finished > 0
-            && before.cost > 0 && u128::from(self.cost) * u128::from(before.finished) * 100
-                <= u128::from(before.cost) * u128::from(self.finished) * percent
+    fn meets_work(&self, before: &Self, percent: u128) -> bool {
+        !self.incomplete && !before.incomplete && self.finished > 0 && before.finished > 0
+            && before.steps > 0 && u128::from(self.steps) * u128::from(before.finished) * 100
+                <= u128::from(before.steps) * u128::from(self.finished) * percent
     }
 }
 
@@ -93,6 +120,11 @@ impl Default for Head {
 #[derive(Serialize, Deserialize)]
 struct Observation {
     table: String,
+    unit: WorkUnit,
+    steps: Option<u64>,
+    reviewed: bool,
+    policy: String,
+    offered: Vec<String>,
     index: usize,
     lifecycle: WorkstackLifecycle,
     returned: bool,
@@ -137,6 +169,7 @@ impl AgentController<'_> {
         }
         let goals: StepGoalsInput = parse(&record.value["goals"])?;
         goals.validate().map_err(RuntimeError::before_effect)?;
+        require_work_goal(&goals)?;
         if record.value["digest"] != recipes::digest(&goals)? {
             return Err(refused("choice goal content changed"));
         }
@@ -209,35 +242,51 @@ impl AgentController<'_> {
     pub(crate) async fn observe_lead_choice(&self, ctx: &BackendContext<'_>, scope: &StateScope, ws: &WorkstackRecord)
         -> Result<(), RuntimeError>
     {
-        if !ws.is_terminal() && ws.lifecycle != WorkstackLifecycle::NeedsReview { return Ok(()); }
-        let Some(recording) = ws.decision.as_ref().and_then(|d| d.lead_choice.as_ref()) else { return Ok(()); };
-        let (Some(table), Some(answer), Some(id)) = (&recording.table, recording.attempts.last(), &ws.lead_agent_id) else { return Ok(()); };
-        let Some(index) = recording.offered.iter().position(|agent| agent == id) else { return Ok(()); };
-        let key = format!("choice_recording:{}", sha256_hex(ws.workstack_id.as_bytes()));
+        if ws.workstack_id != ws.root_id || ws.depth != 0
+            || ws.requestor_principal_id != ctx.caller.principal_id || ws.requestor_session_id != ctx.caller.session_id
+        { return Ok(()); }
+        let Some(decision) = &ws.decision else { return Ok(()); };
+        let Some(recording) = &decision.lead_choice else { return Ok(()); };
+        let (Some(table), Some(answer), Some(id), Some(policy)) =
+            (&recording.table, recording.attempts.last(), &ws.lead_agent_id, &recording.policy_digest)
+        else { return Ok(()); };
+        if decision.chosen_agent_id != ws.lead_agent_id || answer.status != Some(0) || answer.outcome != "chosen" {
+            return Ok(());
+        }
+        let Some(index) = recording.offered.iter().position(|(agent, _)| agent == id) else { return Ok(()); };
+        let root = sha256_hex(ws.root_id.as_bytes());
+        let key = format!("{RECORDINGS}{root}");
         if self.choice_record(&key)?.is_some() { return Ok(()); }
+        let review = format!("lead_choice:review:{root}");
+        let reviewed = self.choice_record(&review)?.is_some();
+        if !ws.is_terminal() {
+            if ws.lifecycle == WorkstackLifecycle::NeedsReview && !reviewed {
+                self.choice_commit(ctx, vec![update(&review, None, &true)?])?;
+            }
+            return Ok(());
+        }
+        let steps = self.root_work_units(ctx, ws)?.filter(|n| *n > 0);
         let (mut head, revision) = self.head()?;
         let returned = ws.decision_history.iter().any(|d| d.chosen_agent_id != ws.lead_agent_id);
-        let observation = Observation { table: table.clone(), index, lifecycle: ws.lifecycle, returned,
-            digest: answer.digest.clone(), at: now_ms() };
+        let observation = Observation {
+            table: table.clone(), index, lifecycle: ws.lifecycle, returned, reviewed, steps,
+            unit: WorkUnit::SettledRootFenceStepV1, policy: policy.clone(),
+            offered: recording.offered.iter().map(recipes::digest).collect::<anyhow::Result<_>>()?,
+            digest: answer.digest.clone(), at: now_ms(),
+        };
         let mut updates = vec![update(&key, None, &observation)?];
         if head.digest != answer.digest { return self.choice_commit(ctx, updates); }
         let turn = match ws.lifecycle {
-            WorkstackLifecycle::Satisfied => Turn::Finished,
-            WorkstackLifecycle::NeedsReview => Turn::Review,
-            _ => Turn::Failed,
+            WorkstackLifecycle::Satisfied if steps.is_some() => Turn::Finished,
+            WorkstackLifecycle::Failed => Turn::Failed,
+            _ => Turn::Review,
         };
         if returned { head.progress.record(&head.digest, Turn::SentBack, observation.at); }
         head.progress.record(&head.digest, turn, observation.at);
         if head.previous.is_some() && head.observed.samples < improvement::WATCH_STEPS {
-            // No cost field on an operation receipt means no measured cost.
-            // A budget or a replay quote must never pass the live watch.
-            let measured = self.load_agent(scope, id)?.and_then(|agent| {
-                (agent.results.finished_requests > 0 && agent.results.average_cost_microunits > 0)
-                    .then_some(agent.results.average_cost_microunits)
-            });
-            head.observed.add(ws.lifecycle, returned, measured);
+            head.observed.add(&observation);
             if head.observed.samples == improvement::WATCH_STEPS && (head.observed.hard_regression(&head.expected, 105)
-                || !head.observed.meets_cost(&head.expected, 105)) {
+                || !head.observed.meets_work(&head.expected, 105)) {
                 self.restore_choice(ctx, &mut head, revision, "watch_regressed_or_unmeasured", updates)?;
                 return Ok(());
             }
@@ -256,6 +305,7 @@ impl AgentController<'_> {
     pub(crate) async fn set_lead_goals(&self, ctx: &BackendContext<'_>, scope: &StateScope, mut goals: StepGoalsInput)
         -> Result<BackendOutcome, RuntimeError>
     {
+        require_work_goal(&goals)?;
         if goals.public_cases.is_empty() || goals.hidden_cases.is_empty() || goals.limits.max_input_bytes < (FACTS + CANDIDATES) as u32 {
             return Err(refused("lead choice needs nonempty owner public and hidden cases and room for both inputs"));
         }
@@ -313,18 +363,28 @@ impl AgentController<'_> {
         if inference.profile.provider_reference != "xai.grok_47" || inference.profile.model != "grok-4.7" {
             return Err(RuntimeError::denied("lead improvement requires the approved subscription"));
         }
-        if !workstack.intent.read_only || inference.spend_quote_microunits > workstack.budget.max_cost_microunits {
+        workstack.budget.validate(now_ms()).map_err(RuntimeError::before_effect)?;
+        if !binding.role.disclose_result || !workstack.intent.read_only
+            || inference.spend_quote_microunits > workstack.budget.max_cost_microunits
+            || inference.token_quote > workstack.budget.max_output_tokens {
             return Err(RuntimeError::review("read-only improvement budget unavailable"));
         }
         binding.role.permits_intent(&ctx.caller.principal_id, &workstack.intent, now_ms())
             .map_err(RuntimeError::before_effect)?;
-        let recordings = self.recordings()?;
-        if recordings.len() < improvement::MIN_REPLAY as usize { return Ok(()); }
+        let recordings = self.recordings(&head.digest)?;
+        if recordings.len() < improvement::MIN_REPLAY as usize || recordings.iter().any(|r| r.steps.is_none()) {
+            return Ok(());
+        }
+        // Keep private matching pins out of the improvement model's input.
+        let examples = recordings.iter().map(|r| json!({
+            "table":r.table, "chosen_index":r.index, "outcome":r.lifecycle, "returned":r.returned,
+            "reviewed":r.reviewed, "unit":r.unit, "steps":r.steps,
+        })).collect::<Vec<_>>();
         let prompt = json!({
             "task": "Improve the isolated x86-64 lead routine. Return one fenced block of hex bytes only. Inputs and outputs are packed z<length>;offset:hex. No calls, no state, no permission decisions.",
             "abi": CONTRACT, "source": self.choice_source(&head.digest)?,
             "why": head.progress.due, "intent": goals.intent, "measures": goals.measures,
-            "public_cases": goals.public_cases, "choices": recordings,
+            "public_cases": goals.public_cases, "choices": examples,
         }).to_string();
         if prompt.len() as u64 > workstack.budget.max_context_bytes - workstack.budget.reserved_output_bytes - workstack.budget.reserved_tool_bytes {
             return Err(RuntimeError::review("lead improvement context exceeds budget"));
@@ -413,8 +473,9 @@ impl AgentController<'_> {
                 step_number += 1;
                 name = next;
             }
-            let observations = self.recordings().map_err(|_| "recordings unavailable")?;
+            let observations = self.recordings(&head.digest).map_err(|_| "recordings unavailable or wrong units")?;
             if observations.len() < improvement::MIN_REPLAY as usize { return Err("insufficient recordings"); }
+            if observations.iter().any(|r| r.steps.is_none_or(|n| n == 0)) { return Err("incomplete settled root work"); }
             let current = self.choice_source(&head.digest).map_err(|_| "current version unavailable")?;
             runtime_step::verify_leaf_contract(&current, CONTRACT).await.map_err(|_| "current contract refused")?;
             let mut baseline = Measures::default();
@@ -427,10 +488,11 @@ impl AgentController<'_> {
                     let (status, output) = invoke(source, pin, &table, timeout).await.map_err(|_| "replay launch failed")?;
                     let index = table.admit(status, &output, pin == DIGEST).map_err(|_| "refused replay answer")?
                         .ok_or("replay lost a request")?;
-                    totals.estimate(observed, &table, index)?;
+                    if pin == &head.digest && index != observed.index { return Err("historical selection changed"); }
+                    totals.estimate(observed, index, &observations)?;
                 }
             }
-            advance!("both versions replayed; alternatives are estimates", "buffer_gate");
+            advance!("settled root fence steps replayed; alternatives estimated from matched outcomes", "buffer_gate");
             let mut seeded = Table::unpack(&observations[0].table).map_err(|_| "invalid recorded table")?;
             let mut seed = 0x9e3779b97f4a7c15u64;
             for byte in &mut seeded.0[FACTS + 512..] {
@@ -451,13 +513,13 @@ impl AgentController<'_> {
                 return Err("required solver unavailable; proof not run");
             }
             advance!("proof not requested; not run", "compare");
-            if challenger.hard_regression(&baseline, 100) || !challenger.meets_cost(&baseline, 98) {
-                return Err("hard regression or less than 2% cost improvement");
+            if challenger.hard_regression(&baseline, 100) || !challenger.meets_work(&baseline, 98) {
+                return Err("hard regression or less than 2% improvement in settled steps per finish");
             }
             Ok(challenger)
         }.await;
         let passed = result.is_ok();
-        let detail = result.as_ref().err().copied().unwrap_or("estimated cost per finish improved by at least 2%");
+        let detail = result.as_ref().err().copied().unwrap_or("estimated settled root steps per finish improved by at least 2%");
         let last = GateStepResult { step: step_number, name: name.into(), passed, detail: detail.into(),
             digests: vec![head.digest.clone(), candidate.clone()] };
         steps.push(last.clone());
@@ -468,7 +530,10 @@ impl AgentController<'_> {
             reason: (!passed).then(|| detail.to_owned()),
         };
         let mut updates = Vec::new();
-        let entry = json!({"agent_id": KEEPER, "run_id": ctx.operation_id.to_string(), "gate": gate, "submit": submit});
+        let entry = json!({"agent_id": KEEPER, "run_id": ctx.operation_id.to_string(), "gate": gate, "submit": submit,
+            "objective": goal_revision.map(|_| "work_per_finished_request"), "unit": WorkUnit::SettledRootFenceStepV1,
+            "source": "terminal_owner_workstack_turn_fence", "goal_revision": goal_revision,
+            "replay_scale": REPLAY_SCALE, "estimate": result.as_ref().ok()});
         if let Ok(expected) = result {
             if submit {
                 if self.choice_record(GOALS)?.map(|r| r.revision) != goal_revision {
@@ -490,13 +555,16 @@ impl AgentController<'_> {
         Ok(outcome(ctx, serde_json::to_value(gate)?))
     }
 
-    fn recordings(&self) -> Result<Vec<Observation>, RuntimeError> {
+    fn recordings(&self, digest: &str) -> Result<Vec<Observation>, RuntimeError> {
         let mut after = None;
         let mut observations = Vec::new();
         loop {
-            let page = self.core().agent_shared_list("choice_recording:", after.as_deref(), 256)
+            let page = self.core().agent_shared_list(RECORDINGS, after.as_deref(), 256)
                 .map_err(RuntimeError::before_effect)?;
-            for (_, record) in &page { observations.push(parse::<Observation>(&record.value)?); }
+            for (_, record) in &page {
+                let row = parse::<Observation>(&record.value)?;
+                if row.digest == digest { observations.push(row); }
+            }
             observations.sort_by_key(|r| std::cmp::Reverse(r.at));
             observations.truncate(improvement::RECORDINGS as usize);
             if page.len() < 256 { return Ok(observations); }

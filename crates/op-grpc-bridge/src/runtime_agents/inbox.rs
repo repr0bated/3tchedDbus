@@ -236,6 +236,63 @@ impl AgentController<'_> {
         Ok(())
     }
 
+    /// One unit is one committed controller transition (including a fenced
+    /// study) on this workstack. All participants use this same turn fence.
+    /// Reservations establish completeness only; they never supply the unit.
+    /// A workflow has its own execution graph and cannot be measured here.
+    pub(super) fn root_work_units(&self, ctx: &BackendContext<'_>, ws: &WorkstackRecord) -> Result<Option<u64>, RuntimeError> {
+        if ws.workstack_id != ws.root_id || ws.lead_agent_id.is_none() || ws.depth != 0
+            || ws.requestor_principal_id != ctx.caller.principal_id || ws.requestor_session_id != ctx.caller.session_id
+            || !ws.workflow_refs.is_empty() || ws.evidence.is_empty()
+            || ws.ask_refs.len() != ws.agents_asked.len()
+            || ws.ask_refs.len() + 1 != usize::from(ws.expansion_count)
+            || ws.evidence.iter().any(|e| e.digest.is_none() || e.reference.is_empty())
+        {
+            return Ok(None);
+        }
+        match ws.lifecycle {
+            WorkstackLifecycle::Satisfied if ws.result.is_some() && ws.evidence.iter().all(|e| e.satisfied) => {}
+            WorkstackLifecycle::Failed if ws.evidence.iter().any(|e| !e.satisfied) => {}
+            _ => return Ok(None),
+        }
+        let scope = private_scope(ctx);
+        let Some((current, _)) = self.load_workstack(&scope, &ws.workstack_id)? else { return Ok(None) };
+        if current.revision != ws.revision || current.lifecycle != ws.lifecycle || current.lead_agent_id != ws.lead_agent_id {
+            return Ok(None);
+        }
+        let (fence, revision) = TurnFence::load(ctx, ws)?;
+        if revision.is_none() || fence.in_flight || fence.steps == 0
+            || fence.steps > ws.budget.max_transitions.min(MAX_STEPS_PER_REQUEST)
+            || fence.calls > ws.budget.max_tool_calls || fence.deadline != ws.budget.deadline_unix_ms
+        {
+            return Ok(None);
+        }
+        // Unanswered fan-out (including early quorum) is incomplete. A
+        // participant without a settled, attributed reply is not a cheap win.
+        for (reference, id) in ws.ask_refs.iter().zip(&ws.agents_asked) {
+            let Some(child) = self.message_by_id(&scope, reference) else { return Ok(None) };
+            if !child.read || child.agent_id != *id || child.kind != AgentMessageKind::Request
+                || child.root_id.as_ref() != Some(&ws.root_id) || child.workstack_id.as_ref() != Some(&ws.workstack_id)
+                || !ws.replies.iter().any(|reply| reply.agent_id == *id)
+            {
+                return Ok(None);
+            }
+        }
+        let Some(view) = self.runtime.chat().episode_store()
+            .get_orchestration_budget(&Self::orchestration_scope(ctx.caller), &ws.root_id)?
+        else { return Ok(None) };
+        let Some(domain) = view.per_domain.get(AGENT_DOMAIN) else { return Ok(None) };
+        // The root itself is the first expansion. Each expansion reserves
+        // one ask plus one task, irrespective of how many steps it performs.
+        let count = u32::from(ws.expansion_count);
+        if view.root_id != ws.root_id || view.reserved_asks_tasks_nodes != 0 || view.per_domain.len() != 1
+            || domain.reserved != 0 || domain.nodes != 0 || domain.asks != count || domain.tasks != count
+            || domain.committed != count * 2 || view.total_asks_tasks_nodes != domain.committed
+        {
+            return Ok(None);
+        }
+        Ok(Some(u64::from(fence.steps)))
+    }
     pub(super) async fn report_child(&self, ctx: &BackendContext<'_>, id: &str) -> Result<(), RuntimeError> {
         let Some((ws, _)) = self.load_workstack(&private_scope(ctx), id)? else { return Ok(()) };
         // A fast workflow may publish its wake before its start receipt has

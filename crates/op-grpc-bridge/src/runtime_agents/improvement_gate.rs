@@ -1,6 +1,7 @@
 //! A6. Only the controller owns the pins, measured outcomes and acceptance
 //! decision. The builder receives a bounded, read-only proposal prompt.
 use super::*;
+use op_agents::improvement::{MeasuredWork, WorkUnit, work_objective};
 use serde::{Deserialize, Serialize};
 
 const BASE: &str = "base_step:current";
@@ -31,27 +32,40 @@ struct Recording {
     digest: String,
     input: String,
     turn: Option<Turn>,
-    cost: Option<u64>,
+    work: Option<MeasuredWork>,
 }
 
 #[derive(Default)]
 struct History {
     rows: Vec<Recording>,
     stale: usize,
+    mixed: bool,
+}
+
+fn work_unit(id: &str) -> WorkUnit {
+    if id == SEARCH { WorkUnit::SearchWork } else { WorkUnit::SettledRootSteps }
 }
 
 impl History {
     fn measured(&self) -> usize {
-        self.rows.iter().filter(|row| row.turn.is_some() && row.cost.is_some()).count()
+        self.rows.iter().filter(|row| row.turn.is_some() && row.work.is_some()).count()
+    }
+
+    fn unmetered(&self) -> usize {
+        self.rows.iter().filter(|row|
+            matches!(row.turn, Some(Turn::Finished | Turn::Failed)) && row.work.is_none()
+        ).count()
     }
 
     fn missing(&self) -> Option<&'static str> {
-        if self.measured() >= improvement::MIN_REPLAY as usize {
+        if self.mixed {
+            Some("unknown or mixed units in measured history")
+        } else if self.unmetered() != 0 {
+            Some("terminal outcomes lack attributable settled work")
+        } else if self.measured() >= improvement::MIN_REPLAY as usize {
             None
         } else if self.rows.is_empty() && self.stale != 0 {
             Some("recordings belong to another version")
-        } else if self.rows.iter().any(|row| row.turn.is_some() && row.cost.is_none()) {
-            Some("recorded outcomes lack attributable cost")
         } else if self.rows.iter().any(|row| row.turn.is_none()) {
             Some("insufficient completed outcomes for this version")
         } else {
@@ -210,7 +224,7 @@ impl AgentController<'_> {
             raw.extend_from_slice(&input.facts);
             let row = Recording {
                 sequence, digest: self.step_binding(id)?.pin.digest,
-                input: improvement::pack(&raw), turn: None, cost: None,
+                input: improvement::pack(&raw), turn: None, work: None,
             };
             self.commit_steps(ctx, vec![update(key, existing.map(|r| r.revision), &row)?])
         };
@@ -226,6 +240,7 @@ impl AgentController<'_> {
             let row: Recording = serde_json::from_value(record.value)?;
             if key != recording_key(id, row.sequence) { continue; }
             if row.digest == version {
+                history.mixed |= row.work.is_some_and(|work| work.count == 0 || work.unit != work_unit(id));
                 history.rows.push(row);
             } else {
                 history.stale += 1;
@@ -244,9 +259,9 @@ impl AgentController<'_> {
             "status": "not_eligible", "agent_id": id, "digest": version, "reason": reason,
             "current_records": history.rows.len(), "other_version_records": history.stale,
             "unknown_outcomes": history.rows.iter().filter(|row| row.turn.is_none()).count(),
-            "missing_cost": history.rows.iter().filter(|row| row.turn.is_some() && row.cost.is_none()).count(),
+            "unmetered_terminal": history.unmetered(), "mixed_units": history.mixed,
             "measured": history.measured(), "minimum": improvement::MIN_REPLAY,
-            "objective": if id == SEARCH { "work_per_finished_request" } else { "cost_per_finished_request" },
+            "supported_objective": "work_per_finished_request", "work_unit": work_unit(id),
             "provider_called": false,
         });
         if record.as_ref().is_some_and(|r| r.value["decision"] == decision) { return Ok(None); }
@@ -259,14 +274,30 @@ impl AgentController<'_> {
         self.count_turn(ctx, id, version, turn, None, None)
     }
 
-    pub(super) fn record_step_outcome(
-        &self, ctx: &BackendContext<'_>, id: &str, sequence: u64, version: &str, turn: Turn, cost: Option<u64>,
+    /// The settled fence total is charged once, on its terminal outcome.
+    /// No intermediate turn, delegated request, or child gets that total.
+    pub(super) fn record_root_outcome(
+        &self, ctx: &BackendContext<'_>, id: &str, sequence: u64, version: &str, turn: Turn, ws: &WorkstackRecord,
     ) -> Result<(), RuntimeError> {
-        self.count_turn(ctx, id, version, turn, Some(sequence), cost)
+        let work = if id != SEARCH && matches!(turn, Turn::Finished | Turn::Failed)
+            && ws.lead_agent_id.as_deref() == Some(id)
+        {
+            self.root_work_units(ctx, ws)?.filter(|n| *n != 0)
+                .map(|count| MeasuredWork { unit: WorkUnit::SettledRootSteps, count })
+        } else { None };
+        self.count_turn(ctx, id, version, turn, Some(sequence), work)
+    }
+
+    pub(super) fn record_step_outcome(
+        &self, ctx: &BackendContext<'_>, id: &str, sequence: u64, version: &str, turn: Turn, units: Option<u64>,
+    ) -> Result<(), RuntimeError> {
+        if id != SEARCH { return Err(refused("only Search supplies measured source work")); }
+        let work = units.filter(|n| *n != 0).map(|count| MeasuredWork { unit: WorkUnit::SearchWork, count });
+        self.count_turn(ctx, id, version, turn, Some(sequence), work)
     }
 
     fn count_turn(
-        &self, ctx: &BackendContext<'_>, id: &str, version: &str, turn: Turn, sequence: Option<u64>, cost: Option<u64>,
+        &self, ctx: &BackendContext<'_>, id: &str, version: &str, turn: Turn, sequence: Option<u64>, work: Option<MeasuredWork>,
     ) -> Result<(), RuntimeError> {
         let binding = self.step_binding(id)?;
         // A delayed completion from a previous version cannot advance or
@@ -280,7 +311,7 @@ impl AgentController<'_> {
                 if row.sequence == sequence && row.digest == version {
                     if row.turn.is_some() { return Ok(()); }
                     row.turn = Some(turn);
-                    row.cost = cost;
+                    row.work = work;
                     updates.push(update(key, Some(record.revision), &row)?);
                 }
             }
@@ -290,7 +321,9 @@ impl AgentController<'_> {
             progress.lifetime = parse(&agent.value["results"])?;
         }
         let watching = progress.watch_estimate.is_some();
-        let reason = progress.record_measured(version, turn, now_ms(), cost, id == SEARCH);
+        // A missing or overwritten recording cannot establish attribution.
+        let measured = work.filter(|_| !updates.is_empty());
+        let reason = progress.record_measured(version, turn, now_ms(), measured, id == SEARCH);
         progress.lifetime.validate().map_err(RuntimeError::before_effect)?;
         if watching && let Some(reason) = reason {
             self.restore_updates(ctx, id, binding, &mut progress, &reason, &mut updates)?;
@@ -372,11 +405,6 @@ impl AgentController<'_> {
 }
 
 fn check_cases(goals: &StepGoalsInput) -> Result<(), RuntimeError> {
-    if goals.agent_id.as_deref() == Some(SEARCH)
-        && !goals.measures.iter().any(|m| m == "work_per_finished_request")
-    {
-        return Err(refused("Search has measured work, not monetary charges; the owner must explicitly select work_per_finished_request"));
-    }
     if goals.limits.max_input_bytes < INPUT_BYTES as u32 {
         return Err(refused("step input limit cannot accommodate the five-buffer ABI"));
     }
@@ -470,9 +498,6 @@ impl AgentController<'_> {
         {
             return Err(denied());
         }
-        if id == SEARCH && !goals.measures.iter().any(|m| m == "work_per_finished_request") {
-            return Err(denied());
-        }
         Ok(Goals { value: goals, revision: record.revision, owner: owner.to_owned(), digest: fingerprint })
     }
 
@@ -513,8 +538,15 @@ impl AgentController<'_> {
             return Err(RuntimeError::review("no eligible read-only improvement is due"));
         }
         let history = self.step_recordings(id, &binding.pin.digest)?;
+        if !work_objective(&goals.measures) {
+            return self.not_eligible(ctx, id, &binding.pin.digest, &history,
+                "no unambiguous owner selection of work_per_finished_request; no monetary metering");
+        }
         if let Some(reason) = history.missing() {
             return self.not_eligible(ctx, id, &binding.pin.digest, &history, reason);
+        }
+        if goals.limits.max_spend_microunits == 0 || goals.limits.max_attempts_per_day == 0 {
+            return self.not_eligible(ctx, id, &binding.pin.digest, &history, "no improvement budget");
         }
         let current = runtime_step::load_admitted_step(self.runtime, &binding.pin.digest)?;
         let role = CanonicalExecutorRole::Builder;
@@ -536,13 +568,15 @@ impl AgentController<'_> {
         // workstack material as a substitute for recorded step evidence.
         let failures: Vec<_> = history.rows.iter().rev()
             .filter(|r| !matches!(r.turn, None | Some(Turn::Finished | Turn::Open { past_deadline: false })))
-            .take(8).map(|r| json!({"input": r.input, "outcome": r.turn, "cost": r.cost})).collect();
+            .take(8).map(|r| json!({"input": r.input, "outcome": r.turn, "work": r.work})).collect();
         let last = self.step_record(&format!("step_gate:{id}"))?;
         let prompt = json!({
             "task": "Improve this isolated x86-64 Zerolang step. rdi=out_state, rsi=out_actions, rdx=state, rcx=message, r8=facts, eax=status. No system calls, only the contract buffers. Inputs and outputs are packed z<length>;offset:hex. Reply with the complete routine in one fenced hex block.",
             "why_now": progress.due, "contract": runtime_step::STEP_CONTRACT,
             "intent": goals.intent, "measures": goals.measures, "public_cases": goals.public_cases,
             "recorded_failures": failures, "measured_results": progress.results,
+            "work_unit": work_unit(id), "committed_work": progress.committed_work,
+            "measured_finishes": progress.measured_finishes,
             "previous_gate": last.as_ref().map(|r| &r.value["steps_run"]),
             "sequence_observations": if id == SEARCH { None } else { self.sequence_observations(ctx, agent, workstack)? },
             "current_routine": current.source_hex,
@@ -643,7 +677,7 @@ struct Observed {
     baseline: Decision,
     proposed: Decision,
     turn: Turn,
-    cost: u64,
+    work: u64,
 }
 
 struct Gate<'a> {
@@ -745,14 +779,16 @@ impl Gate<'_> {
             {
                 return Err(Refusal::invalid("candidate lost a recorded request"));
             }
-            if let (Some(turn), Some(cost)) = (row.turn, row.cost) {
-                samples.push(Observed { baseline, proposed, turn, cost });
+            if let (Some(turn), Some(work)) = (row.turn, row.work) {
+                samples.push(Observed { baseline, proposed, turn, work: work.count });
+            } else if baseline != proposed {
+                return Err(Refusal::unavailable("changed decision has no attributable settled work"));
             }
         }
         let mut candidate = ReplayScore::default();
         let mut previous = ReplayScore::default();
         for row in &samples {
-            let actual = (row.turn, row.cost);
+            let actual = (row.turn, row.work);
             previous.estimate(std::iter::once(actual)).map_err(Refusal::unavailable)?;
             if row.baseline == row.proposed {
                 candidate.estimate(std::iter::once(actual)).map_err(Refusal::unavailable)?;
@@ -761,7 +797,7 @@ impl Gate<'_> {
                 if row.turn == Turn::Finished && matches.clone().any(|r| r.turn != Turn::Finished) {
                     return Err(Refusal::invalid("changed decision could lose a finished request"));
                 }
-                candidate.estimate(matches.map(|other| (other.turn, other.cost)))
+                candidate.estimate(matches.map(|other| (other.turn, other.work)))
                     .map_err(Refusal::unavailable)?;
             }
         }
@@ -811,12 +847,8 @@ impl Gate<'_> {
         for measure in &goals.measures {
             let lower = measure.to_ascii_lowercase();
             if !lower.contains("coverage") { continue; }
-            let threshold = lower.split_once(">=").and_then(|(unit, bound)| match unit.trim() {
-                "coverage_hits" => bound.trim().parse::<usize>().ok().filter(|n| *n > 0),
-                "coverage" => bound.trim().strip_suffix('%')?.trim().parse::<usize>().ok()
-                    .filter(|n| (1..=100).contains(n)).map(|n| (total * n).div_ceil(100)),
-                _ => None,
-            }).ok_or_else(|| Refusal::unavailable("coverage requires coverage >= N% or coverage_hits >= N"))?;
+            let threshold = improvement::coverage_threshold(&lower, total)
+                .ok_or_else(|| Refusal::unavailable("coverage requires coverage >= N% or coverage_hits >= N"))?;
             if hits.len() < threshold {
                 return Err(Refusal::invalid(format!("{coverage}; owner requires {threshold}")));
             }
@@ -829,7 +861,7 @@ impl Gate<'_> {
         let proof = goals.measures.iter().chain(std::iter::once(&goals.intent)).any(|s| {
             let lower = s.to_ascii_lowercase();
             lower.split(|c: char| !c.is_ascii_alphanumeric())
-                .any(|word| matches!(word, "property" | "proof" | "prove" | "smt" | "solver"))
+                .any(|word| matches!(word, "property" | "properties" | "proof" | "proofs" | "prove" | "smt" | "solver"))
         });
         if proof { return Err(Refusal::unavailable("proof not run: no pinned solver")); }
         stage(steps, true, "no property requested; proof not run");
@@ -891,6 +923,9 @@ impl AgentController<'_> {
             return Err(Refusal::unavailable("step is held, unavailable or still being watched"));
         }
         let goals = self.approved_goals(id).map_err(|_| Refusal::unavailable("owner goals or proof unavailable"))?;
+        if !work_objective(&goals.value.measures) {
+            return Err(Refusal::unavailable("owner objective unsupported, mixed or unmetered"));
+        }
         if reserved.is_none() {
             *charges = self.attempt_updates(id, &goals.value.limits, 0)
                 .map_err(|_| Refusal::unavailable("improvement budget or daily attempt limit reached"))?;
@@ -998,7 +1033,7 @@ impl AgentController<'_> {
                 let own = if approved.is_some() { Some(self.approved_goals(&id).ok()?) } else { None };
                 let rules = own.as_ref().map_or(goals, |g| &g.value);
                 if own.is_some() {
-                    if u64::from(rules.limits.timeout_ms) < gate.timeout
+                    if !work_objective(&rules.measures) || u64::from(rules.limits.timeout_ms) < gate.timeout
                         || input.source_hex.len() > rules.limits.max_input_bytes as usize
                     {
                         return None;
@@ -1076,7 +1111,8 @@ impl AgentController<'_> {
                 "agent_id": id, "digest": version, "source_hex": input.source_hex, "gate_passed": true,
                 "form_version": step::STEP_FORM_VERSION, "run_id": ctx.operation_id,
                 "gate_steps_run": output.steps_run, "replaced": previous, "created_at_unix_ms": now_ms(),
-                "replay": {"estimate": true, "score": promotion.score},
+                "replay": {"estimate": true, "score": promotion.score,
+                    "objective": "work_per_finished_request", "work_unit": work_unit(id)},
                 "base_promoted": shared, "base_replay": promotion.base.filter(|_| shared).map(|b| b.steps),
             }))?);
         } else {

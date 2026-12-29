@@ -23,6 +23,48 @@ pub const MIN_STEPS: u64 = 10;
 pub const RECORDINGS: u64 = 16;
 pub const MIN_REPLAY: u64 = 5;
 
+/// Work and money are distinct objectives. The gate never translates a
+/// token quote, elapsed time or a work counter into a monetary charge.
+pub fn work_objective(measures: &[String]) -> bool {
+    let mut selected = false;
+    for measure in measures {
+        match measure.as_str() {
+            "work_per_finished_request" if !selected => selected = true,
+            "failed_requests" | "finished_requests" | "reviews_asked" | "replies_sent_back"
+            | "open_past_deadline" | "refused_answers" | "choices_sent_back" | "proof" => {}
+            other if coverage_threshold(other, 100).is_some() => {}
+            _ => return false,
+        }
+    }
+    selected
+}
+
+pub fn coverage_threshold(measure: &str, instructions: usize) -> Option<usize> {
+    let (unit, bound) = measure.split_once(">=")?;
+    match unit.trim() {
+        "coverage_hits" => bound.trim().parse::<usize>().ok().filter(|n| *n > 0),
+        "coverage" => {
+            let percent = bound.trim().strip_suffix('%')?.trim().parse::<usize>().ok()?;
+            if !(1..=100).contains(&percent) { return None; }
+            Some(instructions.checked_mul(percent)?.div_ceil(100))
+        }
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkUnit {
+    SettledRootSteps,
+    SearchWork,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeasuredWork {
+    pub unit: WorkUnit,
+    pub count: u64,
+}
+
 /// Hex with runs of zeros left out: `z<length>;offset:hex;offset:hex…`. A step's
 /// buffers are nearly all zeros, and one written out exceeds a core record.
 pub fn pack(bytes: &[u8]) -> String {
@@ -114,7 +156,7 @@ pub struct ReplayScore {
     pub overdue: u64,
     /// Requests finished with evidence, in millionths.
     pub advanced: u64,
-    /// Sum of recorded costs, in millionths of the recording's cost unit.
+    /// Sum of recorded work in millionths of a single, tagged work unit.
     pub work: u64,
 }
 
@@ -123,20 +165,20 @@ impl ReplayScore {
     /// observations are unknown, not zero-cost failures or successes.
     pub fn estimate(&mut self, observations: impl Iterator<Item = (Turn, u64)>) -> Result<(), String> {
         let mut sample = MeasuredResults::default();
-        let mut cost = 0u128;
+        let mut total_work = 0u128;
         let mut n = 0u64;
-        for (turn, charge) in observations {
+        for (turn, units) in observations {
             count(&mut sample, turn, 0);
-            cost += u128::from(charge);
+            total_work += u128::from(units);
             n += 1;
         }
         if n == 0 {
             return Err("no measured outcome for the changed decision".into());
         }
         let mean = |amount: u64| amount * SCALE / n;
-        let work = u64::try_from(cost * u128::from(SCALE) / u128::from(n))
-            .map_err(|_| "recorded cost exceeds replay range")?;
-        self.work = self.work.checked_add(work).ok_or("replay cost overflow")?;
+        let work = u64::try_from(total_work * u128::from(SCALE) / u128::from(n))
+            .map_err(|_| "recorded work exceeds replay range")?;
+        self.work = self.work.checked_add(work).ok_or("replay work overflow")?;
         self.steps += 1;
         self.refused += mean(sample.refused_answers);
         self.reviews += mean(sample.reviews_asked);
@@ -188,9 +230,9 @@ pub fn compare(candidate: &ReplayScore, current: &ReplayScore) -> Result<String,
         && u128::from(candidate.work) * u128::from(current.advanced) * 100
             <= u128::from(current.work) * u128::from(candidate.advanced) * 98;
     if better && (current.work != 0 || current.advanced == 0) {
-        Ok(format!("estimated cost per finished request improved on {} measured steps", current.steps))
+        Ok(format!("estimated work per finished request improved on {} measured outcomes", current.steps))
     } else {
-        Err("estimated cost per finished request did not improve by 2%".into())
+        Err("estimated work per finished request did not improve by 2%".into())
     }
 }
 
@@ -300,7 +342,11 @@ pub struct StepProgress {
     #[serde(default)]
     pub cost_samples: u64,
     #[serde(default)]
-    pub total_cost: u64,
+    pub work_samples: u64,
+    #[serde(default)]
+    pub committed_work: u64,
+    #[serde(default)]
+    pub measured_finishes: u64,
     #[serde(default)]
     pub lifetime: MeasuredResults,
 }
@@ -311,7 +357,9 @@ impl StepProgress {
             self.previous = std::mem::take(&mut self.results);
             self.digest = digest.to_owned();
             self.cost_samples = 0;
-            self.total_cost = 0;
+            self.work_samples = 0;
+            self.committed_work = 0;
+            self.measured_finishes = 0;
             self.watch_estimate = None;
             // Blocks of two versions say nothing about one.
             self.block = MeasuredResults::default();
@@ -341,7 +389,7 @@ impl StepProgress {
         digest: &str,
         turn: Turn,
         now_unix_ms: i64,
-        cost: Option<u64>,
+        work: Option<MeasuredWork>,
         search: bool,
     ) -> Option<String> {
         self.follow(digest);
@@ -355,12 +403,11 @@ impl StepProgress {
         if !search && turn == Turn::SentBack {
             return None;
         }
-        if let Some(cost) = cost {
-            self.cost_samples = self.cost_samples.saturating_add(1);
-            self.total_cost = self.total_cost.saturating_add(cost);
-            if !search {
-                self.results.average_cost_microunits = self.total_cost / self.cost_samples;
-                self.lifetime.average_cost_microunits = self.results.average_cost_microunits;
+        if let Some(work) = work {
+            self.work_samples = self.work_samples.saturating_add(1);
+            self.committed_work = self.committed_work.saturating_add(work.count);
+            if turn == Turn::Finished {
+                self.measured_finishes = self.measured_finishes.saturating_add(1);
             }
         }
         self.steps_since_attempt = self.steps_since_attempt.saturating_add(1);
@@ -402,13 +449,19 @@ impl StepProgress {
             if self.results.finished_requests == 0 && predicted.advanced != 0 {
                 return Some("no finished request during watch".into());
             }
-            if self.cost_samples != WATCH_STEPS {
-                return Some("watch ended without complete measured costs".into());
-            }
-            if u128::from(self.total_cost) * u128::from(predicted.advanced) * 100
-                    > u128::from(predicted.work) * u128::from(self.results.finished_requests) * 105
+            // Intermediate turns are not completed roots. Count their work
+            // only in the settled root total and never use an unmeasured
+            // finish in the denominator.
+            if self.work_samples < MIN_REPLAY
+                || self.measured_finishes != self.results.finished_requests
+                || self.work_samples < self.results.finished_requests.saturating_add(self.results.failed_requests)
             {
-                return Some("cost per finished request exceeded replay estimate".into());
+                return Some("watch ended without enough settled work measurements".into());
+            }
+            if u128::from(self.committed_work) * u128::from(predicted.advanced) * 100
+                > u128::from(predicted.work) * u128::from(self.measured_finishes) * 105
+            {
+                return Some("work per finished request exceeded replay estimate".into());
             }
         }
         let baseline = estimate.map(ReplayScore::measures);

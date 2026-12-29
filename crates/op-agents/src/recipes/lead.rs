@@ -198,10 +198,6 @@ impl Table {
         &self.0[FACTS + index * ROW..FACTS + (index + 1) * ROW]
     }
 
-    pub fn quote(&self, index: usize) -> u64 {
-        u64::from_le_bytes(self.row(index)[48..56].try_into().expect("fixed cost field"))
-    }
-
     /// Check the response against hard limits, not against an ID selected by
     /// Rust. New gated versions may rank differently within those limits.
     pub fn admit(&self, status: u64, out: &[u8], base: bool) -> Result<Option<usize>> {
@@ -218,8 +214,8 @@ impl Table {
         ensure!(status == 0 && (1..=count).contains(&handle), "unoffered handle");
         let selected = handle - 1;
         let mut scores = [0; 3];
-        let mut best = 0;
-        let mut next = 0;
+        let mut best = 0u32;
+        let mut next = 0u32;
         for (i, score) in scores.iter_mut().take(count).enumerate() {
             ensure!(word(self.row(i), 0) as usize == i + 1, "invalid table handle");
             let mut total = 0u64;

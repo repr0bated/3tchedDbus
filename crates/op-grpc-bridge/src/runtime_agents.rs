@@ -2592,7 +2592,7 @@ impl<'a> AgentController<'a> {
             },
         };
         // The step is committed; a lost count must not report it as not run.
-        if let Err(error) = self.record_step_outcome(ctx, &agent.agent_id, agent.revision, &step_digest, turn, None) {
+        if let Err(error) = self.record_root_outcome(ctx, &agent.agent_id, agent.revision, &step_digest, turn, &updated_workstack) {
             tracing::warn!(agent_id = %agent.agent_id, %error, "agent turn was not counted");
         }
         // Asking a person about a reply means the reply was not good enough.
