@@ -809,6 +809,9 @@ impl PersistentCore {
             "2752cc8688786011773cafa1e1d799a209bed8afc1b562f3a05fe4b89a8d7013";
         const DELEGATION_PROVIDERS_CONTRACT: &str =
             "abdaf288a7d03318df81847bd1e84cd18773ad979f205d0d7094e1f9708dd63b";
+        // Only the role selector narrowed. Retired bindings cannot dispatch.
+        const DELEGATION_ROLES_CONTRACT: &str =
+            "e85e3e4271d08cf26a09b0e16b56311e4269f08f15be0cda8b5a6f403da5fa16";
         const JEV_TEXT_CONTRACT: &str =
             "2a74980629e6c3efdc7743535193e359144805315021ebe38e388912d3934c4a";
         const JEV_CANVAS_CONTRACT: &str =
@@ -920,6 +923,11 @@ impl PersistentCore {
                     && plugin_id == "chat_sdk"
                     && contract == CHAT_SDK_SHARED_LINK_CONTRACT
                     && matches!(expected, CHAT_SDK_CANVAS_CONTRACT | CHAT_SDK_CANVAS_BLOB))
+                || (persisted_projection
+                    && plugin_id == "execution_delegation"
+                    && contract == DELEGATION_ROLES_CONTRACT
+                    && matches!(expected, DELEGATION_PROVIDERS_CONTRACT
+                        | "9341e1d7a7cb403e7c7308af28c397c9f33eadd60908e3a8a177220d1cfc1c14"))
                 || (persisted_projection
                     && plugin_id == "execution_delegation"
                     && contract == DELEGATION_PROVIDERS_CONTRACT

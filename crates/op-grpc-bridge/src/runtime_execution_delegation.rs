@@ -73,7 +73,78 @@ fn validate_operation(runtime: &Runtime, operation: &OperationBinding) -> Result
     Ok(())
 }
 
+/// An operation must be both allowed for this role and pinned to the live
+/// catalog. An agent label or a broader grant on the worker cannot add one.
+fn validate_role_operations(
+    kind: CanonicalExecutorRole,
+    role: &ExecutorDelegationRole,
+    now: i64,
+) -> Result<(), RuntimeError> {
+    role.validate(now).map_err(RuntimeError::before_effect)?;
+    if !(1..=256).contains(&role.resource_prefixes.len())
+        || !(1..=64).contains(&role.operations.len())
+    {
+        return Err(refused("executor needs a bounded resource and operation allowlist"));
+    }
+    if kind == CanonicalExecutorRole::Builder
+        && (role.resource_prefixes.iter().any(|prefix| prefix == "/")
+            || role.expires_unix_ms.saturating_sub(now) > 90 * 86_400_000)
+    {
+        return Err(refused("builder must be limited to a clone and at most 90 days"));
+    }
+    let mut seen = BTreeSet::new();
+    for op in &role.operations {
+        let pair = (op.plugin_id.as_str(), op.method.as_str());
+        if !seen.insert(pair) {
+            return Err(refused("duplicate delegated operation"));
+        }
+        let allowed = match pair {
+            (EXEC_PLUGIN, EXEC_METHOD) => kind != CanonicalExecutorRole::Researcher && !role.read_only,
+            ("cognitive", "code_search" | "code_context" | "search_blob_vectors" | "schema_read")
+            | ("json_render", "list_components" | "get_component_schema" | "get_generator_context"
+                | "validate_spec" | "list_catalog" | "get_catalog_entry") => {
+                kind == CanonicalExecutorRole::Builder
+            }
+            ("agents", "search_step") => kind == CanonicalExecutorRole::Builder
+                && op.required_capability == "cap.software.agents.search@v1",
+            ("dnsresolver", "resolve_hostname" | "resolve_address" | "resolve_record" | "resolve_service") => {
+                kind == CanonicalExecutorRole::Researcher
+            }
+            ("ai_sdk", "generateText") => role.inference.as_ref().is_some_and(|p| &p.operation == op),
+            ("jev", "judge") => role.judgment.as_ref().is_some_and(|p| &p.operation == op),
+            _ => false,
+        };
+        if !allowed {
+            return Err(refused("sealed operation is outside the executor role"));
+        }
+    }
+    if kind == CanonicalExecutorRole::SdkExecutor && !seen.contains(&(EXEC_PLUGIN, EXEC_METHOD)) {
+        return Err(refused("SDK executor requires sealed container execution"));
+    }
+    if let (Some(provider), Some(judge)) = (&role.inference, &role.judgment) {
+        if kind == CanonicalExecutorRole::Builder
+            && (provider.profile.provider_reference != "xai.grok_47" || provider.profile.model != "grok-4.7")
+        {
+            return Err(refused("builder inference requires the approved Grok subscription route"));
+        }
+        if kind == CanonicalExecutorRole::SdkExecutor
+            || !role.operations.contains(&provider.operation)
+            || !role.operations.contains(&judge.operation)
+            || (provider.operation.plugin_id.as_str(), provider.operation.method.as_str())
+                != ("ai_sdk", "generateText")
+            || (judge.operation.plugin_id.as_str(), judge.operation.method.as_str())
+                != ("jev", "judge")
+        {
+            return Err(refused("provider and judgment must match their exact allowed operations"));
+        }
+    }
+    Ok(())
+}
+
 fn binding(record: &ExecutionDelegationRecord) -> Result<ExecutionDelegationBinding, RuntimeError> {
+    if CanonicalExecutorRole::parse(&record.role_id).is_none() {
+        return Err(refused("retired or unknown executor role; bind builder explicitly for language tools"));
+    }
     let role: ExecutorDelegationRole = serde_json::from_str(&record.role_json)
         .map_err(|_| refused("stored executor role is invalid"))?;
     let allowlist: Vec<OperationBinding> = serde_json::from_str(&record.intent_allowlist_json)
@@ -223,10 +294,10 @@ fn outcome(caller: &VerifiedCaller, result: Value, update: BackendStateUpdate) -
 async fn authorize_executor(
     runtime: &Runtime,
     executor: &VerifiedCaller,
-    operations: Vec<OperationBinding>,
+    operations: &[OperationBinding],
 ) -> Result<(), RuntimeError> {
     for operation in operations {
-        validate_operation(runtime, &operation)?;
+        validate_operation(runtime, operation)?;
         runtime
             .authorize_nested(executor, &operation.plugin_id, &operation.method)
             .await?;
@@ -241,67 +312,6 @@ async fn bind_executor(
     let input: BindExecutorInput = parse(args)?;
     validate_text(&input.project_id, "project")?;
     let now = chrono::Utc::now().timestamp_millis();
-    input
-        .budget
-        .validate(now)
-        .map_err(RuntimeError::before_effect)?;
-    if input.expires_unix_ms <= now || input.expires_unix_ms < input.budget.deadline_unix_ms {
-        return Err(refused(
-            "execution delegation expiry does not cover its bounded budget",
-        ));
-    }
-    for prefix in &input.resource_prefixes {
-        op_agents::recipes::validate_resource_selector(prefix)
-            .map_err(RuntimeError::before_effect)?;
-    }
-    let unique = input
-        .operations
-        .iter()
-        .map(|operation| (operation.plugin_id.as_str(), operation.method.as_str()))
-        .collect::<BTreeSet<_>>();
-    if input.operations.is_empty()
-        || input.operations.len() > 64
-        || unique.len() != input.operations.len()
-    {
-        return Err(refused(
-            "executor allowlist must name 1..=64 unique sealed operations",
-        ));
-    }
-    let has_container_execution = input
-        .operations
-        .iter()
-        .any(|operation| operation.plugin_id == EXEC_PLUGIN && operation.method == EXEC_METHOD);
-    match input.role {
-        CanonicalExecutorRole::Researcher => {
-            if has_container_execution {
-                return Err(refused(
-                    "researcher role cannot bind container execution; bind sealed internet methods only",
-                ));
-            }
-        }
-        _ => {
-            if !has_container_execution {
-                return Err(refused(
-                    "this executor role requires sealed container execution in its allowlist",
-                ));
-            }
-        }
-    }
-    if input.inference.is_some() != input.judgment.is_some() {
-        return Err(refused(
-            "inference and judgment delegation groups must be supplied together",
-        ));
-    }
-    if let Some(inference) = &input.inference {
-        inference
-            .validate()
-            .map_err(RuntimeError::before_effect)?;
-    }
-    if let Some(judgment) = &input.judgment {
-        judgment
-            .validate()
-            .map_err(RuntimeError::before_effect)?;
-    }
     if input.executor_principal_id == ctx.caller.principal_id
         || input.executor_session_id == ctx.caller.session_id
     {
@@ -320,14 +330,16 @@ async fn bind_executor(
             "executor session differs from the committed container identity",
         ));
     }
-    let mut operations = input.operations.clone();
-    if let Some(inference) = &input.inference {
-        operations.push(inference.operation.clone());
+    // Include a coupled provider pair in the exact intent pins. Neither
+    // operation may be requested separately with different authority.
+    let mut operations = input.operations;
+    for pin in input.inference.as_ref().map(|p| &p.operation)
+        .into_iter().chain(input.judgment.as_ref().map(|p| &p.operation))
+    {
+        if !operations.contains(pin) {
+            operations.push(pin.clone());
+        }
     }
-    if let Some(judgment) = &input.judgment {
-        operations.push(judgment.operation.clone());
-    }
-    authorize_executor(ctx.runtime, &executor, operations).await?;
 
     let previous = records(ctx.runtime, ctx.caller).await?;
     let existing = previous
@@ -361,7 +373,7 @@ async fn bind_executor(
         project_id: input.project_id,
         resource_prefixes: input.resource_prefixes,
         read_only: input.read_only,
-        operations: input.operations,
+        operations,
         inference: input.inference,
         judgment: input.judgment,
         expires_unix_ms: input.expires_unix_ms,
@@ -369,6 +381,9 @@ async fn bind_executor(
         disclose_result: input.disclose_result,
         approved_by: ctx.caller.principal_id.clone(),
     };
+    validate_role_operations(input.role, &role, now)?;
+    authorize_executor(ctx.runtime, &executor, &role.operations).await?;
+    revalidate_authority(ctx.caller, &executor, &role).await?;
     let row = ExecutionDelegationRecord {
         requestor_principal_id: ctx.caller.principal_id.clone(),
         requestor_session_id: ctx.caller.session_id.clone(),
@@ -508,6 +523,44 @@ async fn read_role(
     Ok(row)
 }
 
+/// Recheck after potentially slow grant lookups, both on submission and on
+/// each effect/disclosure checkpoint. An old receipt alone is not authority.
+async fn revalidate_authority(
+    requestor: &VerifiedCaller,
+    executor: &VerifiedCaller,
+    role: &ExecutorDelegationRole,
+) -> Result<(), RuntimeError> {
+    executor.authority.revalidate().await?;
+    requestor.authority.revalidate().await?;
+    role.validate(chrono::Utc::now().timestamp_millis())
+        .map_err(RuntimeError::before_effect)
+}
+
+async fn current_binding(
+    runtime: &Runtime,
+    requestor: &VerifiedCaller,
+    kind: CanonicalExecutorRole,
+) -> Result<(ExecutionDelegationBinding, VerifiedCaller), RuntimeError> {
+    requestor.authority.revalidate().await
+        .map_err(|_| refused("execution delegation requestor authority expired"))?;
+    let row = read_role(runtime, requestor, kind).await?;
+    verify_owner_receipt(runtime, &row)?;
+    let binding = binding(&row)?;
+    if !binding.active || row.owner_method != "bind_executor" || binding.role.role_id != kind.as_str() {
+        return Err(refused("execution delegation is revoked or differs from the requested role"));
+    }
+    validate_role_operations(kind, &binding.role, chrono::Utc::now().timestamp_millis())?;
+    let executor = runtime.resolve_executor(
+        requestor, &binding.executor_principal_id, &binding.container_id,
+    ).await?;
+    if executor.session_id != binding.executor_session_id
+        || executor.session_genesis != binding.executor_session_genesis
+    {
+        return Err(refused("committed executor session or genesis changed"));
+    }
+    Ok((binding, executor))
+}
+
 #[allow(dead_code)]
 pub(crate) struct ResolvedExecutionDelegation {
     pub binding: ExecutionDelegationBinding,
@@ -523,25 +576,21 @@ pub(crate) async fn resolve_binding(
     requestor: &VerifiedCaller,
     input: &ResolveExecutorInput,
 ) -> Result<ResolvedExecutionDelegation, RuntimeError> {
-    let row = read_role(runtime, requestor, input.role).await?;
-    verify_owner_receipt(runtime, &row)?;
-    let binding = binding(&row)?;
-    if !binding.active {
-        return Err(refused("execution delegation is revoked"));
+    // A numeric search or model call must not invent a repository access.
+    if input.resources.is_empty() && matches!(
+        (input.plugin_id.as_str(), input.method.as_str()),
+        (EXEC_PLUGIN, EXEC_METHOD) | ("cognitive", "code_search" | "code_context")
+    ) {
+        return Err(refused("repository execution requires an explicit resource"));
     }
-    let matches = binding
-        .intent_allowlist
-        .iter()
-        .filter(|operation| {
-            operation.plugin_id == input.plugin_id && operation.method == input.method
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    let Some(operation) = matches.first().filter(|_| matches.len() == 1).cloned() else {
-        return Err(refused(
-            "requested execution intent is not uniquely allowlisted",
-        ));
-    };
+    if input.read_only && input.plugin_id == EXEC_PLUGIN && input.method == EXEC_METHOD {
+        return Err(refused("a container command is never a read-only delegation"));
+    }
+    let (binding, executor) = current_binding(runtime, requestor, input.role).await?;
+    let operation = binding.intent_allowlist.iter()
+        .find(|op| op.plugin_id == input.plugin_id && op.method == input.method)
+        .ok_or_else(|| refused("requested execution intent is not allowlisted"))?
+        .clone();
     validate_operation(runtime, &operation)?;
     let intent = IntentSpec {
         goal: format!("{}.{}", input.plugin_id, input.method),
@@ -563,21 +612,10 @@ pub(crate) async fn resolve_binding(
             chrono::Utc::now().timestamp_millis(),
         )
         .map_err(RuntimeError::before_effect)?;
-    let executor = runtime
-        .resolve_executor(
-            requestor,
-            &binding.executor_principal_id,
-            &binding.container_id,
-        )
-        .await?;
-    if executor.session_id != binding.executor_session_id
-        || executor.session_genesis != binding.executor_session_genesis
-    {
-        return Err(refused("committed executor session or genesis changed"));
-    }
     runtime
         .authorize_nested(&executor, &operation.plugin_id, &operation.method)
         .await?;
+    revalidate_authority(requestor, &executor, &binding.role).await?;
     Ok(ResolvedExecutionDelegation {
         binding,
         executor,
@@ -591,12 +629,10 @@ pub(crate) async fn resolve_role_binding(
     requestor: &VerifiedCaller,
     role: CanonicalExecutorRole,
 ) -> Result<ExecutionDelegationBinding, RuntimeError> {
-    let row = read_role(runtime, requestor, role).await?;
-    verify_owner_receipt(runtime, &row)?;
-    let binding = binding(&row)?;
-    if !binding.active {
-        return Err(refused("execution delegation is revoked"));
-    }
+    let (binding, executor) = current_binding(runtime, requestor, role).await?;
+    // Metadata alone is not permission. resolve_binding checks the selected
+    // sealed pin and live grant; a reasoning-only request needs no shell.
+    revalidate_authority(requestor, &executor, &binding.role).await?;
     Ok(binding)
 }
 
@@ -625,13 +661,16 @@ fn delegated_budget(timeout_secs: u64) -> Result<RunBudget, RuntimeError> {
     })
 }
 
-fn bounded_child_command(
+pub(crate) fn bounded_child_command(
     command: Vec<String>,
     working_directory: Option<&str>,
     timeout_secs: u64,
 ) -> Result<Vec<String>, RuntimeError> {
-    if command.is_empty() {
-        return Err(refused("delegated execution command is empty"));
+    if !(1..=3600).contains(&timeout_secs) {
+        return Err(refused("delegated execution timeout must be 1..=3600 seconds"));
+    }
+    if command.first().is_none_or(|program| program.is_empty() || program.starts_with('-') || program.contains('=')) {
+        return Err(refused("delegated execution requires an unambiguous command"));
     }
     let mut child = vec![
         "/usr/bin/timeout".to_owned(),
@@ -866,12 +905,16 @@ pub(crate) async fn execute_command(
     op_agents::recipes::validate_resource_selector(resource)
         .map_err(RuntimeError::before_effect)?;
     let budget = delegated_budget(timeout_secs)?;
+    let mut resources = vec![resource.to_owned()];
+    if let Some(directory) = working_directory.filter(|directory| *directory != resource) {
+        resources.push(directory.to_owned());
+    }
     let intent = ResolveExecutorInput {
         role,
         plugin_id: EXEC_PLUGIN.to_owned(),
         method: EXEC_METHOD.to_owned(),
         project_id: project_id.to_owned(),
-        resources: vec![resource.to_owned()],
+        resources,
         read_only,
         budget: budget.clone(),
     };

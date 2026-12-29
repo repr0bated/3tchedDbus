@@ -25,11 +25,6 @@ pub enum CanonicalExecutorRole {
     Builder,
     Researcher,
     SdkExecutor,
-    PythonExecutor,
-    RustExecutor,
-    JavascriptExecutor,
-    GoExecutor,
-    ShellExecutor,
 }
 
 impl CanonicalExecutorRole {
@@ -38,11 +33,6 @@ impl CanonicalExecutorRole {
             Self::Builder => "builder",
             Self::Researcher => "researcher",
             Self::SdkExecutor => "sdk-executor",
-            Self::PythonExecutor => "python-executor",
-            Self::RustExecutor => "rust-executor",
-            Self::JavascriptExecutor => "javascript-executor",
-            Self::GoExecutor => "go-executor",
-            Self::ShellExecutor => "shell-executor",
         }
     }
 
@@ -51,11 +41,6 @@ impl CanonicalExecutorRole {
             "builder" => Some(Self::Builder),
             "researcher" => Some(Self::Researcher),
             "sdk-executor" => Some(Self::SdkExecutor),
-            "python-executor" => Some(Self::PythonExecutor),
-            "rust-executor" => Some(Self::RustExecutor),
-            "javascript-executor" => Some(Self::JavascriptExecutor),
-            "go-executor" => Some(Self::GoExecutor),
-            "shell-executor" => Some(Self::ShellExecutor),
             _ => None,
         }
     }
@@ -289,7 +274,7 @@ inventory::submit! {
 inventory::submit! {
     op_blob::field_context::PluginFieldContexts {
         plugin_id: "execution_delegation",
-        contract_sha256: "abdaf288a7d03318df81847bd1e84cd18773ad979f205d0d7094e1f9708dd63b",
+        contract_sha256: "e85e3e4271d08cf26a09b0e16b56311e4269f08f15be0cda8b5a6f403da5fa16",
         annotations_json: r####"{"version":2,"runs":[{"model":"jev-1.16.0","questions_sha256":"ccbfe5b0f3852cf895b03e49d8f616019e7b471535a6ecde2ba77def254c27a3","date":"2026-12-28"}],"categories":["enumerations_sets_choice","identifiers_references","observability_audit_governance","financial_commerce","quantities","ai_search_analytics","coding_vcs_software_architecture","workflow_distributed_systems_orchestration","temporal_date_time","devops_cloud_sre","security_secrets_cryptography","text_markup_structured_content"],"types":["enum","agent_ref","actor_ref","version","count","uri","model_ref","method_ref","plugin_ref","capability_ref","digest","timestamp","limit","container_ref","session_ref","record_ref","resource_path","chain_link"],"restricted_reasons":["personal","secret"],"labels":[
 {"run":0,"secret":["no",350,"contents"],"personal":["yes",190,"contents"],"restricted":"yes","reasons":[0],"targets":["method_input:bind_executor#/methods/bind_executor/args"]},
 {"run":0,"category":0,"type":[0,920],"secret":["no",20,"model"],"personal":["no",20,"model"],"restricted":"no","targets":["method_input:bind_executor#/methods/bind_executor/args/$defs/CanonicalExecutorRole","method_input:list_executors#/methods/list_executors/args/$defs/CanonicalExecutorRole","method_input:resolve_executor#/methods/resolve_executor/args/$defs/CanonicalExecutorRole","method_input:revoke_executor#/methods/revoke_executor/args/$defs/CanonicalExecutorRole"]},
