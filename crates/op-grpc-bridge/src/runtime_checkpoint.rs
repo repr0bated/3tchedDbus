@@ -175,6 +175,18 @@ impl BackendContext<'_> {
         method: &str,
         args: Value,
     ) -> Result<RuntimeResult, RuntimeError> {
+        self.mounted_adapter(plugin, method, args, None).await
+    }
+
+    pub(crate) async fn mounted_workflow(
+        &self, method: &str, args: Value, agent_id: &str,
+    ) -> Result<RuntimeResult, RuntimeError> {
+        self.mounted_adapter("workflows", method, args, Some(agent_id)).await
+    }
+
+    async fn mounted_adapter(
+        &self, plugin: &str, method: &str, args: Value, lead: Option<&str>,
+    ) -> Result<RuntimeResult, RuntimeError> {
         let [(parent_plugin, parent_method)] = self.caller.call_path() else {
             return Err(RuntimeError::denied("mounted adapter requires its own execution gate"));
         };
@@ -199,13 +211,17 @@ impl BackendContext<'_> {
         let args = self.runtime.declared_arguments(plugin, method, args);
         actor.validate_chat_tool(plugin, method, &args)?;
         let target = self.runtime.checkpoint_target(&actor, plugin, method, &args, operation)?;
-        let agent = self.checkpoint_target.attribution.as_ref().and_then(|a| a.agent_id.clone());
+        if (parent_plugin == "agents") != lead.is_some() {
+            return Err(RuntimeError::denied("workflow caller and lead disagree"));
+        }
+        let agent = lead.map(str::to_owned).or_else(||
+            self.checkpoint_target.attribution.as_ref().and_then(|a| a.agent_id.clone()));
         let workflow = if parent_plugin == "agents" {
             let id = |field: &str| {
                 args[field].as_str().filter(|value| !value.is_empty()).map(str::to_owned)
                     .ok_or_else(|| RuntimeError::denied("workflow correlation is missing"))
             };
-            let run = if parent_method == "workflow_changed" && args["workstack_id"].is_null() {
+            let run = if method == "run_workflow_node" && args["workstack_id"].is_null() {
                 id("run_id")?
             } else {
                 id("workstack_id")?
