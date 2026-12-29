@@ -173,21 +173,8 @@ Added by itself after each commit. The sections above do not cover these yet.
 
 **Built**
 
-- Read public links shared in the active turn (chat) `aa9d4c28` *dev only*
-- Warn when $ROOT lacks a capability the new catalog needs (release) `7ea54301` *dev only*
-- Add a changelog of the work since December 18 that updates itself (docs) `a27b0cb3` *dev only*
-- Select the base image and issue a service container identity (provisioning) `65e1eb52` *dev only*
-
-## Live, and only on dev
-
-Work is committed to the `dev` branch first and goes live with the next release.
-This page was last brought up to date at `aa9d4c28` (December 28, 2026 at 10:32 PM Eastern).
-The release running then was built from `31afe1c8`: 493 of the 501 changes on this page are in it, and 8 are only on `dev`.
-
-Only on `dev`:
-
-**Built**
-
+- Pin a distribution for the shared builder only (provisioning) `d5b157bd` *dev only*
+- Bind private planner and search callbacks to the active chat turn (agents) `d07f7b71` *dev only*
 - Read public links shared in the active turn (chat) `aa9d4c28` *dev only*
 - Warn when $ROOT lacks a capability the new catalog needs (release) `7ea54301` *dev only*
 - Add a changelog of the work since December 18 that updates itself (docs) `a27b0cb3` *dev only*
@@ -195,22 +182,55 @@ Only on `dev`:
 
 **Fixed**
 
+- Preserve workstack correlation on mounted workflow dispatch (op-grpc-bridge) `d04532cf` *dev only*
+- Mount tracked cognitive children and use the shared builder role (op-grpc-bridge) `d6457b09` *dev only*
+
+**Changed**
+
+- Point the tool canvas at current actor discovery, not component indexes `4afe1328` *dev only*
+- Ground chat in its verified actor and page the live tool catalog `b08749ca` *dev only*
+
+## Live, and only on dev
+
+Work is committed to the `dev` branch first and goes live with the next release.
+This page was last brought up to date at `4afe1328` (December 28, 2026 at 10:54 PM Eastern).
+The release running then was built from `31afe1c8`: 493 of the 507 changes on this page are in it, and 14 are only on `dev`.
+
+Only on `dev`:
+
+**Built**
+
+- Pin a distribution for the shared builder only (provisioning) `d5b157bd` *dev only*
+- Bind private planner and search callbacks to the active chat turn (agents) `d07f7b71` *dev only*
+- Read public links shared in the active turn (chat) `aa9d4c28` *dev only*
+- Warn when $ROOT lacks a capability the new catalog needs (release) `7ea54301` *dev only*
+- Add a changelog of the work since December 18 that updates itself (docs) `a27b0cb3` *dev only*
+- Select the base image and issue a service container identity (provisioning) `65e1eb52` *dev only*
+
+**Fixed**
+
+- Preserve workstack correlation on mounted workflow dispatch (op-grpc-bridge) `d04532cf` *dev only*
+- Mount tracked cognitive children and use the shared builder role (op-grpc-bridge) `d6457b09` *dev only*
 - Remount the OS aliases when a reboot interrupted the switch (release) `b62204e1` *dev only*
 - Accept the installed XanMod 7.3.10 BTF and preserve the host fallback (release) `0fbc6401` *dev only*
 - Let an agent answer a request, and create its tables at startup (agents) `d7fe8d1a` *dev only*
 
 **Changed**
 
+- Point the tool canvas at current actor discovery, not component indexes `4afe1328` *dev only*
+- Ground chat in its verified actor and page the live tool catalog `b08749ca` *dev only*
 - Pin the page that draws saved headings, text, cards and grids (ui) `3094d8b5` *dev only*
 
 ## Every change, newest day first
 
-The 501 changes since the hackathon opened, in the words of their commits.
+The 507 changes since the hackathon opened, in the words of their commits.
 
 ### December 28
 
 **Built**
 
+- Pin a distribution for the shared builder only (provisioning) `d5b157bd` *dev only*
+- Bind private planner and search callbacks to the active chat turn (agents) `d07f7b71` *dev only*
 - Read public links shared in the active turn (chat) `aa9d4c28` *dev only*
 - Warn when $ROOT lacks a capability the new catalog needs (release) `7ea54301` *dev only*
 - Add a changelog of the work since December 18 that updates itself (docs) `a27b0cb3` *dev only*
@@ -239,6 +259,8 @@ The 501 changes since the hackathon opened, in the words of their commits.
 
 **Fixed**
 
+- Preserve workstack correlation on mounted workflow dispatch (op-grpc-bridge) `d04532cf` *dev only*
+- Mount tracked cognitive children and use the shared builder role (op-grpc-bridge) `d6457b09` *dev only*
 - Remount the OS aliases when a reboot interrupted the switch (release) `b62204e1` *dev only*
 - Accept the installed XanMod 7.3.10 BTF and preserve the host fallback (release) `0fbc6401` *dev only*
 - Let an agent answer a request, and create its tables at startup (agents) `d7fe8d1a` *dev only*
@@ -266,6 +288,8 @@ The 501 changes since the hackathon opened, in the words of their commits.
 
 **Changed**
 
+- Point the tool canvas at current actor discovery, not component indexes `4afe1328` *dev only*
+- Ground chat in its verified actor and page the live tool catalog `b08749ca` *dev only*
 - Pin the page that draws saved headings, text, cards and grids (ui) `3094d8b5` *dev only*
 - Check the grant once a second while a receipt is read (3tched-fs) `54989679`
 - Classify changed plugin field contexts with DeepSeek V4.1 Flash `cbd28cd8`

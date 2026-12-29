@@ -914,7 +914,7 @@
       "label": "crate",
       "props": {
         "path": "crates/op-grpc-bridge",
-        "tree": "6bee48420d550cf8af9c22c68ca2e35d06ed9fc8",
+        "tree": "79496c9301ae115c01da740a327821f5346915df",
         "description": "Bidirectional D-Bus <-> gRPC bridge with event chain integration",
         "bins": [
           "op-grpc-bridge",
@@ -928,8 +928,8 @@
           "desktop-probe-server"
         ],
         "has_lib": true,
-        "rs_files": 334,
-        "loc": 217399,
+        "rs_files": 335,
+        "loc": 217609,
         "tests": 1144,
         "unsafe_refs": 339,
         "todo": 146,
@@ -1181,7 +1181,7 @@
       "label": "crate",
       "props": {
         "path": "crates/op-plugins",
-        "tree": "9f6d93643b10a26006ad1888636db181fda62e97",
+        "tree": "909eb72411abf065e7d56b4ae7990d73487c8faa",
         "description": "Plugin system with state management, domain plugins, and snowball footprints",
         "bins": [
           "op-guest-backend",
@@ -1190,7 +1190,7 @@
         ],
         "has_lib": true,
         "rs_files": 193,
-        "loc": 221012,
+        "loc": 221014,
         "tests": 662,
         "unsafe_refs": 25,
         "todo": 1,
@@ -2619,10 +2619,10 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-29T03:33:58Z",
-        "commit": "aa9d4c285ce814b45167757dc349903d358cffc2",
+        "generated_at": "2026-12-29T03:56:44Z",
+        "commit": "4afe13280bcb17423964e1ba1716fbb1d288169a",
         "worktree_dirty": true,
-        "crates_tree": "0429b38e3f48713db8c3573800beb9d1ea0c9d00",
+        "crates_tree": "d8e50a86100735b70b11b1860b0c698f021731cf",
         "runit_tree": "1d94f79fa0206f7cbb7e71fba74c142de11af92d",
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -7825,6 +7825,15 @@
       }
     },
     {
+      "id": "mod:crates/op-grpc-bridge/src/gateway_chat/chatbot.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-grpc-bridge",
+        "kind": "src",
+        "loc": 94
+      }
+    },
+    {
       "id": "mod:crates/op-grpc-bridge/src/gateway_chat/forma.rs",
       "label": "module",
       "props": {
@@ -7839,7 +7848,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1616
+        "loc": 1621
       }
     },
     {
@@ -8001,7 +8010,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1179
+        "loc": 1191
       }
     },
     {
@@ -8748,7 +8757,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 858
+        "loc": 958
       }
     },
     {
@@ -8757,7 +8766,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1876
+        "loc": 1865
       }
     },
     {
@@ -9099,7 +9108,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 2897
+        "loc": 2907
       }
     },
     {
@@ -13113,7 +13122,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 8129
+        "loc": 8131
       }
     },
     {
@@ -15493,7 +15502,7 @@
       "label": "plugin",
       "props": {
         "file": "crates/op-plugins/src/state_plugins/threetched.rs",
-        "line": 1451,
+        "line": 1453,
         "declared": true,
         "dbus_path": "/org/opdbus/v1/plugins/threetched"
       }
@@ -23816,6 +23825,12 @@
       "src": "crate:op-grpc-bridge",
       "rel": "contains",
       "dst": "mod:crates/op-grpc-bridge/src/freedesktop_dispatch.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-grpc-bridge",
+      "rel": "contains",
+      "dst": "mod:crates/op-grpc-bridge/src/gateway_chat/chatbot.rs",
       "props": {}
     },
     {
@@ -37963,6 +37978,14 @@
       }
     },
     {
+      "src": "mod:crates/op-grpc-bridge/src/gateway_chat/chatbot.rs",
+      "rel": "imports",
+      "dst": "crate:op-plugins",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
       "src": "mod:crates/op-grpc-bridge/src/gateway_chat/forma.rs",
       "rel": "imports",
       "dst": "crate:op-plugins",
@@ -38279,7 +38302,7 @@
       "rel": "imports",
       "dst": "crate:op-state-store",
       "props": {
-        "refs": 1
+        "refs": 2
       }
     },
     {
@@ -39984,6 +40007,14 @@
       "dst": "crate:op-execution-tracker",
       "props": {
         "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-grpc-bridge/src/runtime_checkpoint.rs",
+      "rel": "imports",
+      "dst": "crate:op-plugins",
+      "props": {
+        "refs": 2
       }
     },
     {
