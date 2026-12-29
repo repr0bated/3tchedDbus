@@ -2610,9 +2610,9 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-29T04:39:24Z",
-        "commit": "f7d588e34fa5b0b9af0c4dd46797236d0b4e6264",
-        "worktree_dirty": true,
+        "generated_at": "2026-12-29T04:40:48Z",
+        "commit": "b9ab10b7ecb6c795b91e020630ba2cc329c654ff",
+        "worktree_dirty": false,
         "crates_tree": "86e8d1cd472c7c2cf5ded9744c45cef6db50972e",
         "runit_tree": "cf25bdcf271a700511df8158e9412c5ee1f3c54c",
         "generator": "scripts/crate-graph.sh",
