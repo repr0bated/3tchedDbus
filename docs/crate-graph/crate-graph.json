@@ -557,7 +557,7 @@
       "label": "crate",
       "props": {
         "path": "crates/op-agents",
-        "tree": "ff9fb47c329b9729e238abebc89cbd6184079a21",
+        "tree": "e9c0ec6aa315218684041db51e4318fe8fe4f028",
         "description": "Secure agent registry and D-Bus agent implementations for op-dbus-v2",
         "bins": [
           "dbus-agent",
@@ -689,7 +689,7 @@
       "label": "crate",
       "props": {
         "path": "crates/op-cognitive",
-        "tree": "13bc859c42c939d4210635dee98425ce3d475af2",
+        "tree": "591941b28760682f071623fe866168793d3f4b66",
         "description": "",
         "bins": [
           "op-chain-vector-ingest",
@@ -698,7 +698,7 @@
         ],
         "has_lib": true,
         "rs_files": 33,
-        "loc": 13011,
+        "loc": 13135,
         "tests": 61,
         "unsafe_refs": 9,
         "todo": 10,
@@ -914,7 +914,7 @@
       "label": "crate",
       "props": {
         "path": "crates/op-grpc-bridge",
-        "tree": "79496c9301ae115c01da740a327821f5346915df",
+        "tree": "b06d548924502199a8a490a847ed88f5347f667e",
         "description": "Bidirectional D-Bus <-> gRPC bridge with event chain integration",
         "bins": [
           "op-grpc-bridge",
@@ -928,12 +928,12 @@
           "desktop-probe-server"
         ],
         "has_lib": true,
-        "rs_files": 335,
-        "loc": 217609,
+        "rs_files": 336,
+        "loc": 217894,
         "tests": 1144,
-        "unsafe_refs": 339,
+        "unsafe_refs": 340,
         "todo": 146,
-        "unwrap_expect": 2820
+        "unwrap_expect": 2822
       }
     },
     {
@@ -1181,7 +1181,7 @@
       "label": "crate",
       "props": {
         "path": "crates/op-plugins",
-        "tree": "909eb72411abf065e7d56b4ae7990d73487c8faa",
+        "tree": "592ffcd69bf7f8c19b043dd791f899a1042aade0",
         "description": "Plugin system with state management, domain plugins, and snowball footprints",
         "bins": [
           "op-guest-backend",
@@ -1190,7 +1190,7 @@
         ],
         "has_lib": true,
         "rs_files": 193,
-        "loc": 221014,
+        "loc": 221030,
         "tests": 662,
         "unsafe_refs": 25,
         "todo": 1,
@@ -2619,10 +2619,10 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-29T03:56:44Z",
-        "commit": "4afe13280bcb17423964e1ba1716fbb1d288169a",
+        "generated_at": "2026-12-29T04:14:20Z",
+        "commit": "70bd84e984dbc6c71e6d400d29a0b7145b0d3481",
         "worktree_dirty": true,
-        "crates_tree": "d8e50a86100735b70b11b1860b0c698f021731cf",
+        "crates_tree": "0adaed27d29a80834f5030e3a0b2799bd8a24f26",
         "runit_tree": "1d94f79fa0206f7cbb7e71fba74c142de11af92d",
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -5526,7 +5526,7 @@
       "props": {
         "crate": "op-cognitive",
         "kind": "src",
-        "loc": 906
+        "loc": 932
       }
     },
     {
@@ -5634,7 +5634,7 @@
       "props": {
         "crate": "op-cognitive",
         "kind": "src",
-        "loc": 894
+        "loc": 976
       }
     },
     {
@@ -5670,7 +5670,7 @@
       "props": {
         "crate": "op-cognitive",
         "kind": "src",
-        "loc": 227
+        "loc": 243
       }
     },
     {
@@ -7173,7 +7173,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 439
+        "loc": 447
       }
     },
     {
@@ -8680,6 +8680,15 @@
       }
     },
     {
+      "id": "mod:crates/op-grpc-bridge/src/runtime_agents/chatbot/plan.rs",
+      "label": "module",
+      "props": {
+        "crate": "op-grpc-bridge",
+        "kind": "src",
+        "loc": 167
+      }
+    },
+    {
       "id": "mod:crates/op-grpc-bridge/src/runtime_agents.rs",
       "label": "module",
       "props": {
@@ -8739,7 +8748,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 335
+        "loc": 377
       }
     },
     {
@@ -8757,7 +8766,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 958
+        "loc": 974
       }
     },
     {
@@ -9153,7 +9162,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 692
+        "loc": 744
       }
     },
     {
@@ -11889,7 +11898,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 3025
+        "loc": 3041
       }
     },
     {
@@ -14842,7 +14851,7 @@
       "label": "plugin",
       "props": {
         "file": "crates/op-plugins/src/state_plugins/chat_sdk.rs",
-        "line": 311,
+        "line": 327,
         "declared": true,
         "dbus_path": "/org/opdbus/v1/plugins/chat_sdk"
       }
@@ -24395,6 +24404,12 @@
       "src": "crate:op-grpc-bridge",
       "rel": "contains",
       "dst": "mod:crates/op-grpc-bridge/src/routing_store.rs",
+      "props": {}
+    },
+    {
+      "src": "crate:op-grpc-bridge",
+      "rel": "contains",
+      "dst": "mod:crates/op-grpc-bridge/src/runtime_agents/chatbot/plan.rs",
       "props": {}
     },
     {
@@ -36166,7 +36181,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 2
+        "refs": 3
       }
     },
     {
@@ -36206,7 +36221,7 @@
       "rel": "imports",
       "dst": "crate:op-blob",
       "props": {
-        "refs": 3
+        "refs": 4
       }
     },
     {
@@ -36214,7 +36229,7 @@
       "rel": "imports",
       "dst": "crate:op-cozo-store",
       "props": {
-        "refs": 3
+        "refs": 5
       }
     },
     {
@@ -36223,6 +36238,14 @@
       "dst": "crate:op-identity",
       "props": {
         "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-cognitive/src/qdrant_shuttle.rs",
+      "rel": "imports",
+      "dst": "crate:op-plugins",
+      "props": {
+        "refs": 3
       }
     },
     {
@@ -36245,6 +36268,14 @@
       "src": "mod:crates/op-cognitive/src/server.rs",
       "rel": "imports",
       "dst": "crate:op-mcp",
+      "props": {
+        "refs": 1
+      }
+    },
+    {
+      "src": "mod:crates/op-cognitive/src/server.rs",
+      "rel": "imports",
+      "dst": "crate:op-plugins",
       "props": {
         "refs": 1
       }
@@ -41118,7 +41149,7 @@
       "rel": "imports",
       "dst": "crate:op-agents",
       "props": {
-        "refs": 10
+        "refs": 11
       }
     },
     {

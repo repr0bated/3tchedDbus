@@ -173,6 +173,7 @@ Added by itself after each commit. The sections above do not cover these yet.
 
 **Built**
 
+- Launch bounded Zero routines from the pinned release (agents) `cb80fc22` *dev only*
 - Pin a distribution for the shared builder only (provisioning) `d5b157bd` *dev only*
 - Bind private planner and search callbacks to the active chat turn (agents) `d07f7b71` *dev only*
 - Read public links shared in the active turn (chat) `aa9d4c28` *dev only*
@@ -182,24 +183,31 @@ Added by itself after each commit. The sections above do not cover these yet.
 
 **Fixed**
 
+- Scope nightly canvas review to the chatbot (agents) `c20785a6` *dev only*
+- Attribute workflow children to their admitted lead (op-grpc-bridge) `288ec681` *dev only*
 - Preserve workstack correlation on mounted workflow dispatch (op-grpc-bridge) `d04532cf` *dev only*
 - Mount tracked cognitive children and use the shared builder role (op-grpc-bridge) `d6457b09` *dev only*
 
 **Changed**
 
+- Resolve native Search hits through the current scoped Cozo graph `70bd84e9` *dev only*
+- Pin the fixed chatbot preparation leaf and admit only bounded offered handles `1bee8a1c` *dev only*
+- Specify opt-in corpus and private excerpt for planned chat search `28c72d4a` *dev only*
+- Expose scored caller-scoped recall and drawing references without replacing their fixed budgets `a60c22c6` *dev only*
 - Point the tool canvas at current actor discovery, not component indexes `4afe1328` *dev only*
 - Ground chat in its verified actor and page the live tool catalog `b08749ca` *dev only*
 
 ## Live, and only on dev
 
 Work is committed to the `dev` branch first and goes live with the next release.
-This page was last brought up to date at `4afe1328` (December 28, 2026 at 10:54 PM Eastern).
-The release running then was built from `31afe1c8`: 493 of the 507 changes on this page are in it, and 14 are only on `dev`.
+This page was last brought up to date at `70bd84e9` (December 28, 2026 at 11:11 PM Eastern).
+The release running then was built from `31afe1c8`: 493 of the 514 changes on this page are in it, and 21 are only on `dev`.
 
 Only on `dev`:
 
 **Built**
 
+- Launch bounded Zero routines from the pinned release (agents) `cb80fc22` *dev only*
 - Pin a distribution for the shared builder only (provisioning) `d5b157bd` *dev only*
 - Bind private planner and search callbacks to the active chat turn (agents) `d07f7b71` *dev only*
 - Read public links shared in the active turn (chat) `aa9d4c28` *dev only*
@@ -209,6 +217,8 @@ Only on `dev`:
 
 **Fixed**
 
+- Scope nightly canvas review to the chatbot (agents) `c20785a6` *dev only*
+- Attribute workflow children to their admitted lead (op-grpc-bridge) `288ec681` *dev only*
 - Preserve workstack correlation on mounted workflow dispatch (op-grpc-bridge) `d04532cf` *dev only*
 - Mount tracked cognitive children and use the shared builder role (op-grpc-bridge) `d6457b09` *dev only*
 - Remount the OS aliases when a reboot interrupted the switch (release) `b62204e1` *dev only*
@@ -217,18 +227,23 @@ Only on `dev`:
 
 **Changed**
 
+- Resolve native Search hits through the current scoped Cozo graph `70bd84e9` *dev only*
+- Pin the fixed chatbot preparation leaf and admit only bounded offered handles `1bee8a1c` *dev only*
+- Specify opt-in corpus and private excerpt for planned chat search `28c72d4a` *dev only*
+- Expose scored caller-scoped recall and drawing references without replacing their fixed budgets `a60c22c6` *dev only*
 - Point the tool canvas at current actor discovery, not component indexes `4afe1328` *dev only*
 - Ground chat in its verified actor and page the live tool catalog `b08749ca` *dev only*
 - Pin the page that draws saved headings, text, cards and grids (ui) `3094d8b5` *dev only*
 
 ## Every change, newest day first
 
-The 507 changes since the hackathon opened, in the words of their commits.
+The 514 changes since the hackathon opened, in the words of their commits.
 
 ### December 28
 
 **Built**
 
+- Launch bounded Zero routines from the pinned release (agents) `cb80fc22` *dev only*
 - Pin a distribution for the shared builder only (provisioning) `d5b157bd` *dev only*
 - Bind private planner and search callbacks to the active chat turn (agents) `d07f7b71` *dev only*
 - Read public links shared in the active turn (chat) `aa9d4c28` *dev only*
@@ -259,6 +274,8 @@ The 507 changes since the hackathon opened, in the words of their commits.
 
 **Fixed**
 
+- Scope nightly canvas review to the chatbot (agents) `c20785a6` *dev only*
+- Attribute workflow children to their admitted lead (op-grpc-bridge) `288ec681` *dev only*
 - Preserve workstack correlation on mounted workflow dispatch (op-grpc-bridge) `d04532cf` *dev only*
 - Mount tracked cognitive children and use the shared builder role (op-grpc-bridge) `d6457b09` *dev only*
 - Remount the OS aliases when a reboot interrupted the switch (release) `b62204e1` *dev only*
@@ -288,6 +305,10 @@ The 507 changes since the hackathon opened, in the words of their commits.
 
 **Changed**
 
+- Resolve native Search hits through the current scoped Cozo graph `70bd84e9` *dev only*
+- Pin the fixed chatbot preparation leaf and admit only bounded offered handles `1bee8a1c` *dev only*
+- Specify opt-in corpus and private excerpt for planned chat search `28c72d4a` *dev only*
+- Expose scored caller-scoped recall and drawing references without replacing their fixed budgets `a60c22c6` *dev only*
 - Point the tool canvas at current actor discovery, not component indexes `4afe1328` *dev only*
 - Ground chat in its verified actor and page the live tool catalog `b08749ca` *dev only*
 - Pin the page that draws saved headings, text, cards and grids (ui) `3094d8b5` *dev only*
