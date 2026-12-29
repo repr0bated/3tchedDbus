@@ -183,6 +183,10 @@ Added by itself after each commit. The sections above do not cover these yet.
 
 **Fixed**
 
+- Enforce episode requester scope before reads and error readback (chat) `0db14f6c` *dev only*
+- Bind episode embeddings to the current control-plane caller (chat) `978e7c63` *dev only*
+- Keep native canvas composition with the creator (chat) `e9e33c56` *dev only*
+- Pin opt-in chat search and tool discovery metadata (seal) `2c95ac10` *dev only*
 - Scope executor operations and revalidate live role authority (agents) `9265d401` *dev only*
 - Scope nightly canvas review to the chatbot (agents) `c20785a6` *dev only*
 - Attribute workflow children to their admitted lead (op-grpc-bridge) `288ec681` *dev only*
@@ -191,6 +195,13 @@ Added by itself after each commit. The sections above do not cover these yet.
 
 **Changed**
 
+- Allow explicitly named read-only reasoning without a repository selector `db664f56` *dev only*
+- Project authorized external agent inventory through scoped mounted reads `b1e0a090` *dev only*
+- Keep agent submission outside the mounted canvas callback `71e16868` *dev only*
+- Measure owner-selected work by settled root transitions, never by spending limits `4319143f` *dev only*
+- Measure actual scoped memory retrieval against each eligible chat plan `c2896d6f` *dev only*
+- Limit native canvas handoffs to scoped, read-only builder proposals `54b76196` *dev only*
+- Run admitted agent work from durable inboxes and fenced workflow events `f80cc37a` *dev only*
 - Limit contextual suggestions to a verified Search hit instead of background retrieval `4229f896` *dev only*
 - Resolve native Search hits through the current scoped Cozo graph `70bd84e9` *dev only*
 - Pin the fixed chatbot preparation leaf and admit only bounded offered handles `1bee8a1c` *dev only*
@@ -202,8 +213,8 @@ Added by itself after each commit. The sections above do not cover these yet.
 ## Live, and only on dev
 
 Work is committed to the `dev` branch first and goes live with the next release.
-This page was last brought up to date at `9265d401` (December 28, 2026 at 11:17 PM Eastern).
-The release running then was built from `31afe1c8`: 493 of the 516 changes on this page are in it, and 23 are only on `dev`.
+This page was last brought up to date at `0db14f6c` (December 28, 2026 at 11:29 PM Eastern).
+The release running then was built from `31afe1c8`: 493 of the 527 changes on this page are in it, and 34 are only on `dev`.
 
 Only on `dev`:
 
@@ -219,6 +230,10 @@ Only on `dev`:
 
 **Fixed**
 
+- Enforce episode requester scope before reads and error readback (chat) `0db14f6c` *dev only*
+- Bind episode embeddings to the current control-plane caller (chat) `978e7c63` *dev only*
+- Keep native canvas composition with the creator (chat) `e9e33c56` *dev only*
+- Pin opt-in chat search and tool discovery metadata (seal) `2c95ac10` *dev only*
 - Scope executor operations and revalidate live role authority (agents) `9265d401` *dev only*
 - Scope nightly canvas review to the chatbot (agents) `c20785a6` *dev only*
 - Attribute workflow children to their admitted lead (op-grpc-bridge) `288ec681` *dev only*
@@ -230,6 +245,13 @@ Only on `dev`:
 
 **Changed**
 
+- Allow explicitly named read-only reasoning without a repository selector `db664f56` *dev only*
+- Project authorized external agent inventory through scoped mounted reads `b1e0a090` *dev only*
+- Keep agent submission outside the mounted canvas callback `71e16868` *dev only*
+- Measure owner-selected work by settled root transitions, never by spending limits `4319143f` *dev only*
+- Measure actual scoped memory retrieval against each eligible chat plan `c2896d6f` *dev only*
+- Limit native canvas handoffs to scoped, read-only builder proposals `54b76196` *dev only*
+- Run admitted agent work from durable inboxes and fenced workflow events `f80cc37a` *dev only*
 - Limit contextual suggestions to a verified Search hit instead of background retrieval `4229f896` *dev only*
 - Resolve native Search hits through the current scoped Cozo graph `70bd84e9` *dev only*
 - Pin the fixed chatbot preparation leaf and admit only bounded offered handles `1bee8a1c` *dev only*
@@ -241,7 +263,7 @@ Only on `dev`:
 
 ## Every change, newest day first
 
-The 516 changes since the hackathon opened, in the words of their commits.
+The 527 changes since the hackathon opened, in the words of their commits.
 
 ### December 28
 
@@ -278,6 +300,10 @@ The 516 changes since the hackathon opened, in the words of their commits.
 
 **Fixed**
 
+- Enforce episode requester scope before reads and error readback (chat) `0db14f6c` *dev only*
+- Bind episode embeddings to the current control-plane caller (chat) `978e7c63` *dev only*
+- Keep native canvas composition with the creator (chat) `e9e33c56` *dev only*
+- Pin opt-in chat search and tool discovery metadata (seal) `2c95ac10` *dev only*
 - Scope executor operations and revalidate live role authority (agents) `9265d401` *dev only*
 - Scope nightly canvas review to the chatbot (agents) `c20785a6` *dev only*
 - Attribute workflow children to their admitted lead (op-grpc-bridge) `288ec681` *dev only*
@@ -310,6 +336,13 @@ The 516 changes since the hackathon opened, in the words of their commits.
 
 **Changed**
 
+- Allow explicitly named read-only reasoning without a repository selector `db664f56` *dev only*
+- Project authorized external agent inventory through scoped mounted reads `b1e0a090` *dev only*
+- Keep agent submission outside the mounted canvas callback `71e16868` *dev only*
+- Measure owner-selected work by settled root transitions, never by spending limits `4319143f` *dev only*
+- Measure actual scoped memory retrieval against each eligible chat plan `c2896d6f` *dev only*
+- Limit native canvas handoffs to scoped, read-only builder proposals `54b76196` *dev only*
+- Run admitted agent work from durable inboxes and fenced workflow events `f80cc37a` *dev only*
 - Limit contextual suggestions to a verified Search hit instead of background retrieval `4229f896` *dev only*
 - Resolve native Search hits through the current scoped Cozo graph `70bd84e9` *dev only*
 - Pin the fixed chatbot preparation leaf and admit only bounded offered handles `1bee8a1c` *dev only*
