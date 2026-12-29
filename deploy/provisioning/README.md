@@ -273,6 +273,25 @@ one release, select the previous payload and run `update`.
 
 ### Separate identity lifecycle operations
 
+For the **one shared agent worker**, an operator selects a distribution
+without changing the default for other guests. The owner then issues the
+service identity personally, using their own Decoy access. Only the last
+command runs the normal stopped-container creation procedure.
+
+```sh
+sudo deploy/provisioning/11-select-distribution.sh --builder @ubuntu-resolute-clean
+deploy/provisioning/12-issue-service-identity.sh agents
+sudo deploy/provisioning/30-provision-container.sh new-builder
+```
+
+`new-builder` takes no credentials on the command line. It consumes only
+the root-protected `identity-agents` receipt and the `op-identity-builder-*`
+distribution and pool pins. It still requires a matching selected guest
+runtime and verifies the Decoy signature. It does not grant capabilities
+or bind a role. Start and admit the worker through the normal owner, then
+review the scoped worker grants and clone. The owner must personally bind
+`builder` only after admission; no other guest inherits this binding.
+
 Use `30-provision-container.sh new <pubkey> <iid1> [NAME]` for ordinary
 initial creation. It rejects the configured service identity. Use
 `30-provision-container.sh new-control-plane <pubkey> <iid1>` for initial

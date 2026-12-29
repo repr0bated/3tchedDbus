@@ -50,4 +50,8 @@ target=/var/lib/opdbus-release/identity-$name
 sudo install -d -o root -g root -m 0700 "$target"
 sudo install -o root -g root -m 0600 "$work/key" "$target/wireguard_pubkey"
 sudo install -o root -g root -m 0600 "$work/iid1" "$target/issued_identity.iid1"
-echo "identity for $name issued; next: 30-provision-container.sh new \"\$(cat $target/wireguard_pubkey)\" $target/issued_identity.iid1 $name"
+if [ "$name" = agents ]; then
+  echo 'agents identity issued; after selecting the builder distribution: sudo deploy/provisioning/30-provision-container.sh new-builder'
+else
+  echo "identity for $name issued; next: 30-provision-container.sh new \"\$(cat $target/wireguard_pubkey)\" $target/issued_identity.iid1 $name"
+fi

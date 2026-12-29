@@ -2,6 +2,8 @@
 # Step 3: provision ONE identity container (the container IS the identity).
 #   30-provision-container.sh new <wireguard_pubkey> <issued_identity.iid1> [NAME]
 #       ordinary guest only: approved clean OS + current received runtime
+#   30-provision-container.sh new-builder
+#       shared worker only: dedicated distribution pins + issued agents identity
 #   30-provision-container.sh new-control-plane <wireguard_pubkey> <issued_identity.iid1>
 #       configured service only: separately pinned Ubuntu Resolute + same runtime
 #   30-provision-container.sh complete <NAME>
@@ -59,9 +61,24 @@ require_resolute() {
   [ "$id" = ubuntu ] && [ "$version" = 26.04 ] && [ "$codename" = resolute ] ||
     fail 'the configured control-plane service requires Ubuntu 26.04 Resolute'
 }
-if [ "${1:-}" = new ] || [ "${1:-}" = new-control-plane ]; then
-  [ "$#" = 3 ] || { [ "$1" = new ] && [ "$#" = 4 ]; } || fail 'expected pubkey, IID1 and (ordinary only) optional NAME'
-  KEY=${2:?pubkey}; ISSUED=${3:?issued_identity.iid1}
+if [ "${1:-}" = new ] || [ "${1:-}" = new-control-plane ] || [ "${1:-}" = new-builder ]; then
+  if [ "$1" = new-builder ]; then
+    [ "$#" = 1 ] || fail 'new-builder only accepts the owner-issued agents identity'
+    service=/var/lib/opdbus-release/identity-agents
+    seed_path "$service"
+    [ -d "$service" ] && [ "$(stat -c %u:%g:%a "$service")" = 0:0:700 ] ||
+      fail 'owner must first issue the agents service identity'
+    for file in "$service/wireguard_pubkey" "$service/issued_identity.iid1"; do
+      seed_path "$file"
+      [ -s "$file" ] && [ -f "$file" ] && [ "$(stat -c %u:%g:%a:%h "$file")" = 0:0:600:1 ] ||
+        fail 'unsafe or incomplete agents identity receipt'
+    done
+    KEY=$(cat "$service/wireguard_pubkey")
+    ISSUED=$service/issued_identity.iid1
+  else
+    [ "$#" = 3 ] || { [ "$1" = new ] && [ "$#" = 4 ]; } || fail 'expected pubkey, IID1 and (ordinary only) optional NAME'
+    KEY=${2:?pubkey}; ISSUED=${3:?issued_identity.iid1}
+  fi
   CHATBOT_KEY=$(operator_setting op-chatbot-wireguard-pubkey)
   printf '%s\n' "$CHATBOT_KEY" | grep -Eq '^[A-Za-z0-9+/]{43}=$' &&
     [ "${#CHATBOT_KEY}" = 44 ] && [ ! -e /etc/op-dbus/secrets/op-chatbot-wireguard-pubkey ] ||
@@ -76,20 +93,29 @@ if [ "${1:-}" = new ] || [ "${1:-}" = new-control-plane ]; then
   else
     [ "$KEY" != "$CHATBOT_KEY" ] && [ "$SESSION" != "$CONTROL" ] ||
       fail 'configured control-plane identity requires its dedicated provisioning owner'
-    selection=op-identity-distro
-    NAME=${4:-}
-    [ "$NAME" != Malkovich ] || fail 'reserved container name'
+    if [ "$1" = new-builder ]; then
+      selection=op-identity-builder
+      NAME=agents
+    else
+      selection=op-identity-distro
+      NAME=${4:-}
+      [ "$NAME" != Malkovich ] || fail 'reserved container name'
+    fi
   fi
   SEED_NAME=$(operator_setting "$selection-seed-name")
   SEED_UUID=$(operator_setting "$selection-subvolume-uuid")
   SEED_ID=$(operator_setting "$selection-subvolume-id")
   SEED_SHA=$(operator_setting "$selection-metadata-sha256")
-  POOL_FSID=$(operator_setting op-identity-pool-fsid)
+  if [ "$1" = new-builder ]; then
+    POOL_FSID=$(operator_setting op-identity-builder-pool-fsid)
+  else
+    POOL_FSID=$(operator_setting op-identity-pool-fsid)
+  fi
   require_guest_payload
   case $SEED_NAME in @*[!A-Za-z0-9._-]*|@|@import-*|@golden-*) fail 'unsafe distribution name';; @*) ;; *) fail 'expected a distribution image';; esac
   SEED_DIR=$POOL_DIR/images/$SEED_NAME
   seed_path "$SEED_DIR/metadata.yaml"
-  [ "$(findmnt -rn -M "$POOL_DIR" -o UUID)" = "$POOL_FSID" ] &&
+  pool_fsid_ok &&
     [ "$(findmnt -rn -T "$SEED_DIR" -o TARGET)" = "$POOL_DIR" ] &&
     [ "$(btrfs property get -ts "$SEED_DIR" ro)" = ro=true ] &&
     [ "$(btrfs subvolume show "$SEED_DIR" | awk '$1=="UUID:" {print $2}')" = "$SEED_UUID" ] &&
@@ -109,7 +135,7 @@ else
   fi
 fi
 unset OP_CHATBOT_TUNNEL_LEGACY
-if [ "${1:-}" != new ] && [ -e /etc/op-dbus/env/op-chatbot-tunnel-legacy ]; then
+if [ "${1:-}" != new ] && [ "${1:-}" != new-builder ] && [ -e /etc/op-dbus/env/op-chatbot-tunnel-legacy ]; then
   OP_CHATBOT_TUNNEL_LEGACY=$(operator_setting op-chatbot-tunnel-legacy)
 fi
 [ -r "$TRUST" ] || fail "decoy trust store $TRUST absent"
@@ -347,7 +373,7 @@ complete)
   echo "  labels user.opdbus.session_id / wireguard_public_key set"
   wire_devices "$NAME" complete "$runtime"
   ;;
-new|new-control-plane)
+new|new-control-plane|new-builder)
   # Verify the exact issued envelope before reserving an instance. Keep the
   # verified bytes private and reuse them, never reopen a caller-owned input.
   [ -f "$ISSUED" ] && [ ! -L "$ISSUED" ] || fail 'expected a regular issued identity'
@@ -412,7 +438,7 @@ ioctl errno 1 [1,0x5000943f,SCMP_CMP_MASKED_EQ,0xffffffff]'
   incus config device add "$NAME" sled disk pool="$POOL" source="$SLED" path=/agent/user readonly=true >/dev/null
   wire_devices "$NAME" "$1"
   ;;
-*) fail "usage: $0 new <pubkey> <iid1> [NAME] | new-control-plane <pubkey> <iid1> | complete <NAME>" ;;
+*) fail "usage: $0 new <pubkey> <iid1> [NAME] | new-builder | new-control-plane <pubkey> <iid1> | complete <NAME>" ;;
 esac
 
 if [ "${START:-0}" = 1 ]; then
@@ -443,4 +469,4 @@ if [ "${START:-0}" = 1 ]; then
 else
   log "$NAME provisioned, NOT started (START=1 to start; a new container is start-locked)"
 fi
-echo "$NAME $SESSION"
+if [ "$1" != new-builder ]; then echo "$NAME $SESSION"; fi

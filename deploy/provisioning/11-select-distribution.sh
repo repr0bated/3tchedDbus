@@ -1,13 +1,18 @@
 #!/bin/sh
 # Step 1b: select the clean distribution for new ordinary containers.
 #   11-select-distribution.sh @SEED
-# Writes the five approved operator files that step 3 and the bridge read
-# (README, "Guest runtime distribution"). The replaced files are kept. No
-# existing container changes; the bridge reads the pins at its next start.
+#   11-select-distribution.sh --builder @SEED  (only the shared agents worker)
+# Step 3 reads the worker's own pins for new-builder only. The ordinary
+# selector is also read by the bridge at startup. Existing guests are unchanged.
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
 unset OP_REPO
 . "$(dirname -- "$0")/lib.sh"; need_root
-[ "$#" = 1 ] || fail 'expected one @SEED name'
+selection=op-identity-distro
+if [ "${1:-}" = --builder ]; then
+  shift
+  selection=op-identity-builder
+fi
+[ "$#" = 1 ] || fail 'expected [--builder] @SEED'
 case $1 in @*[!A-Za-z0-9._-]*|@|@import-*|@golden-*) fail 'unsafe distribution name';; @*) ;; *) fail 'expected a distribution image';; esac
 require_guest_pool
 seed=$POOL_DIR/images/$1
@@ -30,11 +35,16 @@ pin() {
   staged=$(mktemp "$env/.$1.XXXXXX")
   printf '%s\n' "$2" >"$staged"; sync -f "$staged"
   mv -T -- "$staged" "$env/$1"
-  echo "  $1 $2"
+  echo "  pinned $1"
 }
-pin op-identity-distro-seed-name "$1"
-pin op-identity-distro-subvolume-uuid "$uuid"
-pin op-identity-distro-subvolume-id "$id"
-pin op-identity-distro-metadata-sha256 "$sha"
-pin op-identity-pool-fsid "$POOL_FSID"
-echo "new ordinary containers use $1; previous pins kept in $record"
+pin "$selection-seed-name" "$1"
+pin "$selection-subvolume-uuid" "$uuid"
+pin "$selection-subvolume-id" "$id"
+pin "$selection-metadata-sha256" "$sha"
+if [ "$selection" = op-identity-builder ]; then
+  pin op-identity-builder-pool-fsid "$POOL_FSID"
+  echo "only the shared worker uses $1; previous pins kept in $record"
+else
+  pin op-identity-pool-fsid "$POOL_FSID"
+  echo "new ordinary containers use $1; previous pins kept in $record"
+fi
