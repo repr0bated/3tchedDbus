@@ -183,6 +183,7 @@ Added by itself after each commit. The sections above do not cover these yet.
 
 **Fixed**
 
+- Scope executor operations and revalidate live role authority (agents) `9265d401` *dev only*
 - Scope nightly canvas review to the chatbot (agents) `c20785a6` *dev only*
 - Attribute workflow children to their admitted lead (op-grpc-bridge) `288ec681` *dev only*
 - Preserve workstack correlation on mounted workflow dispatch (op-grpc-bridge) `d04532cf` *dev only*
@@ -201,8 +202,8 @@ Added by itself after each commit. The sections above do not cover these yet.
 ## Live, and only on dev
 
 Work is committed to the `dev` branch first and goes live with the next release.
-This page was last brought up to date at `4229f896` (December 28, 2026 at 11:14 PM Eastern).
-The release running then was built from `31afe1c8`: 493 of the 515 changes on this page are in it, and 22 are only on `dev`.
+This page was last brought up to date at `9265d401` (December 28, 2026 at 11:17 PM Eastern).
+The release running then was built from `31afe1c8`: 493 of the 516 changes on this page are in it, and 23 are only on `dev`.
 
 Only on `dev`:
 
@@ -218,6 +219,7 @@ Only on `dev`:
 
 **Fixed**
 
+- Scope executor operations and revalidate live role authority (agents) `9265d401` *dev only*
 - Scope nightly canvas review to the chatbot (agents) `c20785a6` *dev only*
 - Attribute workflow children to their admitted lead (op-grpc-bridge) `288ec681` *dev only*
 - Preserve workstack correlation on mounted workflow dispatch (op-grpc-bridge) `d04532cf` *dev only*
@@ -239,7 +241,7 @@ Only on `dev`:
 
 ## Every change, newest day first
 
-The 515 changes since the hackathon opened, in the words of their commits.
+The 516 changes since the hackathon opened, in the words of their commits.
 
 ### December 28
 
@@ -276,6 +278,7 @@ The 515 changes since the hackathon opened, in the words of their commits.
 
 **Fixed**
 
+- Scope executor operations and revalidate live role authority (agents) `9265d401` *dev only*
 - Scope nightly canvas review to the chatbot (agents) `c20785a6` *dev only*
 - Attribute workflow children to their admitted lead (op-grpc-bridge) `288ec681` *dev only*
 - Preserve workstack correlation on mounted workflow dispatch (op-grpc-bridge) `d04532cf` *dev only*

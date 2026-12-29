@@ -914,7 +914,7 @@
       "label": "crate",
       "props": {
         "path": "crates/op-grpc-bridge",
-        "tree": "b06d548924502199a8a490a847ed88f5347f667e",
+        "tree": "8de8b6f917110aa2f865fad44e58681d00ea4ebf",
         "description": "Bidirectional D-Bus <-> gRPC bridge with event chain integration",
         "bins": [
           "op-grpc-bridge",
@@ -929,7 +929,7 @@
         ],
         "has_lib": true,
         "rs_files": 336,
-        "loc": 217894,
+        "loc": 217945,
         "tests": 1144,
         "unsafe_refs": 340,
         "todo": 146,
@@ -1181,7 +1181,7 @@
       "label": "crate",
       "props": {
         "path": "crates/op-plugins",
-        "tree": "592ffcd69bf7f8c19b043dd791f899a1042aade0",
+        "tree": "2ed5859f049fdabf935ca89c9f1c4bd95be82bd3",
         "description": "Plugin system with state management, domain plugins, and snowball footprints",
         "bins": [
           "op-guest-backend",
@@ -1190,7 +1190,7 @@
         ],
         "has_lib": true,
         "rs_files": 193,
-        "loc": 221030,
+        "loc": 221015,
         "tests": 662,
         "unsafe_refs": 25,
         "todo": 1,
@@ -2619,10 +2619,10 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-29T04:17:44Z",
-        "commit": "4229f896fcb20d111da931d8a5ba64621737e589",
+        "generated_at": "2026-12-29T04:21:40Z",
+        "commit": "9265d4016b294ed6f4bf769cd7c02c536224f523",
         "worktree_dirty": true,
-        "crates_tree": "e0cac3ee91fb5198bf22b5bb81727a8e6fd89291",
+        "crates_tree": "a482b6d6c25b4f6d1b930238096d8ef403b133e8",
         "runit_tree": "1d94f79fa0206f7cbb7e71fba74c142de11af92d",
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -7443,7 +7443,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 3029
+        "loc": 3037
       }
     },
     {
@@ -8802,7 +8802,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1015
+        "loc": 1058
       }
     },
     {
@@ -12150,7 +12150,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 441
+        "loc": 426
       }
     },
     {
@@ -14981,7 +14981,7 @@
       "label": "plugin",
       "props": {
         "file": "crates/op-plugins/src/state_plugins/execution_delegation.rs",
-        "line": 283,
+        "line": 268,
         "declared": true,
         "dbus_path": "/org/opdbus/v1/plugins/execution_delegation"
       }
@@ -40165,7 +40165,7 @@
       "rel": "imports",
       "dst": "crate:op-agents",
       "props": {
-        "refs": 5
+        "refs": 4
       }
     },
     {
