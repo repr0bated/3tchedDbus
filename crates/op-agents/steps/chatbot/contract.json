@@ -1,0 +1,26 @@
+{
+  "schema": "zerolang-contract-v2",
+  "id": "agents/chatbot_prepare",
+  "version": "1.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-module-v1",
+  "verification_mode": "self_verified",
+  "rodata": null,
+  "allowed_entry_offsets": [0],
+  "code_sha256": "sha256:0a1ae8faa392d8b09d2dd60e890eea16ece75601c576d75856e7332c4c917267",
+  "code_bytes": 83,
+  "abi": {
+    "params": [
+      {"reg":"rdi", "name":"out_plan", "kind":"ptr", "access":"write", "regions":["scratch"], "span_bytes":{"op":"const", "value":2048}, "align":1, "nullable":false},
+      {"reg":"rsi", "name":"facts", "kind":"ptr", "access":"read", "regions":["buf"], "span_bytes":{"op":"const", "value":256}, "align":1, "nullable":false},
+      {"reg":"rdx", "name":"items", "kind":"ptr", "access":"read", "regions":["buf"], "span_bytes":{"op":"const", "value":8192}, "align":1, "nullable":false}
+    ],
+    "returns": [{"reg":"rax", "name":"status", "kind":"int", "width":64, "signed":false, "min":0, "max":2}],
+    "clobbers": ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags"],
+    "preserves": ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15"],
+    "stack_bytes": 0,
+    "stack_align": 8
+  },
+  "memory": {"side_effect_class":"mem_write", "disjoint_pairs":[], "writes_only_declared_params":true},
+  "termination": {"kind":"bounded_loop", "max_iterations":{"op":"const", "value":128}}
+}
