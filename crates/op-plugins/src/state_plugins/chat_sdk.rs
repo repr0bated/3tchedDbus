@@ -52,6 +52,18 @@ pub struct RenderContext {
     pub canvas: Option<serde_json::Value>,
 }
 
+/// Optional, explicit permission to embed only this excerpt with the configured
+/// search provider. Never equivalent to general semantic-search consent.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TurnSearch {
+    /// Select exactly one public corpus: code, knowledge or plugins.
+    pub source: super::cognitive::SearchSource,
+    /// Exact excerpt of this turn's message approved for that search.
+    #[schemars(length(min = 1, max = 4000), extend("x-opdbus-private" = true))]
+    pub query: String,
+}
+
 /// One admitted turn, with optional client-retained drawing context.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -74,6 +86,10 @@ pub struct TurnInput {
     /// (`semantic_search_method`) are refused.
     #[serde(default)]
     pub semantic_search: bool,
+    /// Optional Search-first offer. Requires semantic search, a retained
+    /// non-personal turn and an authorized source. Omitted means no offer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search: Option<TurnSearch>,
     /// All modes retain the thread by default. In UI Render, explicit false
     /// starts an isolated session and deletes it when the turn ends. Every
     /// other mode retains the thread even when this flag is false. Namespace
@@ -211,7 +227,7 @@ pub struct TrackedCall {
 
 static KIND: SdkCliKind = SdkCliKind {
     plugin_name: PLUGIN_NAME,
-    version: "1.2.0",
+    version: "1.3.0",
     env_var: "CHAT_SDK_BIN",
     installed: "/usr/local/libexec/op-dbus/sdk/chat-sdk",
     commands: Commands::Discovered,
