@@ -27,7 +27,6 @@ pub const MAX_ASKS_PER_ROOT: u32 = 64;
 pub const MAX_ASK_DEPTH: u8 = 8;
 pub const MAX_STEPS_PER_REQUEST: u32 = 32;
 pub const MAX_ACTIVE_AGENTS: usize = 64;
-pub const MAX_MODEL_CALLS: usize = 2;
 
 /// Validate a stable record identifier. Control characters are never accepted.
 pub fn validate_identifier(prefix: &str, value: &str, max_bytes: usize) -> Result<()> {
@@ -581,6 +580,8 @@ pub struct SelectionRejection {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorkstackDecision {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead_choice: Option<crate::recipes::LeadChoiceRecording>,
     pub decision_revision: u64,
     pub outcome: String,
     #[serde(default)]
@@ -612,9 +613,23 @@ pub struct WorkstackDecision {
     pub child_receipts: Vec<String>,
 }
 
+/// A participant's own evidence and bounded answer. A vote cannot stand in
+/// for another participant's receipt, or satisfy an operation.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AgentReply {
+    pub agent_id: String,
+    pub evidence_ref: String,
+    pub answer: WorkstackResult,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorkstackRecord {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordination: Option<crate::orchestration::Coordination>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub replies: Vec<AgentReply>,
     pub workstack_id: String,
     pub intent: IntentSpec,
     pub requestor_principal_id: String,
@@ -693,6 +708,26 @@ impl WorkstackRecord {
             unique.len() == self.agents_asked.len(),
             "workstack repeats an asked agent"
         );
+        if let Some(group) = &self.coordination {
+            group.validate(self.named_agent_id.as_deref(), &self.intent)?;
+            ensure!(
+                self.component_id.is_none()
+                    && self.lead_agent_id.as_ref().is_none_or(|lead| Some(lead) == self.named_agent_id.as_ref())
+                    && self.agents_asked.iter().all(|id| group.agents.contains(id)),
+                "coordination membership changed"
+            );
+            let mut voters = BTreeSet::new();
+            for reply in &self.replies {
+                ensure!(
+                    unique.contains(&reply.agent_id)
+                        && voters.insert(&reply.agent_id)
+                        && self.evidence.iter().any(|e| e.satisfied && e.reference == reply.evidence_ref),
+                    "reply not bound to a unique asked agent and satisfied evidence"
+                );
+            }
+        } else {
+            ensure!(self.replies.is_empty(), "participant replies require a group");
+        }
         if let Some(lead) = &self.lead_agent_id {
             validate_identifier("lead agent", lead, MAX_AGENT_ID_BYTES)?;
         }

@@ -496,8 +496,8 @@ pub(crate) fn shared_link_route(alias: &str) -> &'static str {
     }
 }
 
-const OWN_IDENTITY_GUIDANCE: &str = "Read my own container identity and browser desktop grants. Use this first for my identity or XFCE desktop access. Report the granted permissions separately from connection status. Perspective binds the container at login. Only the live browser can check its TLS connection and acknowledge an XFCE frame. Chat cannot perform those checks.";
-const NATIVE_DESKTOP_GUIDANCE: &str = "These records cover the separate native app connector only. Browser XFCE runs inside my identity container and needs no connector registration. Check get_own_identity for my container and grants. Leave browser attachment status unknown without a browser receipt.";
+const OWN_IDENTITY_GUIDANCE: &str = "Self summary only: active, principal kind, instance name/status. held_browser_desktop_capabilities is filtered to browser desktop view/start/control/configure, NOT all grants or tools. For a tool inventory use find_methods with query *; give method names and purposes, never identity or session IDs, credentials or grants. No connection evidence: only the live browser can check TLS and acknowledge an XFCE frame.";
+const NATIVE_DESKTOP_GUIDANCE: &str = "These records cover the separate native app connector only. Browser XFCE runs inside my identity container and needs no connector registration. Check get_own_identity for container status and browser desktop permissions only. Leave browser attachment status unknown without a browser receipt.";
 
 fn tool_guidance(plugin: &str, method: &str) -> Option<&'static str> {
     match (plugin, method) {
@@ -884,6 +884,9 @@ async fn tools_call(
                 completed.result
             };
             let recorded = crate::chat_stream::record_call(parent, record);
+            if recorded && plugin == "agents" {
+                crate::chat_stream::observe_agent(parent, &method, &output);
+            }
             if recorded && compliance {
                 crate::chat_stream::remember_cms_controls(parent, &output);
             }

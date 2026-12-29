@@ -5,9 +5,9 @@
 //! them; the host never chooses instead. Everything is read inside the one
 //! admitted call, with the asking caller's own rights.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use anyhow::{Context, anyhow};
+use anyhow::anyhow;
 use op_agents::step::{
     self, FACT_FLAG_ALLOWED, FACT_FLAG_READ_ONLY, FACT_FLAG_REQUESTED, FACT_OPERATION, FactEntry,
     MSG_FLAG_EVIDENCE_SATISFIED, STEP_FORM_VERSION, StepFacts, StepMessage, StepState,
@@ -17,15 +17,15 @@ use op_cognitive::{
     voyage::VoyageClient,
 };
 use op_plugins::state_plugins::cognitive::{
-    SearchEvidence, SearchHit, SearchInput, SearchLink, SearchOutput, SearchSource,
-    SearchSourceState, SearchedSource,
+    SearchEvidence, SearchHit, SearchInput, SearchLink, SearchOffer as Offer, SearchOutput,
+    SearchReading, SearchSource, SearchSourceState, SearchStepAction, SearchedSource,
 };
-use serde_json::Value;
 use tokio::sync::OnceCell;
 
 use crate::{
-    runtime::RuntimeError,
-    runtime_step::{SEARCH_STEP_DIGEST, SEARCH_STEP_HEX, StepInputs, StepLauncher},
+    runtime::{BackendContext, RuntimeError},
+    runtime_agents::search::Session,
+    runtime_step::{self, StepInputs, StepLauncher},
 };
 
 const MAX_SOURCES: usize = 3;
@@ -98,12 +98,14 @@ fn corpus(source: SearchSource) -> Option<Corpus> {
 
 /// Reads the two sources that the cognitive runtime itself holds.
 pub(crate) trait NativeSources: Sync {
+    fn validate(&self, ctx: &BackendContext<'_>) -> impl Future<Output = Result<(), RuntimeError>> + Send;
     fn read(
         &self,
         source: SearchSource,
         query: &str,
+        vector: Option<Vec<f32>>,
         limit: u8,
-    ) -> impl Future<Output = anyhow::Result<Value>> + Send;
+    ) -> impl Future<Output = anyhow::Result<Vec<SearchHit>>> + Send;
 }
 
 /// The question names something that only this source knows.
@@ -166,14 +168,9 @@ async fn source_vectors() -> Result<&'static Vec<Vec<f32>>, RuntimeError> {
         .map_err(RuntimeError::before_effect)
 }
 
-struct Offer {
-    source: SearchSource,
-    fit: i64,
-    exact: bool,
-    asked: bool,
-}
+pub(crate) type TrackRecord = [(i64, u64); SOURCES.len()];
 
-fn facts(offers: &[Offer]) -> StepFacts {
+fn facts(offers: &[Offer], track: &TrackRecord) -> StepFacts {
     StepFacts {
         entries: offers
             .iter()
@@ -186,10 +183,11 @@ fn facts(offers: &[Offer]) -> StepFacts {
                 id,
                 value1: offer.fit,
                 value2: i64::from(offer.exact),
-                value3: 0,
+                // Success minus returns/failures (per mille) and mean latency.
+                value3: track[offer.source as usize].0,
                 count: u32::from(offer.asked),
-                depth: 0,
-                reference: 0,
+                depth: offer.source as u32,
+                reference: track[offer.source as usize].1,
             })
             .collect(),
         ..StepFacts::default()
@@ -197,13 +195,20 @@ fn facts(offers: &[Offer]) -> StepFacts {
 }
 
 /// What the step answered: the sources to ask, or none when it is done.
-async fn choose(offers: &[Offer], found: bool) -> Result<Vec<usize>, RuntimeError> {
+pub(crate) async fn choose(
+    ctx: &BackendContext<'_>,
+    offers: &[Offer],
+    found: bool,
+    digest: &str,
+    track: Option<&TrackRecord>,
+) -> Result<(Vec<SearchSource>, StepInputs), RuntimeError> {
     let refused = |error: String| RuntimeError::before_effect(anyhow!("search step: {error}"));
-    let (bytes, digest) =
-        step::step_source_digest(SEARCH_STEP_HEX).map_err(|error| refused(error.to_string()))?;
-    if digest != SEARCH_STEP_DIGEST {
-        return Err(refused("source differs from its pinned digest".into()));
+    if offers.is_empty() || offers.len() > SOURCES.len() || offers.iter().enumerate().any(|(i, o)| {
+        !(0..=1_000_000).contains(&o.fit) || offers[..i].iter().any(|old| old.source == o.source)
+    }) {
+        return Err(refused("invalid numerical source set".into()));
     }
+    let admitted = runtime_step::load_admitted_step(ctx.runtime, digest)?;
     let first = offers.iter().all(|offer| !offer.asked);
     let message = StepMessage {
         form_version: STEP_FORM_VERSION,
@@ -215,6 +220,7 @@ async fn choose(offers: &[Offer], found: bool) -> Result<Vec<usize>, RuntimeErro
         },
         ..StepMessage::default()
     };
+    let facts = facts(offers, track.unwrap_or(&[(0, 0); SOURCES.len()]));
     let inputs = StepInputs {
         state: StepState::default()
             .encode()
@@ -222,30 +228,43 @@ async fn choose(offers: &[Offer], found: bool) -> Result<Vec<usize>, RuntimeErro
         message: message
             .encode()
             .map_err(|error| refused(error.to_string()))?,
-        facts: facts(offers)
+        facts: facts
             .encode()
             .map_err(|error| refused(error.to_string()))?,
     };
     let (status, output) = StepLauncher::default()
-        .run(&bytes, &inputs, Some(STEP_TIMEOUT_MS))
+        .run(&admitted.bytes, &inputs, Some(STEP_TIMEOUT_MS))
         .await?;
+    // Only the candidate's own answer can end its watch, not a transient
+    // launcher or storage failure. Never retry under an unconfirmed pin.
+    let rejected = || {
+        if track.is_some() && let Err(error) = crate::runtime_agents::search::reject_candidate(ctx, digest) {
+            return error;
+        }
+        RuntimeError::review("search step did not return an admitted choice")
+    };
     if status != step::STATUS_DONE {
-        return Err(refused(format!("status {status}")));
+        return Err(rejected());
     }
-    let (_, actions) = StepInputs::decode_outputs(&output)?;
-    let actions = step::decode_actions(&actions).map_err(|error| refused(error.to_string()))?;
-    chosen(&actions, offers).map_err(refused)
+    let (_, actions) = StepInputs::decode_outputs(&output).map_err(|_| rejected())?;
+    let actions = step::decode_actions(&actions).map_err(|_| rejected())?;
+    let selected = replay_choices(&actions, &facts).map_err(|_| rejected())?;
+    Ok((selected.into_iter().map(|index| offers[index].source).collect(), inputs))
 }
 
-fn chosen(actions: &[step::StepAction], offers: &[Offer]) -> Result<Vec<usize>, String> {
+pub(crate) fn replay_choices(actions: &[step::StepAction], facts: &StepFacts) -> Result<Vec<usize>, String> {
     let mut picked = Vec::new();
     for action in actions {
         match action.kind.code() {
-            ACTION_FINISH | ACTION_REVIEW => return Ok(picked),
+            ACTION_FINISH | ACTION_REVIEW => break,
             ACTION_CALL => {
                 let index = (action.target as usize)
                     .checked_sub(1)
-                    .filter(|index| offers.get(*index).is_some_and(|offer| !offer.asked))
+                    .filter(|index| facts.entries.get(*index).is_some_and(|fact| {
+                        fact.kind == FACT_OPERATION && fact.id == action.target
+                            && fact.flags & (FACT_FLAG_REQUESTED | FACT_FLAG_ALLOWED | FACT_FLAG_READ_ONLY)
+                                == (FACT_FLAG_ALLOWED | FACT_FLAG_READ_ONLY)
+                    }))
                     .filter(|index| !picked.contains(index))
                     .ok_or("named a source it was not offered")?;
                 picked.push(index);
@@ -282,40 +301,12 @@ fn corpus_hit(source: SearchSource, hit: CorpusHit) -> SearchHit {
     }
 }
 
-fn native_hits(source: SearchSource, result: &Value) -> anyhow::Result<Vec<SearchHit>> {
-    let rows = result["results"]
-        .as_array()
-        .context("source returned no result list")?;
-    Ok(rows
-        .iter()
-        .filter_map(|row| {
-            let (place, text, links) = match source {
-                SearchSource::Plugins => {
-                    (row["plugin_id"].as_str()?.to_owned(), &row["text"], vec![])
-                }
-                _ => {
-                    let payload = &row["payload"];
-                    let key = payload["entry_key"].as_str()?;
-                    (
-                        key.to_owned(),
-                        &payload["content"],
-                        vec![SearchLink {
-                            relation: "namespace".into(),
-                            target: payload["container_id"].as_str()?.to_owned(),
-                        }],
-                    )
-                }
-            };
-            Some(SearchHit {
-                source,
-                place,
-                text: text.as_str()?.to_owned(),
-                score: row["score"].as_f64()? as f32,
-                links,
-                evidence: None,
-            })
-        })
-        .collect())
+/// All three general Voyage-4 sources use this question vector. A source
+/// in a different family never receives it, even at matching dimensions.
+async fn question_vector<'a>(vector: &'a OnceCell<Vec<f32>>, query: &str) -> anyhow::Result<&'a Vec<f32>> {
+    vector.get_or_try_init(|| async {
+        VoyageClient::for_model(QUESTION_MODEL)?.embed(query, Some("query")).await
+    }).await
 }
 
 /// Scores of different models say nothing about each other, so the best hit of
@@ -333,14 +324,25 @@ fn merge(answers: Vec<Vec<SearchHit>>, limit: usize) -> Vec<SearchHit> {
     }
 }
 
-/// `readable` are the sources the caller has the right to read.
+pub(crate) struct Request<'a> {
+    pub session: &'a Session,
+    pub readable: Vec<SearchSource>,
+    pub plugin_ids: Vec<String>,
+    pub personal: bool,
+    pub repeated: Option<String>,
+    pub probe: bool,
+}
+
+/// Selection crosses the builder mount. Every retrieval stays in the admitted
+/// caller operation and uses its original, revalidated partition and grants.
 pub(crate) async fn search(
-    search_id: String,
-    input: SearchInput,
-    readable: Vec<SearchSource>,
-    plugin_ids: Vec<String>,
+    ctx: &BackendContext<'_>,
+    input: &SearchInput,
+    request: Request<'_>,
     native: &impl NativeSources,
-) -> Result<SearchOutput, RuntimeError> {
+) -> Result<(SearchOutput, Option<SearchSource>), RuntimeError> {
+    let started = Instant::now();
+    let Request { session, readable, plugin_ids, personal, repeated, probe } = request;
     let query = input.query.trim();
     if query.is_empty() || query.len() > 4_000 {
         return Err(RuntimeError::before_effect(anyhow!(
@@ -369,89 +371,121 @@ pub(crate) async fn search(
         )));
     }
 
-    let corpora = CorpusSearch::from_env().map_err(RuntimeError::before_effect)?;
-    let ask = async |source: SearchSource| -> (SearchedSource, Vec<SearchHit>) {
+    if readable.is_empty() {
+        return Err(RuntimeError::denied("no search source is readable here"));
+    }
+    let corpora = OnceCell::new();
+    let general = OnceCell::new();
+    let ask = async |source: SearchSource| -> (SearchReading, Vec<SearchHit>) {
+        let start = Instant::now();
         let read = async {
             match corpus(source) {
-                Some(corpus) => Ok(corpora
-                    .search(corpus, query, u64::from(limit))
-                    .await?
-                    .into_iter()
-                    .map(|hit| corpus_hit(source, hit))
-                    .collect()),
-                None => native_hits(source, &native.read(source, query, limit).await?),
+                Some(corpus) => {
+                    let corpora = corpora.get_or_try_init(|| async { CorpusSearch::from_env() }).await?;
+                    let hits = if corpus.model() == QUESTION_MODEL {
+                        let vector = question_vector(&general, query).await?;
+                        corpora.search_vector(corpus, vector.clone(), u64::from(limit)).await?
+                    } else {
+                        corpora.search(corpus, query, u64::from(limit)).await?
+                    };
+                    Ok(hits.into_iter().map(|hit| corpus_hit(source, hit)).collect())
+                }
+                None => {
+                    let vector = if personal { None } else {
+                        Some(question_vector(&general, query).await?.clone())
+                    };
+                    native.read(source, query, vector, limit).await
+                }
             }
         };
-        let (state, hits) = match tokio::time::timeout(SOURCE_TIMEOUT, read).await {
+        let timeout = crate::chat_stream::planned_search_wait(ctx.caller.parent_operation_id())
+            .map_or(SOURCE_TIMEOUT, |left| left.min(SOURCE_TIMEOUT));
+        let (state, hits) = match tokio::time::timeout(timeout, read).await {
             Err(_) => (SearchSourceState::TooSlow, Vec::new()),
-            Ok(Err(error)) => {
-                let error: anyhow::Error = error;
-                tracing::warn!(
-                    ?source,
-                    error = format!("{error:#}"),
-                    "search source failed"
-                );
-                (SearchSourceState::Failed, Vec::new())
-            }
+            Ok(Err(_)) => (SearchSourceState::Failed, Vec::new()),
             Ok(Ok(hits)) if hits.is_empty() => (SearchSourceState::Empty, hits),
             Ok(Ok(hits)) => (SearchSourceState::Answered, hits),
         };
-        (SearchedSource { source, state }, hits)
+        (SearchReading { source, state, elapsed_ms: start.elapsed().as_millis() as u64 }, hits)
     };
 
-    let mut looked_in = Vec::new();
-    let mut answers = Vec::new();
-    if let Some(source) = input.source {
-        let (searched, hits) = ask(source).await;
-        looked_in.push(searched);
-        answers.push(hits);
+    let search_id = ctx.operation_id.to_string();
+    if probe {
+        let source = input.source.ok_or_else(|| RuntimeError::denied("observation needs one source"))?;
+        native.validate(ctx).await?;
+        let (reading, _) = ask(source).await;
+        native.validate(ctx).await?;
+        session.call(ctx, SearchStepAction::Probe { reading }).await?;
+        return Ok((SearchOutput { search_id, hits: Vec::new(), looked_in: Vec::new() }, None));
+    }
+    let mut offers = if let Some(source) = input.source {
+        vec![Offer { source, fit: 1_000_000, exact: true, asked: false }]
+    } else if personal {
+        readable.iter().map(|&source| Offer {
+            source, fit: 0, exact: names_source(source, query, &plugin_ids), asked: false,
+        }).collect()
     } else {
-        let embedder =
-            VoyageClient::for_model(QUESTION_MODEL).map_err(RuntimeError::before_effect)?;
+        let routing = OnceCell::new();
+        let vector = if in_context == query { &general } else { &routing };
         let (question, sources) = tokio::try_join!(
-            async {
-                embedder
-                    .embed(&in_context, Some("query"))
-                    .await
-                    .map_err(RuntimeError::before_effect)
-            },
+            async { question_vector(vector, &in_context).await.map_err(RuntimeError::before_effect) },
             source_vectors()
         )?;
-        let mut offers: Vec<Offer> = SOURCES
+        SOURCES
             .into_iter()
             .zip(sources)
             .filter(|(source, _)| readable.contains(source))
             .map(|(source, vector)| Offer {
                 source,
-                fit: fit(&question, vector),
+                fit: fit(question, vector),
                 exact: names_source(source, query, &plugin_ids),
                 asked: false,
             })
-            .collect();
-        while looked_in.len() < MAX_SOURCES {
-            let found = answers.iter().any(|hits: &Vec<_>| !hits.is_empty());
-            let mut picked = choose(&offers, found).await?;
-            picked.truncate(MAX_SOURCES - looked_in.len());
-            if picked.is_empty() {
-                break;
+            .collect()
+    };
+    let mut readings = Vec::new();
+    let mut answers = Vec::new();
+    loop {
+        native.validate(ctx).await?;
+        let found = answers.iter().any(|hits: &Vec<_>| !hits.is_empty());
+        let reply = session.call(ctx, SearchStepAction::Choose { offers: offers.clone(), found }).await?;
+        native.validate(ctx).await?;
+        if reply.choices.is_empty() {
+            if input.source.is_some() && readings.is_empty() {
+                return Err(RuntimeError::review("search step did not choose the named source"));
             }
-            let asked =
-                futures::future::join_all(picked.iter().map(|index| ask(offers[*index].source)))
-                    .await;
-            for index in picked {
-                offers[index].asked = true;
-            }
-            for (searched, hits) in asked {
-                looked_in.push(searched);
-                answers.push(hits);
-            }
+            break;
+        }
+        if readings.len() + reply.choices.len() > MAX_SOURCES {
+            return Err(RuntimeError::review("search exceeded its source budget"));
+        }
+        for source in &reply.choices {
+            let offer = offers.iter_mut().find(|offer| offer.source == *source && !offer.asked)
+                .ok_or_else(|| RuntimeError::denied("unoffered source in search response"))?;
+            offer.asked = true;
+        }
+        let batch = futures::future::join_all(reply.choices.into_iter().map(&ask)).await;
+        for (reading, hits) in batch {
+            readings.push(reading);
+            answers.push(hits);
+        }
+        if input.source.is_some() || readings.len() == MAX_SOURCES || readings.len() == offers.len() {
+            break;
         }
     }
-    Ok(SearchOutput {
-        search_id,
-        hits: merge(answers, usize::from(limit)),
-        looked_in,
-    })
+    native.validate(ctx).await?;
+    let hits = merge(answers, usize::from(limit));
+    let looked_in = readings.iter().map(|r| SearchedSource { source: r.source, state: r.state }).collect();
+    let observe = if personal {
+        None
+    } else {
+        session.call(ctx, SearchStepAction::Complete {
+            hits: hits.iter().map(|hit| hit.source).collect(),
+            readings, elapsed_ms: started.elapsed().as_millis() as u64, repeated,
+        }).await?.probe
+    };
+    native.validate(ctx).await?;
+    Ok((SearchOutput { search_id, hits, looked_in }, observe))
 }
 
 #[cfg(test)]

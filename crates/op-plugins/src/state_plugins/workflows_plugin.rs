@@ -300,11 +300,29 @@ pub struct WorkflowRunPage {
     pub reason: Option<String>,
 }
 
+/// The pending record's private caller binding, argument hash and eventual
+/// input belong to the controller, not to the client-facing gate preview.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowCheckpointPreview {
+    pub checkpoint_id: String,
+    pub run_id: String,
+    pub task_id: String,
+    pub node_id: String,
+    pub revision: u64,
+    pub kind: op_agents::object_graph::CheckpointKind,
+    pub response_schema: Option<serde_json::Value>,
+    pub approver_capability: String,
+    pub prior_receipts: Vec<op_agents::object_graph::ReceiptRef>,
+    pub preview: String,
+    pub created_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WorkflowCheckpointPage {
     pub outcome: WorkflowMethodOutcome,
-    pub checkpoints: Vec<op_agents::object_graph::PendingCheckpoint>,
+    pub checkpoints: Vec<WorkflowCheckpointPreview>,
     pub next_after: Option<String>,
     pub truncated: bool,
     pub reason: Option<String>,

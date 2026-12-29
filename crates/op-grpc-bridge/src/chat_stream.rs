@@ -57,6 +57,11 @@ struct Turn {
     /// The turn's `semantic_search` option: its tool calls may search
     /// vectors and embed text (`chat_sdk::semantic_search_method`).
     semantic_search: bool,
+    /// Set only after an admitted, retained, non-personal response. It is not
+    /// part of the stream, and goes away on guard drop, cancellation or use.
+    record: Option<Box<crate::runtime_agents::chatbot::Packet>>,
+    planned_search: Option<Duration>,
+    handoff: Option<i8>,
 }
 
 static TURNS: LazyLock<Mutex<HashMap<Uuid, Turn>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -109,6 +114,9 @@ pub(crate) fn open_turn(operation: Uuid, lifetime: Duration, semantic_search: bo
                 gateway: None,
                 lifetime: lifetime.max(STALE),
                 semantic_search,
+                record: None,
+                planned_search: None,
+                handoff: None,
             },
         );
     }
@@ -167,6 +175,42 @@ impl TurnGuard {
             turn.gateway = Some((session.to_owned(), agent.to_owned()));
             turn.touched = Instant::now();
         }
+    }
+
+    pub(crate) fn observe_handoffs(&self) {
+        if let Ok(mut turns) = TURNS.lock() && let Some(turn) = turns.get_mut(&self.operation) {
+            turn.handoff = Some(0);
+        }
+    }
+
+    pub(crate) fn handoff(&self) -> i8 {
+        TURNS.lock().ok().and_then(|turns| turns.get(&self.operation)?.handoff).unwrap_or_default()
+    }
+
+    pub(crate) fn search_wait(&self, wait: Option<Duration>) {
+        if let Ok(mut turns) = TURNS.lock() && let Some(turn) = turns.get_mut(&self.operation) {
+            turn.planned_search = wait;
+        }
+    }
+
+    pub(crate) fn stage_record(
+        &self,
+        mode: op_plugins::state_plugins::project::ChatMode,
+        retained: bool,
+        packet: crate::runtime_agents::chatbot::Packet,
+    ) -> bool {
+        if !retained || mode == op_plugins::state_plugins::project::ChatMode::Personal {
+            return false;
+        }
+        let Ok(mut turns) = TURNS.lock() else { return false };
+        let Some(turn) = turns.get_mut(&self.operation) else { return false };
+        if turn.gateway.is_none() || turn.record.is_some() || *turn.cancel.borrow()
+            || turn.touched.elapsed() >= turn.lifetime
+        {
+            return false;
+        }
+        turn.record = Some(Box::new(packet));
+        true
     }
 
     pub(crate) fn bind_shared_links(&self, links: Vec<Option<String>>) {
@@ -325,6 +369,50 @@ pub(crate) fn turn_consent(operation: Uuid) -> Option<bool> {
             (!*turn.cancel.borrow() && turn.touched.elapsed() < turn.lifetime)
                 .then_some(turn.semantic_search)
         })
+}
+
+pub(crate) fn observe_agent(operation: Uuid, method: &str, value: &Value) {
+    if !matches!(method, "submit_request" | "get_workstack" | "get_workstack_result") { return; }
+    let Ok(mut turns) = TURNS.lock() else { return };
+    let Some(turn) = turns.get_mut(&operation) else { return };
+    if let Some(score) = turn.handoff.as_mut() {
+        let event = crate::runtime_agents::chatbot::handoff_evidence(value);
+        if event != 0 { *score = event; }
+    }
+}
+
+pub(crate) fn planned_search_wait(parent: Option<&str>) -> Option<Duration> {
+    let operation = parent?.parse::<Uuid>().ok()?;
+    let turns = TURNS.lock().ok()?;
+    let turn = turns.get(&operation)?;
+    if !turn.semantic_search || *turn.cancel.borrow() || turn.touched.elapsed() >= turn.lifetime {
+        return None;
+    }
+    turn.planned_search
+}
+
+pub(crate) fn turn_recordable(operation: Uuid) -> bool {
+    TURNS.lock().ok().is_some_and(|turns| turns.get(&operation).is_some_and(|turn| {
+        turn.record.is_some() && !*turn.cancel.borrow() && turn.touched.elapsed() < turn.lifetime
+    }))
+}
+
+pub(crate) fn take_record(
+    operation: Uuid,
+    caller: &crate::runtime::VerifiedCaller,
+) -> Option<crate::runtime_agents::chatbot::Packet> {
+    let parent = caller.parent_operation_id()?.parse::<Uuid>().ok()?;
+    if parent != operation { return None; }
+    let mut turns = TURNS.lock().ok()?;
+    let turn = turns.get_mut(&operation)?;
+    let packet = turn.record.as_ref()?;
+    if *turn.cancel.borrow() || turn.touched.elapsed() >= turn.lifetime
+        || packet.principal != caller.principal_id || packet.session != caller.session_id
+        || packet.genesis != caller.session_genesis
+    {
+        return None;
+    }
+    turn.record.take().map(|packet| *packet)
 }
 
 /// A child must stop even if the parent disappeared before it subscribed.

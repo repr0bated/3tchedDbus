@@ -71,6 +71,9 @@ fn step_may_only_name_sources_it_was_offered() {
         offer(SearchSource::Code, 1),
         offer(SearchSource::Knowledge, 1),
     ];
+    let chosen = |actions: &[step::StepAction], offers: &[Offer]| {
+        replay_choices(actions, &facts(offers, &[(0, 0); SOURCES.len()]))
+    };
     assert_eq!(chosen(&[call(2), call(1)], &offers).unwrap(), [1, 0]);
     assert!(chosen(&[call(3)], &offers).is_err());
     assert!(chosen(&[call(0)], &offers).is_err());
@@ -81,18 +84,15 @@ fn step_may_only_name_sources_it_was_offered() {
 
 #[test]
 fn native_answers_keep_their_place() {
-    let plugins = serde_json::json!({"results": [{"plugin_id": "oci", "score": 0.3, "text": "t"}]});
-    let hits = native_hits(SearchSource::Plugins, &plugins).unwrap();
-    assert_eq!(
-        (hits[0].place.as_str(), hits[0].text.as_str()),
-        ("oci", "t")
-    );
-    let memories = serde_json::json!({"results": [{"score": 0.3, "payload":
-        {"entry_key": "k", "content": "said", "container_id": "ns"}}]});
-    let hits = native_hits(SearchSource::Conversations, &memories).unwrap();
-    assert_eq!(hits[0].text, "said");
-    assert_eq!(hits[0].links[0].target, "ns");
-    assert!(native_hits(SearchSource::Plugins, &serde_json::json!({})).is_err());
+    let mut plugin = hit(SearchSource::Plugins, "oci", 0.3);
+    plugin.text = "t".into();
+    let mut memory = hit(SearchSource::Conversations, "k", 0.3);
+    memory.text = "said".into();
+    memory.links.push(SearchLink { relation: "container_id".into(), target: "ns".into() });
+    let hits = merge(vec![vec![plugin], vec![memory]], 2);
+    assert_eq!((hits[0].place.as_str(), hits[0].text.as_str()), ("oci", "t"));
+    assert_eq!(hits[1].text, "said");
+    assert_eq!(hits[1].links[0].target, "ns");
 }
 
 #[test]

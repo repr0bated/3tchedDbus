@@ -179,7 +179,7 @@ pub struct RootBudgetView {
     pub per_domain: BTreeMap<String, RootBudgetDomainUsage>,
 }
 
-/// One bounded global orchestration slot lease (64 agent, 2 model).
+/// One of the 64 global working-agent leases, held through model calls.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct SlotLease {
@@ -193,7 +193,6 @@ pub struct SlotLease {
 
 pub const ORCHESTRATION_ROOT_BUDGET_MAX: u32 = 64;
 pub const ORCHESTRATION_AGENT_SLOT_MAX: u32 = 64;
-pub const ORCHESTRATION_MODEL_SLOT_MAX: u32 = 2;
 const SLOT_SCOPE_KEY: &str = "global";
 const MAX_SLOT_TTL_SECONDS: u64 = 86_400;
 
@@ -2285,12 +2284,11 @@ impl CozoGraphShuttle {
             .ok_or_else(|| err("orchestration root budget disappeared"))
     }
 
-    // ── Shared global slot leases (64 agent / 2 model) ─────────────────────
+    // ── Shared global working-agent leases ─────────────────────────────────
 
     fn validate_slot_kind(kind: &str) -> Result<u32, CozoError> {
         match kind {
             "agent" => Ok(ORCHESTRATION_AGENT_SLOT_MAX),
-            "model" => Ok(ORCHESTRATION_MODEL_SLOT_MAX),
             _ => Err(err("invalid orchestration slot kind")),
         }
     }
@@ -2323,6 +2321,15 @@ impl CozoGraphShuttle {
         owner_id: &str,
         ttl_seconds: u64,
     ) -> Result<SlotLease, CozoError> {
+        self.try_acquire_orchestration_slot(kind, owner_id, ttl_seconds)?
+            .ok_or_else(|| err(format!("orchestration {kind} slot capacity exhausted")))
+    }
+
+    /// None is the one pre-dispatch failure that can schedule a busy retry.
+    /// Storage/lease errors never imply that capacity was exhausted.
+    pub fn try_acquire_orchestration_slot(
+        &self, kind: &str, owner_id: &str, ttl_seconds: u64,
+    ) -> Result<Option<SlotLease>, CozoError> {
         let max = Self::validate_slot_kind(kind)?;
         validate_text("slot owner", owner_id, 512)?;
         if ttl_seconds == 0 || ttl_seconds > MAX_SLOT_TTL_SECONDS {
@@ -2350,7 +2357,7 @@ impl CozoGraphShuttle {
         )?)?;
         if let Some(row) = existing.first() {
             if integer(row, "expires_at_ms")? as i64 > now_ms {
-                return Self::slot_lease_from_row(kind, owner_id, row);
+                return Self::slot_lease_from_row(kind, owner_id, row).map(Some);
             }
             self.run_query(
                 "?[scope_key, kind, owner_id] := *orchestration_slot_leases{scope_key, kind, owner_id, expires_at_ms}, scope_key = $scope, kind = $kind, owner_id = $owner, expires_at_ms <= $now :rm orchestration_slot_leases {scope_key, kind, owner_id}",
@@ -2362,7 +2369,7 @@ impl CozoGraphShuttle {
             Some(p.clone()),
         )?)?;
         if active.len() >= max as usize {
-            return Err(err(format!("orchestration {kind} slot capacity exhausted")));
+            return Ok(None);
         }
         let counter = SLOT_LEASE_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let lease_id = blake3::hash(
@@ -2383,14 +2390,14 @@ impl CozoGraphShuttle {
         let expires_at = chrono::DateTime::from_timestamp_millis(expires_at_ms)
             .ok_or_else(|| err("invalid orchestration slot expiry"))?
             .to_rfc3339_opts(chrono::SecondsFormat::Nanos, true);
-        Ok(SlotLease {
+        Ok(Some(SlotLease {
             lease_id,
             kind: kind.to_owned(),
             owner_id: owner_id.to_owned(),
             acquired_at,
             expires_at,
             ttl_seconds,
-        })
+        }))
     }
 
     pub fn release_orchestration_slot(

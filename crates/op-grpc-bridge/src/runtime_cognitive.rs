@@ -82,6 +82,7 @@ const COGNITIVE_METHODS: &[&str] = &[
     "invoke_tool",
     "memory_stats",
     "search",
+    "search_outcome",
     "search_blob_vectors",
     "refresh_blob_vectors",
     "doctor",
@@ -153,11 +154,13 @@ pub(crate) struct CognitiveBackend {
     memory: MemoryMethods,
     sessions: SessDeclMethods,
     cognitive: OnceCell<Arc<CognitiveServer>>,
+    awareness: Arc<op_cognitive::ContextAwarenessEngine>,
     identity_store: Arc<CozoGraphShuttle>,
     queries: crate::notebooklm_queries::NotebookQueries,
     /// Personal memory per identity session, in that identity's own pool
     /// volume (`identity-<session>/memory/cozo`, cognitive-memory-rocksdb).
     personal: tokio::sync::Mutex<HashMap<String, Arc<PersonalMemory>>>,
+    recent_searches: std::sync::Mutex<std::collections::VecDeque<RecentSearch>>,
 }
 
 /// One identity's personal memory store. Never paired with Qdrant: personal
@@ -204,36 +207,210 @@ fn personal_store_path(session: &str) -> anyhow::Result<PathBuf> {
     Ok(memory.join("cozo"))
 }
 
-/// Conversations and plugins, read by the cognitive runtime itself.
-struct CognitiveSources {
-    server: Arc<CognitiveServer>,
-    context: ResolvedChatContext,
+/// Kept only in this requester's host process, never in the agent record.
+struct RecentSearch {
+    id: String,
+    partition: String,
+    at: std::time::Instant,
+    words: BTreeSet<u64>,
+    turn: Option<String>,
+    topic: Option<String>,
+    probe: Option<op_plugins::state_plugins::cognitive::SearchInput>,
 }
 
-impl crate::runtime_search::NativeSources for CognitiveSources {
+impl RecentSearch {
+    fn new(
+        ctx: &BackendContext<'_>, partition: String, query: &str,
+        source: Option<op_plugins::state_plugins::cognitive::SearchSource>,
+    ) -> Result<Self, RuntimeError> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let words = query.split(|c: char| !c.is_alphanumeric()).filter(|s| !s.is_empty())
+            .take(128).map(|word| {
+                let mut h = DefaultHasher::new();
+                word.to_lowercase().hash(&mut h);
+                h.finish()
+            }).collect();
+        let turn = chat_search_parent(ctx).map(str::to_owned);
+        let topic = turn.as_ref().and(source)
+            .map(|source| op_agents::recipes::digest(&(source, query)))
+            .transpose().map_err(RuntimeError::before_effect)?;
+        Ok(Self {
+            id: ctx.operation_id.to_string(), partition, turn, topic,
+            at: std::time::Instant::now(), words, probe: None,
+        })
+    }
+
+    fn repeats(&self, prior: &Self) -> bool {
+        prior.partition == self.partition && prior.at.elapsed() <= Duration::from_secs(600)
+            && !self.words.is_empty()
+            && self.words.intersection(&prior.words).count() * 5 >= self.words.union(&prior.words).count() * 4
+    }
+}
+
+fn search_partition(ctx: &BackendContext<'_>, context: &ResolvedChatContext) -> Result<Option<String>, RuntimeError> {
+    if matches!(context.mode, ChatMode::Personal | ChatMode::UiRender)
+        || context.personal_memory_namespace.is_some()
+    {
+        return Ok(None);
+    }
+    Ok(Some(op_agents::recipes::digest(&(
+        &ctx.caller.principal_id, &ctx.caller.session_id, &ctx.caller.session_genesis,
+        context.mode, &context.project_id, &context.memory_namespace,
+    )).map_err(RuntimeError::before_effect)?))
+}
+
+fn chat_search_parent<'a>(ctx: &'a BackendContext<'_>) -> Option<&'a str> {
+    ctx.checkpoint_target.attribution.as_ref()
+        .filter(|binding| binding.policy_id == "chat-canvas")
+        .and_then(|_| ctx.caller.parent_operation_id())
+}
+
+/// A suggestion is an index in a just-returned result, never a new lookup.
+/// The live chat caller has checked the result's receipt and disclosure actor.
+pub(crate) async fn search_suggestion(
+    ctx: &BackendContext<'_>, query: &str,
+    output: &op_plugins::state_plugins::cognitive::SearchOutput,
+    source: op_plugins::state_plugins::cognitive::SearchSource,
+) -> Result<Option<u8>, RuntimeError> {
+    use op_plugins::state_plugins::{chat_sdk, cognitive::SearchSource};
+    if ctx.checkpoint_target.plugin_id != chat_sdk::PLUGIN_NAME
+        || ctx.checkpoint_target.method != chat_sdk::TURN_METHOD
+        || !matches!(source, SearchSource::Knowledge | SearchSource::Code | SearchSource::Plugins)
+        || crate::chat_stream::turn_consent(ctx.operation_id) != Some(true)
+    {
+        return Ok(None);
+    }
+    let context = selected_context(ctx).await?;
+    let Some(partition) = search_partition(ctx, &context)? else { return Ok(None) };
+    let backend = ctx.runtime.cognitive();
+    let turn = ctx.operation_id.to_string();
+    let topic = op_agents::recipes::digest(&(source, query)).map_err(RuntimeError::before_effect)?;
+    let matched = backend.recent_searches.lock().is_ok_and(|recent| recent.iter().any(|row| {
+        row.id == output.search_id && row.partition == partition
+            && row.turn.as_ref() == Some(&turn) && row.topic.as_ref() == Some(&topic)
+    }));
+    if !matched { return Ok(None); }
+    completed_search(ctx, &output.search_id)?;
+    ctx.runtime.authorize_nested(ctx.caller, "cognitive", "search").await?;
+    ctx.runtime.authorize_nested(ctx.caller, "cognitive", crate::runtime_search::authority(source)).await?;
+    if selected_context(ctx).await? != context
+        || crate::chat_stream::turn_consent(ctx.operation_id) != Some(true)
+    {
+        return Ok(None);
+    }
+    Ok(backend.awareness.suggestion(&ctx.caller.session_id, &partition, query, source, output).await)
+}
+
+fn completed_search(ctx: &BackendContext<'_>, id: &str) -> Result<(), RuntimeError> {
+    let proof = ctx.runtime.core().recover_operation(
+        id, &ctx.caller.principal_id, &ctx.caller.session_id,
+    ).map_err(RuntimeError::before_effect)?;
+    if proof.status != op_state_store::method_receipt::MethodRecoveryStatus::Completed
+        || proof.terminal.is_none() || proof.plugin_id.as_deref() != Some("cognitive")
+        || proof.method.as_deref() != Some("search")
+    {
+        return Err(RuntimeError::denied("search has no completed caller receipt"));
+    }
+    Ok(())
+}
+
+/// Never detach a source read from its authority. A sampled comparison gets
+/// its own tracked operation after the original response is committed.
+pub(crate) fn search_committed(ctx: &BackendContext<'_>, result: &Value) {
+    let method = ctx.checkpoint_target.method.as_str();
+    if method == "search" {
+        let Some(id) = result.get("search_id").and_then(Value::as_str) else { return };
+        let pending = ctx.runtime.cognitive().recent_searches.lock().ok().and_then(|mut recent| {
+            let row = recent.iter_mut().find(|row| row.id == id)?;
+            Some(row.probe.take().map(|probe| (row.partition.clone(), probe)))
+        });
+        // Only a recordable original call has an entry. Neither personal
+        // turns nor observations may affect the watch or start another read.
+        let Some(pending) = pending else { return };
+        if let Some((partition, probe)) = pending
+            && ctx.schedule_search_observation(partition, probe).is_err()
+        {
+            tracing::warn!("search observation not admitted");
+        }
+    } else if method != "search_outcome" || result["recorded"] != true {
+        return;
+    }
+    if crate::runtime_agents::search::improvement_due(ctx)
+        && ctx.schedule_search_improvement().is_err()
+    {
+        tracing::warn!("search improvement not admitted");
+    }
+}
+
+/// Conversations and plugins, read by the cognitive runtime itself.
+struct CognitiveSources<'a> {
+    backend: &'a CognitiveBackend,
+    context: ResolvedChatContext,
+    personal: bool,
+    readable: Vec<op_plugins::state_plugins::cognitive::SearchSource>,
+}
+
+impl crate::runtime_search::NativeSources for CognitiveSources<'_> {
+    async fn validate(&self, ctx: &BackendContext<'_>) -> Result<(), RuntimeError> {
+        if selected_context(ctx).await? != self.context {
+            return Err(RuntimeError::denied("search context changed"));
+        }
+        let grants = ctx.runtime.current_grants(ctx.caller).await?;
+        for source in &self.readable {
+            let method = source_authority(*source, self.personal);
+            if !ctx.schema.methods.get(method).and_then(|m| m.required_capability.as_ref())
+                .is_some_and(|cap| grants.contains(cap))
+            {
+                return Err(RuntimeError::denied("search authority changed"));
+            }
+        }
+        Ok(())
+    }
     async fn read(
         &self,
         source: op_plugins::state_plugins::cognitive::SearchSource,
         query: &str,
+        vector: Option<Vec<f32>>,
         limit: u8,
-    ) -> anyhow::Result<Value> {
-        use op_plugins::state_plugins::cognitive::SearchSource;
-        let mut input = json!({"query": query, "limit": limit});
-        let tool = match source {
+    ) -> anyhow::Result<Vec<op_plugins::state_plugins::cognitive::SearchHit>> {
+        use op_plugins::state_plugins::cognitive::{SearchHit, SearchSource};
+        if self.personal {
+            ensure!(source == SearchSource::Conversations, "personal questions cannot be embedded");
+            let memory = self.backend.personal_memory(&self.context.session_id).await
+                .map_err(|_| anyhow!("personal search store unavailable"))?;
+            let namespace = &self.context.memory_namespace;
+            let entries = memory.store.query_entries(EntryQuery {
+                namespace_id: Some(namespace.clone()), limit: Some(256), ..EntryQuery::default()
+            }).await?;
+            let query = query.to_lowercase();
+            return Ok(entries.into_iter().filter_map(|entry| {
+                let text = match entry.value {
+                    Value::String(s) => s,
+                    value => value.to_string(),
+                };
+                (entry.key.to_lowercase().contains(&query) || text.to_lowercase().contains(&query))
+                    .then_some(SearchHit {
+                        source, place: entry.key, text, score: 1.0,
+                        links: Vec::new(), evidence: None,
+                    })
+            }).take(usize::from(limit)).collect());
+        }
+        let mut bound = json!({});
+        let namespace = match source {
             SearchSource::Conversations => {
-                bind_memory("memory_semantic_query", &self.context, &mut input)?;
-                input["operation"] = memory_operation("memory_semantic_query").into();
-                "cognitive_memory"
+                bind_memory("memory_semantic_query", &self.context, &mut bound)?;
+                Some(required_str(&bound, "container_id")?)
             }
-            SearchSource::Plugins => "search_blob_vectors",
+            SearchSource::Plugins => None,
             _ => bail!("not a source of the cognitive runtime"),
         };
-        let registry = self.server.semantic_registry().await?;
-        let result = registry
-            .execute(tool, simd_json::serde::to_owned_value(&input)?)
-            .await?;
-        Ok(serde_json::to_value(result)?)
+        let server = self.backend.cognitive().await.map_err(|_| anyhow!("cognitive source unavailable"))?;
+        server.search_native(namespace, vector.context("source requires a question vector")?, limit).await
     }
+}
+
+fn source_authority(source: op_plugins::state_plugins::cognitive::SearchSource, personal: bool) -> &'static str {
+    if personal { "memory_query" } else { crate::runtime_search::authority(source) }
 }
 
 /// `<plugin_id>.<schema_hash16>.blob`, read from the sealed catalog.
@@ -275,9 +452,11 @@ impl CognitiveBackend {
             memory: MemoryMethods::from_documents(documents.clone()),
             sessions: SessDeclMethods::new(documents),
             cognitive: OnceCell::new(),
+            awareness: Arc::new(op_cognitive::ContextAwarenessEngine::new(Default::default())),
             identity_store,
             queries: Default::default(),
             personal: Default::default(),
+            recent_searches: Default::default(),
         }
     }
 
@@ -288,7 +467,7 @@ impl CognitiveBackend {
                     .unwrap_or_else(|_| "/var/lib/op-dbus/cognitive-memory.db".into());
                 let server = tokio::time::timeout(
                     Duration::from_secs(60),
-                    CognitiveServer::new_durable(&path),
+                    CognitiveServer::new_durable_with_context(&path, self.awareness.clone()),
                 )
                 .await
                 .map_err(|_| {
@@ -445,6 +624,31 @@ impl CognitiveBackend {
         if method == "search" {
             return self.search(ctx, args).await;
         }
+        if method == "search_outcome" {
+            use op_plugins::state_plugins::cognitive::{SearchOutcomeInput, SearchStepAction};
+            let input: SearchOutcomeInput = serde_json::from_value(args.clone())?;
+            let context = selected_context(ctx).await?;
+            let partition = search_partition(ctx, &context)?
+                .ok_or_else(|| RuntimeError::denied("personal searches do not have an outcome"))?;
+            ctx.runtime.authorize_nested(ctx.caller, "cognitive", "search").await?;
+            completed_search(ctx, &input.search_id)?;
+            if let Some(parent) = chat_search_parent(ctx)
+                && !self.recent_searches.lock().is_ok_and(|recent| recent.iter().any(|row| {
+                    row.id == input.search_id && row.partition == partition
+                        && row.turn.as_deref() == Some(parent) && row.topic.is_some()
+                }))
+            {
+                return Err(RuntimeError::denied("the hit was not returned to this turn"));
+            }
+            let session = crate::runtime_agents::search::Session::open(
+                ctx, input.search_id, Some(partition),
+            ).await?;
+            session.call(ctx, SearchStepAction::Used { hit: input.hit }).await?;
+            if selected_context(ctx).await? != context {
+                return Err(RuntimeError::denied("search context changed"));
+            }
+            return Ok(private_result(ctx, json!({"recorded":true}), BackendStateUpdate::Unchanged));
+        }
         // Personal-mode memory goes to the identity's own volume store and
         // never opens the shared cognitive store.
         let memory_context = if is_memory_method(method) {
@@ -515,10 +719,15 @@ impl CognitiveBackend {
                 let object = bound
                     .as_object_mut()
                     .context("code_context expects an object")?;
-                object.insert("session_id".into(), ctx.caller.session_id.clone().into());
+                let delegated = ctx.checkpoint_target.attribution.as_ref().is_some_and(|binding| {
+                    binding.executor_session_id != binding.requestor_session_id
+                        || binding.executor_principal_id != binding.requestor_principal_id
+                });
+                let scope = if delegated { ctx.operation_id.to_string() } else { ctx.caller.session_id.clone() };
+                object.insert("session_id".into(), scope.into());
                 object.insert(
                     "memory_namespace".into(),
-                    if context.mode.has_memory() {
+                    if !delegated && context.mode.has_memory() {
                         context.memory_namespace.clone().into()
                     } else {
                         Value::Null
@@ -606,54 +815,54 @@ impl CognitiveBackend {
         use op_plugins::state_plugins::cognitive::{SearchInput, SearchSource};
         let input: SearchInput = serde_json::from_value(args.clone())?;
         let context = selected_context(ctx).await?;
-        // Agents work in the container of the builder role (search-agent.md S3b).
-        crate::runtime_execution_delegation::resolve_role_binding(
-            ctx.runtime,
-            ctx.caller,
-            op_plugins::state_plugins::execution_delegation::CanonicalExecutorRole::Builder,
-        )
-        .await
-        .map_err(|_| {
-            RuntimeError::denied("the agents' container is not bound; the owner binds `builder`")
-        })?;
+        let partition = search_partition(ctx, &context)?;
+        let personal = partition.is_none();
+        let probe = ctx.search_observation(partition.as_deref())?;
+        let id = ctx.operation_id.to_string();
+        let original = probe.as_deref().unwrap_or(&id);
+        if probe.is_some() { completed_search(ctx, original)?; }
+        let session = crate::runtime_agents::search::Session::open(
+            ctx, original.to_owned(), partition.clone(),
+        ).await?;
         let grants = ctx.runtime.current_grants(ctx.caller).await?;
-        // Personal memory never reaches a vector index, so it has no meaning search.
-        let shared_memory = context.mode.has_memory() && !matches!(context.mode, ChatMode::Personal);
-        let readable = crate::runtime_search::SOURCES
-            .into_iter()
-            .filter(|source| *source != SearchSource::Conversations || shared_memory)
-            .filter(|source| {
-                ctx.schema
-                    .methods
-                    .get(crate::runtime_search::authority(*source))
-                    .and_then(|method| method.required_capability.as_ref())
-                    .is_some_and(|capability| grants.contains(capability))
-            })
-            .collect();
-        let native = CognitiveSources {
-            server: self.cognitive().await?.clone(),
-            context,
+        let readable = crate::runtime_search::SOURCES.into_iter()
+            .filter(|source| !personal || *source == SearchSource::Conversations)
+            .filter(|source| *source != SearchSource::Conversations || context.mode.has_memory())
+            .filter(|source| ctx.schema.methods.get(source_authority(*source, personal))
+                .and_then(|method| method.required_capability.as_ref())
+                .is_some_and(|capability| grants.contains(capability)
+                    && (context.mode != ChatMode::Project || context.effective_capabilities.contains(capability))))
+            .collect::<Vec<_>>();
+        let native = CognitiveSources { backend: self, context, personal, readable: readable.clone() };
+        let plugin_ids = if input.source.is_none() && readable.contains(&SearchSource::Plugins) {
+            let dir = ctx.runtime.catalog_dir().to_path_buf();
+            tokio::task::spawn_blocking(move || sealed_plugin_ids(&dir)).await
+                .map_err(|error| RuntimeError::backend(error.into()))?
+                .map_err(RuntimeError::before_effect)?
+        } else { Vec::new() };
+        let current = partition.filter(|_| probe.is_none())
+            .map(|partition| RecentSearch::new(ctx, partition, &input.query, input.source))
+            .transpose()?;
+        let repeated = current.as_ref().and_then(|current| {
+            let recent = self.recent_searches.lock().ok()?;
+            recent.iter().rev().find(|prior| current.repeats(prior)).map(|prior| prior.id.clone())
+        }).filter(|prior| completed_search(ctx, prior).is_ok());
+        let request = crate::runtime_search::Request {
+            session: &session, readable, plugin_ids, personal, repeated, probe: probe.is_some(),
         };
-        let dir = ctx.runtime.catalog_dir().to_path_buf();
-        let plugin_ids = tokio::task::spawn_blocking(move || sealed_plugin_ids(&dir))
-            .await
-            .map_err(|error| RuntimeError::backend(error.into()))?
-            .map_err(RuntimeError::before_effect)?;
-        revalidate(ctx).await?;
-        let output = crate::runtime_search::search(
-            ctx.operation_id.to_string(),
-            input,
-            readable,
-            plugin_ids,
-            &native,
-        )
-        .await?;
-        revalidate(ctx).await?;
-        Ok(private_result(
-            ctx,
-            serde_json::to_value(output)?,
-            BackendStateUpdate::Unchanged,
-        ))
+        let (output, observe) = crate::runtime_search::search(ctx, &input, request, &native).await?;
+        if let Some(mut current) = current {
+            current.probe = observe.map(|source| SearchInput {
+                query: input.query, context: None, source: Some(source), limit: Some(1),
+            });
+            let mut recent = self.recent_searches.lock()
+                .map_err(|_| RuntimeError::unknown(anyhow!("search history unavailable")))?;
+            while recent.len() >= 100 || recent.front().is_some_and(|r| r.at.elapsed() > Duration::from_secs(600)) {
+                recent.pop_front();
+            }
+            recent.push_back(current);
+        }
+        Ok(private_result(ctx, serde_json::to_value(output)?, BackendStateUpdate::Unchanged))
     }
 
     /// Counts over the namespaces this caller may see: the identity's own
@@ -846,7 +1055,7 @@ impl CognitiveBackend {
         ctx: &BackendContext<'_>,
         args: &Value,
         catalog: Option<&CatalogAgentMethod>,
-        _context: ResolvedChatContext,
+        context: ResolvedChatContext,
     ) -> Result<Value, RuntimeError> {
         let input = if let Some(catalog) = catalog {
             SpecialistInput {
@@ -903,14 +1112,31 @@ impl CognitiveBackend {
         if agent_id.is_none() && component_id.is_none() {
             agent_id = Some("researcher".into());
         }
-        let deadline = chrono::Utc::now()
-            .timestamp_millis()
-            .saturating_add(300_000);
-        let resources = input
-            .path
-            .clone()
-            .into_iter()
-            .collect::<Vec<_>>();
+        let role = crate::runtime_execution_delegation::resolve_role_binding(
+            ctx.runtime, ctx.caller,
+            op_plugins::state_plugins::execution_delegation::CanonicalExecutorRole::Builder,
+        ).await?.role;
+        let now = chrono::Utc::now().timestamp_millis();
+        role.validate(now).map_err(RuntimeError::before_effect)?;
+        if context.project_id.as_deref().is_some_and(|id| id != role.project_id)
+            || role.budget.max_tool_calls < 2 || role.budget.max_transitions < 4
+        {
+            return Err(RuntimeError::denied("specialist needs a matching project and study budget"));
+        }
+        let mut budget = role.budget;
+        budget.max_tool_calls = 2;
+        budget.max_transitions = 4;
+        budget.deadline_unix_ms = budget.deadline_unix_ms.min(now.saturating_add(300_000));
+        let resources = match input.path {
+            Some(path) => vec![path],
+            None => role.resource_prefixes,
+        };
+        let definitions = op_agents::recipes::NATIVE_DEFINITIONS.as_ref()
+            .map_err(|_| RuntimeError::denied("native catalog unavailable"))?;
+        let source_refs = definitions.get(&query)
+            .and_then(|definition| definition.source_refs.first())
+            .filter(|source| source.source_id == format!("native:registry:{query}"))
+            .into_iter().collect::<Vec<_>>();
         let submit = json!({
             "agent_id": agent_id,
             "component_id": component_id,
@@ -922,22 +1148,13 @@ impl CognitiveBackend {
                 ),
                 "desired_output_contract": {"type": "object"},
                 "success_evidence": [format!("specialist:{}", operation.as_str().unwrap_or("consult"))],
-                "project_id": "default",
-                "resources": if resources.is_empty() { vec!["/".to_string()] } else { resources },
+                "project_id": role.project_id,
+                "resources": resources,
                 "read_only": true,
                 "constraints": ["answer from lasting specialist; no direct static persona execution"],
                 "dependencies": [],
-                "budget": {
-                    "max_context_bytes": 16000,
-                    "reserved_output_bytes": 2048,
-                    "reserved_tool_bytes": 0,
-                    "max_output_tokens": 2048,
-                    "max_cost_microunits": 1,
-                    "max_tool_calls": 1,
-                    "max_transitions": 2,
-                    "deadline_unix_ms": deadline,
-                },
-                "source_refs": [],
+                "budget": budget,
+                "source_refs": source_refs,
             },
             "text_ref": null,
         });

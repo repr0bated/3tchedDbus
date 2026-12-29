@@ -30,6 +30,9 @@ pub(crate) struct Search {
 async fn call(ctx: &BackendContext<'_>, plugin: &str, method: &str, args: Value) -> Result<Value> {
     let completed = ctx.canvas_call(plugin, method, args).await?;
     completed.receipt.validate_attribution(plugin, method)?;
+    if plugin == "agents" {
+        crate::chat_stream::observe_agent(ctx.operation_id, method, &completed.result);
+    }
     if matches!(method, "save_candidate" | "promote_candidate" | "submit_request") {
         let receipt = completed.receipt;
         crate::chat_stream::record_call(ctx.operation_id, op_plugins::state_plugins::chat_sdk::TrackedCall {

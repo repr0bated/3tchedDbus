@@ -191,9 +191,65 @@ impl RecordPage {
     }
 }
 
+/// Locator only. Admission also requires the workflow owner's matching
+/// checkpoint and currently leased operation in the verified private scope.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WorkflowNodeLink {
+    pub run_id: String,
+    pub task_id: String,
+    pub attempt_id: String,
+    pub root_id: String,
+    pub definition_version: u64,
+}
+
+/// A named group of readers, not a delegation or an operation grant. The
+/// ordering is significant for the serial and pipeline strategies.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Coordination {
+    pub strategy: CoordinationStrategy,
+    pub agents: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CoordinationStrategy {
+    InTurn,
+    SideBySide,
+    FirstGood,
+    Pipeline,
+    Vote { threshold: u32 },
+    Unanimous,
+}
+
+impl Coordination {
+    pub fn validate(&self, lead: Option<&str>, intent: &IntentSpec) -> Result<()> {
+        let lead = lead.context("coordination requires a named lead")?;
+        ensure!(intent.read_only, "coordination is for read-only questions");
+        ensure!(
+            (2..crate::agent::MAX_ASKS_PER_ROOT as usize).contains(&self.agents.len()),
+            "invalid participant count"
+        );
+        let mut unique = std::collections::BTreeSet::new();
+        for id in &self.agents {
+            crate::agent::validate_identifier("participant", id, crate::agent::MAX_AGENT_ID_BYTES)?;
+            ensure!(id != lead && unique.insert(id), "duplicate participant or lead");
+        }
+        if let CoordinationStrategy::Vote { threshold } = self.strategy {
+            ensure!((1..=self.agents.len() as u32).contains(&threshold), "invalid voting threshold");
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SubmitIntentInput {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordination: Option<Coordination>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_node: Option<WorkflowNodeLink>,
     /// Optional named lead agent (a label; never authority).
     #[serde(default)]
     pub agent_id: Option<String>,
@@ -203,14 +259,30 @@ pub struct SubmitIntentInput {
     pub intent: IntentSpec,
     #[serde(default)]
     pub text_ref: Option<String>,
+    /// An explicit effect, never inferred from the goal, source text or notes.
+    #[serde(default)]
+    pub operation: Option<RequestedOperation>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RequestedOperation {
+    pub plugin_id: String,
+    pub method: String,
+    /// Method input. For owned-container execution supply the catalog operation
+    /// and clone path, not argv, an execution identity or an operation ID.
+    pub arguments: Value,
 }
 
 impl SubmitIntentInput {
     pub fn validate(&self) -> Result<()> {
-        ensure!(
-            self.agent_id.is_some() || self.component_id.is_some(),
-            "submit_request requires a named agent or a component"
-        );
+        if let Some(group) = &self.coordination {
+            ensure!(
+                self.operation.is_none() && self.workflow_node.is_none() && self.component_id.is_none(),
+                "a group question cannot carry an operation, workflow or component"
+            );
+            group.validate(self.agent_id.as_deref(), &self.intent)?;
+        }
         if let Some(agent) = &self.agent_id {
             crate::agent::validate_identifier("agent", agent, crate::agent::MAX_AGENT_ID_BYTES)?;
         }
@@ -227,6 +299,15 @@ impl SubmitIntentInput {
                 text_ref,
                 crate::agent::MAX_MESSAGE_TEXT_REF_BYTES,
             )?;
+        }
+        if let Some(operation) = &self.operation {
+            crate::agent::validate_identifier("operation plugin", &operation.plugin_id, 128)?;
+            crate::agent::validate_identifier("operation method", &operation.method, 256)?;
+            ensure!(
+                operation.arguments.is_object()
+                    && serde_json::to_vec(operation)?.len() <= crate::agent::MAX_MESSAGE_PAYLOAD_BYTES,
+                "requested operation must have bounded object arguments"
+            );
         }
         Ok(())
     }

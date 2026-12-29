@@ -167,6 +167,105 @@ struct MountedChildCheckpoint {
 }
 
 impl BackendContext<'_> {
+    /// This continuation is prepared under the original caller. It cannot
+    /// outlive its chat consent or carry new arguments selected outside Rust.
+    pub(crate) fn schedule_search_observation(
+        &self, partition: String, request: op_plugins::state_plugins::cognitive::SearchInput,
+    ) -> Result<(), RuntimeError> {
+        if self.checkpoint_target.plugin_id != "cognitive" || self.checkpoint_target.method != "search"
+            || request.source.is_none() || request.limit != Some(1)
+        {
+            return Err(RuntimeError::denied("invalid search observation scope"));
+        }
+        self.schedule_search_callback("cognitive", "search", serde_json::to_value(request)?, partition)
+    }
+
+    pub(crate) fn schedule_search_improvement(&self) -> Result<(), RuntimeError> {
+        if self.checkpoint_target.plugin_id != "cognitive"
+            || !matches!(self.checkpoint_target.method.as_str(), "search" | "search_outcome")
+        {
+            return Err(RuntimeError::denied("invalid improvement source"));
+        }
+        self.schedule_search_callback(
+            "agents", "search_improvement", serde_json::json!({"id":"search"}),
+            self.operation_id.to_string(),
+        )
+    }
+
+    fn schedule_search_callback(
+        &self, plugin: &'static str, method: &'static str, args: Value, partition: String,
+    ) -> Result<(), RuntimeError> {
+        let release = self.runtime.root_release(self.caller)?;
+        let runtime = self.runtime.clone();
+        let mut actor = self.caller.for_background();
+        actor.set_parent_operation_id(self.operation_id);
+        let operation = Uuid::new_v4();
+        let args = runtime.declared_arguments(plugin, method, args);
+        let target = runtime.checkpoint_target(&actor, plugin, method, &args, operation)?;
+        let checkpoint = child_checkpoint(
+            self, &actor, Some("search".into()), target, true,
+            Some((self.operation_id.to_string(), partition)),
+        );
+        tokio::spawn(async move {
+            release.wait().await;
+            if actor.validate_chat_tool(plugin, method, &args).is_err() { return; }
+            if runtime.invoke_fuse_with_checkpoint(
+                &actor, plugin, method, args, operation, checkpoint,
+            ).await.is_err() {
+                tracing::warn!(%method, "search callback did not complete");
+            }
+        });
+        Ok(())
+    }
+
+    pub(crate) fn search_observation(&self, partition: Option<&str>) -> Result<Option<String>, RuntimeError> {
+        let Some(binding) = self.checkpoint_target.attribution.as_ref()
+            .filter(|binding| binding.policy_id == "search-observation")
+        else { return Ok(None) };
+        if self.caller.parent_operation_id() != Some(binding.run_id.as_str())
+            || partition != Some(binding.root_id.as_str())
+        {
+            return Err(RuntimeError::denied("search observation partition changed"));
+        }
+        Ok(Some(binding.run_id.clone()))
+    }
+
+    /// Pin only the private timer locator. The operation has no authority
+    /// to select an action, agent, or executor outside its committed wait.
+    pub(crate) fn timer_checkpoint(
+        &self, actor: &VerifiedCaller, operation: Uuid, args: &Value,
+        workstack: &str, root: &str, agent_id: &str,
+    ) -> Result<CallCheckpoint, RuntimeError> {
+        let mut target = self.runtime.checkpoint_target(actor, "agents", "timer_elapsed", args, operation)?;
+        let attribution = DelegationAttribution {
+            requestor_principal_id: self.caller.principal_id.clone(),
+            requestor_session_id: self.caller.session_id.clone(),
+            requestor_session_genesis: self.caller.session_genesis.clone(),
+            executor_principal_id: actor.principal_id.clone(),
+            executor_session_id: actor.session_id.clone(),
+            executor_session_genesis: actor.session_genesis.clone(),
+            policy_id: "agent-timer".into(), policy_revision: 1,
+            run_id: workstack.into(), root_id: root.into(), agent_id: Some(agent_id.into()),
+            task_id: "timer_elapsed".into(), attempt_id: operation.to_string(),
+        };
+        target.attribution = Some(attribution.clone());
+        // A workflow's submission lease ended on acceptance. Delivery
+        // validates the live waiting child instead of replaying submission.
+        let parent = self.checkpoint.filter(|p| p.attribution.policy_id != "workflow-object-graph").cloned();
+        Ok(CallCheckpoint {
+            class: CallClass::Ordinary,
+            policy: CheckpointPolicy::DeterministicOnly,
+            native_agent_alias: None,
+            attribution,
+            owner: Arc::new(MountedChildCheckpoint {
+                requester: self.caller.for_background(),
+                parent: self.operation_id,
+                expected: target,
+                same_actor: Some((self.checkpoint_target.clone(), parent)),
+            }),
+        })
+    }
+
     /// Only the next sealed method of an admitted adapter route may borrow
     /// the gate. No external caller, alias or grant can be supplied.
     pub(crate) async fn mounted_child(
@@ -197,7 +296,7 @@ impl BackendContext<'_> {
             | ("cognitive", _, "agents", "find_owner" | "submit_request")
             | ("notebooklm", "select_notebook", "notebooklm", "notebook_get")
             | ("agents", "submit_request" | "resume_checkpoint" | "resume_workstack"
-                | "workflow_changed" | "release_agent", "workflows", "run_workflow" | "run_workflow_node")
+                | "workflow_changed" | "release_agent" | "timer_elapsed", "workflows", "run_workflow" | "run_workflow_node")
         ) && !(parent_plugin == "cognitive" && plugin == "cognitive"
             && method != "invoke_tool" && method != parent_method
             && (parent_method == "invoke_tool"
@@ -256,9 +355,15 @@ fn child_checkpoint(
     agent_id: Option<String>,
     mut expected: CheckpointTarget,
     same_actor: bool,
-    workflow: Option<(String, String)>,
+    correlation: Option<(String, String)>,
 ) -> CallCheckpoint {
-    let (run_id, root_id) = workflow.unwrap_or_else(|| {
+    let policy = match (same_actor, correlation.is_some(), expected.plugin_id.as_str(), expected.method.as_str()) {
+        (true, true, "cognitive", "search") => "search-observation",
+        (true, true, "agents", "search_improvement") => "search-improvement",
+        (true, _, _, _) => "native-adapter",
+        _ => "chat-canvas",
+    };
+    let (run_id, root_id) = correlation.unwrap_or_else(|| {
         let parent = ctx.operation_id.to_string();
         (parent.clone(), parent)
     });
@@ -269,7 +374,7 @@ fn child_checkpoint(
         executor_principal_id: actor.principal_id.clone(),
         executor_session_id: actor.session_id.clone(),
         executor_session_genesis: actor.session_genesis.clone(),
-        policy_id: if same_actor { "native-adapter" } else { "chat-canvas" }.into(),
+        policy_id: policy.into(),
         policy_revision: 1,
         run_id,
         task_id: format!("{}.{}", expected.plugin_id, expected.method),
@@ -338,6 +443,7 @@ impl CheckpointEvidenceOwner for MountedChildCheckpoint {
         if search || (target.plugin_id == "agents" && target.method == "record_chat_turn") {
             let consent = crate::chat_stream::turn_consent(self.parent);
             if consent.is_none() || (search && consent != Some(true))
+                || (target.method != "search" && !crate::chat_stream::turn_recordable(self.parent))
                 || caller.private_scope() != self.requester.private_scope()
                 || binding.agent_id.is_some()
             {

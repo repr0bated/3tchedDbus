@@ -43,6 +43,9 @@ pub const FACT_TEXT_REF: u16 = 10;
 pub const FACT_EVIDENCE: u16 = 11;
 pub const FACT_REVIEW: u16 = 12;
 pub const FACT_WORKFLOW: u16 = 13;
+pub const FACT_COORDINATION: u16 = 14;
+pub const FACT_SEQUENCE: u16 = 15;
+pub const MAX_AGENT_REQUESTS: u32 = 10;
 
 // Fact flags.
 pub const FACT_FLAG_OWNED: u16 = 1 << 0;
@@ -57,6 +60,35 @@ pub const FACT_FLAG_NEEDS_STUDY: u16 = 1 << 8;
 pub const FACT_FLAG_UNKNOWN_OPERATION: u16 = 1 << 9;
 /// The row's numbers were measured; without it they are unknown, not zero.
 pub const FACT_FLAG_MEASURED: u16 = 1 << 10;
+pub const FACT_FLAG_SLOTS: u16 = 1 << 11;
+pub const FACT_FLAG_AVERAGE_COST: u16 = 1 << 12;
+pub const FACT_FLAG_QUOTE: u16 = 1 << 13;
+pub const FACT_FLAG_RETRY_ALLOWED: u16 = 1 << 14;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum AgentHealth {
+    Unknown = 0,
+    Healthy = 1,
+    Degraded = 2,
+    Unhealthy = 3,
+}
+
+/// Only these closed codes cross into a step. An error is not itself proof
+/// that a retry is safe: only a refused, undispatched question can be offered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[repr(u16)]
+pub enum QuestionError {
+    Busy = 1,
+    RateLimited = 2,
+    Unavailable = 3,
+    Denied = 4,
+    InvalidRequest = 5,
+    Deadline = 6,
+    Failed = 7,
+    OutcomeUnknown = 8,
+}
 
 // Message flags.
 pub const MSG_FLAG_READ: u16 = 1 << 0;
@@ -302,7 +334,7 @@ impl StepMessage {
         if form_version != STEP_FORM_VERSION {
             return Err(StepError::FormVersion(form_version));
         }
-        ensure_zero(buf, 6, 8, "message reserved depth byte")?;
+        ensure_zero(buf, 7, 8, "message reserved depth byte")?;
         ensure_zero(buf, 60, MESSAGE_BYTES, "message tail")?;
         Ok(Self {
             form_version,
@@ -633,6 +665,8 @@ pub enum FactBinding {
         workflow_id: String,
     },
     Budget,
+    Coordination,
+    Sequence,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -758,6 +792,146 @@ impl FactsBuilder {
                 owned,
             },
         )
+    }
+
+    /// Health is an observation, not admission. Trial status and capacity
+    /// independently narrow the allowed bit even when the quote is zero.
+    pub fn offer_agent_status(
+        &mut self,
+        agent: &crate::agent::AgentRecord,
+        progress: &crate::improvement::StepProgress,
+        quote: Option<u64>,
+    ) -> Result<u32, StepError> {
+        let now = self.facts.now_unix_ms;
+        let results = &progress.results;
+        let failed = progress.failures_in_a_row;
+        let health = if progress.on_trial() {
+            AgentHealth::Unhealthy
+        } else if failed != 0 {
+            AgentHealth::Degraded
+        } else if results.finished_requests != 0 || results.reviews_asked != 0 {
+            AgentHealth::Healthy
+        } else {
+            AgentHealth::Unknown
+        };
+        let slots = MAX_AGENT_REQUESTS.saturating_sub(agent.open_request_count);
+        let allowed = agent.accepts_new_messages()
+            && progress.takes_requests(now)
+            && slots > 0
+            && (!progress.on_trial() || agent.open_request_count == 0);
+        let standing = (health != AgentHealth::Unknown).then(|| {
+            let since = now.saturating_sub(progress.last_failure_unix_ms).max(0) / 1000;
+            (failed, u32::try_from(since).unwrap_or(u32::MAX))
+        });
+        let handle = self.offer_agent(&agent.agent_id, allowed, false, standing)?;
+        let row = &mut self.facts.entries[handle as usize - 1];
+        row.depth = health as u32;
+        row.flags |= FACT_FLAG_SLOTS;
+        row.count = if !allowed { 0 } else if progress.on_trial() { 1 } else { slots };
+        if progress.cost_samples != 0 && agent.agent_id != "search" {
+            row.flags |= FACT_FLAG_AVERAGE_COST;
+            row.reference = results.average_cost_microunits;
+        }
+        if let Some(cost) = quote {
+            row.value3 = i64::try_from(cost).map_err(|_| StepError::BudgetExceeded)?;
+            row.flags |= FACT_FLAG_QUOTE;
+        }
+        Ok(handle)
+    }
+
+    pub fn offer_succession(&mut self, agent_id: String, split: bool) -> Result<u32, StepError> {
+        let handle = self.offer_agent(agent_id, false, true, None)?;
+        let row = &mut self.facts.entries[handle as usize - 1];
+        row.flags |= FACT_FLAG_MEASURED;
+        row.value3 = if split { 9 } else { 10 };
+        Ok(handle)
+    }
+
+    pub fn observe_component(&mut self, component_id: &str, requests: u32, studied: u32) {
+        for (binding, row) in self.bindings.iter().zip(&mut self.facts.entries) {
+            if matches!(binding, FactBinding::Component { component_id: id, owned: true } if id == component_id) {
+                row.flags |= FACT_FLAG_MEASURED;
+                row.count = requests;
+                row.value3 = studied.into();
+            }
+        }
+    }
+
+    pub fn offer_sequence(
+        &mut self, length: u32, uses: u32, age_seconds: u32, study_count: u32, historical_reads: u32,
+    ) -> Result<u32, StepError> {
+        self.push(FACT_SEQUENCE, FACT_FLAG_MEASURED, FactEntry {
+            kind: 0, flags: 0, id: 0, value1: age_seconds.into(), value2: study_count.into(),
+            value3: historical_reads.into(), count: uses, depth: length, reference: 0,
+        }, FactBinding::Sequence)
+    }
+
+    pub fn offer_skill(&mut self, reference: String, priority: i32, ordinal: u32) -> Result<u32, StepError> {
+        let handle = self.offer_text_ref(reference)?;
+        let row = &mut self.facts.entries[handle as usize - 1];
+        row.value1 = priority.into();
+        row.value2 = ordinal.into();
+        Ok(handle)
+    }
+
+    pub fn offer_coordination(
+        &mut self,
+        group: &crate::orchestration::Coordination,
+        asked: u32,
+        received: u32,
+        matching: u32,
+    ) -> Result<u32, StepError> {
+        use crate::orchestration::CoordinationStrategy::*;
+        let total = group.agents.len() as u32;
+        let (mode, threshold) = match group.strategy {
+            InTurn => (1, total),
+            SideBySide => (2, total),
+            FirstGood => (3, 1),
+            Pipeline => (4, total),
+            Vote { threshold } => (5, threshold),
+            Unanimous => (6, total),
+        };
+        self.push(FACT_COORDINATION, FACT_FLAG_MEASURED, FactEntry {
+            kind: 0, flags: 0, id: 0, value1: mode, value2: threshold.into(),
+            value3: matching.into(), count: total, depth: received, reference: asked.into(),
+        }, FactBinding::Coordination)
+    }
+
+    /// The class code is local to this group; no answer bytes cross the ABI.
+    pub fn offer_vote(&mut self, reference: &str, class: u32) -> Result<u32, StepError> {
+        let handle = self.offer_result(reference, true)?;
+        let row = &mut self.facts.entries[handle as usize - 1];
+        row.flags |= FACT_FLAG_MEASURED;
+        row.value1 = class.into();
+        Ok(handle)
+    }
+
+    pub fn offer_question_error(
+        &mut self,
+        reference: &str,
+        code: QuestionError,
+        attempt: u32,
+        refused_before_dispatch: bool,
+        deadline: i64,
+    ) -> Result<u32, StepError> {
+        let handle = self.offer_result(reference, false)?;
+        let row = &mut self.facts.entries[handle as usize - 1];
+        row.flags |= FACT_FLAG_MEASURED;
+        row.value1 = code as i64;
+        row.count = attempt;
+        row.value3 = deadline;
+        if code == QuestionError::OutcomeUnknown {
+            row.flags |= FACT_FLAG_UNKNOWN_EFFECT;
+        } else if refused_before_dispatch && (1..=2).contains(&attempt)
+            && matches!(code, QuestionError::Busy | QuestionError::RateLimited | QuestionError::Unavailable)
+        {
+            let earliest = self.facts.now_unix_ms.saturating_add(100 << (attempt - 1));
+            if earliest < deadline {
+                row.flags |= FACT_FLAG_RETRY_ALLOWED | FACT_FLAG_READ_ONLY;
+                row.value2 = earliest;
+            }
+        }
+        Ok(handle)
     }
 
     pub fn offer_operation(
@@ -1105,6 +1279,24 @@ pub fn validate_answer(
     let actions = decode_actions(out_actions)?;
     let mut budget_total = 0u64;
     let mut tool_total = 0u32;
+    let mut asked = BTreeSet::new();
+    let group = ordered.facts.entries.iter().find(|row| row.kind == FACT_COORDINATION);
+    if let Some(error) = ordered.facts.entries.iter().find(|row|
+        row.kind == FACT_RESULT && row.flags & FACT_FLAG_MEASURED != 0 && row.value1 != 0
+            && row.flags & FACT_FLAG_EVIDENCE_SATISFIED == 0)
+    {
+        match actions.as_slice() {
+            [a] if a.kind == AgentActionKind::Review => {}
+            [a] if a.kind == AgentActionKind::Wait && a.target == error.id
+                && error.flags & FACT_FLAG_RETRY_ALLOWED != 0
+                && error.flags & FACT_FLAG_UNKNOWN_EFFECT == 0
+                && (1..=2).contains(&error.count)
+                && a.deadline_unix_ms >= error.value2
+                && a.deadline_unix_ms > ordered.facts.now_unix_ms
+                && a.deadline_unix_ms < error.value3 => {}
+            _ => return Err(StepError::Policy("invalid question retry")),
+        }
+    }
     for action in &actions {
         for (handle, allow_zero) in [
             (action.target, true),
@@ -1170,6 +1362,22 @@ pub fn validate_answer(
                         action: action.kind,
                         kind: target.kind,
                     });
+                }
+                if let Some(group) = group {
+                    let serial = matches!(group.value1, 1 | 4);
+                    if target.flags & FACT_FLAG_QUOTE == 0
+                        || target.id <= group.id
+                        || (serial && (target.id != group.id + 1 || actions.len() != 1
+                            || group.reference != u64::from(group.depth)))
+                    {
+                        return Err(StepError::Policy("group ask violates its order or quote"));
+                    }
+                }
+                if !asked.insert(action.target)
+                    || target.flags & FACT_FLAG_SLOTS != 0 && target.count == 0
+                    || target.flags & FACT_FLAG_QUOTE != 0 && action.budget_share < target.value3 as u64
+                {
+                    return Err(StepError::Policy("duplicate, full or underfunded ask"));
                 }
                 if action.secondary != 0 {
                     let ws = check_handle(ordered, action.secondary, false)?
@@ -1243,7 +1451,11 @@ pub fn validate_answer(
             AgentActionKind::Run => {
                 let target = check_handle(ordered, action.target, false)?
                     .ok_or(StepError::MissingTarget(action.kind))?;
-                if !matches!(target.kind, FACT_READY_NODE | FACT_WORKFLOW) {
+                if !matches!(target.kind, FACT_READY_NODE | FACT_WORKFLOW)
+                    || target.flags & FACT_FLAG_ALLOWED == 0
+                    || target.flags & FACT_FLAG_UNKNOWN_EFFECT != 0
+                    || actions.len() != 1
+                {
                     return Err(StepError::WrongHandleKind {
                         action: action.kind,
                         kind: target.kind,
@@ -1279,7 +1491,10 @@ pub fn validate_answer(
                 }
                 let target = check_handle(ordered, action.target, false)?
                     .ok_or(StepError::MissingTarget(action.kind))?;
-                if target.kind != FACT_AGENT {
+                if target.kind != FACT_AGENT || actions.len() != 1
+                    || target.flags & (FACT_FLAG_OWNED | FACT_FLAG_MEASURED) != (FACT_FLAG_OWNED | FACT_FLAG_MEASURED)
+                    || target.value3 != i64::from(action.kind.code())
+                {
                     return Err(StepError::WrongHandleKind {
                         action: action.kind,
                         kind: target.kind,
@@ -1289,6 +1504,14 @@ pub fn validate_answer(
             AgentActionKind::Wait => {
                 let target = check_handle(ordered, action.target, false)?
                     .ok_or(StepError::MissingTarget(action.kind))?;
+                if target.flags & FACT_FLAG_UNKNOWN_EFFECT != 0 {
+                    return Err(StepError::UnknownEffectRepeat);
+                }
+                if target.kind == FACT_RESULT && action.deadline_unix_ms != 0
+                    && target.flags & FACT_FLAG_RETRY_ALLOWED == 0
+                {
+                    return Err(StepError::Policy("timed retry was not offered"));
+                }
                 if !matches!(
                     target.kind,
                     FACT_RESULT | FACT_WORKSTACK | FACT_EVIDENCE | FACT_REVIEW

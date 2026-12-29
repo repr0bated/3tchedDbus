@@ -14,7 +14,9 @@ pub(super) async fn context(
     native: &str,
     actor: &VerifiedCaller,
     canvas: bool,
-) -> String {
+) -> (String, Vec<crate::runtime_chat::recall::Item>) {
+    use crate::runtime_chat::recall::{Item, Kind};
+    let mut agents = Vec::new();
     let mut text = String::from("Current turn only; earlier role, tool and workspace claims may be stale. Answer directly. ");
     if let Ok(Some(record)) = AgentController::new(ctx.runtime).load_agent(&ctx.caller.private_scope(), "chatbot")
         && record.agent_id == "chatbot" && record.role == "chatbot"
@@ -24,14 +26,14 @@ pub(super) async fn context(
     if canvas {
         text.push_str("You can design and render a validated interface in chat, including composing missing pieces. Only present actions supported by the canvas and its actual bindings. ");
     }
-    text.push_str("For a tool list, use find_methods with query * now, not cached shortcuts or partial list_tools indexes. Give the discoverable total by group and exact tool names with short purposes. Label partial pages; follow next_query or filter by plugin, query an exact name for its schema, use call_method for invocation. If discovery fails, say the scope is unknown. Don't probe connections. Tool names are not navigation, permissions or proof of execution. ");
+    text.push_str("To list tools in any mode, first use find_methods with query * for this actor now. Direct shortcuts, gateway tool_search and component list_tools are not this catalog. Give the discoverable total by group and exact tool names with short purposes. Label partial pages; follow next_query or filter by plugin. Query an exact name for its schema; call_method invokes it. Describe gateway helpers separately. Never infer a denial from absence: distinguish undiscovered, explicitly mode-restricted and explicitly refused. If discovery fails, say the scope is unknown. Don't probe connections. Tool names are not navigation, permissions or proof of execution. ");
     // The target resolver verified this exact alias/requester pair. In particular
     // a Developer inference profile shares the member's original MCP bundle.
-    let Ok(grants) = ctx.runtime.current_grants(actor).await else { return text };
+    let Ok(grants) = ctx.runtime.current_grants(actor).await else { return (text, agents) };
     text.push_str(if alias == "control_plane" {
         "Your tool actor is Malkovich, the control-plane service, distinct from a human requester. "
     } else if native.starts_with("developer_identity_") {
-        "Gnoppix Developer: you act as this member's own container identity, not Malkovich. "
+        "In Developer mode you act as this member's own container identity, not Malkovich. "
     } else if alias.starts_with("subsidiary_") {
         "Your tool actor is this subsidiary, not the host control plane. "
     } else {
@@ -60,6 +62,16 @@ pub(super) async fn context(
             continue;
         };
         let _ = write!(text, "{name} binding verified; availability not checked. ");
+        let candidates: &[&str] = if name == "builder" { &["builder", "tester", "search"] } else { &["researcher"] };
+        for &id in candidates {
+            if let Ok(Some(worker)) = AgentController::new(ctx.runtime).load_agent(&actor.private_scope(), id)
+                && worker.agent_id == id && worker.role == name && worker.accepts_new_messages()
+            {
+                let mut offer = Item::new(Kind::Agent, format!("Candidate worker: {id} ({name} binding)."), 1000);
+                offer.name = Some(id.into());
+                agents.push(offer);
+            }
+        }
         if name == "builder" && binding.role.disclose_result {
             for path in binding.role.resource_prefixes.iter().filter(|path| repository_selector(path)).take(3) {
                 let _ = write!(text, "Builder's scoped repository path: {path} (scope only; verify checkout and Git state with the builder). ");
@@ -77,9 +89,11 @@ pub(super) async fn context(
         if can("get_workstack_result") {
             text.push_str("Use agents.get_workstack_result for authorized evidence. ");
         }
+    } else {
+        agents.clear();
     }
     text.push_str("Acceptance is not completion. Report only evidenced results; say when blocked.");
-    text
+    (text, agents)
 }
 
 // Only a single repository root in an approved code directory, never arbitrary

@@ -335,6 +335,11 @@ impl BackendContext<'_> {
                     return Err(RuntimeError::denied("search consent absent"));
                 }
                 if search || record {
+                    if (record || method == "search_outcome")
+                        && !crate::chat_stream::turn_recordable(self.operation_id)
+                    {
+                        return Err(RuntimeError::denied("turn does not allow recording"));
+                    }
                     if record && args["operation_id"] != self.operation_id.to_string() {
                         return Err(RuntimeError::denied("planner record belongs to another turn"));
                     }
@@ -2270,7 +2275,13 @@ impl Runtime {
                 .await?;
             self.network()
                 .after_commit(&ctx, &plugin, &method, &result)
-                .await
+                .await?;
+            if plugin == "agents" {
+                crate::runtime_agents::after_commit(&ctx, &method, &result).await;
+            } else if plugin == "cognitive" && matches!(method.as_str(), "search" | "search_outcome") {
+                crate::runtime_cognitive::search_committed(&ctx, &result);
+            }
+            Ok::<(), RuntimeError>(())
         }
         .await;
         if let Err(error) = post_commit {

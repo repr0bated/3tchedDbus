@@ -612,6 +612,24 @@ impl BridgeCore {
         super::projection::state_hash(Some(value))
     }
 
+    pub(crate) fn agent_owner_approved(&self, id: &str, method: &str) -> Result<bool> {
+        operation_id(id)?;
+        ensure!(matches!(method, "set_step_goals" | "submit_step" | "hold_agent" | "release_agent"),
+            "not a step management operation");
+        let _boundary = self.inner.commit.lock()
+            .map_err(|_| anyhow::anyhow!("bridge commit owner poisoned"))?;
+        let owner = self.inner.persistent.as_ref().context("durable bridge required")?.lock()
+            .map_err(|_| anyhow::anyhow!("durable bridge owner poisoned"))?;
+        owner.require_available()?;
+        // Never expose the manager's session or result; require unambiguous
+        // original attribution as well as native and tracker terminal proof.
+        let mut matches = owner.operations.iter().filter(|((_, operation_id), _)| operation_id == id);
+        let Some((_, state)) = matches.next() else { return Ok(false) };
+        Ok(matches.next().is_none() && state.plugin_id == "agents" && state.method == method
+            && state.status == MethodRecoveryStatus::Completed && state.terminal.is_some()
+            && state.control_terminal == Some(op_execution_tracker::ExecutionStatus::Completed))
+    }
+
     pub(crate) fn verify_operation_result(
         &self,
         id: &str,

@@ -4,7 +4,6 @@
 //! started as a native program. Every run crosses the pinned `guest-exec`
 //! helper with fixed arguments, a private buffer file, an unprivileged guest
 //! user, an empty environment and hard time/memory/output limits.
-use crate::core::StateScope;
 use crate::runtime::{Runtime, RuntimeError};
 use anyhow::{Context, Result, anyhow, ensure};
 use op_agents::agent::step_key;
@@ -43,7 +42,7 @@ pub const BASE_STEP_HEX: &str =
 /// SHA-256 of the decoded base step bytes. Kept in sync by the controller's
 /// gate and verified before every base-step launch.
 pub const BASE_STEP_DIGEST: &str =
-    "f98330b6813280a17265d7b88152902c36f857defb6ac37e32c90ace01d41d04";
+    "2c0393b3cb444a5aa3f6cf6cc98538cbd0d628abba4bbfb3c046b30ca636b621";
 
 /// The search agent's first step (`steps/search/intent.md`).
 pub const SEARCH_STEP_HEX: &str =
@@ -180,7 +179,7 @@ pub(crate) async fn run_pinned_leaf(
         write!(registers, ",{reg}={:#x}", base + buffer.len() as u64).unwrap();
         buffer.extend_from_slice(input);
     }
-    let (result, mut dump) = launcher.launch(&bytes, &buffer, registers, timeout_ms).await?;
+    let (result, mut dump, _) = launcher.launch(&bytes, &buffer, registers, timeout_ms, false).await?;
     if dump[output_bytes..] != buffer[output_bytes..] {
         return Err(RuntimeError::before_effect(anyhow!("leaf overwrote an input buffer")));
     }
@@ -227,6 +226,27 @@ impl StepLauncher {
         inputs: &StepInputs,
         timeout_ms: Option<u64>,
     ) -> Result<(u16, Vec<u8>), RuntimeError> {
+        self.run_step(source_bytes, inputs, timeout_ms, false)
+            .await
+            .map(|(status, bytes, _)| (status, bytes))
+    }
+
+    pub(crate) async fn run_covered(
+        &self,
+        source_bytes: &[u8],
+        inputs: &StepInputs,
+        timeout_ms: Option<u64>,
+    ) -> Result<(u16, Vec<u8>, Vec<u64>), RuntimeError> {
+        self.run_step(source_bytes, inputs, timeout_ms, true).await
+    }
+
+    async fn run_step(
+        &self,
+        source_bytes: &[u8],
+        inputs: &StepInputs,
+        timeout_ms: Option<u64>,
+        coverage: bool,
+    ) -> Result<(u16, Vec<u8>, Vec<u64>), RuntimeError> {
         let offsets = BufferOffsets::for_input_len(STEP_BUFFER_BYTES)
             .map_err(RuntimeError::before_effect)?;
         let registers = format!(
@@ -234,10 +254,15 @@ impl StepLauncher {
             offsets.out_state, offsets.out_actions, offsets.state, offsets.message, offsets.facts,
         );
         let buffer = inputs.encode_buffers(offsets);
-        let (status, dumped) = self.launch(
+        let (status, dumped, hits) = self.launch(
             source_bytes, &buffer, registers,
             timeout_ms.unwrap_or(self.timeout_ms).clamp(1, MAX_STEP_TIMEOUT_MS),
+            coverage,
         ).await?;
+        let read_start = STATE_BYTES + OUT_ACTIONS_BYTES;
+        if dumped[read_start..] != buffer[read_start..] {
+            return Err(RuntimeError::before_effect(anyhow!("step overwrote an input buffer")));
+        }
         if status == u64::from(op_agents::step::STATUS_STATE_FORM_UNKNOWN) {
             return Err(RuntimeError::before_effect(anyhow!(
                 "step reported state form unknown; message remains unread"
@@ -246,7 +271,7 @@ impl StepLauncher {
         if status > u64::from(op_agents::step::STATUS_NEEDS_REVIEW) {
             return Err(RuntimeError::before_effect(anyhow!("step returned an unsupported status")));
         }
-        Ok((status as u16, dumped))
+        Ok((status as u16, dumped, hits))
     }
 
     async fn launch(
@@ -255,7 +280,8 @@ impl StepLauncher {
         buffers: &[u8],
         registers: String,
         timeout_ms: u64,
-    ) -> Result<(u64, Vec<u8>), RuntimeError> {
+        coverage: bool,
+    ) -> Result<(u64, Vec<u8>, Vec<u64>), RuntimeError> {
         self.verify_toolchain().map_err(|error| {
             RuntimeError::unsupported_before_effect(format!("step toolchain refused: {error}"))
         })?;
@@ -280,6 +306,9 @@ impl StepLauncher {
             RuntimeError::before_effect(anyhow!("step input staging: {error}"))
         })?;
         let mut command = guest_command(&self.binary_dir, "guest-exec", &guest, dir.path());
+        if coverage {
+            command.args(["--coverage", "--max-coverage-steps", "1000000"]);
+        }
         command
             .arg("--code")
             .arg(&code_path)
@@ -311,7 +340,8 @@ impl StepLauncher {
         .await
         .map_err(|_| RuntimeError::before_effect(anyhow!("guest step timed out")))?
         .map_err(|error| RuntimeError::before_effect(anyhow!("guest step failed to start: {error}")))?;
-        if !output.status.success() || output.stdout.len() > 256 * 1024 {
+        let receipt_cap = if coverage { 8 * 1024 * 1024 } else { 256 * 1024 };
+        if !output.status.success() || output.stdout.len() > receipt_cap {
             return Err(RuntimeError::before_effect(anyhow!(
                 "guest step failed or returned an oversized receipt"
             )));
@@ -351,26 +381,27 @@ impl StepLauncher {
                 "guest step output has the wrong length"
             )));
         }
-        Ok((status, dumped))
-    }
-
-    pub async fn run_with_context(
-        &self,
-        runtime: &Runtime,
-        scope: &StateScope,
-        step_digest: &str,
-        inputs: &StepInputs,
-        timeout_ms: Option<u64>,
-    ) -> Result<(u16, Vec<u8>), RuntimeError> {
-        let source = load_admitted_step(runtime, scope, step_digest)?;
-        let (_, actual) = op_agents::step::step_source_digest(&source.source_hex)
-            .map_err(|error| RuntimeError::before_effect(anyhow!(error)))?;
-        if actual != step_digest {
-            return Err(RuntimeError::before_effect(anyhow!(
-                "step source digest differs from its admitted digest"
-            )));
+        let mut hits = Vec::new();
+        if coverage {
+            let proof = &receipt["coverage"];
+            let invalid = || RuntimeError::before_effect(anyhow!("guest coverage incomplete"));
+            if proof["truncated"] != false || proof["saturated"] != false {
+                return Err(invalid());
+            }
+            let rows = proof["insns"].as_array().ok_or_else(invalid)?;
+            if rows.is_empty() || rows.len() > source_bytes.len() {
+                return Err(invalid());
+            }
+            hits.reserve(rows.len());
+            for row in rows {
+                let offset = row[0].as_u64().ok_or_else(invalid)?;
+                if offset >= source_bytes.len() as u64 || row[1].as_u64().is_none_or(|n| n == 0) {
+                    return Err(invalid());
+                }
+                hits.push(offset);
+            }
         }
-        self.run(&source.bytes, inputs, timeout_ms).await
+        Ok((status, dumped, hits))
     }
 }
 
@@ -384,7 +415,6 @@ pub struct AdmittedStepSource {
 /// committed `step:<digest>` record whose gate passed.
 pub fn load_admitted_step(
     runtime: &Runtime,
-    scope: &StateScope,
     digest: &str,
 ) -> Result<AdmittedStepSource, RuntimeError> {
     op_agents::agent::validate_hex_digest(digest)
@@ -411,7 +441,7 @@ pub fn load_admitted_step(
     let key = step_key(digest);
     let record = runtime
         .core()
-        .orchestration_get(scope, "agents", &key)
+        .agent_shared_get(&key)
         .map_err(|error| RuntimeError::before_effect(anyhow!(error)))?
         .ok_or_else(|| {
             RuntimeError::before_effect(anyhow!("step digest has no passed gate record"))
@@ -561,13 +591,9 @@ fn write_private(path: &Path, bytes: &[u8], uid: u32, gid: u32) -> Result<()> {
         .mode(0o600)
         .open(path)?;
     file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
-    nix::unistd::chown(
-        path,
-        Some(nix::unistd::Uid::from_raw(uid)),
-        Some(nix::unistd::Gid::from_raw(gid)),
-    )?;
+    // Ownership follows the inode we created, never a path that could have
+    // been replaced in the guest-writable scratch directory.
+    std::os::unix::fs::fchown(&file, Some(uid), Some(gid))?;
     Ok(())
 }
 
@@ -642,6 +668,14 @@ pub async fn verify_source_contract(source_hex: &str) -> Result<(), String> {
 }
 
 pub(crate) async fn verify_leaf_contract(source_hex: &str, contract_json: &str) -> Result<(), String> {
+    verify_leaf(source_hex, contract_json, false).await.map(|_| ())
+}
+
+pub(crate) async fn verified_step_offsets(source_hex: &str) -> Result<Vec<u64>, String> {
+    verify_leaf(source_hex, STEP_CONTRACT, true).await
+}
+
+async fn verify_leaf(source_hex: &str, contract_json: &str, offsets: bool) -> Result<Vec<u64>, String> {
     let launcher = StepLauncher::default();
     launcher
         .verify_gate_toolchain()
@@ -694,6 +728,10 @@ pub(crate) async fn verify_leaf_contract(source_hex: &str, contract_json: &str) 
     ] {
         let mut command = guest_command(&launcher.binary_dir, "zero", &guest, dir.path());
         command.args(&arguments);
+        let decode = offsets && arguments[0] == "verify-leaf";
+        if decode {
+            command.arg("--no-compact");
+        }
         let output = tokio::time::timeout(Duration::from_secs(10), command.output())
             .await
             .map_err(|_| "zero gate subprocess timed out".to_string())?
@@ -710,6 +748,172 @@ pub(crate) async fn verify_leaf_contract(source_hex: &str, contract_json: &str) 
             }
             return Err(format!("zero gate refused candidate: {detail}"));
         }
+        if decode {
+            let report: serde_json::Value = serde_json::from_slice(&output.stdout)
+                .map_err(|_| "missing Zero decoder report")?;
+            let instructions = report["instructions"].as_array().ok_or("missing Zero instructions")?;
+            if report["ok"] != true || instructions.is_empty()
+                || report["facts"]["instructions"].as_u64() != Some(instructions.len() as u64)
+            {
+                return Err("unconfirmed Zero instruction count".into());
+            }
+            let mut offsets = Vec::with_capacity(instructions.len());
+            let mut position = 0usize;
+            for insn in instructions {
+                if insn["offset"].as_u64() != Some(position as u64) {
+                    return Err("non-contiguous Zero instruction offsets".into());
+                }
+                let length = insn["length"].as_u64().filter(|n| (1..=15).contains(n))
+                    .ok_or("invalid x86 instruction length")?;
+                offsets.push(position as u64);
+                position += length as usize;
+            }
+            if position != bytes.len() {
+                return Err("decoder did not cover the candidate".into());
+            }
+            return Ok(offsets);
+        }
+    }
+    Ok(Vec::new())
+}
+
+/// Construct the v2 five-buffer case directly from the independent expected
+/// bytes. An actions-only rule deliberately makes no claim about private state.
+fn catalog_case(index: usize, case: &op_agents::orchestration::StepCase) -> Result<serde_json::Value> {
+    use op_agents::improvement::unpack;
+    use serde_json::json;
+    let size = STATE_BYTES + MESSAGE_BYTES + FACTS_BYTES;
+    let input = unpack(&case.input_hex, size)?;
+    ensure!(input.len() == size, "wrong case input size");
+    let expected = unpack(&case.output_hex, STATE_BYTES + OUT_ACTIONS_BYTES)?;
+    let mut post = json!({});
+    let actions = if expected.len() == STATE_BYTES + OUT_ACTIONS_BYTES {
+        post["out_state"] = hex::encode(&expected[..STATE_BYTES]).into();
+        &expected[STATE_BYTES..]
+    } else {
+        ensure!(expected.len() == OUT_ACTIONS_BYTES, "wrong case output size");
+        expected.as_slice()
+    };
+    post["out_actions"] = hex::encode(actions).into();
+    let mut buffers = json!({});
+    let mut params = json!({});
+    for (name, len, data) in [
+        ("out_state", STATE_BYTES, None),
+        ("out_actions", OUT_ACTIONS_BYTES, None),
+        ("state", STATE_BYTES, Some(&input[..STATE_BYTES])),
+        ("message", MESSAGE_BYTES, Some(&input[STATE_BYTES..STATE_BYTES + MESSAGE_BYTES])),
+        ("facts", FACTS_BYTES, Some(&input[STATE_BYTES + MESSAGE_BYTES..])),
+    ] {
+        buffers[name] = data.map(hex::encode).unwrap_or_else(|| "00".repeat(len)).into();
+        params[name] = json!({"buffer":name,"offset":0,"len":len});
+    }
+    Ok(json!({
+        "name":format!("rule_{index}"), "buffers":buffers, "params":params,
+        "returns":{"status":op_agents::step::STATUS_DONE}, "post":post,
+    }))
+}
+
+/// A private v1 catalog bundle, never placed into the release catalog. Keep
+/// fixture and artifact digests independent per Zerolang 0.18.2 §12.
+fn step_bundle(
+    dir: &Path,
+    source: &str,
+    cases: &[op_agents::orchestration::StepCase],
+) -> Result<PathBuf> {
+    use std::collections::BTreeMap;
+    use std::os::unix::fs::DirBuilderExt;
+    use serde_json::json;
+    ensure!((1..=256).contains(&cases.len()), "expected 1..256 rules");
+    let (bytes, digest) = op_agents::step::step_source_digest(source)?;
+    let mut contract: serde_json::Value = serde_json::from_str(STEP_CONTRACT)?;
+    contract["code_sha256"] = format!("sha256:{digest}").into();
+    contract["code_bytes"] = bytes.len().into();
+    let bundle = dir.join("agents/step_base@0.0.0");
+    for path in [dir.join("agents"), bundle.clone(), bundle.join("tests"), bundle.join("x86_64")] {
+        std::fs::DirBuilder::new().mode(0o755).create(&path)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))?;
+    }
+    let mut files = BTreeMap::new();
+    let mut put = |name: &'static str, data: &[u8]| -> Result<()> {
+        let path = bundle.join(name);
+        let mut file = OpenOptions::new().create_new(true).write(true).mode(0o400).open(path)?;
+        file.write_all(data)?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o444))?;
+        files.insert(name, format!("sha256:{:x}", Sha256::digest(data)));
+        Ok(())
+    };
+    put("contract.json", &serde_json::to_vec(&contract)?)?;
+    put("intent.md", include_bytes!("../../op-agents/steps/base/intent.md"))?;
+    put("x86_64/code.hex", source.as_bytes())?;
+    put("x86_64/convention.md", b"SysV: rdi,rsi writable outputs; rdx,rcx,r8 read-only inputs. rax status. See contract.json for bounds and clobbers.\n")?;
+    put("x86_64/proof-card.md", format!("Candidate {digest}, {} bytes. No performance claim. Requires static verification and all supplied rules in guest-exec.\n", bytes.len()).as_bytes())?;
+    // Stream one case at a time; each expands to a full input and post-image.
+    let mut fixtures = OpenOptions::new().create_new(true).write(true).mode(0o400)
+        .open(bundle.join("tests/public.json"))?;
+    let mut fixture_hash = Sha256::new();
+    let mut append = |data: &[u8]| -> Result<()> {
+        fixtures.write_all(data)?;
+        fixture_hash.update(data);
+        Ok(())
+    };
+    append(br#"{"schema":"zerolang-catalog-cases-v2","cases":["#)?;
+    for (index, case) in cases.iter().enumerate() {
+        if index != 0 { append(b",")?; }
+        append(&serde_json::to_vec(&catalog_case(index, case)?)?)?;
+    }
+    append(b"]}")?;
+    fixtures.set_permissions(std::fs::Permissions::from_mode(0o444))?;
+    files.insert("tests/public.json", format!("sha256:{:x}", fixture_hash.finalize()));
+    let mut artifact = Sha256::new();
+    let mut tests = Sha256::new();
+    for (name, hash) in &files {
+        let part = if name.starts_with("tests/") { &mut tests } else { &mut artifact };
+        part.update(format!("{name} {hash}\n"));
+    }
+    let manifest = json!({
+        "schema":"zerolang-manifest-v1", "id":contract["id"], "version":contract["version"],
+        "files":files, "bundle_digest":format!("sha256:{:x}",artifact.finalize()),
+        "tests_digest":format!("sha256:{:x}",tests.finalize()),
+    });
+    let mut file = OpenOptions::new().create_new(true).write(true).mode(0o400)
+        .open(bundle.join("manifest.json"))?;
+    serde_json::to_writer(&mut file, &manifest)?;
+    file.set_permissions(std::fs::Permissions::from_mode(0o444))?;
+    Ok(bundle)
+}
+
+pub(crate) async fn verify_catalog_cases(
+    source: &str,
+    cases: &[op_agents::orchestration::StepCase],
+) -> Result<(), String> {
+    let launcher = StepLauncher::default();
+    launcher.verify_gate_toolchain().map_err(|e| e.to_string())?;
+    let guest = guest_identity().map_err(|e| e.to_string())?;
+    // Stage exclusively as root. The guest may traverse, never edit, the
+    // bundle. The directory disappears even on cancellation or timeout.
+    let dir = PrivateStepDir::create(0, guest.gid).map_err(|e| e.to_string())?;
+    let bundle = step_bundle(dir.path(), source, cases)
+        .map_err(|_| "cannot stage bounded step bundle")?;
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o710))
+        .map_err(|_| "cannot enable guest traversal")?;
+    let mut command = guest_command(&launcher.binary_dir, "zero", &guest, dir.path());
+    command.args(["catalog", "verify", "--dir"]).arg(bundle);
+    let output = tokio::time::timeout(Duration::from_secs(30), command.output()).await
+        .map_err(|_| "catalog gate timed out")?
+        .map_err(|_| "catalog verifier unavailable")?;
+    // Reports may contain hidden examples. Never include report text or
+    // stderr in a refusal; static-only success is not a case pass.
+    if !output.status.success() || output.stdout.len() > 1024 * 1024 {
+        return Err("catalog verification refused the candidate or its cases".into());
+    }
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .map_err(|_| "missing catalog report")?;
+    let proof = &result["cases"];
+    if result["ok"] != true || result["code"] != "verified"
+        || proof["executed"].as_u64() != Some(cases.len() as u64)
+        || proof["skipped"] != 0 || proof["failed"] != 0
+    {
+        return Err("catalog gate did not execute and pass every case".into());
     }
     Ok(())
 }

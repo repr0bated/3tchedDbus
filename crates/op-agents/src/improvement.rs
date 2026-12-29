@@ -5,9 +5,8 @@
 use crate::agent::{AgentActionKind, AgentMessageKind, MeasuredResults};
 use crate::recipes::RunBudget;
 use crate::step::{
-    self, FactBinding, FactsBuilder, HostStepPolicy, OrderedFacts, StepError, StepFacts,
-    StepMessage, StepState, FACTS_BYTES, FACT_FLAG_UNKNOWN_EFFECT, FACT_OPERATION, MESSAGE_BYTES,
-    STATE_BYTES,
+    self, FactBinding, FactsBuilder, OrderedFacts, StepFacts, StepMessage, StepState, FACTS_BYTES,
+    FACT_FLAG_UNKNOWN_EFFECT, FACT_OPERATION, MESSAGE_BYTES, STATE_BYTES,
 };
 use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -81,135 +80,117 @@ fn unhex(text: &str) -> Result<Vec<u8>> {
     Ok(digits.chunks_exact(2).map(|p| p[0] << 4 | p[1]).collect())
 }
 
-/// How one version of a step did over a set of recorded inputs.
+/// Reconstruct only the anonymous handles the host offered. The flags still
+/// constrain every call; this table cannot be used to execute an operation.
+pub fn recorded_facts(facts: StepFacts) -> OrderedFacts {
+    let bindings = facts.entries.iter().map(|entry| match entry.kind {
+        FACT_OPERATION => FactBinding::Operation {
+            plugin_id: "recorded".into(),
+            method: "recorded".into(),
+            schema_hash: String::new(),
+            required_capability: String::new(),
+            unknown_effect: entry.flags & FACT_FLAG_UNKNOWN_EFFECT != 0,
+            arguments_ref: None,
+        },
+        _ => FactBinding::TextRef { reference: String::new() },
+    }).collect();
+    OrderedFacts { facts, bindings }
+}
+
+/// Replay is an estimate, never a successful real request. Counts and cost
+/// are fixed point so a changed decision can use the observed distribution
+/// for that decision rather than awarding credit for merely taking an action.
+const SCALE: u64 = 1_000_000;
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ReplayScore {
     pub steps: u64,
-    /// The host would refuse the answer.
     pub refused: u64,
-    /// The answer asks a person.
     pub reviews: u64,
-    /// The answer leaves the message without an action.
     pub idle: u64,
-    /// The answer moves the request forward.
+    pub failed: u64,
+    pub sent_back: u64,
+    pub overdue: u64,
+    /// Requests finished with evidence, in millionths.
     pub advanced: u64,
-    /// Each step and each action it starts costs one.
+    /// Sum of recorded costs, in millionths of the recording's cost unit.
     pub work: u64,
 }
 
 impl ReplayScore {
-    pub fn refuse(&mut self) {
+    /// Add one real observation, or the mean of matched observations. Absent
+    /// observations are unknown, not zero-cost failures or successes.
+    pub fn estimate(&mut self, observations: impl Iterator<Item = (Turn, u64)>) -> Result<(), String> {
+        let mut sample = MeasuredResults::default();
+        let mut cost = 0u128;
+        let mut n = 0u64;
+        for (turn, charge) in observations {
+            count(&mut sample, turn, 0);
+            cost += u128::from(charge);
+            n += 1;
+        }
+        if n == 0 {
+            return Err("no measured outcome for the changed decision".into());
+        }
+        let mean = |amount: u64| amount * SCALE / n;
+        let work = u64::try_from(cost * u128::from(SCALE) / u128::from(n))
+            .map_err(|_| "recorded cost exceeds replay range")?;
+        self.work = self.work.checked_add(work).ok_or("replay cost overflow")?;
         self.steps += 1;
-        self.refused += 1;
-        self.work += 1;
+        self.refused += mean(sample.refused_answers);
+        self.reviews += mean(sample.reviews_asked);
+        self.failed += mean(sample.failed_requests);
+        self.sent_back += mean(sample.replies_sent_back);
+        self.overdue += mean(sample.open_past_deadline);
+        self.advanced += mean(sample.finished_requests);
+        Ok(())
     }
 
-    /// Judge one answer the way the host does before acting on it.
-    pub fn add(
-        &mut self,
-        message: &[u8],
-        facts: &[u8],
-        status: u16,
-        out_state: &[u8],
-        out_actions: &[u8],
-        policy: &HostStepPolicy,
-    ) -> Result<(), StepError> {
-        let message = StepMessage::decode(message)?;
-        let facts = StepFacts::decode(facts)?;
-        // Names are not recorded. The handles and flags they stood for are.
-        let bindings = facts
-            .entries
-            .iter()
-            .map(|entry| match entry.kind {
-                FACT_OPERATION => FactBinding::Operation {
-                    plugin_id: "recorded".into(),
-                    method: "recorded".into(),
-                    schema_hash: String::new(),
-                    required_capability: String::new(),
-                    unknown_effect: entry.flags & FACT_FLAG_UNKNOWN_EFFECT != 0,
-                    arguments_ref: None,
-                },
-                _ => FactBinding::TextRef {
-                    reference: "recorded".into(),
-                },
-            })
-            .collect();
-        let ordered = OrderedFacts { facts, bindings };
-        let policy = HostStepPolicy {
-            granted_operations: Default::default(),
-            ..policy.clone()
-        };
-        let Ok(answer) = step::validate_answer(out_state, out_actions, &ordered, &policy) else {
-            self.refuse();
-            return Ok(());
-        };
-        self.steps += 1;
-        self.work += 1 + answer.actions.len() as u64;
-        let study_due = message.flags & step::MSG_FLAG_NEEDS_STUDY != 0
-            || message.kind_code == message_kind_code(AgentMessageKind::ComponentChanged);
-        if status != step::STATUS_DONE
-            || answer
-                .actions
-                .iter()
-                .any(|action| action.kind == AgentActionKind::Review)
-        {
-            self.reviews += 1;
-        } else if answer.actions.is_empty() {
-            self.idle += 1;
-        } else if answer.actions.iter().any(|action| match action.kind {
-            AgentActionKind::Study => study_due,
-            // A reply without evidence, or another look at the question, moves
-            // nothing forward however cheap it is.
-            AgentActionKind::Reply => message.flags & step::MSG_FLAG_EVIDENCE_SATISFIED != 0,
-            AgentActionKind::Wait
-            | AgentActionKind::Improve
-            | AgentActionKind::Think
-            | AgentActionKind::Find => false,
-            _ => true,
-        }) {
-            self.advanced += 1;
+    fn measures(self) -> MeasuredResults {
+        MeasuredResults {
+            steps_recorded: self.steps * SCALE,
+            finished_requests: self.advanced,
+            failed_requests: self.failed,
+            refused_answers: self.refused,
+            reviews_asked: self.reviews,
+            replies_sent_back: self.sent_back,
+            open_past_deadline: self.overdue,
+            ..Default::default()
         }
-        Ok(())
     }
 }
 
-/// A candidate replaces the step in use when, on the same recorded inputs, it
-/// is no worse on any hard measure and at least 2% better on work per request
-/// moved forward. Replay is an estimate; the watch decides afterwards.
+/// Compare paired observations. Never trade a hard measure or a completed
+/// request for a cheaper, less useful answer.
 pub fn compare(candidate: &ReplayScore, current: &ReplayScore) -> Result<String, String> {
     if current.steps < MIN_REPLAY || candidate.steps != current.steps {
         return Err(format!(
-            "{} recorded steps; at least {MIN_REPLAY} are needed to compare",
+            "{} measured steps; at least {MIN_REPLAY} are needed to compare",
             current.steps
         ));
     }
+    if candidate.refused != 0 || candidate.advanced < current.advanced {
+        return Err("refused answer or lost finished request".into());
+    }
     for (name, new, old) in [
-        ("refused answers", candidate.refused, current.refused),
+        ("failures", candidate.failed, current.failed),
         ("reviews asked", candidate.reviews, current.reviews),
-        (
-            "messages left without an action",
-            candidate.idle,
-            current.idle,
-        ),
+        ("replies sent back", candidate.sent_back, current.sent_back),
+        ("overdue requests", candidate.overdue, current.overdue),
+        ("messages left without an action", candidate.idle, current.idle),
     ] {
         if new > old {
-            return Err(format!(
-                "more {name} than the step in use: {new} against {old}"
-            ));
+            return Err(format!("more {name} than the step in use"));
         }
     }
     let better = candidate.advanced > 0
         && u128::from(candidate.work) * u128::from(current.advanced) * 100
             <= u128::from(current.work) * u128::from(candidate.advanced) * 98;
-    let detail = format!(
-        "{} of {} moved forward for {} work, against {} for {}",
-        candidate.advanced, candidate.steps, candidate.work, current.advanced, current.work
-    );
-    // With nothing moved forward before, any progress is better.
-    if better && (current.advanced > 0 || candidate.advanced > 0) {
-        Ok(detail)
+    if better && (current.work != 0 || current.advanced == 0) {
+        Ok(format!("estimated cost per finished request improved on {} measured steps", current.steps))
     } else {
-        Err(format!("not at least 2% better: {detail}"))
+        Err("estimated cost per finished request did not improve by 2%".into())
     }
 }
 
@@ -250,7 +231,8 @@ pub fn worse(now: &MeasuredResults, before: &MeasuredResults) -> Option<&'static
 }
 
 /// What one turn of an agent came to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Turn {
     Finished,
     Failed,
@@ -313,6 +295,14 @@ pub struct StepProgress {
     pub last_failure_unix_ms: i64,
     #[serde(default)]
     pub last_trial_unix_ms: i64,
+    #[serde(default)]
+    pub watch_estimate: Option<ReplayScore>,
+    #[serde(default)]
+    pub cost_samples: u64,
+    #[serde(default)]
+    pub total_cost: u64,
+    #[serde(default)]
+    pub lifetime: MeasuredResults,
 }
 
 impl StepProgress {
@@ -320,20 +310,58 @@ impl StepProgress {
         if self.digest != digest {
             self.previous = std::mem::take(&mut self.results);
             self.digest = digest.to_owned();
+            self.cost_samples = 0;
+            self.total_cost = 0;
+            self.watch_estimate = None;
             // Blocks of two versions say nothing about one.
             self.block = MeasuredResults::default();
             self.block_before = MeasuredResults::default();
         }
     }
 
-    /// Count a turn. Returns why the previous version should come back, when
-    /// this version's watch just ended badly.
-    pub fn record(&mut self, digest: &str, turn: Turn, now_unix_ms: i64) -> Option<String> {
+    pub fn start_watch(&mut self, digest: &str, estimate: ReplayScore) {
         self.follow(digest);
-        count(&mut self.results, turn, now_unix_ms);
-        count(&mut self.block, turn, now_unix_ms);
-        if turn == Turn::SentBack {
+        self.watch_estimate = Some(estimate);
+        self.attempted();
+    }
+
+    pub fn restore(&mut self, digest: &str) {
+        self.follow(digest);
+        self.due = Some("a watched version was rolled back".into());
+    }
+
+    pub fn record(&mut self, digest: &str, turn: Turn, now_unix_ms: i64) -> Option<String> {
+        self.record_measured(digest, turn, now_unix_ms, None, false)
+    }
+
+    /// A Search rejection is itself the outcome of that search. An ordinary
+    /// reply rejection is feedback on a turn that has already been counted.
+    pub fn record_measured(
+        &mut self,
+        digest: &str,
+        turn: Turn,
+        now_unix_ms: i64,
+        cost: Option<u64>,
+        search: bool,
+    ) -> Option<String> {
+        self.follow(digest);
+        for results in [&mut self.results, &mut self.block, &mut self.lifetime] {
+            count(results, turn, now_unix_ms);
+            if search && turn == Turn::SentBack {
+                results.steps_recorded = results.steps_recorded.saturating_add(1);
+                results.updated_at_unix_ms = now_unix_ms;
+            }
+        }
+        if !search && turn == Turn::SentBack {
             return None;
+        }
+        if let Some(cost) = cost {
+            self.cost_samples = self.cost_samples.saturating_add(1);
+            self.total_cost = self.total_cost.saturating_add(cost);
+            if !search {
+                self.results.average_cost_microunits = self.total_cost / self.cost_samples;
+                self.lifetime.average_cost_microunits = self.results.average_cost_microunits;
+            }
         }
         self.steps_since_attempt = self.steps_since_attempt.saturating_add(1);
         match turn {
@@ -341,8 +369,15 @@ impl StepProgress {
                 self.failures_in_a_row = self.failures_in_a_row.saturating_add(1);
                 self.last_failure_unix_ms = now_unix_ms;
             }
-            Turn::Finished | Turn::Review => self.failures_in_a_row = 0,
-            Turn::Open { .. } | Turn::SentBack => {}
+            Turn::Finished => {
+                self.failures_in_a_row = 0;
+                self.last_trial_unix_ms = 0;
+            }
+            Turn::Review | Turn::SentBack if self.on_trial() => {
+                self.last_failure_unix_ms = now_unix_ms;
+            }
+            Turn::Review | Turn::SentBack => self.failures_in_a_row = 0,
+            Turn::Open { .. } => {}
         }
         if turn == Turn::Refused {
             self.due = Some("the host refused an answer".into());
@@ -356,9 +391,28 @@ impl StepProgress {
         if self.due.is_none() && self.steps_since_attempt >= REVIEW_STEPS {
             self.due = Some(format!("{REVIEW_STEPS} steps since the last attempt"));
         }
-        (self.results.steps_recorded == WATCH_STEPS)
-            .then(|| worse(&self.results, &self.previous))
-            .flatten()
+        if self.watch_estimate.is_some() && turn == Turn::Refused {
+            return Some("watched step refused".into());
+        }
+        if self.results.steps_recorded != WATCH_STEPS {
+            return None;
+        }
+        let estimate = self.watch_estimate.take();
+        if let Some(predicted) = estimate {
+            if self.results.finished_requests == 0 && predicted.advanced != 0 {
+                return Some("no finished request during watch".into());
+            }
+            if self.cost_samples != WATCH_STEPS {
+                return Some("watch ended without complete measured costs".into());
+            }
+            if u128::from(self.total_cost) * u128::from(predicted.advanced) * 100
+                    > u128::from(predicted.work) * u128::from(self.results.finished_requests) * 105
+            {
+                return Some("cost per finished request exceeded replay estimate".into());
+            }
+        }
+        let baseline = estimate.map(ReplayScore::measures);
+        worse(&self.results, baseline.as_ref().unwrap_or(&self.previous))
             .map(|measure| format!("more {measure} over {WATCH_STEPS} watched steps"))
     }
 
@@ -568,6 +622,15 @@ pub fn is_step_fault(error: &str) -> bool {
     [
         "guest step timed out",
         "guest step failed or timed out",
+        "guest step failed or returned an oversized receipt",
+        "guest step output has the wrong length",
+        "step source digest differs",
+        "step record source differs from its digest",
+        "step record lacks its source",
+        "step digest has no passed gate record",
+        "admitted step digest",
+        "step bytes differ",
+        "step source bytes",
         "guest step returned",
         "step reported",
         "step returned",

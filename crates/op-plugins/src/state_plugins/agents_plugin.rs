@@ -23,6 +23,7 @@ use simd_json::OwnedValue as Value;
 pub const PLUGIN_NAME: &str = "agents";
 pub const READ_CAPABILITY: &str = "cap.software.agents.read@v1";
 pub const SUBMIT_CAPABILITY: &str = "cap.software.agents.submit@v1";
+pub const SEARCH_CAPABILITY: &str = "cap.software.agents.search@v1";
 pub const OBSERVE_CAPABILITY: &str = "cap.software.agents.observe@v1";
 pub const CONTROL_CAPABILITY: &str = "cap.software.agents.control@v1";
 pub const COMPONENT_SYNC_CAPABILITY: &str = "cap.software.agents.components.sync@v1";
@@ -31,6 +32,55 @@ pub const OWN_CAPABILITY: &str = "cap.software.agents.own@v1";
 pub const POLICY_READ_CAPABILITY: &str = "cap.software.agents.policy.read@v1";
 pub const POLICY_MANAGE_CAPABILITY: &str = "cap.software.agents.policy.manage@v1";
 pub const RESULT_READ_CAPABILITY: &str = "cap.software.agents.result.read@v1";
+
+#[derive(schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct TurnRecord {
+    operation_id: String,
+}
+
+#[derive(schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RateTurn {
+    operation_id: String,
+    up: bool,
+}
+
+#[derive(schemars::JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "snake_case")]
+enum PlanMode {
+    Off,
+    Hold,
+    On,
+}
+
+#[derive(schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SetPlan {
+    mode: PlanMode,
+}
+
+#[derive(schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct GetPlan {
+    operation_id: Option<String>,
+}
+
+#[derive(schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ChatPlan {
+    mode: PlanMode,
+    version: String,
+    previous: Option<String>,
+    offered: u32,
+    chosen: Vec<u32>,
+    chosen_bytes: u32,
+    elapsed_ms: u64,
+    exploration: bool,
+    up: Option<bool>,
+    metrics: Vec<u64>,
+    previous_metrics: Vec<u64>,
+}
 
 /// One materialized core orchestration record. Values stay inside this typed
 /// private envelope; individual agent/workstack APIs return structured DTOs.
@@ -235,6 +285,38 @@ pub(crate) fn agents_schema() -> PluginSchema {
         true,
         READ_CAPABILITY,
         "obs.software.agents.owner@v1",
+    );
+    declare::<super::cognitive::SearchStepInput, super::cognitive::SearchStepOutput>(
+        &mut schema, "search_step", "search_step", SideEffect::Mutation, false,
+        SEARCH_CAPABILITY, "mut.software.agents.search.step@v1",
+    );
+    declare::<TurnRecord, ChatPlan>(
+        &mut schema, "record_chat_turn", "record_chat_turn", SideEffect::Mutation, false,
+        super::chat_sdk::TURN_CAPABILITY, "mut.software.agents.chat.record@v1",
+    );
+    declare::<RateTurn, ChatPlan>(
+        &mut schema, "rate_chat_turn", "rate_chat_turn", SideEffect::Mutation, false,
+        super::chat_sdk::TURN_CAPABILITY, "mut.software.agents.chat.rate@v1",
+    );
+    declare::<SetPlan, ChatPlan>(
+        &mut schema, "set_chat_plan", "set_chat_plan", SideEffect::Mutation, false,
+        POLICY_MANAGE_CAPABILITY, "mut.software.agents.chat.plan@v1",
+    );
+    declare::<GetPlan, ChatPlan>(
+        &mut schema, "get_chat_plan", "get_chat_plan", SideEffect::Read, true,
+        READ_CAPABILITY, "obs.software.agents.chat.plan@v1",
+    );
+    declare::<IdInput, op_agents::orchestration::RecordOutput>(
+        &mut schema, "workflow_changed", "workflow_changed", SideEffect::Mutation, false,
+        SUBMIT_CAPABILITY, "mut.software.agents.workflow.changed@v1",
+    );
+    declare::<RevisionInput, op_agents::orchestration::RecordOutput>(
+        &mut schema, "timer_elapsed", "timer_elapsed", SideEffect::Mutation, false,
+        SUBMIT_CAPABILITY, "mut.software.agents.timer.elapsed@v1",
+    );
+    declare::<IdInput, op_agents::orchestration::RecordOutput>(
+        &mut schema, "search_improvement", "search_improvement", SideEffect::Mutation, false,
+        SUBMIT_CAPABILITY, "mut.software.agents.search.improve@v1",
     );
     declare::<SubmitIntentInput, RunSummary>(
         &mut schema,
@@ -493,12 +575,20 @@ pub(crate) fn agents_schema() -> PluginSchema {
     declare_capability(
         &mut schema,
         READ_CAPABILITY,
-        "Grants: list_agents, get_agent, find_owner, get_agent_activity.",
+        "Grants: list_agents, get_agent, find_owner, get_agent_activity, get_chat_plan.",
+    );
+    declare_capability(
+        &mut schema, SEARCH_CAPABILITY,
+        "Grants: search_step for the bound builder with delegated search attribution.",
+    );
+    declare_capability(
+        &mut schema, super::chat_sdk::TURN_CAPABILITY,
+        "Grants: rate_chat_turn and recording an attested, retained chat turn.",
     );
     declare_capability(
         &mut schema,
         SUBMIT_CAPABILITY,
-        "Grants: submit_request. Independent of executor tool grants.",
+        "Grants: submit_request and workflow_changed for an owned run. Independent of executor tool grants.",
     );
     declare_capability(
         &mut schema,
@@ -533,7 +623,7 @@ pub(crate) fn agents_schema() -> PluginSchema {
     declare_capability(
         &mut schema,
         POLICY_MANAGE_CAPABILITY,
-        "Grants: put/disable execution roles and utility policies. Never given to builder or researcher.",
+        "Grants: put/disable execution roles and utility policies; owner-only set_chat_plan. Never given to builder or researcher.",
     );
     declare_capability(
         &mut schema,

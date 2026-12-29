@@ -30,6 +30,8 @@ pub(super) struct OrchestrationVersionDelta {
     pub revision: u64,
 }
 
+#[path = "core_agent_projection.rs"]
+mod agents;
 #[path = "core_owner_definitions.rs"]
 mod owner_definitions;
 pub(crate) use owner_definitions::{DefinitionApprovalState, OwnerDefinition};
@@ -88,6 +90,7 @@ fn allowed_record_kind(domain: &str, kind: &str) -> bool {
             kind,
             "agent"
                 | "agent_version"
+                | "agent_piece"
                 | "agent_state"
                 | "agent_activity"
                 | "message"
@@ -101,6 +104,11 @@ fn allowed_record_kind(domain: &str, kind: &str) -> bool {
                 | "checkpoint"
                 | "step_recording"
                 | "step_watch"
+                | "step_pin"
+                | "step_goals"
+                | "step_gate"
+                | "agent_timer"
+                | "chatbot_plan"
                 | "step_progress"
                 | "step_hidden"
                 | "step_failure"
@@ -108,8 +116,13 @@ fn allowed_record_kind(domain: &str, kind: &str) -> bool {
                 | "improve_spend"
                 | "split_day"
                 | "merge_day"
+                | "succession_day"
                 | "successor"
                 | "workflow_wake"
+                | "agent_turn"
+                | "search_record"
+                | "lead_choice"
+                | "choice_recording"
                 | "base_step"
         ),
         "workflows" => matches!(
@@ -166,7 +179,7 @@ fn immutable_definition_key(domain: &str, key: &str) -> bool {
             (domain, kind),
             (
                 "agents",
-                "role_version" | "policy_version" | "agent_version" | "step"
+                "role_version" | "policy_version" | "agent_version" | "agent_piece" | "step"
             ) | ("workflows", "graph_version")
         )
     })
@@ -180,6 +193,9 @@ impl BridgeCore {
         key: &str,
     ) -> Result<Option<OrchestrationRecord>> {
         validate_address(scope, domain, key)?;
+        if agents::shared(domain, key) {
+            return self.agent_projected_get(scope, key);
+        }
         let Some(snapshot) =
             self.backend_snapshot(scope, domain, &op_plugins::canonical::plugin_path(domain))?
         else {
@@ -191,6 +207,49 @@ impl BridgeCore {
             .and_then(|records| records.get(key))
             .map(decode_record)
             .transpose()
+    }
+
+    /// Select only outstanding messages from the verified owner's projection.
+    /// No secondary mailbox, historical suffix limit or copy of read payloads.
+    pub(crate) fn unread_agent_messages(
+        &self,
+        scope: &StateScope,
+        agent: Option<&str>,
+        workstack: Option<&str>,
+    ) -> Result<Vec<op_agents::agent::MessageRecord>> {
+        validate_scope_domain(scope, "agents")?;
+        let Some(snapshot) = self.backend_snapshot(
+            scope, "agents", &op_plugins::canonical::plugin_path("agents"),
+        )? else {
+            return Ok(Vec::new());
+        };
+        let Some(records) = snapshot.state.get("records") else { return Ok(Vec::new()) };
+        let mut unread = Vec::new();
+        for (key, envelope) in records.as_object().context("invalid agent records")? {
+            if !key.starts_with("message:") {
+                continue;
+            }
+            let value = &envelope["value"];
+            if value["read"] == true
+                || agent.is_some_and(|id| value["agent_id"] != id)
+                || workstack.is_some_and(|id| value["workstack_id"] != id)
+            {
+                continue;
+            }
+            let message: op_agents::agent::MessageRecord = serde_json::from_value(value.clone())?;
+            message.validate()?;
+            ensure!(
+                key == &op_agents::agent::message_key(&message.agent_id, message.sequence)
+                    && envelope["revision"] == message.revision,
+                "message identity or revision differs from its envelope"
+            );
+            unread.push(message);
+        }
+        unread.sort_unstable_by(|a, b| {
+            (a.created_at_unix_ms, a.sequence, &a.agent_id)
+                .cmp(&(b.created_at_unix_ms, b.sequence, &b.agent_id))
+        });
+        Ok(unread)
     }
 
     /// Bounded, sorted projection page. Prefix is a domain-owned record kind,
@@ -220,6 +279,9 @@ impl BridgeCore {
             limit > 0 && limit <= MAX_PAGE,
             "orchestration page limit must be 1..=256"
         );
+        if agents::shared(domain, prefix) {
+            return self.agent_projected_list(scope, prefix, after, limit);
+        }
         let Some(snapshot) =
             self.backend_snapshot(scope, domain, &op_plugins::canonical::plugin_path(domain))?
         else {
@@ -343,6 +405,13 @@ impl BridgeCore {
         expected_revision: Option<u64>,
         value: Value,
     ) -> Result<OrchestrationCommit> {
+        if agents::shared(&writer.domain, &writer.key)
+            || (writer.domain == "agents" && writer.key.starts_with("workstack:"))
+        {
+            return self.orchestration_cas_records(writer, vec![OrchestrationRecordUpdate {
+                key: writer.key.clone(), expected_revision, value,
+            }]);
+        }
         self.orchestration_commit(writer, expected_revision, value, None)
             .map(|(commit, _)| commit)
     }
@@ -408,6 +477,18 @@ impl BridgeCore {
             None => serde_json::Map::new(),
             Some(_) => anyhow::bail!("committed orchestration records are not an object"),
         };
+        let needs_system = domain == "agents" && updates.iter().any(|u|
+            agents::shared(domain, &u.key) || u.key.starts_with("workstack:"));
+        let mut system = if needs_system {
+            match owner.snapshot(&self.inner.catalog, &StateScope::Public, domain, &path, false)?
+                .and_then(|mut snapshot| snapshot.state.as_object_mut()?.remove("records"))
+            {
+                Some(Value::Object(map)) => map,
+                None => serde_json::Map::new(),
+                _ => anyhow::bail!("invalid controller agent projection"),
+            }
+        } else { serde_json::Map::new() };
+        agents::prepare(domain, &updates, &records, &mut system, writer.operation.operation_id())?;
         let mut seen = std::collections::BTreeSet::new();
         let mut committed = Vec::with_capacity(updates.len());
         let mut version_delta: Option<OrchestrationVersionDelta> = None;
@@ -418,7 +499,8 @@ impl BridgeCore {
                 "atomic record update repeats a key"
             );
             validate_json_size(&update.value, MAX_VALUE_BYTES)?;
-            let previous = records
+            let shared = agents::shared(domain, &update.key);
+            let previous = (if shared { &system } else { &records })
                 .get(&update.key)
                 .map(decode_record)
                 .transpose()?;
@@ -465,7 +547,11 @@ impl BridgeCore {
                 owner_operation_id,
             };
             committed.push((update.key.clone(), record.clone(), revision));
-            records.insert(update.key.clone(), serde_json::to_value(&record)?);
+            if shared {
+                agents::publish(&update.key, &record, &mut records, &mut system)?;
+            } else {
+                records.insert(update.key.clone(), serde_json::to_value(&record)?);
+            }
         }
         // Validate immutable version records carried in the same set after
         // all heads are visible, then populate their version delta.
@@ -496,6 +582,15 @@ impl BridgeCore {
                 }
             }
         }
+        let mut projections = Vec::new();
+        if needs_system {
+            let mut fields = serde_json::Map::new();
+            fields.insert("records".into(), Value::Object(system));
+            projections.push(BackendProjection {
+                plugin_id: domain.into(), object_path: path.clone(), schema_hash: schema_hash.clone(),
+                scope: StateScope::Public, state: BackendStateUpdate::Fields(Value::Object(fields)),
+            });
+        }
         let primary_key = updates[0].key.clone();
         let (_, commit_record, primary_revision) = committed[0].clone();
         let mutation = CoreMutation {
@@ -521,7 +616,7 @@ impl BridgeCore {
                 state: BackendStateUpdate::Fields(json!({"records": records})),
                 result: None,
             },
-            Vec::new(),
+            projections,
             None,
             Some(OrchestrationDelta {
                 domain: domain.to_owned(),

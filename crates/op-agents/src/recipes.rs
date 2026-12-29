@@ -13,6 +13,10 @@ use std::{
     sync::LazyLock,
 };
 
+pub mod lead;
+pub mod skills;
+pub use lead::LeadChoiceRecording;
+
 pub fn digest(value: &impl Serialize) -> Result<String> {
     struct HashWriter(Sha256);
     impl std::io::Write for HashWriter {
@@ -744,7 +748,7 @@ pub struct UtilityPolicy {
     pub minimum_margin: u64,
     /// A tie requires review; stable IDs order evidence, not arbitrary choices.
     pub ties_require_review: bool,
-    /// Explicit owner alternative: measured results settle a near tie (P6).
+    /// Permit the isolated lead routine to settle near ties by measured results.
     #[serde(default)]
     pub tie_break: TieBreakPolicy,
     pub judgment_policy_version: String,
@@ -760,6 +764,10 @@ impl UtilityPolicy {
                 && self.features.len() <= 16
                 && (self.ties_require_review || self.tie_break == TieBreakPolicy::MeasuredResults),
             "invalid utility feature/tie policy"
+        );
+        ensure!(
+            (0..=1_000_000).contains(&self.minimum_score) && self.minimum_margin <= 1_000_000,
+            "utility limits must be expressed in millionths"
         );
         let mut names = BTreeSet::new();
         let mut weight_sum = 0u64;

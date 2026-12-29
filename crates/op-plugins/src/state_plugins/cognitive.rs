@@ -70,6 +70,7 @@ impl StatePlugin for CognitivePlugin {
                     | "cognitive.memory.write"
                     | "cognitive.python_pro"
                     | "cognitive.read"
+                    | "cognitive.search.outcome"
                     | "cognitive.rust_pro"
                     | "cognitive.sequential_thinking"
                     | "cognitive.typescript_pro"
@@ -808,6 +809,88 @@ pub enum SearchSourceState {
 pub struct SearchedSource {
     pub source: SearchSource,
     pub state: SearchSourceState,
+}
+
+/// An observation, not an assessment of answer quality. Only the caller
+/// that received this indexed hit can report it, and only once.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SearchOutcomeInput {
+    #[schemars(length(min = 36, max = 36))]
+    pub search_id: String,
+    #[schemars(description = "Zero-based index of the hit opened or used", range(max = 24))]
+    pub hit: u8,
+}
+
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SearchOutcomeOutput {
+    pub recorded: bool,
+}
+
+/// The builder receives handles and bounded numbers only. The question,
+/// retrieved text, links and grants never cross the delegation boundary.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SearchStepInput {
+    #[schemars(length(min = 36, max = 36))]
+    pub search_id: String,
+    /// Opaque partition handle, absent for unrecorded personal requests.
+    #[schemars(length(min = 64, max = 64))]
+    pub partition: Option<String>,
+    pub action: SearchStepAction,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SearchStepAction {
+    Choose {
+        #[schemars(length(min = 1, max = 5))]
+        offers: Vec<SearchOffer>,
+        found: bool,
+    },
+    Complete {
+        #[schemars(length(max = 25))]
+        hits: Vec<SearchSource>,
+        #[schemars(length(max = 3))]
+        readings: Vec<SearchReading>,
+        elapsed_ms: u64,
+        #[schemars(length(min = 36, max = 36))]
+        repeated: Option<String>,
+    },
+    Used {
+        #[schemars(range(max = 24))]
+        hit: u8,
+    },
+    Probe {
+        reading: SearchReading,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SearchOffer {
+    pub source: SearchSource,
+    #[schemars(range(min = 0, max = 1000000))]
+    pub fit: i64,
+    pub exact: bool,
+    pub asked: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SearchReading {
+    pub source: SearchSource,
+    pub state: SearchSourceState,
+    pub elapsed_ms: u64,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SearchStepOutput {
+    #[schemars(length(max = 3))]
+    pub choices: Vec<SearchSource>,
+    pub probe: Option<SearchSource>,
 }
 
 /// Semantic search over the `blob_vectors` collection of sealed plugin schemas.
@@ -1554,6 +1637,16 @@ pub(crate) fn cognitive_schema() -> PluginSchema {
         ),
     );
     schema.methods.insert(
+        "search_outcome".to_string(),
+        method_decl_from_schemars_with_output::<SearchOutcomeInput, SearchOutcomeOutput>(
+            "search_outcome",
+            SideEffect::Mutation,
+            false,
+            "cognitive.search.outcome",
+            "mut.service.cognitive.search.outcome@v1",
+        ),
+    );
+    schema.methods.insert(
         "search_blob_vectors".to_string(),
         method_decl_from_schemars_with_output::<SearchBlobVectorsInput, SearchBlobVectorsOutput>(
             "search_blob_vectors",
@@ -1612,6 +1705,10 @@ pub(crate) fn cognitive_schema() -> PluginSchema {
         },
     );
     for (id, description) in [
+        (
+            "cognitive.search.outcome",
+            "Report opening or using a specific hit from one's own recorded search.",
+        ),
         (
             "cognitive.sequential_thinking",
             "Grants the sealed sequential_thinking agent facade.",

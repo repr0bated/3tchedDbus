@@ -335,92 +335,33 @@ impl SkillRegistry {
         combined
     }
 
-    /// Register default skills
+    /// Use the same defaults as the agent controller; this registry does not
+    /// select a skill or admit an operation on behalf of a workstack.
     fn register_default_skills(&mut self) {
-        // Python debugging skill
-        self.register(
-            Skill::new("python_debugging", "Enhanced Python debugging capabilities", "debugging")
-                .with_prompt("When debugging Python code, use pdb breakpoints and inspect variables systematically.")
-                .with_required_tool("agent_python_pro")
-                .with_variable("debug_level", json!("verbose"))
-                .with_priority(10)
-        );
-
-        // Rust optimization skill
-        self.register(
-            Skill::new(
-                "rust_optimization",
-                "Rust performance optimization guidance",
-                "optimization",
-            )
-            .with_prompt(
-                "Focus on zero-cost abstractions, avoid unnecessary allocations, use iterators.",
-            )
-            .with_required_tool("agent_rust_pro")
-            .with_priority(10),
-        );
-
-        // Security audit skill
-        self.register(
-            Skill::new("security_audit", "Security-focused code review", "security")
-                .with_prompt(
-                    "Check for: SQL injection, XSS, CSRF, path traversal, secrets in code.",
-                )
-                .with_constraint(SkillConstraint {
-                    constraint_type: ConstraintType::RequireConfirmation,
-                    target: "*".to_string(),
-                    value: json!(true),
-                })
-                .with_priority(20),
-        );
-
-        // TDD skill
-        self.register(
-            Skill::new("tdd_workflow", "Test-Driven Development workflow", "methodology")
-                .with_prompt("Follow Red-Green-Refactor: 1) Write failing test, 2) Minimal code to pass, 3) Refactor.")
-                .with_priority(15)
-        );
-
-        // Documentation skill
-        self.register(
-            Skill::new(
-                "documentation",
-                "Comprehensive documentation generation",
-                "documentation",
-            )
-            .with_prompt("Generate clear docstrings, README sections, and API documentation.")
-            .with_priority(5),
-        );
-
-        // OVS networking skill
-        self.register(
-            Skill::new(
-                "ovs_networking",
-                "Open vSwitch networking expertise",
-                "networking",
-            )
-            .with_prompt("Use OVSDB JSON-RPC for bridge/port management. Never use ovs-vsctl CLI.")
-            .with_required_tool("ovs_create_bridge")
-            .with_required_tool("ovs_list_bridges")
-            .with_priority(10),
-        );
-
-        // Systemd management skill
-        self.register(
-            Skill::new(
-                "systemd_management",
-                "Systemd service management expertise",
-                "system",
-            )
-            .with_prompt("Use D-Bus for systemd operations. Check service status before changes.")
-            .with_required_tool("systemd_status")
-            .with_constraint(SkillConstraint {
-                constraint_type: ConstraintType::RequireBefore,
-                target: "systemd_restart".to_string(),
-                value: json!("systemd_status"),
-            })
-            .with_priority(10),
-        );
+        use op_agents::recipes::skills::{DEFAULTS, Rule};
+        for seed in DEFAULTS {
+            let mut skill = Skill::new(seed.id, seed.description, seed.category)
+                .with_prompt(seed.prompt)
+                .with_priority(seed.priority);
+            for &tool in seed.required_tools {
+                skill = skill.with_required_tool(tool);
+            }
+            for &(name, value) in seed.variables {
+                skill = skill.with_variable(name, json!(value));
+            }
+            for &rule in seed.rules {
+                let (constraint_type, target, value) = match rule {
+                    Rule::RequireArgument(t, v) => (ConstraintType::RequireArgument, t, json!(v)),
+                    Rule::ForbidArgument(t, v) => (ConstraintType::ForbidArgument, t, json!(v)),
+                    Rule::RequireBefore(t, v) => (ConstraintType::RequireBefore, t, json!(v)),
+                    Rule::RequireAfter(t, v) => (ConstraintType::RequireAfter, t, json!(v)),
+                    Rule::MaxExecutions(t, n) => (ConstraintType::MaxExecutions, t, json!(n)),
+                    Rule::RequireConfirmation(t) => (ConstraintType::RequireConfirmation, t, json!(true)),
+                };
+                skill = skill.with_constraint(SkillConstraint { constraint_type, target: target.into(), value });
+            }
+            self.register(skill);
+        }
     }
 }
 

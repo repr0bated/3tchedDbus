@@ -477,6 +477,34 @@ impl ConversationBackend {
         Ok(())
     }
 
+    /// Compare only in this requester's existing, authorized control-plane
+    /// conversation. No prompt, digest, vector or conversation id is retained
+    /// for the learner. Absent or unverified history provides no evidence.
+    pub(super) async fn repeated_question(
+        &self, ctx: &BackendContext<'_>, chat: &str, question: &str,
+    ) -> Result<bool> {
+        ctx.runtime.authorize_nested(ctx.caller, "chat_response", "get_conversation").await?;
+        let owner = turn_owner(ctx.caller);
+        let id = gateway_conversation_id(ctx.caller, chat);
+        let store = self.store.clone();
+        let principal = owner.principal_id.clone();
+        let Some((row, page)) = blocking(move || Ok(store.get_chat_conversation_with_turns(&principal, &id, 4)?)).await? else {
+            return Ok(false);
+        };
+        let summary = decode_conversation(&row, &owner.principal_id)?;
+        if summary.session_id != owner.session_id || summary.session_genesis != owner.session_genesis { return Ok(false); }
+        let turns = page.turns.into_iter().map(|row| decode_turn(row, &owner.principal_id)).collect::<Result<Vec<_>>>()?;
+        verify_turn_chain(&summary, &turns, turns.first().map_or(summary.turn_count, |turn| turn.turn_index))?;
+        let Some(turn) = turns.iter().rev().find(|t| t.content.is_human_message()) else { return Ok(false) };
+        let then = chrono::DateTime::parse_from_rfc3339(&turn.committed_at)?.timestamp_millis();
+        if !(0..=600_000).contains(&(chrono::Utc::now().timestamp_millis() - then)) { return Ok(false); }
+        let ResponseContent::HumanMessage { message } = &turn.content else { return Ok(false) };
+        let terms = |s: &str| s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty())
+            .take(256).map(str::to_lowercase).collect::<std::collections::BTreeSet<_>>();
+        let (before, now) = (terms(message), terms(question));
+        Ok(!now.is_empty() && before.intersection(&now).count() * 5 >= before.union(&now).count() * 4)
+    }
+
     /// Only the gateway's completed, kept ControlPlane branch and the native
     /// control-plane Chat adapter call this. `agent` is the actual route used,
     /// never an alias supplied by a client or looked up again after inference.

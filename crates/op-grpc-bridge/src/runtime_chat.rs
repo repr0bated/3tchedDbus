@@ -94,6 +94,10 @@ impl ChatRuntime {
         Ok(())
     }
 
+    pub(crate) async fn repeated_question(&self, ctx: &BackendContext<'_>, chat: &str, question: &str) -> bool {
+        self.conversations.repeated_question(ctx, chat, question).await.unwrap_or(false)
+    }
+
     pub(crate) async fn record_gateway_turn(
         &self,
         ctx: &BackendContext<'_>,
@@ -309,7 +313,7 @@ impl ChatRuntime {
                             "the model request did not finish",
                         ));
                     }
-                    let content = answer_picker_model(ctx, &need).await?;
+                    let content = answer_picker_model(ctx, &need, args["model"].as_str()).await?;
                     replies.push(json!({
                         "content": content,
                         "status": "stop",
@@ -318,6 +322,7 @@ impl ChatRuntime {
                 };
                 let mut result = result;
                 if plugin == "ai_sdk" && args.get("model").is_some()
+                    && !ctx.checkpoint.is_some_and(|c| c.native_agent_alias.is_some())
                     && let Some(text) = result["text"].as_str()
                     && (text.contains("\x60\x60\x60spec") || text.contains("\x60\x60\x60json-render") || !crate::ui_render_stream::split_all(text).1.is_empty())
                 {
@@ -330,7 +335,7 @@ impl ChatRuntime {
                     let request = args["prompt"].as_str().unwrap_or_default();
                     let search = Search::load(ctx, &validator, request, false).await;
                     let model = Model { agent: &agent, native: &native };
-                    if let Some(view) = render_catalog(ctx, model, &validator, &search, request, text, false, None).await.map_err(RuntimeError::unknown)? {
+                    if let Some(view) = render_catalog(ctx, model, &validator, &search, request, text, false, None, None).await.map_err(RuntimeError::unknown)? {
                         let rendered = rewrite_text(text, &view);
                         if result["output"].as_str() == Some(text) { result["output"] = json!(rendered); }
                         result["text"] = Value::String(rendered);
@@ -744,14 +749,9 @@ fn ui_message_text(messages: Option<&Value>) -> Option<String> {
 async fn answer_picker_model(
     ctx: &BackendContext<'_>,
     need: &Value,
+    requested_model: Option<&str>,
 ) -> Result<String, RuntimeError> {
     use op_plugins::state_plugins::chat_response_methods::ChatMessage;
-    let mode = stored_chat_mode(ctx.runtime, ctx.caller)
-        .await
-        .unwrap_or_default();
-    let alias = agent_alias_for_caller(ctx.runtime, ctx.caller, mode)
-        .await
-        .map_err(RuntimeError::before_effect)?;
     let mut messages = Vec::new();
     if let Some(list) = need.get("messages").and_then(Value::as_array) {
         for message in list {
@@ -776,6 +776,23 @@ async fn answer_picker_model(
             "the model request has no text"
         )));
     }
+    if let Some(checkpoint) = ctx.checkpoint
+        && let Some(alias) = checkpoint.native_agent_alias.as_deref()
+    {
+        let profile = crate::gateway_chat::delegated_profile(alias).await
+            .map_err(|_| RuntimeError::denied("native provider route unavailable"))?;
+        if Some(profile.model.as_str()) != requested_model {
+            return Err(RuntimeError::denied("requested model differs from delegated provider"));
+        }
+        checkpoint.owner.revalidate_provider_binding(
+            ctx.runtime, ctx.caller, ctx.checkpoint_target, &profile,
+        ).await?;
+        return crate::gateway_chat::complete(alias, &messages).await
+            .map_err(|reason| RuntimeError::backend(anyhow::anyhow!(reason)));
+    }
+    let mode = stored_chat_mode(ctx.runtime, ctx.caller).await.unwrap_or_default();
+    let alias = agent_alias_for_caller(ctx.runtime, ctx.caller, mode)
+        .await.map_err(RuntimeError::before_effect)?;
     let native = inference_alias(&alias, mode).await.map_err(RuntimeError::before_effect)?;
     crate::gateway_chat::complete_on(&alias, &native, &messages)
         .await

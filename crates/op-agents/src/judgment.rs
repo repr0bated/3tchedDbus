@@ -30,13 +30,14 @@ pub struct SystemOneInput {
     pub questions: BTreeMap<String, Question>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Answer {
     Noul {
         noul: f64,
     },
     Choice {
-        choice: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        choice: Option<String>,
         probabilities: BTreeMap<String, f64>,
         confidence: Option<f64>,
     },
@@ -52,12 +53,15 @@ pub struct Usage {
 pub struct SystemOneOutput {
     pub model: String,
     pub answers: BTreeMap<String, Answer>,
-    pub usage: Usage,
+    /// The deployed JudgeOutput projects only model and answers. Absence of
+    /// metering is not zero usage and never releases a reservation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<Usage>,
 }
 impl SystemOneInput {
     pub fn validate(&self) -> Result<()> {
         ensure!(
-            !self.questions.is_empty() && self.questions.len() <= 128,
+            self.state.is_object() && !self.questions.is_empty() && self.questions.len() <= 128,
             "judgment question capacity exceeded"
         );
         ensure!(
@@ -83,7 +87,9 @@ impl SystemOneInput {
                 !instructions.is_empty()
                     && instructions.len() <= 4096
                     && !criteria.is_empty()
-                    && criteria.len() <= 128,
+                    && criteria.len() <= 128
+                    && criteria.iter().all(|(name, meaning)| !name.trim().is_empty()
+                        && !name.chars().any(char::is_control) && !meaning.trim().is_empty()),
                 "invalid atomic judgment question"
             );
             if matches!(question, Question::Noul { .. }) {
@@ -99,6 +105,27 @@ impl SystemOneInput {
     }
 }
 impl SystemOneOutput {
+    /// The sealed JEV method preserves each upstream answer as an object.
+    /// Require the right wire payload for each requested kind. An omitted tag
+    /// is unambiguous only for disjoint noul and probability-map payloads.
+    pub fn from_sealed(request: &SystemOneInput, mut value: Value) -> Result<Self> {
+        let answers = value.get_mut("answers").and_then(Value::as_object_mut)
+            .context("judgment answers are absent")?;
+        for (id, answer) in answers {
+            let fields = answer.as_object_mut().context("judgment answer is not an object")?;
+            let kind = match request.questions.get(id) {
+                Some(Question::Noul { .. }) if fields.contains_key("noul") => "noul",
+                Some(Question::Choice { .. }) if fields.contains_key("probabilities") => "choice",
+                _ => anyhow::bail!("unexpected judgment answer"),
+            };
+            ensure!(fields.entry("type").or_insert_with(|| Value::from(kind)).as_str() == Some(kind),
+                "judgment answer type mismatch");
+        }
+        let reply: Self = serde_json::from_value(value)?;
+        reply.validate_for(request)?;
+        Ok(reply)
+    }
+
     pub fn validate_for(&self, request: &SystemOneInput) -> Result<()> {
         request.validate()?;
         ensure!(
@@ -123,10 +150,10 @@ impl SystemOneOutput {
                         criteria.keys().collect::<BTreeSet<_>>() == probabilities.keys().collect(),
                         "judgment returned out-of-set options"
                     );
-                    ensure!(
-                        probabilities.contains_key(choice),
-                        "judgment choice outside candidates"
-                    );
+                    if let Some(choice) = choice {
+                        let top = probabilities.get(choice).context("judgment choice outside candidates")?;
+                        ensure!(probabilities.values().all(|p| p <= top), "judgment choice conflicts with probabilities");
+                    }
                     let mut sum = 0.0;
                     for value in probabilities.values() {
                         probability(*value)?;
@@ -192,7 +219,7 @@ pub fn selection_request(
         !task.trim().is_empty()
             && task.len() <= 16 * 1024
             && !candidates.is_empty()
-            && candidates.len() <= 128,
+            && candidates.len() <= if coverage { 126 } else { 128 },
         "invalid approved selection state"
     );
     let criteria: BTreeMap<_, _> = candidates
@@ -271,62 +298,6 @@ pub fn shortlist(request: &SystemOneInput, reply: &SystemOneOutput) -> Shortlist
             .collect(),
     }
 }
-pub fn decide(
-    request: &SystemOneInput,
-    reply: Option<&SystemOneOutput>,
-    require_coverage: bool,
-) -> SelectionOutcome {
-    let Some(reply) = reply else {
-        return SelectionOutcome::JudgmentUnavailable;
-    };
-    if reply.validate_for(request).is_err() {
-        return SelectionOutcome::JudgmentUnavailable;
-    }
-    let Some(Answer::Noul { noul: any_fit }) = reply.answers.get("any_fit") else {
-        return SelectionOutcome::JudgmentUnavailable;
-    };
-    if *any_fit < NO_BELOW {
-        return SelectionOutcome::NoSemanticMatch;
-    }
-    if *any_fit <= YES_ABOVE {
-        return SelectionOutcome::NeedsReview;
-    }
-    let Some(Answer::Choice {
-        choice,
-        probabilities,
-        ..
-    }) = reply.answers.get("candidate")
-    else {
-        return SelectionOutcome::JudgmentUnavailable;
-    };
-    let Some(&selected) = probabilities.get(choice) else {
-        return SelectionOutcome::JudgmentUnavailable;
-    };
-    if selected <= YES_ABOVE
-        || probabilities
-            .iter()
-            .any(|(id, p)| id != choice && *p >= selected)
-    {
-        return SelectionOutcome::NeedsReview;
-    }
-    let coverage = if require_coverage {
-        let Some(Answer::Noul { noul }) = reply.answers.get(&format!("coverage:{choice}")) else {
-            return SelectionOutcome::JudgmentUnavailable;
-        };
-        *noul
-    } else {
-        *any_fit
-    };
-    if coverage <= YES_ABOVE {
-        return SelectionOutcome::NeedsReview;
-    }
-    SelectionOutcome::Selected {
-        candidate_id: choice.clone(),
-        probability: selected,
-        coverage,
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct JudgmentEvidence {

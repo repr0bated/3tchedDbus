@@ -292,6 +292,7 @@ pub(crate) async fn turn(
     let mut answering_agent = None;
     let limit_for_chat = exchange_limit(&ctx.caller.principal_id).map_err(RuntimeError::before_effect)?;
     let mut reserved = false;
+    let mut preparation = None;
     let end = match target(ctx, &input, chat).await {
         Err(reason) => End::Failed(reason.into()),
         Ok((gateway, agent, native, session, actor)) => {
@@ -321,13 +322,21 @@ pub(crate) async fn turn(
                         }
                     }
                     live.bind_gateway(&session, &agent);
+                    let started = Instant::now();
                     use crate::chat_components::{Model, RENDER_RULES, Search, render_catalog};
-                    let role = chatbot::context(ctx, &agent, &native, &actor, validator.is_some()).await;
-                    let mut search = None;
-                    let mut message = if (design || requested) && let Some(rules) = validator.as_ref() {
-                        let found = Search::load(ctx, rules, &input.message, input.semantic_search).await;
-                        let context = found.context();
-                        search = Some(found);
+                    let (mut role, agents) = chatbot::context(ctx, &agent, &native, &actor, validator.is_some()).await;
+                    let search = if (design || requested) && let Some(rules) = validator.as_ref() {
+                        Some(Search::load(ctx, rules, &input.message, input.semantic_search).await)
+                    } else { None };
+                    let plan = crate::runtime_agents::chatbot::Prepared::gather(
+                        ctx, &live, &input, search.as_ref(), agents,
+                        deadline.saturating_duration_since(Instant::now()),
+                    ).await;
+                    let (_, plan) = preparation.insert((started, plan));
+                    role.push_str(plan.search_note);
+                    role.push_str(&plan.context(false, ""));
+                    let mut message = if let Some(found) = &search {
+                        let context = plan.context(true, found.advice());
                         let retained = input.render_context.as_ref().map(|history| {
                             let retained = serde_json::to_string(history).expect("serializable render history");
                             tracing::info!(estimated_tokens = retained.len().div_ceil(4), instructions = history.instructions.len(), canvas = history.canvas.is_some(), "retained UI context; old specs and tool results excluded");
@@ -366,7 +375,7 @@ pub(crate) async fn turn(
                             if Instant::now() >= deadline || crate::chat_stream::turn_consent(ctx.operation_id).is_none() {
                                 break 'admitted End::Aborted;
                             }
-                            let resolved = render_catalog(ctx, model, &preview.validator, &search, &input.message, text, design, input.render_context.as_ref()).await;
+                            let resolved = render_catalog(ctx, model, &preview.validator, &search, &input.message, text, design, input.render_context.as_ref(), Some(plan)).await;
                             if crate::chat_stream::turn_consent(ctx.operation_id).is_none() { break 'admitted End::Aborted; }
                             match resolved {
                                 Ok(view) => drawing = view,
@@ -395,6 +404,7 @@ pub(crate) async fn turn(
             "the turn's own gateway session was not removed"
         );
     }
+    let first_word = progress.first_word;
     let mut output = progress.finish(end, &live);
     if answering_agent.as_deref().is_some_and(|alias| alias.starts_with("developer_")) {
         tracing::info!(
@@ -443,6 +453,12 @@ pub(crate) async fn turn(
                 .await
                 .map_err(RuntimeError::unknown)?;
         }
+    }
+    if let Some((started, plan)) = preparation {
+        crate::runtime_agents::chatbot::finish(
+            ctx, &live, &input, &output, plan, started.elapsed().as_millis() as u64,
+            first_word.map(|at| at.saturating_duration_since(started).as_millis() as u64),
+        ).await;
     }
     Ok(BackendOutcome {
         result: serde_json::to_value(output)?,
@@ -658,6 +674,23 @@ pub(crate) async fn model_string_for_alias(alias: &str) -> Result<Option<String>
     Ok(leaf_str(document.pointer(&format!(
         "/providers/models/{family}/{name}/model"
     ))))
+}
+
+/// Route evidence from one masked gateway snapshot. Missing native fields
+/// cannot be supplied by the caller or inferred from the model name.
+pub(crate) async fn delegated_profile(alias: &str) -> Result<op_agents::inference::NativeProviderProfile> {
+    ensure!(is_alias(alias), "invalid delegated alias");
+    let document = read_config_document().await?;
+    let reference = leaf_str(document["agents"][alias].get("model_provider"))
+        .context("missing native provider binding")?;
+    let (family, name) = reference.split_once('.').context("invalid provider binding")?;
+    let profile = &document["providers"]["models"][family][name];
+    Ok(op_agents::inference::NativeProviderProfile {
+        model: leaf_str(profile.get("model")).context("unbound model")?,
+        http_uri: leaf_str(profile.get("http_uri")).context("unbound native endpoint")?,
+        wire_api: leaf_str(profile.get("wire_api")),
+        provider_reference: reference,
+    })
 }
 
 fn leaf_str(value: Option<&Value>) -> Option<String> {
@@ -1223,6 +1256,7 @@ enum Step {
 #[derive(Default)]
 struct Progress {
     text: String,
+    first_word: Option<Instant>,
     preview: Option<crate::turn_view::Preview>,
     tool_calls: u32,
     tools: HashSet<String>,
@@ -1239,6 +1273,9 @@ impl Progress {
                 };
                 if self.text.len() + delta.len() > MAX_TEXT_BYTES {
                     return Step::End(End::Failed(TOO_LONG.into()));
+                }
+                if self.first_word.is_none() && !delta.trim().is_empty() {
+                    self.first_word = Some(Instant::now());
                 }
                 self.text.push_str(delta);
                 Step::Part(

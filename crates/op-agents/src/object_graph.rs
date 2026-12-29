@@ -82,6 +82,9 @@ pub struct ObjectNode {
     pub input_ports: Vec<TypedPort>,
     pub output_ports: Vec<TypedPort>,
     pub arguments: BTreeMap<String, Value>,
+    /// Status-only phase dependencies. Data edges also imply a dependency.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub after: Vec<String>,
     #[serde(default)]
     pub condition: Option<NodeCondition>,
     pub checkpoint: Option<CheckpointRequirement>,
@@ -280,9 +283,21 @@ pub struct TaskAttempt {
     pub reason: Option<String>,
 }
 
+/// The submission receipt belongs to the attempt. This reference advances
+/// to the child's terminal revision without copying its request into the run.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ChildWorkstackRef {
+    pub workstack_id: String,
+    pub revision: u64,
+    pub owner_operation_id: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct WorkflowTask {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child_workstack: Option<ChildWorkstackRef>,
     pub task_id: String,
     pub node_id: String,
     pub status: TaskStatus,
@@ -724,6 +739,7 @@ pub fn discover_plugin_nodes(
             input_ports,
             output_ports,
             arguments: BTreeMap::new(),
+            after: Vec::new(),
             condition: None,
             checkpoint: None,
         });
@@ -756,6 +772,7 @@ pub fn discover_plugin_nodes(
                 input_ports: Vec::new(),
                 output_ports,
                 arguments: BTreeMap::new(),
+                after: Vec::new(),
                 condition: None,
                 checkpoint: None,
             });
@@ -880,13 +897,13 @@ pub fn validate_workflow(
     }
     if let Some(lead) = &workflow.lead_agent {
         match lead {
-            LeadAgentSelector::Explicit { agent_id } if !valid_id(agent_id) => {
+            LeadAgentSelector::Explicit { agent_id } if !valid_node_id(agent_id) => {
                 return Err(ObjectGraphError::new(
                     ObjectGraphErrorKind::InvalidBinding,
                     "invalid explicit lead agent",
                 ));
             }
-            LeadAgentSelector::ComponentOwner { component } if !valid_id(component) => {
+            LeadAgentSelector::ComponentOwner { component } if !valid_node_id(component) => {
                 return Err(ObjectGraphError::new(
                     ObjectGraphErrorKind::InvalidBinding,
                     "invalid lead component owner",
@@ -969,9 +986,9 @@ pub fn validate_workflow(
                 method,
                 required_capability,
             } => {
-                if !valid_id(agent_id)
+                if !valid_node_id(agent_id)
                     || *definition_version == 0
-                    || method.is_empty()
+                    || method != "submit_request"
                     || node.plugin_id != "agents"
                 {
                     return Err(ObjectGraphError::node(
@@ -1212,6 +1229,28 @@ pub fn validate_workflow(
             .push(edge.to_node.as_str());
     }
     for node in &workflow.nodes {
+        let mut dependencies = BTreeSet::new();
+        for predecessor in &node.after {
+            if !nodes.contains_key(predecessor.as_str()) || !dependencies.insert(predecessor) {
+                return Err(ObjectGraphError::node(
+                    ObjectGraphErrorKind::InvalidCondition,
+                    &node.node_id,
+                    "phase predecessor is absent or repeated",
+                ));
+            }
+            adjacency.entry(predecessor.as_str()).or_default().push(&node.node_id);
+            *incoming.entry(&node.node_id).or_default() += 1;
+        }
+        // Check before topological sorting consumes all incoming counts.
+        if matches!(node.condition, Some(NodeCondition::AnyDomainFailed | NodeCondition::AnySettled))
+            && incoming[node.node_id.as_str()] == 0
+        {
+            return Err(ObjectGraphError::node(
+                ObjectGraphErrorKind::InvalidCondition,
+                &node.node_id,
+                "failure/settled condition requires an upstream dependency",
+            ));
+        }
         for port in &node.input_ports {
             let checkpoint_input = matches!(
                 &node.checkpoint,
@@ -1261,19 +1300,6 @@ pub fn validate_workflow(
             ObjectGraphErrorKind::Cycle,
             "workflow contains a cycle",
         ));
-    }
-    for node in &workflow.nodes {
-        if let Some(condition) = node.condition {
-            if matches!(condition, NodeCondition::AnyDomainFailed | NodeCondition::AnySettled)
-                && incoming.get(node.node_id.as_str()).copied().unwrap_or(0) == 0
-            {
-                return Err(ObjectGraphError::node(
-                    ObjectGraphErrorKind::InvalidCondition,
-                    &node.node_id,
-                    "failure/settled condition requires an upstream dependency",
-                ));
-            }
-        }
     }
     let lead_agent = workflow
         .lead_agent

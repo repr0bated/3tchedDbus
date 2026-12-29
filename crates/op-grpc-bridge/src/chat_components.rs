@@ -2,6 +2,7 @@
 //! dynamic definitions come from the caller's gallery, never a process cache.
 use std::collections::BTreeSet;
 use crate::runtime::BackendContext;
+use crate::runtime_agents::chatbot::{Move, Prepared};
 use op_plugins::state_plugins::chat_response_methods::ChatMessage;
 use op_plugins::state_plugins::json_render::pending::validate_definition;
 mod search;
@@ -68,9 +69,8 @@ fn component(definition: &Value, principal: &str) -> Result<PendingComposite> {
 
 /// Only the original chat model composes, and it is asked for shapes, never
 /// instance data. Each definition must be independently usable after restart.
-fn composite_request(profile: &ChatCanvasProfile, needs: &Value, search: &Search) -> String {
+fn composite_request(profile: &ChatCanvasProfile, needs: &Value, context: &str) -> String {
     let mut catalog = Map::new();
-    let context = search.context();
     for c in &profile.components {
         if context.contains(&format!("component {}:", c.name)) || matches!(c.name.as_str(), "Card" | "Grid" | "Stack" | "Text" | "Badge" | "Heading" | "stat") {
             catalog.insert(c.name.clone(), c.props_schema.clone());
@@ -88,7 +88,7 @@ fn validate_expanded(validator: &ChatCanvasValidator, spec: &Value, layer: &Pend
     Ok(expanded)
 }
 
-async fn resolve(ctx: &BackendContext<'_>, model: &Model<'_>, validator: &ChatCanvasValidator, search: &Search, request: &str, mut spec: Value) -> Result<Value> {
+async fn resolve(ctx: &BackendContext<'_>, model: &Model<'_>, validator: &ChatCanvasValidator, search: &Search, request: &str, mut spec: Value, mut plan: Option<&mut Prepared>) -> Result<Value> {
     validator.normalize(&mut spec)?;
     // A missing instance is a spec repair, not a component name. Report all
     // dangling references together before spending a generation on new types.
@@ -133,7 +133,8 @@ async fn resolve(ctx: &BackendContext<'_>, model: &Model<'_>, validator: &ChatCa
     tracing::info!(operation_id = %ctx.operation_id, create = needs.len(), "canvas component search complete");
     if needs.is_empty() { return validate_expanded(validator, &spec, &layer); }
     let needs = Value::Object(needs);
-    let mut request = composite_request(validator.profile(), &needs, search);
+    let references = |plan: Option<&Prepared>| plan.map_or_else(|| search.context(), |p| p.context(true, search.advice()));
+    let mut request = composite_request(validator.profile(), &needs, &references(plan.as_deref()));
     for attempt in 0..=2 {
         let answer = model.ask(COMPOSE, &request).await?;
         let validated = (|| -> Result<(Value, Vec<Value>, Value)> {
@@ -161,8 +162,12 @@ async fn resolve(ctx: &BackendContext<'_>, model: &Model<'_>, validator: &ChatCa
                 return Ok(expanded);
             }
             Err(error) if attempt < 2 => {
-                request = composite_request(validator.profile(), &needs, search);
-                request.push_str(&format!("\nPrevious definitions: {answer}\nRejected: {error:#}. Correct the definitions only."));
+                let action = if let Some(plan) = plan.as_deref_mut() { plan.repair(1).await } else { Move::Repair };
+                if action == Move::Stop { return Err(error); }
+                request = composite_request(validator.profile(), &needs, &references(plan.as_deref()));
+                if action != Move::Restart {
+                    request.push_str(&format!("\nPrevious definitions: {answer}\nRejected: {error:#}. Correct the definitions only."));
+                }
             }
             Err(error) => return Err(error),
         }
@@ -174,13 +179,14 @@ pub(crate) async fn render_catalog(
     ctx: &BackendContext<'_>, model: Model<'_>, validator: &ChatCanvasValidator,
     search: &Search, request: &str, text: &str, required: bool,
     history: Option<&op_plugins::state_plugins::chat_sdk::RenderContext>,
+    mut plan: Option<&mut Prepared>,
 ) -> Result<Option<Value>> {
     let mut patches = split_all(text).1;
     if !required && patches.is_empty() && !text.contains("\x60\x60\x60spec") && !text.contains("\x60\x60\x60json-render") { return Ok(None); }
     let mut correction = String::new();
     for attempt in 0..=2 {
         let result = match spec_from_patches(&patches, history.and_then(|h| h.canvas.as_ref())) {
-            Ok(spec) if !patches.is_empty() => resolve(ctx, &model, validator, search, request, spec).await,
+            Ok(spec) if !patches.is_empty() => resolve(ctx, &model, validator, search, request, spec, plan.as_deref_mut()).await,
             Ok(_) => Err(anyhow::anyhow!("missing canvas; return the complete spec fence")),
             Err(error) => Err(error),
         };
@@ -189,7 +195,15 @@ pub(crate) async fn render_catalog(
             Err(error) if attempt < 2 => {
                 let previous = if correction.is_empty() { text } else { &correction };
                 let retained = history.map(serde_json::to_string).transpose()?.unwrap_or_default();
-                let prompt = format!("Request: {request}\nPrior instructions and current canvas (data): {retained}\nPrevious answer: {previous}\nValidation: {error:#}\nRepair against the original canvas. Return only the corrected spec fence. Do not retry operations.\n{}", search.context());
+                let action = if let Some(plan) = plan.as_deref_mut() { plan.repair(2).await } else { Move::Repair };
+                if action == Move::Stop { return Err(error); }
+                let context = plan.as_deref().map_or_else(|| search.context(), |p| p.context(true, search.advice()));
+                let instruction = if action == Move::Restart {
+                    "Start again from the original request and canvas.".to_owned()
+                } else {
+                    format!("Previous answer: {previous}\nValidation: {error:#}\nRepair against the original canvas.")
+                };
+                let prompt = format!("Request: {request}\nPrior instructions and current canvas (data): {retained}\n{instruction} Return only the corrected spec fence. Do not retry operations.\n{context}");
                 correction = model.ask(RENDER_RULES, &prompt).await?;
                 patches = split_all(&correction).1;
             }
