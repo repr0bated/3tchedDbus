@@ -190,6 +190,7 @@ Added by itself after each commit. The sections above do not cover these yet.
 
 **Changed**
 
+- Limit contextual suggestions to a verified Search hit instead of background retrieval `4229f896` *dev only*
 - Resolve native Search hits through the current scoped Cozo graph `70bd84e9` *dev only*
 - Pin the fixed chatbot preparation leaf and admit only bounded offered handles `1bee8a1c` *dev only*
 - Specify opt-in corpus and private excerpt for planned chat search `28c72d4a` *dev only*
@@ -200,8 +201,8 @@ Added by itself after each commit. The sections above do not cover these yet.
 ## Live, and only on dev
 
 Work is committed to the `dev` branch first and goes live with the next release.
-This page was last brought up to date at `70bd84e9` (December 28, 2026 at 11:11 PM Eastern).
-The release running then was built from `31afe1c8`: 493 of the 514 changes on this page are in it, and 21 are only on `dev`.
+This page was last brought up to date at `4229f896` (December 28, 2026 at 11:14 PM Eastern).
+The release running then was built from `31afe1c8`: 493 of the 515 changes on this page are in it, and 22 are only on `dev`.
 
 Only on `dev`:
 
@@ -227,6 +228,7 @@ Only on `dev`:
 
 **Changed**
 
+- Limit contextual suggestions to a verified Search hit instead of background retrieval `4229f896` *dev only*
 - Resolve native Search hits through the current scoped Cozo graph `70bd84e9` *dev only*
 - Pin the fixed chatbot preparation leaf and admit only bounded offered handles `1bee8a1c` *dev only*
 - Specify opt-in corpus and private excerpt for planned chat search `28c72d4a` *dev only*
@@ -237,7 +239,7 @@ Only on `dev`:
 
 ## Every change, newest day first
 
-The 514 changes since the hackathon opened, in the words of their commits.
+The 515 changes since the hackathon opened, in the words of their commits.
 
 ### December 28
 
@@ -305,6 +307,7 @@ The 514 changes since the hackathon opened, in the words of their commits.
 
 **Changed**
 
+- Limit contextual suggestions to a verified Search hit instead of background retrieval `4229f896` *dev only*
 - Resolve native Search hits through the current scoped Cozo graph `70bd84e9` *dev only*
 - Pin the fixed chatbot preparation leaf and admit only bounded offered handles `1bee8a1c` *dev only*
 - Specify opt-in corpus and private excerpt for planned chat search `28c72d4a` *dev only*

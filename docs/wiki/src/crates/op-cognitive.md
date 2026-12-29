@@ -7,7 +7,7 @@
 | Path | `crates/op-cognitive` |
 | Package | `op-cognitive` |
 | Workspace member | yes |
-| Source lines | 12851 |
+| Source lines | 12240 |
 | Entry | `crates/op-cognitive/src/lib.rs` |
 
 ## Crate documentation
@@ -51,7 +51,7 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-cognitive/src/chain_vectors.rs`: Snowball vector projection: chain block -> Voyage embedding -> chain Public: trait `ProjectionPolicy`, struct `FlattenAll`, fn `embedding_text_under`, struct `HostLoad`, struct `VectorMeta`, struct `ChainVectorIndex`, fn `search_session_events`, struct `LedgerPoint`, fn `upsert_session_ledger`, struct `ProjectionSummary`, fn `project_writes_qdrant`, struct `IngestSummary`, and 1 more.
 - `crates/op-cognitive/src/code_tools.rs`: Code-Context MCP Tools Public: fn `register_code_tools`, struct `CodeSearchTool`, struct `CodeContextTool`, struct `CodeIndexTool`.
 - `crates/op-cognitive/src/cognitive_tools.rs`: Cognitive Tools for MCP Public: struct `CognitiveToolRegistry`, struct `GeminiQueryTool`, struct `MemoryTool`.
-- `crates/op-cognitive/src/context_awareness.rs`: Context Awareness & Proactive Knowledge Pushing Public: enum `PushTrigger`, struct `KnowledgePush`, enum `KnowledgeContent`, struct `SessionActivity`, enum `ActivityType`, struct `ContextAwarenessConfig`, struct `ContextAwarenessEngine`, struct `ActivityEvent`.
+- `crates/op-cognitive/src/context_awareness.rs`: Session activity informs suggestions; it never grants a right to search. Public: enum `PushTrigger`, struct `KnowledgePush`, enum `KnowledgeContent`, struct `SessionActivity`, enum `ActivityType`, struct `ContextAwarenessConfig`, struct `ContextAwarenessEngine`.
 - `crates/op-cognitive/src/corpus_search.rs`: Search over the corpora the compliance pipeline fills. Public: MAX_HITS `u64`, enum `Corpus`, struct `CorpusLink`, struct `CorpusEvidence`, struct `CorpusHit`, struct `CorpusSearch`.
 - `crates/op-cognitive/src/cozo_shuttle.rs`: Re-exports the shared CozoDB shuttle from the `op-cozo-store` crate.
 - `crates/op-cognitive/src/dbus_interface.rs`: D-Bus interface for the Cognitive tool registry. Public: struct `CognitiveInterface`.

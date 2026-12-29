@@ -17,7 +17,7 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 | [op-chat-interface](op-chat-interface.md) | yes | 1532 | Container chat Chat_Route (Rust). Headless chat-route binary woken by op-chat-responder; browser UI stays in 3tched.com. |
 | [op-chat-responder](op-chat-responder.md) | yes | 796 | Out-of-band chat responder service for OP-DBUS chatbot |
 | [op-chat](op-chat.md) | yes | 21676 | Chat functionality and LLM integration for op-dbus-v2 |
-| [op-cognitive](op-cognitive.md) | yes | 12851 | (no description in Cargo.toml) |
+| [op-cognitive](op-cognitive.md) | yes | 12240 | (no description in Cargo.toml) |
 | [op-compliance](op-compliance.md) | yes | 324 | (no description in Cargo.toml) |
 | [op-container](op-container.md) | yes | 2118 | Container storage: new Incus containers as writable CoW snapshots of the shared read-only seed |
 | [op-core](op-core.md) | yes | 5147 | Core types and utilities for op-dbus-v2 |

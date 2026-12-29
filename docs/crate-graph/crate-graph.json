@@ -689,7 +689,7 @@
       "label": "crate",
       "props": {
         "path": "crates/op-cognitive",
-        "tree": "591941b28760682f071623fe866168793d3f4b66",
+        "tree": "c43756d9946c92b66ce21117d85979a2c3fd37c1",
         "description": "",
         "bins": [
           "op-chain-vector-ingest",
@@ -698,11 +698,11 @@
         ],
         "has_lib": true,
         "rs_files": 33,
-        "loc": 13135,
+        "loc": 12524,
         "tests": 61,
         "unsafe_refs": 9,
         "todo": 10,
-        "unwrap_expect": 83
+        "unwrap_expect": 74
       }
     },
     {
@@ -2619,10 +2619,10 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-29T04:14:20Z",
-        "commit": "70bd84e984dbc6c71e6d400d29a0b7145b0d3481",
+        "generated_at": "2026-12-29T04:17:44Z",
+        "commit": "4229f896fcb20d111da931d8a5ba64621737e589",
         "worktree_dirty": true,
-        "crates_tree": "0adaed27d29a80834f5030e3a0b2799bd8a24f26",
+        "crates_tree": "e0cac3ee91fb5198bf22b5bb81727a8e6fd89291",
         "runit_tree": "1d94f79fa0206f7cbb7e71fba74c142de11af92d",
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -5517,7 +5517,7 @@
       "props": {
         "crate": "op-cognitive",
         "kind": "src",
-        "loc": 550
+        "loc": 541
       }
     },
     {
@@ -5535,7 +5535,7 @@
       "props": {
         "crate": "op-cognitive",
         "kind": "src",
-        "loc": 1182
+        "loc": 574
       }
     },
     {
@@ -5670,7 +5670,7 @@
       "props": {
         "crate": "op-cognitive",
         "kind": "src",
-        "loc": 243
+        "loc": 249
       }
     },
     {
@@ -36189,7 +36189,7 @@
       "rel": "imports",
       "dst": "crate:op-plugins",
       "props": {
-        "refs": 1
+        "refs": 2
       }
     },
     {
