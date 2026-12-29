@@ -64,15 +64,14 @@ pub const DEFAULTS: &[Seed] = &[
     Seed {
         id: "ovs_networking", priority: 10, category: "networking",
         description: "Open vSwitch networking expertise",
-        prompt: "Use OVSDB JSON-RPC for bridge/port management. Never use ovs-vsctl CLI.",
-        required_tools: &["ovs_create_bridge", "ovs_list_bridges"], variables: &[], rules: &[],
+        prompt: "Reference only. Use OVSDB JSON-RPC for bridge/port management, never ovs-vsctl. Bridge creation belongs to ovsdb_bridge.create_bridge; bridge listing to rovs_commands.list_bridges.",
+        required_tools: &[], variables: &[], rules: &[],
     },
     Seed {
         id: "systemd_management", priority: 10, category: "system",
-        description: "Systemd service management expertise",
-        prompt: "Use D-Bus for systemd operations. Check service status before changes.",
-        required_tools: &["systemd_status"], variables: &[],
-        rules: &[Rule::RequireBefore("systemd_restart", "systemd_status")],
+        description: "Host runit service management reference",
+        prompt: "Reference only. Before a change, service.inspect requires a name and its result must name the same service. The host pilot supports service.run (start without argument overrides) and service.shutdown (orderly stop only). Restart is unsupported; do not simulate it.",
+        required_tools: &[], variables: &[], rules: &[],
     },
     Seed {
         id: "documentation", priority: 5, category: "documentation",
@@ -84,7 +83,6 @@ pub const DEFAULTS: &[Seed] = &[
 
 const TDD: &str = "tdd-orchestrator";
 const REVIEW: &str = "code-review-orchestrator";
-const EXEC: &str = "identity_sled.execute_in_owned_container";
 
 struct Expertise {
     id: &'static str,
@@ -154,6 +152,15 @@ fn selected(ws: &WorkstackRecord, seed: &Expertise) -> bool {
         || (seed.id == "tdd_workflow" && requested(ws, TDD))
 }
 
+fn component_matches(skill: &str, component: &str) -> bool {
+    match skill {
+        "ovs_networking" => matches!(component, "plugin:ovsdb_bridge" | "plugin:rovs_commands"),
+        "systemd_management" => component == "plugin:service"
+            || component.strip_prefix("service:").is_some_and(|name| !name.is_empty()),
+        _ => false,
+    }
+}
+
 fn relevant(agent: &AgentRecord, ws: &WorkstackRecord, seed: &Expertise) -> bool {
     if selected(ws, seed) {
         return true;
@@ -162,9 +169,7 @@ fn relevant(agent: &AgentRecord, ws: &WorkstackRecord, seed: &Expertise) -> bool
         "python_debugging" => "py",
         "rust_optimization" => "rs",
         "documentation" => "md",
-        "ovs_networking" => return agent.components.iter().any(|id| id == "plugin:ovs"),
-        "systemd_management" => return agent.components.iter().any(|id| id == "plugin:systemd"),
-        _ => return false,
+        _ => return agent.components.iter().any(|component| component_matches(seed.id, component)),
     };
     ws.intent.resources.iter().any(|path| {
         std::path::Path::new(path).extension().is_some_and(|ext| ext == extension)
@@ -218,7 +223,6 @@ pub fn selected_pieces(_agent: &AgentRecord, ws: &WorkstackRecord) -> Vec<AgentP
 
 fn matches_tool(target: &str, operation: &str) -> bool {
     target == "*" || target == operation
-        || matches!((target, operation), ("systemd_status", "systemd.status") | ("systemd_restart", "systemd.restart"))
 }
 
 fn check_rule(rule: Rule, evidence: &[EvidenceRef], operation: &str, args: &Value, finishing: bool) -> Result<bool> {
@@ -309,17 +313,16 @@ pub fn needs_confirmation(
             for &rule in seed.rules {
                 confirm |= check_rule(rule, &ws.evidence, operation, args, finishing)?;
             }
-            // A workflow description is not an opt-in to run a test. Even a
-            // separately requested test needs the owner's exact checkpoint.
-            if matches!(seed.id, TDD | REVIEW | "tdd_workflow") && operation == EXEC
-                && matches!(args["operation"].as_str(), Some("test" | "clippy" | "check"))
-            {
-                confirm = true;
-            }
         }
     }
-    Ok(confirm && !(message.payload["_approved_by_owner"] == true
-        && message.payload["_approved_checkpoint"].as_str().is_some_and(|id| !id.is_empty())))
+    Ok(confirm && !owner_confirmed(message))
+}
+
+/// Only the controller's single-use checkpoint resume stamps the original
+/// request envelope. Neither a nested argument nor skill text is approval.
+pub fn owner_confirmed(message: &MessageRecord) -> bool {
+    message.payload["_approved_by_owner"] == true
+        && message.payload["_approved_checkpoint"].as_str().is_some_and(|id| !id.is_empty())
 }
 
 pub fn admit(
@@ -343,28 +346,41 @@ mod tests {
     }
 
     #[test]
-    fn status_must_succeed_before_restart_and_failed_attempts_still_count() {
-        let status = result("systemd.status", false);
-        let before = Rule::RequireBefore("systemd_restart", "systemd_status");
-        assert!(check_rule(before, &[status], "systemd.restart", &Value::Null, false).is_err());
-        let completed = result("systemd.status", true);
-        assert!(check_rule(before, &[completed], "systemd.restart", &Value::Null, false).is_ok());
-        let failed = result("systemd.restart", false);
-        assert!(check_rule(Rule::MaxExecutions("systemd_restart", 1), &[failed],
-            "systemd.restart", &Value::Null, false).is_err());
+    fn historical_skills_cover_the_sealed_components_without_aliases_or_calls() {
+        assert!(component_matches("systemd_management", "plugin:service"));
+        assert!(component_matches("systemd_management", "service:example"));
+        assert!(!component_matches("systemd_management", "plugin:systemd"));
+        assert!(!component_matches("systemd_management", "service:"));
+        assert!(component_matches("ovs_networking", "plugin:ovsdb_bridge"));
+        assert!(component_matches("ovs_networking", "plugin:rovs_commands"));
+        assert!(!component_matches("ovs_networking", "plugin:ovs"));
+        assert!(!matches_tool("systemd_restart", "service.run"));
+        assert!(!matches_tool("systemd_restart", "service.shutdown"));
+    }
+
+    #[test]
+    fn only_a_successful_search_allows_context_and_failed_attempts_still_count() {
+        let before = Rule::RequireBefore("cognitive.code_context", "cognitive.code_search");
+        let context = "cognitive.code_context";
+        let search = "cognitive.code_search";
+        assert!(check_rule(before, &[result(search, false)], context, &Value::Null, false).is_err());
+        assert!(check_rule(before, &[result(search, true)], context, &Value::Null, false).is_ok());
+        assert!(check_rule(Rule::MaxExecutions(context, 1), &[result(context, false)],
+            context, &Value::Null, false).is_err());
     }
 
     #[test]
     fn later_evidence_cannot_be_substituted_by_an_earlier_check() {
-        let rule = Rule::RequireAfter("systemd_restart", "systemd_status");
-        let mut history = vec![result("systemd.status", true), result("systemd.restart", true)];
+        let rule = Rule::RequireAfter("cognitive.code_search", "cognitive.code_context");
+        let mut history = vec![result("cognitive.code_context", true), result("cognitive.code_search", true)];
         assert!(check_rule(rule, &history, "", &Value::Null, true).is_err());
-        history.push(result("systemd.status", true));
+        history.push(result("cognitive.code_context", true));
         assert!(check_rule(rule, &history, "", &Value::Null, true).is_ok());
     }
 
     #[test]
     fn confirmation_and_argument_checks_do_not_trust_input_flags() {
+        const EXEC: &str = "identity_sled.execute_in_owned_container";
         let args = json!({"approved":true,"force":null});
         assert!(check_rule(Rule::RequireConfirmation("*"), &[], EXEC, &args, false).unwrap());
         assert!(check_rule(Rule::RequireArgument(EXEC, "path"), &[], EXEC, &args, false).is_err());

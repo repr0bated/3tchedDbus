@@ -96,7 +96,7 @@ fn scoped_path(path: &str, resources: &[String]) -> bool {
         && resources.iter().any(|root| root != "/" && std::path::Path::new(path).starts_with(root))
 }
 
-fn build_plan(intent: &recipes::IntentSpec, args: &Value) -> Result<Value, RuntimeError> {
+fn build_plan(intent: &recipes::IntentSpec, args: &Value) -> Result<op_agents::execution_plan::CatalogExecutionPlan, RuntimeError> {
     let operation = args["operation"].as_str().ok_or_else(|| refused("builder operation missing"))?;
     if intent.read_only || !matches!(operation, "check" | "build" | "test" | "clippy" | "format")
         || !args.as_object().is_some_and(|map| map.keys().all(|k| matches!(k.as_str(), "operation" | "path" | "release")))
@@ -104,9 +104,18 @@ fn build_plan(intent: &recipes::IntentSpec, args: &Value) -> Result<Value, Runti
     {
         return Err(RuntimeError::denied("builder requires an explicit scoped build, test or lint plan"));
     }
-    let plan = op_agents::execution_plan::plan_catalog_execution("rust-executor", operation, args)
-        .map_err(RuntimeError::before_effect)?;
-    bounded_plan(intent, plan)
+    op_agents::execution_plan::plan_catalog_execution("rust-executor", operation, args)
+        .map_err(RuntimeError::before_effect)
+}
+
+// Workflow phases carry the child executor's seed, not the parent's skill.
+// Classify only the plan rebuilt from the admitted operation, never argv,
+// a catalog method spelling, a path or a caller-provided validation flag.
+fn requires_validation_consent(plan: &op_agents::execution_plan::CatalogExecutionPlan) -> bool {
+    matches!((plan.agent_type.as_str(), plan.operation.as_str()),
+        ("rust-executor", "test" | "check" | "clippy")
+        | ("python-executor", "test" | "lint" | "typecheck")
+        | ("go-executor", "test" | "vet"))
 }
 
 fn bounded_plan(
@@ -616,15 +625,18 @@ impl AgentController<'_> {
     pub(super) async fn validate_request(
         &self, ctx: &BackendContext<'_>, agent: &AgentRecord,
         intent: &recipes::IntentSpec, requested: &RequestedOperation,
-    ) -> Result<(OperationBinding, u64, Value), RuntimeError> {
+    ) -> Result<(OperationBinding, u64, Value, bool), RuntimeError> {
         let target = (requested.plugin_id.as_str(), requested.method.as_str());
         let resolved = self.builder_binding(ctx, agent, intent, target).await?;
         let args = &requested.arguments;
-        let arguments = if target == EXEC && args.get("catalog_method").is_some() {
-            let plan = crate::runtime_cognitive::catalog_execution_plan(ctx, intent, args).await?;
-            bounded_plan(intent, plan)?
-        } else if target == EXEC {
-            build_plan(intent, args)?
+        let (arguments, validation) = if target == EXEC {
+            let plan = if args.get("catalog_method").is_some() {
+                crate::runtime_cognitive::catalog_execution_plan(ctx, intent, args).await?
+            } else {
+                build_plan(intent, args)?
+            };
+            let validation = requires_validation_consent(&plan);
+            (bounded_plan(intent, plan)?, validation)
         } else {
             let (_, declaration) = self.runtime.pinned_method(target.0, target.1)?;
             if declaration.side_effect != op_state_store::SideEffect::Read {
@@ -648,9 +660,9 @@ impl AgentController<'_> {
             }
             crate::method_contract_admission::validate_admitted_arguments(&declaration, args)
                 .map_err(RuntimeError::before_effect)?;
-            args.clone()
+            (args.clone(), false)
         };
-        Ok((resolved.operation, resolved.binding.revision, arguments))
+        Ok((resolved.operation, resolved.binding.revision, arguments, validation))
     }
 
     pub(super) async fn request_payload(
@@ -672,7 +684,7 @@ impl AgentController<'_> {
             ctx.runtime.authorize_nested(ctx.caller, "workflows", "run_workflow").await?;
             return Ok(json!({"workflow_id":id, "workflow_version":version}));
         }
-        let (operation, revision, _) = self.validate_request(ctx, agent, intent, &requested).await?;
+        let (operation, revision, _, _) = self.validate_request(ctx, agent, intent, &requested).await?;
         Ok(json!({
             "operation":requested, "operation_pin":pin_id(&operation, revision),
             "definition_version":agent.definition_version,
@@ -682,9 +694,9 @@ impl AgentController<'_> {
     async fn requested_call(
         &self, ctx: &BackendContext<'_>, agent: &AgentRecord, workstack: &WorkstackRecord,
         message: &MessageRecord,
-    ) -> Result<(OperationBinding, Value), RuntimeError> {
+    ) -> Result<(OperationBinding, Value, bool), RuntimeError> {
         let requested: RequestedOperation = parse(&message.payload["operation"])?;
-        let (op, revision, arguments) = self.validate_request(ctx, agent, &workstack.intent, &requested).await?;
+        let (op, revision, arguments, validation) = self.validate_request(ctx, agent, &workstack.intent, &requested).await?;
         let pin = pin_id(&op, revision);
         if message.kind != AgentMessageKind::Request || message.depth != 0
             || message.agent_id != agent.agent_id || message.sender != ctx.caller.principal_id
@@ -697,31 +709,35 @@ impl AgentController<'_> {
         {
             return Err(RuntimeError::denied("requested operation lost its binding or owner"));
         }
-        Ok((op, arguments))
+        Ok((op, arguments, validation && !recipes::skills::owner_confirmed(message)))
     }
 
     pub(super) async fn offer_operations(
         &self, ctx: &BackendContext<'_>, agent: &AgentRecord, workstack: &WorkstackRecord,
         message: &MessageRecord, facts: &mut FactsBuilder,
-    ) -> Result<BTreeSet<(String, String)>, RuntimeError> {
+    ) -> Result<(BTreeSet<(String, String)>, Option<u32>), RuntimeError> {
         let mut offered = BTreeSet::new();
         if message.payload.get("operation_pin").is_none() {
-            return Ok(offered);
+            return Ok((offered, None));
         }
-        let (op, _) = self.requested_call(ctx, agent, workstack, message).await?;
-        if !workstack.evidence.iter().any(|e| e.kind == format!("{}.{}", op.plugin_id, op.method)) {
-            facts.offer_operation(&op.plugin_id, &op.method, op.schema_hash, op.required_capability,
-                true, true, false).map_err(|error| RuntimeError::before_effect(anyhow::anyhow!(error)))?;
-            offered.insert((op.plugin_id, op.method));
+        let (op, _, needs_owner) = self.requested_call(ctx, agent, workstack, message).await?;
+        if workstack.evidence.iter().any(|e| e.kind == format!("{}.{}", op.plugin_id, op.method)) {
+            return Ok((offered, None));
         }
-        Ok(offered)
+        let handle = facts.offer_operation(&op.plugin_id, &op.method, op.schema_hash, op.required_capability,
+            true, true, false).map_err(|error| RuntimeError::before_effect(anyhow::anyhow!(error)))?;
+        offered.insert((op.plugin_id, op.method));
+        Ok((offered, needs_owner.then_some(handle)))
     }
 
     pub(super) async fn execute_requested_operation(
         &self, ctx: &BackendContext<'_>, agent: &AgentRecord, workstack: &WorkstackRecord,
         message: &MessageRecord, plugin: &str, method: &str,
     ) -> Result<EffectOutcome, RuntimeError> {
-        let (op, arguments) = self.requested_call(ctx, agent, workstack, message).await?;
+        let (op, arguments, needs_owner) = self.requested_call(ctx, agent, workstack, message).await?;
+        if needs_owner {
+            return Err(RuntimeError::review("builder validation requires owner confirmation"));
+        }
         if op.plugin_id != plugin || op.method != method {
             return Err(RuntimeError::denied("operation handle differs from request"));
         }
@@ -1048,6 +1064,33 @@ impl AgentController<'_> {
             _ => None,
         }.ok_or_else(|| refused("study has no offered component"))?;
         self.study_component_for_agent(ctx, agent_id, component_id, Some(&workstack.workstack_id)).await
+    }
+}
+
+#[cfg(test)]
+mod validation_tests {
+    use super::*;
+
+    #[test]
+    fn compiled_validation_is_not_a_build_or_rewrite_even_on_a_misleading_path() {
+        let args = json!({"path":"/tmp/check-test"});
+        for (executor, operation, validation) in [
+            ("rust-executor", "test", true),
+            ("rust-executor", "check", true),
+            ("rust-executor", "clippy", true),
+            ("python-executor", "test", true),
+            ("python-executor", "typecheck", true),
+            ("python-executor", "lint", true),
+            ("go-executor", "test", true),
+            ("go-executor", "vet", true),
+            ("rust-executor", "build", false),
+            ("rust-executor", "format", false),
+            ("go-executor", "fmt", false),
+            ("python-executor", "format", false),
+        ] {
+            let plan = op_agents::execution_plan::plan_catalog_execution(executor, operation, &args).unwrap();
+            assert_eq!(requires_validation_consent(&plan), validation, "{executor}.{operation}");
+        }
     }
 }
 
