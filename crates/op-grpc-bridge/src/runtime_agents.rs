@@ -1930,9 +1930,9 @@ impl<'a> AgentController<'a> {
             facts.offer_evidence(evidence.reference.clone(), evidence.satisfied)
                 .map_err(|e| RuntimeError::before_effect(anyhow::anyhow!(e)))?;
         }
-        let mut granted = if ordinary {
+        let (mut granted, validation_handle) = if ordinary {
             self.offer_operations(ctx, agent, workstack, message, &mut facts).await?
-        } else { BTreeSet::new() };
+        } else { (BTreeSet::new(), None) };
         let workflow = message.payload.get("workflow_id").and_then(Value::as_str).filter(|_| ordinary);
         if let Some(id) = workflow
             && workstack.workflow_refs.is_empty()
@@ -2107,7 +2107,10 @@ impl<'a> AgentController<'a> {
         }
         coordination::admit(workstack, &agent.agent_id, &answer.actions)?;
         let confirmation = recipes::skills::needs_confirmation(agent, workstack, message, &ordered, &answer.actions)
-            .map_err(RuntimeError::before_effect)?;
+            .map_err(RuntimeError::before_effect)?
+            || answer.actions.iter().any(|action| {
+                action.kind == AgentActionKind::Call && Some(action.target) == validation_handle
+            });
         if !confirmation {
             recipes::skills::admit(agent, workstack, message, &ordered, &answer.actions).map_err(RuntimeError::before_effect)?;
         }
