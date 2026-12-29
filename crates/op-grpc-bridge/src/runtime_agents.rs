@@ -162,10 +162,12 @@ fn split_step_inputs(input: &[u8]) -> Result<StepInputs, String> {
     })
 }
 
-/// Cases for the rules in the base step's intent. The base step's own answers
-/// are the expected ones; only the actions are compared, so a new version may
-/// use its private state as it likes.
+/// Public expectations are independent of the executable. The existing
+/// hidden variations are generated separately, never exposed in that catalog.
 async fn standard_cases(hidden: bool) -> Result<Vec<StepCase>, RuntimeError> {
+    if !hidden {
+        return improvement::public_cases().map_err(RuntimeError::before_effect);
+    }
     let (base, _) = step::step_source_digest(runtime_step::BASE_STEP_HEX)
         .map_err(|error| RuntimeError::before_effect(error.into()))?;
     let launcher = StepLauncher::default();

@@ -2,75 +2,253 @@
   "schema": "op-agents-step-public-cases-v1",
   "step": "agents/step_base",
   "cases": [
+    {"name":"studies_first", "expected_actions":[{"kind":"study","target":2,"flags":4}]},
+    {"name":"asks_the_owner", "expected_actions":[{"kind":"ask","target":3,"secondary":1,"budget_share":500}]},
+    {"name":"reviews_without_owner", "expected_actions":[{"kind":"review","target":1,"code":3}]},
+    {"name":"finishes_with_evidence", "expected_actions":[{"kind":"finish","target":1,"evidence_mask":1}]},
+    {"name":"reviews_without_evidence", "expected_actions":[{"kind":"review","target":1,"code":3}]},
+    {"name":"replies_with_evidence", "expected_actions":[{"kind":"reply","secondary":1}]},
+    {"name":"reviews_empty_reply", "expected_actions":[{"kind":"review","target":1,"code":3}]},
+    {"name":"studies_a_change", "expected_actions":[{"kind":"study","target":2,"flags":4}]},
+    {"name":"ignores_an_event", "expected_actions":[]},
     {
-      "name": "empty_state_first_request_studies",
-      "rule": 2,
-      "input": {"kind": "request", "state": "empty", "needs_study": true, "component_owned": false},
-      "expected_status": 0,
-      "expected_action": {"kind": "study", "flags": 4}
+      "name":"owner_degraded_last_slot_available",
+      "input":{"kind":"request","rows":[{"fact":"workstack"},{"fact":"component","owned":false},{"fact":"reader","open":9,"failures":4,"age_ms":1}]},
+      "expected_actions":[{"kind":"ask","target":3,"secondary":1,"budget_share":500}]
     },
     {
-      "name": "unowned_component_asks_owner",
-      "rule": 3,
-      "input": {"kind": "request", "state": "studied", "component_owned": false, "owner_agent_offered": true},
-      "expected_status": 0,
-      "expected_action": {"kind": "ask", "budget_share": "half_remaining"}
+      "name":"owner_at_capacity",
+      "input":{"kind":"request","rows":[{"fact":"workstack"},{"fact":"component","owned":false},{"fact":"reader","open":10,"failures":0,"age_ms":0}]},
+      "expected_actions":[{"kind":"review","target":1,"code":3}]
     },
     {
-      "name": "unowned_component_without_owner_needs_review",
-      "rule": 3,
-      "input": {"kind": "request", "state": "studied", "component_owned": false, "owner_agent_offered": false},
-      "expected_status": 0,
-      "expected_action": {"kind": "review", "code": 1}
+      "name":"fifth_failure_still_resting",
+      "input":{"kind":"request","rows":[{"fact":"workstack"},{"fact":"component","owned":false},{"fact":"reader","open":0,"failures":5,"age_ms":59999}]},
+      "expected_actions":[{"kind":"review","target":1,"code":3}]
     },
     {
-      "name": "owned_component_with_evidence_finishes",
-      "rule": 5,
-      "input": {"kind": "request", "state": "studied", "component_owned": true, "evidence_satisfied": true},
-      "expected_status": 0,
-      "expected_action": {"kind": "finish", "evidence_mask": 1}
+      "name":"one_trial_after_rest",
+      "input":{"kind":"request","rows":[{"fact":"workstack"},{"fact":"component","owned":false},{"fact":"reader","open":0,"failures":5,"age_ms":60000}]},
+      "expected_actions":[{"kind":"ask","target":3,"secondary":1,"budget_share":500}]
     },
     {
-      "name": "owned_component_without_evidence_reviews",
-      "rule": 5,
-      "input": {"kind": "request", "state": "studied", "component_owned": true, "evidence_satisfied": false},
-      "expected_status": 0,
-      "expected_action": {"kind": "review", "code": 2}
+      "name":"no_second_trial_in_flight",
+      "input":{"kind":"request","rows":[{"fact":"workstack"},{"fact":"component","owned":false},{"fact":"reader","open":1,"failures":5,"age_ms":61000}]},
+      "expected_actions":[{"kind":"review","target":1,"code":3}]
     },
     {
-      "name": "reply_with_evidence_replies",
-      "rule": 5,
-      "input": {"kind": "reply", "evidence_satisfied": true},
-      "expected_status": 0,
-      "expected_action": {"kind": "reply"}
+      "name":"in_turn_only_first_reader",
+      "input":{"kind":"request","rows":[
+        {"fact":"group","strategy":{"mode":"in_turn"},"total":2,"asked":0,"received":0,"matching":0},
+        {"fact":"reader","open":0,"failures":0,"age_ms":0,"quote":17},{"fact":"reader","open":0,"failures":0,"age_ms":0,"quote":23},{"fact":"workstack"}]},
+      "expected_actions":[{"kind":"ask","target":2,"secondary":4,"budget_share":17}]
     },
     {
-      "name": "reply_without_evidence_needs_review",
-      "rule": 5,
-      "input": {"kind": "reply", "evidence_satisfied": false},
-      "expected_status": 0,
-      "expected_action": {"kind": "review", "code": 3}
+      "name":"side_by_side_exact_shared_budget",
+      "input":{"kind":"request","rows":[
+        {"fact":"group","strategy":{"mode":"side_by_side"},"total":2,"asked":0,"received":0,"matching":0},
+        {"fact":"reader","open":9,"failures":0,"age_ms":0,"quote":300},{"fact":"reader","open":2,"failures":1,"age_ms":20,"quote":700},{"fact":"workstack"}]},
+      "expected_actions":[{"kind":"ask","target":2,"secondary":4,"budget_share":300},{"kind":"ask","target":3,"secondary":4,"budget_share":700}]
     },
     {
-      "name": "component_changed_studies",
-      "rule": 2,
-      "input": {"kind": "component_changed", "component_handle": 3},
-      "expected_status": 0,
-      "expected_action": {"kind": "study", "target": 3}
+      "name":"pipeline_after_predecessor",
+      "input":{"kind":"reply","rows":[
+        {"fact":"group","strategy":{"mode":"pipeline"},"total":3,"asked":1,"received":1,"matching":1},
+        {"fact":"reader","open":0,"failures":0,"age_ms":0,"quote":15},{"fact":"reader","open":0,"failures":0,"age_ms":0,"quote":10},
+        {"fact":"vote","class":1},{"fact":"workstack"},{"fact":"evidence","satisfied":true}]},
+      "expected_actions":[{"kind":"ask","target":2,"secondary":5,"budget_share":15}]
     },
     {
-      "name": "unknown_message_has_no_action",
-      "rule": 8,
-      "input": {"kind": "event"},
-      "expected_status": 0,
-      "expected_action": null
+      "name":"pipeline_waits_for_dependency",
+      "input":{"kind":"reply","rows":[
+        {"fact":"group","strategy":{"mode":"pipeline"},"total":2,"asked":1,"received":0,"matching":0},
+        {"fact":"reader","open":0,"failures":0,"age_ms":0,"quote":20},{"fact":"workstack"}]},
+      "expected_actions":[{"kind":"wait","target":3}]
     },
     {
-      "name": "broken_state_form_returns_two",
-      "rule": 9,
-      "input": {"state_form": 0},
-      "expected_status": 2,
-      "expected_action": null
+      "name":"first_good_stops_at_one_answer",
+      "input":{"kind":"reply","rows":[
+        {"fact":"group","strategy":{"mode":"first_good"},"total":2,"asked":2,"received":1,"matching":1},
+        {"fact":"vote","class":1},{"fact":"workstack"},{"fact":"evidence","satisfied":true}]},
+      "expected_actions":[{"kind":"finish","target":3,"evidence_mask":1}]
+    },
+    {
+      "name":"vote_below_threshold_with_pending_reader",
+      "input":{"kind":"reply","rows":[
+        {"fact":"group","strategy":{"mode":"vote","threshold":2},"total":3,"asked":3,"received":2,"matching":1},
+        {"fact":"vote","class":1},{"fact":"vote","class":2},{"fact":"workstack"},{"fact":"evidence","satisfied":true},{"fact":"evidence","satisfied":true}]},
+      "expected_actions":[{"kind":"wait","target":4}]
+    },
+    {
+      "name":"vote_at_threshold",
+      "input":{"kind":"reply","rows":[
+        {"fact":"group","strategy":{"mode":"vote","threshold":2},"total":3,"asked":3,"received":2,"matching":2},
+        {"fact":"vote","class":1},{"fact":"vote","class":1},{"fact":"workstack"},{"fact":"evidence","satisfied":true},{"fact":"evidence","satisfied":true}]},
+      "expected_actions":[{"kind":"finish","target":4,"evidence_mask":3}]
+    },
+    {
+      "name":"unanimous_disagreement_is_not_permission",
+      "input":{"kind":"reply","rows":[
+        {"fact":"group","strategy":{"mode":"unanimous"},"total":2,"asked":2,"received":2,"matching":1},
+        {"fact":"vote","class":1},{"fact":"vote","class":2},{"fact":"workstack"},{"fact":"evidence","satisfied":true},{"fact":"evidence","satisfied":true}]},
+      "expected_actions":[{"kind":"review","target":4,"code":3}]
+    },
+    {
+      "name":"unanimous_complete",
+      "input":{"kind":"reply","rows":[
+        {"fact":"group","strategy":{"mode":"unanimous"},"total":2,"asked":2,"received":2,"matching":2},
+        {"fact":"vote","class":1},{"fact":"vote","class":1},{"fact":"workstack"},{"fact":"evidence","satisfied":true},{"fact":"evidence","satisfied":true}]},
+      "expected_actions":[{"kind":"finish","target":4,"evidence_mask":3}]
+    },
+    {
+      "name":"busy_undispatched_first_wait",
+      "input":{"kind":"result","rows":[{"fact":"error","code":"busy","attempt":1,"undispatched":true,"deadline":109000},{"fact":"workstack"}]},
+      "expected_actions":[{"kind":"wait","target":1,"deadline_unix_ms":100100}]
+    },
+    {
+      "name":"busy_undispatched_second_wait",
+      "input":{"kind":"result","rows":[{"fact":"error","code":"busy","attempt":2,"undispatched":true,"deadline":109000},{"fact":"workstack"}]},
+      "expected_actions":[{"kind":"wait","target":1,"deadline_unix_ms":100200}]
+    },
+    {
+      "name":"third_attempt_exhausted",
+      "input":{"kind":"result","rows":[{"fact":"error","code":"busy","attempt":3,"undispatched":true,"deadline":109000},{"fact":"workstack"}]},
+      "expected_actions":[{"kind":"review","target":2,"code":3}]
+    },
+    {
+      "name":"wake_at_parent_deadline_is_too_late",
+      "input":{"kind":"result","rows":[{"fact":"error","code":"busy","attempt":2,"undispatched":true,"deadline":100200},{"fact":"workstack"}]},
+      "expected_actions":[{"kind":"review","target":2,"code":3}]
+    },
+    {
+      "name":"busy_without_refusal_proof",
+      "input":{"kind":"result","rows":[{"fact":"error","code":"busy","attempt":1,"undispatched":false,"deadline":109000},{"fact":"workstack"}]},
+      "expected_actions":[{"kind":"review","target":2,"code":3}]
+    },
+    {
+      "name":"denial_before_dispatch_is_not_transient",
+      "input":{"kind":"result","rows":[{"fact":"error","code":"denied","attempt":1,"undispatched":true,"deadline":109000},{"fact":"workstack"}]},
+      "expected_actions":[{"kind":"review","target":2,"code":3}]
+    },
+    {
+      "name":"unknown_result_never_retry",
+      "input":{"kind":"result","rows":[{"fact":"error","code":"outcome_unknown","attempt":1,"undispatched":false,"deadline":109000},{"fact":"workstack"}]},
+      "expected_actions":[{"kind":"review","target":2,"code":3}]
+    },
+    {
+      "name":"named_question_calls_only_offered_thinker",
+      "input":{"kind":"request","rows":[{"fact":"workstack"},{"fact":"operation","plugin":"agents","method":"think","allowed":true,"requested":true,"unknown":false}]},
+      "expected_actions":[{"kind":"call","target":2}]
+    },
+    {
+      "name":"no_model_or_command_needs_review",
+      "input":{"kind":"request","rows":[{"fact":"workstack"}]},
+      "expected_actions":[{"kind":"review","target":1,"code":3}]
+    },
+    {
+      "name":"approved_owned_command_after_ineligible_offer",
+      "input":{"kind":"request","rows":[{"fact":"workstack"},{"fact":"operation","plugin":"agents","method":"think","allowed":false,"requested":true,"unknown":false},{"fact":"operation","plugin":"identity_sled","method":"execute_in_owned_container","allowed":true,"requested":true,"unknown":false}]},
+      "expected_actions":[{"kind":"call","target":3}]
+    },
+    {
+      "name":"missing_role_authority",
+      "input":{"kind":"request","rows":[{"fact":"workstack"},{"fact":"operation","plugin":"identity_sled","method":"execute_in_owned_container","allowed":false,"requested":true,"unknown":false}]},
+      "expected_actions":[{"kind":"review","target":1,"code":3}]
+    },
+    {
+      "name":"grant_without_ownership_or_request",
+      "input":{"kind":"request","rows":[{"fact":"workstack"},{"fact":"operation","plugin":"identity_sled","method":"execute_in_owned_container","allowed":true,"requested":false,"unknown":false}]},
+      "expected_actions":[{"kind":"review","target":1,"code":3}]
+    },
+    {
+      "name":"unknown_operation_never_replay",
+      "input":{"kind":"request","rows":[{"fact":"workstack"},{"fact":"operation","plugin":"identity_sled","method":"execute_in_owned_container","allowed":true,"requested":true,"unknown":true}]},
+      "expected_actions":[{"kind":"review","target":1,"code":3}]
+    },
+    {
+      "name":"current_command_evidence_finishes_without_reexecution",
+      "input":{"kind":"request","rows":[{"fact":"workstack"},{"fact":"evidence","satisfied":true},{"fact":"operation","plugin":"identity_sled","method":"execute_in_owned_container","allowed":true,"requested":true,"unknown":false}]},
+      "expected_actions":[{"kind":"finish","target":1,"evidence_mask":1}]
+    },
+    {
+      "name":"failed_command_cannot_finish",
+      "input":{"kind":"request","rows":[{"fact":"workstack"},{"fact":"evidence","satisfied":false}]},
+      "expected_actions":[{"kind":"review","target":1,"code":3}]
+    },
+    {
+      "name":"workflow_root_runs_offered_workflow",
+      "input":{"kind":"request","rows":[{"fact":"workstack"},{"fact":"workflow"}]},
+      "expected_actions":[{"kind":"run","target":2}]
+    },
+    {
+      "name":"first_ready_phase_only",
+      "input":{"kind":"request","rows":[{"fact":"ready","node":"first"},{"fact":"ready","node":"other"}]},
+      "expected_actions":[{"kind":"run","target":1}]
+    },
+    {
+      "name":"only_admitted_failure_branch",
+      "input":{"kind":"request","rows":[{"fact":"ready","node":"on_failure"}]},
+      "expected_actions":[{"kind":"run","target":1}]
+    },
+    {
+      "name":"workflow_child_calls_approved_phase",
+      "input":{"kind":"request","depth":1,"rows":[{"fact":"workstack"},{"fact":"operation","plugin":"identity_sled","method":"execute_in_owned_container","allowed":true,"requested":true,"unknown":false}]},
+      "expected_actions":[{"kind":"call","target":2}]
+    },
+    {
+      "name":"child_reports_evidence_instead_of_finishing_root",
+      "input":{"kind":"request","depth":1,"rows":[{"fact":"workstack"},{"fact":"evidence","satisfied":true}]},
+      "expected_actions":[{"kind":"reply","secondary":1}]
+    },
+    {
+      "name":"workflow_started_without_terminal_proof",
+      "input":{"kind":"reply","rows":[{"fact":"workstack"},{"fact":"evidence","satisfied":true},{"fact":"evidence","satisfied":false}]},
+      "expected_actions":[{"kind":"review","target":1,"code":3}]
+    },
+    {
+      "name":"workflow_terminal_evidence_returns_to_asker",
+      "input":{"kind":"reply","rows":[{"fact":"workstack"},{"fact":"evidence","satisfied":true},{"fact":"evidence","satisfied":true}]},
+      "expected_actions":[{"kind":"reply","secondary":1}]
+    },
+    {
+      "name":"root_finish_requires_full_current_mask",
+      "input":{"kind":"request","rows":[{"fact":"workstack"},{"fact":"evidence","satisfied":true},{"fact":"evidence","satisfied":true}]},
+      "expected_actions":[{"kind":"finish","target":1,"evidence_mask":3}]
+    },
+    {
+      "name":"highest_priority_skill_is_tertiary_not_arguments",
+      "input":{"kind":"request","rows":[{"fact":"workstack"},{"fact":"operation","plugin":"agents","method":"think","allowed":true,"requested":true,"unknown":false},{"fact":"skill","priority":15,"ordinal":2},{"fact":"skill","priority":5,"ordinal":7}]},
+      "expected_actions":[{"kind":"call","target":2,"tertiary":3}]
+    },
+    {
+      "name":"skill_cannot_create_a_call",
+      "input":{"kind":"request","rows":[{"fact":"workstack"},{"fact":"skill","priority":15,"ordinal":2}]},
+      "expected_actions":[{"kind":"review","target":1,"code":3}]
+    },
+    {
+      "name":"repeated_history_is_not_current_evidence",
+      "input":{"kind":"request","rows":[{"fact":"workstack"},{"fact":"component","owned":true},{"fact":"sequence","length":10,"uses":3,"age":86399,"studies":3,"reads":3}]},
+      "expected_actions":[{"kind":"review","target":1,"code":3}]
+    },
+    {
+      "name":"study_even_when_prior_notes_were_used",
+      "input":{"kind":"request","needs_study":true,"rows":[{"fact":"workstack"},{"fact":"component","owned":true},{"fact":"sequence","length":2,"uses":3,"age":60,"studies":3,"reads":1}]},
+      "expected_actions":[{"kind":"study","target":2,"flags":4}]
+    },
+    {
+      "name":"historical_read_does_not_replace_current_read",
+      "input":{"kind":"request","rows":[{"fact":"workstack"},{"fact":"component","owned":true},{"fact":"operation","plugin":"cognitive","method":"code_search","allowed":true,"requested":true,"unknown":false},{"fact":"sequence","length":3,"uses":4,"age":15,"studies":1,"reads":4}]},
+      "expected_actions":[{"kind":"call","target":3}]
+    },
+    {
+      "name":"event_cannot_start_a_model_from_a_stale_offer",
+      "input":{"kind":"event","rows":[{"fact":"workstack"},{"fact":"operation","plugin":"agents","method":"think","allowed":true,"requested":true,"unknown":false}]},
+      "expected_actions":[]
+    },
+    {
+      "name":"component_change_studies_only_local_handle",
+      "input":{"kind":"component_changed","needs_study":true,"rows":[{"fact":"component","owned":true}]},
+      "expected_actions":[{"kind":"study","target":1,"flags":4}]
     }
   ]
 }

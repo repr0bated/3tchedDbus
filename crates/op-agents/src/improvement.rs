@@ -505,10 +505,8 @@ pub fn message_kind_code(kind: AgentMessageKind) -> u16 {
     }
 }
 
-/// Inputs for the rules every step must keep (`steps/base/intent.md`), used
-/// when the owner sets goals without cases of their own. The answer the base
-/// step gives is the expected one. The hidden set asks the same rules with
-/// other sizes, handles and depths, so a step cannot pass by memorising.
+/// Inputs shared by the public catalog and the existing hidden variations.
+/// The latter use other sizes, handles and depths.
 pub fn standard_inputs(hidden: bool) -> Result<Vec<(&'static str, Vec<u8>)>> {
     let n: u32 = if hidden { 3 } else { 0 };
     let mut out = Vec::new();
@@ -643,6 +641,180 @@ pub fn standard_inputs(hidden: bool) -> Result<Vec<(&'static str, Vec<u8>)>> {
         out.push((name, input));
     }
     Ok(out)
+}
+
+/// Materialize the shared public rules only when the owner requests defaults.
+/// The catalog supplies complete action expectations, never candidate output.
+/// Invalid input forms are outside this valid-input ABI: Gate::seeded_buffers
+/// independently requires STATUS_STATE_FORM_UNKNOWN for a broken state.
+pub fn public_cases() -> Result<Vec<crate::orchestration::StepCase>> {
+    use crate::orchestration::{Coordination, CoordinationStrategy, StepCase};
+    use step::{QuestionError, StepAction};
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Catalog {
+        schema: String,
+        step: String,
+        cases: Vec<Case>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Case {
+        name: String,
+        input: Option<Input>,
+        expected_actions: Vec<Expected>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Expected {
+        kind: AgentActionKind,
+        #[serde(default)]
+        target: u32,
+        #[serde(default)]
+        secondary: u32,
+        #[serde(default)]
+        tertiary: u32,
+        #[serde(default)]
+        flags: u16,
+        #[serde(default)]
+        code: u32,
+        #[serde(default)]
+        budget_share: u64,
+        #[serde(default)]
+        deadline_unix_ms: i64,
+        #[serde(default)]
+        evidence_mask: u32,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Input {
+        kind: AgentMessageKind,
+        #[serde(default)]
+        depth: u8,
+        #[serde(default)]
+        needs_study: bool,
+        rows: Vec<Row>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(tag = "fact", rename_all = "snake_case", deny_unknown_fields)]
+    enum Row {
+        Workstack,
+        Component { owned: bool },
+        Reader { open: u32, failures: u32, age_ms: i64, quote: Option<u64> },
+        Group { strategy: CoordinationStrategy, total: u32, asked: u32, received: u32, matching: u32 },
+        Vote { class: u32 },
+        Error { code: QuestionError, attempt: u32, undispatched: bool, deadline: i64 },
+        Operation { plugin: String, method: String, allowed: bool, requested: bool, unknown: bool },
+        Workflow,
+        Ready { node: String },
+        Skill { priority: i32, ordinal: u32 },
+        Evidence { satisfied: bool },
+        Sequence { length: u32, uses: u32, age: u32, studies: u32, reads: u32 },
+    }
+
+    let catalog: Catalog = serde_json::from_str(include_str!("../steps/base/public_cases.json"))?;
+    ensure!(catalog.schema == "op-agents-step-public-cases-v1" && catalog.step == "agents/step_base",
+        "wrong public step catalog");
+    let mut shared: std::collections::BTreeMap<_, _> = standard_inputs(false)?.into_iter().collect();
+    let mut reader = crate::agent::builtin_agents().into_iter()
+        .find(|(a, _)| a.agent_id == "researcher").context("missing reader role")?.0;
+    let budget = RunBudget {
+        max_context_bytes: 64 * 1024, reserved_output_bytes: 4096, reserved_tool_bytes: 4096,
+        max_output_tokens: 1024, max_cost_microunits: 1000, max_tool_calls: 8,
+        max_transitions: 32, deadline_unix_ms: 109_000,
+    };
+    let mut cases = Vec::with_capacity(catalog.cases.len());
+    let mut names = std::collections::BTreeSet::new();
+    for case in catalog.cases {
+        ensure!(names.insert(case.name.clone()), "duplicate public rule");
+        let input = if let Some(input) = case.input {
+            let mut facts = FactsBuilder::new(100_000, &budget, budget.max_cost_microunits);
+            facts.set_depth(input.depth);
+            let mut message = StepMessage {
+                kind_code: message_kind_code(input.kind), depth: input.depth, sequence: 1,
+                budget_cost_microunits: budget.max_cost_microunits, budget_tool_calls: budget.max_tool_calls,
+                budget_transitions: budget.max_transitions, deadline_unix_ms: budget.deadline_unix_ms,
+                ..StepMessage::default()
+            };
+            if input.needs_study { message.flags |= step::MSG_FLAG_NEEDS_STUDY; }
+            let mut evidence = 0u32;
+            let mut mask = 0u64;
+            for (index, row) in input.rows.into_iter().enumerate() {
+                match row {
+                    Row::Workstack => {
+                        let handle = facts.offer_workstack("request", budget.deadline_unix_ms, false, input.needs_study, 1)?;
+                        message.workstack_handle = handle;
+                        message.root_handle = handle;
+                    }
+                    Row::Component { owned } => {
+                        facts.offer_component("component", owned, input.needs_study)?;
+                        if owned { message.flags |= step::MSG_FLAG_OWNED_COMPONENT; }
+                    }
+                    Row::Reader { open, failures, age_ms, quote } => {
+                        reader.agent_id = format!("reader-{index}");
+                        reader.open_request_count = open;
+                        let progress = StepProgress {
+                            failures_in_a_row: failures, last_failure_unix_ms: 100_000 - age_ms,
+                            ..StepProgress::default()
+                        };
+                        facts.offer_agent_status(&reader, &progress, quote)?;
+                    }
+                    Row::Group { strategy, total, asked, received, matching } => {
+                        let group = Coordination { strategy, agents: (1..=total).map(|i| format!("reader-{i}")).collect() };
+                        facts.offer_coordination(&group, asked, received, matching)?;
+                    }
+                    Row::Vote { class } => { facts.offer_vote(&format!("reply-{index}"), class)?; }
+                    Row::Error { code, attempt, undispatched, deadline } => {
+                        facts.offer_question_error("question", code, attempt, undispatched, deadline)?;
+                    }
+                    Row::Operation { plugin, method, allowed, requested, unknown } => {
+                        facts.offer_operation(plugin, method, "", "", allowed, requested, unknown)?;
+                    }
+                    Row::Workflow => { facts.offer_workflow("workflow")?; }
+                    Row::Ready { node } => { facts.offer_ready_node("run", node)?; }
+                    Row::Skill { priority, ordinal } => {
+                        facts.offer_skill(format!("skill-{ordinal}"), priority, ordinal)?;
+                    }
+                    Row::Evidence { satisfied } => {
+                        facts.offer_evidence(format!("evidence-{index}"), satisfied)?;
+                        if satisfied { mask |= 1 << evidence; }
+                        evidence += 1;
+                    }
+                    Row::Sequence { length, uses, age, studies, reads } => {
+                        facts.observe_component("component", uses, studies);
+                        facts.offer_sequence(length, uses, age, studies, reads)?;
+                    }
+                }
+            }
+            facts.set_evidence_required(mask);
+            if evidence != 0 && mask.count_ones() == evidence {
+                message.flags |= step::MSG_FLAG_EVIDENCE_SATISFIED;
+            }
+            let mut bytes = Vec::with_capacity(STATE_BYTES + MESSAGE_BYTES + FACTS_BYTES);
+            bytes.extend(StepState::default().encode()?);
+            bytes.extend(message.encode()?);
+            bytes.extend(facts.finish().facts.encode()?);
+            bytes
+        } else {
+            shared.remove(case.name.as_str()).context("missing shared public input")?
+        };
+        let expected = case.expected_actions.into_iter().map(|item| StepAction {
+            kind: item.kind, flags: item.flags, code: item.code,
+            target: item.target, secondary: item.secondary, tertiary: item.tertiary,
+            budget_share: item.budget_share, deadline_unix_ms: item.deadline_unix_ms,
+            evidence_mask: item.evidence_mask, ..StepAction::default()
+        }).collect::<Vec<_>>();
+        cases.push(StepCase {
+            name: case.name, input_hex: pack(&input), output_hex: pack(&step::encode_actions(&expected)?),
+        });
+    }
+    ensure!(shared.is_empty(), "a shared rule has no public expectation");
+    Ok(cases)
 }
 
 /// The machine code in a model's answer, in the canonical source form: the
