@@ -43,6 +43,19 @@ fn same_scope(previous: &WorkstackRecord, current: &WorkstackRecord) -> bool {
             == current.coordination.as_ref().map(|c| (c.strategy, &c.agents))
 }
 
+fn observation_age(
+    prior: &mut WorkstackRecord, current: &WorkstackRecord, now: i64, roots: &mut BTreeSet<String>,
+) -> Option<u32> {
+    let age = now.saturating_sub(prior.updated_at_unix_ms);
+    if prior.lifecycle != WorkstackLifecycle::Satisfied || prior.root_id == current.root_id
+        || !(0..DAY_MS).contains(&age) || !same_scope(prior, current)
+        || !roots.insert(std::mem::take(&mut prior.root_id))
+    {
+        return None;
+    }
+    Some((age / 1000) as u32)
+}
+
 impl AgentController<'_> {
     fn visit_recent_requests(
         &self, ctx: &BackendContext<'_>, agent: &AgentRecord, current: &WorkstackRecord,
@@ -64,15 +77,9 @@ impl AgentController<'_> {
         }).filter_map(|row| row["workstack_id"].as_str());
         for id in requests.filter(|id| *id != current.workstack_id).take(SAMPLE_LIMIT) {
             let Some((mut prior, record)) = self.load_workstack(&scope, id)? else { continue };
-            let age = now.saturating_sub(prior.updated_at_unix_ms);
-            if prior.workstack_id != id || prior.revision != record.revision
-                || prior.lifecycle != WorkstackLifecycle::Satisfied || prior.root_id == current.root_id
-                || !(0..DAY_MS).contains(&age) || !same_scope(&prior, current)
-                || !roots.insert(std::mem::take(&mut prior.root_id))
-            {
-                continue;
-            }
-            if visit(prior, (age / 1000) as u32).is_break() { break }
+            if prior.workstack_id != id || prior.revision != record.revision { continue }
+            let Some(seconds) = observation_age(&mut prior, current, now, &mut roots) else { continue };
+            if visit(prior, seconds).is_break() { break }
         }
         Ok(())
     }
@@ -100,35 +107,10 @@ impl AgentController<'_> {
                     && prior.evidence.iter().any(|e| e.kind == "cognitive.code_search" && e.satisfied
                         && e.reference == operation && e.digest.is_some());
             }
-            sample.requests += 1;
-            sample.linked_studies += u32::from(studied);
-            sample.historical_searches += u32::from(searched);
-            if !(1..=9).contains(&prior.agents_asked.len()) || prior.ask_refs.len() != prior.agents_asked.len()
-                || prior.agents_asked.contains(&agent.agent_id)
-            {
-                return std::ops::ControlFlow::Continue(());
-            }
-            let mut order = Vec::with_capacity(prior.agents_asked.len() + 1);
-            order.push(1);
-            for asked in prior.agents_asked {
-                let next = names.len() as u32 + 2;
-                order.push(*names.entry(asked).or_insert(next));
-            }
-            if let Some(sequence) = sample.sequences.iter_mut().find(|s| s.anonymous_order == order) {
-                sequence.uses += 1;
-                sequence.latest_age_seconds = sequence.latest_age_seconds.min(seconds);
-                sequence.linked_studies += u32::from(studied);
-                sequence.historical_searches += u32::from(searched);
-            } else {
-                sample.sequences.push(Sequence {
-                    anonymous_order: order, uses: 1, latest_age_seconds: seconds,
-                    linked_studies: studied.into(), historical_searches: searched.into(),
-                });
-            }
+            sample.record(&mut names, &agent.agent_id, prior, seconds, studied, searched);
             std::ops::ControlFlow::Continue(())
         })?;
-        sample.sequences.retain(|s| s.uses >= MIN_USES);
-        Ok((sample.requests > 0).then_some(sample))
+        Ok(sample.finish())
     }
 
     pub(super) fn offer_sequence_observations(
@@ -171,5 +153,127 @@ impl AgentController<'_> {
             if requests >= MIN_USES { std::ops::ControlFlow::Break(()) } else { std::ops::ControlFlow::Continue(()) }
         })?;
         Ok((requests >= MIN_USES).then_some(component.as_str()))
+    }
+}
+
+impl Observations {
+    fn record(
+        &mut self, names: &mut BTreeMap<String, u32>, agent_id: &str, prior: WorkstackRecord,
+        seconds: u32, studied: bool, searched: bool,
+    ) {
+        self.requests += 1;
+        self.linked_studies += u32::from(studied);
+        self.historical_searches += u32::from(searched);
+        if !(1..=9).contains(&prior.agents_asked.len()) || prior.ask_refs.len() != prior.agents_asked.len()
+            || prior.agents_asked.iter().any(|asked| asked == agent_id)
+        {
+            return;
+        }
+        let mut order = Vec::with_capacity(prior.agents_asked.len() + 1);
+        order.push(1);
+        for asked in prior.agents_asked {
+            let next = names.len() as u32 + 2;
+            order.push(*names.entry(asked).or_insert(next));
+        }
+        if let Some(sequence) = self.sequences.iter_mut().find(|s| s.anonymous_order == order) {
+            sequence.uses += 1;
+            sequence.latest_age_seconds = sequence.latest_age_seconds.min(seconds);
+            sequence.linked_studies += u32::from(studied);
+            sequence.historical_searches += u32::from(searched);
+        } else {
+            self.sequences.push(Sequence {
+                anonymous_order: order, uses: 1, latest_age_seconds: seconds,
+                linked_studies: studied.into(), historical_searches: searched.into(),
+            });
+        }
+    }
+
+    fn finish(mut self) -> Option<Self> {
+        self.sequences.retain(|s| s.uses >= MIN_USES);
+        (self.requests > 0).then_some(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: i64 = 200_000_000;
+
+    fn read_request(id: u32, age_ms: i64) -> WorkstackRecord {
+        let budget = RunBudget {
+            max_context_bytes: 4096, reserved_output_bytes: 512, reserved_tool_bytes: 512,
+            max_output_tokens: 128, max_cost_microunits: 1, max_tool_calls: 1,
+            max_transitions: 4, deadline_unix_ms: NOW + 60_000,
+        };
+        let request: WorkstackRecord = serde_json::from_value(json!({
+            "workstack_id":format!("workstack:{id}"), "root_id":format!("root:{id}"),
+            "requestor_principal_id":"reader", "requestor_session_id":"session-a",
+            "lead_agent_id":"builder", "budget":budget, "revision":1,
+            "created_at_unix_ms":NOW-age_ms-1, "updated_at_unix_ms":NOW-age_ms,
+            "lifecycle":if id == 0 { "led" } else { "satisfied" },
+            "intent":{
+                "goal":"Find the owner", "desired_output_contract":{"type":"object"},
+                "success_evidence":["cognitive.code_search"], "project_id":"project",
+                "resources":["/project/src"], "read_only":true, "constraints":[],
+                "dependencies":[], "budget":budget, "source_refs":[]
+            }
+        })).unwrap();
+        request.validate().unwrap();
+        request
+    }
+
+    #[test]
+    fn expired_or_other_owner_read_cannot_supply_current_evidence() {
+        let current = read_request(0, 0);
+        let mut prior = read_request(1, 86_400_000);
+        let mut roots = BTreeSet::new();
+        assert_eq!(observation_age(&mut prior, &current, NOW, &mut roots), None);
+        prior.updated_at_unix_ms += 1;
+        prior.requestor_principal_id = "other-reader".into();
+        assert_eq!(observation_age(&mut prior, &current, NOW, &mut roots), None);
+        prior.requestor_principal_id = current.requestor_principal_id.clone();
+        prior.requestor_session_id = "session-b".into();
+        assert_eq!(observation_age(&mut prior, &current, NOW, &mut roots), None);
+        prior.requestor_session_id = current.requestor_session_id.clone();
+        assert_eq!(observation_age(&mut prior, &current, NOW, &mut roots), Some(86_399));
+    }
+
+    #[test]
+    fn sequence_needs_three_distinct_satisfied_roots_in_one_day() {
+        let current = read_request(0, 0);
+        for (last_age, expected) in [(86_400_000, false), (86_399_999, true)] {
+            let mut sample = Observations::default();
+            let mut roots = BTreeSet::new();
+            let mut names = BTreeMap::new();
+            for (id, age) in [(1, 1_000), (2, 2_000), (2, 2_000), (3, last_age)] {
+                let mut prior = read_request(id, age);
+                prior.agents_asked.push("reviewer".into());
+                prior.ask_refs.push(format!("message:reviewer:{id}"));
+                if let Some(seconds) = observation_age(&mut prior, &current, NOW, &mut roots) {
+                    sample.record(&mut names, current.lead_agent_id.as_ref().unwrap(), prior, seconds, false, false);
+                }
+            }
+            let sample = sample.finish().unwrap();
+            if !expected {
+                assert!(sample.sequences.is_empty());
+                continue;
+            }
+            let [sequence] = sample.sequences.as_slice() else { panic!("expected one repeated ask order") };
+            assert_eq!(sequence.uses, 3);
+            assert_eq!(sequence.anonymous_order, [1, 2]);
+            assert_eq!(sequence.latest_age_seconds, 1);
+
+            let mut facts = FactsBuilder::new(NOW, &current.budget, 1);
+            facts.offer_sequence(sequence.anonymous_order.len() as u32, sequence.uses,
+                sequence.latest_age_seconds, sequence.linked_studies, sequence.historical_searches).unwrap();
+            let finish = step::StepAction {
+                kind: AgentActionKind::Finish, evidence_mask: 1, ..Default::default()
+            };
+            assert!(matches!(step::validate_answer(
+                &StepState::default().encode().unwrap(), &step::encode_actions(&[finish]).unwrap(),
+                &facts.finish(), &HostStepPolicy::default(),
+            ), Err(step::StepError::FinishWithoutEvidence)));
+        }
     }
 }
