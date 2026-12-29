@@ -24,7 +24,7 @@ pub(super) async fn context(
     if canvas {
         text.push_str("You can design and render a validated interface in chat, including composing missing pieces. Only present actions supported by the canvas and its actual bindings. ");
     }
-    text.push_str("For a tool list, use find_methods with query * now, not cached shortcuts or other indexes. Give the discoverable total by group and exact tool names with short purposes. Label partial pages; follow next_query or filter by plugin, query an exact name for its schema, use call_method for invocation. Don't probe connections. Tool names are not navigation, permissions or proof of execution. ");
+    text.push_str("For a tool list, use find_methods with query * now, not cached shortcuts or partial list_tools indexes. Give the discoverable total by group and exact tool names with short purposes. Label partial pages; follow next_query or filter by plugin, query an exact name for its schema, use call_method for invocation. If discovery fails, say the scope is unknown. Don't probe connections. Tool names are not navigation, permissions or proof of execution. ");
     // The target resolver verified this exact alias/requester pair. In particular
     // a Developer inference profile shares the member's original MCP bundle.
     let Ok(grants) = ctx.runtime.current_grants(actor).await else { return text };
