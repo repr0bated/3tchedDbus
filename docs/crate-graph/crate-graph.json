@@ -905,7 +905,7 @@
       "label": "crate",
       "props": {
         "path": "crates/op-grpc-bridge",
-        "tree": "5a0c04b929b722ec4457a529f33f799f3b182cdb",
+        "tree": "5675d267d603dabc34a76039109523822c967f30",
         "description": "Bidirectional D-Bus <-> gRPC bridge with event chain integration",
         "bins": [
           "op-grpc-bridge",
@@ -920,7 +920,7 @@
         ],
         "has_lib": true,
         "rs_files": 358,
-        "loc": 222460,
+        "loc": 222483,
         "tests": 1154,
         "unsafe_refs": 340,
         "todo": 146,
@@ -1172,7 +1172,7 @@
       "label": "crate",
       "props": {
         "path": "crates/op-plugins",
-        "tree": "dc475f0d1c23d64e3418654e76cf9a64179768b3",
+        "tree": "898ba9544c83f3f5a887c3f6ab28b3cb12969a4d",
         "description": "Plugin system with state management, domain plugins, and snowball footprints",
         "bins": [
           "op-guest-backend",
@@ -1181,7 +1181,7 @@
         ],
         "has_lib": true,
         "rs_files": 193,
-        "loc": 221181,
+        "loc": 217367,
         "tests": 662,
         "unsafe_refs": 25,
         "todo": 1,
@@ -2610,11 +2610,11 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-29T04:42:24Z",
-        "commit": "5e6f24f637c1f14f01557be0ac09c4916426d269",
-        "worktree_dirty": false,
-        "crates_tree": "86e8d1cd472c7c2cf5ded9744c45cef6db50972e",
-        "runit_tree": "cf25bdcf271a700511df8158e9412c5ee1f3c54c",
+        "generated_at": "2026-12-29T04:48:01Z",
+        "commit": "ef8ba9dffa88a2881b2d6361c8251b2542eee77b",
+        "worktree_dirty": true,
+        "crates_tree": "d083a33fd522b1b6d245306515123fbb729c0fd2",
+        "runit_tree": "eca9192116af6bca081c03d7c2ecfab525b659eb",
         "generator": "scripts/crate-graph.sh",
         "relations": [
           "graph_node",
@@ -7434,7 +7434,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 3055
+        "loc": 3078
       }
     },
     {
@@ -11979,7 +11979,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 1600
+        "loc": 1595
       }
     },
     {
@@ -12105,7 +12105,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 9676
+        "loc": 5919
       }
     },
     {
@@ -13419,7 +13419,7 @@
       "props": {
         "crate": "op-plugins",
         "kind": "src",
-        "loc": 1855
+        "loc": 1803
       }
     },
     {

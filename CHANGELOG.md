@@ -183,6 +183,9 @@ Added by itself after each commit. The sections above do not cover these yet.
 
 **Fixed**
 
+- Match retired agent manager filenames literally (release) `ef8ba9df` *dev only*
+- Remove stray markers from agent contract declarations (bridge) `eb383a26` *dev only*
+- Pin scoped agent inventory and catalog request projections (seal) `61c10063` *dev only*
 - Enforce episode requester scope before reads and error readback (chat) `0db14f6c` *dev only*
 - Bind episode embeddings to the current control-plane caller (chat) `978e7c63` *dev only*
 - Keep native canvas composition with the creator (chat) `e9e33c56` *dev only*
@@ -217,8 +220,8 @@ Added by itself after each commit. The sections above do not cover these yet.
 ## Live, and only on dev
 
 Work is committed to the `dev` branch first and goes live with the next release.
-This page was last brought up to date at `5e6f24f6` (December 28, 2026 at 11:40 PM Eastern).
-The release running then was built from `31afe1c8`: 493 of the 531 changes on this page are in it, and 38 are only on `dev`.
+This page was last brought up to date at `ef8ba9df` (December 28, 2026 at 11:45 PM Eastern).
+The release running then was built from `31afe1c8`: 493 of the 534 changes on this page are in it, and 41 are only on `dev`.
 
 Only on `dev`:
 
@@ -234,6 +237,9 @@ Only on `dev`:
 
 **Fixed**
 
+- Match retired agent manager filenames literally (release) `ef8ba9df` *dev only*
+- Remove stray markers from agent contract declarations (bridge) `eb383a26` *dev only*
+- Pin scoped agent inventory and catalog request projections (seal) `61c10063` *dev only*
 - Enforce episode requester scope before reads and error readback (chat) `0db14f6c` *dev only*
 - Bind episode embeddings to the current control-plane caller (chat) `978e7c63` *dev only*
 - Keep native canvas composition with the creator (chat) `e9e33c56` *dev only*
@@ -271,7 +277,7 @@ Only on `dev`:
 
 ## Every change, newest day first
 
-The 531 changes since the hackathon opened, in the words of their commits.
+The 534 changes since the hackathon opened, in the words of their commits.
 
 ### December 28
 
@@ -308,6 +314,9 @@ The 531 changes since the hackathon opened, in the words of their commits.
 
 **Fixed**
 
+- Match retired agent manager filenames literally (release) `ef8ba9df` *dev only*
+- Remove stray markers from agent contract declarations (bridge) `eb383a26` *dev only*
+- Pin scoped agent inventory and catalog request projections (seal) `61c10063` *dev only*
 - Enforce episode requester scope before reads and error readback (chat) `0db14f6c` *dev only*
 - Bind episode embeddings to the current control-plane caller (chat) `978e7c63` *dev only*
 - Keep native canvas composition with the creator (chat) `e9e33c56` *dev only*
