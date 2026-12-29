@@ -336,7 +336,7 @@ inventory::submit! {
 inventory::submit! {
     op_blob::field_context::PluginFieldContexts {
         plugin_id: "chat_sdk",
-        contract_sha256: "31741581111d55437851e9af252e64d884081fa85c6c6fa8163505f6803a53e2",
+        contract_sha256: "db2dddde20cfffacd6f6c5d488436622186dfc241bf6dd54ab64d75a1e287cf8",
         annotations_json: r####"{"version":2,"runs":[{"model":"jev-1.16.0","questions_sha256":"ccbfe5b0f3852cf895b03e49d8f616019e7b471535a6ecde2ba77def254c27a3","date":"2026-12-28"}],"categories":["enumerations_sets_choice","identifiers_references","text_markup_structured_content","ui_presentation_expressions","observability_audit_governance","financial_commerce","temporal_date_time","quantities","devops_cloud_sre","ai_search_analytics","coding_vcs_software_architecture","networking_infrastructure_systems","geospatial_physical_measurement","media_files_assets","contact_identity"],"types":["enum","uri","display_text","element_id","css_unit","percentage","date","limit","structured_doc","explanation","count","record_ref","html","code","priority","rich_text","markdown","typography","feature_flag","name","uuid","timestamp","image","chain_link","method_ref","model_ref","prompt","digest"],"restricted_reasons":["personal","recorded_content"],"labels":[
 {"run":0,"secret":["unresolved",130,"contents"],"personal":["unresolved",210,"contents"],"restricted":"unresolved","targets":["method_input:Actions#/methods/Actions/args"]},
 {"run":0,"secret":["no",40,"schema"],"personal":["no",60,"schema"],"restricted":"no","targets":["method_input:Actions#/methods/Actions/args/additionalProperties"]},

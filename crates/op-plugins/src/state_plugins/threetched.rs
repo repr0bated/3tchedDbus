@@ -1918,7 +1918,7 @@ esac
 inventory::submit! {
     op_blob::field_context::PluginFieldContexts {
         plugin_id: "threetched",
-        contract_sha256: "46f9f2e31c48b72452844e77b811f8fba8cb776290b59cce09d0db3d02f58cb3",
+        contract_sha256: "84c847497c920233bb59f892f15ec77f8f871e30713712af3076776643610e5c",
         annotations_json: r####"{"version":2,"runs":[{"model":"jev-1.16.0","questions_sha256":"ccbfe5b0f3852cf895b03e49d8f616019e7b471535a6ecde2ba77def254c27a3","date":"2026-12-28"}],"categories":["ai_search_analytics","enumerations_sets_choice","identifiers_references","networking_infrastructure_systems","devops_cloud_sre","observability_audit_governance","quantities","temporal_date_time","text_markup_structured_content","geospatial_physical_measurement","compliance_privacy_grc","contact_identity","media_files_assets","security_secrets_cryptography","ui_presentation_expressions","coding_vcs_software_architecture"],"types":["enum","record_ref","model_ref","file_path","log_level","count","duration","agent_ref","prompt","measurement","feature_flag","name","secret_token","command","display_text","config_key","query","explanation","timezone","schedule","hostname","port","trace_context","otp","cursor","session_ref","plugin_ref","log_message","spdx_license","version","schema_ref","http_status","digest","structured_doc"],"restricted_reasons":["recorded_content","personal","secret","network"],"labels":[
 {"run":0,"secret":["no",50,"contents"],"personal":["no",120,"contents"],"restricted":"no","targets":["method_input:PickerModels#/methods/PickerModels/args"]},
 {"run":0,"secret":["no",20,"schema"],"personal":["no",40,"schema"],"restricted":"no","targets":["method_input:PickerModels#/methods/PickerModels/args/additionalProperties"]},

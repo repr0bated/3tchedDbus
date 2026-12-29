@@ -805,6 +805,8 @@ impl PersistentCore {
             "8ccd21d33e371facf7c569139f6b5e9722cc68a7fbf1817b89c80bf99679656f";
         const CHAT_SDK_SHARED_LINK_CONTRACT: &str =
             "31741581111d55437851e9af252e64d884081fa85c6c6fa8163505f6803a53e2";
+        const CHAT_SDK_OPT_IN_SEARCH_CONTRACT: &str =
+            "db2dddde20cfffacd6f6c5d488436622186dfc241bf6dd54ab64d75a1e287cf8";
         const DELEGATION_OPERATIONS_CONTRACT: &str =
             "2752cc8688786011773cafa1e1d799a209bed8afc1b562f3a05fe4b89a8d7013";
         const DELEGATION_PROVIDERS_CONTRACT: &str =
@@ -828,6 +830,9 @@ impl PersistentCore {
         // The CMS picker entries merged; only discovery metadata changed.
         const THREETCHED_CMS_CONTRACT: &str =
             "a7b196d8d7a035095e10ae355e0b54fc8212199a02ab2e737e384c8d9169a245";
+        // The tools canvas now describes actor-scoped discovery only.
+        const THREETCHED_DISCOVERY_CONTRACT: &str =
+            "84c847497c920233bb59f892f15ec77f8f871e30713712af3076776643610e5c";
         // Splitting component reconciliation from workstack control changes
         // method authority, not the stored agents state.
         const AGENTS_CONTROL_CONTRACT: &str =
@@ -860,12 +865,13 @@ impl PersistentCore {
                 "e7526afac563845a5ac7889d2b8bedc57984d57602114972f69b3c0bba0a5597",
             )),
             ("chat_sdk", CHAT_SDK_THREAD_CONTRACT | CHAT_SDK_CANVAS_CONTRACT
-                | CHAT_SDK_SHARED_LINK_CONTRACT) => Some((
+                | CHAT_SDK_SHARED_LINK_CONTRACT | CHAT_SDK_OPT_IN_SEARCH_CONTRACT) => Some((
                 "28454bad785692b5975ecb96bf83f0f27e74ad44605dca57e302af8656945474",
                 "7b045c3684f30965dadfc32bccc9fb9caf3afe4eaa5e5259c474497f09233893",
             )),
             ("threetched", THREETCHED_CHAT_CONTRACT | THREETCHED_GRANTS_CONTRACT
-                | THREETCHED_CANVAS_CONTRACT | THREETCHED_CMS_CONTRACT) => Some((
+                | THREETCHED_CANVAS_CONTRACT | THREETCHED_CMS_CONTRACT
+                | THREETCHED_DISCOVERY_CONTRACT) => Some((
                 "26571ff0794886d439c6db3459796334265b812b02effaaff41ed6f60e968a07",
                 "929b098b45ca23bebb7352cd8a19e884096adccef643f605a42d84855448c12d",
             )),
@@ -912,17 +918,23 @@ impl PersistentCore {
                 || (persisted_projection
                     && plugin_id == "threetched"
                     && matches!(contract.as_str(), THREETCHED_GRANTS_CONTRACT
-                        | THREETCHED_CANVAS_CONTRACT | THREETCHED_CMS_CONTRACT)
+                        | THREETCHED_CANVAS_CONTRACT | THREETCHED_CMS_CONTRACT
+                        | THREETCHED_DISCOVERY_CONTRACT)
                     && matches!(expected, THREETCHED_CHAT_BLOB | THREETCHED_CHAT_CONTRACT))
                 || (persisted_projection
                     && plugin_id == "chat_sdk"
-                    && matches!(contract.as_str(), CHAT_SDK_CANVAS_CONTRACT | CHAT_SDK_SHARED_LINK_CONTRACT)
+                    && matches!(contract.as_str(), CHAT_SDK_CANVAS_CONTRACT
+                        | CHAT_SDK_SHARED_LINK_CONTRACT | CHAT_SDK_OPT_IN_SEARCH_CONTRACT)
                     && matches!(expected, CHAT_SDK_THREAD_CONTRACT
                         | "4746c8b3394a649658e0df8e790c0f358d6e2c963c634283dc28062df2b2c072"))
                 || (persisted_projection
                     && plugin_id == "chat_sdk"
-                    && contract == CHAT_SDK_SHARED_LINK_CONTRACT
+                    && matches!(contract.as_str(), CHAT_SDK_SHARED_LINK_CONTRACT | CHAT_SDK_OPT_IN_SEARCH_CONTRACT)
                     && matches!(expected, CHAT_SDK_CANVAS_CONTRACT | CHAT_SDK_CANVAS_BLOB))
+                || (persisted_projection
+                    && plugin_id == "chat_sdk"
+                    && contract == CHAT_SDK_OPT_IN_SEARCH_CONTRACT
+                    && expected == CHAT_SDK_SHARED_LINK_CONTRACT)
                 || (persisted_projection
                     && plugin_id == "execution_delegation"
                     && contract == DELEGATION_ROLES_CONTRACT
@@ -947,7 +959,13 @@ impl PersistentCore {
                         | "4e3843c873a5567904e8a05a8f560d59b256774f5756f565ff4f0100ac9d3c87"))
                 || (persisted_projection
                     && plugin_id == "threetched"
-                    && contract == THREETCHED_CMS_CONTRACT
+                    && contract == THREETCHED_DISCOVERY_CONTRACT
+                    && matches!(expected, THREETCHED_CMS_CONTRACT
+                        | "46f9f2e31c48b72452844e77b811f8fba8cb776290b59cce09d0db3d02f58cb3"
+                        | "2b59f6d548d70c6ed59ba9db9bf1b9fc0b234e668e7580ec67e075c110cc0a42"))
+                || (persisted_projection
+                    && plugin_id == "threetched"
+                    && matches!(contract.as_str(), THREETCHED_CMS_CONTRACT | THREETCHED_DISCOVERY_CONTRACT)
                     && matches!(expected, THREETCHED_CANVAS_CONTRACT
                         | "b4818e544ba0ec6a37d0480492ec6de5f57177904d9810d7ad2fa6fd484e963b"
                         | THREETCHED_GRANTS_CONTRACT
