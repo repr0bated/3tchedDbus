@@ -68,16 +68,34 @@ impl CognitiveServer {
     /// that disappear at restart.  The process may still start and serve
     /// non-cognitive plugins because initialization is lazy at the call site.
     pub async fn new_durable(db_path: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::new_durable_with_context(
+            db_path, Arc::new(ContextAwarenessEngine::new(ContextAwarenessConfig::default())),
+        ).await
+    }
+
+    /// The bridge has a live awareness engine before its first durable-store
+    /// read. A scoped suggestion must not open a database or vector client.
+    pub async fn new_durable_with_context(
+        db_path: &str, context_engine: Arc<ContextAwarenessEngine>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         if db_path.is_empty() || db_path == ":memory:" || db_path == "memory" {
             return Err("a durable CognitiveServer requires a persistent Cozo path".into());
         }
         let cozo_shuttle = Arc::new(CozoGraphShuttle::new_persistent(PathBuf::from(db_path))?);
-        Self::new_with_shuttle(cozo_shuttle).await
+        Self::initialize(cozo_shuttle, context_engine).await
     }
 
     /// Create a Cognitive server with a pre-configured CozoGraphShuttle.
     pub async fn new_with_shuttle(
         cozo_shuttle: Arc<CozoGraphShuttle>,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        Self::initialize(
+            cozo_shuttle, Arc::new(ContextAwarenessEngine::new(ContextAwarenessConfig::default())),
+        ).await
+    }
+
+    async fn initialize(
+        cozo_shuttle: Arc<CozoGraphShuttle>, context_engine: Arc<ContextAwarenessEngine>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let memory_store = Arc::new(CognitiveMemoryStore::new(cozo_shuttle.clone()).await?);
 
@@ -125,28 +143,16 @@ impl CognitiveServer {
             }
         };
 
-        // Context-awareness engine drives session signals and proactive pushes.
-        let rag_collection = default_collection_from_env();
-        let context_engine = Arc::new(ContextAwarenessEngine::new(
-            ContextAwarenessConfig {
-                rag_collection: rag_collection.clone(),
-                ..Default::default()
-            },
-            memory_store.clone(),
-            rag_pipeline.clone(),
-        ));
-
         if let Some(rag) = &rag_pipeline {
             let n = register_code_tools(
                 &tool_registry,
                 rag.clone(),
                 context_engine.clone(),
-                rag_collection,
+                default_collection_from_env(),
             )
             .await?;
             tracing::info!(registered = n, "Registered code-context tools");
         }
-        context_engine.clone().start_monitoring();
 
         Ok(Self {
             memory_store,

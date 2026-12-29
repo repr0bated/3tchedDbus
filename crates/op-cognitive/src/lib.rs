@@ -46,7 +46,7 @@ pub use chain_vectors::ChainVectorIndex;
 pub use code_tools::register_code_tools;
 pub use cognitive_tools::CognitiveToolRegistry;
 pub use context_awareness::{
-    ActivityEvent as ContextActivityEvent, ActivityType, ContextAwarenessConfig,
+    ActivityType, ContextAwarenessConfig,
     ContextAwarenessEngine, KnowledgeContent, KnowledgePush, PushTrigger,
 };
 pub use cozo_shuttle::{CozoGraphShuttle, PolicyVerdict};

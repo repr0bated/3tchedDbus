@@ -1,76 +1,12 @@
-//! Context Awareness & Proactive Knowledge Pushing
-//!
-//! Monitors session activity, detects context changes, and proactively pushes
-//! relevant knowledge to connected clients via SSE notifications.
-//!
-//! ## Architecture
-//!
-//! ```text
-//! ┌─────────────────────────────────────────────────────────────────────┐
-//! │                    Session Activity Stream                           │
-//! │  (tool calls, queries, context switches, idle patterns)            │
-//! └──────────────────────────┬────────────────────────────────────────┘
-//!                            │
-//!                            ▼
-//! ┌─────────────────────────────────────────────────────────────────────┐
-//! │                   Context Monitor (Background Task)                │
-//! │  • Tracks active sessions and their states                          │
-//! │  • Detects patterns (new topics, stuck sessions, context gaps)     │
-//! │  • Maintains sliding window of recent activity                      │
-//! └──────────────────────────┬────────────────────────────────────────┘
-//!                            │
-//!                            ▼
-//! ┌─────────────────────────────────────────────────────────────────────┐
-//! │                 Knowledge Trigger Engine                           │
-//! │  • Evaluates context against trigger rules                            │
-//! │  • Scores knowledge relevance                                         │
-//! │  • Rate-limits pushes to avoid spam                                   │
-//! └──────────────────────────┬────────────────────────────────────────┘
-//!                            │
-//!                            ▼
-//! ┌─────────────────────────────────────────────────────────────────────┐
-//! │                    RAG Retriever                                     │
-//! │  • Semantic search based on context                                   │
-//! │  • Hybrid: recent activity + predicted needs                        │
-//! │  • Filters already-known information                                  │
-//! └──────────────────────────┬────────────────────────────────────────┘
-//!                            │
-//!                            ▼
-//! ┌─────────────────────────────────────────────────────────────────────┐
-//! │                SSE Push Notifications (Proactive)                  │
-//! │  notification: {                                                     │
-//! │    type: "knowledge_push",                                           │
-//! │    trigger: "new_topic_detected",                                    │
-//! │    relevance_score: 0.92,                                            │
-//! │    content: { ... },                                                 │
-//! │    suggested_action: "review_architecture_docs"                     │
-//! │  }                                                                   │
-//! └─────────────────────────────────────────────────────────────────────┘
-//! ```
-//!
-//! ## Trigger Types
-//!
-//! - `new_topic_detected` - User started working on a new domain/area
-//! - `stuck_session` - Repeated similar queries or errors detected
-//! - `context_gap` - Query seems incomplete or missing prerequisite knowledge
-//! - `pattern_match` - Usage pattern suggests need for specific resource
-//! - `session_milestone` - Nth query in session, suggest review/summary
-//! - `idle_recovery` - User returned after idle, refresh context
+//! Session activity informs suggestions; it never grants a right to search.
+//! Only the verified caller's current Search result can supply a suggestion.
 
-use crate::memory_store::{CognitiveMemoryStore, EntryQuery};
-use crate::rag_pipeline::{
-    RagPipeline, RetrievalMode, RetrievalProfile, default_collection_from_env,
-    with_retrieval_deadline,
-};
-use anyhow::{Context as AnyhowContext, Result};
 use dashmap::DashMap;
-use op_plugins::state_plugins::project::namespace_prefix_for_session;
+use op_plugins::state_plugins::cognitive::{SearchOutput, SearchSource, SearchSourceState};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use std::sync::Arc;
 use std::time::Instant;
-use tokio::sync::{RwLock, broadcast, mpsc};
-use tracing::{info, trace, warn};
+use tokio::sync::RwLock;
 
 /// Maximum activity window to keep per session
 const ACTIVITY_WINDOW_SIZE: usize = 50;
@@ -261,6 +197,8 @@ struct SessionContextState {
     query_hashes: VecDeque<u64>,
     /// Push suppression flags
     suppressed_triggers: Vec<PushTrigger>,
+    last_search: Option<(String, SearchSource, u64)>,
+    recent_pushes: VecDeque<Instant>,
 }
 
 impl SessionContextState {
@@ -274,6 +212,8 @@ impl SessionContextState {
             recent_error_count: 0,
             query_hashes: VecDeque::with_capacity(10),
             suppressed_triggers: Vec::new(),
+            last_search: None,
+            recent_pushes: VecDeque::new(),
         }
     }
 
@@ -301,10 +241,16 @@ impl SessionContextState {
             self.current_topics.truncate(5);
         }
 
+        if activity_type == ActivityType::Query {
+            self.query_hashes.push_back(Self::compute_hash(&content));
+            while self.query_hashes.len() > 10 {
+                self.query_hashes.pop_front();
+            }
+        }
         let activity = SessionActivity {
             timestamp: Instant::now(),
             activity_type,
-            content: content.clone(),
+            content,
             metadata,
         };
 
@@ -319,14 +265,6 @@ impl SessionContextState {
             }
         }
 
-        // Track query hashes for stuck detection
-        if activity_type == ActivityType::Query {
-            let hash = Self::compute_hash(&content);
-            self.query_hashes.push_back(hash);
-            while self.query_hashes.len() > 10 {
-                self.query_hashes.pop_front();
-            }
-        }
     }
 
     fn compute_hash(content: &str) -> u64 {
@@ -350,7 +288,9 @@ impl SessionContextState {
     }
 
     fn record_push(&mut self) {
-        self.last_push = Some(Instant::now());
+        let now = Instant::now();
+        self.last_push = Some(now);
+        self.recent_pushes.push_back(now);
     }
 
     /// Detect if session appears stuck (similar repeated queries)
@@ -390,8 +330,6 @@ pub struct ContextAwarenessConfig {
     pub idle_threshold_secs: u64,
     /// Maximum pushes per session per hour
     pub max_pushes_per_hour: u32,
-    /// Qdrant collection used for code/repomix RAG retrieval
-    pub rag_collection: String,
 }
 
 impl Default for ContextAwarenessConfig {
@@ -403,7 +341,6 @@ impl Default for ContextAwarenessConfig {
             push_rate_limit_secs: MIN_PUSH_INTERVAL_SECS,
             idle_threshold_secs: IDLE_REFRESH_THRESHOLD_SECS,
             max_pushes_per_hour: 20,
-            rag_collection: default_collection_from_env(),
         }
     }
 }
@@ -412,67 +349,12 @@ impl Default for ContextAwarenessConfig {
 pub struct ContextAwarenessEngine {
     config: ContextAwarenessConfig,
     /// Session context states
-    session_states: Arc<DashMap<String, RwLock<SessionContextState>>>,
-    /// Memory store for context retrieval
-    memory_store: Arc<CognitiveMemoryStore>,
-    /// RAG pipeline for semantic search
-    rag_pipeline: Option<Arc<RagPipeline>>,
-    /// Broadcast channel for knowledge pushes
-    push_tx: broadcast::Sender<KnowledgePush>,
-    /// Activity event receiver
-    activity_rx: Arc<RwLock<mpsc::Receiver<ActivityEvent>>>,
-    /// Activity event sender (cloneable)
-    activity_tx: mpsc::Sender<ActivityEvent>,
-}
-
-/// Activity event for the engine to process
-#[derive(Debug, Clone)]
-pub struct ActivityEvent {
-    pub session_id: String,
-    pub activity_type: ActivityType,
-    pub content: String,
-    pub metadata: serde_json::Value,
-}
-
-/// Result of trigger evaluation
-#[derive(Debug)]
-struct TriggerEvaluation {
-    should_push: bool,
-    trigger: Option<PushTrigger>,
-    trigger_reason: String,
-    relevance_score: f32,
-    context_query: String,
+    session_states: DashMap<String, RwLock<SessionContextState>>,
 }
 
 impl ContextAwarenessEngine {
-    /// Create new context awareness engine
-    pub fn new(
-        config: ContextAwarenessConfig,
-        memory_store: Arc<CognitiveMemoryStore>,
-        rag_pipeline: Option<Arc<RagPipeline>>,
-    ) -> Self {
-        let (push_tx, _push_rx) = broadcast::channel(100);
-        let (activity_tx, activity_rx) = mpsc::channel(1000);
-
-        Self {
-            config,
-            session_states: Arc::new(DashMap::new()),
-            memory_store,
-            rag_pipeline,
-            push_tx,
-            activity_rx: Arc::new(RwLock::new(activity_rx)),
-            activity_tx,
-        }
-    }
-
-    /// Get a sender for activity events
-    pub fn activity_sender(&self) -> mpsc::Sender<ActivityEvent> {
-        self.activity_tx.clone()
-    }
-
-    /// Subscribe to knowledge pushes
-    pub fn subscribe_pushes(&self) -> broadcast::Receiver<KnowledgePush> {
-        self.push_tx.subscribe()
+    pub fn new(config: ContextAwarenessConfig) -> Self {
+        Self { config, session_states: Default::default() }
     }
 
     /// Record activity for context tracking
@@ -490,20 +372,7 @@ impl ContextAwarenessEngine {
             .or_insert_with(|| RwLock::new(SessionContextState::new(session_id.to_string())));
 
         // Record in session state
-        state
-            .write()
-            .await
-            .record_activity(activity_type, content.clone(), metadata.clone());
-
-        // Send to processing channel
-        let event = ActivityEvent {
-            session_id: session_id.to_string(),
-            activity_type,
-            content,
-            metadata,
-        };
-
-        let _ = self.activity_tx.send(event).await;
+        state.write().await.record_activity(activity_type, content, metadata);
     }
 
     /// Snapshot the awareness signals for a session (async, never blocks).
@@ -523,454 +392,53 @@ impl ContextAwarenessEngine {
         }))
     }
 
-    /// Process context only when activity arrives; idle sessions cause no work.
-    pub fn start_monitoring(self: Arc<Self>) {
-        tokio::spawn(async move {
-            info!("Context awareness monitoring started");
-            loop {
-                let event = { self.activity_rx.write().await.recv().await };
-                let Some(event) = event else { break };
-                self.process_activity_event(event).await;
-            }
-        });
-    }
-
-    async fn process_activity_event(&self, event: ActivityEvent) {
-        trace!(
-            session_id = %event.session_id,
-            activity_type = ?event.activity_type,
-            "Processing activity event"
-        );
-
-        if event.activity_type == ActivityType::Error {
-            let should_assist = match self.session_states.get(&event.session_id) {
-                Some(entry) => {
-                    let state = entry.read().await;
-                    state.can_push() && !state.is_suppressed(PushTrigger::ErrorAssistance)
-                }
-                _ => false,
-            };
-            if should_assist && let Err(e) = self.evaluate_error_assistance(&event.session_id).await
-            {
-                warn!(error = %e, "Error assistance evaluation failed");
-            }
-        }
-        if self.config.proactive_enabled {
-            self.evaluate_session_by_id(&event.session_id).await;
-        }
-    }
-
-    async fn evaluate_session_by_id(&self, session_id: &str) {
-        let evaluation = match self.session_states.get(session_id) {
-            Some(entry) => {
-                let state = entry.read().await;
-                if !state.can_push() {
-                    return;
-                }
-                self.evaluate_session(&state).await
-            }
-            _ => {
-                return;
-            }
-        };
-
-        if evaluation.should_push
-            && evaluation.relevance_score >= self.config.min_relevance_score
-            && let Some(trigger) = evaluation.trigger
-            && let Err(e) = self
-                .generate_and_push(
-                    session_id,
-                    trigger,
-                    evaluation.trigger_reason,
-                    evaluation.relevance_score,
-                    evaluation.context_query,
-                )
-                .await
+    /// The bridge checks consent, caller, turn, source and completed receipt.
+    /// Return only an index into that result; neither query nor text is
+    /// retained here or broadcast to other subscribers.
+    pub async fn suggestion(
+        &self, session_id: &str, partition: &str, query: &str,
+        source: SearchSource, result: &SearchOutput,
+    ) -> Option<u8> {
+        if !self.config.proactive_enabled || query.trim().is_empty() || result.search_id.is_empty()
+            || !result.looked_in.iter().any(|r| r.source == source && r.state == SearchSourceState::Answered)
         {
-            warn!(error = %e, %session_id, "Failed to generate knowledge push");
+            return None;
         }
-    }
-
-    async fn evaluate_session(&self, state: &SessionContextState) -> TriggerEvaluation {
-        // Check for stuck session
-        if state.is_stuck() && !state.is_suppressed(PushTrigger::StuckSession) {
-            return TriggerEvaluation {
-                should_push: true,
-                trigger: Some(PushTrigger::StuckSession),
-                trigger_reason: "Session appears stuck with repeated similar queries".to_string(),
-                relevance_score: 0.9,
-                context_query: self.build_context_query(state),
-            };
-        }
-
-        // Check for high error rate
-        if state.recent_error_count >= 3 && !state.is_suppressed(PushTrigger::ErrorAssistance) {
-            return TriggerEvaluation {
-                should_push: true,
-                trigger: Some(PushTrigger::ErrorAssistance),
-                trigger_reason: format!(
-                    "Multiple recent errors detected ({}",
-                    state.recent_error_count
-                ),
-                relevance_score: 0.95,
-                context_query: self.build_context_query(state),
-            };
-        }
-
-        // Check for idle recovery
-        if state.is_idle() && !state.is_suppressed(PushTrigger::IdleRecovery) {
-            // Check if there's a return from idle activity
-            let has_return = state.activity_window.iter().any(|a| {
-                a.activity_type == ActivityType::ReturnFromIdle
-                    && a.timestamp.elapsed().as_secs() < 60
-            });
-
-            if has_return {
-                return TriggerEvaluation {
-                    should_push: true,
-                    trigger: Some(PushTrigger::IdleRecovery),
-                    trigger_reason: "User returned after idle period, refreshing context"
-                        .to_string(),
-                    relevance_score: 0.85,
-                    context_query: self.build_context_query(state),
-                };
-            }
-        }
-
-        // Check for new topic (simple heuristic: sudden change in keywords)
-        // This is a simplified version - a real implementation would use NLP
-        let recent_queries: Vec<_> = state
-            .activity_window
-            .iter()
-            .filter(|a| a.activity_type == ActivityType::Query)
-            .rev()
-            .take(5)
-            .map(|a| a.content.clone())
-            .collect();
-
-        if recent_queries.len() >= 2 {
-            let last = recent_queries[0].to_lowercase();
-            let previous = recent_queries[1].to_lowercase();
-
-            // Simple topic change detection
-            let topic_keywords = vec![
-                (
-                    "database",
-                    vec!["postgres", "sqlite", "query", "schema", "table"],
-                ),
-                ("api", vec!["endpoint", "rest", "grpc", "http", "request"]),
-                ("frontend", vec!["react", "component", "ui", "html", "css"]),
-                (
-                    "infrastructure",
-                    vec!["docker", "kubernetes", "deploy", "server"],
-                ),
-                (
-                    "security",
-                    vec!["auth", "encrypt", "token", "vulnerability", "oauth"],
-                ),
-            ];
-
-            for (topic, keywords) in topic_keywords {
-                let last_mentions = keywords.iter().any(|k| last.contains(k));
-                let prev_mentions = keywords.iter().any(|k| previous.contains(k));
-
-                if last_mentions
-                    && !prev_mentions
-                    && !state.is_suppressed(PushTrigger::NewTopicDetected)
-                {
-                    return TriggerEvaluation {
-                        should_push: true,
-                        trigger: Some(PushTrigger::NewTopicDetected),
-                        trigger_reason: format!("Detected new topic area: {}", topic),
-                        relevance_score: 0.88,
-                        context_query: self.build_context_query(state),
-                    };
-                }
-            }
-        }
-
-        // Default: no push
-        TriggerEvaluation {
-            should_push: false,
-            trigger: None,
-            trigger_reason: String::new(),
-            relevance_score: 0.0,
-            context_query: String::new(),
-        }
-    }
-
-    async fn evaluate_error_assistance(&self, session_id: &str) -> Result<()> {
-        let state = self
-            .session_states
-            .get(session_id)
-            .context("Session not found")?;
-
-        let state = state.read().await;
-
-        if !state.can_push() {
-            return Ok(());
-        }
-
-        let context_query = self.build_context_query(&state);
-        drop(state);
-
-        self.generate_and_push(
-            session_id,
-            PushTrigger::ErrorAssistance,
-            "Error pattern detected - offering assistance".to_string(),
-            0.95,
-            context_query,
-        )
-        .await
-    }
-
-    fn build_context_query(&self, state: &SessionContextState) -> String {
-        // Build a query from recent activity for RAG
-        let recent: Vec<_> = state
-            .activity_window
-            .iter()
-            .rev()
-            .take(5)
-            .filter(|a| {
-                a.activity_type == ActivityType::Query || a.activity_type == ActivityType::ToolCall
-            })
-            .map(|a| a.content.clone())
-            .collect();
-
-        recent.join(" ")
-    }
-
-    async fn generate_and_push(
-        &self,
-        session_id: &str,
-        trigger: PushTrigger,
-        trigger_reason: String,
-        relevance_score: f32,
-        context_query: String,
-    ) -> Result<()> {
-        // Retrieve relevant knowledge
-        let content = self
-            .retrieve_relevant_knowledge(session_id, &context_query, &trigger)
-            .await?;
-
-        let push = KnowledgePush {
-            id: uuid::Uuid::new_v4().to_string(),
-            session_id: session_id.to_string(),
-            trigger,
-            trigger_reason,
-            relevance_score,
-            timestamp: chrono::Utc::now(),
-            content,
-            suggested_action: self.suggest_action(&trigger),
-            proactive: true,
-        };
-
-        // Update session state
-        if let Some(state) = self.session_states.get(session_id) {
-            let mut state = state.write().await;
-            state.record_push();
-            state.suppress_trigger(trigger); // Don't push same trigger repeatedly
-        }
-
-        // Broadcast the push
-        let _ = self.push_tx.send(push.clone());
-
-        info!(
-            push_id = %push.id,
-            session_id = %session_id,
-            trigger = %trigger,
-            relevance = relevance_score,
-            "Knowledge push generated"
-        );
-
-        Ok(())
-    }
-
-    fn memory_namespace_for_session(&self, session_id: &str) -> Option<String> {
-        let entry = self.session_states.get(session_id)?;
-        let state = entry.value().try_read().ok()?;
-        let namespace = state
-            .activity_window
-            .back()
-            .and_then(|activity| activity.metadata.get("memory_namespace"))
-            .and_then(serde_json::Value::as_str)
-            .filter(|namespace| {
-                let prefix = namespace_prefix_for_session(session_id);
-                namespace.starts_with(&prefix) && namespace.len() > prefix.len()
-            })
-            .map(str::to_owned);
-        drop(state);
-        drop(entry);
-        namespace
-    }
-
-    async fn retrieve_relevant_knowledge(
-        &self,
-        session_id: &str,
-        query: &str,
-        trigger: &PushTrigger,
-    ) -> Result<KnowledgeContent> {
-        match trigger {
+        let index = result.hits.iter().position(|hit| {
+            hit.source == source && !hit.place.is_empty() && !hit.text.trim().is_empty()
+                && hit.score.is_finite() && hit.score >= self.config.min_relevance_score
+        }).and_then(|index| u8::try_from(index).ok())?;
+        let session = self.session_states.entry(session_id.to_owned())
+            .or_insert_with(|| RwLock::new(SessionContextState::new(session_id.to_owned())));
+        let mut state = session.write().await;
+        let hash = SessionContextState::compute_hash(query.trim());
+        let prior = state.last_search.replace((partition.to_owned(), source, hash));
+        let same_partition = prior.as_ref().is_some_and(|(key, _, _)| key == partition);
+        let trigger = if !same_partition {
+            PushTrigger::NewTopicDetected
+        } else if state.recent_error_count >= 3 {
+            PushTrigger::ErrorAssistance
+        } else if state.last_activity.elapsed().as_secs() > self.config.idle_threshold_secs {
+            PushTrigger::IdleRecovery
+        } else if self.config.pattern_detection_enabled
+            && (state.is_stuck() || prior.as_ref().is_some_and(|(_, _, last)| *last == hash))
+        {
             PushTrigger::StuckSession
-            | PushTrigger::NewTopicDetected
-            | PushTrigger::IdleRecovery => {
-                if self.memory_namespace_for_session(session_id).is_none() {
-                    return Ok(KnowledgeContent::RagResults {
-                        query: query.to_string(),
-                        results: Vec::new(),
-                        sources: Vec::new(),
-                    });
-                }
-                // Use RAG for semantic search
-                if let Some(ref rag) = self.rag_pipeline {
-                    let profile = RetrievalProfile::from_env(RetrievalMode::Completion);
-                    let results = with_retrieval_deadline(
-                        profile.deadline,
-                        rag.query(&self.config.rag_collection, query, 5, None),
-                    )
-                    .await?;
-
-                    let result_values: Vec<serde_json::Value> = results
-                        .into_iter()
-                        .map(|r| serde_json::to_value(r).unwrap_or_default())
-                        .collect();
-
-                    let sources: Vec<String> = result_values
-                        .iter()
-                        .filter_map(|r| r.get("repo").and_then(|s| s.as_str()).map(String::from))
-                        .collect();
-
-                    return Ok(KnowledgeContent::RagResults {
-                        query: query.to_string(),
-                        results: result_values,
-                        sources,
-                    });
-                }
-
-                // Fallback to memory search
-                let Some(namespace) = self.memory_namespace_for_session(session_id) else {
-                    return Ok(KnowledgeContent::MemoryEntries {
-                        namespace: "context_search".to_string(),
-                        entries: Vec::new(),
-                        context: query.to_string(),
-                    });
-                };
-                let memory_query = EntryQuery {
-                    namespace_id: Some(namespace.clone()),
-                    key_pattern: Some(query.to_string()),
-                    tags: None,
-                    limit: Some(5),
-                    offset: None,
-                };
-
-                let entries = self.memory_store.query_entries(memory_query).await?;
-
-                Ok(KnowledgeContent::MemoryEntries {
-                    namespace,
-                    entries: entries
-                        .into_iter()
-                        .map(|e| serde_json::to_value(e).unwrap_or_default())
-                        .collect(),
-                    context: query.to_string(),
-                })
-            }
-
-            PushTrigger::ErrorAssistance => {
-                // Search for error-related documentation
-                let error_query = format!("{} error troubleshooting solution", query);
-
-                let Some(namespace) = self.memory_namespace_for_session(session_id) else {
-                    return Ok(KnowledgeContent::ErrorAssistance {
-                        error_pattern: query.to_string(),
-                        resolution_steps: Vec::new(),
-                        related_docs: Vec::new(),
-                    });
-                };
-
-                let memory_query = EntryQuery {
-                    namespace_id: Some(namespace),
-                    key_pattern: Some(error_query),
-                    tags: Some(vec!["error".to_string(), "troubleshoot".to_string()]),
-                    limit: Some(5),
-                    offset: None,
-                };
-
-                let entries = self.memory_store.query_entries(memory_query).await?;
-
-                Ok(KnowledgeContent::ErrorAssistance {
-                    error_pattern: query.to_string(),
-                    resolution_steps: entries
-                        .iter()
-                        .filter_map(|e| e.value.as_str().map(String::from))
-                        .collect(),
-                    related_docs: vec!["error_handling_guide".to_string()],
-                })
-            }
-
-            PushTrigger::ToolGuidance => Ok(KnowledgeContent::ToolGuidance {
-                tool_name: query.to_string(),
-                usage_tips: vec![
-                    "Check tool documentation before use".to_string(),
-                    "Verify required parameters".to_string(),
-                    "Review example usage patterns".to_string(),
-                ],
-                example_usage: serde_json::json!({
-                    "tool": query,
-                    "params": "{}",
-                    "notes": "See documentation for detailed examples"
-                }),
-            }),
-
-            _ => {
-                // Default: context summary
-                Ok(KnowledgeContent::ContextSummary {
-                    session_overview: format!("Recent activity focused on: {}", query),
-                    related_namespaces: vec![
-                        "project:op-dbus".to_string(),
-                        "session:current".to_string(),
-                    ],
-                    suggested_next_steps: vec![
-                        "Review related documentation".to_string(),
-                        "Explore connected namespaces".to_string(),
-                        "Check session history for patterns".to_string(),
-                    ],
-                })
-            }
-        }
-    }
-
-    fn suggest_action(&self, trigger: &PushTrigger) -> Option<String> {
-        match trigger {
-            PushTrigger::NewTopicDetected => Some("review_topic_documentation".to_string()),
-            PushTrigger::StuckSession => Some("try_different_approach".to_string()),
-            PushTrigger::ErrorAssistance => Some("follow_error_resolution_steps".to_string()),
-            PushTrigger::IdleRecovery => Some("review_session_summary".to_string()),
-            _ => None,
-        }
-    }
-
-    /// Manually trigger a knowledge push for a session
-    pub async fn request_push(&self, session_id: &str, query: &str) -> Result<KnowledgePush> {
-        let content = self
-            .retrieve_relevant_knowledge(session_id, query, &PushTrigger::PatternMatch)
-            .await?;
-
-        let push = KnowledgePush {
-            id: uuid::Uuid::new_v4().to_string(),
-            session_id: session_id.to_string(),
-            trigger: PushTrigger::PatternMatch,
-            trigger_reason: "User requested knowledge".to_string(),
-            relevance_score: 1.0,
-            timestamp: chrono::Utc::now(),
-            content,
-            suggested_action: Some("review_pushed_knowledge".to_string()),
-            proactive: false,
+        } else if prior.is_some_and(|(_, old, _)| old != source) {
+            PushTrigger::NewTopicDetected
+        } else {
+            return None;
         };
-
-        // Broadcast
-        let _ = self.push_tx.send(push.clone());
-
-        Ok(push)
+        state.recent_pushes.retain(|instant| instant.elapsed().as_secs() < 3_600);
+        if !state.can_push() || state.is_suppressed(trigger)
+            || state.last_push.is_some_and(|last| last.elapsed().as_secs() < self.config.push_rate_limit_secs)
+            || state.recent_pushes.len() >= self.config.max_pushes_per_hour as usize
+        {
+            return None;
+        }
+        state.record_push();
+        state.suppress_trigger(trigger);
+        Some(index)
     }
 
     /// Get session context statistics
@@ -1009,8 +477,6 @@ impl ContextAwarenessEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cozo_shuttle::CozoGraphShuttle;
-    use crate::memory_store::NamespaceKind;
 
     #[test]
     fn should_detect_stuck_session() {
@@ -1085,98 +551,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn automatic_error_memory_is_bound_to_latest_verified_namespace() {
-        let shuttle = Arc::new(CozoGraphShuttle::new_in_memory().unwrap());
-        let store = Arc::new(CognitiveMemoryStore::new(shuttle).await.unwrap());
-        let session = "sid-own";
-        let own_namespace = format!("session/{session}/personal");
-        let foreign_namespace = "session/sid-other/personal";
-        for namespace in [own_namespace.as_str(), foreign_namespace] {
-            store
-                .upsert_namespace(
-                    namespace,
-                    NamespaceKind::Session,
-                    None,
-                    None,
-                    None,
-                    serde_json::json!({}),
-                )
-                .await
-                .unwrap();
-            store
-                .store_entry(
-                    namespace,
-                    "EMQX error troubleshooting solution",
-                    serde_json::json!(format!("{namespace} resolution")),
-                    vec!["error".to_string(), "troubleshoot".to_string()],
-                    None,
-                )
-                .await
-                .unwrap();
-        }
-        let engine = ContextAwarenessEngine::new(ContextAwarenessConfig::default(), store, None);
-        engine
-            .record_activity(
-                session,
-                ActivityType::Error,
-                "EMQX".to_string(),
-                serde_json::json!({"memory_namespace": own_namespace}),
-            )
-            .await;
+    async fn suggestions_only_name_returned_hits_of_the_selected_source() {
+        use op_plugins::state_plugins::cognitive::{SearchHit, SearchedSource};
 
-        let owned = engine
-            .retrieve_relevant_knowledge(session, "EMQX", &PushTrigger::ErrorAssistance)
-            .await
-            .unwrap();
-        let KnowledgeContent::ErrorAssistance {
-            resolution_steps, ..
-        } = owned
-        else {
-            panic!("expected error assistance content");
+        let engine = ContextAwarenessEngine::new(ContextAwarenessConfig::default());
+        let source = SearchSource::Knowledge;
+        let mut result = SearchOutput {
+            search_id: "r1".into(),
+            hits: Vec::new(),
+            looked_in: vec![SearchedSource { source, state: SearchSourceState::Answered }],
         };
-        assert_eq!(
-            resolution_steps,
-            vec![format!("{own_namespace} resolution")]
-        );
-
-        engine
-            .record_activity(
-                session,
-                ActivityType::Error,
-                "foreign metadata".to_string(),
-                serde_json::json!({"memory_namespace": foreign_namespace}),
-            )
-            .await;
-        let foreign = engine
-            .retrieve_relevant_knowledge(session, "EMQX", &PushTrigger::ErrorAssistance)
-            .await
-            .unwrap();
-        let KnowledgeContent::ErrorAssistance {
-            resolution_steps, ..
-        } = foreign
-        else {
-            panic!("expected error assistance content");
-        };
-        assert!(resolution_steps.is_empty());
-
-        engine
-            .record_activity(
-                session,
-                ActivityType::Error,
-                "missing metadata".to_string(),
-                serde_json::json!({}),
-            )
-            .await;
-        let missing = engine
-            .retrieve_relevant_knowledge(session, "EMQX", &PushTrigger::ErrorAssistance)
-            .await
-            .unwrap();
-        let KnowledgeContent::ErrorAssistance {
-            resolution_steps, ..
-        } = missing
-        else {
-            panic!("expected error assistance content");
-        };
-        assert!(resolution_steps.is_empty());
+        assert!(engine.suggestion("session", "scope", "EMQX", source, &result).await.is_none());
+        result.hits.push(SearchHit {
+            source, place: "doc".into(), text: "EMQX guide".into(), score: 0.9,
+            links: Vec::new(), evidence: None,
+        });
+        let request = |source| engine.suggestion("session", "scope", "EMQX", source, &result);
+        assert!(request(SearchSource::Conversations).await.is_none());
+        assert_eq!(request(source).await, Some(0));
+        assert!(request(source).await.is_none());
     }
 }

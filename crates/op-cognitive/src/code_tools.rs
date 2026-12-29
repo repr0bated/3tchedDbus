@@ -199,18 +199,17 @@ impl Tool for CodeContextTool {
             .unwrap_or(profile.limit)
             .clamp(1, 50);
 
-        // Record the activity so stuck/error/topic detection stays current.
-        self.engine
-            .record_activity(
+        // The bridge deliberately omits the private namespace on delegated
+        // reads. These must neither consult nor alter the executor's history.
+        let namespace = input.get("memory_namespace").and_then(Value::as_str);
+        if let Some(namespace) = namespace {
+            self.engine.record_activity(
                 session_id,
                 activity_type,
                 query.to_string(),
-                serde_json::json!({
-                    "source": "code_context",
-                    "memory_namespace": input.get("memory_namespace").and_then(Value::as_str),
-                }),
-            )
-            .await;
+                serde_json::json!({"source": "code_context", "memory_namespace": namespace}),
+            ).await;
+        }
 
         let filter = filter_from(&input, false);
         let collections = collections_from(&input, &self.collection, &profile);
@@ -236,11 +235,11 @@ impl Tool for CodeContextTool {
             }
         };
 
-        let signals = self
-            .engine
-            .get_session_signals(session_id)
-            .await
-            .unwrap_or_else(|| serde_json::json!({ "session_id": session_id }));
+        let signals = if namespace.is_some() {
+            self.engine.get_session_signals(session_id).await.unwrap_or_default()
+        } else {
+            serde_json::json!({})
+        };
 
         Ok(json!({
             "count": results.len(),
@@ -423,8 +422,6 @@ fn serde_to_simd(v: &serde_json::Value) -> Value {
 mod tests {
     use super::*;
     use crate::context_awareness::{ContextAwarenessConfig, ContextAwarenessEngine};
-    use crate::cozo_shuttle::CozoGraphShuttle;
-    use crate::memory_store::CognitiveMemoryStore;
     use crate::voyage::VoyageClient;
     use op_plugins::state_plugins::cognitive::CodeContextOutput;
     use qdrant_client::Qdrant;
@@ -518,13 +515,7 @@ mod tests {
             .unwrap_err();
         assert!(error.to_string().contains("deadline exceeded"), "{error:#}");
 
-        let cozo = Arc::new(CozoGraphShuttle::new_in_memory().unwrap());
-        let memory = Arc::new(CognitiveMemoryStore::new(cozo).await.unwrap());
-        let engine = Arc::new(ContextAwarenessEngine::new(
-            ContextAwarenessConfig::default(),
-            memory,
-            None,
-        ));
+        let engine = Arc::new(ContextAwarenessEngine::new(ContextAwarenessConfig::default()));
         let context = CodeContextTool {
             rag,
             engine,
