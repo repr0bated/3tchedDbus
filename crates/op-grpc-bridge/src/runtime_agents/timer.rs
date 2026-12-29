@@ -42,6 +42,17 @@ struct Timer {
     retry: Option<MessageRecord>,
 }
 
+impl Timer {
+    fn accepts_wake(
+        &self, turn: &TurnFence, epoch: Uuid, operation: Uuid, parent: Option<&str>, now: i64,
+    ) -> bool {
+        self.status == Status::Armed && self.operation == operation
+            && self.epoch == epoch && turn.epoch == epoch && turn.owner == self.turn
+            && !turn.in_flight && now >= self.deadline_unix_ms
+            && parent == Some(self.parent.to_string().as_str())
+    }
+}
+
 fn key(id: &str) -> String { format!("agent_timer:{id}") }
 
 fn load(ctx: &BackendContext<'_>, id: &str) -> Result<Option<(Timer, u64)>, RuntimeError> {
@@ -204,10 +215,8 @@ pub(super) async fn elapsed(ctx: &BackendContext<'_>, input: RevisionInput) -> R
     let controller = AgentController::new(ctx.runtime);
     let (mut ws, _) = controller.load_workstack(&scope, id)?.ok_or_else(denied)?;
     let (turn, _) = TurnFence::load(ctx, &ws)?;
-    if revision != input.expected_revision || timer.status != Status::Armed || timer.operation != ctx.operation_id
-        || timer.epoch != *EPOCH || turn.epoch != timer.epoch || turn.owner != timer.turn || turn.in_flight
-        || turn.deadline != ws.budget.deadline_unix_ms || now_ms() < timer.deadline_unix_ms
-        || ctx.caller.parent_operation_id() != Some(timer.parent.to_string().as_str())
+    if revision != input.expected_revision || turn.deadline != ws.budget.deadline_unix_ms
+        || !timer.accepts_wake(&turn, *EPOCH, ctx.operation_id, ctx.caller.parent_operation_id(), now_ms())
         || at.agent_id.as_ref() != Some(&timer.agent_id) || at.root_id != timer.root_id
         || !working(&ws) || ws.revision != timer.workstack_revision || ws.root_id != timer.root_id
         || ws.requestor_principal_id != ctx.caller.principal_id || ws.requestor_session_id != ctx.caller.session_id
@@ -275,4 +284,44 @@ pub(super) async fn elapsed(ctx: &BackendContext<'_>, input: RevisionInput) -> R
     }
     let status = if expired { "deadline_exhausted" } else { "delivered" };
     Ok(outcome(ctx, serde_json::to_value(RecordOutput::available(json!({"status":status}), revision + 1))?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_armed_callback_can_wake_a_settled_turn_at_its_deadline() {
+        let epoch = Uuid::from_u128(1);
+        let owner = Uuid::from_u128(2);
+        let resume = Uuid::from_u128(3);
+        let callback = Uuid::from_u128(4);
+        let mut turn = TurnFence::default();
+        turn.epoch = epoch;
+        turn.owner = owner;
+        turn.deadline = 2_000;
+        let mut timer = Timer {
+            status: Status::Armed, epoch, turn: owner, parent: resume, operation: callback,
+            workstack_revision: 7, root_id: "workstack:root".into(), agent_id: "builder".into(),
+            definition_version: 1, step_digest: None, source: "message:builder:5".into(),
+            source_revision: 2, deadline_unix_ms: 1_000, retry: None,
+        };
+        let parent = resume.to_string();
+        let admitted = Some(parent.as_str());
+        assert!(!timer.accepts_wake(&turn, epoch, callback, admitted, 999));
+        assert!(timer.accepts_wake(&turn, epoch, callback, admitted, 1_000));
+
+        // The persisted turn and timer still agree with each other after a restart.
+        assert!(!timer.accepts_wake(&turn, Uuid::from_u128(5), callback, admitted, 1_001));
+        assert!(!timer.accepts_wake(&turn, epoch, callback, None, 1_001));
+        assert!(!timer.accepts_wake(&turn, epoch, owner, admitted, 1_001));
+        turn.in_flight = true;
+        assert!(!timer.accepts_wake(&turn, epoch, callback, admitted, 1_001));
+        turn.in_flight = false;
+        turn.owner = resume;
+        assert!(!timer.accepts_wake(&turn, epoch, callback, admitted, 1_001));
+        turn.owner = owner;
+        timer.status = Status::Elapsed;
+        assert!(!timer.accepts_wake(&turn, epoch, callback, admitted, 1_001));
+    }
 }
