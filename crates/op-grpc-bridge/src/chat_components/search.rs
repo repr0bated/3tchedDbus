@@ -1,12 +1,13 @@
 //! Per-turn discovery. Only summaries enter ranking; fetch the selected definition by id.
 use super::*;
+use crate::runtime_chat::recall::{Item, Kind};
 use anyhow::bail;
 use op_cognitive::generator_retrieval::{GenerationRetrieval, ReferenceCorpus, retrieve_generator_context};
 use op_agents::judgment::{MAX_JUDGMENT_STATE_BYTES, YES_ABOVE};
 use std::collections::BTreeMap;
 
 const DESIGN: &str = include_str!("../../../../.kiro/specs/chat-canvas-ui/current-design.md");
-const MAX_CONTEXT_BYTES: usize = 2400; // conservative upper bound: at most one token per UTF-8 byte
+pub(crate) const MAX_CONTEXT_BYTES: usize = 2400;
 
 #[derive(Clone)]
 pub(super) struct Hit {
@@ -268,27 +269,34 @@ impl Search {
         self.hits.sort_by(|a,b| b.score.total_cmp(&a.score));
     }
 
-    pub(crate) fn context(&self) -> String {
-        let mut out = self.advice.clone().unwrap_or_default();
-        let mut counts = BTreeMap::new();
-        let mut before = 0usize;
-        for hit in &self.hits {
-            before += hit.name.len() + hit.text.len();
-            let category = match hit.kind.as_str() { "exemplar" => "example", "surface" => "purpose", "page" => "subject (no live values)", _ => "component" };
-            let count = counts.entry(category).or_insert(0);
-            let limit = match category { "component" => 4, "purpose" => 2, _ => 1 };
-            let reason = if hit.score <= 0.0 { "not retrieved or irrelevant" } else if *count >= limit { "rank" } else {
-                let content = if category == "example" { outline(&hit.text) } else { hit.text.clone() };
-                let line = format!("{category} {}: {}\n", hit.name, content);
-                if out.len() + line.len() > MAX_CONTEXT_BYTES { "budget" } else {
-                    out.push_str(&line);
-                    *count += 1;
-                    continue;
-                }
+    pub(crate) fn references(&self) -> impl Iterator<Item = Item> + '_ {
+        self.hits.iter().filter(|hit| hit.score > 0.0).map(|hit| {
+            let (category, kind) = match hit.kind.as_str() {
+                "exemplar" => ("example", Kind::Example),
+                "surface" => ("purpose", Kind::Purpose),
+                "page" => ("subject (no live values)", Kind::Subject),
+                _ => ("component", Kind::Component),
             };
-            tracing::debug!(kind = %hit.kind, item = %hit.name, reason, "canvas context omitted");
+            let outline = (kind == Kind::Example).then(|| outline(&hit.text));
+            let line = format!("{category} {}: {}\n", hit.name, outline.as_deref().unwrap_or(&hit.text));
+            let mut item = Item::new(kind, line, (hit.score * 1000.0) as u32);
+            item.name = Some(hit.name.clone());
+            item
+        })
+    }
+
+    pub(crate) fn advice(&self) -> &str { self.advice.as_deref().unwrap_or_default() }
+
+    pub(crate) fn context(&self) -> String {
+        let mut out = self.advice().to_owned();
+        let mut remaining = [4, 2, 1, 1];
+        for item in self.references() {
+            let count = &mut remaining[item.kind as usize - Kind::Component as usize];
+            if *count > 0 && out.len() + item.text.len() <= MAX_CONTEXT_BYTES {
+                out.push_str(&item.text);
+                *count -= 1;
+            }
         }
-        tracing::info!(before_bytes = before, after_bytes = out.len(), estimated_tokens_before = before.div_ceil(4), estimated_tokens_after = out.len().div_ceil(4), "canvas retrieval");
         out
     }
 

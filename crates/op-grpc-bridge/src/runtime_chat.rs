@@ -33,7 +33,7 @@ pub(crate) use gateway_picker::inference_alias;
 #[path = "runtime_chat_ctl.rs"]
 mod ctl;
 #[path = "runtime_chat_recall.rs"]
-mod recall;
+pub(super) mod recall;
 pub(crate) struct ChatRuntime {
     documents: Arc<RuntimeDocuments>,
     registry: Arc<CozoGraphShuttle>,
