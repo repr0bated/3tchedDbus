@@ -10,7 +10,7 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 | [ai-sdk](ai-sdk.md) | yes | 1711 | Rust port of the Vercel AI SDK (`ai` v7) UI message stream: UIMessageChunk wire types, a stream writer, and the reader that folds chunks int |
 | [cozo-ublk](cozo-ublk.md) | yes | 947 | (no description in Cargo.toml) |
 | [op-agent-relay](op-agent-relay.md) | no | 3619 | Local gRPC messages, presence and build turns for the coding agents on this machine |
-| [op-agents](op-agents.md) | yes | 35953 | Agent catalog, scoped orchestration records and execution planning |
+| [op-agents](op-agents.md) | yes | 35969 | Agent catalog, scoped orchestration records and execution planning |
 | [op-assistant-grpc](op-assistant-grpc.md) | yes | 2962 | gRPC gateway for Malkovich integration with D-Bus first transport and RPC fallback |
 | [op-blob](op-blob.md) | yes | 4369 | Schema-driven plugin object blobs: schemars struct -> PluginSchema (single source of truth) -> sealed zero-copy blob (schema + D-Bus/gRPC id |
 | [op-cache](op-cache.md) | yes | 11833 | BTRFS-based caching with NUMA awareness and gRPC services |
@@ -28,7 +28,7 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 | [op-dynamic-loader](op-dynamic-loader.md) | yes | 409 | Dynamic Tool Loading Enhancement - Complements existing MCP tool loading with intelligent caching and execution tracking |
 | [op-execution-tracker](op-execution-tracker.md) | yes | 959 | Scoped receipt-linked execution control records and core-proof materialization |
 | [op-gateway](op-gateway.md) | yes | 1877 | MCP Gateway with WireGuard authentication and smart routing |
-| [op-grpc-bridge](op-grpc-bridge.md) | yes | 212631 | Bidirectional D-Bus <-> gRPC bridge with event chain integration |
+| [op-grpc-bridge](op-grpc-bridge.md) | yes | 212950 | Bidirectional D-Bus <-> gRPC bridge with event chain integration |
 | [op-http](op-http.md) | yes | 1040 | Central HTTP/TLS server for all op-dbus modules |
 | [op-identity](op-identity.md) | yes | 8371 | (no description in Cargo.toml) |
 | [op-inspector](op-inspector.md) | yes | 2342 | Inspector Gadget - Universal object inspector with AI gap-filling and Proxmox introspection |

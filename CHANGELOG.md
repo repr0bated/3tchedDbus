@@ -183,6 +183,9 @@ Added by itself after each commit. The sections above do not cover these yet.
 
 **Fixed**
 
+- Gate retained workflow progress on proven catalog outcomes (op-grpc-bridge) `12c66870` *dev only*
+- Route pending builder call handles to owner review (op-grpc-bridge) `f3ec0eea` *dev only*
+- Require owner checkpoints for resolved builder validation (op-agents) `09d6300f` *dev only*
 - Match retired agent manager filenames literally (release) `ef8ba9df` *dev only*
 - Remove stray markers from agent contract declarations (bridge) `eb383a26` *dev only*
 - Pin scoped agent inventory and catalog request projections (seal) `61c10063` *dev only*
@@ -220,8 +223,8 @@ Added by itself after each commit. The sections above do not cover these yet.
 ## Live, and only on dev
 
 Work is committed to the `dev` branch first and goes live with the next release.
-This page was last brought up to date at `cd64fb52` (December 28, 2026 at 11:48 PM Eastern).
-The release running then was built from `31afe1c8`: 493 of the 534 changes on this page are in it, and 41 are only on `dev`.
+This page was last brought up to date at `12c66870` (December 28, 2026 at 11:58 PM Eastern).
+The release running then was built from `31afe1c8`: 493 of the 537 changes on this page are in it, and 44 are only on `dev`.
 
 Only on `dev`:
 
@@ -237,6 +240,9 @@ Only on `dev`:
 
 **Fixed**
 
+- Gate retained workflow progress on proven catalog outcomes (op-grpc-bridge) `12c66870` *dev only*
+- Route pending builder call handles to owner review (op-grpc-bridge) `f3ec0eea` *dev only*
+- Require owner checkpoints for resolved builder validation (op-agents) `09d6300f` *dev only*
 - Match retired agent manager filenames literally (release) `ef8ba9df` *dev only*
 - Remove stray markers from agent contract declarations (bridge) `eb383a26` *dev only*
 - Pin scoped agent inventory and catalog request projections (seal) `61c10063` *dev only*
@@ -277,7 +283,7 @@ Only on `dev`:
 
 ## Every change, newest day first
 
-The 534 changes since the hackathon opened, in the words of their commits.
+The 537 changes since the hackathon opened, in the words of their commits.
 
 ### December 28
 
@@ -314,6 +320,9 @@ The 534 changes since the hackathon opened, in the words of their commits.
 
 **Fixed**
 
+- Gate retained workflow progress on proven catalog outcomes (op-grpc-bridge) `12c66870` *dev only*
+- Route pending builder call handles to owner review (op-grpc-bridge) `f3ec0eea` *dev only*
+- Require owner checkpoints for resolved builder validation (op-agents) `09d6300f` *dev only*
 - Match retired agent manager filenames literally (release) `ef8ba9df` *dev only*
 - Remove stray markers from agent contract declarations (bridge) `eb383a26` *dev only*
 - Pin scoped agent inventory and catalog request projections (seal) `61c10063` *dev only*

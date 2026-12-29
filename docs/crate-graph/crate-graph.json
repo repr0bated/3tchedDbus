@@ -549,7 +549,7 @@
       "label": "crate",
       "props": {
         "path": "crates/op-agents",
-        "tree": "a0277b4d857ab63773a676d3b3f214c63f499dfe",
+        "tree": "26e894bf4b671ca5e61386a4ca90ffa8b55d4861",
         "description": "Agent catalog, scoped orchestration records and execution planning",
         "bins": [
           "dbus-agent",
@@ -557,8 +557,8 @@
         ],
         "has_lib": true,
         "rs_files": 155,
-        "loc": 35953,
-        "tests": 56,
+        "loc": 35969,
+        "tests": 57,
         "unsafe_refs": 0,
         "todo": 2,
         "unwrap_expect": 57
@@ -905,7 +905,7 @@
       "label": "crate",
       "props": {
         "path": "crates/op-grpc-bridge",
-        "tree": "5675d267d603dabc34a76039109523822c967f30",
+        "tree": "f17d47ece5147125a388159d07420820618fadee",
         "description": "Bidirectional D-Bus <-> gRPC bridge with event chain integration",
         "bins": [
           "op-grpc-bridge",
@@ -920,11 +920,11 @@
         ],
         "has_lib": true,
         "rs_files": 358,
-        "loc": 222483,
-        "tests": 1154,
+        "loc": 222802,
+        "tests": 1157,
         "unsafe_refs": 340,
         "todo": 146,
-        "unwrap_expect": 2844
+        "unwrap_expect": 2857
       }
     },
     {
@@ -2610,10 +2610,10 @@
       "id": "meta:crate-graph",
       "label": "meta",
       "props": {
-        "generated_at": "2026-12-29T04:49:08Z",
-        "commit": "cd64fb52b092e49b517aea0deab5db93148a4148",
-        "worktree_dirty": false,
-        "crates_tree": "d083a33fd522b1b6d245306515123fbb729c0fd2",
+        "generated_at": "2026-12-29T05:01:37Z",
+        "commit": "12c66870efe273f286225b1c6b0e2c86622cb57c",
+        "worktree_dirty": true,
+        "crates_tree": "9f94c2c67f20bf53ce6ef708c0d1fb957f4f1902",
         "runit_tree": "eca9192116af6bca081c03d7c2ecfab525b659eb",
         "generator": "scripts/crate-graph.sh",
         "relations": [
@@ -4185,7 +4185,7 @@
       "props": {
         "crate": "op-agents",
         "kind": "src",
-        "loc": 373
+        "loc": 389
       }
     },
     {
@@ -8802,7 +8802,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 5151
+        "loc": 5154
       }
     },
     {
@@ -8820,7 +8820,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 1073
+        "loc": 1116
       }
     },
     {
@@ -8928,7 +8928,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 348
+        "loc": 385
       }
     },
     {
@@ -9414,7 +9414,7 @@
       "props": {
         "crate": "op-grpc-bridge",
         "kind": "src",
-        "loc": 5618
+        "loc": 5854
       }
     },
     {
@@ -40261,7 +40261,7 @@
       "rel": "imports",
       "dst": "crate:op-agents",
       "props": {
-        "refs": 3
+        "refs": 6
       }
     },
     {
@@ -41773,7 +41773,7 @@
       "rel": "imports",
       "dst": "crate:op-agents",
       "props": {
-        "refs": 7
+        "refs": 8
       }
     },
     {

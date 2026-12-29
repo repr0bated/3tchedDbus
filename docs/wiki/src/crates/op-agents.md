@@ -7,7 +7,7 @@
 | Path | `crates/op-agents` |
 | Package | `op-agents` |
 | Workspace member | yes |
-| Source lines | 35953 |
+| Source lines | 35969 |
 | Entry | `crates/op-agents/src/lib.rs` |
 
 ## Crate documentation
