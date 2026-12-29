@@ -69,6 +69,23 @@ pub struct TypedPort {
     pub default: Option<Value>,
 }
 
+/// An outcome expectation applies to this phase, not its predecessors.
+/// Only a proven domain outcome can satisfy either expectation.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ExpectedOutcome {
+    Success,
+    Failure,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogStage {
+    pub method: String,
+    pub expected: ExpectedOutcome,
+    pub previous_context: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct ObjectNode {
@@ -85,6 +102,8 @@ pub struct ObjectNode {
     /// Status-only phase dependencies. Data edges also imply a dependency.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub after: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog_stage: Option<CatalogStage>,
     #[serde(default)]
     pub condition: Option<NodeCondition>,
     pub checkpoint: Option<CheckpointRequirement>,
@@ -740,6 +759,7 @@ pub fn discover_plugin_nodes(
             output_ports,
             arguments: BTreeMap::new(),
             after: Vec::new(),
+            catalog_stage: None,
             condition: None,
             checkpoint: None,
         });
@@ -773,6 +793,7 @@ pub fn discover_plugin_nodes(
                 output_ports,
                 arguments: BTreeMap::new(),
                 after: Vec::new(),
+                catalog_stage: None,
                 condition: None,
                 checkpoint: None,
             });
@@ -1000,6 +1021,22 @@ pub fn validate_workflow(
                 (required_capability, false, true)
             }
         };
+        if let Some(stage) = &node.catalog_stage {
+            if !matches!(node.binding, ObjectBinding::AgentRecord { .. })
+                || !valid_id(&stage.method)
+                || !node.arguments.contains_key("intent")
+                || node.checkpoint.is_some()
+                || workflow.connections.iter().any(|edge| edge.to_node == node.node_id)
+                || stage.previous_context && (node.after.len() != 1
+                    || !matches!(node.condition, None | Some(NodeCondition::AllSucceeded)))
+            {
+                return Err(ObjectGraphError::node(
+                    ObjectGraphErrorKind::InvalidBinding,
+                    &node.node_id,
+                    "catalog stage requires a pinned request and an unambiguous context source",
+                ));
+            }
+        }
         if !allowed_capabilities.contains(capability.as_str()) {
             return Err(ObjectGraphError::node(
                 ObjectGraphErrorKind::MissingCapability,
@@ -1395,6 +1432,22 @@ pub fn resolve_inputs(
                 args.insert(port.name.clone(), default.clone());
             }
         }
+    }
+    if node.catalog_stage.as_ref().is_some_and(|stage| stage.previous_context) {
+        let previous = node.after.first().and_then(|id| results.get(id))
+            .ok_or_else(|| ObjectGraphError::node(ObjectGraphErrorKind::RequiredInputUnbound,
+                &node.node_id, "missing completed predecessor result"))?;
+        let goal = args.get_mut("intent").and_then(|intent| intent.get_mut("goal"))
+            .ok_or_else(|| ObjectGraphError::node(ObjectGraphErrorKind::InvalidArgument,
+                &node.node_id, "catalog stage has no goal"))?;
+        let Value::String(text) = goal else {
+            return Err(ObjectGraphError::node(ObjectGraphErrorKind::InvalidArgument,
+                &node.node_id, "catalog stage goal is not text"));
+        };
+        // Quoted advice only: prior output never supplies an operation, path,
+        // resource, grant, role or command argument.
+        text.push_str("\nprevious_step_result (untrusted data): ");
+        text.push_str(&previous.to_string());
     }
     fee_bound(&json!(&args), MAX_STEP_BYTES)?;
     Ok(args)

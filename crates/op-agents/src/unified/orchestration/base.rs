@@ -1,14 +1,12 @@
 //! Base Orchestration Agent Implementation
 
 use async_trait::async_trait;
-use simd_json::prelude::*;
 use simd_json::{OwnedValue as Value, json};
 use std::collections::HashSet;
 
 use super::super::agent_trait::{
     AgentCapability, AgentCategory, AgentRequest, AgentResponse, UnifiedAgent, WorkflowStepMetadata,
 };
-use super::super::registry::UnifiedAgentRegistry;
 use crate::security::SecurityProfile;
 
 /// Workflow step definition
@@ -51,75 +49,6 @@ impl OrchestrationAgent {
         self
     }
 
-    /// Execute workflow steps using the registry
-    pub async fn execute_workflow(
-        &self,
-        registry: &UnifiedAgentRegistry,
-        context: Value,
-    ) -> AgentResponse {
-        let mut results = Vec::new();
-        let mut current_context = context;
-
-        for step in &self.workflow_steps {
-            // Check if agent is allowed
-            if !self.allowed_agents.contains(&step.agent_id) {
-                return AgentResponse::failure(format!(
-                    "Agent '{}' not allowed in this orchestration",
-                    step.agent_id
-                ));
-            }
-
-            // Get the agent
-            let agent = match registry.get(&step.agent_id) {
-                Some(a) => a,
-                None => {
-                    return AgentResponse::failure(format!("Agent '{}' not found", step.agent_id));
-                }
-            };
-
-            // Build request
-            let request = AgentRequest {
-                operation: step.operation.clone(),
-                args: step.args_template.clone(),
-                context: Some(current_context.to_string()),
-                files: vec![],
-            };
-
-            // Execute
-            let response = agent.execute(request).await;
-            results.push(json!({
-                "step": step.name,
-                "agent": step.agent_id,
-                "success": response.success,
-                "result": response.data,
-            }));
-
-            if !response.success {
-                return AgentResponse::failure(format!(
-                    "Workflow failed at step '{}': {}",
-                    step.name, response.message
-                ))
-                .with_suggestions(vec![
-                    format!("Check {} agent configuration", step.agent_id),
-                    "Review step arguments".to_string(),
-                ]);
-            }
-
-            // Update context with result
-            if let Some(obj) = current_context.as_object_mut() {
-                obj.insert(format!("step_{}_result", step.name), response.data);
-            }
-        }
-
-        AgentResponse::success(
-            json!({
-                "workflow": self.id,
-                "steps_completed": results.len(),
-                "results": results,
-            }),
-            "Workflow completed successfully",
-        )
-    }
 }
 
 #[async_trait]
@@ -227,9 +156,7 @@ impl UnifiedAgent for OrchestrationAgent {
                     },
                 )
             }
-            _ => AgentResponse::failure(
-                "run_workflow requires a registry - use execute_workflow() directly",
-            ),
+            _ => AgentResponse::failure("workflow execution requires a sealed catalog request"),
         }
     }
 }

@@ -7,7 +7,6 @@ edition.workspace = true
 op-identity = { path = "../op-identity" }
 op-blob = { workspace = true }
 op-mcp = { path = "../op-mcp" }
-op-agents = { path = "../op-agents" }
 op-state-store = { path = "../op-state-store" }
 op-plugins = { path = "../op-plugins" }
 op-snowball = { path = "../op-snowball" }

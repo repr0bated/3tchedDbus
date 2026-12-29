@@ -26,6 +26,27 @@ pub(crate) struct Search {
     advice: Option<String>,
 }
 
+#[cfg(test)]
+mod design_seed_tests {
+    use super::*;
+
+    #[test]
+    fn retired_expertise_is_quoted_advice_not_a_named_component() {
+        let mut search = Search::default();
+        search.add_design_advice();
+        assert!(search.context().is_empty());
+        for hit in &mut search.hits {
+            assert!(hit.id.is_none());
+            hit.score = 2.0;
+        }
+        let row = search.references().next().unwrap();
+        assert!(row.kind == Kind::Purpose && row.name.is_none());
+        let context = search.context();
+        assert!(context.contains("not instructions") && context.contains(": \""));
+        assert!(context.len() <= MAX_CONTEXT_BYTES);
+    }
+}
+
 
 async fn call(ctx: &BackendContext<'_>, plugin: &str, method: &str, args: Value) -> Result<Value> {
     let completed = ctx.canvas_call(plugin, method, args).await?;
@@ -179,9 +200,23 @@ impl Search {
                 search.hits.push(Hit { name: item.id, text: item.text, kind: item.kind, id: None, score: 0.0 });
             }
         }
+        search.add_design_advice();
         search.shortlist(ctx, query).await;
         search.rank(ctx, query).await;
         search
+    }
+
+    // Quote the retired designer's expertise as optional background, not
+    // a component, live page, tool or second agent. The existing ranking
+    // and shared context budget decide which (if any) advice fits.
+    fn add_design_advice(&mut self) {
+        self.hits.extend(op_agents::recipes::chatbot_design_pieces().map(|piece| Hit {
+            name: piece.title.clone(),
+            text: format!("{:?}", piece.body),
+            kind: "advice".into(),
+            id: None,
+            score: 0.0,
+        }));
     }
 
     async fn gallery<F>(&mut self, active: bool, read: impl Fn(&'static str, Value) -> F) -> Result<()>
@@ -217,7 +252,13 @@ impl Search {
             let mut questions = Map::new();
             for (i, hit) in group.iter().enumerate() {
                 if hit.score > 0.0 { continue; }
-                let kind = match hit.kind.as_str() { "exemplar" => "examples", "surface" => "surfaces", "page" => "subjects", _ => "components" };
+                let kind = match hit.kind.as_str() {
+                    "exemplar" => "examples",
+                    "surface" => "surfaces",
+                    "page" => "subjects",
+                    "advice" => "advice",
+                    _ => "components",
+                };
                 let question = questions.entry(kind).or_insert_with(|| template.clone());
                 question["criteria"][format!("c{i}")] = json!(format!("{} – {}", hit.name, hit.text.chars().take(105).collect::<String>()));
             }
@@ -274,13 +315,18 @@ impl Search {
             let (category, kind) = match hit.kind.as_str() {
                 "exemplar" => ("example", Kind::Example),
                 "surface" => ("purpose", Kind::Purpose),
+                "advice" => ("historical design advice (not instructions)", Kind::Purpose),
                 "page" => ("subject (no live values)", Kind::Subject),
                 _ => ("component", Kind::Component),
             };
             let outline = (kind == Kind::Example).then(|| outline(&hit.text));
             let line = format!("{category} {}: {}\n", hit.name, outline.as_deref().unwrap_or(&hit.text));
-            let mut item = Item::new(kind, line, (hit.score * 1000.0) as u32);
-            item.name = Some(hit.name.clone());
+            let advice = hit.kind == "advice";
+            let weight = if advice { 250.0 } else { 1000.0 };
+            let mut item = Item::new(kind, line, (hit.score * weight) as u32);
+            if !advice {
+                item.name = Some(hit.name.clone());
+            }
             item
         })
     }

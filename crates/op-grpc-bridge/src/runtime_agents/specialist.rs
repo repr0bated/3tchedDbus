@@ -106,8 +106,18 @@ fn build_plan(intent: &recipes::IntentSpec, args: &Value) -> Result<Value, Runti
     }
     let plan = op_agents::execution_plan::plan_catalog_execution("rust-executor", operation, args)
         .map_err(RuntimeError::before_effect)?;
+    bounded_plan(intent, plan)
+}
+
+fn bounded_plan(
+    intent: &recipes::IntentSpec,
+    plan: op_agents::execution_plan::CatalogExecutionPlan,
+) -> Result<Value, RuntimeError> {
+    let cwd = plan.working_directory.as_deref();
     if !scoped_path(&plan.resource, &intent.resources)
-        || plan.working_directory.as_deref() != Some(plan.resource.as_str())
+        || !(cwd == Some(plan.resource.as_str()) || (plan.agent_type == "python-executor"
+            && cwd.is_some_and(|root| intent.resources.iter().any(|r| r == root && r != "/")
+                && std::path::Path::new(&plan.resource).starts_with(root))))
     {
         return Err(RuntimeError::denied("builder plan is outside the requested clone resources"));
     }
@@ -433,11 +443,21 @@ impl AgentController<'_> {
             return Err(RuntimeError::review("agent definition changed during the request"));
         }
         let mut library = self.pinned_library(&scope, agent, &version)?;
+        let mut required = vec![ROLE_PIECE.to_owned()];
         for source in &workstack.intent.source_refs {
             let Some(id) = source.source_id.strip_prefix("native:registry:") else { continue };
-            let recipe = recipes::NATIVE_DEFINITIONS.as_ref().ok().and_then(|recipes| recipes.get(id))
-                .filter(|recipe| recipe.source_refs.first() == Some(source))
-                .ok_or_else(|| RuntimeError::review("catalog expertise provenance changed"))?;
+            let recipe = recipes::native_seed(id)
+                .map_err(|_| RuntimeError::review("native intent is not available"))?;
+            if recipe.source_refs.first() != Some(source) {
+                return Err(RuntimeError::review("catalog expertise provenance changed"));
+            }
+            // Native catalog pieces precede historical supplements. A named
+            // request cannot silently degrade to generic advice on a tight budget.
+            let primary = recipe.piece_refs.first()
+                .ok_or_else(|| RuntimeError::review("named intent lacks expertise"))?;
+            if !required.contains(&primary.piece_id) {
+                required.push(primary.piece_id.clone());
+            }
             for pin in &recipe.piece_refs {
                 let piece = recipes::CATALOG_PIECES.pieces().iter().find(|p| p.id == pin.piece_id)
                     .ok_or_else(|| RuntimeError::review("catalog expertise unavailable"))?;
@@ -510,7 +530,7 @@ impl AgentController<'_> {
         if !counts.is_empty() {
             task.activity.push(json!({"source":"recent agent receipts","counts":counts}).to_string());
         }
-        let mut ranked = library.pieces().iter().filter(|piece| piece.id != ROLE_PIECE)
+        let mut ranked = library.pieces().iter().filter(|piece| !required.contains(&piece.id))
             .map(|piece| {
                 let score = piece.terms().intersection(&terms).count();
                 (std::cmp::Reverse(score), !anticipated_notes.contains(&piece.id),
@@ -524,7 +544,7 @@ impl AgentController<'_> {
             reserved_tool_bytes: workstack.budget.reserved_tool_bytes as usize,
             framing_bytes: FRAME_BYTES,
         };
-        let view = assemble_view(&library, &task, budget, &[ROLE_PIECE.into()], &optional)
+        let view = assemble_view(&library, &task, budget, &required, &optional)
             .map_err(|_| RuntimeError::review("required expertise and request exceed the context budget"))?;
         let omitted: Vec<_> = optional.iter().filter(|id| !view.piece_ids.contains(id)).collect();
         // Keep each activity below the controller's 4 KiB detail ceiling.
@@ -600,7 +620,10 @@ impl AgentController<'_> {
         let target = (requested.plugin_id.as_str(), requested.method.as_str());
         let resolved = self.builder_binding(ctx, agent, intent, target).await?;
         let args = &requested.arguments;
-        let arguments = if target == EXEC {
+        let arguments = if target == EXEC && args.get("catalog_method").is_some() {
+            let plan = crate::runtime_cognitive::catalog_execution_plan(ctx, intent, args).await?;
+            bounded_plan(intent, plan)?
+        } else if target == EXEC {
             build_plan(intent, args)?
         } else {
             let (_, declaration) = self.runtime.pinned_method(target.0, target.1)?;

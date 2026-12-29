@@ -8,7 +8,6 @@
 //! - SessionManager: Conversation state management
 
 pub mod actor;
-pub mod agent_tools;
 pub mod chat_service;
 pub mod forced_execution;
 pub mod forced_tool_pipeline;
@@ -20,7 +19,6 @@ pub mod system_prompt;
 pub mod tool_executor;
 
 pub use actor::{ChatActor, ChatActorConfig, ChatActorHandle, RpcRequest, RpcResponse};
-pub use agent_tools::{register_all_agent_tools, register_context_agents};
 pub use chat_service::ChatServiceImpl;
 pub use forced_execution::{
     ForcedExecutionOrchestrator, HallucinationCheck, HallucinationIssue, HallucinationType,

@@ -1,11 +1,9 @@
 //! Agent catalog for tool registration.
 //!
-//! Builds descriptors from the unified registry via `create_agent`, including
-//! per-operation JSON Schemas.
+//! Describes every exact registered intent, without constructing executable adapters.
 
-use crate::agent_schema::{AgentOperationSchema, infer_category, schemas_for_operations};
-use crate::unified::{self, AgentCategory};
-use crate::{AgentTrait, create_agent, list_agent_types};
+use crate::agent_schema::{AgentOperationSchema, schemas_for_operations};
+use crate::unified::{AgentCategory, GLOBAL_REGISTRY};
 
 /// Minimal descriptor for tool registration + schema export.
 #[derive(Debug, Clone)]
@@ -25,54 +23,19 @@ impl AgentDescriptor {
     }
 }
 
-fn describe_agent(agent: &dyn AgentTrait) -> AgentDescriptor {
-    let agent_type = agent.agent_type().to_string();
-    let operations = agent.operations();
-    let category = unified::GLOBAL_REGISTRY
-        .get_normalized(&agent_type)
-        .map(|a| a.category())
-        .unwrap_or_else(|| infer_category(&agent_type, &operations));
-    let description = agent.description().to_string();
-    let operation_schemas = schemas_for_operations(category, &operations, &description);
-
-    AgentDescriptor {
-        agent_type,
-        name: agent.name().to_string(),
-        description,
-        operations,
-        category,
-        operation_schemas,
-    }
-}
-
-/// List built-in agents suitable for MCP/tool exposure.
+/// Each alias keeps its public ID while sharing its backend's operation metadata.
 pub fn builtin_agent_descriptors() -> Vec<AgentDescriptor> {
-    let mut out = Vec::new();
-    // Deduplicate on the *canonical* agent_type() — list ids and unified ids
-    // can alias the same concrete agent (e.g. go-pro / golang-pro).
-    let mut seen = std::collections::HashSet::new();
-
-    let mut push_created = |agent: Box<dyn AgentTrait + Send + Sync>| {
-        let canonical = agent.agent_type().to_string();
-        if seen.insert(canonical) {
-            out.push(describe_agent(agent.as_ref()));
+    crate::list_agent_types().into_iter().map(|id| {
+        let agent = GLOBAL_REGISTRY.get(id).expect("registered native descriptor");
+        let operations: Vec<_> = agent.operations().into_iter().map(str::to_owned).collect();
+        let category = agent.category();
+        AgentDescriptor {
+            agent_type: id.into(),
+            name: agent.name().into(),
+            description: agent.description().into(),
+            operation_schemas: schemas_for_operations(category, &operations, agent.description()),
+            operations,
+            category,
         }
-    };
-
-    for agent_type in list_agent_types() {
-        match create_agent(agent_type, "catalog".to_string()) {
-            Ok(agent) => push_created(agent),
-            Err(err) => tracing::warn!(agent_type, error = %err, "catalog skip"),
-        }
-    }
-
-    for id in unified::GLOBAL_REGISTRY.list_ids() {
-        match create_agent(id, "catalog".to_string()) {
-            Ok(agent) => push_created(agent),
-            Err(err) => tracing::warn!(agent = id, error = %err, "unified catalog skip"),
-        }
-    }
-
-    out.sort_by(|a, b| a.agent_type.cmp(&b.agent_type));
-    out
+    }).collect()
 }

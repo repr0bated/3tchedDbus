@@ -313,14 +313,21 @@ impl BackendContext<'_> {
         } else if !matches!(route,
             ("cognitive", "workflow_query", "workflows", "query_workflows")
             | ("cognitive", "workflow_run", "workflows", "start_workflow")
-            | ("cognitive", _, "agents", "find_owner" | "submit_request")
+            | ("cognitive", _, "agents", "submit_request")
             | ("notebooklm", "select_notebook", "notebooklm", "notebook_get")
             | ("agents", "submit_request" | "resume_checkpoint" | "resume_workstack"
                 | "workflow_changed" | "release_agent" | "timer_elapsed", "workflows", "run_workflow" | "run_workflow_node")
-        ) && !(parent_plugin == "cognitive" && plugin == "cognitive"
+        ) && !(parent_plugin == "persona" && parent_method == "execute" && plugin == "cognitive"
+            && op_plugins::state_plugins::cognitive_agents::method_by_name(method).is_some())
+        && !(parent_plugin == "cognitive" && plugin == "cognitive"
             && method != "invoke_tool" && method != parent_method
             && (parent_method == "invoke_tool"
                 || op_plugins::state_plugins::cognitive_agents::method_by_name(method).is_some()))
+            && !(parent_plugin == "cognitive" && plugin == "workflows"
+                && matches!(method, "discover_nodes" | "validate_workflow" | "create_workflow")
+                && op_plugins::state_plugins::cognitive_agents::method_by_name(parent_method)
+                    .is_some_and(|entry| entry.category == "orchestration"
+                        && (method != "create_workflow" || matches!(entry.operation.as_str(), "run" | "run_workflow"))))
         {
             return Err(RuntimeError::denied("unsupported mounted child operation"));
         }

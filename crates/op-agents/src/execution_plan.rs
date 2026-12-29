@@ -80,7 +80,7 @@ fn finish(
     timeout_secs: u64,
 ) -> Result<CatalogExecutionPlan> {
     let implementation = GLOBAL_REGISTRY
-        .get_normalized(agent_type)
+        .get(agent_type)
         .context("catalog executor implementation is absent")?;
     ensure!(
         implementation.id() == agent_type

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use simd_json::prelude::*;
 
-use super::cognitive::SpecialistOutput;
+use super::cognitive::CatalogRequestOutput;
 use super::plugin_scaffold_helpers::method_decl_from_schemars_with_output;
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -21,15 +21,6 @@ pub struct CatalogPersonaInput {
     pub context: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CatalogExecutionOutput {
-    pub agent_type: String,
-    pub operation: String,
-    pub stdout: String,
-    pub stderr: String,
-    pub exit_code: i32,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -125,15 +116,6 @@ pub struct CatalogWorkflowInput {
     pub context: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CatalogWorkflowRunOutput {
-    pub ok: bool,
-    pub workflow_agent: String,
-    pub steps_completed: usize,
-    pub results: Vec<Value>,
-    pub context: Option<String>,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -151,10 +133,6 @@ pub struct CatalogWorkflowValidateOutput {
     pub steps: Vec<Value>,
 }
 
-/// Compatibility aliases for bridge code that refers to the wire contract by
-/// its shorter workflow names.
-pub type CatalogAgentWorkflowStep = AgentWorkflowStep;
-pub type CatalogWorkflowOutput = CatalogWorkflowRunOutput;
 
 #[derive(Debug, Clone)]
 pub struct CatalogAgentMethod {
@@ -227,17 +205,17 @@ fn declaration<Input: JsonSchema, Output: JsonSchema>(
 
 fn execution_decl(agent: &str, operation: &str) -> MethodDecl {
     let backend = op_agents::unified::GLOBAL_REGISTRY
-        .get_normalized(agent)
+        .get(agent)
         .expect("catalog executor is registered");
     match backend.id() {
         "rust-executor" => match operation {
-            "build" | "run" => declaration::<RustBuildRunInput, CatalogExecutionOutput>(
+            "build" | "run" => declaration::<RustBuildRunInput, CatalogRequestOutput>(
                 agent,
                 operation,
                 SideEffect::Mutation,
                 false,
             ),
-            _ => declaration::<RustPathInput, CatalogExecutionOutput>(
+            _ => declaration::<RustPathInput, CatalogRequestOutput>(
                 agent,
                 operation,
                 SideEffect::Mutation,
@@ -245,31 +223,31 @@ fn execution_decl(agent: &str, operation: &str) -> MethodDecl {
             ),
         },
         "python-executor" => match operation {
-            "run" => declaration::<PythonRunInput, CatalogExecutionOutput>(
+            "run" => declaration::<PythonRunInput, CatalogRequestOutput>(
                 agent,
                 operation,
                 SideEffect::Mutation,
                 false,
             ),
-            "test" => declaration::<PythonPathArgsInput, CatalogExecutionOutput>(
+            "test" => declaration::<PythonPathArgsInput, CatalogRequestOutput>(
                 agent,
                 operation,
                 SideEffect::Mutation,
                 false,
             ),
-            "lint" => declaration::<PythonLintInput, CatalogExecutionOutput>(
+            "lint" => declaration::<PythonLintInput, CatalogRequestOutput>(
                 agent,
                 operation,
                 SideEffect::Mutation,
                 false,
             ),
-            "install" => declaration::<PythonInstallInput, CatalogExecutionOutput>(
+            "install" => declaration::<PythonInstallInput, CatalogRequestOutput>(
                 agent,
                 operation,
                 SideEffect::Mutation,
                 false,
             ),
-            _ => declaration::<PythonPathInput, CatalogExecutionOutput>(
+            _ => declaration::<PythonPathInput, CatalogRequestOutput>(
                 agent,
                 operation,
                 SideEffect::Mutation,
@@ -277,13 +255,13 @@ fn execution_decl(agent: &str, operation: &str) -> MethodDecl {
             ),
         },
         "javascript-executor" => match operation {
-            "run" => declaration::<JavaScriptRunInput, CatalogExecutionOutput>(
+            "run" => declaration::<JavaScriptRunInput, CatalogRequestOutput>(
                 agent,
                 operation,
                 SideEffect::Mutation,
                 false,
             ),
-            _ => declaration::<PythonPathInput, CatalogExecutionOutput>(
+            _ => declaration::<PythonPathInput, CatalogRequestOutput>(
                 agent,
                 operation,
                 SideEffect::Mutation,
@@ -291,20 +269,20 @@ fn execution_decl(agent: &str, operation: &str) -> MethodDecl {
             ),
         },
         "go-executor" => match operation {
-            "run" => declaration::<GoRunInput, CatalogExecutionOutput>(
+            "run" => declaration::<GoRunInput, CatalogRequestOutput>(
                 agent,
                 operation,
                 SideEffect::Mutation,
                 false,
             ),
-            _ => declaration::<RustPathInput, CatalogExecutionOutput>(
+            _ => declaration::<RustPathInput, CatalogRequestOutput>(
                 agent,
                 operation,
                 SideEffect::Mutation,
                 false,
             ),
         },
-        "shell-executor" => declaration::<ShellInput, CatalogExecutionOutput>(
+        "shell-executor" => declaration::<ShellInput, CatalogRequestOutput>(
             agent,
             operation,
             SideEffect::Mutation,
@@ -316,7 +294,7 @@ fn execution_decl(agent: &str, operation: &str) -> MethodDecl {
 
 fn orchestration_decl(agent: &str, operation: &str) -> MethodDecl {
     match operation {
-        "run" | "run_workflow" => declaration::<CatalogWorkflowInput, CatalogWorkflowRunOutput>(
+        "run" | "run_workflow" => declaration::<CatalogWorkflowInput, CatalogRequestOutput>(
             agent,
             operation,
             SideEffect::Mutation,
@@ -348,7 +326,7 @@ fn build_catalog() -> BTreeMap<String, CatalogAgentMethod> {
         };
         for operation in descriptor.operations {
             let mut declaration = match descriptor.category {
-                AgentCategory::Persona => declaration::<CatalogPersonaInput, SpecialistOutput>(
+                AgentCategory::Persona => declaration::<CatalogPersonaInput, CatalogRequestOutput>(
                     &descriptor.agent_type,
                     &operation,
                     SideEffect::Read,
@@ -395,6 +373,7 @@ pub fn catalog_agent_method(
     operation: &str,
 ) -> Option<&'static CatalogAgentMethod> {
     CATALOG.get(&agent_method_name(agent_type, operation))
+        .filter(|method| method.agent_type == agent_type && method.operation == operation)
 }
 pub fn method_by_name(name: &str) -> Option<&'static CatalogAgentMethod> {
     CATALOG.get(name)

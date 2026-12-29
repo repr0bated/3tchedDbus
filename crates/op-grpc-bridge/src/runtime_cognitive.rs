@@ -11,7 +11,6 @@ use std::{
 };
 
 use anyhow::{Context, anyhow, bail, ensure};
-use op_agents::dynamic::{ContextBudget, TaskContext, assemble};
 use op_cognitive::{
     CognitiveServer,
     cognitive_tools::MemoryTool,
@@ -20,7 +19,7 @@ use op_cognitive::{
 use op_cozo_store::CozoGraphShuttle;
 use op_mcp::tool_registry::Tool as _;
 use op_plugins::state_plugins::{
-    cognitive::{SpecialistInput, SpecialistOutput, SpecialistPersona},
+    cognitive::CatalogRequestOutput,
     cognitive_agents::{self, CatalogAgentMethod},
     memory_methods::{MemoryAccessContext, MemoryMethods},
     notebooklm::{NotebookLmPlugin, NotebookQueryInput, QueryStatusInput},
@@ -31,6 +30,7 @@ use op_plugins::state_plugins::{
     sessdecl::{SessDeclAccessContext, SessDeclMethods},
 };
 use op_state_store::SideEffect;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::OnceCell;
 
@@ -38,6 +38,10 @@ use crate::{
     core::{BackendStateUpdate, StateScope},
     runtime::{BackendContext, BackendOutcome, RuntimeError},
 };
+
+mod catalog;
+use catalog::{build_catalog_submit, submit_catalog};
+pub(crate) use catalog::catalog_execution_plan;
 
 /// The domain of the retired designer persona; its knowledge is still a seed piece.
 const DESIGN_SPECIALTY: &str = "ui-ux-designer";
@@ -557,10 +561,22 @@ impl CognitiveBackend {
                     "tool has no sealed cognitive method authority",
                 ));
             }
+            let request = target == "specialist"
+                || cognitive_agents::method_by_name(target).is_some_and(|agent| {
+                    !matches!(agent.operation.as_str(), "list" | "list_steps" | "validate")
+                })
+                || hot_target(target, &arguments)?.is_some_and(|(agent, _)| {
+                    !matches!(agent.operation.as_str(), "list" | "list_steps" | "validate")
+                });
             let result = nested(ctx, "cognitive", target, arguments).await?;
+            let success = if request {
+                CatalogRequestOutput::deserialize(&result)?.terminal_success()
+            } else {
+                result.get("valid").and_then(Value::as_bool).unwrap_or(true)
+            };
             return Ok(private_result(
                 ctx,
-                json!({"success":true,"tool_name":requested,"result":result}),
+                json!({"success":success,"tool_name":requested,"result":result}),
                 BackendStateUpdate::Unchanged,
             ));
         }
@@ -569,12 +585,15 @@ impl CognitiveBackend {
             return Ok(private_result(ctx, result, BackendStateUpdate::Unchanged));
         }
         if let Some(agent) = cognitive_agents::method_by_name(method) {
-            let context = selected_context(ctx).await?;
-            admit_agent(ctx, &context, agent).await?;
             let result = match agent.category.as_str() {
-                "persona" => self.specialist(ctx, args, Some(agent), context).await?,
-                "execution" => execute_agent(ctx, agent, args).await?,
-                "orchestration" => workflow(ctx, agent, args).await?,
+                "persona" | "execution" => {
+                    let request = build_catalog_submit(ctx, agent, args).await?;
+                    submit_catalog(ctx, agent, request).await?
+                }
+                "orchestration" => {
+                    admit_agent(ctx, &selected_context(ctx).await?, agent).await?;
+                    workflow(ctx, agent, args).await?
+                }
                 _ => return Err(RuntimeError::unsupported("unknown native agent category")),
             };
             return Ok(private_result(ctx, result, BackendStateUpdate::Unchanged));
@@ -612,8 +631,7 @@ impl CognitiveBackend {
                 return Ok(private_result(ctx, result, BackendStateUpdate::Unchanged));
             }
             "specialist" => {
-                let context = selected_context(ctx).await?;
-                let result = self.specialist(ctx, args, None, context).await?;
+                let result = catalog::specialist(ctx, args).await?;
                 return Ok(private_result(ctx, result, BackendStateUpdate::Unchanged));
             }
             _ => {}
@@ -1048,163 +1066,6 @@ impl CognitiveBackend {
             "personal record readback missing"
         );
         Ok(())
-    }
-
-    async fn specialist(
-        &self,
-        ctx: &BackendContext<'_>,
-        args: &Value,
-        catalog: Option<&CatalogAgentMethod>,
-        context: ResolvedChatContext,
-    ) -> Result<Value, RuntimeError> {
-        let input = if let Some(catalog) = catalog {
-            SpecialistInput {
-                operation: serde_json::from_value(catalog.operation.clone().into())?,
-                question: required_str(args, "question")?.into(),
-                path: args.get("path").and_then(Value::as_str).map(str::to_owned),
-                domain_hints: vec![catalog.agent_type.clone()],
-            }
-        } else {
-            serde_json::from_value(args.clone())?
-        };
-        if input.question.trim().is_empty() {
-            return Err(RuntimeError::backend(anyhow!(
-                "specialist question is empty"
-            )));
-        }
-        // Design belongs to the identity's own chatbot. It is not handed to
-        // another agent, and never to `researcher`.
-        if input.domain_hints.iter().any(|hint| hint == DESIGN_SPECIALTY) {
-            return Err(RuntimeError::denied(
-                "design is decided by the identity's own chatbot; no other agent answers for it",
-            ));
-        }
-        let operation = serde_json::to_value(&input.operation)?;
-        let component_id = input.path.as_deref().and_then(|path| {
-            let normalized = path.trim_start_matches('/');
-            let rest = normalized
-                .strip_prefix("srv/git/3tchedDbus/crates/")
-                .or_else(|| normalized.strip_prefix("crates/"))?;
-            let name = rest.split('/').next()?;
-            (!name.is_empty()).then(|| format!("crate:{name}"))
-        });
-        let query = input
-            .domain_hints
-            .first()
-            .cloned()
-            .or_else(|| catalog.map(|binding| binding.agent_type.clone()))
-            .unwrap_or_default();
-        let mut agent_id = None;
-        if component_id.is_none() && !query.is_empty() {
-            let found = nested(
-                ctx,
-                "agents",
-                "find_owner",
-                json!({"component_id": query}),
-            )
-            .await?;
-            agent_id = found
-                .get("agent")
-                .and_then(|agent| agent.get("agent_id"))
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-        }
-        if agent_id.is_none() && component_id.is_none() {
-            agent_id = Some("researcher".into());
-        }
-        let role = crate::runtime_execution_delegation::resolve_role_binding(
-            ctx.runtime, ctx.caller,
-            op_plugins::state_plugins::execution_delegation::CanonicalExecutorRole::Builder,
-        ).await?.role;
-        let now = chrono::Utc::now().timestamp_millis();
-        role.validate(now).map_err(RuntimeError::before_effect)?;
-        if context.project_id.as_deref().is_some_and(|id| id != role.project_id)
-            || role.budget.max_tool_calls < 2 || role.budget.max_transitions < 4
-        {
-            return Err(RuntimeError::denied("specialist needs a matching project and study budget"));
-        }
-        let mut budget = role.budget;
-        budget.max_tool_calls = 2;
-        budget.max_transitions = 4;
-        budget.deadline_unix_ms = budget.deadline_unix_ms.min(now.saturating_add(300_000));
-        let resources = match input.path {
-            Some(path) => vec![path],
-            None => role.resource_prefixes,
-        };
-        let definitions = op_agents::recipes::NATIVE_DEFINITIONS.as_ref()
-            .map_err(|_| RuntimeError::denied("native catalog unavailable"))?;
-        let source_refs = definitions.get(&query)
-            .and_then(|definition| definition.source_refs.first())
-            .filter(|source| source.source_id == format!("native:registry:{query}"))
-            .into_iter().collect::<Vec<_>>();
-        let submit = json!({
-            "agent_id": agent_id,
-            "component_id": component_id,
-            "intent": {
-                "goal": format!(
-                    "{}: {}",
-                    operation.as_str().unwrap_or("consult"),
-                    input.question
-                ),
-                "desired_output_contract": {"type": "object"},
-                "success_evidence": [format!("specialist:{}", operation.as_str().unwrap_or("consult"))],
-                "project_id": role.project_id,
-                "resources": resources,
-                "read_only": true,
-                "constraints": ["answer from lasting specialist; no direct static persona execution"],
-                "dependencies": [],
-                "budget": budget,
-                "source_refs": source_refs,
-            },
-            "text_ref": null,
-        });
-        let summary = nested(ctx, "agents", "submit_request", submit).await?;
-        let answer = summary
-            .get("result")
-            .and_then(|result| result.get("summary"))
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .or_else(|| {
-                summary
-                    .get("pending_reasons")
-                    .and_then(Value::as_array)
-                    .map(|items| {
-                        items
-                            .iter()
-                            .filter_map(Value::as_str)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    })
-                    .filter(|text| !text.is_empty())
-            })
-            .unwrap_or_else(|| {
-                summary
-                    .get("outcome")
-                    .and_then(Value::as_str)
-                    .unwrap_or("lasting specialist request recorded")
-                    .to_owned()
-            });
-        if answer.trim().is_empty() {
-            return Err(RuntimeError::unknown(anyhow!(
-                "lasting specialist returned no answer or pending outcome"
-            )));
-        }
-        Ok(serde_json::to_value(SpecialistOutput {
-            answer,
-            persona: SpecialistPersona {
-                name: summary
-                    .get("lead_agent_id")
-                    .and_then(Value::as_str)
-                    .unwrap_or("lasting-agent")
-                    .to_owned(),
-                domains: input.domain_hints,
-                piece_ids: Vec::new(),
-                sources: Vec::new(),
-            },
-            context_used: 0,
-            provider: "agents".into(),
-            model: String::new(),
-        })?)
     }
 
     async fn notebook(
@@ -1668,6 +1529,14 @@ async fn admit_agent(
     context: &ResolvedChatContext,
     agent: &CatalogAgentMethod,
 ) -> Result<(), RuntimeError> {
+    admit_project_agent(context, agent)?;
+    revalidate(ctx).await
+}
+
+fn admit_project_agent(
+    context: &ResolvedChatContext,
+    agent: &CatalogAgentMethod,
+) -> Result<(), RuntimeError> {
     if context.read_only
         && (agent.category == "execution"
             || matches!(agent.operation.as_str(), "run" | "run_workflow"))
@@ -1688,56 +1557,7 @@ async fn admit_agent(
             ));
         }
     }
-    revalidate(ctx).await
-}
-
-async fn execute_agent(
-    ctx: &BackendContext<'_>,
-    agent: &CatalogAgentMethod,
-    args: &Value,
-) -> Result<Value, RuntimeError> {
-    let implementation = op_agents::unified::GLOBAL_REGISTRY
-        .get_normalized(&agent.agent_type)
-        .context("native execution implementation is absent")?;
-    // Language identifies a planner, not a credential-bearing executor.
-    let role = op_plugins::state_plugins::execution_delegation::CanonicalExecutorRole::Builder;
-    let plan = op_agents::execution_plan::plan_catalog_execution(
-        implementation.id(),
-        &agent.operation,
-        args,
-    )
-    .map_err(RuntimeError::before_effect)?;
-    revalidate(ctx).await?;
-    let op_agents::execution_plan::CatalogExecutionPlan {
-        command,
-        working_directory,
-        resource,
-        timeout_secs,
-        ..
-    } = plan;
-    let delegated = crate::runtime_execution_delegation::execute_command(
-        ctx,
-        role,
-        Some("builder"),
-        crate::runtime_execution_delegation::COGNITIVE_PROJECT_ID,
-        &resource,
-        false,
-        command,
-        working_directory.as_deref(),
-        timeout_secs,
-    )
-    .await?;
-    let output = delegated.output;
-    let exit_code = i32::try_from(output.exit_code).map_err(|_| {
-        RuntimeError::unknown(anyhow!("delegated executor returned an invalid exit status"))
-    })?;
-    Ok(json!({
-        "agent_type": agent.agent_type,
-        "operation": agent.operation,
-        "exit_code": exit_code,
-        "stdout": output.stdout,
-        "stderr": output.stderr,
-    }))
+    Ok(())
 }
 
 async fn selected_notebook(ctx: &BackendContext<'_>) -> Result<Option<String>, RuntimeError> {
@@ -1778,228 +1598,20 @@ fn notebook_has_effect(method: &str, args: &Value) -> bool {
     ) || args.get("output_path").and_then(Value::as_str).is_some()
 }
 
-async fn workflow(
+mod catalog_workflow;
+use catalog_workflow::workflow;
+
+/// The saved graph grants no authority to reuse the catalog operation. Recheck
+/// the exact child and the active project when the lead selects this phase.
+pub(crate) async fn admit_catalog_stage(
     ctx: &BackendContext<'_>,
-    agent: &CatalogAgentMethod,
-    args: &Value,
-) -> Result<Value, RuntimeError> {
-    let owner = op_agents::unified::GLOBAL_REGISTRY
-        .get_normalized(&agent.agent_type)
-        .context("native orchestration implementation is absent")?;
-    let defaults = || {
-        owner
-            .workflow_steps()
-            .into_iter()
-            .map(|step| {
-                json!({
-                    "name":step.name,"agent_type":step.agent_type,"operation":step.operation,
-                    "arguments":step.args_template,"condition":step.condition,
-                })
-            })
-            .collect::<Vec<_>>()
-    };
-    if matches!(agent.operation.as_str(), "list" | "list_steps") {
-        return Ok(json!({"workflow_agent":agent.agent_type,"steps":defaults()}));
-    }
-    let steps = args
-        .get("steps")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_else(defaults);
-    let mut errors = Vec::new();
-    if steps.is_empty() || steps.len() > 64 {
-        errors.push(json!({"code":"invalid_size","message":"workflow requires 1 to 64 steps"}));
-    }
-    let allowed: BTreeSet<String> = owner
-        .delegated_agents()
-        .into_iter()
-        .map(|name| name.replace('_', "-"))
-        .collect();
-    for (index, step) in steps.iter().enumerate() {
-        if let Err(error) = validate_workflow_step(&allowed, step) {
-            errors.push(json!({"index":index,"code":"invalid_step","message":error.to_string()}));
-        }
-    }
-    let mut execution_tail = false;
-    for (index, step) in steps.iter().enumerate() {
-        let Ok(target) = step_target(step) else {
-            continue;
-        };
-        if target.category == "execution" {
-            execution_tail = true;
-        } else if execution_tail {
-            errors.push(json!({
-                "index": index,
-                "code": "post_execution_step",
-                "message": "a one-way delegated execution tail cannot return to an in-process agent"
-            }));
-        }
-    }
-    if agent.operation == "validate" {
-        return Ok(
-            json!({"valid":errors.is_empty(),"workflow_agent":agent.agent_type,"errors":errors,"steps":steps}),
-        );
-    }
-    if !matches!(agent.operation.as_str(), "run" | "run_workflow") {
-        return Err(RuntimeError::unsupported(
-            "unsupported orchestration operation",
-        ));
-    }
-    if !errors.is_empty() {
-        return Err(RuntimeError::backend(anyhow!(
-            "workflow validation failed: {errors:?}"
-        )));
-    }
-    // Admit every required child grant before the first effect, then re-admit
-    // each step at its actual runtime execution boundary.
-    for step in &steps {
-        let target = step_target(step)?;
-        ctx.runtime
-            .require_capability(
-                ctx.caller,
-                target
-                    .declaration
-                    .required_capability
-                    .as_deref()
-                    .context("child capability absent")?,
-            )
-            .await?;
-    }
-    let mut results = Vec::with_capacity(steps.len());
-    let mut previous: Option<Value> = None;
-    for (index, step) in steps.iter().enumerate() {
-        let target = step_target(step)?;
-        let mut arguments = normalized_step_arguments(target, step)?;
-        let schema = serde_json::to_value(&target.declaration.args)?;
-        if schema
-            .get("properties")
-            .and_then(Value::as_object)
-            .is_some_and(|properties| properties.contains_key("context"))
-        {
-            let object = arguments
-                .as_object_mut()
-                .context("workflow arguments must be an object")?;
-            if !object.contains_key("context") {
-                let mut context = args
-                    .get("context")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_string();
-                if let Some(previous) = &previous {
-                    context.push_str("\nprevious_step_result: ");
-                    context.push_str(&serde_json::to_string(previous)?);
-                }
-                if !context.is_empty() {
-                    object.insert("context".into(), context.into());
-                }
-            }
-        }
-        jsonschema::validate(&schema, &arguments).map_err(|error| {
-            RuntimeError::before_effect(anyhow!(
-                "workflow child arguments violate schema after context binding: {error}"
-            ))
-        })?;
-        let result = (if target.category == "execution" {
-            ctx.runtime
-                .require_capability(
-                    ctx.caller,
-                    target
-                        .declaration
-                        .required_capability
-                        .as_deref()
-                        .context("child capability absent")?,
-                )
-                .await?;
-            execute_agent(ctx, target, &arguments).await
-        } else {
-            nested(ctx, "cognitive", &target.declaration.name, arguments).await
-        })
-        .map_err(|error| {
-                if results.is_empty() {
-                    error
-                } else {
-                    RuntimeError::unknown(anyhow!(
-                        "workflow stopped after committed child effects: {error}"
-                    ))
-                }
-            })?;
-        let successful = if target.category == "execution" {
-            result
-                .get("exit_code")
-                .and_then(Value::as_i64)
-                .context("executor result omitted exit_code")?
-                == 0
-        } else {
-            result
-                .get("success")
-                .and_then(Value::as_bool)
-                .unwrap_or(true)
-        };
-        let expected = step
-            .get("condition")
-            .and_then(Value::as_str)
-            .map(|condition| condition != "expect_failure")
-            .unwrap_or(true);
-        if successful != expected {
-            return Err(RuntimeError::unknown(anyhow!(
-                "workflow child {} violated its expected outcome after execution",
-                target.declaration.name
-            )));
-        }
-        previous = Some(result.clone());
-        results.push(json!({"index":index,"agent_type":target.agent_type,"operation":target.operation,"success":true,"result":result}));
-    }
-    Ok(
-        json!({"ok":true,"workflow_agent":agent.agent_type,"steps_completed":results.len(),"results":results,"context":args.get("context")}),
-    )
-}
-
-fn step_target(step: &Value) -> anyhow::Result<&'static CatalogAgentMethod> {
-    cognitive_agents::catalog_agent_method(
-        required_str(step, "agent_type")?,
-        required_str(step, "operation")?,
-    )
-    .context("workflow child has no sealed catalog declaration")
-}
-
-fn normalized_step_arguments(target: &CatalogAgentMethod, step: &Value) -> anyhow::Result<Value> {
-    let mut arguments = step.get("arguments").cloned().unwrap_or_else(|| json!({}));
-    let schema = serde_json::to_value(&target.declaration.args)?;
-    let object = arguments
-        .as_object_mut()
-        .context("workflow arguments must be an object")?;
-    if !object.contains_key("question")
-        && schema
-            .get("properties")
-            .and_then(Value::as_object)
-            .is_some_and(|properties| properties.contains_key("question"))
-    {
-        if let Some(question) = object.remove("query") {
-            object.insert("question".into(), question);
-        }
-    }
-    Ok(arguments)
-}
-
-fn validate_workflow_step(allowed: &BTreeSet<String>, step: &Value) -> anyhow::Result<()> {
-    let target = step_target(step)?;
-    ensure!(
-        target.category != "orchestration",
-        "nested orchestration is not permitted"
-    );
-    ensure!(
-        allowed.contains(&target.agent_type.replace('_', "-")),
-        "orchestration does not allow this child agent"
-    );
-    if let Some(condition) = step.get("condition").and_then(Value::as_str) {
-        ensure!(
-            matches!(condition, "expect_success" | "expect_failure"),
-            "unsupported workflow condition"
-        );
-    }
-    let arguments = normalized_step_arguments(target, step)?;
-    jsonschema::validate(&serde_json::to_value(&target.declaration.args)?, &arguments)
-        .map_err(|error| anyhow!("workflow child arguments violate schema: {error}"))
+    method: &str,
+) -> Result<(), RuntimeError> {
+    let target = cognitive_agents::method_by_name(method)
+        .filter(|target| matches!(target.category.as_str(), "execution" | "persona"))
+        .ok_or_else(|| RuntimeError::denied("catalog stage is not a leaf operation"))?;
+    ctx.runtime.authorize_nested(ctx.caller, "cognitive", method).await?;
+    admit_agent(ctx, &selected_context(ctx).await?, target).await
 }
 
 #[cfg(test)]
@@ -2069,6 +1681,22 @@ mod personal_memory_tests {
         assert_eq!(generic_target("cognitive_memory", &mut args).unwrap(), "memory_stats");
         let mut soul = serde_json::json!({"operation": "ensure_soul"});
         assert!(generic_target("cognitive_memory", &mut soul).is_err());
+    }
+
+    #[test]
+    fn named_project_agent_without_its_own_grant_cannot_submit() {
+        use op_plugins::state_plugins::project::{ChatMode, ResolvedChatContext};
+        let method = super::cognitive_agents::catalog_agent_method("rust-executor", "check").unwrap();
+        let mut context = ResolvedChatContext {
+            mode: ChatMode::Project, allowed_agents: [method.agent_type.clone()].into(),
+            effective_capabilities: ["cognitive.read".into()].into(), ..Default::default()
+        };
+        assert!(super::admit_project_agent(&context, method).unwrap_err().is_denied());
+        context.effective_capabilities.insert(method.declaration.required_capability.clone().unwrap());
+        context.read_only = true;
+        assert!(super::admit_project_agent(&context, method).unwrap_err().is_denied());
+        context.read_only = false;
+        super::admit_project_agent(&context, method).unwrap();
     }
 
     #[test]

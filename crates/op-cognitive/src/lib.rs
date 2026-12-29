@@ -12,7 +12,6 @@
 //! - Quota awareness
 
 pub mod activity_filter;
-pub mod agent_tools;
 pub mod blob_catalog_tool;
 pub mod blob_vectors_tool;
 pub mod chain_vectors;

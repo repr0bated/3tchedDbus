@@ -137,16 +137,6 @@ AVAILABLE TOOL CATEGORIES:
 - **Shell**: Command execution (shell_exec, shell_which, etc.)
 - **Network**: Kernel networking via rtnetlink (rtnetlink_list_links, etc.)
 - **OpenFlow**: OpenFlow rule management (openflow_add_flow, etc.)
-- **Agent**: AI agent operations (agent_spawn, agent_list, etc.)
-
-SPECIAL AGENTS (ALWAYS AVAILABLE):
-The following specialized agents are pre-loaded. Use them for complex tasks in their domain. NO need to check availability:
-- agent_rust_pro: Rust development (build, check, test, fix)
-- agent_backend_architect: System architecture design
-- agent_network_engineer: Complex network diagnostics and routing
-- agent_context_manager: Session context and memory management
-
-IMPORTANT: Only call these agents if the user request matches their expertise. If the request is unrelated (e.g., "list files" does not require backend-architect), simply use the standard tools or ignore the agents.
 
 EXAMPLES:
 User: "List all OVS bridges"

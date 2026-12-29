@@ -269,7 +269,8 @@ impl PersonaPlugin {
     }
 }
 
-/// Dispatch persona plugin methods (catalog + execute).
+/// Dispatch catalog and trigger methods. Only the authenticated bridge can
+/// submit an execution request; this dispatcher has no verified caller.
 pub async fn dispatch_persona_method(
     method: &str,
     args: &serde_json::Value,
@@ -319,55 +320,6 @@ pub async fn dispatch_persona_method(
             authenticated: false,
             token: None,
         })?),
-        "execute" | "Execute" => {
-            let input: ExecuteInput = serde_json::from_value(args.clone())
-                .map_err(|e| anyhow::anyhow!("invalid execute args: {e}"))?;
-            let mut task = op_agents::AgentTask::new(&input.agent_type, &input.operation);
-            if let Some(path) = &input.path {
-                task = task.with_path(path);
-            }
-            let mut arg_obj = serde_json::Map::new();
-            if let Some(serde_json::Value::Object(map)) = input.args.clone() {
-                arg_obj.extend(map);
-            }
-            if let Some(query) = &input.query {
-                arg_obj.insert("query".into(), serde_json::Value::String(query.clone()));
-            }
-            if !arg_obj.is_empty() {
-                task = task.with_args(&serde_json::Value::Object(arg_obj).to_string());
-            }
-
-            let agent =
-                op_agents::create_agent(&input.agent_type, format!("persona-{}", input.agent_type))
-                    .map_err(anyhow::Error::msg)?;
-            match agent.execute(task).await {
-                Ok(result) => {
-                    let data: serde_json::Value = serde_json::from_str(&result.data)
-                        .unwrap_or_else(|_| serde_json::Value::String(result.data.clone()));
-                    let metadata = serde_json::to_value(&result.metadata).ok();
-                    Ok(serde_json::to_value(ExecuteOutput {
-                        success: result.success,
-                        agent_type: input.agent_type,
-                        operation: result.operation,
-                        data,
-                        message: metadata
-                            .as_ref()
-                            .and_then(|m| m.get("message"))
-                            .and_then(|v| v.as_str())
-                            .map(str::to_string),
-                        metadata,
-                    })?)
-                }
-                Err(e) => Ok(serde_json::to_value(ExecuteOutput {
-                    success: false,
-                    agent_type: input.agent_type,
-                    operation: input.operation,
-                    data: serde_json::Value::Null,
-                    message: Some(e),
-                    metadata: None,
-                })?),
-            }
-        }
         other => anyhow::bail!("unknown persona method: {other}"),
     }
 }
@@ -592,7 +544,7 @@ mod methods_tests {
     use serde_json::json;
 
     #[tokio::test]
-    async fn identity_lookup_and_execute_use_registered_persona_operations() {
+    async fn catalog_lists_operations_but_cannot_execute_without_a_verified_caller() {
         let identity = dispatch_persona_method("get_identity", &json!({"agent_type":"rust-pro"}))
             .await
             .unwrap();
@@ -628,23 +580,18 @@ mod methods_tests {
                 .any(|operation| operation == "consult")
         );
         let query = "How should API design handle retries?";
-        let executed = dispatch_persona_method(
-            "execute",
-            &json!({
-                "agent_type":"backend-architect", "operation":"consult", "query":query
-            }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(executed["success"], false);
-        assert_eq!(executed["agent_type"], "backend-architect");
-        assert_eq!(executed["operation"], "consult");
-        assert!(
-            executed["message"]
-                .as_str()
-                .unwrap()
-                .contains("authenticated")
-        );
+        for method in ["execute", "Execute"] {
+            assert!(
+                dispatch_persona_method(
+                    method,
+                    &json!({
+                        "agent_type": "backend-architect", "operation": "consult", "query": query
+                    }),
+                )
+                .await
+                .is_err()
+            );
+        }
         let unknown =
             dispatch_persona_method("get_identity", &json!({"agent_type":"absent-persona"}))
                 .await

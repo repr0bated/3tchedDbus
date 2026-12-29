@@ -16,7 +16,8 @@ use op_state_store::SideEffect;
 use serde::{Deserialize, Serialize};
 use simd_json::OwnedValue as Value;
 
-pub use super::cognitive_agents::CatalogExecutionOutput;
+use op_agents::agent::{EvidenceRef, WorkstackLifecycle};
+use op_agents::orchestration::MethodOutcome;
 use super::plugin_scaffold_helpers::method_decl_from_schemars_with_output;
 
 // =============================================================================
@@ -581,13 +582,7 @@ pub enum WorkflowAgentInput {
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(untagged)]
 pub enum WorkflowAgentOutput {
-    Run {
-        ok: bool,
-        workflow_agent: String,
-        steps_completed: usize,
-        results: Vec<serde_json::Value>,
-        context: Option<String>,
-    },
+    Run(CatalogRequestOutput),
     List {
         workflow_agent: String,
         steps: Vec<serde_json::Value>,
@@ -613,10 +608,7 @@ pub enum AdvisorOperation {
     Help,
 }
 
-/// Typed input for `specialist`: a persona assembled per call from the shared
-/// piece pool (behaviours, knowledge, examples, executor capabilities) and
-/// answered by the selected router model. This replaces static advisor
-/// personas; nothing about the specialist is fixed ahead of the call.
+/// Advisory request for a lasting agent, with optional catalog expertise.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct SpecialistInput {
     #[schemars(description = "Advisory operation to perform")]
@@ -643,8 +635,10 @@ pub struct SpecialistPersona {
     pub sources: Vec<String>,
 }
 
-/// Output of `specialist`.
+/// Only populated for a completed advisory answer. The receipt attributes
+/// provider completion, not the semantic correctness of the answer.
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SpecialistOutput {
     pub answer: String,
     pub persona: SpecialistPersona,
@@ -654,6 +648,50 @@ pub struct SpecialistOutput {
     pub context_used: usize,
     pub provider: String,
     pub model: String,
+}
+
+/// Owner-scoped projection of an accepted request or refusal. Neither a
+/// private RunSummary nor a transport acknowledgment is a domain result.
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogRequestOutput {
+    pub agent_type: String,
+    pub operation: String,
+    pub workstack_id: String,
+    pub lifecycle: WorkstackLifecycle,
+    pub outcome: Option<MethodOutcome>,
+    pub evidence: Vec<EvidenceRef>,
+    pub receipt_refs: Vec<String>,
+    pub specialist: Option<SpecialistOutput>,
+}
+
+impl CatalogRequestOutput {
+    pub fn terminal_success(&self) -> bool {
+        if self.lifecycle != WorkstackLifecycle::Satisfied
+            || self.outcome != Some(MethodOutcome::Available)
+            || self.workstack_id.is_empty() || self.evidence.is_empty()
+            || self.evidence.iter().any(|e| !e.satisfied || e.reference.is_empty()
+                || e.digest.as_deref().is_none_or(str::is_empty) || e.kind == "owned_container_exit_nonzero")
+        {
+            return false;
+        }
+        let has = |kind: &str| self.evidence.iter().any(|e| e.kind == kind);
+        let category = if self.agent_type == "specialist" {
+            "persona"
+        } else if let Some(method) = super::cognitive_agents::catalog_agent_method(&self.agent_type, &self.operation) {
+            method.category.as_str()
+        } else {
+            return false;
+        };
+        match category {
+            "execution" => has("identity_sled.execute_in_owned_container"),
+            "orchestration" => has("workflows.run_workflow") && has("workflow_terminal"),
+            "persona" => self.specialist.as_ref().is_some_and(|s| !s.answer.trim().is_empty())
+                && !self.receipt_refs.is_empty()
+                && self.receipt_refs.iter().all(|id| self.evidence.iter().any(|e| &e.reference == id)),
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
@@ -1485,7 +1523,7 @@ pub(crate) fn cognitive_schema() -> PluginSchema {
     );
     schema.methods.insert(
         "rust_pro".to_string(),
-        method_decl_from_schemars_with_output::<RustProInput, CatalogExecutionOutput>(
+        method_decl_from_schemars_with_output::<RustProInput, CatalogRequestOutput>(
             "rust_pro",
             SideEffect::Mutation,
             false,
@@ -1503,12 +1541,10 @@ pub(crate) fn cognitive_schema() -> PluginSchema {
             "obs.service.cognitive.memory.semantic-query@v1",
         ),
     );
-    // Hot agents: every one of these has an in-process executor registered as
-    // `agent_<type>_<operation>` by op-cognitive's agent_tools; the bridge
-    // maps the method to that tool after validating the operation.
+    // Hot methods use the same sealed catalog requests and result projection.
     schema.methods.insert(
         "python_pro".to_string(),
-        method_decl_from_schemars_with_output::<PythonExecutorInput, CatalogExecutionOutput>(
+        method_decl_from_schemars_with_output::<PythonExecutorInput, CatalogRequestOutput>(
             "python_pro",
             SideEffect::Mutation,
             false,
@@ -1518,7 +1554,7 @@ pub(crate) fn cognitive_schema() -> PluginSchema {
     );
     schema.methods.insert(
         "typescript_pro".to_string(),
-        method_decl_from_schemars_with_output::<JavaScriptExecutorInput, CatalogExecutionOutput>(
+        method_decl_from_schemars_with_output::<JavaScriptExecutorInput, CatalogRequestOutput>(
             "typescript_pro",
             SideEffect::Mutation,
             false,
@@ -1554,10 +1590,9 @@ pub(crate) fn cognitive_schema() -> PluginSchema {
             ),
         );
     }
-    // Dynamically assembled specialist: replaces static advisor personas.
     schema.methods.insert(
         "specialist".to_string(),
-        method_decl_from_schemars_with_output::<SpecialistInput, SpecialistOutput>(
+        method_decl_from_schemars_with_output::<SpecialistInput, CatalogRequestOutput>(
             "specialist",
             SideEffect::Read,
             false,

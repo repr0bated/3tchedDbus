@@ -3,7 +3,6 @@
 //! MCP tools backed by the Cozo namespace/entry memory store.
 //! Operations: store, retrieve, query, delete, list_namespaces, stats.
 
-use crate::agent_tools::register_agent_tools;
 use crate::blob_catalog_tool::register_blob_catalog_tool;
 use crate::blob_vectors_tool::register_blob_vectors_tools;
 use crate::memory_store::{CognitiveMemoryStore, EntryQuery, NamespaceKind};
@@ -51,7 +50,6 @@ impl CognitiveToolRegistry {
                 fallback: crate::gemini_fallback::GeminiFallback::new(),
             }) as BoxedTool)
             .await?;
-        register_agent_tools(registry).await?;
         // Provider-backed MCP tools are projected by the bridge from their
         // supervised loopback services. They must never delay construction of
         // the in-process HOT memory/workflow runtime.

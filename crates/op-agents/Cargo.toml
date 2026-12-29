@@ -4,15 +4,11 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "Secure agent registry and D-Bus agent implementations for op-dbus-v2"
+description = "Agent catalog, scoped orchestration records and execution planning"
 
 [[bin]]
 name = "dbus-agent"
 path = "src/bin/dbus-agent.rs"
-
-[[bin]]
-name = "op-agent-manager"
-path = "src/bin/dbus-agent-manager.rs"
 
 [[bin]]
 name = "gen-agent-defs"

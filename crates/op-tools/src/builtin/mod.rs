@@ -1,9 +1,7 @@
 //! Built-in tools for op-dbus
 //!
 //! All tools registered eagerly at startup.
-//! Agents started as D-Bus services when registered.
-
-pub mod agent_tool;
+//! Agent requests require a verified bridge caller, not a local tool registry.
 pub mod response_tools;
 
 // Include other modules if they exist in your codebase
@@ -28,10 +26,6 @@ use anyhow::Result;
 /// Register all built-in tools
 pub async fn register_all_builtin_tools(registry: &ToolRegistry) -> Result<()> {
     tracing::info!("Registering built-in tools...");
-
-    // Register agent tools (starts D-Bus services)
-    tracing::info!("Starting agent D-Bus services...");
-    agent_tool::register_all_agents(registry).await?;
 
     // Register AnyDesk tools
     tracing::info!("Registering AnyDesk tools...");
@@ -101,9 +95,3 @@ pub async fn register_response_tools(registry: &ToolRegistry) -> Result<()> {
     tracing::info!("Registered {} response tools", tool_count);
     Ok(())
 }
-
-// Re-exports
-pub use agent_tool::{
-    AGENT_DEFINITIONS, AgentConnectionRegistry, AgentDef, AgentExecutor, AgentTool, BusType,
-    DbusAgentExecutor, create_agent_tool, create_agent_tool_with_executor,
-};

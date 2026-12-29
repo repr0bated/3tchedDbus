@@ -1,7 +1,7 @@
-//! op-agents: Agent implementations for op-dbus
+//! Agent definitions, request records and workflow contracts.
 //!
-//! This crate provides agent types and the factory function to create them.
-//! Agents are domain-specific AI assistants that can be invoked via D-Bus or MCP.
+//! Submit work through the authenticated `agents` plugin. `dbus-agent --list`
+//! prints the catalog; `--system --unified-execution` serves plans, not agents.
 
 pub mod agent;
 pub mod agent_catalog;
@@ -48,17 +48,10 @@ pub fn create_agent(
     agent_type: &str,
     agent_id: String,
 ) -> Result<Box<dyn AgentTrait + Send + Sync>, String> {
-    let catalog_type = if agent_type.contains('_') {
-        agent_type.replace('_', "-")
-    } else {
-        agent_type.to_string()
-    };
-
-    let lookup = catalog_type.as_str();
-    if let Some(unified_agent) = unified::GLOBAL_REGISTRY.get_normalized(lookup) {
+    if let Some(unified_agent) = unified::GLOBAL_REGISTRY.get(agent_type) {
         return Ok(Box::new(unified::UnifiedAgentAdapter::new(
             unified_agent,
-            lookup.to_string(),
+            agent_type.to_string(),
             agent_id,
         )));
     }
@@ -86,9 +79,32 @@ mod tests {
     }
 
     #[test]
-    fn test_create_agent_underscore_variant() {
-        let agent = create_agent("rust_pro", "test-2".to_string());
-        assert!(agent.is_ok());
+    fn a_method_spelling_is_not_a_registered_intent() {
+        assert!(create_agent("rust_pro", "test-2".to_string()).is_err());
+        assert!(recipes::native_seed("rust_pro").is_err());
+        assert!(recipes::native_seed("kubernetes-architect").is_err());
+    }
+
+    #[test]
+    fn shared_backend_does_not_merge_intent_pins_or_confer_execution() {
+        let go = recipes::native_seed("go-pro").unwrap();
+        let golang = recipes::native_seed("golang-pro").unwrap();
+        assert_ne!(go.source_refs[0], golang.source_refs[0]);
+        for seed in [go, golang] {
+            assert!(seed.execution_role_id.is_none());
+            assert!(seed.required_operations.is_empty());
+            assert!(seed.piece_refs.iter().any(|pin|
+                pin.source.source_id == "native:catalog:go-executor"));
+        }
+    }
+
+    #[test]
+    fn retired_designer_supplies_knowledge_not_an_agent() {
+        assert!(recipes::native_seed("ui-ux-designer").is_err());
+        let mut pieces = recipes::chatbot_design_pieces().peekable();
+        assert!(pieces.peek().is_some());
+        assert!(pieces.all(|piece| matches!(piece.kind,
+            dynamic::PieceKind::Knowledge | dynamic::PieceKind::Example)));
     }
 
     #[test]

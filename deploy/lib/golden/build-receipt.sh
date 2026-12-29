@@ -129,7 +129,7 @@ capture_pair() {
 }
 # Cargo --exclude does not clean prior builds. Both the visible target and
 # the directory under its bind mount can survive across Golden releases.
-RETIRED_BINARIES=(chat-route op-chat-responder rust-network-mgr rust-network-mgr-mcp)
+RETIRED_BINARIES=(chat-route op-chat-responder op-agent-manager dbus-agent-manager rust-network-mgr rust-network-mgr-mcp)
 AUDIENCE_POLICY_SOURCE=deploy/config/mcp-audience-policy.json
 AUDIENCE_POLICY_RELEASE=/usr/share/op-dbus/etc/opdbus/mcp-audience-policy.json
 

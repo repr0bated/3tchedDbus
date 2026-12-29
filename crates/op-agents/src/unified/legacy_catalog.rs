@@ -5,14 +5,22 @@
 //! needs the giant static match.
 
 use super::agent_trait::{AgentCapability, UnifiedAgent};
-use super::execution::{
-    GoExecutor, JavaScriptExecutor, PythonExecutor, RustExecutor, ShellExecutor,
-};
+use super::registry::Declaration;
 use super::orchestration::OrchestrationAgent;
 use super::persona::PersonaAgent;
 use super::prompts::templates::{BASE_AGENT, PERSONA_AGENT};
 
-type Factory = fn() -> Box<dyn UnifiedAgent>;
+/// Distinct registered intents sharing an existing executor's metadata. Do
+/// not infer aliases from spelling, a factory's return value or an ID suffix.
+pub(super) const EXECUTION_ALIASES: &[(&str, &str)] = &[
+    ("rust-pro", "rust-executor"),
+    ("python-pro", "python-executor"),
+    ("javascript-pro", "javascript-executor"),
+    ("typescript-pro", "javascript-executor"),
+    ("golang-pro", "go-executor"),
+    ("go-pro", "go-executor"),
+    ("bash-pro", "shell-executor"),
+];
 
 fn persona(
     id: &'static str,
@@ -54,22 +62,11 @@ macro_rules! p {
     };
 }
 
-/// Extra factories beyond the hand-written unified experts/executors.
-/// Keys must be unique vs EXECUTION_AGENTS / PERSONA_AGENTS / ORCHESTRATION_AGENTS
-/// or they intentionally override those IDs with catalog-compatible names.
-pub fn migrated_factories() -> Vec<(&'static str, Factory)> {
+/// Preserve each declaration until registry insertion can check its key.
+pub(super) fn migrated_factories() -> Vec<Declaration> {
     use AgentCapability::*;
 
-    let mut out: Vec<(&'static str, Factory)> = Vec::new();
-
-    // --- Language / execution (catalog IDs) ---
-    out.push(("rust-pro", || Box::new(RustExecutor::new())));
-    out.push(("python-pro", || Box::new(PythonExecutor::new())));
-    out.push(("javascript-pro", || Box::new(JavaScriptExecutor::new())));
-    out.push(("typescript-pro", || Box::new(JavaScriptExecutor::new())));
-    out.push(("golang-pro", || Box::new(GoExecutor::new())));
-    out.push(("go-pro", || Box::new(GoExecutor::new())));
-    out.push(("bash-pro", || Box::new(ShellExecutor::new())));
+    let mut out: Vec<Declaration> = Vec::new();
     out.push(("k8s", || {
         persona(
             "k8s",
@@ -226,7 +223,7 @@ pub fn migrated_factories() -> Vec<(&'static str, Factory)> {
     out
 }
 
-fn persona_dispatch_table() -> Vec<(&'static str, Factory)> {
+fn persona_dispatch_table() -> Vec<Declaration> {
     use AgentCapability::*;
     vec![
         (

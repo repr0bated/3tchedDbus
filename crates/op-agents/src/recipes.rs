@@ -1,6 +1,6 @@
 //! Registry-derived, credential-free recipes. Metadata describes expertise, never authority.
 use crate::{
-    dynamic::{PieceKind, PieceLibrary, PieceSource},
+    dynamic::{AgentPiece, PieceKind, PieceLibrary, PieceSource},
     unified::GLOBAL_REGISTRY,
 };
 use anyhow::{Context, Result, ensure};
@@ -288,14 +288,39 @@ impl AgentDefinition {
     }
 }
 
-fn historical_contributes(historical: &str, recipe: &str) -> bool {
-    match historical {
-        "deployment-engineer" => recipe == "deployment",
-        "kubernetes-architect" => ["kubernetes", "kubernetes-expert", "k8s"].contains(&recipe),
-        "terraform-specialist" => recipe == "terraform",
-        "mem0" => recipe == "memory",
-        _ => historical == recipe,
+const RETIRED_DESIGNER: &str = "ui-ux-designer";
+
+/// Historical contributions are not additional factory names or dispatch aliases.
+fn historical_targets(id: &str) -> Option<&'static [&'static str]> {
+    match id {
+        "deployment-engineer" => Some(&["deployment"]),
+        "kubernetes-architect" => Some(&["kubernetes", "kubernetes-expert", "k8s"]),
+        "terraform-specialist" => Some(&["terraform"]),
+        "mem0" => Some(&["memory"]),
+        RETIRED_DESIGNER => Some(&[]), // chatbot advice only
+        _ => None,
     }
+}
+
+fn historical_contributes(historical: &str, recipe: &str) -> bool {
+    historical_targets(historical).map_or(historical == recipe, |targets| targets.contains(&recipe))
+}
+
+/// The projection tool reconciles these attributed declarations against the
+/// remaining literal sources. A deleted source is not grounds to drop a seed.
+pub fn historical_declarations() -> impl Iterator<Item = (&'static str, &'static str)> {
+    crate::historical_sources::HISTORICAL_SOURCES.iter().map(|seed| (seed.id, seed.path))
+}
+
+pub(crate) fn is_design_advice(piece: &AgentPiece) -> bool {
+    matches!(&piece.source, PieceSource::Historical { agent_id, .. } if agent_id == RETIRED_DESIGNER)
+        && matches!(piece.kind, PieceKind::Knowledge | PieceKind::Example)
+}
+
+/// The identity's own chatbot may quote this historical expertise. There is
+/// no designer definition, addressable agent, operation or tool grant.
+pub fn chatbot_design_pieces() -> impl Iterator<Item = &'static AgentPiece> {
+    CATALOG_PIECES.pieces().iter().filter(|piece| is_design_advice(piece))
 }
 
 fn piece_source_ref(piece: &crate::dynamic::AgentPiece, content_digest: &str) -> Result<SourceRef> {
@@ -368,10 +393,34 @@ pub static CATALOG_PIECES: LazyLock<PieceLibrary> =
 pub static NATIVE_DEFINITIONS: LazyLock<Result<BTreeMap<String, AgentDefinition>>> =
     LazyLock::new(native_definitions);
 
+/// Resolve an issued intent, not a sanitized method name or an implementation
+/// fallback. Selection binds expertise only; execution requires its own admission.
+pub fn native_seed(id: &str) -> Result<&'static AgentDefinition> {
+    NATIVE_DEFINITIONS.as_ref()
+        .map_err(|error| anyhow::anyhow!("native inventory unavailable: {error}"))?
+        .get(id)
+        .context("unknown native intent ID")
+}
+
 /// One recipe for each exact registry intent ID, even where backend components are shared.
 fn native_definitions() -> Result<BTreeMap<String, AgentDefinition>> {
+    let registry: BTreeSet<_> = GLOBAL_REGISTRY.list_ids().into_iter().collect();
+    let mut historical = BTreeSet::new();
+    for (id, _) in historical_declarations() {
+        ensure!(historical.insert(id), "duplicate historical declaration: {id}");
+        if let Some(targets) = historical_targets(id) {
+            ensure!(!registry.contains(id), "historical-only ID became a registered intent: {id}");
+            for target in targets {
+                ensure!(registry.contains(target), "missing historical contribution target: {id} -> {target}");
+            }
+        } else {
+            ensure!(registry.contains(id), "unclassified historical specialist: {id}");
+        }
+    }
+    ensure!(chatbot_design_pieces().next().is_some(), "retired designer expertise missing");
+
     let mut recipes = BTreeMap::new();
-    for id in GLOBAL_REGISTRY.list_ids() {
+    for &id in &registry {
         let agent = GLOBAL_REGISTRY
             .get(id)
             .context("registered agent has no metadata")?;
@@ -444,35 +493,17 @@ fn native_definitions() -> Result<BTreeMap<String, AgentDefinition>> {
             "duplicate registry intent"
         );
     }
-    let registry: BTreeSet<_> = GLOBAL_REGISTRY
-        .list_ids()
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
-    let descriptors: BTreeSet<_> = crate::builtin_agent_descriptors()
-        .into_iter()
-        .map(|d| d.agent_type)
-        .collect();
+    let mut descriptors = BTreeSet::new();
+    for descriptor in crate::builtin_agent_descriptors() {
+        let id = descriptor.agent_type;
+        ensure!(!descriptors.contains(&id), "duplicate native descriptor: {id}");
+        descriptors.insert(id);
+    }
     ensure!(
-        registry == descriptors && registry == recipes.keys().cloned().collect(),
+        registry.iter().copied().eq(descriptors.iter().map(String::as_str))
+            && registry.iter().copied().eq(recipes.keys().map(String::as_str)),
         "native registry/descriptor/recipe coverage mismatch"
     );
-    for seed in crate::historical_sources::HISTORICAL_SOURCES {
-        ensure!(
-            registry.contains(seed.id)
-                || [
-                    "deployment-engineer",
-                    "kubernetes-architect",
-                    "terraform-specialist",
-                    "mem0",
-                    // Design belongs to the identity's chatbot.
-                    "ui-ux-designer",
-                ]
-                .contains(&seed.id),
-            "unclassified historical specialist: {}",
-            seed.id
-        );
-    }
     Ok(recipes)
 }
 

@@ -30,6 +30,7 @@ mod conversations;
 #[path = "gateway_picker.rs"]
 mod gateway_picker;
 pub(crate) use gateway_picker::inference_alias;
+mod persona;
 #[path = "runtime_chat_ctl.rs"]
 mod ctl;
 #[path = "runtime_chat_recall.rs"]
@@ -495,36 +496,18 @@ impl ChatRuntime {
             if let Some(path) = input.path {
                 arguments.insert("path".into(), Value::String(path));
             }
-            let result = ctx
-                .runtime
-                .call_nested(
-                    ctx.caller,
-                    "cognitive",
-                    &declaration.declaration.name,
-                    Value::Object(arguments),
-                )
-                .await?;
-            let success = result
-                .result
-                .get("success")
-                .and_then(Value::as_bool)
-                .or_else(|| result.result.get("ok").and_then(Value::as_bool))
-                .or_else(|| result.result.get("valid").and_then(Value::as_bool))
-                .or_else(|| {
-                    result
-                        .result
-                        .get("exit_code")
-                        .and_then(Value::as_i64)
-                        .map(|code| code == 0)
-                })
-                .unwrap_or(true);
+            let method = &declaration.declaration.name;
+            let result = ctx.mounted_child("cognitive", method, Value::Object(arguments)).await?;
+            result.receipt.validate_attribution("cognitive", method)?;
+            let (success, data) = persona::project(declaration, result.result)
+                .map_err(RuntimeError::unknown)?;
             return Ok(unchanged(
                 ctx,
                 serde_json::to_value(op_plugins::state_plugins::persona::ExecuteOutput {
                     success,
                     agent_type: input.agent_type,
                     operation: input.operation,
-                    data: result.result,
+                    data,
                     message: None,
                     metadata: None,
                 })?,
@@ -1135,6 +1118,41 @@ pub(super) fn doorbell(ctx: &BackendContext<'_>, plugin: &str) -> Result<Value> 
 #[cfg(test)]
 mod argument_decode_tests {
     use super::*;
+
+    #[test]
+    fn pending_workflow_and_unknown_advice_are_not_successful_persona_results() {
+        use op_plugins::state_plugins::cognitive_agents::catalog_agent_method;
+        let mut data = json!({
+            "agent_type":"code-review-orchestrator", "operation":"run_workflow",
+            "workstack_id":"workstack:review", "lifecycle":"working", "outcome":"available",
+            "evidence":[{"kind":"workflows.run_workflow","reference":"operation:start",
+                "satisfied":true,"digest":"a".repeat(64)}],
+            "receipt_refs":[], "specialist":null
+        });
+        let workflow = catalog_agent_method("code-review-orchestrator", "run_workflow").unwrap();
+        let (done, pending) = persona::project(workflow, data.clone()).unwrap();
+        assert!(!done);
+        assert_eq!(pending["lifecycle"], "working");
+        assert_eq!(pending["workstack_id"], "workstack:review");
+        data["lifecycle"] = json!("satisfied");
+        assert!(!persona::project(workflow, data.clone()).unwrap().0, "missing terminal workflow receipt");
+        data["agent_type"] = json!("code-reviewer");
+        data["operation"] = json!("consult");
+        data["lifecycle"] = json!("outcome_unknown");
+        data["evidence"][0]["kind"] = json!("provider.answer");
+        data["receipt_refs"] = json!(["operation:start"]);
+        data["specialist"] = json!({
+            "answer":"stale", "provider":"provider", "model":"old", "context_used":0,
+            "persona":{"name":"builder","domains":[],"piece_ids":[],"sources":[]}
+        });
+        let advice = catalog_agent_method("code-reviewer", "consult").unwrap();
+        let (done, unknown) = persona::project(advice, data).unwrap();
+        assert!(!done);
+        assert!(unknown["specialist"].is_null());
+        assert_eq!(unknown["lifecycle"], "outcome_unknown");
+        assert_eq!(unknown["receipt_refs"][0], "operation:start");
+    }
+
     #[test]
     fn argument_parse_failure_is_a_refusal_before_effect() {
         let error = decode_args::<registry::ListModelsInput>(&json!({"limit": "five hundred"}))

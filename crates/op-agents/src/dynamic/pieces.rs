@@ -416,7 +416,7 @@ impl PieceLibrary {
         // Shared seed pieces for the component's language/domain, drawn from
         // the existing static catalog, never a new list.
         let mut candidates = crate::recipes::CATALOG_PIECES.pieces().iter().filter_map(|piece| {
-            if piece.kind == PieceKind::Capability {
+            if piece.kind == PieceKind::Capability || crate::recipes::is_design_advice(piece) {
                 return None;
             }
             let matches = piece.domains.iter().filter(|d| domains.contains(d)).count();

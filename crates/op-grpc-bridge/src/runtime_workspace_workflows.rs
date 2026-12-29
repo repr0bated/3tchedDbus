@@ -476,7 +476,7 @@ fn discover_agent_nodes(
     };
     // These are the only author-controlled inputs. Identity, target, root and
     // attempt linkage are supplied by the controller, never by a port.
-    template.input_ports.retain(|port| matches!(port.name.as_str(), "intent" | "text_ref"));
+    template.input_ports.retain(|port| matches!(port.name.as_str(), "intent" | "text_ref" | "operation"));
     if !template.input_ports.iter().any(|port| port.name == "intent" && port.required) {
         return Err(RuntimeError::denied("sealed agent intent port is missing"));
     }
@@ -813,6 +813,20 @@ fn accepted_child(
     Ok(record)
 }
 
+/// The executor's receipt belongs to its own role. The agent publishes a
+/// scoped statement only after matching the complete typed output to that
+/// receipt. An unsatisfied evidence item on its own is never a failed test.
+fn proven_nonzero_exit(evidence: &[op_agents::agent::EvidenceRef]) -> bool {
+    let mut exits = evidence.iter().filter(|e| e.kind == "owned_container_exit_nonzero");
+    let Some(domain) = exits.next() else { return false };
+    let mut commands = evidence.iter().filter(|e| e.kind == "identity_sled.execute_in_owned_container");
+    let Some(method) = commands.next() else { return false };
+    exits.next().is_none() && commands.next().is_none()
+        && !domain.satisfied && !method.satisfied
+        && !domain.reference.is_empty() && method.reference == domain.reference
+        && domain.digest.as_deref().is_some_and(|digest| !digest.is_empty()) && method.digest == domain.digest
+}
+
 async fn settle_child(
     ctx: &BackendContext<'_>,
     mut run: og::WorkflowRun,
@@ -837,9 +851,14 @@ async fn settle_child(
     }
     let controller = AgentController::new(ctx.runtime);
     child.revision = record.revision;
+    let expect_failure = node.catalog_stage.as_ref()
+        .is_some_and(|stage| stage.expected == og::ExpectedOutcome::Failure);
     task.status = match record.lifecycle {
+        WorkstackLifecycle::Satisfied if expect_failure => og::TaskStatus::DomainFailed,
         WorkstackLifecycle::Satisfied => og::TaskStatus::Succeeded,
-        WorkstackLifecycle::Failed => og::TaskStatus::DomainFailed,
+        WorkstackLifecycle::Failed if proven_nonzero_exit(&record.evidence) => {
+            if expect_failure { og::TaskStatus::Succeeded } else { og::TaskStatus::DomainFailed }
+        }
         WorkstackLifecycle::OutcomeUnknown => og::TaskStatus::OutcomeUnknown,
         _ => og::TaskStatus::Interrupted,
     };
@@ -3054,6 +3073,9 @@ impl Workflows {
         ctx: &BackendContext<'_>,
         node: &og::ObjectNode,
     ) -> Result<(), RuntimeError> {
+        if let Some(stage) = &node.catalog_stage {
+            crate::runtime_cognitive::admit_catalog_stage(ctx, &stage.method).await?;
+        }
         let (_, discovered, _, authorized, _) =
             self.discover_scope(ctx, Some(&node.plugin_id)).await?;
         let capability = match &node.binding {
@@ -4634,6 +4656,74 @@ fn advance_run(run: &mut og::WorkflowRun) {
         } else {
             run.reason = None;
         }
+    }
+}
+
+#[cfg(test)]
+mod child_outcome_tests {
+    use super::*;
+
+    #[test]
+    fn red_phase_requires_one_correlated_nonzero_receipt_not_just_any_failure() {
+        let method = op_agents::agent::EvidenceRef {
+            kind: "identity_sled.execute_in_owned_container".into(),
+            reference: "operation:test".into(), digest: Some("a".repeat(64)), satisfied: false,
+        };
+        let mut rows = vec![method.clone()];
+        assert!(!proven_nonzero_exit(&rows));
+        let mut domain = method.clone();
+        domain.kind = "owned_container_exit_nonzero".into();
+        domain.reference = "operation:other".into();
+        rows.push(domain);
+        assert!(!proven_nonzero_exit(&rows));
+        rows[1].reference = method.reference.clone();
+        rows[1].digest = Some("b".repeat(64));
+        assert!(!proven_nonzero_exit(&rows));
+        rows[1].digest = method.digest.clone();
+        assert!(proven_nonzero_exit(&rows));
+        rows.push(op_agents::agent::EvidenceRef { satisfied: true, ..method });
+        assert!(!proven_nonzero_exit(&rows));
+    }
+
+    #[test]
+    fn unknown_child_blocks_reexecution_and_the_domain_failure_branch() {
+        let node = |id: &str| json!({
+            "node_id":id, "plugin_id":"agents", "object_path":"/agents/builder",
+            "schema_hash":"a".repeat(64), "schema_version":"1", "policy_revision":1,
+            "binding":{"kind":"agent_record","agent_id":"builder","definition_version":1,
+                "method":"submit_request","required_capability":"agents.submit"},
+            "input_ports":[], "output_ports":[], "arguments":{}
+        });
+        let mut branch = node("recover");
+        branch["after"] = json!(["test"]);
+        branch["condition"] = json!("any_domain_failed");
+        let lead = json!({"kind":"explicit","agent_id":"builder"});
+        let pins = json!({"workflow_id":"test-suite","workflow_version":1,"content_digest":"b".repeat(64),
+            "catalog_revision":"v1","policy_revision":1});
+        let mut run: og::WorkflowRun = serde_json::from_value(json!({
+            "run_id":"run:suite", "revision":1, "status":"queued", "owner_epoch":"one",
+            "updated_at":"2026-01-01T00:00:00Z", "results":{}, "pins":pins,
+            "spec":{"run_id":"run:suite","lead_agent":lead,"accepted_at":"2026-01-01T00:00:00Z",
+                "budget_max_tasks":2, "requestor":{"principal_id":"owner","session_id":"request","session_genesis":"genesis"},
+                "workflow":{"workflow_id":"test-suite","version":1,"content_digest":pins["content_digest"],
+                    "lead_agent":lead,"component":"","catalog_revision":"v1","policy_revision":1,
+                    "topological_order":["test","recover"],"nodes":[node("test"),branch],"connections":[]}},
+            "tasks":[
+                {"task_id":"task:test","node_id":"test","status":"outcome_unknown",
+                 "child_workstack":{"workstack_id":"workstack:test","revision":2,"owner_operation_id":"op:submit"},
+                 "attempts":[{"attempt_id":"attempt:1","run_id":"run:suite","task_id":"task:test",
+                     "operation_id":"op:submit","status":"outcome_unknown","started_at":"2026-01-01T00:00:00Z",
+                     "lease":{"owner_epoch":"one","fence":1,"deadline":"2026-01-01T00:01:00Z"}}]},
+                {"task_id":"task:recover","node_id":"recover","status":"pending_dependencies","attempts":[]}]
+        })).unwrap();
+        assert!(compute_ready_nodes(&run).is_empty());
+        assert_eq!(phase_condition(&run, &run.spec.workflow.nodes[1]), None);
+        advance_run(&mut run);
+        assert_eq!(run.status, og::WorkflowRunStatus::OutcomeUnknown);
+        assert!(compute_ready_nodes(&run).is_empty());
+        run.tasks[0].status = og::TaskStatus::DomainFailed;
+        run.status = og::WorkflowRunStatus::Queued;
+        assert_eq!(compute_ready_nodes(&run), ["recover"]);
     }
 }
 

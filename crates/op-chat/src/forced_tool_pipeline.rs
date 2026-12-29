@@ -38,7 +38,6 @@ use op_llm::provider::{
 };
 use op_tools::ToolRegistry;
 
-use crate::agent_tools::register_context_agents;
 use crate::forced_execution::{
     ForcedExecutionOrchestrator, HallucinationCheck, ToolCall, detect_raw_text_output,
 };
@@ -121,10 +120,6 @@ impl ForcedToolPipeline {
     ) -> Result<PipelineResult> {
         // Start new turn - clears tracking state
         self.orchestrator.start_turn().await;
-
-        if let Some(user_message) = messages.iter().rev().find(|m| m.role == "user") {
-            let _ = register_context_agents(&self.tool_registry, &user_message.content).await;
-        }
 
         // Get all available tools
         let tools = self.get_tool_definitions().await;

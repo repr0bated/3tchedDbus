@@ -39,7 +39,6 @@ op-introspection = { path = "../op-introspection" }
 op-inspector = { path = "../op-inspector" }
 op-network = { path = "../op-network" }
 op-http = { path = "../op-http" }
-op-agents = { path = "../op-agents" }
 
 # Web
 axum = { workspace = true }

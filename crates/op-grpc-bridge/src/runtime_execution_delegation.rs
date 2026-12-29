@@ -37,7 +37,6 @@ const METHODS: &[&str] = &[
 const EXEC_PLUGIN: &str = "identity_sled";
 const EXEC_METHOD: &str = "execute_in_owned_container";
 pub(crate) const SDK_PROJECT_ID: &str = "sdk-runtime";
-pub(crate) const COGNITIVE_PROJECT_ID: &str = "cognitive-runtime";
 const MAX_DELEGATED_OUTPUT_BYTES: u64 = 120 * 1024;
 
 pub(crate) fn supports(plugin: &str, method: &str) -> bool {

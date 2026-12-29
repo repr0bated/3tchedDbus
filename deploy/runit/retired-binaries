@@ -9,6 +9,9 @@ rust-network-mgr-mcp
 op-cognitive-mcp
 op-gemma
 op-mcp-agents
++# The controller owns agent work. Retire both historical manager target names.
++op-agent-manager
++dbus-agent-manager
 op-mcp-compact
 op-mcp-server
 op-waypipe-grpc
