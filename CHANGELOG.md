@@ -173,6 +173,7 @@ Added by itself after each commit. The sections above do not cover these yet.
 
 **Built**
 
+- Read public links shared in the active turn (chat) `aa9d4c28` *dev only*
 - Warn when $ROOT lacks a capability the new catalog needs (release) `7ea54301` *dev only*
 - Add a changelog of the work since December 18 that updates itself (docs) `a27b0cb3` *dev only*
 - Select the base image and issue a service container identity (provisioning) `65e1eb52` *dev only*
@@ -180,13 +181,14 @@ Added by itself after each commit. The sections above do not cover these yet.
 ## Live, and only on dev
 
 Work is committed to the `dev` branch first and goes live with the next release.
-This page was last brought up to date at `7ac6446f` (December 28, 2026 at 4:46 PM Eastern).
-The release running then was built from `31afe1c8`: 493 of the 500 changes on this page are in it, and 7 are only on `dev`.
+This page was last brought up to date at `aa9d4c28` (December 28, 2026 at 10:32 PM Eastern).
+The release running then was built from `31afe1c8`: 493 of the 501 changes on this page are in it, and 8 are only on `dev`.
 
 Only on `dev`:
 
 **Built**
 
+- Read public links shared in the active turn (chat) `aa9d4c28` *dev only*
 - Warn when $ROOT lacks a capability the new catalog needs (release) `7ea54301` *dev only*
 - Add a changelog of the work since December 18 that updates itself (docs) `a27b0cb3` *dev only*
 - Select the base image and issue a service container identity (provisioning) `65e1eb52` *dev only*
@@ -203,12 +205,13 @@ Only on `dev`:
 
 ## Every change, newest day first
 
-The 500 changes since the hackathon opened, in the words of their commits.
+The 501 changes since the hackathon opened, in the words of their commits.
 
 ### December 28
 
 **Built**
 
+- Read public links shared in the active turn (chat) `aa9d4c28` *dev only*
 - Warn when $ROOT lacks a capability the new catalog needs (release) `7ea54301` *dev only*
 - Add a changelog of the work since December 18 that updates itself (docs) `a27b0cb3` *dev only*
 - Select the base image and issue a service container identity (provisioning) `65e1eb52` *dev only*
