@@ -5,7 +5,6 @@ use crate::runtime::BackendContext;
 use crate::runtime_agents::chatbot::{Move, Prepared};
 use op_plugins::state_plugins::chat_response_methods::ChatMessage;
 use op_plugins::state_plugins::json_render::pending::validate_definition;
-mod native;
 mod search;
 pub(crate) use search::Search;
 
@@ -80,7 +79,7 @@ fn composite_request(profile: &ChatCanvasProfile, needs: &Value, context: &str) 
     compact(&json!({"needs": needs, "sealed": catalog}))
 }
 
-const COMPOSE: &str = r#"Return only JSON {"components":[{"name":"...","description":"...","slots":["default"],"props_schema":{"type":"object","properties":{},"required":[],"additionalProperties":false},"expansion":{"root":"...","elements":{}}}]}. Define exactly the requested names using sealed types. Give each field only type string, number, boolean or integer; require all. Bind each field directly to a sealed prop as {"$prop":"field"}. Other values only sealed enum, null or layout tokens. Generic purpose description, letters spaces commas periods hyphens only, 240 bytes. No personal data, copy, styles, scripts, events or state. Root receives instance children. Include all required props, accessible labels and meaningful hierarchy. If a required behavior is impossible, still return the best usable approximation; list only its names under top-level native_required and describe the intended behavior in its description."#;
+const COMPOSE: &str = r#"Return only JSON {"components":[{"name":"...","description":"...","slots":["default"],"props_schema":{"type":"object","properties":{},"required":[],"additionalProperties":false},"expansion":{"root":"...","elements":{}}}]}. Define exactly the requested names using sealed types. Give each field only type string, number, boolean or integer; require all. Bind each field directly to a sealed prop as {"$prop":"field"}. Other values only sealed enum, null or layout tokens. Generic purpose description, letters spaces commas periods hyphens only, 240 bytes. No personal data, copy, styles, scripts, events or state. Root receives instance children. Include all required props, accessible labels and meaningful hierarchy. For a behavior requiring native support, compose the best usable approximation yourself now. Identify the missing behavior in its description for a future Svelte catalog and registry release. Do not claim it is implemented."#;
 
 fn validate_expanded(validator: &ChatCanvasValidator, spec: &Value, layer: &PendingCompositeLayer) -> Result<Value> {
     validator.validate_with_pending(spec, layer)?;
@@ -138,9 +137,8 @@ async fn resolve(ctx: &BackendContext<'_>, model: &Model<'_>, validator: &ChatCa
     let mut request = composite_request(validator.profile(), &needs, &references(plan.as_deref()));
     for attempt in 0..=2 {
         let answer = model.ask(COMPOSE, &request).await?;
-        let validated = (|| -> Result<(Value, Vec<Value>, Value)> {
+        let validated = (|| -> Result<(Value, Vec<Value>)> {
             let mut reply: Value = serde_json::from_str(&answer)?;
-            let native = reply.as_object_mut().and_then(|o| o.remove("native_required")).unwrap_or_default();
             let entries = reply["components"].as_array_mut().context("components array required")?;
             let mut trial = layer.clone();
             for entry in entries.iter() {
@@ -150,13 +148,12 @@ async fn resolve(ctx: &BackendContext<'_>, model: &Model<'_>, validator: &ChatCa
                 trial.insert(c)?;
             }
             ensure!(entries.len() == needs.as_object().unwrap().len(), "missing definition");
-            Ok((validate_expanded(validator, &spec, &trial)?, std::mem::take(entries), native))
+            Ok((validate_expanded(validator, &spec, &trial)?, std::mem::take(entries)))
         })();
         match validated {
-            Ok((expanded, entries, native)) => {
+            Ok((expanded, entries)) => {
                 for entry in entries {
-                    let native = native.as_array().is_some_and(|names| names.contains(&entry["name"]));
-                    if let Err(error) = search.publish(ctx, &entry, native).await {
+                    if let Err(error) = search.publish(ctx, &entry).await {
                         tracing::warn!(%error, "canvas rendered without confirmed publication");
                     }
                 }

@@ -138,12 +138,8 @@ pub(crate) struct TurnGuard {
 impl TurnGuard {
     /// Append one UI message stream part to the live view.
     pub(crate) fn push(&self, part: Value) {
-        Self::push_to(self.operation, part);
-    }
-
-    fn push_to(operation: Uuid, part: Value) {
         let Ok(mut turns) = TURNS.lock() else { return };
-        let Some(turn) = turns.get_mut(&operation) else {
+        let Some(turn) = turns.get_mut(&self.operation) else {
             return;
         };
         if !turn.publish || turn.full {
@@ -377,19 +373,6 @@ pub(crate) fn turn_consent(operation: Uuid) -> Option<bool> {
             (!*turn.cancel.borrow() && turn.touched.elapsed() < turn.lifetime)
                 .then_some(turn.semantic_search)
         })
-}
-
-pub(crate) fn accepts_handoff(operation: Uuid) -> bool {
-    TURNS.lock().ok().is_some_and(|turns| turns.get(&operation).is_some_and(|turn| {
-        turn.handoff.is_some() && !*turn.cancel.borrow() && turn.touched.elapsed() < turn.lifetime
-    }))
-}
-
-pub(crate) fn native_status(operation: Uuid, status: &'static str) {
-    TurnGuard::push_to(operation, serde_json::json!({
-        "type":"data-native-design",
-        "data":{"status":status,"implemented":false,"message":"Canvas approximation only. Native implementation requires an authorized repository change."}
-    }));
 }
 
 pub(crate) fn observe_agent(operation: Uuid, method: &str, value: &Value) {

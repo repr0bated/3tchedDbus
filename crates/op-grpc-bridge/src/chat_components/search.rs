@@ -27,13 +27,10 @@ pub(crate) struct Search {
 }
 
 
-pub(super) async fn call(ctx: &BackendContext<'_>, plugin: &str, method: &str, args: Value) -> Result<Value> {
+async fn call(ctx: &BackendContext<'_>, plugin: &str, method: &str, args: Value) -> Result<Value> {
     let completed = ctx.canvas_call(plugin, method, args).await?;
     completed.receipt.validate_attribution(plugin, method)?;
-    if plugin == "agents" {
-        crate::chat_stream::observe_agent(ctx.operation_id, method, &completed.result);
-    }
-    if matches!(method, "save_candidate" | "promote_candidate" | "submit_request") {
+    if matches!(method, "save_candidate" | "promote_candidate") {
         let receipt = completed.receipt;
         crate::chat_stream::record_call(ctx.operation_id, op_plugins::state_plugins::chat_sdk::TrackedCall {
             operation_id: receipt.operation_id,
@@ -400,7 +397,7 @@ impl Search {
         Ok(())
     }
 
-    pub(super) async fn publish(&self, ctx: &BackendContext<'_>, definition: &Value, native: bool) -> Result<()> {
+    pub(super) async fn publish(&self, ctx: &BackendContext<'_>, definition: &Value) -> Result<()> {
         let saved = call(ctx, "json_render", "save_candidate", json!({
             "name":definition["name"], "description":definition["description"], "spec":definition,
             "svelte_source":"", "compiled_output":""
@@ -410,12 +407,6 @@ impl Search {
         let id = candidate["candidate_id"].as_str().context("missing saved candidate id")?;
         tracing::info!(operation_id = %ctx.operation_id, candidate = id, "canvas component saved");
         self.review(id, definition, |request| call(ctx, "jev", "judge", request)).await?;
-        if native {
-            // A missing advisory binding cannot withhold the validated canvas.
-            // Report the native gap separately, never as a successful write.
-            let status = super::native::propose(ctx, definition).await.unwrap_or("proposal_unavailable");
-            crate::chat_stream::native_status(ctx.operation_id, status);
-        }
         let promoted = call(ctx, "json_render", "promote_candidate", json!({"candidate_id":id})).await?;
         ensure!(promoted["entry"]["status"] == "active" && promoted["entry"]["from_candidate_id"] == id
             && promoted["entry"]["spec"] == *definition, "publication not confirmed");
