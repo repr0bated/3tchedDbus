@@ -157,19 +157,75 @@ impl CallCheckpoint {
     }
 }
 
-/// A canvas subcall is chosen by the bridge under an admitted SDK root. Pin
-/// the exact child before releasing the root gate, never the model's claims.
-struct CanvasCheckpoint {
+/// A mounted child is chosen by the bridge under an admitted root. Pin its
+/// exact target before lending it the gate. Only a canvas may switch actors.
+struct MountedChildCheckpoint {
     requester: VerifiedCaller,
     parent: Uuid,
     expected: CheckpointTarget,
+    same_actor: Option<(CheckpointTarget, Option<CallCheckpoint>)>,
+}
+
+impl BackendContext<'_> {
+    /// Only the next sealed method of an admitted adapter route may borrow
+    /// the gate. No external caller, alias or grant can be supplied.
+    pub(crate) async fn mounted_child(
+        &self,
+        plugin: &str,
+        method: &str,
+        args: Value,
+    ) -> Result<RuntimeResult, RuntimeError> {
+        let [(parent_plugin, parent_method)] = self.caller.call_path() else {
+            return Err(RuntimeError::denied("mounted adapter requires its own execution gate"));
+        };
+        let route = (parent_plugin.as_str(), parent_method.as_str(), plugin, method);
+        if !matches!(route,
+            ("cognitive", "workflow_query", "workflows", "query_workflows")
+            | ("cognitive", "workflow_run", "workflows", "start_workflow")
+            | ("cognitive", _, "agents", "find_owner" | "submit_request")
+            | ("notebooklm", "select_notebook", "notebooklm", "notebook_get")
+            | ("agents", "submit_request" | "resume_checkpoint" | "resume_workstack"
+                | "workflow_changed" | "release_agent", "workflows", "run_workflow" | "run_workflow_node")
+        ) && !(parent_plugin == "cognitive" && plugin == "cognitive"
+            && method != "invoke_tool" && method != parent_method
+            && (parent_method == "invoke_tool"
+                || op_plugins::state_plugins::cognitive_agents::method_by_name(method).is_some()))
+        {
+            return Err(RuntimeError::denied("unsupported mounted child operation"));
+        }
+        let mut actor = self.caller.for_background();
+        actor.set_parent_operation_id(self.operation_id);
+        let operation = Uuid::new_v4();
+        let args = self.runtime.declared_arguments(plugin, method, args);
+        actor.validate_chat_tool(plugin, method, &args)?;
+        let target = self.runtime.checkpoint_target(&actor, plugin, method, &args, operation)?;
+        let agent = self.checkpoint_target.attribution.as_ref().and_then(|a| a.agent_id.clone());
+        let checkpoint = child_checkpoint(self, &actor, agent, target, true);
+        let child = self.await_mounted_callback(self.runtime.invoke_fuse_with_checkpoint(
+            &actor, plugin, method, args, operation, checkpoint,
+        )).await??;
+        if self.runtime.grounded_outcome(&child).await? != GroundedOutcome::Succeeded {
+            return Err(RuntimeError::review("adapter result not grounded").at_operation(operation));
+        }
+        Ok(child)
+    }
 }
 
 pub(super) fn canvas_checkpoint(
     ctx: &BackendContext<'_>,
     actor: &VerifiedCaller,
     agent_id: Option<String>,
+    expected: CheckpointTarget,
+) -> CallCheckpoint {
+    child_checkpoint(ctx, actor, agent_id, expected, false)
+}
+
+fn child_checkpoint(
+    ctx: &BackendContext<'_>,
+    actor: &VerifiedCaller,
+    agent_id: Option<String>,
     mut expected: CheckpointTarget,
+    same_actor: bool,
 ) -> CallCheckpoint {
     let parent = ctx.operation_id.to_string();
     let attribution = DelegationAttribution {
@@ -179,7 +235,7 @@ pub(super) fn canvas_checkpoint(
         executor_principal_id: actor.principal_id.clone(),
         executor_session_id: actor.session_id.clone(),
         executor_session_genesis: actor.session_genesis.clone(),
-        policy_id: "chat-canvas".into(),
+        policy_id: if same_actor { "native-adapter" } else { "chat-canvas" }.into(),
         policy_revision: 1,
         run_id: parent.clone(),
         task_id: format!("{}.{}", expected.plugin_id, expected.method),
@@ -193,15 +249,16 @@ pub(super) fn canvas_checkpoint(
         policy: CheckpointPolicy::DeterministicOnly,
         native_agent_alias: None,
         attribution,
-        owner: Arc::new(CanvasCheckpoint {
+        owner: Arc::new(MountedChildCheckpoint {
             requester: ctx.caller.for_background(),
             parent: ctx.operation_id,
             expected,
+            same_actor: same_actor.then(|| (ctx.checkpoint_target.clone(), ctx.checkpoint.cloned())),
         }),
     }
 }
 
-impl CanvasCheckpoint {
+impl MountedChildCheckpoint {
     fn check_target(&self, target: &CheckpointTarget) -> Result<(), RuntimeError> {
         let expected = &self.expected;
         if target.operation_id != expected.operation_id || target.plugin_id != expected.plugin_id
@@ -215,9 +272,9 @@ impl CanvasCheckpoint {
 }
 
 #[async_trait::async_trait]
-impl CheckpointEvidenceOwner for CanvasCheckpoint {
+impl CheckpointEvidenceOwner for MountedChildCheckpoint {
     async fn revalidate_binding(
-        &self, runtime: &Runtime, caller: &VerifiedCaller, target: &CheckpointTarget, _: CheckpointStage,
+        &self, runtime: &Runtime, caller: &VerifiedCaller, target: &CheckpointTarget, stage: CheckpointStage,
     ) -> Result<(), RuntimeError> {
         self.check_target(target)?;
         let binding = target.attribution.as_ref()
@@ -230,6 +287,19 @@ impl CheckpointEvidenceOwner for CanvasCheckpoint {
             return Err(RuntimeError::denied("canvas executor changed"));
         }
         self.requester.authority.revalidate().await?;
+        if let Some((parent, checkpoint)) = &self.same_actor {
+            if caller.principal_id != self.requester.principal_id
+                || caller.session_id != self.requester.session_id
+                || caller.session_genesis != self.requester.session_genesis
+            {
+                return Err(RuntimeError::denied("mounted adapter changed identity"));
+            }
+            runtime.authorize_nested(&self.requester, &parent.plugin_id, &parent.method).await?;
+            if let Some(checkpoint) = checkpoint {
+                checkpoint.owner.revalidate_binding(runtime, &self.requester, parent, stage).await?;
+            }
+            return Ok(());
+        }
         let search = matches!((target.plugin_id.as_str(), target.method.as_str()), ("cognitive", "search" | "search_outcome"));
         if search || (target.plugin_id == "agents" && target.method == "record_chat_turn") {
             let consent = crate::chat_stream::turn_consent(self.parent);

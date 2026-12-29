@@ -887,20 +887,18 @@ impl CognitiveBackend {
             .unwrap_or_default();
         let mut agent_id = None;
         if component_id.is_none() && !query.is_empty() {
-            if let Ok(found) = nested(
+            let found = nested(
                 ctx,
                 "agents",
                 "find_owner",
                 json!({"component_id": query}),
             )
-            .await
-            {
-                agent_id = found
-                    .get("agent")
-                    .and_then(|agent| agent.get("agent_id"))
-                    .and_then(Value::as_str)
-                    .map(str::to_owned);
-            }
+            .await?;
+            agent_id = found
+                .get("agent")
+                .and_then(|agent| agent.get("agent_id"))
+                .and_then(Value::as_str)
+                .map(str::to_owned);
         }
         if agent_id.is_none() && component_id.is_none() {
             agent_id = Some("researcher".into());
@@ -1254,14 +1252,7 @@ async fn nested(
     args: Value,
 ) -> Result<Value, RuntimeError> {
     revalidate(ctx).await?;
-    // Agent tool call: always through the execution tracker with a checkpoint.
-    let mut caller = ctx.caller.clone();
-    caller.require_execution_checkpoint();
-    Ok(
-        Box::pin(ctx.runtime.call_nested(&caller, plugin, method, args))
-            .await?
-            .result,
-    )
+    Ok(ctx.mounted_child(plugin, method, args).await?.result)
 }
 
 async fn selected_context(ctx: &BackendContext<'_>) -> Result<ResolvedChatContext, RuntimeError> {
@@ -1491,10 +1482,8 @@ async fn execute_agent(
     let implementation = op_agents::unified::GLOBAL_REGISTRY
         .get_normalized(&agent.agent_type)
         .context("native execution implementation is absent")?;
-    let role = op_plugins::state_plugins::execution_delegation::CanonicalExecutorRole::parse(
-        implementation.id(),
-    )
-    .ok_or_else(|| RuntimeError::denied("catalog executor has no canonical identity role"))?;
+    // Language identifies a planner, not a credential-bearing executor.
+    let role = op_plugins::state_plugins::execution_delegation::CanonicalExecutorRole::Builder;
     let plan = op_agents::execution_plan::plan_catalog_execution(
         implementation.id(),
         &agent.operation,
@@ -1512,7 +1501,7 @@ async fn execute_agent(
     let delegated = crate::runtime_execution_delegation::execute_command(
         ctx,
         role,
-        Some(&agent.agent_type),
+        Some("builder"),
         crate::runtime_execution_delegation::COGNITIVE_PROJECT_ID,
         &resource,
         false,
