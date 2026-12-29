@@ -14,7 +14,7 @@ use anyhow::{Context, Result, bail, ensure};
 use op_agents::{
     agent::{AGENT_DOMAIN, AgentRecord, WorkstackLifecycle, WorkstackRecord},
     object_graph as og,
-    orchestration::{RunSummary, WorkflowNodeLink},
+    orchestration::{MethodOutcome, RunSummary, WorkflowNodeLink},
     recipes::IntentSpec,
 };
 use op_cozo_store::{
@@ -24,13 +24,15 @@ use op_cozo_store::{
 };
 use op_execution_tracker::DelegationAttribution;
 use op_plugins::state_plugins::{
-    cognitive_agents,
+    cognitive::CatalogRequestOutput,
+    cognitive_agents::{self, CatalogAgentMethod, CatalogWorkflowListOutput, CatalogWorkflowValidateOutput},
     ctl_plane_chatbot::{RunAction, RunRecord, RunStatus},
     ctl_plane_chatbot_methods::{CompletedAgentRun, build_completed_agent_run},
     workflows_plugin::*,
 };
 use op_state_store::method_receipt::MethodExecutionReceipt;
 use op_state_store::{PluginSchema, SideEffect};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -4663,6 +4665,91 @@ fn advance_run(run: &mut og::WorkflowRun) {
 mod child_outcome_tests {
     use super::*;
 
+    const CHILD: &str = "workstack:56773406-3709-4cfd-a9b2-79737c8a05a1";
+    const EFFECT: &str = "842d542a-81bb-453b-8021-fee197a81aa3";
+
+    fn catalog_receipt(binding: &CatalogAgentMethod, result: Value) -> MethodExecutionReceipt {
+        MethodExecutionReceipt {
+            origin: None, success: true, outcome: "completed".into(),
+            operation_id: "aa64fc52-5b13-46a9-9b94-e903985f81ec".into(),
+            plugin_id: "cognitive".into(), method: binding.declaration.name.clone(),
+            event_id: 1, terminal_event_id: 2, event_hash: "a".repeat(64),
+            terminal_event_hash: "b".repeat(64), result,
+        }
+    }
+
+    #[test]
+    fn retained_catalog_step_waits_for_exact_child_and_counts_only_proven_completion() {
+        let target = cognitive_agents::catalog_agent_method("code-review-orchestrator", "run_workflow").unwrap();
+        let mut receipt = catalog_receipt(target, json!({
+            "agent_type":target.agent_type, "operation":target.operation, "workstack_id":CHILD,
+            "lifecycle":"working","outcome":"available","evidence":[],"receipt_refs":[],"specialist":null
+        }));
+        let op = Uuid::parse_str(&receipt.operation_id).unwrap();
+        let classify = |r: &MethodExecutionReceipt| child_verdict(target, op, r, &r.result);
+        let mut doc = json!({"completed_steps":0,"actions":[]});
+        for status in ["running", "paused"] {
+            let verdict = classify(&receipt);
+            assert_eq!(verdict.apply(&mut doc, status, receipt.method.clone(), 20).unwrap(), "paused");
+            assert_eq!(doc["pending_child"]["workstack_id"], CHILD);
+            assert_eq!(doc["completed_steps"], 0);
+            assert_eq!(doc["actions"], json!([]));
+        }
+        receipt.result["lifecycle"] = json!("satisfied");
+        receipt.result["evidence"] = json!([{
+            "kind":"workflows.run_workflow","reference":EFFECT,"satisfied":true,"digest":"a".repeat(64)
+        }]);
+        assert_eq!(classify(&receipt), ChildVerdict::Unknown(Some(CHILD.into())));
+        receipt.result["evidence"].as_array_mut().unwrap().push(json!({
+            "kind":"workflow_terminal","reference":format!("run:{EFFECT}"),"satisfied":true,"digest":"b".repeat(64)
+        }));
+        let pending = PendingChild::deserialize(&doc["pending_child"]).unwrap();
+        let observed = CatalogRequestOutput::deserialize(&receipt.result).unwrap();
+        let verdict = catalog_verdict(target, observed);
+        assert_eq!(verdict.apply(&mut doc, "paused", pending.method, pending.duration_ms).unwrap(), "queued");
+        assert!(doc["pending_child"].is_null() && doc["reason"].is_null());
+        assert_eq!(doc["completed_steps"], 1);
+        assert_eq!(doc["actions"][0]["ok"], true);
+        assert!(!doc.to_string().contains(EFFECT));
+    }
+
+    #[test]
+    fn retained_execution_rejects_misbound_malformed_or_contradictory_receipts() {
+        let target = cognitive_agents::catalog_agent_method("rust-executor", "check").unwrap();
+        let mut receipt = catalog_receipt(target, json!({
+            "agent_type":target.agent_type,"operation":target.operation,"workstack_id":CHILD,
+            "lifecycle":"satisfied","outcome":"available","receipt_refs":[EFFECT],"specialist":null,
+            "evidence":[{"kind":"identity_sled.execute_in_owned_container","reference":EFFECT,
+                "digest":"a".repeat(64),"satisfied":true}]
+        }));
+        let op = Uuid::parse_str(&receipt.operation_id).unwrap();
+        let classify = |r: &MethodExecutionReceipt| child_verdict(target, op, r, &r.result);
+        assert_eq!(classify(&receipt), ChildVerdict::Succeeded(Some(CHILD.into())));
+        assert_eq!(child_verdict(target, Uuid::nil(), &receipt, &receipt.result), ChildVerdict::Unknown(None));
+        assert_eq!(child_verdict(target, op, &receipt, &json!({"success":true})), ChildVerdict::Unknown(None));
+        receipt.terminal_event_id = receipt.event_id;
+        assert_eq!(classify(&receipt), ChildVerdict::Unknown(None));
+        receipt.terminal_event_id = 2;
+        receipt.result["operation"] = json!("build");
+        assert_eq!(classify(&receipt), ChildVerdict::Unknown(None));
+        receipt.result["operation"] = json!("check");
+        receipt.result["evidence"][0]["digest"] = json!("bad");
+        assert_eq!(classify(&receipt), ChildVerdict::Unknown(Some(CHILD.into())));
+        receipt.result["evidence"][0]["digest"] = json!("a".repeat(64));
+        receipt.result["evidence"].as_array_mut().unwrap().push(json!({
+            "kind":"owned_container_exit_nonzero","reference":EFFECT,"satisfied":false,"digest":"a".repeat(64)
+        }));
+        assert_eq!(classify(&receipt), ChildVerdict::Unknown(Some(CHILD.into())));
+        for (state, status) in [("failed", "failed"), ("outcome_unknown", "outcome_unknown")] {
+            receipt.result["lifecycle"] = json!(state);
+            let mut doc = json!({"completed_steps":0,"actions":[]});
+            assert_eq!(classify(&receipt).apply(&mut doc, "running", receipt.method.clone(), 1).unwrap(), status);
+            assert_eq!(doc["completed_steps"], 0);
+            assert_eq!(doc["actions"][0]["ok"], false);
+            assert!(doc["reason"].as_str().unwrap().contains(CHILD));
+        }
+    }
+
     #[test]
     fn red_phase_requires_one_correlated_nonzero_receipt_not_just_any_failure() {
         let method = op_agents::agent::EvidenceRef {
@@ -5148,10 +5235,43 @@ impl Workflows {
         let in_flight = row.document["in_flight"]
             .as_bool()
             .context("workflow in-flight state corrupt")?;
-        let next = transition_status(&row.status, method, in_flight, force)?;
-        persist_update(store, &execution, &mut row, next, in_flight, None)
-            .await
-            .map_err(RuntimeError::unknown)?;
+        let mut next = transition_status(&row.status, method, in_flight, force)?;
+        if method == "resume_workflow" && !row.document["pending_child"].is_null() {
+            // Unlike authored graph nodes these steps have no parent-run
+            // callback. Resume observes one pinned child; never dispatch it again.
+            let pending = PendingChild::deserialize(&row.document["pending_child"])?;
+            let index = row.document["completed_steps"].as_u64().context("missing workflow step count")?;
+            let step = row.document["steps"][index as usize].as_str().context("pending step missing")?;
+            let (agent, operation, _) = parse_step(step)?;
+            let binding = cognitive_agents::catalog_agent_method(&agent, &operation)
+                .filter(|m| m.declaration.name == pending.method)
+                .ok_or_else(|| RuntimeError::denied("pending workflow step changed"))?;
+            let revision = row.revision;
+            drop(row);
+            let verdict = pending.observe(ctx, binding).await?;
+            row = execution.row.lock().await;
+            super::require(
+                row.revision == revision && row.status == "paused"
+                    && execution.available.load(Ordering::Acquire)
+                    && !self.inner.shutting_down.load(Ordering::Acquire),
+                "workflow changed during child observation",
+            )?;
+            let mut candidate = row.clone();
+            next = verdict.apply(&mut candidate.document, &row.status, pending.method, pending.duration_ms)?;
+            persist_update(store, &execution, &mut candidate, next, false, None)
+                .await
+                .map_err(RuntimeError::unknown)?;
+            *row = candidate;
+        } else {
+            let reason = row.document["pending_child"]["workstack_id"].as_str().and_then(|id| match method {
+                "cancel_workflow" => Some(format!("workflow cancelled; child {id} may still complete")),
+                "pause_workflow" => Some(format!("paused by request while waiting for {id}; resume checks that request only")),
+                _ => None,
+            });
+            persist_update(store, &execution, &mut row, next, in_flight, reason.as_deref())
+                .await
+                .map_err(RuntimeError::unknown)?;
+        }
         let legacy_scope = orchestration_scope(&execution.caller);
         let legacy_detail = WorkflowActivityDetail {
             outcome: Some(next.into()),
@@ -5319,45 +5439,21 @@ impl Workflows {
                 execution.available.load(Ordering::Acquire),
                 "workflow ownership lost while a step was in flight"
             );
-            let (success, next, reason, summary) = match &outcome {
-                Ok(Ok(result)) => match child_success(&binding.category, &result.result) {
-                    Ok(true) => (true, if row.status == "cancel_requested" { "cancelled" } else if row.status == "pause_requested" { "paused" } else { "queued" }, None, Some(bounded(&result.result.to_string(), 2048))),
-                    Ok(false) => (false, "failed", Some("step reported failure; completed effects are not undone".into()), None),
-                    Err(error) => (false, "outcome_unknown", Some(bounded(&error.to_string(), 1024)), None),
-                },
-                Ok(Err(error)) => (false, if error.outcome_unknown() { "outcome_unknown" } else { "failed" }, Some(bounded(&error.message(), 1024)), None),
-                Err(_) => (false, "outcome_unknown", Some("step deadline exceeded; effects may have occurred; no subsequent step or retry".into()), None),
+            let timed_out = outcome.is_err();
+            let verdict = match outcome {
+                Ok(Ok(result)) => child_verdict(binding, operation_id, &result.receipt, &result.result),
+                Ok(Err(error)) if error.outcome_unknown() => ChildVerdict::Unknown(None),
+                Ok(Err(_)) => ChildVerdict::Failed(None),
+                Err(_) => ChildVerdict::TimedOut,
             };
             let mut candidate = row.clone();
-            candidate.document["deadline_exceeded"] = Value::Bool(outcome.is_err());
-            candidate.document["actions"]
-                .as_array_mut()
-                .context("workflow actions corrupt")?
-                .push(serde_json::to_value(RunAction {
-                    method: name,
-                    ok: success,
-                    duration_ms: at.elapsed().as_millis() as u64,
-                    error: reason.clone(),
-                })?);
-            if success {
-                candidate.document["completed_steps"] = json!(index + 1);
-            }
-            if let Some(summary) = summary {
-                candidate.document["summary"] = Value::String(summary);
-            }
-            persist_update(
-                store.clone(),
-                execution,
-                &mut candidate,
-                next,
-                false,
-                reason.as_deref(),
-            )
-            .await?;
+            candidate.document["deadline_exceeded"] = Value::Bool(timed_out);
+            let next = verdict.apply(&mut candidate.document, &row.status, name, at.elapsed().as_millis() as u64)?;
+            persist_update(store.clone(), execution, &mut candidate, next, false, None).await?;
             *row = candidate;
             let legacy_detail = WorkflowActivityDetail {
                 outcome: Some(next.into()),
-                reason: reason.clone(),
+                reason: row.document["reason"].as_str().map(str::to_owned),
                 ..WorkflowActivityDetail::default()
             };
             let op_text = operation_id.to_string();
@@ -5376,6 +5472,11 @@ impl Workflows {
             );
         }
         let row = execution.row.lock().await.clone();
+        if !terminal(&row.status) {
+            // Shutdown fences this owner. An outstanding request is not a
+            // failed run and must not acquire a terminal episode.
+            return Ok(());
+        }
         let actions: Vec<RunAction> = serde_json::from_value(row.document["actions"].clone())?;
         let run = RunRecord {
             status: match row.status.as_str() {
@@ -5532,15 +5633,147 @@ fn parse_step(step: &str) -> Result<(String, String, Value)> {
     Ok((agent.trim().into(), operation.trim().into(), arguments))
 }
 
-fn child_success(category: &str, result: &Value) -> Result<bool> {
-    let exit = result.get("exit_code").and_then(Value::as_i64);
-    if category == "execution" {
-        return Ok(exit.context("execution result omitted exit_code")? == 0);
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct PendingChild {
+    method: String,
+    workstack_id: String,
+    duration_ms: u64,
+}
+
+impl PendingChild {
+    async fn observe(
+        &self, ctx: &BackendContext<'_>, binding: &CatalogAgentMethod,
+    ) -> Result<ChildVerdict, RuntimeError> {
+        ctx.runtime.authorize_nested(ctx.caller, AGENT_DOMAIN, "get_workstack").await?;
+        let (child, envelope) = AgentController::new(ctx.runtime)
+            .load_workstack(&state_scope(ctx.caller), &self.workstack_id)?
+            .ok_or_else(|| RuntimeError::denied("workflow child unavailable"))?;
+        if child.workstack_id != self.workstack_id || child.revision != envelope.revision {
+            return Err(RuntimeError::denied("workflow child binding changed"));
+        }
+        if child.budget.deadline_unix_ms <= chrono::Utc::now().timestamp_millis() {
+            return Ok(ChildVerdict::Unknown(Some(self.workstack_id.clone())));
+        }
+        let result = crate::runtime_cognitive::project_catalog_child(ctx, binding, child).await?;
+        Ok(catalog_verdict(binding, result))
     }
-    Ok(exit
-        .map(|code| code == 0)
-        .or_else(|| result.get("success").and_then(Value::as_bool))
-        .unwrap_or(true))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ChildVerdict {
+    Succeeded(Option<String>),
+    Failed(Option<String>),
+    Pending(String, WorkstackLifecycle),
+    Unknown(Option<String>),
+    TimedOut,
+}
+
+fn child_verdict(
+    binding: &CatalogAgentMethod, operation_id: Uuid, receipt: &MethodExecutionReceipt, result: &Value,
+) -> ChildVerdict {
+    use ChildVerdict::*;
+    if receipt.validate_attribution("cognitive", &binding.declaration.name).is_err()
+        || receipt.operation_id != operation_id.to_string() || receipt.result != *result
+    {
+        return Unknown(None);
+    }
+    match (binding.category.as_str(), binding.operation.as_str()) {
+        ("orchestration", "list" | "list_steps") => match CatalogWorkflowListOutput::deserialize(result) {
+            Ok(list) if list.workflow_agent == binding.agent_type => Succeeded(None),
+            _ => Unknown(None),
+        },
+        ("orchestration", "validate") => match CatalogWorkflowValidateOutput::deserialize(result) {
+            Ok(r) if r.workflow_agent == binding.agent_type => {
+                if r.valid && r.errors.is_empty() { Succeeded(None) } else { Failed(None) }
+            }
+            _ => Unknown(None),
+        },
+        ("persona" | "execution", _) | ("orchestration", "run" | "run_workflow") => {
+            match CatalogRequestOutput::deserialize(result) {
+                Ok(r) => catalog_verdict(binding, r),
+                Err(_) => Unknown(None),
+            }
+        }
+        _ => Unknown(None),
+    }
+}
+
+fn catalog_verdict(binding: &CatalogAgentMethod, result: CatalogRequestOutput) -> ChildVerdict {
+    use ChildVerdict::*;
+    use WorkstackLifecycle as L;
+    if result.agent_type != binding.agent_type || result.operation != binding.operation {
+        return Unknown(None);
+    }
+    let canonical = |id: &str| Uuid::parse_str(id).is_ok_and(|uuid| uuid.to_string() == id);
+    if !result.workstack_id.strip_prefix("workstack:").is_some_and(canonical) {
+        return if result.workstack_id.is_empty() && result.outcome == Some(MethodOutcome::Refused) {
+            Failed(None)
+        } else {
+            Unknown(None)
+        };
+    }
+    match (result.lifecycle, result.outcome) {
+        (L::Satisfied, Some(MethodOutcome::Available)) => {
+            let proven = result.terminal_success()
+                && (binding.category != "persona" || result.specialist.as_ref()
+                    .is_some_and(|s| !s.persona.name.trim().is_empty()))
+                && result.evidence.iter().all(|e| {
+                    e.digest.as_deref().is_some_and(|d| op_agents::agent::validate_hex_digest(d).is_ok())
+                        && match e.kind.as_str() {
+                            "identity_sled.execute_in_owned_container" | "workflows.run_workflow" => canonical(&e.reference),
+                            "workflow_terminal" => e.reference.strip_prefix("run:").is_some_and(canonical),
+                            _ => true,
+                        }
+                })
+                && result.receipt_refs.iter().all(|id| result.evidence.iter().any(|e| &e.reference == id));
+            if proven { Succeeded(Some(result.workstack_id)) } else { Unknown(Some(result.workstack_id)) }
+        }
+        (L::Failed | L::Cancelled, Some(MethodOutcome::Available)) => Failed(Some(result.workstack_id)),
+        (L::Accepted | L::Led | L::Working | L::Blocked | L::NeedsReview | L::Paused | L::CancelRequested,
+            Some(MethodOutcome::Available | MethodOutcome::NeedsReview)) => Pending(result.workstack_id, result.lifecycle),
+        _ => Unknown(Some(result.workstack_id)),
+    }
+}
+
+impl ChildVerdict {
+    fn apply(self, doc: &mut Value, status: &str, method: String, duration_ms: u64) -> Result<&'static str> {
+        let success = matches!(self, Self::Succeeded(_));
+        let (next, reason) = match self {
+            Self::Pending(id, lifecycle) => {
+                if status == "cancel_requested" {
+                    ("cancelled", Some(format!("workflow cancelled; child {id} may still complete")))
+                } else {
+                    let pause = if status == "pause_requested" { "paused by request; " } else { "" };
+                    let reason = format!("{pause}child {id} is {}; resume checks that request only", lifecycle.as_str());
+                    doc["pending_child"] = serde_json::to_value(PendingChild { method, workstack_id: id, duration_ms })?;
+                    doc["reason"] = Value::String(reason);
+                    return Ok("paused");
+                }
+            }
+            Self::Succeeded(id) => {
+                let completed = doc["completed_steps"].as_u64().context("missing workflow step count")?;
+                doc["completed_steps"] = json!(completed + 1);
+                doc["summary"] = Value::String(format!("{} completed", id.as_deref().unwrap_or(&method)));
+                let next = match status {
+                    "cancel_requested" => "cancelled",
+                    "pause_requested" => "paused",
+                    _ => "queued",
+                };
+                (next, None)
+            }
+            Self::Failed(id) => ("failed", Some(format!("{} failed or refused", id.as_deref().unwrap_or(&method)))),
+            Self::Unknown(id) => ("outcome_unknown", Some(format!(
+                "{} outcome unproven; no retry", id.as_deref().unwrap_or(&method)
+            ))),
+            Self::TimedOut => ("outcome_unknown", Some("step deadline exceeded; effects may have occurred; no retry".into())),
+        };
+        doc["pending_child"] = Value::Null;
+        doc["reason"] = json!(reason);
+        doc["actions"].as_array_mut().context("workflow actions corrupt")?
+            .push(serde_json::to_value(RunAction { method, ok: success, duration_ms, error: reason })?);
+        Ok(next)
+    }
 }
 
 fn transition_status(
@@ -5600,7 +5833,10 @@ fn summary(row: &WorkflowExecutionRecord, owned: bool) -> Result<WorkflowExecuti
             .as_bool()
             .context("workflow phase missing")?,
         reason: if interrupted {
-            Some("execution owner unavailable; retained phase may have caused effects; never auto-replayed".into())
+            Some(match row.document["pending_child"]["workstack_id"].as_str() {
+                Some(id) => format!("execution owner unavailable; inspect child {id}; never auto-replayed"),
+                None => "execution owner unavailable; retained phase may have caused effects; never auto-replayed".into(),
+            })
         } else {
             row.document["reason"].as_str().map(str::to_owned)
         },

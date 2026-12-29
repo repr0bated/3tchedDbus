@@ -6,7 +6,7 @@ use super::{
 use crate::runtime_execution_delegation::{resolve_binding, resolve_role_binding};
 use anyhow::{Context, anyhow};
 use op_agents::{
-    agent::WorkstackLifecycle,
+    agent::{WorkstackLifecycle, WorkstackRecord, WorkstackResult},
     execution_plan::{CatalogExecutionPlan, plan_catalog_execution},
     orchestration::{MethodOutcome, RequestedOperation, RunSummary, SubmitIntentInput},
     recipes::{self, ExecutorDelegationRole, IntentSpec},
@@ -281,17 +281,54 @@ async fn submit(
     {
         return Err(RuntimeError::unknown(anyhow!("catalog request authority changed")));
     }
-    let mut output = CatalogRequestOutput {
+    let output = CatalogRequestOutput {
         agent_type: name.into(), operation: operation.into(), workstack_id: summary.workstack_id,
         lifecycle: summary.lifecycle, outcome: summary.outcome, evidence: summary.evidence,
         receipt_refs: Vec::new(), specialist: None,
     };
-    if let Some(result) = summary.result {
+    Ok(serde_json::to_value(project_result(
+        output, &request.intent, before, answer_requested, summary.lead_agent_id, summary.result,
+    )?)?)
+}
+
+/// Recheck disclosure for a previously accepted child. Never submit the intent
+/// again or retrieve a private answer through a second provider call.
+pub(crate) async fn project_catalog_child(
+    ctx: &BackendContext<'_>, agent: &CatalogAgentMethod, child: WorkstackRecord,
+) -> Result<CatalogRequestOutput, RuntimeError> {
+    let context = selected_context(ctx).await?;
+    admit_agent(ctx, &context, agent).await?;
+    ctx.runtime.authorize_nested(ctx.caller, "cognitive", &agent.declaration.name).await?;
+    let binding = role(ctx).await?;
+    let seed = recipes::native_seed(&agent.agent_type).map_err(RuntimeError::before_effect)?;
+    if child.requestor_principal_id != ctx.caller.principal_id
+        || child.requestor_session_id != ctx.caller.session_id
+        || child.root_id != child.workstack_id || child.intent.source_refs != seed.source_refs
+        || context.project_id.as_ref().is_some_and(|p| p != &child.intent.project_id)
+    {
+        return Err(RuntimeError::denied("catalog child scope changed"));
+    }
+    binding.permits_intent(&ctx.caller.principal_id, &child.intent, chrono::Utc::now().timestamp_millis())
+        .map_err(RuntimeError::before_effect)?;
+    let output = CatalogRequestOutput {
+        agent_type: agent.agent_type.clone(), operation: agent.operation.clone(),
+        workstack_id: child.workstack_id, lifecycle: child.lifecycle,
+        outcome: Some(MethodOutcome::Available), evidence: child.evidence,
+        receipt_refs: Vec::new(), specialist: None,
+    };
+    project_result(output, &child.intent, binding, agent.category == "persona", child.lead_agent_id, child.result)
+}
+
+fn project_result(
+    mut output: CatalogRequestOutput, intent: &IntentSpec, before: ExecutorDelegationRole,
+    answer_requested: bool, lead: Option<String>, result: Option<WorkstackResult>,
+) -> Result<CatalogRequestOutput, RuntimeError> {
+    if let Some(result) = result {
         output.receipt_refs = result.receipt_refs;
         if answer_requested && result.outcome == "answered" && !result.summary.trim().is_empty()
             && output.lifecycle == WorkstackLifecycle::Satisfied && output.outcome == Some(MethodOutcome::Available)
             && let Some(inference) = before.inference
-            && let Some(lead) = summary.lead_agent_id
+            && let Some(lead) = lead
         {
             let kind = format!("{}.{}", inference.operation.plugin_id, inference.operation.method);
             if output.receipt_refs.is_empty() || !output.receipt_refs.iter().all(|id| output.evidence.iter()
@@ -300,7 +337,7 @@ async fn submit(
                 return Err(RuntimeError::unknown(anyhow!("answer lacks its attributed provider receipt")));
             }
             let mut persona = SpecialistPersona { name: lead, domains: Vec::new(), piece_ids: Vec::new(), sources: Vec::new() };
-            for source in &request.intent.source_refs {
+            for source in &intent.source_refs {
                 if let Some(id) = source.source_id.strip_prefix("native:registry:") {
                     persona.domains.push(id.into());
                     if let Some(piece) = recipes::native_seed(id)?.piece_refs.first() {
@@ -318,7 +355,7 @@ async fn submit(
             }
         }
     }
-    Ok(serde_json::to_value(output)?)
+    Ok(output)
 }
 
 #[cfg(test)]

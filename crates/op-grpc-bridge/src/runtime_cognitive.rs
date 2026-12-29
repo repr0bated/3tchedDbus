@@ -41,7 +41,7 @@ use crate::{
 
 mod catalog;
 use catalog::{build_catalog_submit, submit_catalog};
-pub(crate) use catalog::catalog_execution_plan;
+pub(crate) use catalog::{catalog_execution_plan, project_catalog_child};
 
 /// The domain of the retired designer persona; its knowledge is still a seed piece.
 const DESIGN_SPECIALTY: &str = "ui-ux-designer";
