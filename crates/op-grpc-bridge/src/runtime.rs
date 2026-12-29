@@ -320,7 +320,9 @@ impl BackendContext<'_> {
     /// A nested SDK invocation must not unlock an unrelated root's gate.
     pub(crate) async fn canvas_call(&self, plugin: &str, method: &str, args: Value) -> Result<RuntimeResult, RuntimeError> {
         use op_plugins::state_plugins::{ai_sdk, chat_sdk};
-        if !matches!((plugin, method),
+        let search = matches!((plugin, method), ("cognitive", "search" | "search_outcome"));
+        let record = (plugin, method) == ("agents", "record_chat_turn");
+        if !search && !record && !matches!((plugin, method),
             ("json_render", "get_generator_context" | "list_catalog" | "list_candidates" | "get_catalog_entry" | "get_candidate" | "save_candidate" | "promote_candidate")
             | ("cognitive", "code_search") | ("jev", "judge") | ("agents", "submit_request")) {
             return Err(RuntimeError::denied("unsupported canvas operation"));
@@ -329,16 +331,24 @@ impl BackendContext<'_> {
             [(p, m)] if p == chat_sdk::PLUGIN_NAME && m == chat_sdk::TURN_METHOD => {
                 let consent = crate::chat_stream::turn_consent(self.operation_id)
                     .ok_or_else(|| RuntimeError::denied("inactive canvas turn"))?;
-                if !consent && chat_sdk::requires_semantic_consent(plugin, method, &args) {
+                if !consent && (search || chat_sdk::requires_semantic_consent(plugin, method, &args)) {
                     return Err(RuntimeError::denied("search consent absent"));
                 }
-                let alias = crate::chat_stream::turn_agent(self.operation_id)
-                    .ok_or_else(|| RuntimeError::denied("canvas agent is not bound"))?;
-                let actor = crate::identity_mcp::canvas_actor(self.runtime, &alias, self.caller).await
-                    .ok_or_else(|| RuntimeError::denied("canvas requester changed"))?;
-                (actor, Some(alias))
+                if search || record {
+                    if record && args["operation_id"] != self.operation_id.to_string() {
+                        return Err(RuntimeError::denied("planner record belongs to another turn"));
+                    }
+                    // Turn-private search and measurements stay on the requester's mount.
+                    (self.caller.for_background(), None)
+                } else {
+                    let alias = crate::chat_stream::turn_agent(self.operation_id)
+                        .ok_or_else(|| RuntimeError::denied("canvas agent is not bound"))?;
+                    let actor = crate::identity_mcp::canvas_actor(self.runtime, &alias, self.caller).await
+                        .ok_or_else(|| RuntimeError::denied("canvas requester changed"))?;
+                    (actor, Some(alias))
+                }
             }
-            [(p, _)] if p == ai_sdk::PLUGIN_NAME && !chat_sdk::requires_semantic_consent(plugin, method, &args) => (self.caller.for_background(), None),
+            [(p, _)] if p == ai_sdk::PLUGIN_NAME && !search && !record && !chat_sdk::requires_semantic_consent(plugin, method, &args) => (self.caller.for_background(), None),
             _ => return Err(RuntimeError::denied("canvas call requires a root SDK turn")),
         };
         actor.set_parent_operation_id(self.operation_id);
@@ -355,7 +365,7 @@ impl BackendContext<'_> {
         Ok(completed)
     }
 
-    async fn await_mounted_callback<T>(&self, exchange: impl Future<Output = T>) -> Result<T, RuntimeError> {
+    pub(crate) async fn await_mounted_callback<T>(&self, exchange: impl Future<Output = T>) -> Result<T, RuntimeError> {
         let execution = self.caller.execution.as_ref()
             .ok_or_else(|| RuntimeError::denied("chat turn lacks admitted execution"))?;
         let lock = || execution.guard.lock()

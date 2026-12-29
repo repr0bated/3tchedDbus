@@ -230,6 +230,18 @@ impl CheckpointEvidenceOwner for CanvasCheckpoint {
             return Err(RuntimeError::denied("canvas executor changed"));
         }
         self.requester.authority.revalidate().await?;
+        let search = matches!((target.plugin_id.as_str(), target.method.as_str()), ("cognitive", "search" | "search_outcome"));
+        if search || (target.plugin_id == "agents" && target.method == "record_chat_turn") {
+            let consent = crate::chat_stream::turn_consent(self.parent);
+            if consent.is_none() || (search && consent != Some(true))
+                || caller.private_scope() != self.requester.private_scope()
+                || binding.agent_id.is_some()
+            {
+                return Err(RuntimeError::denied("private turn callback lost its requester or consent"));
+            }
+            use op_plugins::state_plugins::chat_sdk;
+            runtime.authorize_nested(&self.requester, chat_sdk::PLUGIN_NAME, chat_sdk::TURN_METHOD).await?;
+        }
         if let Some(alias) = binding.agent_id.as_deref() {
             if crate::chat_stream::turn_consent(self.parent).is_none()
                 || crate::chat_stream::turn_agent(self.parent).as_deref() != Some(alias)
