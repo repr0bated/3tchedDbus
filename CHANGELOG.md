@@ -195,6 +195,10 @@ Added by itself after each commit. The sections above do not cover these yet.
 
 **Changed**
 
+- Route exact catalog intents through scoped agent requests and workflow receipts `f7d588e3` *dev only*
+- Cover scoped read history and sequence thresholds (op-grpc-bridge) `8a321312` *dev only*
+- Fence timer wakes by deadline, turn and admitted callback (op-grpc-bridge) `b09044be` *dev only*
+- Gate agent steps against independent public orchestration cases `2950c4ec` *dev only*
 - Allow explicitly named read-only reasoning without a repository selector `db664f56` *dev only*
 - Project authorized external agent inventory through scoped mounted reads `b1e0a090` *dev only*
 - Keep agent submission outside the mounted canvas callback `71e16868` *dev only*
@@ -213,8 +217,8 @@ Added by itself after each commit. The sections above do not cover these yet.
 ## Live, and only on dev
 
 Work is committed to the `dev` branch first and goes live with the next release.
-This page was last brought up to date at `87b275a5` (December 28, 2026 at 11:32 PM Eastern).
-The release running then was built from `31afe1c8`: 493 of the 527 changes on this page are in it, and 34 are only on `dev`.
+This page was last brought up to date at `f7d588e3` (December 28, 2026 at 11:36 PM Eastern).
+The release running then was built from `31afe1c8`: 493 of the 531 changes on this page are in it, and 38 are only on `dev`.
 
 Only on `dev`:
 
@@ -245,6 +249,10 @@ Only on `dev`:
 
 **Changed**
 
+- Route exact catalog intents through scoped agent requests and workflow receipts `f7d588e3` *dev only*
+- Cover scoped read history and sequence thresholds (op-grpc-bridge) `8a321312` *dev only*
+- Fence timer wakes by deadline, turn and admitted callback (op-grpc-bridge) `b09044be` *dev only*
+- Gate agent steps against independent public orchestration cases `2950c4ec` *dev only*
 - Allow explicitly named read-only reasoning without a repository selector `db664f56` *dev only*
 - Project authorized external agent inventory through scoped mounted reads `b1e0a090` *dev only*
 - Keep agent submission outside the mounted canvas callback `71e16868` *dev only*
@@ -263,7 +271,7 @@ Only on `dev`:
 
 ## Every change, newest day first
 
-The 527 changes since the hackathon opened, in the words of their commits.
+The 531 changes since the hackathon opened, in the words of their commits.
 
 ### December 28
 
@@ -336,6 +344,10 @@ The 527 changes since the hackathon opened, in the words of their commits.
 
 **Changed**
 
+- Route exact catalog intents through scoped agent requests and workflow receipts `f7d588e3` *dev only*
+- Cover scoped read history and sequence thresholds (op-grpc-bridge) `8a321312` *dev only*
+- Fence timer wakes by deadline, turn and admitted callback (op-grpc-bridge) `b09044be` *dev only*
+- Gate agent steps against independent public orchestration cases `2950c4ec` *dev only*
 - Allow explicitly named read-only reasoning without a repository selector `db664f56` *dev only*
 - Project authorized external agent inventory through scoped mounted reads `b1e0a090` *dev only*
 - Keep agent submission outside the mounted canvas callback `71e16868` *dev only*

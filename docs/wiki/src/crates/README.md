@@ -10,14 +10,14 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 | [ai-sdk](ai-sdk.md) | yes | 1711 | Rust port of the Vercel AI SDK (`ai` v7) UI message stream: UIMessageChunk wire types, a stream writer, and the reader that folds chunks int |
 | [cozo-ublk](cozo-ublk.md) | yes | 947 | (no description in Cargo.toml) |
 | [op-agent-relay](op-agent-relay.md) | no | 3619 | Local gRPC messages, presence and build turns for the coding agents on this machine |
-| [op-agents](op-agents.md) | yes | 37506 | Secure agent registry and D-Bus agent implementations for op-dbus-v2 |
+| [op-agents](op-agents.md) | yes | 35953 | Agent catalog, scoped orchestration records and execution planning |
 | [op-assistant-grpc](op-assistant-grpc.md) | yes | 2962 | gRPC gateway for Malkovich integration with D-Bus first transport and RPC fallback |
 | [op-blob](op-blob.md) | yes | 4369 | Schema-driven plugin object blobs: schemars struct -> PluginSchema (single source of truth) -> sealed zero-copy blob (schema + D-Bus/gRPC id |
 | [op-cache](op-cache.md) | yes | 11833 | BTRFS-based caching with NUMA awareness and gRPC services |
 | [op-chat-interface](op-chat-interface.md) | yes | 1532 | Container chat Chat_Route (Rust). Headless chat-route binary woken by op-chat-responder; browser UI stays in 3tched.com. |
 | [op-chat-responder](op-chat-responder.md) | yes | 796 | Out-of-band chat responder service for OP-DBUS chatbot |
-| [op-chat](op-chat.md) | yes | 21617 | Chat functionality and LLM integration for op-dbus-v2 |
-| [op-cognitive](op-cognitive.md) | yes | 12240 | (no description in Cargo.toml) |
+| [op-chat](op-chat.md) | yes | 20897 | Chat functionality and LLM integration for op-dbus-v2 |
+| [op-cognitive](op-cognitive.md) | yes | 12101 | (no description in Cargo.toml) |
 | [op-compliance](op-compliance.md) | yes | 324 | (no description in Cargo.toml) |
 | [op-container](op-container.md) | yes | 2118 | Container storage: new Incus containers as writable CoW snapshots of the shared read-only seed |
 | [op-core](op-core.md) | yes | 5147 | Core types and utilities for op-dbus-v2 |
@@ -28,7 +28,7 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 | [op-dynamic-loader](op-dynamic-loader.md) | yes | 409 | Dynamic Tool Loading Enhancement - Complements existing MCP tool loading with intelligent caching and execution tracking |
 | [op-execution-tracker](op-execution-tracker.md) | yes | 959 | Scoped receipt-linked execution control records and core-proof materialization |
 | [op-gateway](op-gateway.md) | yes | 1877 | MCP Gateway with WireGuard authentication and smart routing |
-| [op-grpc-bridge](op-grpc-bridge.md) | yes | 212016 | Bidirectional D-Bus <-> gRPC bridge with event chain integration |
+| [op-grpc-bridge](op-grpc-bridge.md) | yes | 212608 | Bidirectional D-Bus <-> gRPC bridge with event chain integration |
 | [op-http](op-http.md) | yes | 1040 | Central HTTP/TLS server for all op-dbus modules |
 | [op-identity](op-identity.md) | yes | 8371 | (no description in Cargo.toml) |
 | [op-inspector](op-inspector.md) | yes | 2342 | Inspector Gadget - Universal object inspector with AI gap-filling and Proxmox introspection |
@@ -42,15 +42,15 @@ root `[workspace] members`; a non-member is not built by `cargo build --workspac
 | [op-network](op-network.md) | yes | 20927 | Native networking: OpenFlow (all versions, pure Rust), OVSDB JSON-RPC, rtnetlink, Proxmox API, container networking |
 | [op-oscal-subid](op-oscal-subid.md) | yes | 426 | OSCAL subid registry taxonomy: the single source of truth for subid categories, component types and subid validation |
 | [op-plugin-lint](op-plugin-lint.md) | yes | 5039 | Static audit of plugin .rs files against PLUGIN-RENDER-CONTRACT.md |
-| [op-plugins](op-plugins.md) | yes | 220574 | Plugin system with state management, domain plugins, and snowball footprints |
+| [op-plugins](op-plugins.md) | yes | 220535 | Plugin system with state management, domain plugins, and snowball footprints |
 | [op-runit-systemctl](op-runit-systemctl.md) | yes | 1186 | D-Bus service for systemctl-to-runit command mapping on Artix Linux |
 | [op-services](op-services.md) | yes | 1429 | System-wide runit service manager |
 | [op-snowball](op-snowball.md) | yes | 5241 | Streaming snowball ledger; timing, vectors, and state are ordinary directories |
 | [op-state-store](op-state-store.md) | yes | 11135 | MCP Execution State Store - Persistent job ledger and state tracking |
 | [op-state](op-state.md) | yes | 2034 | State management system with plugin infrastructure, crypto, and schema validation |
-| [op-tools](op-tools.md) | yes | 11870 | Tool registry and execution for op-dbus-v2 |
+| [op-tools](op-tools.md) | yes | 10944 | Tool registry and execution for op-dbus-v2 |
 | [op-tunnel-mux](op-tunnel-mux.md) | yes | 656 | Door tunnel: host door spliced into the door-owning container over a shared socket |
 | [op-uds-relay](op-uds-relay.md) | no | 344 | (no description in Cargo.toml) |
-| [op-web](op-web.md) | yes | 12705 | Unified web server for op-dbus-v2 - consolidates all HTTP services |
+| [op-web](op-web.md) | yes | 12695 | Unified web server for op-dbus-v2 - consolidates all HTTP services |
 | [op-workflows](op-workflows.md) | yes | 2713 | Workflow engine with plugin/service nodes for op-dbus-v2 |
 | [op-xray-daemon](op-xray-daemon.md) | yes | 628 | D-Bus service for managing Xray proxy daemon lifecycle |

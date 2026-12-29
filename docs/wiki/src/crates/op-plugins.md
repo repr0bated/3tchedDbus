@@ -7,7 +7,7 @@
 | Path | `crates/op-plugins` |
 | Package | `op-plugins` |
 | Workspace member | yes |
-| Source lines | 220574 |
+| Source lines | 220535 |
 | Entry | `crates/op-plugins/src/lib.rs` |
 
 ## Crate documentation
@@ -75,8 +75,8 @@ The first 60 of 188 files, in path order.
 - `crates/op-plugins/src/state_plugins/chat_sdk.rs`: `chat_sdk`: the Chat SDK as an identity-run binary (`chat-sdk`, built in the Public: PLUGIN_NAME `&str`, TURN_METHOD `&str`, TURN_CAPABILITY `&str`, TURN_SUBID `&str`, READ_SHARED_LINK_METHOD `&str`, READ_SHARED_LINK_SUBID `&str`, SHARED_LINK_LIMIT `u8`, CLEAR_MEMORY_METHOD `&str`, CLEAR_MEMORY_SUBID `&str`, TURN_SECONDS_DEFAULT `u32`, TURN_SECONDS_MIN `u32`, TURN_SECONDS_MAX `u32`, and 15 more.
 - `crates/op-plugins/src/state_plugins/cms_methods.rs`: Fixed CMS domain transitions. The only persistence is RuntimeDocuments. Public: struct `CmsOwner`, struct `CmsMethods`.
 - `crates/op-plugins/src/state_plugins/cms.rs`: Native schema-defined CMS. Generated business blueprints are data, not code. Public: enum `FieldValue`, struct `CmsState`, struct `CmsPlugin`, fn `cms_schema`.
-- `crates/op-plugins/src/state_plugins/cognitive_agents.rs`: Canonical sealed declarations for the built-in agent catalog. Public: struct `CatalogPersonaInput`, struct `CatalogExecutionOutput`, struct `RustPathInput`, struct `RustBuildRunInput`, struct `PythonRunInput`, struct `PythonPathArgsInput`, struct `PythonLintInput`, struct `PythonPathInput`, struct `PythonInstallInput`, struct `JavaScriptRunInput`, struct `GoRunInput`, struct `ShellInput`, and 14 more.
-- `crates/op-plugins/src/state_plugins/cognitive.rs`: Cognitive state plugin — GB.Cognitive. Public: struct `CognitivePlugin`, enum `AuthStatus`, enum `GeminiMode`, enum `MemoryOperation`, enum `NamespaceKind`, enum `SourceType`, enum `FileType`, enum `ActivityType`, enum `CodeIndexMode`, struct `Citation`, struct `SourceInfo`, struct `GeminiQueryRequest`, and 72 more.
+- `crates/op-plugins/src/state_plugins/cognitive_agents.rs`: Canonical sealed declarations for the built-in agent catalog. Public: struct `CatalogPersonaInput`, struct `RustPathInput`, struct `RustBuildRunInput`, struct `PythonRunInput`, struct `PythonPathArgsInput`, struct `PythonLintInput`, struct `PythonPathInput`, struct `PythonInstallInput`, struct `JavaScriptRunInput`, struct `GoRunInput`, struct `ShellInput`, struct `AgentWorkflowStep`, and 10 more.
+- `crates/op-plugins/src/state_plugins/cognitive.rs`: Cognitive state plugin — GB.Cognitive. Public: struct `CognitivePlugin`, enum `AuthStatus`, enum `GeminiMode`, enum `MemoryOperation`, enum `NamespaceKind`, enum `SourceType`, enum `FileType`, enum `ActivityType`, enum `CodeIndexMode`, struct `Citation`, struct `SourceInfo`, struct `GeminiQueryRequest`, and 73 more.
 - `crates/op-plugins/src/state_plugins/common/errors.rs`: 3tched Router error taxonomy (spec §14). Public: enum `ChatRouterError`.
 - `crates/op-plugins/src/state_plugins/common/llm_projection.rs`: LLM projection types and UI surface metadata for plugin schemas. Public: struct `Provider`, struct `ModelRoute`, struct `Router`, struct `LlmTool`, struct `ConfigSchema`, struct `SelectorPolicy`, struct `UiSurface`, fn `rewrite_projection_subids_for_plugin`, struct `StructuredOutput`, struct `LlmProjection`, mod `schema_helpers`.
 - `crates/op-plugins/src/state_plugins/common/mod.rs`: Shared utilities used by multiple state plugins. Public: mod `errors`, mod `llm_projection`, mod `oscal`.

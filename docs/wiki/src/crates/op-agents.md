@@ -1,30 +1,28 @@
 # op-agents
 
-> Secure agent registry and D-Bus agent implementations for op-dbus-v2
+> Agent catalog, scoped orchestration records and execution planning
 
 | | |
 |---|---|
 | Path | `crates/op-agents` |
 | Package | `op-agents` |
 | Workspace member | yes |
-| Source lines | 37506 |
+| Source lines | 35953 |
 | Entry | `crates/op-agents/src/lib.rs` |
 
 ## Crate documentation
 
 From the `//!` comments in `lib.rs`:
 
-op-agents: Agent implementations for op-dbus
+Agent definitions, request records and workflow contracts.
 
-This crate provides agent types and the factory function to create them.
-Agents are domain-specific AI assistants that can be invoked via D-Bus or MCP.
+Submit work through the authenticated `agents` plugin. `dbus-agent --list`
+prints the catalog; `--system --unified-execution` serves plans, not agents.
 
 ## Binaries
 
 - `dbus-agent`
-- `dbus-agent-manager`
 - `gen-agent-defs`
-- `op-agent-manager`
 
 ## Top-level modules (20)
 
@@ -33,7 +31,7 @@ Agents are domain-specific AI assistants that can be invoked via D-Bus or MCP.
 ## Source files
 
 Each file's first `//!` line and its top-level `pub` items, read from the source.
-The first 60 of 157 files, in path order.
+The first 60 of 155 files, in path order.
 
 - `crates/op-agents/src/agent_catalog.rs`: Agent catalog for tool registration. Public: struct `AgentDescriptor`, fn `builtin_agent_descriptors`.
 - `crates/op-agents/src/agent_registry.rs`: Agent registry for dynamic agent management Public: struct `AgentSpec`, enum `RestartPolicy`, struct `HealthCheck`, struct `AgentInstance`, enum `AgentStatus`, trait `AgentFactory`, enum `AgentBackend`, struct `AgentHandle`, struct `InProcessAgentFactory`, struct `ProcessAgentFactory`, struct `AgentRegistry`, fn `load_default_specs`.
@@ -103,10 +101,8 @@ The first 60 of 157 files, in path order.
 ## Used by
 
 - [op-chat](op-chat.md)
-- [op-cognitive](op-cognitive.md)
 - [op-grpc-bridge](op-grpc-bridge.md)
 - [op-plugins](op-plugins.md)
-- [op-tools](op-tools.md)
 - [op-web](op-web.md)
 
 ## API documentation

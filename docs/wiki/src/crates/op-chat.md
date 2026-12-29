@@ -7,7 +7,7 @@
 | Path | `crates/op-chat` |
 | Package | `op-chat` |
 | Workspace member | yes |
-| Source lines | 21617 |
+| Source lines | 20897 |
 | Entry | `crates/op-chat/src/lib.rs` |
 
 ## Crate documentation
@@ -28,21 +28,20 @@ This crate provides:
 - `chat_send_client`
 - `list_tools_client`
 
-## Top-level modules (11)
+## Top-level modules (10)
 
-`actor`, `agent_tools`, `chat_service`, `forced_execution`, `forced_tool_pipeline`, `memory_loop`, `nl_admin`, `orchestration`, `session`, `system_prompt`, `tool_executor`
+`actor`, `chat_service`, `forced_execution`, `forced_tool_pipeline`, `memory_loop`, `nl_admin`, `orchestration`, `session`, `system_prompt`, `tool_executor`
 
 ## Source files
 
 Each file's first `//!` line and its top-level `pub` items, read from the source.
 
 - `crates/op-chat/src/actor.rs`: Chat Actor - Central message processor Public: struct `ChatActorConfig`, enum `RpcRequest`, struct `RpcResponse`, struct `ChatActorHandle`, struct `ChatActor`.
-- `crates/op-chat/src/agent_tools.rs`: Agent Tools - Register agent-based tools with the ToolRegistry Public: struct `AgentInfo`, fn `register_context_agents`, struct `AgentOperationTool`, fn `get_default_agents`, fn `register_agent_management_tools`, struct `ListAgentsTool`, fn `register_all_agent_tools`.
 - `crates/op-chat/src/bin/chat_send_client.rs`: Minimal end-to-end test client for the Chat_Route (ChatService).
 - `crates/op-chat/src/chat_service.rs`: ChatService gRPC server implementation. Public: struct `ChatServiceImpl`.
 - `crates/op-chat/src/forced_execution.rs`: Forced Tool Execution - Anti-Hallucination Architecture Public: struct `HallucinationCheck`, struct `HallucinationIssue`, enum `HallucinationType`, enum `IssueSeverity`, struct `ForcedExecutionOrchestrator`, struct `ToolCall`, struct `ToolCallResult`, struct `SequenceExecutionResult`, struct `TurnStats`, fn `parse_tool_calls`, fn `detect_raw_text_output`.
 - `crates/op-chat/src/forced_tool_pipeline.rs`: Forced Tool Execution Pipeline Public: struct `PipelineResult`, struct `ForcedToolPipeline`.
-- `crates/op-chat/src/lib.rs`: op-chat: Chat Orchestration Layer Public: mod `actor`, mod `agent_tools`, mod `chat_service`, mod `forced_execution`, mod `forced_tool_pipeline`, mod `memory_loop`, mod `nl_admin`, mod `orchestration`, mod `session`, mod `system_prompt`, mod `tool_executor`.
+- `crates/op-chat/src/lib.rs`: op-chat: Chat Orchestration Layer Public: mod `actor`, mod `chat_service`, mod `forced_execution`, mod `forced_tool_pipeline`, mod `memory_loop`, mod `nl_admin`, mod `orchestration`, mod `session`, mod `system_prompt`, mod `tool_executor`.
 - `crates/op-chat/src/memory_loop.rs`: Memory Loop — Hierarchical memory injection + post-turn persistence Public: CHATBOT_SOUL_ID `&str`, enum `MemoryCategory`, struct `SessionMemory`, struct `MemoryLoop`, fn `inject_memory_into_messages`.
 - `crates/op-chat/src/nl_admin.rs`: Natural Language Server Administration Public: struct `ExtractedToolCall`, enum `ToolCallSource`, struct `NLAdminResult`, struct `ToolExecutionResult`, struct `ToolCallParser`, struct `NLAdminOrchestrator`.
 - `crates/op-chat/src/orchestration/error.rs`: Comprehensive error types for orchestration Public: enum `ErrorCode`, struct `OrchestrationError`, struct `RetryInfo`, type `OrchestrationResult`, trait `ResultExt`.

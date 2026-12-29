@@ -7,7 +7,7 @@
 | Path | `crates/op-grpc-bridge` |
 | Package | `op-grpc-bridge` |
 | Workspace member | yes |
-| Source lines | 212016 |
+| Source lines | 212608 |
 | Entry | `crates/op-grpc-bridge/src/lib.rs` |
 
 ## Crate documentation
@@ -65,7 +65,7 @@ into this crate (see `autobins`/`autotests` in Cargo.toml).
 ## Source files
 
 Each file's first `//!` line and its top-level `pub` items, read from the source.
-The first 60 of 323 files, in path order.
+The first 60 of 326 files, in path order.
 
 - `crates/op-grpc-bridge/src/accountability_search.rs`: Caller-scoped semantic evidence retrieval through the canonical Snowball plugin.
 - `crates/op-grpc-bridge/src/admission.rs`: Exact method grant checks for already verified SID1 identities. Public: type `FinalAdmission`, fn `check_sid1_method_grant`.

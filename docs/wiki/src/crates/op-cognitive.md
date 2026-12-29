@@ -7,7 +7,7 @@
 | Path | `crates/op-cognitive` |
 | Package | `op-cognitive` |
 | Workspace member | yes |
-| Source lines | 12240 |
+| Source lines | 12101 |
 | Entry | `crates/op-cognitive/src/lib.rs` |
 
 ## Crate documentation
@@ -33,16 +33,15 @@ Provides tools for:
 - `op-chain-vectors`
 - `op-cog-admin`
 
-## Top-level modules (27)
+## Top-level modules (26)
 
-`activity_filter`, `agent_tools`, `blob_catalog_tool`, `blob_vectors_tool`, `chain_vectors`, `code_tools`, `cognitive_tools`, `context_awareness`, `corpus_search`, `cozo_shuttle`, `dbus_interface`, `doctor`, `gemini_fallback`, `generator_retrieval`, `grpc_service`, `interceptor`, `memory_store`, `qdrant_shuttle`, `quota`, `rag_pipeline`, `semantic_search`, `server`, `session`, `soul_memory`, `tool_profiles`, `typed_tools`, `voyage`
+`activity_filter`, `blob_catalog_tool`, `blob_vectors_tool`, `chain_vectors`, `code_tools`, `cognitive_tools`, `context_awareness`, `corpus_search`, `cozo_shuttle`, `dbus_interface`, `doctor`, `gemini_fallback`, `generator_retrieval`, `grpc_service`, `interceptor`, `memory_store`, `qdrant_shuttle`, `quota`, `rag_pipeline`, `semantic_search`, `server`, `session`, `soul_memory`, `tool_profiles`, `typed_tools`, `voyage`
 
 ## Source files
 
 Each file's first `//!` line and its top-level `pub` items, read from the source.
 
 - `crates/op-cognitive/src/activity_filter.rs`: Chatbot Activity Filter — Schema-Derived Public: enum `Significance`, fn `derive_significance`, enum `OpKind`, struct `ActivityEvent`, enum `FilterDecision`, enum `SuppressReason`, fn `is_pii`, struct `FilterTunables`, struct `ActivityFilter`.
-- `crates/op-cognitive/src/agent_tools.rs`: MCP tool registry adapter for built-in agents. Public: fn `register_agent_tools`.
 - `crates/op-cognitive/src/bin/op-chain-vector-ingest.rs`: Receive hook for vector-dump replication: index received vectors and chain links.
 - `crates/op-cognitive/src/bin/op-chain-vectors.rs`: Operator CLI for the snowball vector pipeline (`snowball_footprints` only).
 - `crates/op-cognitive/src/bin/op-cog-admin.rs`: Minimal admin CLI for the op-cognitive cozo store.
@@ -60,7 +59,7 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 - `crates/op-cognitive/src/generator_retrieval.rs`: Canvas references are data, not routes. The offline indexer and this reader Public: GENERATOR_REFERENCE_COLLECTION `&str`, GENERATOR_EMBEDDING_MODEL `&str`, GENERATOR_EMBEDDING_DIMS `u32`, struct `GeneratorChunk`, struct `GeneratorHit`, struct `ReferenceCorpus`, struct `GenerationRetrieval`, fn `retrieve_generator_context`, fn `corpus_manifest`.
 - `crates/op-cognitive/src/grpc_service.rs`: CognitiveToolService compatibility implementation. Public: struct `CognitiveGrpcService`.
 - `crates/op-cognitive/src/interceptor.rs`: Public: struct `GhostbridgeIdentity`, fn `ghostbridge_interceptor`.
-- `crates/op-cognitive/src/lib.rs`: Embedded cognitive runtime for `op-grpc-bridge`. Public: mod `activity_filter`, mod `agent_tools`, mod `blob_catalog_tool`, mod `blob_vectors_tool`, mod `chain_vectors`, mod `code_tools`, mod `cognitive_tools`, mod `context_awareness`, mod `corpus_search`, mod `cozo_shuttle`, mod `dbus_interface`, mod `doctor`, and 16 more.
+- `crates/op-cognitive/src/lib.rs`: Embedded cognitive runtime for `op-grpc-bridge`. Public: mod `activity_filter`, mod `blob_catalog_tool`, mod `blob_vectors_tool`, mod `chain_vectors`, mod `code_tools`, mod `cognitive_tools`, mod `context_awareness`, mod `corpus_search`, mod `cozo_shuttle`, mod `dbus_interface`, mod `doctor`, mod `gemini_fallback`, and 15 more.
 - `crates/op-cognitive/src/memory_store.rs`: Cognitive Memory Store Public: enum `NamespaceKind`, struct `MemoryNamespace`, struct `MemoryEntry`, struct `EntryQuery`, struct `MemoryStats`, struct `CognitiveMemoryStore`.
 - `crates/op-cognitive/src/qdrant_shuttle.rs`: Public: struct `SessionTraceContext`, struct `QdrantSemanticShuttle`, struct `RefreshBlobVectorsSummary`.
 - `crates/op-cognitive/src/quota.rs`: Quota Awareness Layer (R11) Public: struct `QuotaTier`, struct `QuotaManager`.
@@ -75,7 +74,6 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 
 ## Path dependencies
 
-- [op-agents](op-agents.md)
 - [op-identity](op-identity.md)
 - [op-mcp](op-mcp.md)
 - [op-plugins](op-plugins.md)

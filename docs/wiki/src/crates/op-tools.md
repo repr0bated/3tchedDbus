@@ -7,7 +7,7 @@
 | Path | `crates/op-tools` |
 | Package | `op-tools` |
 | Workspace member | yes |
-| Source lines | 11870 |
+| Source lines | 10944 |
 | Entry | `crates/op-tools/src/lib.rs` |
 
 ## Crate documentation
@@ -49,13 +49,12 @@ This integrates with snowball for immutable audit logging.
 Each file's first `//!` line and its top-level `pub` items, read from the source.
 
 - `crates/op-tools/src/bin/op-packagekit-install.rs`: Install packages via PackageKit D-Bus (no CLI fallbacks).
-- `crates/op-tools/src/builtin/agent_tool.rs`: Agent Tool - D-Bus Agent Registration and Runtime Controls Public: enum `BusType`, struct `AgentConnectionRegistry`, struct `DbusAgentExecutor`, trait `AgentExecutor`, struct `AgentTool`, struct `AgentDef`, AGENT_DEFINITIONS `&[AgentDef]`, fn `register_agent_tool`, fn `register_all_agents`, fn `create_agent_tool`, fn `create_agent_tool_with_executor`.
 - `crates/op-tools/src/builtin/anydesk.rs`: AnyDesk tools use the runit D-Bus owner for service state and control. Public: fn `register_anydesk_tools`.
 - `crates/op-tools/src/builtin/code_search.rs`: Context-Aware Code Search Integration Public: struct `CodeContext`, struct `CodeSnippet`, fn `inject_code_context`, fn `augment_arguments_with_context`.
 - `crates/op-tools/src/builtin/dbus_introspection.rs`: D-Bus introspection tools (granular APIs). Public: fn `register_dbus_introspection_tools`.
 - `crates/op-tools/src/builtin/file.rs`: File Tools with Access Level Security Public: fn `register_file_tools`, struct `SecureFileTool`, type `FileTool`.
 - `crates/op-tools/src/builtin/gcloud_tools.rs`: GCloud CLI introspection tools. Public: fn `register_gcloud_tools`.
-- `crates/op-tools/src/builtin/mod.rs`: Built-in tools for op-dbus Public: mod `agent_tool`, mod `response_tools`, mod `anydesk`, mod `code_search`, mod `dbus_introspection`, mod `file`, mod `gcloud_tools`, mod `ovs_tools`, mod `rtnetlink_tools`, mod `shell`, mod `sv`, fn `register_all_builtin_tools`, and 1 more.
+- `crates/op-tools/src/builtin/mod.rs`: Built-in tools for op-dbus Public: mod `response_tools`, mod `anydesk`, mod `code_search`, mod `dbus_introspection`, mod `file`, mod `gcloud_tools`, mod `ovs_tools`, mod `rtnetlink_tools`, mod `shell`, mod `sv`, fn `register_all_builtin_tools`, fn `register_response_tools`.
 - `crates/op-tools/src/builtin/ovs_tools.rs`: OVS Tools for Chat Interface Public: struct `TestTool`, struct `OvsListBridgesTool`, struct `OvsListDatapathsTool`, struct `OvsListVportsTool`, struct `OvsCapabilitiesTool`, struct `OvsDumpFlowsTool`, struct `OvsCreateBridgeTool`, struct `OvsDeleteBridgeTool`, struct `OvsAddPortTool`, struct `OvsListPortsTool`, fn `register_ovs_tools`, struct `OvsGetBridgeInfoTool`, and 6 more.
 - `crates/op-tools/src/builtin/response_tools.rs`: Response Tools - Force LLM to use tools for all responses Public: struct `LlmResponse`, struct `ResponseAccumulator`, fn `init_response_accumulator`, fn `get_response_accumulator`, fn `get_response_accumulator`, struct `RespondToUserTool`, struct `CannotPerformTool`, struct `RequestClarificationTool`, fn `create_response_tools`.
 - `crates/op-tools/src/builtin/rtnetlink_tools.rs`: Rtnetlink tools - native network interface and route management Public: struct `RtnetlinkListInterfacesTool`, struct `RtnetlinkGetDefaultRouteTool`, struct `RtnetlinkAddAddressTool`, struct `RtnetlinkLinkUpTool`, struct `RtnetlinkLinkDownTool`, struct `RtnetlinkSetMacAddressTool`, struct `RtnetlinkAddDefaultRouteTool`, struct `RtnetlinkDelDefaultRouteTool`, struct `RtnetlinkFlushAddressesTool`, fn `register_rtnetlink_tools`.
@@ -79,7 +78,6 @@ Each file's first `//!` line and its top-level `pub` items, read from the source
 
 ## Path dependencies
 
-- [op-agents](op-agents.md)
 - [op-core](op-core.md)
 - [op-http](op-http.md)
 - [op-inspector](op-inspector.md)
