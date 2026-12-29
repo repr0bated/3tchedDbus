@@ -112,6 +112,9 @@ impl Prepared {
         sample.refused = pin.is_some() && !active;
         sample.chosen = choice.unwrap_or_else(|| sample.fixed()).rows;
         if active && super::retained(input) { sample.explore(advice_bytes); }
+        if input.mode == ChatMode::ControlPlane && input.keep_memory {
+            live.follow_memory(&ctx.caller.session_id, &items, &sample.offers, &sample.chosen);
+        }
         Self { sample, items, pin, advice_bytes, search, search_note: note, deadline }
     }
 

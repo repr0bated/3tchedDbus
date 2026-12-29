@@ -100,6 +100,9 @@ pub(crate) async fn finish(
     let used = prepared.observe(output);
     let mut sample = prepared.sample;
     sample.handoff = live.handoff();
+    let (included, omitted) = live.memory_use();
+    sample.cited += included;
+    sample.looked_up = omitted;
     sample.elapsed_ms = elapsed_ms;
     sample.first_ms = first_ms.or_else(|| (output.status == TurnStatus::Complete && !output.text.is_empty()).then_some(elapsed_ms));
     sample.input_tokens = output.input_tokens;

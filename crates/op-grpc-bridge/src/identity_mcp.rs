@@ -887,6 +887,9 @@ async fn tools_call(
             if recorded && plugin == "agents" {
                 crate::chat_stream::observe_agent(parent, &method, &output);
             }
+            if recorded && plugin == "cognitive" && method == "memory_retrieve" && completed.receipt.success {
+                crate::chat_stream::memory_result(parent, &method, &output);
+            }
             if recorded && compliance {
                 crate::chat_stream::remember_cms_controls(parent, &output);
             }

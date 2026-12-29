@@ -32,6 +32,8 @@ const STALE: Duration = Duration::from_secs(15 * 60);
 const LIVE_BYTES: usize = 256 * 1024;
 /// Keep receipt references only. Tool payloads are not canvas elements.
 const TURN_CALLS: usize = 64;
+mod recall;
+pub(crate) use recall::memory_result;
 struct Turn {
     parts: Vec<Value>,
     bytes: usize,
@@ -62,6 +64,7 @@ struct Turn {
     record: Option<Box<crate::runtime_agents::chatbot::Packet>>,
     planned_search: Option<Duration>,
     handoff: Option<i8>,
+    recall: Option<recall::Observation>,
 }
 
 static TURNS: LazyLock<Mutex<HashMap<Uuid, Turn>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
@@ -117,6 +120,7 @@ pub(crate) fn open_turn(operation: Uuid, lifetime: Duration, semantic_search: bo
                 record: None,
                 planned_search: None,
                 handoff: None,
+                recall: None,
             },
         );
     }
