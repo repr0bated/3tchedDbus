@@ -53,7 +53,7 @@ impl ChatbotBackend {
             Ok(outcome) => Ok(outcome),
             Err(error) => {
                 let mut error = RuntimeError::from(error);
-                if matches!(method, "set_config" | "vectorize") {
+                if method == "set_config" || (method == "vectorize" && require_embedding_scope(ctx).await.is_ok()) {
                     let guard = self.operation.clone().lock_owned().await;
                     let readback = if method == "set_config" {
                         self.methods
@@ -435,6 +435,12 @@ impl ChatbotBackend {
 async fn require_embedding_scope(ctx: &BackendContext<'_>) -> Result<(), RuntimeError> {
     use op_plugins::state_plugins::project::ChatMode;
     ctx.require_control_plane_embedding()?;
+    if let Some(parent) = ctx.caller.parent_operation_id() {
+        let tool = format!("chat_sdk.{}", op_plugins::state_plugins::chat_sdk::TURN_METHOD);
+        if !ctx.runtime.tracker().running_as(parent, &tool, &ctx.caller.principal_id, &ctx.caller.session_id).await {
+            return Err(RuntimeError::denied("the control-plane episode owner must be the requester"));
+        }
+    }
     let scope = crate::runtime_workspace::project::current_chat_context(ctx)
         .await.map_err(RuntimeError::before_effect)?;
     if scope.mode != ChatMode::ControlPlane || scope.project_id.is_some()
