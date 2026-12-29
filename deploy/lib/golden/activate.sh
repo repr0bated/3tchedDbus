@@ -401,6 +401,29 @@ act_healthy() {
     [ -n "$pid2" ] && [ "$pid1" = "$pid2" ]
 }
 
+# Each release supplies a single non-executable archive. Its sole consumer
+# resolves helpers beside /proc/self/exe; nothing is added to the host PATH.
+act_stage_agent_tools() (
+    local src=$1 dest=$2/agent-tools receipt=$LIVE/opt/op-build/execution-receipt.json pin tmp
+    jq -e '.artifacts | has("agent-tools")' "$receipt" >/dev/null || return 0
+    pin=$(jq -er '.artifacts["agent-tools"]' "$receipt")
+    [[ -f $src/agent-tools && ! -L $src/agent-tools && $(act_sha "$src/agent-tools") == "$pin" ]] ||
+        die 'isolated step bundle differs from its release receipt'
+    if [[ -e $dest || -L $dest ]]; then
+        [[ -d $dest && ! -L $dest && $(LC_ALL=C tar --sort=name --format=gnu --mtime=@0 \
+            --owner=0 --group=0 --numeric-owner --mode='u=rwX,go=rX' -cf - \
+            -C "$dest" zero guest-exec catalog | sha256sum | cut -d' ' -f1) == "$pin" ]] ||
+            die 'existing isolated step tool directory differs from the selected release'
+        return
+    fi
+    tmp=$(mktemp -d "$2/.agent-tools.XXXXXX") || die 'cannot stage isolated step tools'
+    trap 'rm -rf -- "$tmp"' EXIT
+    tar -xf "$src/agent-tools" --no-same-owner --same-permissions -C "$tmp" ||
+        die 'cannot stage step helpers and verification catalog'
+    chmod 0755 "$tmp"
+    mv -T -- "$tmp" "$dest"
+)
+
 act_stage_binary() {
     local src=$1 stage=$2 bin=$3
     [ -x "$src/$bin" ] || die "release binary missing: $src/$bin"
@@ -485,6 +508,9 @@ do_activate() {
         [ "$decision" = swap ] || continue
         act_excluded_binary "$bin" && die "refusing excluded binary $bin"
         act_stage_binary "$src" "$stage" "$bin"
+        if [[ $bin == op-grpc-bridge ]]; then
+            act_stage_agent_tools "$src" "$stage" || die 'cannot stage isolated step tools'
+        fi
         # The optional launcher and bridge are selected by the same versioned
         # directory, never by a second symlink. Older rollback slots lack it.
         if [[ $bin == op-grpc-bridge ]] &&

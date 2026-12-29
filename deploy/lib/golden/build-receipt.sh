@@ -166,6 +166,24 @@ complete_dev_package_selection() {
     mapfile -t DEV_PACKAGES < <(printf '%s\n' "${DEV_PACKAGES[@]}" "$required" | sed '/^$/d' | sort -u)
 }
 
+# Zerolang 0.18.2: pin both helpers and the verification catalog as one
+# deterministic input. The mutable install is never used at service runtime.
+# Do not follow links or unpack anything before the archive matches this pin.
+AGENT_TOOLS_SHA256=c105b2a9a0ed84914a27faf3a7ebc101d1ad5ff42c0157f14af095334de6343e
+record_agent_tools() (
+    local target=$WORK$NATIVE_ARTIFACT_DIR tmp
+    tmp=$(mktemp "$target/.agent-tools.XXXXXX") || die 'cannot stage agent tools'
+    trap 'rm -f -- "$tmp"' EXIT
+    LC_ALL=C tar --sort=name --format=gnu --mtime=@0 --owner=0 --group=0 \
+        --numeric-owner --mode='u=rwX,go=rX' --transform='s#^bin/##' \
+        -cf "$tmp" -C /home/jeremy/.zerolang bin/zero bin/guest-exec catalog ||
+        die 'cannot package the pinned Zerolang distribution'
+    [[ $(sha256sum -- "$tmp" | cut -d' ' -f1) == "$AGENT_TOOLS_SHA256" ]] ||
+        die 'Zerolang helpers or catalog differ from their approved release pin'
+    chmod 0644 "$tmp"
+    mv -T -- "$tmp" "$target/agent-tools"
+)
+
 record_build_receipt() {
     local digest=$1 commit=$2 dirty=$3 artifacts='{}' path name sha tmp partial
     local dirty_paths='[]' policy_sha
@@ -177,6 +195,8 @@ record_build_receipt() {
     for name in "${RETIRED_BINARIES[@]}"; do
         rm -f -- "$WORK$NATIVE_ARTIFACT_DIR/$name" || die "cannot retire $name"
     done
+    record_agent_tools || die 'step tool staging failed'
+    artifacts=$(jq -cn --arg sha "$AGENT_TOOLS_SHA256" '{"agent-tools":$sha}')
     while IFS= read -r -d '' path; do
         name=${path##*/}; sha=$(sha256sum "$path" | cut -d' ' -f1)
         artifacts=$(jq -c --arg name "$name" --arg sha "$sha" '. + {($name):$sha}' <<<"$artifacts")

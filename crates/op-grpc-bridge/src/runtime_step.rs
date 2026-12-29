@@ -21,22 +21,23 @@ use std::process::Stdio;
 use std::time::Duration;
 use tokio::process::Command;
 
-/// Single pinned location for the installed Zerolang release on this host.
-/// The release installer replaces these paths; both binaries are verified by
-/// digest before every use.
-pub const ZERO_BIN_DIR: &str = "/home/jeremy/.zerolang/bin";
-pub const ZERO_BIN_PATH: &str = "/home/jeremy/.zerolang/bin/zero";
-pub const GUEST_EXEC_PATH: &str = "/home/jeremy/.zerolang/bin/guest-exec";
+/// Resolve against the running executable, never a mutable "current" symlink
+/// or a developer account's home. Rollback selects the old tools atomically.
+fn release_tools() -> PathBuf {
+    std::env::current_exe()
+        .map(|path| path.with_file_name("agent-tools"))
+        .unwrap_or_default()
+}
 pub const ZERO_VERSION: &str = "0.18.2";
 pub const ZERO_SHA256: &str =
     "adcc07325ce762a45d3f6f5f8b1c156a964884b7fab65f35f2f23bef5dfc4f84";
 pub const GUEST_EXEC_SHA256: &str =
     "ad9ccb6bddcb857f0c5d0d1473ef13753ea3b74256797c974ee642a56fad267d";
 
-/// Dedicated unprivileged system user used for every guest run.
+/// Unprivileged launcher identity; guest-exec provides the isolation boundary.
 pub const STEP_GUEST_USER: &str = "nobody";
 
-/// The base step is the one path admitted without a prior gate record.
+/// The built-in steps are the only paths admitted without prior gate records.
 pub const BASE_STEP_HEX: &str =
     include_str!("../../op-agents/steps/base/source.hex");
 /// SHA-256 of the decoded base step bytes. Kept in sync by the controller's
@@ -83,13 +84,7 @@ impl BufferOffsets {
             input_len == STEP_BUFFER_BYTES,
             "step buffer length differs from the fixed form"
         );
-        let rounded = (input_len as u64)
-            .checked_add(PAGE_BYTES - 1)
-            .map(|n| n / PAGE_BYTES * PAGE_BYTES)
-            .ok_or_else(|| anyhow!("step input length overflow"))?;
-        let base = GUEST_INPUT_BASE
-            .checked_add(rounded - input_len as u64)
-            .ok_or_else(|| anyhow!("step input address overflow"))?;
+        let base = input_base(input_len);
         let out_state = base;
         let out_actions = out_state + STATE_BYTES as u64;
         let state = out_actions + OUT_ACTIONS_BYTES as u64;
@@ -119,10 +114,8 @@ pub struct StepInputs {
 impl StepInputs {
     pub fn encode_buffers(&self, offsets: BufferOffsets) -> [u8; STEP_BUFFER_BYTES] {
         let mut buf = [0u8; STEP_BUFFER_BYTES];
-        // The three output buffers start zeroed so unused bytes stay zero.
-        let _ = offsets;
-        buf[STATE_BYTES..STATE_BYTES + OUT_ACTIONS_BYTES].fill(0);
         let state_start = STATE_BYTES + OUT_ACTIONS_BYTES;
+        debug_assert_eq!(offsets.state, offsets.out_state + state_start as u64);
         buf[state_start..state_start + STATE_BYTES].copy_from_slice(&self.state);
         let message_start = state_start + STATE_BYTES;
         buf[message_start..message_start + MESSAGE_BYTES].copy_from_slice(&self.message);
@@ -147,6 +140,54 @@ impl StepInputs {
     }
 }
 
+fn input_base(len: usize) -> u64 {
+    let len = len as u64;
+    GUEST_INPUT_BASE + (len.next_multiple_of(PAGE_BYTES) - len)
+}
+
+/// Multi-buffer System V ABI: one writable output, then up to five inputs.
+/// Only use a digest from a compiled-in pin or an admitted version record.
+/// No addresses, command arguments or file names come from a candidate.
+pub(crate) async fn run_pinned_leaf(
+    source_hex: &str,
+    expected_digest: &str,
+    output_bytes: usize,
+    inputs: &[&[u8]],
+    timeout_ms: u64,
+) -> Result<(u64, Vec<u8>), RuntimeError> {
+    let launcher = StepLauncher::default();
+    let size = inputs.iter().try_fold(output_bytes, |total, input| total.checked_add(input.len()));
+    let Some(size) = size.filter(|size| *size <= launcher.max_input_bytes) else {
+        return Err(RuntimeError::before_effect(anyhow!("leaf buffers exceed the step bound")));
+    };
+    if output_bytes == 0 || !(1..=5).contains(&inputs.len()) || inputs.iter().any(|b| b.is_empty())
+        || source_hex.len() > 256 * 1024
+        || !(1..=MAX_STEP_TIMEOUT_MS).contains(&timeout_ms)
+    {
+        return Err(RuntimeError::before_effect(anyhow!("invalid leaf buffer form or deadline")));
+    }
+    let (bytes, digest) = op_agents::step::step_source_digest(source_hex)
+        .map_err(|error| RuntimeError::before_effect(anyhow!(error)))?;
+    if digest != expected_digest {
+        return Err(RuntimeError::before_effect(anyhow!("leaf differs from its admitted digest")));
+    }
+    let base = input_base(size);
+    let mut buffer = Vec::with_capacity(size);
+    buffer.resize(output_bytes, 0);
+    let mut registers = format!("rdi={base:#x}");
+    for (reg, input) in ["rsi", "rdx", "rcx", "r8", "r9"].into_iter().zip(inputs) {
+        use std::fmt::Write as _;
+        write!(registers, ",{reg}={:#x}", base + buffer.len() as u64).unwrap();
+        buffer.extend_from_slice(input);
+    }
+    let (result, mut dump) = launcher.launch(&bytes, &buffer, registers, timeout_ms).await?;
+    if dump[output_bytes..] != buffer[output_bytes..] {
+        return Err(RuntimeError::before_effect(anyhow!("leaf overwrote an input buffer")));
+    }
+    dump.truncate(output_bytes);
+    Ok((result, dump))
+}
+
 #[derive(Debug, Clone)]
 pub struct StepLauncher {
     pub binary_dir: PathBuf,
@@ -157,9 +198,9 @@ pub struct StepLauncher {
 impl Default for StepLauncher {
     fn default() -> Self {
         Self {
-            binary_dir: PathBuf::from(ZERO_BIN_DIR),
+            binary_dir: release_tools(),
             timeout_ms: 2_000,
-            max_input_bytes: STEP_BUFFER_BYTES,
+            max_input_bytes: 128 * 1024,
         }
     }
 }
@@ -186,6 +227,35 @@ impl StepLauncher {
         inputs: &StepInputs,
         timeout_ms: Option<u64>,
     ) -> Result<(u16, Vec<u8>), RuntimeError> {
+        let offsets = BufferOffsets::for_input_len(STEP_BUFFER_BYTES)
+            .map_err(RuntimeError::before_effect)?;
+        let registers = format!(
+            "rdi={:#x},rsi={:#x},rdx={:#x},rcx={:#x},r8={:#x}",
+            offsets.out_state, offsets.out_actions, offsets.state, offsets.message, offsets.facts,
+        );
+        let buffer = inputs.encode_buffers(offsets);
+        let (status, dumped) = self.launch(
+            source_bytes, &buffer, registers,
+            timeout_ms.unwrap_or(self.timeout_ms).clamp(1, MAX_STEP_TIMEOUT_MS),
+        ).await?;
+        if status == u64::from(op_agents::step::STATUS_STATE_FORM_UNKNOWN) {
+            return Err(RuntimeError::before_effect(anyhow!(
+                "step reported state form unknown; message remains unread"
+            )));
+        }
+        if status > u64::from(op_agents::step::STATUS_NEEDS_REVIEW) {
+            return Err(RuntimeError::before_effect(anyhow!("step returned an unsupported status")));
+        }
+        Ok((status as u16, dumped))
+    }
+
+    async fn launch(
+        &self,
+        source_bytes: &[u8],
+        buffers: &[u8],
+        registers: String,
+        timeout_ms: u64,
+    ) -> Result<(u64, Vec<u8>), RuntimeError> {
         self.verify_toolchain().map_err(|error| {
             RuntimeError::unsupported_before_effect(format!("step toolchain refused: {error}"))
         })?;
@@ -194,12 +264,6 @@ impl StepLauncher {
                 "step code is empty or exceeds its bound"
             )));
         }
-        let timeout_ms = timeout_ms
-            .unwrap_or(self.timeout_ms)
-            .clamp(1, MAX_STEP_TIMEOUT_MS);
-        let offsets = BufferOffsets::for_input_len(STEP_BUFFER_BYTES).map_err(|error| {
-            RuntimeError::before_effect(anyhow!("step buffer offsets: {error}"))
-        })?;
         let guest = guest_identity().map_err(|error| {
             RuntimeError::unsupported_before_effect(format!("guest identity unavailable: {error}"))
         })?;
@@ -212,36 +276,17 @@ impl StepLauncher {
         write_private(&code_path, source_bytes, guest.uid, guest.gid).map_err(|error| {
             RuntimeError::before_effect(anyhow!("step code staging: {error}"))
         })?;
-        let mut buffers = inputs.encode_buffers(offsets);
-        write_private(&input_path, &buffers, guest.uid, guest.gid).map_err(|error| {
+        write_private(&input_path, buffers, guest.uid, guest.gid).map_err(|error| {
             RuntimeError::before_effect(anyhow!("step input staging: {error}"))
         })?;
-        buffers.fill(0);
-
-        let guest_exec = self.binary_dir.join("guest-exec");
-        let mut command = Command::new(&guest_exec);
+        let mut command = guest_command(&self.binary_dir, "guest-exec", &guest, dir.path());
         command
-            .uid(guest.uid)
-            .gid(guest.gid)
-            .env_clear()
-            .current_dir(dir.path())
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
             .arg("--code")
             .arg(&code_path)
             .arg("--regs")
-            .arg(format!(
-                "rdi={:#x},rsi={:#x},rdx={:#x},rcx={:#x},r8={:#x}",
-                offsets.out_state,
-                offsets.out_actions,
-                offsets.state,
-                offsets.message,
-                offsets.facts
-            ))
+            .arg(registers)
             .arg("--max-input")
-            .arg(STEP_BUFFER_BYTES.to_string())
+            .arg(buffers.len().to_string())
             .arg("--rw-input")
             .arg("--dump-input")
             .arg(&output_path)
@@ -266,9 +311,9 @@ impl StepLauncher {
         .await
         .map_err(|_| RuntimeError::before_effect(anyhow!("guest step timed out")))?
         .map_err(|error| RuntimeError::before_effect(anyhow!("guest step failed to start: {error}")))?;
-        if output.stdout.len() > 256 * 1024 {
+        if !output.status.success() || output.stdout.len() > 256 * 1024 {
             return Err(RuntimeError::before_effect(anyhow!(
-                "guest step returned an oversized receipt"
+                "guest step failed or returned an oversized receipt"
             )));
         }
         let receipt: serde_json::Value = serde_json::from_slice(&output.stdout)
@@ -286,23 +331,7 @@ impl StepLauncher {
             .and_then(serde_json::Value::as_str)
             .and_then(|value| u64::from_str_radix(value.trim_start_matches("0x"), 16).ok())
             .ok_or_else(|| RuntimeError::before_effect(anyhow!("guest step returned no status")))?;
-        if status > u16::MAX as u64 {
-            return Err(RuntimeError::before_effect(anyhow!(
-                "guest step returned an invalid status"
-            )));
-        }
-        let status = status as u16;
-        if status == op_agents::step::STATUS_STATE_FORM_UNKNOWN {
-            return Err(RuntimeError::before_effect(anyhow!(
-                "step reported state form unknown; message remains unread"
-            )));
-        }
-        if status > op_agents::step::STATUS_NEEDS_REVIEW {
-            return Err(RuntimeError::before_effect(anyhow!(
-                "step returned an unsupported status"
-            )));
-        }
-        let expected_input = format!("{:#x}", offsets.out_state);
+        let expected_input = format!("{:#x}", input_base(buffers.len()));
         if let Some(address) = receipt
             .get("addresses")
             .and_then(|a| a.get("input"))
@@ -314,10 +343,10 @@ impl StepLauncher {
                 )));
             }
         }
-        let dumped = read_bounded(&output_path, STEP_BUFFER_BYTES).map_err(|error| {
+        let dumped = read_bounded(&output_path, buffers.len()).map_err(|error| {
             RuntimeError::before_effect(anyhow!("guest step output unavailable: {error}"))
         })?;
-        if dumped.len() != STEP_BUFFER_BYTES {
+        if dumped.len() != buffers.len() {
             return Err(RuntimeError::before_effect(anyhow!(
                 "guest step output has the wrong length"
             )));
@@ -351,7 +380,7 @@ pub struct AdmittedStepSource {
     pub gate_passed: bool,
 }
 
-/// Base step is admitted by the pinned digest. Any other digest needs a
+/// Built-in base and search steps have pinned digests. Other digests need a
 /// committed `step:<digest>` record whose gate passed.
 pub fn load_admitted_step(
     runtime: &Runtime,
@@ -360,16 +389,21 @@ pub fn load_admitted_step(
 ) -> Result<AdmittedStepSource, RuntimeError> {
     op_agents::agent::validate_hex_digest(digest)
         .map_err(|error| RuntimeError::before_effect(anyhow!(error)))?;
-    if digest == BASE_STEP_DIGEST {
-        let (bytes, actual) = op_agents::step::step_source_digest(BASE_STEP_HEX)
+    let builtin = match digest {
+        BASE_STEP_DIGEST => Some(BASE_STEP_HEX),
+        SEARCH_STEP_DIGEST => Some(SEARCH_STEP_HEX),
+        _ => None,
+    };
+    if let Some(source) = builtin {
+        let (bytes, actual) = op_agents::step::step_source_digest(source)
             .map_err(|error| RuntimeError::unsupported_before_effect(error.to_string()))?;
-        if actual != BASE_STEP_DIGEST {
+        if actual != digest {
             return Err(RuntimeError::unsupported_before_effect(
-                "pinned base step digest differs from its source",
+                "pinned step digest differs from its source",
             ));
         }
         return Ok(AdmittedStepSource {
-            source_hex: BASE_STEP_HEX.to_owned(),
+            source_hex: source.to_owned(),
             bytes,
             gate_passed: true,
         });
@@ -413,6 +447,9 @@ pub fn verify_pinned_binary(path: &Path, expected_sha256: &str) -> Result<()> {
         path.is_absolute(),
         "pinned Zerolang path must be absolute"
     );
+    let parent = std::fs::symlink_metadata(path.parent().context("missing tool directory")?)?;
+    ensure!(parent.is_dir() && parent.uid() == 0 && parent.mode() & 0o022 == 0,
+        "untrusted Zerolang release directory");
     let metadata = std::fs::symlink_metadata(path)
         .with_context(|| format!("pinned Zerolang binary missing: {}", path.display()))?;
     ensure!(
@@ -420,7 +457,7 @@ pub fn verify_pinned_binary(path: &Path, expected_sha256: &str) -> Result<()> {
         "pinned Zerolang binary must be a regular file"
     );
     ensure!(
-        metadata.permissions().mode() & 0o022 == 0,
+        metadata.uid() == 0 && metadata.permissions().mode() & 0o022 == 0,
         "pinned Zerolang binary must not be group- or world-writable"
     );
     ensure!(
@@ -458,10 +495,38 @@ struct GuestIdentity {
 fn guest_identity() -> Result<GuestIdentity> {
     let user = nix::unistd::User::from_name(STEP_GUEST_USER)?
         .ok_or_else(|| anyhow!("dedicated guest user is absent"))?;
+    ensure!(user.uid.as_raw() != 0 && user.gid.as_raw() != 0, "guest must be unprivileged");
     Ok(GuestIdentity {
         uid: user.uid.as_raw(),
         gid: user.gid.as_raw(),
     })
+}
+
+fn guest_command(tools: &Path, binary: &str, guest: &GuestIdentity, dir: &Path) -> Command {
+    let mut cmd = Command::new(tools.join(binary));
+    cmd.uid(guest.uid)
+        .gid(guest.gid)
+        .env_clear()
+        .env("ZERO_CATALOG_DIR", tools.join("catalog"))
+        .current_dir(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    // SAFETY: post-fork setup uses only syscalls; Command's uid switch
+    // discards supplementary groups before these checks.
+    unsafe {
+        cmd.pre_exec(|| {
+            if libc::getgroups(0, std::ptr::null_mut()) != 0
+                || libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0
+                || libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, libc::CLOSE_RANGE_CLOEXEC) < 0
+            {
+                return Err(std::io::Error::from_raw_os_error(libc::EPERM));
+            }
+            Ok(())
+        });
+    }
+    cmd
 }
 
 struct PrivateStepDir {
@@ -471,11 +536,12 @@ struct PrivateStepDir {
 impl PrivateStepDir {
     fn create(uid: u32, gid: u32) -> Result<Self> {
         let base = std::env::temp_dir();
+        use std::os::unix::fs::DirBuilderExt;
         let path = base.join(format!("op-agents-step-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&path)?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
-        nix::unistd::chown(&path, Some(nix::unistd::Uid::from_raw(uid)), Some(nix::unistd::Gid::from_raw(gid)))?;
-        Ok(Self { path })
+        std::fs::DirBuilder::new().mode(0o700).create(&path)?;
+        let dir = Self { path };
+        nix::unistd::chown(dir.path(), Some(nix::unistd::Uid::from_raw(uid)), Some(nix::unistd::Gid::from_raw(gid)))?;
+        Ok(dir)
     }
     fn path(&self) -> &Path {
         &self.path
@@ -506,16 +572,15 @@ fn write_private(path: &Path, bytes: &[u8], uid: u32, gid: u32) -> Result<()> {
 }
 
 fn read_bounded(path: &Path, maximum: usize) -> Result<Vec<u8>> {
-    let metadata = std::fs::symlink_metadata(path)?;
-    ensure!(
-        metadata.file_type().is_file() && !metadata.file_type().is_symlink(),
-        "step output is not a regular file"
-    );
+    let file = OpenOptions::new().read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    ensure!(metadata.is_file() && metadata.nlink() == 1, "step output is not a private file");
     ensure!(
         metadata.len() as usize <= maximum,
         "step output exceeds the fixed buffer bound"
     );
-    let file = File::open(path)?;
     let mut bytes = Vec::with_capacity(metadata.len() as usize);
     file.take(maximum as u64 + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() <= maximum, "step output grew past its bound");
@@ -535,7 +600,6 @@ pub async fn verify_format_and_lint(source_hex: &str) -> Result<(), String> {
     let source_path = dir.path().join("candidate.hex");
     write_private(&source_path, source_hex.as_bytes(), guest.uid, guest.gid)
         .map_err(|error| format!("step format staging: {error}"))?;
-    let zero = launcher.binary_dir.join("zero");
     for arguments in [
         vec![
             "fmt".to_string(),
@@ -549,17 +613,8 @@ pub async fn verify_format_and_lint(source_hex: &str) -> Result<(), String> {
             source_path.display().to_string(),
         ],
     ] {
-        let mut command = Command::new(&zero);
-        command
-            .uid(guest.uid)
-            .gid(guest.gid)
-            .env_clear()
-            .current_dir(dir.path())
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .args(&arguments);
+        let mut command = guest_command(&launcher.binary_dir, "zero", &guest, dir.path());
+        command.args(&arguments);
         let output = tokio::time::timeout(Duration::from_secs(10), command.output())
             .await
             .map_err(|_| "zero fmt/lint subprocess timed out".to_string())?
@@ -583,6 +638,10 @@ pub async fn verify_format_and_lint(source_hex: &str) -> Result<(), String> {
 /// Run the pinned Zerolang form/lint/contract checks on candidate step bytes.
 /// This is the gate's executable hook, not a full self-improvement loop.
 pub async fn verify_source_contract(source_hex: &str) -> Result<(), String> {
+    verify_leaf_contract(source_hex, STEP_CONTRACT).await
+}
+
+pub(crate) async fn verify_leaf_contract(source_hex: &str, contract_json: &str) -> Result<(), String> {
     let launcher = StepLauncher::default();
     launcher
         .verify_gate_toolchain()
@@ -595,7 +654,10 @@ pub async fn verify_source_contract(source_hex: &str) -> Result<(), String> {
     let source_path = dir.path().join("candidate.hex");
     let contract_path = dir.path().join("contract.json");
     let mut contract: serde_json::Value =
-        serde_json::from_str(STEP_CONTRACT).map_err(|error| error.to_string())?;
+        serde_json::from_str(contract_json).map_err(|error| error.to_string())?;
+    if !contract.is_object() {
+        return Err("step contract must be an object".into());
+    }
     contract["code_sha256"] = serde_json::Value::String(format!("sha256:{digest}"));
     contract["code_bytes"] = serde_json::Value::from(bytes.len());
     write_private(
@@ -614,7 +676,6 @@ pub async fn verify_source_contract(source_hex: &str) -> Result<(), String> {
         guest.gid,
     )
     .map_err(|error| format!("step gate contract staging: {error}"))?;
-    let zero = launcher.binary_dir.join("zero");
     for arguments in [
         vec![
             "lint".to_string(),
@@ -631,17 +692,8 @@ pub async fn verify_source_contract(source_hex: &str) -> Result<(), String> {
             contract_path.display().to_string(),
         ],
     ] {
-        let mut command = Command::new(&zero);
-        command
-            .uid(guest.uid)
-            .gid(guest.gid)
-            .env_clear()
-            .current_dir(dir.path())
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .args(&arguments);
+        let mut command = guest_command(&launcher.binary_dir, "zero", &guest, dir.path());
+        command.args(&arguments);
         let output = tokio::time::timeout(Duration::from_secs(10), command.output())
             .await
             .map_err(|_| "zero gate subprocess timed out".to_string())?
