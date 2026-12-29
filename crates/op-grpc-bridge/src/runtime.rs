@@ -324,7 +324,7 @@ impl BackendContext<'_> {
         let record = (plugin, method) == ("agents", "record_chat_turn");
         if !search && !record && !matches!((plugin, method),
             ("json_render", "get_generator_context" | "list_catalog" | "list_candidates" | "get_catalog_entry" | "get_candidate" | "save_candidate" | "promote_candidate")
-            | ("cognitive", "code_search") | ("jev", "judge") | ("agents", "submit_request")) {
+            | ("cognitive", "code_search") | ("jev", "judge")) {
             return Err(RuntimeError::denied("unsupported canvas operation"));
         }
         let (mut actor, agent) = match self.caller.call_path.as_slice() {
